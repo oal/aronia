@@ -82,6 +82,9 @@ public sealed class GraphQLRootTests
         // An id that isn't one is the engine's refusal.
         var refused = await gql.RunAsync("{ articles(where: { id: { eq: \"x\" } }) { nodes { id } } }");
         Assert.NotNull(refused["errors"]);
+        // An entry always has its id: the schema has no exists for it.
+        var noExists = await gql.RunAsync("{ articles(where: { id: { exists: true } }) { nodes { id } } }");
+        Assert.Contains("exists", noExists["errors"]!.ToJsonString(), StringComparison.Ordinal);
     }
 
     [Fact]

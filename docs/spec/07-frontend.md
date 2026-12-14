@@ -613,8 +613,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   too, so there is one definition of what a token or a group may read.
 - **Reads.** `ResolveAsync(path)` returns a `ResolvedPage`, a `ResolvedRedirect` or a `ResolvedNothing` (with `Gone`).
   `EntryAsync<T>(id, include: ["Author.Company"])`, `EntriesAsync<T>(ids, include)`, `SingletonAsync<T>(key)` and `Query<T>()` read
-  the rest. `T` is a content type or an interface; an entry of another type is `null`. `EntriesAsync` reads up to 100 entries by id in one
-  query (`where[id][in]`), in the order given, for the pages a `TreeAsync` found or entries chosen elsewhere: one that isn't live,
+  the rest. `T` is a content type or an interface; an entry of another type is `null`. `EntriesAsync` reads entries by id, a query
+  (`where[id][in]`) per 100 and up to a page of the tree (500), in the order given, for the pages a `TreeAsync` found or entries chosen elsewhere: one that isn't live,
   is of another type or that the reader isn't admitted to is left out, as a list leaves it out, and each id's `e:` tag is kept. After a path is resolved, later reads are in its locale unless the
   request named one.
 - **Results are `EntryRead<T>`**: `Entry` is the model's type, and beside it are the id, title, URL, alternates, locale

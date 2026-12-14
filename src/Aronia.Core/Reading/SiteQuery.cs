@@ -89,7 +89,7 @@ public sealed class SiteQuery<T> where T : class
     public SiteQuery<T> WhereIn<TValue>(Expression<Func<T, TValue>> field, params IEnumerable<TValue> values) => Add(PlanValues.KeyOf(field), false, "in", values);
 
     /// <summary>Entries whose system field is one of the values (at most 100): <c>.WhereIn("id", ids)</c>, <c>.WhereIn("parent", a, b)</c>.</summary>
-    public SiteQuery<T> WhereIn(string systemField, params IEnumerable<object> values)
+    public SiteQuery<T> WhereIn<TValue>(string systemField, params IEnumerable<TValue> values)
     {
         ArgumentException.ThrowIfNullOrEmpty(systemField);
         return Add(systemField, true, "in", values);

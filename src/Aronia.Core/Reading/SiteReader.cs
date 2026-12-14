@@ -168,8 +168,9 @@ public sealed class SiteReader
     /// <summary>
     /// Entries by id, in the order given: those of type <typeparamref name="T"/> live in the locale or its fallbacks that the
     /// reader is admitted to. The rest are left out, as a list leaves them out (<see cref="EntryAsync{T}"/> says
-    /// <c>restricted</c> instead), and an id given twice comes once. One read for at most 100 ids; more are refused with the
-    /// engine's <c>usage</c> problem. For pages a <see cref="TreeAsync"/> found, or entries chosen elsewhere.
+    /// <c>restricted</c> instead), and an id given twice comes once. A query per 100 ids (the engine's <c>in</c>), up to the
+    /// Query API's largest page (500, a whole page of <see cref="TreeAsync"/>); more are refused with a <c>usage</c> problem.
+    /// For pages a <see cref="TreeAsync"/> found, or entries chosen elsewhere.
     /// </summary>
     /// <param name="ids">The entries' ids.</param>
     /// <param name="include">References to read whole, as for <see cref="EntryAsync{T}"/>.</param>
@@ -185,12 +186,26 @@ public sealed class SiteReader
         {
             return [];
         }
-        var query = Query<T>().WhereIn("id", wanted.Cast<object>()).Take(Math.Min(wanted.Count, _engine.Options.MaxLimit));
-        foreach (var path in Paths(include))
+        var max = _engine.Options.MaxLimit;
+        if (wanted.Count > max)
         {
-            query.Include([.. path]);
+            throw Fail.Usage(UsageReason.BadInput, $"EntriesAsync reads 1 to {max} ids at a time.", "Read them in parts.",
+                [new ProblemError("/ids", "badInput", $"{wanted.Count} ids")]);
         }
-        var found = (await query.ToPageAsync(cancellationToken).ConfigureAwait(false)).Items.ToDictionary(e => e.Id);
+        // A chunk is one page: never more ids than the engine's 'in' takes, nor than a page holds.
+        var found = new Dictionary<Guid, EntryRead<T>>();
+        foreach (var chunk in wanted.Chunk(Math.Min(MaxIdsPerRead, max)))
+        {
+            var query = Query<T>().WhereIn("id", chunk).Take(chunk.Length);
+            foreach (var path in Paths(include))
+            {
+                query.Include([.. path]);
+            }
+            foreach (var entry in (await query.ToPageAsync(cancellationToken).ConfigureAwait(false)).Items)
+            {
+                found[entry.Id] = entry;
+            }
+        }
         return [.. wanted.Where(found.ContainsKey).Select(id => found[id])];
     }
 
@@ -268,6 +283,9 @@ public sealed class SiteReader
             .Select(item => new SearchHit<T>(Read<T>(item, selection, query: true), item["meta"]?["snippet"] as JsonObject));
         return new SearchPage<T>([.. items], (string?)result.Body["next"]);
     }
+
+    /// <summary>The most values the engine's <c>in</c> takes.</summary>
+    private const int MaxIdsPerRead = 100;
 
     /// <summary>What every entry carries (its title, its URL), and no fields.</summary>
     private static readonly Selection s_sysOnly = SelectParser.Parse("sys");

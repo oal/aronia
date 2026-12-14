@@ -298,7 +298,7 @@
             "name": "where",
             "in": "query",
             "required": false,
-            "description": "Filters in bracket syntax on system fields (type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale) and [Filterable] fields. Operators: eq, ne, in, nin, gt, gte, lt, lte, exists, contains, startsWith.",
+            "description": "Filters in bracket syntax on system fields (id, type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale) and [Filterable] fields. Operators: eq, ne, in, nin, gt, gte, lt, lte, exists, contains, startsWith.",
             "schema": {
               "type": "object"
             },

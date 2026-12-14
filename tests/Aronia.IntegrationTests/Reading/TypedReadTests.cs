@@ -475,6 +475,9 @@ public sealed class TypedReadTests : IDisposable
 
         Assert.Equal(["The ridge"], await Titles(q => q.Where("id", Id("ridge")), $"where[id]={Id("ridge")}"));
         Assert.Equal(["The lake", "The valley"], await Titles(q => q.Where("id", Is.NotEqualTo, Id("ridge")).OrderBy("title"), $"where[id][ne]={Id("ridge")}&sort=title"));
+        // A list of ids as it comes, and ids one by one.
+        List<Guid> listed = [Id("ridge"), Id("lake")];
+        Assert.Equal(["The lake", "The ridge"], await Titles(q => q.WhereIn("id", listed).OrderBy("title"), $"where[id][in]={Id("ridge")},{Id("lake")}&sort=title"));
         Assert.Equal(["The lake", "The ridge"], await Titles(q => q.WhereIn("id", Id("ridge"), Id("lake"), Id("kari")).OrderBy("title"),
             $"where[id][in]={Id("ridge")},{Id("lake")},{Id("kari")}&sort=title"));
         Assert.Equal(["The valley"], await Titles(q => q.Where("id", Is.NotEqualTo, Id("ridge")).Where("id", Is.NotEqualTo, Id("lake")),
@@ -484,7 +487,7 @@ public sealed class TypedReadTests : IDisposable
         var refused = (await host.Query.GetJson("entries?site=main&type=essay&where[id]=ridge")).Expect(HttpStatusCode.BadRequest);
         Assert.Equal("badInput", (string?)refused.Json["reason"]);
         Assert.Equal("notFilterable", (string?)(await host.Query.GetJson("entries?site=main&type=essay&where[id][gt]=" + Id("ridge"))).Expect(HttpStatusCode.BadRequest).Json["reason"]);
-        var many = Enumerable.Range(0, 101).Select(_ => (object)Guid.NewGuid()).ToList();
+        var many = Enumerable.Range(0, 101).Select(_ => Guid.NewGuid()).ToList();
         Assert.Equal("badInput", (await Assert.ThrowsAsync<ProblemException>(async () => await (await OpenAsync(host)).Query<Essay>().WhereIn("id", many).ToListAsync(Ct))).Problem.Reason);
     }
 
@@ -530,8 +533,21 @@ public sealed class TypedReadTests : IDisposable
         var member = await OpenAsync(host, new ReadRequest { VisitorGroups = ["members"] });
         Assert.Equal(children, (await member.EntriesAsync<Essay>(children, cancellationToken: Ct)).Select(e => e.Id));
 
-        // More than one read holds is the engine's refusal.
-        Assert.Equal("badInput", (await Assert.ThrowsAsync<ProblemException>(() => site.EntriesAsync<Essay>([.. Enumerable.Range(0, 101).Select(_ => Guid.NewGuid())], cancellationToken: Ct))).Problem.Reason);
+        // More ids than the engine's 'in' takes are read in parts, up to a page of the tree; more than that is refused.
+        var many = Enumerable.Range(0, 150).Select(_ => Guid.NewGuid()).ToList();
+        many[5] = Id("ridge");
+        many[120] = Id("lake");
+        Assert.Equal([Id("ridge"), Id("lake")], (await site.EntriesAsync<Essay>(many, cancellationToken: Ct)).Select(e => e.Id));
+        Assert.Equal("badInput", (await Assert.ThrowsAsync<ProblemException>(() => site.EntriesAsync<Essay>([.. Enumerable.Range(0, 501).Select(_ => Guid.NewGuid())], cancellationToken: Ct))).Problem.Reason);
+    }
+
+    [Fact]
+    public async Task Entries_by_id_read_in_parts_no_larger_than_a_page()
+    {
+        await using var host = await StartAsync(new Dictionary<string, string?> { ["Aronia:Query:MaxLimit"] = "2" });
+        var site = await OpenAsync(host, new ReadRequest { Locale = "en" });
+        Assert.Equal([Id("lake"), Id("valley")], (await site.EntriesAsync<Essay>([Id("lake"), Id("valley")], cancellationToken: Ct)).Select(e => e.Id));
+        Assert.Equal("badInput", (await Assert.ThrowsAsync<ProblemException>(() => site.EntriesAsync<Essay>([Id("lake"), Id("valley"), Id("ridge")], cancellationToken: Ct))).Problem.Reason);
     }
 
     [Fact]

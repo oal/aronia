@@ -205,6 +205,14 @@ input IdFilter {
   exists: Boolean
 }
 
+"An entry's own id."
+input EntryIdFilter {
+  eq: ID
+  ne: ID
+  in: [ID!]
+  nin: [ID!]
+}
+
 input IdsFilter {
   contains: [ID!]
   exists: Boolean
@@ -318,7 +326,7 @@ input ArticleWhere {
   author: IdFilter
   tags: IdsFilter
   memberNote: StringFilter
-  id: IdFilter
+  id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -373,7 +381,7 @@ input AuthorWhere {
   and: [AuthorWhere!]
   or: [AuthorWhere!]
   not: AuthorWhere
-  id: IdFilter
+  id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -424,7 +432,7 @@ input CategoryWhere {
   and: [CategoryWhere!]
   or: [CategoryWhere!]
   not: CategoryWhere
-  id: IdFilter
+  id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -489,7 +497,7 @@ input FileWhere {
   and: [FileWhere!]
   or: [FileWhere!]
   not: FileWhere
-  id: IdFilter
+  id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -533,7 +541,7 @@ input FolderPageWhere {
   and: [FolderPageWhere!]
   or: [FolderPageWhere!]
   not: FolderPageWhere
-  id: IdFilter
+  id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -594,7 +602,7 @@ input ImageWhere {
   and: [ImageWhere!]
   or: [ImageWhere!]
   not: ImageWhere
-  id: IdFilter
+  id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -668,7 +676,7 @@ input LandingPageWhere {
   status: PageStatusFilter
   keywords: StringsFilter
   alias: StringFilter
-  id: IdFilter
+  id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -720,7 +728,7 @@ input LegalPageWhere {
   and: [LegalPageWhere!]
   or: [LegalPageWhere!]
   not: LegalPageWhere
-  id: IdFilter
+  id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -784,7 +792,7 @@ input NoteWhere {
   and: [NoteWhere!]
   or: [NoteWhere!]
   not: NoteWhere
-  id: IdFilter
+  id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -829,7 +837,7 @@ input ProductWhere {
   and: [ProductWhere!]
   or: [ProductWhere!]
   not: ProductWhere
-  id: IdFilter
+  id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -881,7 +889,7 @@ input RedirectEntryWhere {
   and: [RedirectEntryWhere!]
   or: [RedirectEntryWhere!]
   not: RedirectEntryWhere
-  id: IdFilter
+  id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -934,7 +942,7 @@ input StoryWhere {
   and: [StoryWhere!]
   or: [StoryWhere!]
   not: StoryWhere
-  id: IdFilter
+  id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -978,7 +986,7 @@ input TagWhere {
   and: [TagWhere!]
   or: [TagWhere!]
   not: TagWhere
-  id: IdFilter
+  id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -1033,7 +1041,7 @@ input EntryWhere {
   and: [EntryWhere!]
   or: [EntryWhere!]
   not: EntryWhere
-  id: IdFilter
+  id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter

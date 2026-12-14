@@ -734,7 +734,7 @@ internal static class QueryApi
             }),
         new("entries.list", "entries", "List entries: { items, next } (and total with count=exact). where uses bracket syntax: where[publishedOn][gte]=2027-01-01, where[tags][contains]=…, where[or][0][type]=article.",
             [SiteQuery, new("type", "query", "string", "A content type (or several, separated by commas)."), LocaleQuery,
-             new("where", "query", "object", "Filters in bracket syntax on system fields (type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale) and [Filterable] fields. Operators: eq, ne, in, nin, gt, gte, lt, lte, exists, contains, startsWith."),
+             new("where", "query", "object", "Filters in bracket syntax on system fields (id, type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale) and [Filterable] fields. Operators: eq, ne, in, nin, gt, gte, lt, lte, exists, contains, startsWith."),
              new("sort", "query", "string", "Sort keys, - for descending: -publishedOn,title. System fields (publishedAt, updatedAt, createdAt, firstPublishedAt, title) and [Sortable] fields; the id breaks ties. Default -publishedAt."),
              LimitQuery, CursorQuery, SelectQuery, new("count", "query", "string", "exact adds total (one more query).")], "EntryList",
             async context =>
