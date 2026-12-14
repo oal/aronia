@@ -67,6 +67,9 @@ public sealed partial record Story : IPage<Story>
 
     public Component<Fact>? Fact { get; init; }
 
+    /// <summary>A shared banner, or one of its own.</summary>
+    public Component<Banner>? Feature { get; init; }
+
     public Seo Seo { get; init; } = new();
 }
 
@@ -97,7 +100,8 @@ public interface ISection : IComponent;
 [Component("banner", Standalone = true)]
 public sealed partial record Banner : ISection
 {
-    [Title]
+    /// <summary>Per locale as a shared entry, so a page in another locale can show its fallback.</summary>
+    [Title, Localized]
     public string? Text { get; init; }
 }
 

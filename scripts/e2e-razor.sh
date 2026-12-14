@@ -12,7 +12,7 @@
 #   3. look: pages on a desktop and a phone, light and dark: axe (serious and critical), no errors, no CSP violations, no
 #      sideways scroll, and pictures of both sites.
 #   4. preview: the admin frames the page; typing shows there and the host renders the draft; a click opens the field, also of a
-#      component in a list and inside rich text; editing in place; publishing from the editor changes the live page; a preview
+#      component in a list and inside rich text, and a shared component's in its own entry; editing in place; publishing from the editor changes the live page; a preview
 #      link's badge, and Exit. Once with the admin on the site's origin, once on another (http://localhost and http://127.0.0.1).
 #   5. site-only: a second host over the same database that serves the site alone (Aronia:Roles=site) on an origin of its own,
 #      as a database user that may only read, beside the host with the CMS: the same pages, images from

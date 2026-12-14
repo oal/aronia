@@ -479,7 +479,7 @@ that uses none of them has the same manifest as before.
 | `ref`, `asset` | `{ "id": "…", "type": "author" }` | Input also accepts a plain id or a returned stub (`sys` is ignored). Returned as a [stub](06-api.md#entries-components-and-references-on-the-wire). |
 | `refs` | a list of references | Never null; `[]` when empty |
 | `link` | `{ "kind": "internal", "ref": {…}, "anchor": null, "query": null }` or `{ "kind": "external", "href": "https://…" }` | Returned with a resolved `url` (and the internal link's `ref` as a stub); `url` is ignored on input |
-| `component` | `{ "key": "7Hq2", "type": "hero", "fields": {…} }`, or `{ "key", "type", "ref": "…" }` for a shared one | Returned as `{ key, type, sys: { ref }, fields }`, a shared component resolved to its entry's fields |
+| `component` | `{ "key": "7Hq2", "type": "hero", "fields": {…} }`, or `{ "key", "type", "ref": "…" }` for a shared one | Returned as `{ key, type, sys: { ref }, fields }`, a shared component resolved to its entry's fields, its `sys` also carrying `locale` (the locale of its document as read) while it is live |
 | `objects` | a list of `{ "key": "a1B2", "fields": {…} }` | Never null. Keys are generated when missing and unique within the part, across every list and component in it (`fieldInvalid`: "The item key …", "The component key …", or "The key …" when an item and a component share it, "… is used more than once"). A field of the object given on the item instead of in `fields` is refused with a hint to move it. A patch sends the list whole (paths into items by key come later). |
 | `components` | a list of components | Never null |
 | `object` | an object with every field of the plain object | Missing fields take their defaults on input |

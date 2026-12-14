@@ -127,6 +127,34 @@ public sealed class PreviewSiteTests
     }
 
     [Fact]
+    public async Task A_shared_components_view_addresses_its_own_entry_in_the_locale_its_document_was_read_in()
+    {
+        // A story with the English-only shared banner in a component field and in its rich text, in English and Norwegian.
+        const string Shared = """
+            "feature": { "type": "banner", "key": "feat", "ref": { "$key": "shared" } },
+            "body": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "Text" } ] },
+              { "type": "component", "attrs": { "componentType": "banner", "key": "inline", "ref": { "$key": "shared" } } } ] }
+            """;
+        await using var host = await StartAsync();
+        await host.SeedAsync(Page("story", "pickle", "home", "Pickle", Shared), Variant("home", "nb", "hjem", "Hjem"),
+            $$"""{ "set": { "$key": "pickle" }, "locale": "nb", "fields": { "slug": "sylteagurk", "heading": "Sylteagurk", {{Shared}} } }""");
+        var token = await TokenAsync(host);
+        var banner = $"<section id=\"feat\"><h2 data-aronia=\"{Id("shared")}:en:text\">";
+        var inline = $"<section id=\"inline\"><h2 data-aronia=\"{Id("shared")}:en:text\">";
+
+        foreach (var (locale, path, story) in new[] { ("en", "/en/pickle", "en"), ("nb", "/nb/sylteagurk", "nb") })
+        {
+            var entered = await EnterAsync(host, token, path, locale: locale);
+            var page = await host.GetAsync(entered.Header("Location")!, headers: [Cookie(entered), ("Sec-Fetch-Dest", "iframe")]);
+            Assert.Equal(HttpStatusCode.OK, page.Status);
+            Assert.Contains($"<h1 data-aronia=\"{Id("pickle")}:{story}:heading\">", page.Text, StringComparison.Ordinal);
+            // Through ComponentItem and RichTextView: the shared entry's own address, in English, the locale its document was read in.
+            Assert.Contains(banner, page.Text, StringComparison.Ordinal);
+            Assert.Contains(inline, page.Text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task A_preview_in_a_tab_of_its_own_has_the_badge_without_marks()
     {
         await using var host = await StartAsync();

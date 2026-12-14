@@ -253,6 +253,12 @@ public sealed class StegaTests
         Assert.Equal($"{hero}:en:headline", Stega.Decode((string)inline["fields"]!["headline"]!));
         Assert.Equal(0, CountMarks(inline["sys"]));
 
+        // An authoring read carries the locale it read the shared entry in too: English, for the Norwegian variant.
+        var authoring = (await host.Authoring.GetJson($"entries/{page}?locale=nb")).Expect(HttpStatusCode.OK).Json["fields"]!;
+        Assert.Equal("Veiledning", (string?)authoring["heading"]);
+        Assert.Equal((hero, "en"), ((string?)authoring["sections"]![1]!["sys"]!["ref"], (string?)authoring["sections"]![1]!["sys"]!["locale"]));
+        Assert.Equal((hero, "en"), ((string?)authoring["feature"]!["sys"]!["ref"], (string?)authoring["feature"]!["sys"]!["locale"]));
+
         // A published read carries the locale too, and no marks.
         var published = (await host.Query.GetJson($"entries/{page}?site=docs&locale=nb", Marked(null))).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("en", (string?)published["fields"]!["sections"]![1]!["sys"]!["locale"]);

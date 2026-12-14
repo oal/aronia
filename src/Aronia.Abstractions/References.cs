@@ -384,5 +384,5 @@ public interface IComponentValue
     Type? SharedType { get; }
 
     /// <summary>The locale of a shared component's document as read; null for an embedded one and one being authored.</summary>
-    string? SharedLocale { get; }
+    string? SharedLocale => null;
 }
