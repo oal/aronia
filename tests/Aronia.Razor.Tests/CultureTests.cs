@@ -47,6 +47,16 @@ public sealed partial class CultureTests
     }
 
     [Fact]
+    public async Task A_choice_that_fails_fails_the_page_like_any_other_part_of_it()
+    {
+        await using var host = await SiteHost.StartAsync(o => o.Culture = _ => throw new InvalidOperationException("No culture for this page.")).SeededAsync();
+        // In development, the exception page says what went wrong.
+        var page = await host.GetAsync("/en/jam");
+        Assert.Equal(HttpStatusCode.InternalServerError, page.Status);
+        Assert.Contains("No culture for this page.", WebUtility.HtmlDecode(page.Text), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_locale_is_the_culture_of_its_name_when_dotnet_knows_one()
     {
         Assert.Equal("nb", RazorSiteOptions.CultureOf("nb")?.Name);

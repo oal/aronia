@@ -105,24 +105,35 @@ public sealed class RazorSiteOptions
 
     /// <summary>
     /// The culture .NET knows by a locale's name (<c>nb</c>, <c>en-GB</c>), or null when it knows none by that name, or the app
-    /// runs with invariant globalization.
+    /// runs with invariant globalization. The answers for the first names asked (a site's locales) are kept, so a locale that
+    /// names no culture isn't looked up on every page.
     /// </summary>
     public static CultureInfo? CultureOf(string locale)
     {
         ArgumentNullException.ThrowIfNull(locale);
-        return s_cultures.GetOrAdd(locale, static name =>
+        if (s_cultures.TryGetValue(locale, out var known))
         {
-            try
-            {
-                var culture = CultureInfo.GetCultureInfo(name, predefinedOnly: true);
-                return culture.Equals(CultureInfo.InvariantCulture) ? null : culture;
-            }
-            catch (CultureNotFoundException)
-            {
-                return null;
-            }
-        });
+            return known;
+        }
+        CultureInfo? culture;
+        try
+        {
+            culture = CultureInfo.GetCultureInfo(locale, predefinedOnly: true);
+            culture = culture.Equals(CultureInfo.InvariantCulture) ? null : culture;
+        }
+        catch (CultureNotFoundException)
+        {
+            culture = null;
+        }
+        if (s_cultures.Count < KeptCultures)
+        {
+            s_cultures.TryAdd(locale, culture);
+        }
+        return culture;
     }
+
+    /// <summary>How many names <see cref="CultureOf"/> keeps the answer for: far more than a host has locales.</summary>
+    private const int KeptCultures = 256;
 }
 
 /// <summary>Adds the Razor front end to a host.</summary>

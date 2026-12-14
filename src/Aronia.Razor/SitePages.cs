@@ -241,6 +241,9 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
 
     private async Task RenderAsync(HttpContext context, SiteRequest request, int status)
     {
+        // The locale is the path's once it is resolved, which may be after the request was opened. Chosen before the response is
+        // touched: a choice that throws fails like any other part of the page.
+        request.Culture = options.Culture?.Invoke(request);
         var response = context.Response;
         response.StatusCode = status;
         var body = response.Body;
@@ -248,8 +251,6 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         response.Body = page;
         var endpoint = context.GetEndpoint();
         context.SetEndpoint(assets.With(endpoint));
-        // The locale is the path's once it is resolved, which may be after the request was opened.
-        request.Culture = options.Culture?.Invoke(request);
         var (culture, uiCulture) = (CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture);
         if (request.Culture is { } pages)
         {
