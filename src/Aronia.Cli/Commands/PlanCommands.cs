@@ -167,9 +167,13 @@ internal static class PlanCommands
             Description = "Write the entries into this plan (a seed written with keys) instead: its steps keep their keys, references to its entries are $key, rich text is Markdown (in the plan's own text files where it names them), new entries are added with a key and deleted ones removed.",
             HelpName = "plan",
         };
+        var publishedAt = new Option<bool>("--published-at")
+        {
+            Description = "Give each published entry's create step the time it was first published (publishedAt), so applying the plan elsewhere keeps it (that needs the permission content.backdate there). With --into, steps that give one keep it either way.",
+        };
         var command = new Command("export", "Export entries as a plan folder (plan.yaml, and published assets' files in files/): steps that create each entry by id with its fields per locale, ready for aronia apply in any environment. With --into, write them into an existing plan instead.")
         {
-            refs, types, site, withRefs, outDir, into,
+            refs, types, site, withRefs, publishedAt, outDir, into,
         };
         command.Validators.Add(result =>
         {
@@ -182,7 +186,8 @@ internal static class PlanCommands
         {
             if (parse.GetValue(into) is { } target)
             {
-                var merged = await PlanMerge.MergeAsync(connection, context, target, parse.GetValue(refs) ?? [], parse.GetValue(types) ?? [], parse.GetValue(site), parse.GetValue(withRefs), ct).ConfigureAwait(false);
+                var merged = await PlanMerge.MergeAsync(connection, context, target, parse.GetValue(refs) ?? [], parse.GetValue(types) ?? [], parse.GetValue(site), parse.GetValue(withRefs),
+                    parse.GetValue(publishedAt), ct).ConfigureAwait(false);
                 var path = context.ResolvePath(target);
                 var body = path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
                     ? merged.Plan.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true, TypeInfoResolver = CliJsonContext.Default }) + "\n"
@@ -206,7 +211,8 @@ internal static class PlanCommands
             }
             var folder = context.ResolvePath(parse.GetValue(outDir)!);
             Directory.CreateDirectory(folder);
-            var plan = await PlanExport.BuildAsync(connection, parse.GetValue(refs) ?? [], parse.GetValue(types) ?? [], parse.GetValue(site), parse.GetValue(withRefs), folder, ct).ConfigureAwait(false);
+            var plan = await PlanExport.BuildAsync(connection, parse.GetValue(refs) ?? [], parse.GetValue(types) ?? [], parse.GetValue(site), parse.GetValue(withRefs), folder,
+                parse.GetValue(publishedAt), ct).ConfigureAwait(false);
             var file = Path.Combine(folder, "plan.yaml");
             await File.WriteAllTextAsync(file, "# Exported by aronia export. Apply it with: aronia apply plan.yaml\n" + YamlWriter.Write(plan), ct).ConfigureAwait(false);
             var steps = plan["steps"]!.AsArray().Count;

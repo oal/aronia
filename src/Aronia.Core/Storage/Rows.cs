@@ -26,6 +26,13 @@ public sealed record EntryRow(Guid Id, string Type, string? SiteId, string Lifec
     /// effective visibility (docs/spec/09-security.md#visibility). Written by publishing.
     /// </summary>
     public string EffectiveVisibility { get; init; } = Content.VisibilityRule.PublicName;
+
+    /// <summary>
+    /// The time the entry's first publish records as its parts' <c>firstPublishedAt</c> and <c>publishedAt</c>, when it was
+    /// created with one (content brought in from elsewhere keeps its original date): null for the moment of that publish.
+    /// Read only while no part of the entry was ever published (docs/spec/03-content-model.md#original-publish-time).
+    /// </summary>
+    public DateTimeOffset? OriginalPublishedAt { get; init; }
 }
 
 /// <summary>A placed tree page as its effective visibility is computed: its parent, type, own and stored effective visibility.</summary>

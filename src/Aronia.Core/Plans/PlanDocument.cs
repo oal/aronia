@@ -98,6 +98,13 @@ public sealed record PlanStep
     /// </summary>
     public IReadOnlyList<string>? Visibility { get; init; }
 
+    /// <summary>
+    /// For a <c>create</c> step: when the content was first published elsewhere (an import keeps its dates). The entry's
+    /// first publish records it as <c>firstPublishedAt</c> and <c>publishedAt</c>; an entry published already must have
+    /// been published at this time, or the step is refused. Not later than now; needs <c>content.backdate</c>.
+    /// </summary>
+    public DateTimeOffset? PublishedAt { get; init; }
+
     [JsonIgnore]
     internal string Action => Create is not null ? "create" : Set is not null ? "set" : Move is not null ? "move" : Delete is not null ? "delete" : Unpublish is not null ? "unpublish" : "none";
 }

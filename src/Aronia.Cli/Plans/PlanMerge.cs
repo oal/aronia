@@ -31,7 +31,7 @@ internal static class PlanMerge
     internal sealed record Result(JsonObject Plan, string Header, List<string> Added, List<string> Removed, List<string> Texts, bool DroppedComments, string? Text);
 
     public static async Task<Result> MergeAsync(Connection connection, CliContext context, string planPath, IReadOnlyList<string> refs, IReadOnlyList<string> types,
-        string? site, bool withRefs, CancellationToken ct)
+        string? site, bool withRefs, bool publishedAt, CancellationToken ct)
     {
         var (original, full, text) = PlanFile.ReadRaw(context, planPath);
         var folder = Path.GetDirectoryName(full)!;
@@ -116,7 +116,8 @@ internal static class PlanMerge
             }
         }
 
-        var export = await PlanExport.CollectAsync(connection, refs, types, site, withRefs, folder, assets.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), ct).ConfigureAwait(false);
+        var export = await PlanExport.CollectAsync(connection, refs, types, site, withRefs, folder, assets.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), publishedAt, ct)
+            .ConfigureAwait(false);
         var everything = refs.Count == 0 && types.Count == 0 && site is null;
         var exported = export.Entries.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -214,6 +215,11 @@ internal static class PlanMerge
             if (before?["mode"] is { } mode)
             {
                 step["mode"] = mode.DeepClone();
+            }
+            // The time it was first published: as exported (--published-at), else as the plan gave it.
+            if ((create["publishedAt"] ?? before?["publishedAt"]) is { } firstPublished)
+            {
+                step["publishedAt"] = firstPublished.DeepClone();
             }
             var createFields = (JsonObject)create["fields"]!;
             step["fields"] = FieldsOf(id, entry, createFields, before?["fields"] as JsonObject, "create", null);

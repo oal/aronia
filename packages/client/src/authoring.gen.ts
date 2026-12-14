@@ -2497,6 +2497,8 @@ export interface EntriesCreateInput {
   target?: string | null;
   /** Who may read it once published: ["public"] (the default), ["signedIn"] or visibility groups the model declares. Anything but public needs content.visibility. */
   visibility?: string[] | null;
+  /** For content brought in from elsewhere: when it was first published there. The entry's first publish records it as firstPublishedAt and publishedAt instead of the moment it publishes. Not later than now; needs content.backdate. */
+  publishedAt?: string | null;
 }
 
 export interface EntriesCreateResult {
@@ -4988,6 +4990,7 @@ export interface PlansApplyInput {
       fields?: { [key: string]: JsonValue } | null;
       mode?: string | null;
       visibility?: string[] | null;
+      publishedAt?: string | null;
     })[];
     publish?: boolean;
   };
@@ -5384,6 +5387,7 @@ export interface SyncChangesResult {
       name: string | null;
     })[] | null;
     visibility?: (string[])[] | null;
+    firstPublishedAt?: string | null;
   })[];
   next: string;
   more: boolean;
@@ -5452,6 +5456,7 @@ export interface SyncPushInput {
         name: string | null;
       })[] | null;
       visibility?: (string[])[] | null;
+      firstPublishedAt?: string | null;
     })[];
     next: string;
     more: boolean;

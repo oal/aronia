@@ -21,12 +21,14 @@ public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermission
     public required PlanDocument Plan { get; init; }
 
     /// <summary>
-    /// A plan that publishes its changeset needs publish rights too, and one whose steps set a visibility needs
-    /// <c>content.visibility</c>, as <c>entries.setVisibility</c> does.
+    /// A plan that publishes its changeset needs publish rights too, one whose steps set a visibility needs
+    /// <c>content.visibility</c>, as <c>entries.setVisibility</c> does, and one whose steps give an original publish time
+    /// <c>content.backdate</c>, as <c>entries.create</c> does.
     /// </summary>
     IEnumerable<string> IRequiresPermissions.RequiredPermissions =>
         [.. Plan.Publish ? [Operations.Access.Permissions.ContentPublish] : Array.Empty<string>(),
-            .. Plan.Steps.Any(s => s.Visibility is not null) ? [Operations.Access.Permissions.ContentVisibility] : Array.Empty<string>()];
+            .. Plan.Steps.Any(s => s.Visibility is not null) ? [Operations.Access.Permissions.ContentVisibility] : Array.Empty<string>(),
+            .. Plan.Steps.Any(s => s.PublishedAt is not null) ? [Operations.Access.Permissions.ContentBackdate] : Array.Empty<string>()];
 }
 
 [Operation("migrations.run", Effect = Effect.Write, Scope = Scopes.ContentWrite, LongRunning = true,
@@ -245,7 +247,17 @@ internal static class PlanExecutor
     private static async ValueTask<PlanStepResult> ApplyStepAsync(OperationContext ctx, PlanStep step, int index, Guid changeset, Func<string, Guid> idOf,
         List<WriteWarning> warnings, PlanNames names, IReadOnlyDictionary<int, Guid> created, CancellationToken ct)
     {
+        if (step.PublishedAt is not null && step.Action != "create")
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"{names.Describe(step, index)}: publishedAt goes on a create step.", errors: [new ProblemError($"/steps/{index}/publishedAt", "badInput", step.Action)]);
+        }
         var result = await ApplyActionAsync(ctx, step, index, changeset, idOf, warnings, names, created, ct).ConfigureAwait(false);
+        if (step.PublishedAt is { } publishedAt && result.Outcome != "created"
+            && await OriginalPublishTimes.SetAsync(ctx, result.Entry, publishedAt, $"/steps/{index}/publishedAt", ct).ConfigureAwait(false) && result.Outcome == "unchanged")
+        {
+            // An entry the plan made before isn't published yet, and takes the time it gives now.
+            result = result with { Outcome = "updated" };
+        }
         if (step.Visibility is not { } visibility)
         {
             return result;
@@ -432,6 +444,7 @@ internal static class PlanExecutor
             Fields = fields,
             Locale = step.Locale,
             Changeset = changeset,
+            PublishedAt = step.PublishedAt,
         }, ct).ConfigureAwait(false);
         return created.Entry.Id;
     }

@@ -127,11 +127,14 @@ public sealed class PlanCommandTests
         // ...the image's file beside the plan, named with $blob...
         Assert.Single(Directory.GetFiles(Path.Combine(from.Home, "closure", "files"), "*-autumn-fjord.jpg"));
         Assert.Contains("$blob: \"@files/", File.ReadAllText(Path.Combine(from.Home, "closure", "plan.yaml")), StringComparison.Ordinal);
-        // ...and the whole site, which a fresh environment can publish (articles need their mount page and the settings).
-        var exported = (await from.RunAsync("export", "-o", folder)).Ok();
+        Assert.DoesNotContain("publishedAt:", File.ReadAllText(Path.Combine(from.Home, "closure", "plan.yaml")), StringComparison.Ordinal);
+        // ...and the whole site, which a fresh environment can publish (articles need their mount page and the settings),
+        // with the times its entries were first published (--published-at), which the copy keeps.
+        var exported = (await from.RunAsync("export", "--published-at", "-o", folder)).Ok();
         Assert.True((int)exported.Data!["steps"]! > (int)closure.Data["steps"]!);
         var yaml = File.ReadAllText(Path.Combine(folder, "plan.yaml"));
         Assert.Contains("create: article", yaml, StringComparison.Ordinal);
+        Assert.Contains("publishedAt:", yaml, StringComparison.Ordinal);
 
         using var to = new CliSession(target);
         await to.LoginAsync();
@@ -141,9 +144,11 @@ public sealed class PlanCommandTests
         Assert.True(unconfirmed.Exit == 6, unconfirmed.Out);
         (await to.RunAsync("cs", "publish", changeset, "--confirm", (string)unconfirmed.Problem["details"]!["confirmToken"]!)).Ok();
 
-        var original = (await from.RunAsync("get", article, "--full")).Ok().Data!["fields"]!;
-        var copy = (await to.RunAsync("get", article, "--full")).Ok().Data!["fields"]!;
-        Assert.Equal(original.ToJsonString(), copy.ToJsonString());
+        var original = (await from.RunAsync("get", article, "--full")).Ok().Data!;
+        var copy = (await to.RunAsync("get", article, "--full")).Ok().Data!;
+        Assert.Equal(original["fields"]!.ToJsonString(), copy["fields"]!.ToJsonString());
+        Assert.NotNull((string?)original["sys"]!["firstPublishedAt"]);
+        Assert.Equal((string?)original["sys"]!["firstPublishedAt"], (string?)copy["sys"]!["firstPublishedAt"]);
         var nb = (await to.RunAsync("get", article, "--locale", "nb")).Ok().Data!["fields"]!;
         Assert.Equal("Lag på lag for høstturer", (string?)nb["heading"]);
         var page = JsonNode.Parse(await target.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", TestContext.Current.CancellationToken))!;

@@ -56,6 +56,14 @@ public sealed record SyncItem(Guid Entry, string Type, string? Site, bool Live, 
     /// public: a target sets it as <c>entries.setVisibility</c> does, in the sync changeset.
     /// </summary>
     public IReadOnlyList<IReadOnlyList<string>>? Visibility { get; init; }
+
+    /// <summary>
+    /// When the entry was first published at the source (its invariant part's <c>firstPublishedAt</c>). An entry new to
+    /// the target keeps it as its original publish time (docs/spec/03-content-model.md#original-publish-time) when the
+    /// actor syncing has <c>content.backdate</c>; otherwise it records the moment it publishes there. Not part of the
+    /// three-way check's hash: it isn't content, and nothing changes it after the first publish.
+    /// </summary>
+    public DateTimeOffset? FirstPublishedAt { get; init; }
 }
 
 /// <summary>A blob an item's file names: what the target records to fetch it on first use.</summary>
@@ -500,6 +508,7 @@ internal static class SyncItems
         {
             Parent = loaded.Placement?.ParentId,
             Visibility = VisibilityRule.Parse(loaded.Visibility) is { IsPublic: false } own ? own.Requirements : null,
+            FirstPublishedAt = loaded.Invariant.Part.FirstPublishedAt,
             Invariant = loaded.Invariant.Published is { } invariant ? loaded.Invariant.Schema.Upgrade(invariant.Data) : null,
             Variants = loaded.Variants.Where(v => v.Value.Published is not null)
                 .ToDictionary(v => v.Key, v => v.Value.Schema.Upgrade(v.Value.Published!.Data), StringComparer.Ordinal),
@@ -1287,6 +1296,11 @@ internal static class SyncApplier
                 Fields = fields,
                 // Its own visibility, when it differs from what it has here (a new entry here is public).
                 Visibility = SyncItems.Rule(item) is var rule && rule != (existing is null ? VisibilityRule.Public : SyncItems.Rule(existing)) ? rule.ToNames() : null,
+                // An entry new here keeps the time it was first published at the source, for an actor who may give one
+                // (content.backdate: a pushed page is the caller's to write); an entry this environment has keeps its own. Not
+                // later than now here: the environments' clocks may disagree.
+                PublishedAt = existing is null && ctx.Actor.HasPermission(Operations.Access.Permissions.ContentBackdate) && item.FirstPublishedAt is { } first
+                    ? (first > ctx.Now ? ctx.Now : first) : null,
             });
             foreach (var other in variants.Keys.Where(k => k != locale).Order(StringComparer.Ordinal))
             {

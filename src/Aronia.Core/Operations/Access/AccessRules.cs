@@ -33,6 +33,13 @@ public static class Permissions
     /// </summary>
     public const string SyncReadPersonalData = "sync.readPersonalData";
 
+    /// <summary>
+    /// Creates an entry with its original publish time (<c>publishedAt</c> on <c>entries.create</c> and a plan's create
+    /// step): what its first publish records instead of the moment it publishes, for content brought in from elsewhere.
+    /// Granted only by naming it in a role, never by <c>*</c>: backdating makes content look older than it is here.
+    /// </summary>
+    public const string ContentBackdate = "content.backdate";
+
     /// <summary>Every permission but the explicit ones: what a grant of <c>*</c> (the <c>admin</c> role) stands for.</summary>
     public const string All = "*";
 
@@ -40,13 +47,14 @@ public static class Permissions
     [
         ContentRead, ContentWrite, ContentPublish, ContentDelete, ContentVisibility, ChangesetsApprove, AssetsUpload, SchemaApply,
         UsersManage, RolesManage, SettingsManage, WebhooksManage, JobsRun, HandlersManage, TokensManage, AuditRead, GraphQLRegister, SyncReadPersonalData,
+        ContentBackdate,
     ];
 
     /// <summary>
     /// The permissions <c>*</c> doesn't stand for: a role has them only by naming them, and no built-in role does (the local
     /// developer, an identity of development only, has them too).
     /// </summary>
-    public static IReadOnlyList<string> Explicit { get; } = [SyncReadPersonalData];
+    public static IReadOnlyList<string> Explicit { get; } = [SyncReadPersonalData, ContentBackdate];
 
     /// <summary>
     /// The built-in permissions that administer the platform rather than content: a limited grant
@@ -107,7 +115,7 @@ public static class AccessRules
         return permission switch
         {
             Permissions.ContentRead => scopes.Contains(Scopes.ContentRead),
-            Permissions.ContentWrite or Permissions.AssetsUpload or Permissions.ContentVisibility => scopes.Contains(Scopes.ContentWrite),
+            Permissions.ContentWrite or Permissions.AssetsUpload or Permissions.ContentVisibility or Permissions.ContentBackdate => scopes.Contains(Scopes.ContentWrite),
             Permissions.ContentPublish => scopes.Contains(Scopes.ContentPublish),
             Permissions.ContentDelete => scopes.Contains(Scopes.ContentDelete),
             Permissions.SchemaApply => scopes.Contains(Scopes.SchemaApply),

@@ -357,6 +357,7 @@ Export entries as a plan folder (plan.yaml, and published assets' files in files
 | `--type` `<type>` | Export every entry of this type (repeat it). |
 | `--site` `<site>` | Only entries of this site. |
 | `--with-refs` | Add the entries the exported ones reference, and theirs. |
+| `--published-at` | Give each published entry's create step the time it was first published (publishedAt), so applying the plan elsewhere keeps it (that needs the permission content.backdate there). With --into, steps that give one keep it either way. |
 | `--out`, `-o` `<dir>` | The folder to write the plan into (plan.yaml). |
 | `--into` `<plan>` | Write the entries into this plan (a seed written with keys) instead: its steps keep their keys, references to its entries are $key, rich text is Markdown (in the plan's own text files where it names them), new entries are added with a key and deleted ones removed. |
 

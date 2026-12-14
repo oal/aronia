@@ -256,8 +256,8 @@ public sealed class AuthoringApiTests
         var meta = (await Client(host, (string)created["secret"]!).GetJson("meta")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("local-developer", (string?)meta["actor"]!["id"]);
         Assert.Equal("aronia-cli", (string?)meta["actor"]!["client"]);
-        // Everything, and the permission * doesn't stand for (reading personal data unscrubbed).
-        Assert.Equal(["*", "sync.readPersonalData"], JsonAssert.Strings(meta["permissions"]));
+        // Everything, and the permissions * doesn't stand for (reading personal data unscrubbed, backdating).
+        Assert.Equal(["*", "sync.readPersonalData", "content.backdate"], JsonAssert.Strings(meta["permissions"]));
     }
 
     private static PlanDocument AuthorsPlan(int count, bool publish) => new()

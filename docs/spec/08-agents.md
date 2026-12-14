@@ -412,6 +412,12 @@ publish: true
 - **Visibility.** *As built (M20-B)*: a `create` or `set` step takes `visibility` (`["members"]`, `["public"]`), the
   entry's own visibility set in the plan's changeset as `entries.setVisibility` sets it (it needs `content.visibility`;
   widening needs the dry run's confirm token); other steps refuse it. Environment sync writes it this way.
+- **Original publish time.** *As built (issue 72)*: a `create` step takes `publishedAt` (`2019-05-14T08:00:00Z`), the
+  time the content was first published elsewhere, which the entry's first publish records as `firstPublishedAt` and
+  `publishedAt` ([03](03-content-model.md#original-publish-time)). It needs `content.backdate`, which `*` doesn't give
+  (the local developer has it); a time later than now is refused. For an entry that exists it is upserted: replaced
+  while the entry was never published, and for one published already it must be the time it first published, so
+  applying the plan again changes nothing; other steps refuse it.
 - `@file` paths are relative to the plan and can't leave its
   folder. Files are content-addressed and only uploaded when their blob is missing.
 - **Export writes plans.** `export` emits a plan folder (texts and files beside it). `--with-refs` adds the closure
@@ -429,8 +435,9 @@ publish: true
   from the file, relative to the plan's folder: the CLI refuses an absolute path, a drive, a `..` segment and a symbolic
   link that resolves outside the folder, and the domain core refuses the same paths in any plan it is sent
   (`usage`/`badInput`). `aronia export [<ref>…] [--type] [--site]
-  [--with-refs] -o <dir>` writes `plan.yaml`: a `create` step per entry by `id` (its default locale's fields, reference
-  stubs as ids, computed fields left out), a `set` step per other locale (its localized fields). Entries that aren't tree pages come first,
+  [--with-refs] [--published-at] -o <dir>` writes `plan.yaml`: a `create` step per entry by `id` (its default locale's fields, reference
+  stubs as ids, computed fields left out; with `--published-at`, a published entry's `firstPublishedAt` as the step's
+  `publishedAt`, so the copy keeps its dates), a `set` step per other locale (its localized fields). Entries that aren't tree pages come first,
   referenced ones before the entries that refer to them where the references allow it. Then come the tree pages,
   parents before children and siblings in the tree's order (published siblings as the Query API's tree has them, then
   the rest). Applying the export recreates that order, and a reference to a later step is fine (a cycle, such as a
@@ -439,7 +446,7 @@ publish: true
 - **As built (since v1): `aronia export --into <plan>`** writes the entries into an existing plan written with keys (a
   seed), so edits made elsewhere (the CLI, MCP, the admin) flow back into it; the same selection options apply, and
   without them everything is exported. Each exported entry's steps are written again from what it is now, in the
-  plan's style: its create step keeps the plan's key, references to the plan's entries are `{ $key }`, an asset the
+  plan's style: its create step keeps the plan's key (and its `publishedAt`, unless `--published-at` writes it again), references to the plan's entries are `{ $key }`, an asset the
   plan names with `$asset` keeps that value (matched by the file's hash), and rich text is Markdown when it reads back
   as the same document (written with `Aronia.Content.MarkdownWriter`, the domain core's twin of `toMarkdown`, which the
   CLI compiles in with the parser and checks against the shared fixtures; internal links as key links,

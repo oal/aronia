@@ -41,7 +41,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         }
     }
 
-    private const string EntryColumns = "id, type, site_id, lifecycle, created_at, created_by, revision, created_in, singleton_key, visibility, effective_visibility";
+    private const string EntryColumns = "id, type, site_id, lifecycle, created_at, created_by, revision, created_in, singleton_key, visibility, effective_visibility, original_published_at";
 
     private static EntryRow MapEntry(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetString(3), r.GetTime(4), r.GetActor(5), r.GetInt64(6))
@@ -50,6 +50,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             SingletonKey = r.GetText(8),
             Visibility = r.GetString(9),
             EffectiveVisibility = r.GetString(10),
+            OriginalPublishedAt = r.GetTimeOrNull(11),
         };
 
     public ValueTask<EntryRow?> GetEntryAsync(Guid id, CancellationToken ct) =>
@@ -232,11 +233,15 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         _createdEntries.Add(entry.Id);
         TouchFindKeys(entry.Id);
         await WriteAsync(
-            "INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision, created_in, singleton_key, visibility, effective_visibility) " +
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+            "INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision, created_in, singleton_key, visibility, effective_visibility, original_published_at) " +
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
             ct, Sql.Uuid(entry.Id), Sql.Text(entry.Type), Sql.Text(entry.SiteId), Sql.Text(entry.Lifecycle), Sql.Time(entry.CreatedAt), Sql.Actor(entry.CreatedBy),
-            Sql.Long(entry.Revision), Sql.Uuid(entry.CreatedIn), Sql.Text(entry.SingletonKey), Sql.Text(entry.Visibility), Sql.Text(entry.EffectiveVisibility)).ConfigureAwait(false);
+            Sql.Long(entry.Revision), Sql.Uuid(entry.CreatedIn), Sql.Text(entry.SingletonKey), Sql.Text(entry.Visibility), Sql.Text(entry.EffectiveVisibility),
+            Sql.Time(entry.OriginalPublishedAt)).ConfigureAwait(false);
     }
+
+    public async ValueTask SetOriginalPublishedAtAsync(Guid id, DateTimeOffset? at, CancellationToken ct) =>
+        await WriteAsync("UPDATE entries SET original_published_at = $2 WHERE id = $1", ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
 
     public async ValueTask SetEntryVisibilityAsync(Guid id, string visibility, CancellationToken ct) =>
         await WriteAsync("UPDATE entries SET visibility = $2 WHERE id = $1", ct, Sql.Uuid(id), Sql.Text(visibility)).ConfigureAwait(false);

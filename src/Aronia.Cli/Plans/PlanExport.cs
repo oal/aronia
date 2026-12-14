@@ -15,9 +15,10 @@ namespace Aronia.Cli.Plans;
 /// </summary>
 internal static class PlanExport
 {
-    public static async Task<JsonObject> BuildAsync(Connection connection, IReadOnlyList<string> refs, IReadOnlyList<string> types, string? site, bool withRefs, string folder, CancellationToken ct)
+    public static async Task<JsonObject> BuildAsync(Connection connection, IReadOnlyList<string> refs, IReadOnlyList<string> types, string? site, bool withRefs, string folder,
+        bool publishedAt, CancellationToken ct)
     {
-        var export = await CollectAsync(connection, refs, types, site, withRefs, folder, null, ct).ConfigureAwait(false);
+        var export = await CollectAsync(connection, refs, types, site, withRefs, folder, null, publishedAt, ct).ConfigureAwait(false);
         return new JsonObject
         {
             ["version"] = 1,
@@ -30,10 +31,12 @@ internal static class PlanExport
     /// <summary>
     /// The entries to export, each with its steps (a <c>create</c> step by id and a <c>set</c> step per other locale),
     /// in plan order, and the nodes in their values that stand for a reference (an id string), so a caller may write them
-    /// otherwise (<see cref="PlanMerge"/>). Entries in <paramref name="skip"/> are left out.
+    /// otherwise (<see cref="PlanMerge"/>). Entries in <paramref name="skip"/> are left out. With
+    /// <paramref name="publishedAt"/>, a published entry's create step gives the time it was first published
+    /// (<c>publishedAt</c>), which applying it elsewhere keeps (it needs <c>content.backdate</c> there).
     /// </summary>
     public static async Task<Export> CollectAsync(Connection connection, IReadOnlyList<string> refs, IReadOnlyList<string> types, string? site, bool withRefs, string folder,
-        IReadOnlySet<string>? skip, CancellationToken ct)
+        IReadOnlySet<string>? skip, bool publishedAt, CancellationToken ct)
     {
         var schema = await FieldValues.SchemaAsync(connection, ct).ConfigureAwait(false);
         var queue = new Queue<string>(refs);
@@ -72,6 +75,10 @@ internal static class PlanExport
             if ((string?)first["locale"] is { } locale)
             {
                 create["locale"] = locale;
+            }
+            if (publishedAt && (string?)first["sys"]?["firstPublishedAt"] is { } firstPublished)
+            {
+                create["publishedAt"] = firstPublished;
             }
             create["fields"] = Fields(first["fields"] as JsonObject, computed, null, references, referenceNodes);
             if (type.Kind == "asset" && create["fields"]?["blob"] is JsonObject blob && (string?)blob["sha256"] is { Length: 64 } sha)

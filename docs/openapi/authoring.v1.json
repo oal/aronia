@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:52d4c2bda04bdf71bf409d6d7d0ff976a7ce8820f1aa091895483e0c480021b7"
+    "x-aronia-catalog-hash": "sha256:5147ccf50628a4e5cc2f6424e51c841c7214adfd65ec4ed96f84da92561e2355"
   },
   "servers": [
     {
@@ -2361,6 +2361,21 @@
                   }
                 },
                 "example3": {
+                  "summary": "An imported article that keeps its original publish time",
+                  "value": {
+                    "type": "article",
+                    "site": "main",
+                    "locale": "en",
+                    "publishedAt": "2019-05-14T08:00:00Z",
+                    "fields": {
+                      "slug": "an-old-post",
+                      "heading": "An old post",
+                      "publishedOn": "2019-05-14",
+                      "author": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"
+                    }
+                  }
+                },
+                "example4": {
                   "summary": "A page right after a sibling",
                   "value": {
                     "type": "landingPage",
@@ -24148,6 +24163,14 @@
               "type": "string"
             },
             "description": "Who may read it once published: [\"public\"] (the default), [\"signedIn\"] or visibility groups the model declares. Anything but public needs content.visibility."
+          },
+          "publishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "For content brought in from elsewhere: when it was first published there. The entry's first publish records it as firstPublishedAt and publishedAt instead of the moment it publishes. Not later than now; needs content.backdate."
           }
         },
         "required": [
@@ -37058,6 +37081,13 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "publishedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
                     }
                   }
                 }
@@ -39021,6 +39051,13 @@
                       "type": "string"
                     }
                   }
+                },
+                "firstPublishedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
                 }
               },
               "required": [
@@ -39359,6 +39396,13 @@
                           "type": "string"
                         }
                       }
+                    },
+                    "firstPublishedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
                     }
                   },
                   "required": [
