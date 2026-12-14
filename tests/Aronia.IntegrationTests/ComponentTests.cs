@@ -120,6 +120,7 @@ public sealed class ComponentTests
         var read = (await host.Authoring.GetJson($"entries/{id}")).Expect(HttpStatusCode.OK).Json;
         var item = read["fields"]!["sections"]![0]!;
         Assert.Equal(shared, (string?)item["sys"]!["ref"]);
+        Assert.Equal("en", (string?)item["sys"]!["locale"]); // the locale of the shared entry's document read
         Assert.Equal("Shared hero", (string?)item["fields"]!["headline"]);
         Assert.True((bool)(await host.Authoring.PatchJson($"entries/{id}", new JsonObject { ["set"] = read["fields"]!.DeepClone() })).Expect(HttpStatusCode.OK).Json["unchanged"]!);
 

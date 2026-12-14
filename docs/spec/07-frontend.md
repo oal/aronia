@@ -692,7 +692,10 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   `handlePreviewRequest`; the token is checked in process. Values carry [stega marks](#stega) only in the admin's pane, and only
   in the page's text: they are taken out of the head, attributes, scripts and styles as the page is sent. A value a template
   compares is marked all the same there, so compare ids and enums, or use `[Stega(false)]`. `Edit(a => a.Heading)` gives an element its
-  address outright, `Edit(item, a => a.Heading)` for an entry from a list or a singleton. After a draft change the overlay loads the
+  address outright, `Edit(item, a => a.Heading)` for an entry from a list or a singleton. In a component view, `Edit` addresses an
+  embedded component's field at its place in the page (`sections[k:7Hq2].text`, given `ComponentList`'s or `ComponentItem`'s
+  `Field`) and a shared component's in its own entry, from its root (`{id}:{locale}:text`, in the locale its document was read
+  in), wherever it is placed. After a draft change the overlay loads the
   page again in the same slot, as with Astro. In the pane the response allows the admin's origin in `frame-ancestors` and drops
   `X-Frame-Options`, unless the app sends a `Content-Security-Policy` of its own, which must then name `SiteRequest.Preview.AdminOrigin`.
 - **The overlay's script** is `@aronia-cms/preview`'s, built by `packages/razor` and embedded in `Aronia.Razor` when that is built or packed
@@ -1065,7 +1068,9 @@ admin's origin and the site must let the admin frame it.
   path, active)` in `@aronia-cms/preview`, with `FieldPath<T>` typing the path by the entry or component passed in. Whether
   a page is in preview comes from the request, not the entry, so React reads it from context: `const editable =
   useEditable()`, then `editable(entry, "heading")` and `editable.component(entry, "sections", section, "headline")`
-  (component paths need the entry and field the component sits in). Clicking a region in the admin's iframe posts
+  (component paths need the entry and field the component sits in). A shared component's fields are its own entry's:
+  `editable.component` addresses them there, from its root (`{sys.ref}:{sys.locale}:headline`, the entry's locale when the
+  read doesn't carry one), so the admin opens the shared entry. Clicking a region in the admin's iframe posts
   `aronia:focus` to the admin origin the handshake confirmed (since M13-B; before, the referrer's); standing alone, or
   framed without a confirmed origin, Alt-click copies `aronia get <id> --locale <l> --path <p>` (regions outline on hover only
   in the admin's pane, or there while Alt is held, so a preview tab of its own looks like the site); the overlay's
@@ -1101,7 +1106,10 @@ frame without a confirmed admin origin never carry it.
   - rich text: the first text node of each top-level block carries the field's address (a component inside it, the
     component's fields by its key where the address can name them); a code block carries none (code is copied and
     run, M17-B);
-  - the same inside components and objects, by key.
+  - the same inside components and objects, by key;
+  - a shared component's fields, in a component field or in rich text, with its own entry's address: `{id}:{locale}:{path}`
+    with the path from that entry's root and the locale of its document as read (`sys.locale`: the reading locale, or one
+    from its fallback chain), so the admin opens the shared entry. Its fields follow the same rules as any entry's.
 
   Never: slugs, links, enums, numbers, dates and times, references' ids, keys, assets and their blobs, `[Unique]` text
   (it is an identifier), `[Hidden]` fields, `sys`, route paths and anything the engine computes for addressing. A model
@@ -1147,8 +1155,10 @@ frame without a confirmed admin origin never carry it.
   `Aronia:Preview:Stega` (`PreviewOptions`) where the endpoints resolve the scope; `DocumentShaper` marks each entry
   after selection and before deprecated aliases are copied (`StegaMarker`), so an expanded reference is marked with its
   own entry's addresses as it is shaped, a GraphQL field reads the marked value, and the cache tags, filters and sorts
-  never see a mark. Besides the list above, an asset's own fields (an image's `alt`), a keyed singleton's key, a shared
-  component's fields (they belong to another entry) and computed values aren't marked; a list of text marks each item
+  never see a mark. Besides the list above, an asset's own fields (an image's `alt`), a keyed singleton's key and
+  computed values aren't marked; a shared component's fields carry their own entry's address (`StegaMarker` reads it
+  from the component's `sys.ref` and `sys.locale`; Razor's `ComponentList`, `ComponentItem` and `RichTextView` give its
+  view the same scope, and `editableComponentAttributes` the same address); a list of text marks each item
   with the list's path (`tags`), as its items have no keys.
 - **The adapters.** `previewWantsStega(session, enabled)` (`@aronia-cms/preview`) decides; the TanStack Start adapter
   (`withRequest`'s `stega` option, so `loadPage` too) and Astro's middleware (`stega`) bind the client with
@@ -1345,7 +1355,9 @@ navigate. Now:
   overlay edits, and the field is in the last `aronia:fields`) the pane holds the focus for `DOUBLE_CLICK_MS` (500 ms)
   and drops it when an edit's `start` arrives. When the frame waited, the admin could find the click no longer counting
   (the frame without the focus: the preview sheet's, after it opened) and dropped the focus.
-- **Shared components** are left out of the page's fields (`onPageFields`): their fields are their own entry's.
+- **Shared components** are left out of the page's fields (`onPageFields`): their fields are their own entry's. A click
+  on one opens its own entry's form at the field (their marks and `Edit`/`editable.component` attributes carry the
+  shared entry's address); they aren't edited on the page.
 - **Tests.** `overlay.test.ts` (a link followed, text beside it focusing, a button held, Alt-click on attributed and
   marked links; the hint and Alt), `edit.test.ts` (Enter follows a link, a double-click doesn't edit it, Alt+Enter
   focuses), `page-fields.test.ts`, and `pageEditFlow`'s links step (a breadcrumb followed and the form following it,

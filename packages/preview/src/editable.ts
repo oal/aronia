@@ -9,10 +9,14 @@ export interface EditableEntry {
   fields: object;
 }
 
-/** A component as it appears in an entry's fields. */
+/**
+ * A component as it appears in an entry's fields. A shared one (`sys.ref`, a standalone component's own entry) carries
+ * the locale of the document read in `sys.locale`.
+ */
 export interface EditableComponent {
   key: string;
   type: string;
+  sys?: { ref: string | null; locale?: string };
   fields: object;
 }
 
@@ -50,7 +54,11 @@ export function editableAttributes<E extends EditableEntry>(entry: E, path: Fiel
   return active ? { "data-aronia": editableRef(entry.id, entry.locale, path) } : {};
 }
 
-/** The attributes for a field of a component in an entry (`sections[k:7Hq2].headline`), when `active`. */
+/**
+ * The attributes for a field of a component in an entry (`sections[k:7Hq2].headline`), when `active`. A shared
+ * component's fields are its own entry's: they are addressed there, from its root (`{ref}:{locale}:headline`), in the
+ * locale its document was read in (the entry's when the read doesn't say).
+ */
 export function editableComponentAttributes<E extends EditableEntry, F extends ComponentField<E>, C extends ComponentIn<E, F> & EditableComponent>(
   entry: E,
   field: F,
@@ -58,5 +66,8 @@ export function editableComponentAttributes<E extends EditableEntry, F extends C
   path: FieldPath<C>,
   active: boolean,
 ): EditableAttributes {
-  return active ? { "data-aronia": editableRef(entry.id, entry.locale, `${field}[k:${component.key}].${path}`) } : {};
+  if (!active) return {};
+  const shared = component.sys?.ref;
+  if (shared) return { "data-aronia": editableRef(shared, component.sys?.locale ?? entry.locale, path) };
+  return { "data-aronia": editableRef(entry.id, entry.locale, `${field}[k:${component.key}].${path}`) };
 }

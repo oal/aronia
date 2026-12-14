@@ -180,7 +180,7 @@ export interface ComponentLike {
 export interface ComponentNode<C extends ComponentLike> {
   type: "component";
   /** A shared component (a standalone component entry) also carries `ref`, its entry's id, and `sys.ref`. */
-  attrs: { key: string; componentType: C["type"]; fields: C["fields"]; ref?: string; sys?: { ref: string | null } };
+  attrs: { key: string; componentType: C["type"]; fields: C["fields"]; ref?: string; sys?: { ref: string | null; locale?: string } };
 }
 
 /** Every node type except the document. */

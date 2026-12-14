@@ -276,8 +276,9 @@ public sealed class Component<T> : IEquatable<Component<T>>, IComponentValue whe
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static Component<T> FromShared(Type sharedType, Guid entryId, string? key) => new(sharedType, entryId, key, default);
 
-    /// <summary>A shared component as read, with its entry's fields.</summary>
-    internal static Component<T> FromShared(Type sharedType, Guid entryId, string? key, T? value) => new(sharedType, entryId, key, value);
+    /// <summary>A shared component as read, with its entry's fields and the locale of its document.</summary>
+    internal static Component<T> FromShared(Type sharedType, Guid entryId, string? key, T? value, string? locale) =>
+        new(sharedType, entryId, key, value) { SharedLocale = locale };
 
     /// <summary>The component's key, or null for one that hasn't been saved yet.</summary>
     public string? Key { get; }
@@ -296,6 +297,13 @@ public sealed class Component<T> : IEquatable<Component<T>>, IComponentValue whe
     /// <summary>The component type of the shared entry.</summary>
     [JsonIgnore]
     public Type? SharedType { get; }
+
+    /// <summary>
+    /// The locale of a shared component's document as read (its <c>sys.locale</c>: the reading locale, or one from its
+    /// fallback chain); null for one being authored. Not part of equality, never written back.
+    /// </summary>
+    [JsonIgnore]
+    public string? SharedLocale { get; private init; }
 
     public bool IsShared => SharedEntryId is not null;
 
@@ -374,4 +382,7 @@ public interface IComponentValue
     Guid? SharedEntryId { get; }
 
     Type? SharedType { get; }
+
+    /// <summary>The locale of a shared component's document as read; null for an embedded one and one being authored.</summary>
+    string? SharedLocale => null;
 }

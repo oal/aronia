@@ -11,6 +11,7 @@
     <Picture Source="Entry.Hero" Preset="card" Sizes="50vw" Priority Class="hero" />
     <RichTextView Value="Entry.Body" Field="@nameof(Story.Body)" Class="body" />
     <ComponentItem Value="Entry.Fact" Field="@nameof(Story.Fact)" />
+    <ComponentItem Value="Entry.Feature" Field="@nameof(Story.Feature)" />
     @if (Entry.Author?.Entry is { } author)
     {
         <address>@author.Name, edited by @author.Editor?.Entry?.Name</address>

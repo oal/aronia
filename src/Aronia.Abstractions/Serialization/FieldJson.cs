@@ -409,7 +409,7 @@ public static class FieldJson
         {
             // As read, a shared component carries its entry's fields; a stored one only its reference.
             var value = item["fields"] is JsonObject sharedFields ? Inside(key, type, sharedFields, f => read(type, f)) : default;
-            return Component<T>.FromShared(sharedType(type), Guid.Parse(sharedId.GetValue<string>()), componentKey, value);
+            return Component<T>.FromShared(sharedType(type), Guid.Parse(sharedId.GetValue<string>()), componentKey, value, (string?)item["sys"]?["locale"]);
         }
         return new Component<T>(Inside(key, type, item["fields"] as JsonObject ?? [], f => read(type, f)), componentKey);
     }

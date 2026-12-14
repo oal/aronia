@@ -299,7 +299,7 @@ async function preview() {
   const focused = () => page.evaluate(() => document.activeElement?.closest('[data-path]')?.getAttribute('data-path') ?? null);
   for (const [what, region, field] of [
     ['the summary', site.locator('.article-header .summary'), /^summary$/],
-    ['a listed component\'s headline', site.locator('section.hero h2'), /^sections\[k:[^\]]+\]\.headline$/],
+    ['a listed component\'s headline', site.locator('section.hero h2').first(), /^sections\[k:[^\]]+\]\.headline$/],
     ['a listed quote', site.locator('.sections .quote p'), /^sections\[k:[^\]]+\]\.text$/],
     ['the fact box\'s title', site.locator('.fact-box h2'), /^factBox\.title$/],
     ['a quote inside the text', site.locator('.body .quote p'), /^body.*text$/],
@@ -309,6 +309,22 @@ async function preview() {
   }
   await page.screenshot({ path: `${SHOTS}/preview-${where}.png` });
   ok('a click on the page opens its field, also in a list of components and inside rich text');
+
+  // A shared component's fields are its own entry's: a click on one opens that entry's form at the field.
+  const lent = await author('POST', 'entries', { type: 'hero', fields: { headline: `A shared banner (${where})` } });
+  const lentId = lent.entry.id;
+  await author('POST', `entries/${lentId}/publish`);
+  await author('PATCH', `entries/${entry}`, { locale: 'en', set: { sections: [...(await draft()).sections, { type: 'hero', sys: { ref: lentId } }] } });
+  const lentRegion = site.locator('section.hero h2', { hasText: `A shared banner (${where})` });
+  await until(async () => 'the pane doesn\'t show the shared banner', async () => (await lentRegion.count()) === 1);
+  expect((await lentRegion.getAttribute('data-aronia')) === `${lentId}:en:headline`, `the shared banner is addressed ${await lentRegion.getAttribute('data-aronia')}`);
+  await lentRegion.click();
+  await until(async () => `a click on the shared banner went to ${page.url()}, focusing ${await focused()}`,
+    async () => page.url().includes(`/admin/entries/${lentId}`) && (await focused()) === 'headline', 15);
+  ok('a click on a shared component opens its own entry at the field');
+  await page.goto(`${ADMIN}/admin/entries/${entry}?locale=en`);
+  await heading.waitFor({ timeout: 15_000 });
+  await ready();
 
   // Editing in place: the form and the draft get it, and the page is rendered with it.
   const inPlace = async (region, text, key, reads) => {
@@ -325,7 +341,7 @@ async function preview() {
     expect((await textOf(region)).endsWith(text.trim()), `rendered again, the page reads ${await textOf(region)}`);
   };
   await inPlace(h1, ' (on the page)', 'Enter', async () => (await draft()).heading);
-  await inPlace(site.locator('section.hero h2'), ' now', 'Enter', async () => (await draft()).sections.find((s) => s.type === 'hero').fields.headline);
+  await inPlace(site.locator('section.hero h2').first(), ' now', 'Enter', async () => (await draft()).sections.find((s) => s.type === 'hero').fields.headline);
   ok('editing in place, the heading and a listed component\'s headline');
   // Inside the rich text the quote is edited in the form; the page follows.
   await site.locator('.body .quote footer').click();

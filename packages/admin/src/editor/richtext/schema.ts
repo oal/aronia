@@ -246,7 +246,7 @@ export interface ComponentAttrs {
   componentType?: string;
   fields?: { [key: string]: unknown };
   ref?: string;
-  sys?: { ref: string | null };
+  sys?: { ref: string | null; locale?: string };
 }
 
 function parseFields(raw: string | null): { [key: string]: unknown } {
@@ -273,7 +273,7 @@ function componentNode(view: NodeViewRenderer | null) {
         componentType: hidden<string | undefined>(undefined),
         fields: hidden<{ [key: string]: unknown } | undefined>(undefined),
         ref: hidden<string | undefined>(undefined),
-        sys: hidden<{ ref: string | null } | undefined>(undefined),
+        sys: hidden<{ ref: string | null; locale?: string } | undefined>(undefined),
       };
     },
     parseHTML() {

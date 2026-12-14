@@ -8,7 +8,7 @@ namespace Aronia.Razor;
 
 /// <summary>
 /// The entry (and where in it) that fields are addressed in for editing on the page: the page's entry, then each
-/// component's place in it. None for a shared component, which is edited in its own entry.
+/// embedded component's place in it; a shared component's own entry, from its root.
 /// </summary>
 internal sealed record EditScope(Guid Entry, string Locale, string Prefix)
 {
@@ -130,8 +130,8 @@ public abstract class ComponentView<T> : SiteComponent where T : IComponent
     public string? Key { get; set; }
 
     /// <summary>
-    /// The attributes that make an element open a field in the admin's preview pane. Null outside a preview, and for a shared
-    /// component, which is edited in its own entry.
+    /// The attributes that make an element open a field in the admin's preview pane. Null outside a preview. A shared
+    /// component's fields are addressed in its own entry (<c>{id}:{locale}:headline</c>), which the admin opens.
     /// </summary>
     protected IReadOnlyDictionary<string, object>? Edit(Expression<Func<T, object?>> field) => EditHere(field);
 }

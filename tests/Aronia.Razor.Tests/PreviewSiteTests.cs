@@ -110,11 +110,11 @@ public sealed class PreviewSiteTests
         Assert.Contains("aronia-preview", script.Text, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.NotModified, (await host.GetAsync("/__aronia/preview/overlay.js", headers: ("If-None-Match", script.Header("ETag")!))).Status);
 
-        // Components by key, down through the ones that hold them; a shared one is edited in its own entry. A listing's items are their own.
+        // Components by key, down through the ones that hold them; a shared one's fields are its own entry's, from its root. A listing's items are their own.
         var home = await host.GetAsync("/en?aronia_slot=" + Slot, headers: Cookie(entered));
         Assert.Contains($"<h2 data-aronia=\"{Id("home")}:en:sections[k:own].text\">", home.Text, StringComparison.Ordinal);
         Assert.Contains($"data-aronia=\"{Id("home")}:en:sections[k:cols].items[k:deep].text\"", home.Text, StringComparison.Ordinal);
-        Assert.Matches("<section id=\"lent\"><h2>", home.Text);
+        Assert.Contains($"<section id=\"lent\"><h2 data-aronia=\"{Id("shared")}:en:text\">", home.Text, StringComparison.Ordinal);
         Assert.Contains($"data-aronia=\"{Id("jam")}:en:heading\"", home.Text, StringComparison.Ordinal);
 
         // Everyone else has the published page, a tab beside the pane included.
@@ -124,6 +124,34 @@ public sealed class PreviewSiteTests
         var missing = await host.GetAsync("/en/nothing?aronia_slot=" + Slot, headers: Cookie(entered));
         Assert.Equal((HttpStatusCode.NotFound, "private, no-store"), (missing.Status, missing.Header("Cache-Control")));
         Assert.Contains("<aronia-preview", missing.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_shared_components_view_addresses_its_own_entry_in_the_locale_its_document_was_read_in()
+    {
+        // A story with the English-only shared banner in a component field and in its rich text, in English and Norwegian.
+        const string Shared = """
+            "feature": { "type": "banner", "key": "feat", "ref": { "$key": "shared" } },
+            "body": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "Text" } ] },
+              { "type": "component", "attrs": { "componentType": "banner", "key": "inline", "ref": { "$key": "shared" } } } ] }
+            """;
+        await using var host = await StartAsync();
+        await host.SeedAsync(Page("story", "pickle", "home", "Pickle", Shared), Variant("home", "nb", "hjem", "Hjem"),
+            $$"""{ "set": { "$key": "pickle" }, "locale": "nb", "fields": { "slug": "sylteagurk", "heading": "Sylteagurk", {{Shared}} } }""");
+        var token = await TokenAsync(host);
+        var banner = $"<section id=\"feat\"><h2 data-aronia=\"{Id("shared")}:en:text\">";
+        var inline = $"<section id=\"inline\"><h2 data-aronia=\"{Id("shared")}:en:text\">";
+
+        foreach (var (locale, path, story) in new[] { ("en", "/en/pickle", "en"), ("nb", "/nb/sylteagurk", "nb") })
+        {
+            var entered = await EnterAsync(host, token, path, locale: locale);
+            var page = await host.GetAsync(entered.Header("Location")!, headers: [Cookie(entered), ("Sec-Fetch-Dest", "iframe")]);
+            Assert.Equal(HttpStatusCode.OK, page.Status);
+            Assert.Contains($"<h1 data-aronia=\"{Id("pickle")}:{story}:heading\">", page.Text, StringComparison.Ordinal);
+            // Through ComponentItem and RichTextView: the shared entry's own address, in English, the locale its document was read in.
+            Assert.Contains(banner, page.Text, StringComparison.Ordinal);
+            Assert.Contains(inline, page.Text, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

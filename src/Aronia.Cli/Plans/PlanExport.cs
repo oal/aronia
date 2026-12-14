@@ -282,10 +282,10 @@ internal static class PlanExport
                 return new JsonObject(link.Where(p => p.Key is not ("url" or "locale") && !(p.Key is "anchor" or "query" && p.Value is null))
                     .Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes))));
             case JsonObject obj:
-                if (obj["sys"] is JsonObject { Count: 1 } sys && sys["ref"] is JsonValue shared && shared.TryGetValue<string>(out var sharedId))
+                if (obj["sys"] is JsonObject sys && sys.All(p => p.Key is "ref" or "locale") && sys["ref"] is JsonValue shared && shared.TryGetValue<string>(out var sharedId))
                 {
                     // A shared component: its entry is a reference like any other (a plan's { $key } where it has one), and the
-                    // fields read with it are that entry's, so they're left out.
+                    // fields read with it are that entry's, so they're left out (with the locale they were read in).
                     references.Add(sharedId);
                     var sharedRef = JsonValue.Create(sharedId);
                     nodes.Add(sharedRef);
