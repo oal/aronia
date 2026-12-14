@@ -31,7 +31,7 @@ This page describes v1. The roadmap lists what v0 leaves out.
 | **Front-end developer** | Generated TS types, `@aronia-cms/*` SDK and adapters, the Query API | Full SSR, precise types (no `unknown`), preview and visual editing that just work, cache invalidation |
 | **Coding agent** (Claude Code etc.) | CLI, the stdio MCP from the CLI, the skill | Machine-readable everything, dry runs, typed refusals, round-trippable values |
 | **Editor's assistant** (Claude, ChatGPT, …) | The remote MCP server, as the editor | Acting with the editor's rights, drafts and changesets for review, previews |
-| **Editor** | The admin (v2, [13](13-admin.md)); their assistant | Changesets, preview, safe publishing, history |
+| **Editor** | The admin (v2, [13](13-admin.md)); their assistant, or the admin's own (M22, [08](08-agents.md#the-admin-assistant-m22)) | Changesets, preview, safe publishing, history |
 | **Operator** | Container image, config, Postgres | One process, health checks, OpenTelemetry, backups, upgrades without surprises |
 
 ## Goals
@@ -76,8 +76,8 @@ This page describes v1. The roadmap lists what v0 leaves out.
    environment sync.
 10. **Postgres is the platform.** In production you need Postgres plus somewhere to store blobs. No Redis,
     no message broker and no search cluster are required.
-11. **A small core with explicit non-goals.** No commerce, no GraphQL writes, no embedded AI chat, and no
-    admin-authored code.
+11. **A small core with explicit non-goals.** No commerce, no GraphQL writes, no conversations stored by the host,
+    and no admin-authored code.
 
 ## Scope (v1 core)
 
@@ -97,7 +97,7 @@ This page describes v1. The roadmap lists what v0 leaves out.
 - A front end in .NET for teams without Node, equal to the others: static Razor components in an Aronia host (M19,
   [07 Frontend](07-frontend.md#the-razor-front-end-m19)). Headless use is unchanged by it.
 - CLI (a .NET tool and a native single-file binary), plans, export/import, environment sync.
-- MCP server (remote, with OAuth) and a stdio MCP from the CLI.
+- MCP server (remote, with OAuth) and a stdio MCP from the CLI. After v2, an optional assistant in the admin (M22).
 - Identity: built-in users with passkeys, OIDC sign-in, an OAuth 2.1 authorization server, roles and grants.
 - Event log, webhooks, Postgres-backed jobs, full-text search, optional vector search.
 
@@ -110,8 +110,11 @@ These are deliberate. Each one is a common source of scope creep and of bugs in 
 - **GraphQL writes.** GraphQL is read-only. Writes have dry runs, changesets and confirmations, and those belong
   to the operation catalog. A GraphQL surface with its own resolvers and access checks drifts from the REST one; Aronia's runs on
   the shared query engine. See [ADR 0017](../adr/0017-one-query-engine-rest-and-graphql.md).
-- **An embedded AI chat** with conversation storage. Agents connect through MCP, and the admin may host an MCP
-  client later.
+- **Conversations stored by the host, and prompts written in the admin.** Agents connect through MCP. The admin's own
+  assistant (M22, optional, on a model the host configures) keeps its conversation in the browser tab and leaves its
+  work in a changeset; the host stores only usage counts, and the site's instructions to it are deployed with the host
+  ([ADR 0034](../adr/0034-the-admin-assistant-runs-in-the-host.md)). An assistant's memory, saved prompts and
+  instructions edited in the admin would be content and code the host keeps without the rules either has.
 - **Admin-authored code** (JS validators, scripts). Validation is C#.
 - **Runtime-defined content types** and a visual schema builder.
 - **Hard multi-tenant isolation.** The schema leaves room for it but doesn't implement it. See

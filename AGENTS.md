@@ -73,7 +73,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   on its own. Give inputs nullable properties instead of initializers (`int? Limit`): the source-generated JSON
   contract sets every init-only property. A new typed reason needs an entry in `ReasonCatalog`.
 - Authorization lives in the executor's policy (scopes, then permissions: the operation's, its `Permissions`, and
-  `IRequiresPermissions` on the input); field permissions are checked in `EntryWrites.CheckFieldPermissions`. Don't
+  `IRequiresPermissions` on the input); field permissions are checked in `EntryWrites.CheckFieldWrites`. Don't
   check rights in handlers or endpoints. Confirmation (`ctx.RequireConfirmation`) is for rules that need what a dry run
   showed to be confirmed; it is not a boundary.
 - Grant limits (M21-A, [09](docs/spec/09-security.md#grant-limits-m21)): the executor checks a permission against what
@@ -819,6 +819,6 @@ first page is the site root `/`.
   second shape.
 - **Keep examples generic.** Use made-up hosts (`example.com`, `docs.example.org`) and generic content (articles,
   authors, landing pages). Never name a client or real site.
-- **Out of scope unless the spec changes:** commerce, GraphQL mutations, an embedded AI chat, search analytics, admin-authored
-  scripts, runtime-defined content types, and hard multi-tenant isolation. See
-  [01 Vision and scope](docs/spec/01-vision-scope.md#non-goals).
+- **Out of scope unless the spec changes:** commerce, GraphQL mutations, conversations stored by the host (the admin
+  assistant, M22, keeps them in the browser tab), search analytics, admin-authored scripts, runtime-defined content
+  types, and hard multi-tenant isolation. See [01 Vision and scope](docs/spec/01-vision-scope.md#non-goals).

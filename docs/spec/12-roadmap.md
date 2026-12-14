@@ -206,6 +206,21 @@ research in [subtree-access.md](../research/subtree-access.md)). Designed with M
 | M21-A | **Limits in the core** (done) | `grants` limits (site, subtree by page id, types, locales, own entries) from configuration and storage; the one check over an entry's place in the layer written, in the executor's policy; moves and route-anchoring references at both ends; changeset publish and approval for every entry; no escalation when giving grants; `access.mine` filled in; the authorization matrix and the property suite with limited actors | An author limited to `/blog` writes, moves and publishes there and in mounted collections under it, and is refused moving a page out, publishing a changeset holding a page outside it, approving one, or giving a wider grant, through every surface |
 | M21-B | **The admin** (done) | Read-only pages outside an actor's limits in the tree and the editor (from the core's per-entry `rights`); grant limits in People and the invitation; M21-A's verification fixes (`M21AFixTests`) | An administrator limits an author to a subtree from People, and the author sees the rest of the tree read-only |
 
+## The admin assistant (M22)
+
+An agent built into the admin, for editors who don't bring an assistant of their own, and a full-screen preview to
+watch its work in ([08](08-agents.md#the-admin-assistant-m22), [13](13-admin.md#the-assistant-m22),
+[ADR 0034](../adr/0034-the-admin-assistant-runs-in-the-host.md),
+[ADR 0035](../adr/0035-the-assistant-writes-in-its-own-changeset.md)). Optional
+(`Aronia.Assistant`), on a model and key the host configures, with no conversation stored by the host. Designed; not
+started.
+
+| # | Phase | Contents | Done when |
+|---|---|---|---|
+| M22-A | **Full-screen preview** | `/admin/preview` with the pane's frame at the window's size, the bar (layer, locale, path, devices, Edit, Exit, folding), following navigation in the address, editing on the page through a formless editor session, `aronia:point` in the overlay; stories, en and nb, axe | An editor opens a changeset in full screen, walks the site in it, edits a heading on the page, and lands back where they were with Exit, in `scripts/e2e-admin.sh` |
+| M22-B | **The assistant** | `Aronia.Assistant` (`AddAssistant()`, the named models, the `anthropic` and `openai` clients over HTTP through `SafeHttp`, the loop with the session checked at every step, the turn endpoint for session-bound tokens with its request checks and events, `AssistantRules`, `[McpTool]`'s `Assistant` and `list_tree`, a `named` changeset per conversation with the target set by the loop, confirmations answered with the host's token, the person's own leases not counting, the step limit, budgets, `assistant_usage` and its prune job, the `assistant` rate policy, `assistant.use`, restored mode, the request layout for prompt caching and its byte tests); `[PersonalData]` left out of the assistant's entry reads; `ScriptedChatClient`; the panel in the admin with the changeset card, Keep or Abandon, and live refresh | On the scripted model, an editor asks for three articles' summaries to be shortened and an old page moved under another, sees the changes in the form and the pane as they land, applies the move's confirmation, and publishes the changeset; a second conversation gets a changeset of its own, and an author's email read through `get_entry` is never in a request to the model |
+| M22-C | **The assistant in full screen** | The panel over the full-screen preview, pointing at an element and its context, the preview following the conversation's changeset; M22-B's verification fixes | An editor points at a page's heading in full screen, asks for it to be shorter, and watches the page change, in the `m22` flow |
+
 ## After v1
 
 | After v1 | v1 instead |
@@ -222,6 +237,7 @@ research in [subtree-access.md](../research/subtree-access.md)). Designed with M
 | Native binaries for macOS on Intel (osx-x64) | `dotnet tool install -g Aronia.Cli`; GitHub's Intel macOS runners are being retired |
 | Validation hooks: type validators (`IValidator<T>`), changeset validators (`IChangesetValidator`) and `IBeforeSave<T>` with its `sideEffects` ([04](04-schema.md#validation), [10](10-platform.md#modules)) | The declarative attributes; a rule they can't express in a module operation; `sideEffects` is always empty |
 | Agent guidance with `[AiInstructions("…")]` in `describe_schema` and tool hints ([04](04-schema.md#editor-and-query-metadata)) | `[Display]`'s descriptions in the manifest, which `describe_schema` returns, and `Aronia:Mcp:Instructions` |
+| Admin extensions: plugin field editors (`[Editor("key")]`), then modules' pages, panels and palette actions, on a public versioned API ([13](13-admin.md#later)) | The admin's own editors; modules' operations reach the admin through the catalog and the System section; the assistant's UI is the admin's own (M22) |
 | The module model API: `IAroniaModule` and `AddModule<T>()`, `ConfigureModel<T>(t => t.AllowChild<…>())`, content types, field types and migrations from a module ([10](10-platform.md#modules)) | `cms.AddOperations`, `cms.AddJob`, `IAroniaEndpoints`, a startup task for a module's own tables, and a builder extension method that bundles them; one content model per host with the built-in field kinds |
 
 Not cut from v1, though they look like extras:
@@ -265,3 +281,4 @@ Answers become spec changes or ADRs.
 | What is v1 for? | v1 is the production cut. v0 comes first as a dogfood cut with no production promise. | This page |
 | Admin technology: React with TanStack, or Blazor? | React with TanStack, for the admin and M8's review and approval UI: it reuses the front-end packages (rich text, preview, `editable`) and matches TanStack Start. It ships as a static bundle served by the host, on the Authoring API only. | [ADR 0024](../adr/0024-admin-on-react-and-tanstack.md) |
 | A front end in .NET, without Node? | Yes: static Razor components in an Aronia host, reading the query engine in process, equal to the other front ends (M19). Headless stays as it is. | [ADR 0031](../adr/0031-razor-front-end-reads-in-process.md) |
+| An assistant built into the admin? | Yes, optional (`Aronia.Assistant`, M22): the loop in the host on a model the host configures, the conversation in the browser tab, its work in a changeset per conversation that a person publishes, personal data withheld. 01's non-goal narrowed to conversations stored by the host and prompts written in the admin. | [ADR 0034](../adr/0034-the-admin-assistant-runs-in-the-host.md), [ADR 0035](../adr/0035-the-assistant-writes-in-its-own-changeset.md) |

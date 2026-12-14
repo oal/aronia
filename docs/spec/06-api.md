@@ -609,7 +609,9 @@ authenticated, for MCP too):
   `graphql`: 3 000 per actor, 1 200 per network; `authoring`: 1 200 per actor, 12 000 per client, 300 per network;
   `identity` (every `/oauth/*` and `/auth/*` endpoint, the sign-in, consent, device and account pages, the metadata
   documents): 300 per network; `mcp`: 600 per actor, 6 000 per client, 120 per network; `cimd` (fetching a Client ID
-  Metadata Document): 30 per host fetched from. The window is `Aronia:RateLimits:Window` (a minute; fixed windows).
+  Metadata Document): 30 per host fetched from. *M22, designed:* `assistant` (`Aronia:RateLimits:Assistant`, the admin
+  assistant's turns, [08](08-agents.md#the-admin-assistant-m22)): 20 per actor. The window is `Aronia:RateLimits:Window`
+  (a minute; fixed windows).
 - **Keys.** A request with a valid Aronia token **that the policy's API accepts** counts against its **actor** (the
   user; a token without a user is its own actor) and its **client** (the client the token names: an OAuth client, the
   CLI, a personal token's `client`); one without such a token counts against its **network**: an IPv4 address, or an

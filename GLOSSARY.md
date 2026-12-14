@@ -390,6 +390,17 @@ _Avoid_: App, integration
 The combination of user and client behind an action, as recorded in the event log.
 _Avoid_: Principal, author (for the recorded identity)
 
+**Admin assistant**:
+The optional agent built into the admin (M22): a person asks it in words, it does content work as their own client
+(`aronia-assistant`) in a changeset per conversation, on a model the host configures, and the person publishes. Its
+conversation lives in the browser tab; the host keeps only usage counts.
+_Avoid_: Chat, copilot, AI (as a name for it), bot
+
+**Conversation**:
+The messages between a person and the admin assistant in one browser tab, sent with every turn and kept nowhere else.
+Its lasting record is the changeset it wrote.
+_Avoid_: Thread, session (a signed-in browser), chat history
+
 **Role**:
 A named set of permissions that is granted to users.
 _Avoid_: Group (fine for identity-provider groups that map to roles)
