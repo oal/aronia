@@ -52,13 +52,16 @@ describe("the shell", () => {
     expect(document.title).toBe("Home · Aronia");
   });
 
-  it("signs out from the person's menu", async () => {
+  it("signs out from the person's menu, forgetting the changeset the tab works in", async () => {
+    sessionStorage.setItem("aronia:working-in", "0195f3b0-0000-7000-8000-00000000c501");
     const fake = fakeHost(() => undefined);
     renderAt("/admin/", fake);
     fireEvent.click(await screen.findByRole("button", { name: /Ola Nordmann/ }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
     await waitFor(() => expect(fake.calls.some((c) => c.path === "/auth/signout")).toBe(true));
     await waitFor(() => expect(fake.navigated).toEqual(["/auth/signin?return=%2Fadmin%2F"]));
+    // The next sign-in starts in the shared draft.
+    expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
   });
 
   it("hides the site switcher with one site, and remembers the choice per tab with two", async () => {

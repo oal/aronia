@@ -54,7 +54,7 @@ export function ContentTree({
 }) {
   const { t } = useI18n();
   const navigate = useNavigate();
-  const { changeset } = useWorkingIn();
+  const { changeset, checking } = useWorkingIn();
   useDocumentTitle(t("content.tree.title"));
   useBreadcrumbs([{ label: t("nav.content"), to: "/content" }, { label: t("content.tree.title") }]);
   const access = useAccess();
@@ -86,7 +86,7 @@ export function ContentTree({
           {t("content.tree.showDeleted")}
         </CheckboxField>
       </div>
-      {deleted ? <DeletedPages model={model} site={site} changeset={changeset} /> : <PageTree key={`${site}|${changeset ?? ""}|${locale ?? ""}`} model={model} scope={{ site, changeset, locale }} initialExpanded={initialExpanded} />}
+      {checking ? <Loading label={t("common.loading")} /> : deleted ? <DeletedPages model={model} site={site} changeset={changeset} /> : <PageTree key={`${site}|${changeset ?? ""}|${locale ?? ""}`} model={model} scope={{ site, changeset, locale }} initialExpanded={initialExpanded} />}
       <NewEntryDialog isOpen={creating} onClose={() => setCreating(false)} types={topTypes} scope={scope} parent={{ id: null, label: t("content.tree.topLevel") }} heading={t("content.tree.newTop")} />
     </div>
   );
