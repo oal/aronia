@@ -443,12 +443,14 @@ change, and Razor can do nothing the Query API can't.
 - Templates are found again on hot reload, so a template added under `dotnet watch` shows without a restart.
 - **Name a template `{Type}Template.razor` and a component view `{Type}View.razor`** (`ArticleTemplate`, `QuoteView`), as
   the sample site does. A Razor component is a class named after its file, so `Templates/Article.razor` would be a class
-  `Article` that hides the model's `Article` inside it (`PageTemplate<Article>` would name the component itself). For the
-  same reason, avoid model types named like `Aronia.Razor`'s own components (`PageHead`, `SiteHead`, `PageView`,
-  `Picture`, `RichTextView`, `ComponentList`) and its other public types (`PageTemplate`, `ComponentView`,
-  `SiteComponent`, `SiteRequest`, `SitePageResult`, `PreviewSession`, `NotFoundTemplate`, `ErrorTemplate`), or name one
-  with its namespace where both are imported. Templates and views also have `Entry`, `Value`, `Page` and `Site` as
-  members, which a model type of that name gives way to in expressions.
+  `Article` that hides the model's `Article` inside it (`PageTemplate<Article>` would name the component itself). Where
+  that name is taken, pick another that says what the template is: the starter's model type `Page` would give
+  `PageTemplate`, which is `Aronia.Razor`'s base class, so its template is `StandardPage.razor`. For the same reason,
+  don't give model types the names of `Aronia.Razor`'s public types, for example its components (`PageHead`, `SiteHead`,
+  `PageView`, `Picture`, `RichTextView`, `ComponentList`) or `PageTemplate`, `ComponentView`, `SiteComponent`,
+  `SiteRequest` and `RichTextNode`; or write the model type with its namespace where both are imported. Templates and
+  views also have members, such as `Entry`, `Value`, `Key`, `Page`, `Site`, `Request`, `UrlOf`, `Edit` and `JsonLd`,
+  which a model type of the same name gives way to in expressions.
 - **The site owns its document** (`App.razor`) and layouts. Aronia supplies the parts: the page head (title,
   description, canonical URL, `hreflang`, `noindex`, [structured data](#structured-data)), `Picture`,
   `RichTextView`, `ComponentList` and the preview scripts. Scoped CSS, slots (`RenderFragment`) and injected services are Razor's own.

@@ -35,6 +35,10 @@ public sealed class TypedReadTests : IDisposable
     [Include(nameof(Byline.Person))]
     private sealed class BylineView;
 
+    private sealed class AnyPageTemplate;
+
+    private sealed class EntryTemplate;
+
     private static readonly ReadIncludes Includes = ReadIncludes.From([(typeof(Essay), typeof(EssayTemplate)), (typeof(Byline), typeof(BylineView))]);
 
     private const string EssaySelect = "*,author{*,company{*}},related{*,...gallery{*,curator{*}}},credits{*,publisher{*}}," + PartsSelect;
@@ -169,6 +173,19 @@ public sealed class TypedReadTests : IDisposable
         Assert.Contains("""[Include("Person", "Company")] to the component view of Byline (BylineView)""",
             Missing(() => ((Byline)whole.Parts[0].Value!).Person!.Entry!.Company!.Entry).Message, StringComparison.Ordinal);
         Assert.Contains("""[Include("Author", "Parts", "Person")]""", Missing(() => ((Byline)whole.Author.Entry!.Parts[0].Value!).Person!.Entry).Message, StringComparison.Ordinal);
+        // A read by id or a singleton doesn't take the template's includes: the include goes in the read.
+        var read = (await site.EntryAsync<Essay>(Id("ridge"), cancellationToken: Ct))!.Entry;
+        var byId = Missing(() => read.Author.Entry);
+        Assert.Contains("""name it in the read (include: ["Author"])""", byId.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("template", byId.Message, StringComparison.Ordinal);
+        var settings = (await site.SingletonAsync<ReadingSettings>(cancellationToken: Ct))!.Entry;
+        Assert.Contains("""name it in the read (include: ["Contact"])""", Missing(() => settings.Contact!.Entry).Message, StringComparison.Ordinal);
+        // A type without a template of its own names the one for the nearest interface it has.
+        var fallback = await OpenAsync(host, includes: ReadIncludes.From([(typeof(IEntry), typeof(EntryTemplate)), (typeof(IPage), typeof(AnyPageTemplate)), (typeof(Essay), typeof(EssayTemplate))]));
+        var gallery = (Gallery)Assert.IsType<ResolvedPage>(await fallback.ResolveAsync("/en", Ct)).Page.Entry;
+        Assert.Contains("""[Include("Curator")] to the template of Gallery (AnyPageTemplate)""", Missing(() => gallery.Curator!.Entry).Message, StringComparison.Ordinal);
+        var ridge = (Essay)Assert.IsType<ResolvedPage>(await fallback.ResolveAsync("/en/ridge", Ct)).Page.Entry;
+        Assert.Contains("""to the template of Essay (EssayTemplate)""", Missing(() => ridge.Editor!.Entry).Message, StringComparison.Ordinal);
         // A query says so in its own words.
         var listed = (await site.Query<Essay>().Where(e => e.Kind, EssayKind.Guide).ToListAsync(Ct))[0].Entry;
         Assert.Contains("""add .Include("Author") to the query""", Missing(() => listed.Author.Entry).Message, StringComparison.Ordinal);

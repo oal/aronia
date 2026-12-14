@@ -130,7 +130,7 @@ public sealed class SiteReader
         }
         var route = body["route"]!;
         var locale = (string)route["locale"]!;
-        if (Model.ReadEntry((JsonObject)body["entry"]!, selection, query: false, _includes) is not IPage page)
+        if (Model.ReadEntry((JsonObject)body["entry"]!, selection, query: false, template: true, _includes) is not IPage page)
         {
             return new ResolvedNothing(Fail.NotFound(NotFoundReason.Route, $"What is at '{path}' is of a type this host's model doesn't have.").Problem);
         }
@@ -241,7 +241,7 @@ public sealed class SiteReader
     private static readonly Selection s_sysOnly = SelectParser.Parse("sys");
 
     private EntryRead<T> Read<T>(JsonObject document, Selection selection, bool query) where T : class =>
-        new(document, (T)Model.ReadEntry(document, selection, query, _includes)!);
+        new(document, (T)Model.ReadEntry(document, selection, query, template: false, _includes)!);
 
     private static IReadOnlyList<IReadOnlyList<string>> Paths(IReadOnlyCollection<string>? include) =>
         include is null ? [] : [.. include.Select(p => p.Split('.'))];

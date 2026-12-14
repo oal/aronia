@@ -503,6 +503,7 @@ comes due.
     `entries.update`'s path, so forking, field permissions, validation, conflict checks and the undo call are the
     same as for any edit. Fields the version doesn't hold (added since) and placement stay as they are; a singleton's
     key never changes. Restoring is a draft write: nothing is published or changed in place.
+
 ## Sharing fields between types
 
 Content types are C# records, and three plain C# tools let several of them share fields or be treated alike. None of
@@ -511,8 +512,9 @@ them is a concept of its own: the manifest lists each content type with all of i
 - **An abstract base record** shares fields. A content type takes every public field property of its base records, at
   any depth, with their attributes (`[Title]`, `[MaxLength]`, `[Localized]`, …), the root of the chain's first and its
   own last. The base itself carries no `[Page]`, `[Entry]` or `[Component]` attribute and isn't a content type (an
-  attributed abstract type is `ARN0016`, since Aronia can't construct it). A field is declared once in the chain: a
-  property a derived record declares again (`new`) is still the base's field, with the base's attributes.
+  attributed abstract type is `ARN0016`, since Aronia can't construct it). Declare a field once in the chain: don't
+  declare a base's field again in a derived record. A `new` property isn't a field of its own (the manifest keeps the
+  base's), and the generated code reads and writes the `new` member, so the base's property keeps its default.
 
   ```csharp
   public abstract record Content : IEntry
@@ -556,9 +558,10 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   A standalone component is shared through a `Component<T>` or `Components<T>` field, never a `Ref<T>`: references
   point to entries of entry and page types, and `Ref<T>` to a component type is `ARN0020`. In C#,
   `Component<T>.Shared<THero>(id)` is a shared one (`IsShared`, `SharedEntryId`), and reading it gives the entry's
-  fields as `Value`. A shared component has no URL, doesn't appear in listings and is read only as part of the entries
-  that use it: content that pages reference and that should have its own URL, its own listing or a life of its own
-  (an author, a product, a downloadable report) belongs in an entry type, referenced with `Ref<T>`.
+  fields as `Value`. A standalone component entry can be read by id and listed by its type, but it has no route
+  pattern, so it has no URL and `resolve` never returns it. Content that pages reference and that should have its own
+  URL, or be a reference target of its own (an author, a product, a downloadable report), belongs in an entry or page
+  type, referenced with `Ref<T>`.
 - **A components list holds components only.** To place an entry in one (an article among a page's sections), give
   the list a component that references it, such as a teaser with a `Ref<Article>` and the fields that frame it
   (a heading, a layout); the reference index sees it like any other reference.
@@ -781,7 +784,8 @@ their anchor ([Routes](#routes)).
 
 - **Tree pages** live in a site's tree. A site has one root page (a tree page with no parent), whose path is the
   locale prefix (`/`, or `/en` with a locale prefix); its slug isn't part of any path. Every other tree page appends
-  its slug to its parent's path, so it is published in a locale only when its parent has a route in that locale:
+  its slug to its parent's path, so it is published in a locale only when its parent has a canonical route (is live)
+  in that locale; a fallback route doesn't count:
   publishing a page's `nb` variant under a parent that is live in `en` only is `parentNotLive` (publish the parent's
   `nb` variant first, or in the same changeset). In a site that serves fallback routes, the parent's fallback route
   places the page's own fallback route, never a canonical one ([Fallback and routes](#fallback-and-routes)). A second root page

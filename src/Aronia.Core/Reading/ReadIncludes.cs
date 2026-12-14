@@ -43,14 +43,15 @@ public sealed class ReadIncludes
     }
 
     /// <summary>
-    /// The C# name of the class that renders <paramref name="model"/> (a template or a component view): the one made for
-    /// the type itself, else the only one for a type or interface it has; null when none (or several) does.
+    /// The C# name of the class that renders <paramref name="model"/> (a template or a component view), by the Razor front
+    /// end's rule: its own, else the one for the nearest interface or base type it has; null when none does, or when two
+    /// are equally near.
     /// </summary>
     internal string? RendererOf(Type model)
     {
-        var exact = Renderers.Where(r => r.Model == model).Select(r => r.Renderer).Distinct().ToList();
-        var found = exact.Count > 0 ? exact : [.. Renderers.Where(r => r.Model.IsAssignableFrom(model)).Select(r => r.Renderer).Distinct()];
-        return found.Count == 1 ? found[0].Name : null;
+        var fit = Renderers.Where(r => r.Model.IsAssignableFrom(model)).ToList();
+        var nearest = fit.Where(r => !fit.Any(o => o.Model != r.Model && r.Model.IsAssignableFrom(o.Model))).Select(r => r.Renderer).Distinct().ToList();
+        return nearest.Count == 1 ? nearest[0].Name : null;
     }
 
     internal IEnumerable<IReadOnlyList<string>> For(Type model) => Declared.Where(d => d.Model.IsAssignableFrom(model)).Select(d => d.Path);
