@@ -31,7 +31,7 @@ import {
   type Tree,
   type TreePage,
 } from "../src/index.js";
-import type { ComponentNode, RichText } from "@aronia-cms/richtext";
+import type { ComponentLike, RichText } from "@aronia-cms/richtext";
 
 // A schema in the shape aronia codegen writes, with every kind the builder distinguishes.
 type Hero = Component<"hero", { headline: string; background: AssetStub<"image"> | null; callToAction: Link | null }>;
@@ -78,7 +78,7 @@ interface Schema {
     author: {};
     tag: { label: "text" };
     image: {};
-    landingPage: { publishedOn: "date" };
+    landingPage: { publishedOn: "date"; slug: "text" };
     menu: {};
   };
   sorts: { article: "publishedOn" | "readingMinutes"; author: never; tag: "label"; image: never; landingPage: "publishedOn"; menu: never };
@@ -233,22 +233,18 @@ describe("component selects", () => {
     const query = cms.q.entries("article", { select: { body: { quote: { text: true }, hero: { background: { alt: true } } } } });
     expect(query.args.select).toBe("body{...hero{background{alt}},...quote{text}}");
     type Body = NonNullable<typeof query.__result>["items"][number]["fields"]["body"];
-    expectTypeOf<Body["type"]>().toEqualTypeOf<"doc">();
-    type Embedded = Extract<Body["content"][number], { type: "component" }>;
-    type QuoteNode = Extract<Embedded, { attrs: { componentType: "quote" } }>;
-    type HeroNode = Extract<Embedded, { attrs: { componentType: "hero" } }>;
-    expectTypeOf<QuoteNode["attrs"]["fields"]>().toEqualTypeOf<{ text: string }>();
-    expectTypeOf<HeroNode["attrs"]["fields"]>().toEqualTypeOf<{ background: Entry<"image", { alt: string | null }> | null }>();
-    // What it returns is still rich text the renderers take.
-    expectTypeOf<Body>().toExtend<RichText<{ type: string; fields: object }>>();
-    // Each node keeps its own type's fields (not a union of every type's).
-    expectTypeOf<Extract<RichText<Quote | Hero>["content"][number], { type: "component" }>>().toEqualTypeOf<ComponentNode<Quote> | ComponentNode<Hero>>();
+    expectTypeOf<Body>().toEqualTypeOf<
+      RichText<Component<"hero", { background: Entry<"image", { alt: string | null }> | null }> | Component<"quote", { text: string }>>
+    >();
+    // Still rich text a renderer infers its components from (as @aronia-cms/react's and astro's do).
+    const render = <C extends ComponentLike>(_value: RichText<C>, components: { [T in C["type"]]: (fields: Extract<C, { type: T }>["fields"]) => string }) => components;
+    const renderers = (body: Body) => render(body, { quote: (fields) => fields.text, hero: (fields) => fields.background?.fields.alt ?? "" });
+    expectTypeOf(renderers).returns.toHaveProperty("quote");
 
     const rest = cms.q.entries("article", { select: { body: { "*": true, hero: { headline: true } } } });
     expect(rest.args.select).toBe("body{*,...hero{headline}}");
     type RestBody = NonNullable<typeof rest.__result>["items"][number]["fields"]["body"];
-    type RestQuote = Extract<RestBody["content"][number], { attrs: { componentType: "quote" } }>;
-    expectTypeOf<RestQuote["attrs"]["fields"]>().toEqualTypeOf<Quote["fields"]>();
+    expectTypeOf<RestBody>().toEqualTypeOf<RichText<Component<"hero", { headline: string }> | Quote>>();
   });
 
   it("refuses component types the field doesn't allow, and rich text without components, at runtime", () => {
@@ -279,6 +275,8 @@ describe("listings over several types", () => {
     cms.q.entries(["article", "landingPage"], { sort: ["readingMinutes"] });
     // @ts-expect-error: kind is [Filterable] in article only
     cms.q.entries(["article", "landingPage"], { where: { kind: "story" } });
+    // @ts-expect-error: slug is filtered as a slug in article and as text in landingPage
+    cms.q.entries(["article", "landingPage"], { where: { slug: "hello" } });
     // @ts-expect-error: where.type narrows the listing, it never widens it
     cms.q.entries(["article", "landingPage"], { where: { type: "tag" } });
     cms.q.entries([]);

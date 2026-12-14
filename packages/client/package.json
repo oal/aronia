@@ -32,5 +32,13 @@
   "devDependencies": {
     "@0no-co/graphql.web": "1.3.4",
     "@aronia-cms/richtext": "workspace:*"
+  },
+  "peerDependencies": {
+    "@aronia-cms/richtext": "workspace:*"
+  },
+  "peerDependenciesMeta": {
+    "@aronia-cms/richtext": {
+      "optional": true
+    }
   }
 }

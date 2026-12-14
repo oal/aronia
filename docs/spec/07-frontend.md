@@ -260,8 +260,8 @@ generated `Schema`, with no `any`:
   generated `schema`, which `createClient` then needs.
 - `entries` lists one type or several in one sort and one cursor: `cms.entries(["article", "news"], { … })` is
   `GET /entries?type=article,news`. The result is a union of the types' entries, `select` takes per-type fragments
-  (`"...article": { … }`) as `resolve` does, and `where` and `sort` take only fields every listed type can filter and
-  sort on. `where: { type }` narrows such a listing to some of its types and never widens it to others.
+  (`"...article": { … }`) as `resolve` does, `where` takes only fields every listed type filters as the same kind, and
+  `sort` only fields every one can sort on (the host refuses any field whose kind or flags differ between them). `where: { type }` narrows such a listing to some of its types and never widens it to others.
 - `where` takes only `[Filterable]` fields, each with its kind's operators (text and slugs: comparisons, `startsWith`,
   `match`; numbers, dates, times, instants and enums: comparisons; decimals, booleans, references and assets:
   equality and `exists`; lists and reference lists: `contains` and `exists`), values typed by the field (an enum's

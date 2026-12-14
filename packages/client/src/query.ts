@@ -3,6 +3,7 @@
 // narrows the result, `where` takes only `[Filterable]` fields with their kind's operators, and `sort` only
 // `[Sortable]` and system fields.
 
+import type { RichText } from "@aronia-cms/richtext";
 import type { JsonValue } from "./errors.js";
 import type { AssetStub, Component, Entry, EntryStub, GeoPoint, Keyed, Link, SchemaInfo, SchemaShape } from "./types.js";
 
@@ -101,9 +102,21 @@ export interface SystemWhere<S extends SchemaShape, K> {
   firstPublishedAt?: InstantFilter;
 }
 
-/** `where` for a type: its `[Filterable]` fields, the system fields, and `and`/`or`/`not`. */
+/** The kind every one of a set of type keys filters a field as (never when two differ). */
+type FilterKindOfEvery<S extends SchemaShape, K, F> =
+  (K extends unknown ? (kind: FiltersOf<S, K>[F & keyof FiltersOf<S, K>]) => void : never) extends (kind: infer I) => void ? I : never;
+
+/**
+ * The `[Filterable]` fields every one of a set of type keys has with the same kind (a listing of several filters only on
+ * those), with that kind. For one type, its own.
+ */
+export type FiltersOfEvery<S extends SchemaShape, K> = {
+  [F in keyof FiltersOf<S, K> as [FilterKindOfEvery<S, K, F>] extends [never] ? never : F]: FilterKindOfEvery<S, K, F>;
+};
+
+/** `where` for a type (or several): its `[Filterable]` fields, the system fields, and `and`/`or`/`not`. */
 export type Where<S extends SchemaShape, K> = {
-  [F in keyof FiltersOf<S, K> & keyof FieldsOf<S, K>]?: FieldFilter<FiltersOf<S, K>[F], FilterValue<FiltersOf<S, K>[F], FieldsOf<S, K>[F]>>;
+  [F in keyof FiltersOfEvery<S, K> & keyof FieldsOf<S, K>]?: FieldFilter<FiltersOfEvery<S, K>[F], FilterValue<FiltersOfEvery<S, K>[F], FieldsOf<S, K>[F]>>;
 } & SystemWhere<S, K> & {
     and?: readonly Where<S, K>[];
     or?: readonly Where<S, K>[];
@@ -153,11 +166,6 @@ export type ComponentSelect<S extends SchemaShape, C> = {
   [T in C extends Component<infer K, object> ? K : never]?: true | FieldsSelect<S, C extends Component<T, infer F> ? F : never>;
 } & { "*"?: true };
 
-/** A rich-text document as the generated types give it (`RichText<…>` from @aronia-cms/richtext). */
-type RichTextDoc<N> = { readonly type: "doc"; readonly content: readonly N[] };
-
-/** The components a rich-text document's nodes embed, as `Component`s (never when it allows none). */
-type EmbeddedComponents<N> = N extends { type: "component"; attrs: { componentType: infer T extends string; fields: infer F extends object } } ? Component<T, F> : never;
 
 /** What a field's selection can be, by the field's value type. */
 export type FieldSelect<S extends SchemaShape, V> =
@@ -169,10 +177,10 @@ export type FieldSelect<S extends SchemaShape, V> =
         ? true | EntrySelect<S, T>
         : Element<V> extends Component<string, object>
           ? true | ComponentSelect<S, Element<V>>
-          : Element<V> extends RichTextDoc<infer N>
-            ? [EmbeddedComponents<N>] extends [never]
+          : Element<V> extends RichText<infer C, infer _B>
+            ? [C] extends [never]
               ? true
-              : true | ComponentSelect<S, EmbeddedComponents<N>>
+              : true | ComponentSelect<S, C>
             : Element<V> extends Keyed<infer O>
             ? true | FieldsSelect<S, O>
             : Element<V> extends Link | GeoPoint | { readonly type: "doc" } | string | number | boolean
@@ -221,13 +229,6 @@ type SelectedComponentFields<S extends SchemaShape, T, F, X> = T extends keyof X
 
 type SelectedComponent<S extends SchemaShape, C, X> = C extends Component<infer T, infer F> ? Component<T, SelectedComponentFields<S, T, F, X>> : never;
 
-/** A rich-text node as a selection of its components returns it: an embedded component's fields as selected. */
-type SelectedNode<S extends SchemaShape, N, X> = N extends { type: "component"; attrs: { componentType: infer T; fields: infer F } }
-  ? { [P in keyof N]: P extends "attrs" ? { [Q in keyof N[P]]: Q extends "fields" ? SelectedComponentFields<S, T, F, X> : N[P][Q] } : N[P] }
-  : N;
-
-/** A rich-text document as a selection of its components returns it: the document whole, its components as selected. */
-type SelectedRichText<S extends SchemaShape, V, N, X> = { [P in keyof V]: P extends "content" ? SelectedNode<S, N, X>[] : V[P] };
 
 /** What a field returns for its selection. */
 export type SelectedValue<S extends SchemaShape, V, X> = X extends true
@@ -242,8 +243,8 @@ export type SelectedValue<S extends SchemaShape, V, X> = X extends true
           ? SelectedEntry<S, T, X> | null
           : V extends Component<string, object>
             ? SelectedComponent<S, V, X>
-            : V extends RichTextDoc<infer N>
-              ? SelectedRichText<S, V, N, X>
+            : V extends RichText<infer C, infer B>
+              ? RichText<SelectedComponent<S, C, X>, B>
               : V extends Keyed<infer O>
               ? Keyed<SelectedFields<S, O, X>>
               : V extends object
