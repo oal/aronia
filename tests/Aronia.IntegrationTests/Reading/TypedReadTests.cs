@@ -138,6 +138,22 @@ public sealed class TypedReadTests : IDisposable
     }
 
     [Fact]
+    public async Task Resolve_takes_a_sub_selection_any_type_with_the_field_accepts_when_two_give_it_different_kinds()
+    {
+        // 'lead' is text on a gallery and a component on a label; an essay has neither, so either may be what the select means.
+        await using var host = await StartAsync();
+        var essay = (await host.Query.GetJson($"sites/main/resolve?path=/en/ridge&select={Escape("heading,lead{...quote{text}}")}")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!.AsObject();
+        Assert.Equal("The ridge", (string?)essay["heading"]);
+        Assert.False(essay.ContainsKey("lead"));
+        (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select={Escape("heading,lead{...quote{text}}")}")).Expect(HttpStatusCode.OK);
+        // Refused only when no type that has the field takes it.
+        (await host.Query.GetJson($"sites/main/resolve?path=/en/ridge&select={Escape("heading,lead{...nothing{text}}")}")).Problem(HttpStatusCode.BadRequest, "usage", "badSelect");
+        // The type found has the field: checked strictly against it.
+        (await host.Query.GetJson($"sites/main/resolve?path=/en&select={Escape("heading,lead{...quote{text}}")}")).Problem(HttpStatusCode.BadRequest, "usage", "badSelect");
+        Assert.Equal("Home", (string?)(await host.Query.GetJson($"sites/main/resolve?path=/en&select={Escape("heading,lead")}")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!["heading"]);
+    }
+
+    [Fact]
     public async Task Reading_an_entry_that_wasnt_included_names_the_include_to_add()
     {
         await using var host = await StartAsync();
