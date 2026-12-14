@@ -42,7 +42,8 @@ export function caller(host, token) {
       // A call everyone confirms (changesets.abandon): its dry run's token, as a person confirming would send.
       await res.text();
       const dry = await send(`${url}${url.includes("?") ? "&" : "?"}dryRun=true`);
-      await dry.text();
+      const dryText = await dry.text();
+      if (!dry.ok) fail(`${method} ${path} (dry run) answered ${dry.status} ${dryText}`);
       res = await send(url, dry.headers.get("aronia-confirm-token") ?? undefined);
     }
     const text = await res.text();
