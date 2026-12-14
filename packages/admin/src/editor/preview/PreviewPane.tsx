@@ -129,8 +129,9 @@ export function usePreviewPages(target: EditorTarget, enabled: boolean) {
     queryFn: () => api.call("entries.whereUsed", { entry: target.entry, limit: 200, ...(changeset ? { changeset } : {}), ...(target.locale ? { locale: target.locale } : {}) }),
   });
   const pages = useMemo(() => {
-    // The layer's references (the core leaves out other changesets'); a page with an address in it, once, as the
-    // form's locale has it (a row per referring locale comes back: another locale's address would open another page).
+    // The layer's references (the core leaves out other changesets'); a page with an address in it, once: its row in
+    // the form's locale, else its invariant row, else its first (a row comes back per referring locale, and another
+    // locale's address opens that locale's page, so it is only the last resort).
     const urlOf = (item: NonNullable<typeof uses.data>["items"][number]) => item.summary?.url ?? item.from.sys.url ?? null;
     const chosen = usesByEntry(uses.data?.items ?? [], target.locale, (item) => !!urlOf(item));
     return [...chosen.values()].map((item): PreviewPage => ({ id: item.from.id, title: item.summary?.title ?? item.from.sys.title ?? t("entry.untitled"), type: item.from.type, path: sitePath(urlOf(item)!) }));

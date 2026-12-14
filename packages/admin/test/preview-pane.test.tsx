@@ -17,6 +17,7 @@ const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
 const AUTHOR = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e99";
 const ARTICLE2 = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e55";
 const NOTICE = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e33";
+const ARTICLE3 = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e44";
 const PREVIEW = "https://www.example.com/__aronia/preview?path=/#token={token}";
 const SITE_ORIGIN = "https://www.example.com";
 const url = (call: Call) => new URL(call.path, "https://cms.example.com");
@@ -569,8 +570,9 @@ describe("the preview pane", () => {
     expect(fake.calls.find((c) => pathOf(c) === `${BASE}/entries/${AUTHOR}/references`)).toBeTruthy();
   });
 
-  it("offers each page that uses an entry in the form's locale, else its invariant row, never another locale's address", async () => {
-    // The core answers a row per referring part's locale, ordered by entry and then locale: `en` comes before `nb`.
+  it("offers each page that uses an entry once: its row in the form's locale, else its invariant row, else its first", async () => {
+    // The core answers a row per referring part's locale, ordered by entry and then locale: an invariant row first, then
+    // `en` before `nb`.
     const use = (from: string, title: string, path: string, locale: string | null): Json => ({
       from: { id: from, type: "article", sys: { title, url: path } },
       to: { id: NOTICE, type: "notice", sys: { title: "Notice", url: null } },
@@ -582,16 +584,22 @@ describe("the preview pane", () => {
       draft: false,
       changeset: null,
     });
-    const uses = [use(ID, "Hello", "/news/hello", "en"), use(ID, "Hei", "/nb/news/hei", "nb"), use(ARTICLE2, "Elsewhere", "/news/elsewhere", "en"), use(ARTICLE2, "Elsewhere", "/news/elsewhere-shared", null)];
-    const fake = host({ uses });
-    await open(fake, `/admin/entries/${NOTICE}?locale=nb`);
+    const uses = [
+      use(ID, "Hello", "/news/hello", "en"),
+      use(ID, "Hei", "/nb/news/hei", "nb"),
+      use(ARTICLE2, "Elsewhere", "/news/elsewhere-shared", null),
+      use(ARTICLE2, "Elsewhere", "/news/elsewhere", "en"),
+      // Used only in `en`: the last resort, its `en` address.
+      use(ARTICLE3, "Only here", "/news/only-here", "en"),
+    ];
     const pages = () => within(screen.getByTestId("preview-uses")).getAllByRole("button").map((b) => b.textContent);
+    await open(host({ uses }), `/admin/entries/${NOTICE}?locale=nb`);
     await screen.findByTestId("preview-uses");
-    expect(pages()).toEqual(["HeiArticle/nb/news/hei", "ElsewhereArticle/news/elsewhere-shared"]);
+    expect(pages()).toEqual(["HeiArticle/nb/news/hei", "ElsewhereArticle/news/elsewhere-shared", "Only hereArticle/news/only-here"]);
     cleanup();
     await open(host({ uses }), `/admin/entries/${NOTICE}?locale=en`);
     await screen.findByTestId("preview-uses");
-    expect(pages()).toEqual(["HelloArticle/news/hello", "ElsewhereArticle/news/elsewhere"]);
+    expect(pages()).toEqual(["HelloArticle/news/hello", "ElsewhereArticle/news/elsewhere", "Only hereArticle/news/only-here"]);
   });
 
   it("is a sheet in the narrow arrangement: a modal dialog Preview opens, closed by Escape, the frame kept while closed", async () => {
