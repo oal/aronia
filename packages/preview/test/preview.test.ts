@@ -420,6 +420,14 @@ describe("editable attributes", () => {
     expect(parseEditableRef("nope")).toBeNull();
   });
 
+  it("address a shared component's fields in its own entry, in the locale its document was read in", () => {
+    const fallback: Hero & { sys: { ref: string; locale?: string } } = { key: "Mx91", type: "hero", sys: { ref: "0195-hero", locale: "nb" }, fields: { headline: "Shared" } };
+    expect(editableComponentAttributes(entry, "sections", fallback, "headline", true)).toEqual({ "data-aronia": "0195-hero:nb:headline" });
+    const unsaid: Hero = { key: "Mx92", type: "hero", sys: { ref: "0195-hero" }, fields: { headline: "Shared" } };
+    expect(editableComponentAttributes(entry, "sections", unsaid, "headline", true)).toEqual({ "data-aronia": "0195-hero:en:headline" });
+    expect(editableComponentAttributes(entry, "sections", fallback, "headline", false)).toEqual({});
+  });
+
   it("type the path by the entry or component passed in", () => {
     expectTypeOf<FieldPath<typeof entry>>().toEqualTypeOf<"heading" | "sections">();
     // @ts-expect-error a typo is a compile error

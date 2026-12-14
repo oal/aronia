@@ -137,7 +137,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                             HideFields(Schema.FindType(row.Type), targetFields);
                         }
                         known[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)target["sys"]?["title"], row.Url ?? (string?)target["sys"]?["url"], true, target["fields"] as JsonObject,
-                            row.UrlLocale ?? row.Locale) { Visibility = row.Visibility };
+                            row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale };
                         if (row.Visibility != Reader.PublicVisibility)
                         {
                             Restricted = true;

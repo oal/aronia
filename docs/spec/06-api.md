@@ -277,7 +277,7 @@ two can never collide:
     "author": { "id": "0195…", "type": "author", "sys": { "title": "Kari", "url": null, "locale": null } },
     "sections": [
       { "key": "7Hq2", "type": "hero", "sys": { "ref": null }, "fields": { "headline": "Welcome", "callToAction": null } },
-      { "key": "Mx91", "type": "hero", "sys": { "ref": "0195…" }, "fields": { "headline": "Shared" } }
+      { "key": "Mx91", "type": "hero", "sys": { "ref": "0195…", "locale": "en" }, "fields": { "headline": "Shared" } }
     ]
   }
 }
@@ -288,7 +288,9 @@ two can never collide:
   so there is never a `string | Asset` union (a `MediaRef`-style union).
 - `type` is always top-level, so TS discriminated unions narrow on it.
 - Every component carries `sys.ref`: `null` for an embedded one, the shared entry's id for a shared one. (So the TS
-  type has no optional member.)
+  type has no optional member.) As read (the Query API and authoring reads alike), a live shared one also carries `sys.locale`, the locale of the
+  shared entry's document as read (the reading locale, or one from its fallback chain): its fields' address in that
+  entry ([07](07-frontend.md#stega)).
 - An **asset stub** adds `url`, `mediaType`, `width`, `height`, `alt`, `focalPoint` and `placeholder` to the stub.
   As built (M6-A): they come from the asset's published `blob` field (`null` while it has none, or isn't published);
   `url` is `/api/query/v1/assets/{id}/{name}?v={sha256[..12]}` (on `Aronia:Media:BaseUrl` when set), and
@@ -1548,7 +1550,9 @@ marked. Tests: `StegaTests`. *Since M17-B*: writes (the Authoring API, every sur
 and rich text before they are stored (`Stega.Unmark`), so text dragged out of the preview pane can't carry addresses
 into content. *Since M17-C*: a rich-text text node that held nothing but marks is dropped rather than refused as empty
 (its neighbours joined when their marks are the same), and a rich-text block's mark is written before its first text
-(`Stega.MarkBefore`), a plain value's after it ([07](07-frontend.md#stega)).
+(`Stega.MarkBefore`), a plain value's after it ([07](07-frontend.md#stega)). A shared component's fields (in a component
+field or in rich text) are marked with the shared entry's own address, `{sys.ref}:{sys.locale}:{path}` with the path
+from that entry's root, so a click opens the shared entry.
 
 ### Caching
 

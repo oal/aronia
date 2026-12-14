@@ -11,7 +11,9 @@ namespace Aronia.Query;
 /// (not in a code block);
 /// the same inside objects and embedded components (by key). Never slugs, links, enums, numbers, dates, references,
 /// keys, assets, <c>[Hidden]</c> or <c>[Stega(false)]</c> fields, a keyed singleton's key, computed values or
-/// <c>sys</c>. Expanded references are entries of their own, marked with their own addresses when they are shaped.
+/// <c>sys</c>. Expanded references are entries of their own, marked with their own addresses when they are shaped. A
+/// shared component's fields (in a component field or in rich text) are its own entry's: they carry that entry's address,
+/// in the locale of the document read (<c>sys.locale</c>), with paths from its root.
 /// </summary>
 internal static class StegaMarker
 {
@@ -88,21 +90,40 @@ internal static class StegaMarker
         /// <summary>A text field a person reads: no <c>[Format]</c> (an email, a URL, a colour) and not <c>[Unique]</c> (an identifier).</summary>
         private static bool Readable(FieldSchema field) => field.TextFormat is null && !field.Constraints.Unique;
 
-        /// <summary>An embedded component's fields; a shared one (<c>sys.ref</c>) belongs to another entry and isn't marked.</summary>
+        /// <summary>
+        /// A component's fields: an embedded one's under its place in this entry, a shared one's (<c>sys.ref</c>) with its own
+        /// entry's address.
+        /// </summary>
         private void Component(JsonObject component, string at)
         {
-            if (component["sys"]?["ref"] is JsonValue || (string?)component["type"] is not { } typeKey || schema.FindType(typeKey) is not { } type ||
-                component["fields"] is not JsonObject fields)
+            if ((string?)component["type"] is not { } typeKey || schema.FindType(typeKey) is not { } type || component["fields"] is not JsonObject fields)
             {
                 return;
             }
-            Fields(type, fields, at);
+            Within(component["sys"], type, fields, at);
+        }
+
+        /// <summary>
+        /// Marks a component's fields where they belong: at <paramref name="at"/> in this entry when it is embedded, else in
+        /// the shared entry its <paramref name="sys"/> names, in the locale read (nothing when the read doesn't say it).
+        /// </summary>
+        private void Within(JsonNode? sys, ContentTypeSchema type, JsonObject fields, string at)
+        {
+            if (sys?["ref"] is not JsonValue shared)
+            {
+                Fields(type, fields, at);
+                return;
+            }
+            if (shared.TryGetValue<string>(out var id) && Guid.TryParse(id, out var entry) && (string?)sys["locale"] is { Length: > 0 } locale)
+            {
+                new Walker(schema, $"{entry}:{locale}:", null).Fields(type, fields, "");
+            }
         }
 
         /// <summary>
         /// Rich text: the first text node of each top-level block (code blocks aside) carries the field's address, before its
         /// text (<see cref="Stega.MarkBefore"/>: the overlay makes the block the region of a mark that opens a text); an embedded component's
-        /// fields carry theirs (<c>body[k:7Hq2].text</c>, the path the form gives them).
+        /// fields carry theirs (<c>body[k:7Hq2].text</c>, the path the form gives them), a shared one's its own entry's.
         /// </summary>
         private void RichText(JsonObject doc, string path)
         {
@@ -114,10 +135,10 @@ internal static class StegaMarker
             {
                 if ((string?)block["type"] == "component")
                 {
-                    if (block["attrs"] is JsonObject attrs && attrs["sys"]?["ref"] is not JsonValue && (string?)attrs["key"] is { } key &&
-                        (string?)attrs["componentType"] is { } typeKey && schema.FindType(typeKey) is { } type && attrs["fields"] is JsonObject fields)
+                    if (block["attrs"] is JsonObject attrs && (string?)attrs["componentType"] is { } typeKey && schema.FindType(typeKey) is { } type &&
+                        attrs["fields"] is JsonObject fields && ((string?)attrs["key"] is not null || attrs["sys"]?["ref"] is JsonValue))
                     {
-                        Fields(type, fields, $"{path}[k:{key}].");
+                        Within(attrs["sys"], type, fields, $"{path}[k:{(string?)attrs["key"]}].");
                     }
                     continue;
                 }

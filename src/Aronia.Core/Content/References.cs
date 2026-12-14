@@ -85,6 +85,12 @@ public sealed record ReferencedEntry(Guid Id, string Type, string? Title, string
 {
     /// <summary>The effective visibility of the document read: a restricted asset's stub gets a signed URL (M20-C).</summary>
     public string Visibility { get; init; } = Query.Reader.PublicVisibility;
+
+    /// <summary>
+    /// The locale of the document read (the reading locale's, or one from its fallback chain): a shared component carries
+    /// it as <c>sys.locale</c>, so its fields can be addressed in its own entry. Null for one that isn't live.
+    /// </summary>
+    public string? Locale { get; init; }
 }
 
 /// <summary>How references are returned.</summary>
@@ -279,7 +285,7 @@ public static class ReferenceExpander
                                 {
                                     var componentType = schema.FindType((string?)attrs["componentType"] ?? "");
                                     attrs["fields"] = component.Fields is null ? null : componentType?.Upgrade(component.Fields) ?? (JsonObject)component.Fields.DeepClone();
-                                    attrs["sys"] = new JsonObject { ["ref"] = component.Id.ToString() };
+                                    attrs["sys"] = SharedSys(component);
                                 }
                                 changed = true;
                             }
@@ -416,9 +422,20 @@ public static class ReferenceExpander
         {
             ["key"] = item["key"]?.DeepClone(),
             ["type"] = item["type"]?.DeepClone(),
-            ["sys"] = new JsonObject { ["ref"] = id.ToString() },
+            ["sys"] = SharedSys(entry),
             ["fields"] = entry.Fields is null ? null : type?.Upgrade(entry.Fields) ?? (JsonObject)entry.Fields.DeepClone(),
         };
+    }
+
+    /// <summary>A shared component's <c>sys</c>: its entry's id, and the locale of the document read where the read knows it.</summary>
+    private static JsonObject SharedSys(ReferencedEntry entry)
+    {
+        var sys = new JsonObject { ["ref"] = entry.Id.ToString() };
+        if (entry.Locale is { } locale)
+        {
+            sys["locale"] = locale;
+        }
+        return sys;
     }
 
     /// <summary>A reference stub: enough to render a link. An asset stub adds what an image needs.</summary>

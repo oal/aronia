@@ -87,7 +87,8 @@ public sealed class RichTextView : ComponentBase
         if (node["attrs"] is JsonObject attrs && (string?)attrs["componentType"] is { } type && attrs["fields"] is JsonObject fields)
         {
             var key = (string?)attrs["key"];
-            ViewOf.Render(builder, Map, Value!.ReadComponent(type, fields), key, Field is null || attrs["sys"]?["ref"] is not null ? null : Scope?.Inside(Field, key));
+            var shared = (string?)attrs["sys"]?["ref"] is { } id && Guid.TryParse(id, out var entry) ? entry : (Guid?)null;
+            ViewOf.Render(builder, Map, Value!.ReadComponent(type, fields), key, ViewOf.ScopeOf(Scope, Field, key, shared, (string?)attrs["sys"]?["locale"]));
         }
     }
 

@@ -205,6 +205,62 @@ public sealed class StegaTests
     }
 
     [Fact]
+    public async Task A_shared_components_fields_carry_its_own_entrys_addresses_in_the_locale_read()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        // The shared hero is only in English: read in Norwegian, the page falls back to it.
+        var hero = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = "Shared hero" } });
+        var page = await Entries.CreateAsync(host, Entries.Article("guide", "Guide", author, parent: root, extra: new JsonObject
+        {
+            ["sections"] = new JsonArray(
+                new JsonObject { ["type"] = "hero", ["key"] = "own", ["fields"] = new JsonObject { ["headline"] = "Own hero" } },
+                new JsonObject { ["type"] = "hero", ["key"] = "lent", ["sys"] = new JsonObject { ["ref"] = hero } }),
+            ["feature"] = new JsonObject { ["type"] = "hero", ["key"] = "one", ["sys"] = new JsonObject { ["ref"] = hero } },
+        }));
+        (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject { ["locale"] = "nb", ["from"] = "en" })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{page}/locales", new JsonObject { ["locale"] = "nb", ["from"] = "en", ["fields"] = new JsonObject { ["heading"] = "Veiledning" } }))
+            .Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{root}/publish")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
+        var token = await PreviewTests.PreviewTokenAsync(host, "docs", shared: true);
+
+        foreach (var locale in new[] { "en", "nb" })
+        {
+            var fields = (await host.Query.GetJson($"entries/{page}?site=docs&locale={locale}", Marked(token))).Expect(HttpStatusCode.OK).Json["fields"]!;
+            Assert.Equal($"{page}:{locale}:heading", Stega.Decode((string)fields["heading"]!));
+            // An embedded one is the page's, by its key; a shared one is its own entry's, from its root, in the locale of the document read.
+            Assert.Equal($"{page}:{locale}:sections[k:own].headline", Stega.Decode((string)fields["sections"]![0]!["fields"]!["headline"]!));
+            var lent = fields["sections"]![1]!;
+            Assert.Equal((hero, "en"), ((string?)lent["sys"]!["ref"], (string?)lent["sys"]!["locale"]));
+            Assert.Equal($"{hero}:en:headline", Stega.Decode((string)lent["fields"]!["headline"]!));
+            Assert.Equal($"{hero}:en:headline", Stega.Decode((string)fields["feature"]!["fields"]!["headline"]!));
+            // Never its link, nor sys.
+            Assert.Equal(0, CountMarks(lent["sys"]) + CountMarks(lent["fields"]!["callToAction"]) + CountMarks(fields["feature"]!["sys"]));
+        }
+
+        // In rich text the same: the node's fields are the shared entry's.
+        var landing = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main", extra: new JsonObject
+        {
+            ["content"] = Doc(Block("paragraph", "Intro."),
+                new JsonObject { ["type"] = "component", ["attrs"] = new JsonObject { ["componentType"] = "hero", ["key"] = "inline", ["ref"] = hero } }),
+        }));
+        var main = await PreviewTests.PreviewTokenAsync(host, "main", shared: true);
+        var content = (await host.Query.GetJson($"entries/{landing}?site=main", Marked(main))).Expect(HttpStatusCode.OK).Json["fields"]!["content"]!["content"]!;
+        Assert.Equal($"{landing}:en:content", Stega.Decode((string)content[0]!["content"]![0]!["text"]!));
+        var inline = content[1]!["attrs"]!;
+        Assert.Equal((hero, "en"), ((string?)inline["sys"]!["ref"], (string?)inline["sys"]!["locale"]));
+        Assert.Equal($"{hero}:en:headline", Stega.Decode((string)inline["fields"]!["headline"]!));
+        Assert.Equal(0, CountMarks(inline["sys"]));
+
+        // A published read carries the locale too, and no marks.
+        var published = (await host.Query.GetJson($"entries/{page}?site=docs&locale=nb", Marked(null))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("en", (string?)published["fields"]!["sections"]![1]!["sys"]!["locale"]);
+        Assert.Null(published["fields"]!["sections"]![0]!["sys"]!["locale"]);
+        Assert.Equal(0, CountMarks(published));
+    }
+
+    [Fact]
     public async Task Hidden_unique_unmarked_and_formatted_text_and_code_blocks_are_never_marked()
     {
         await using var host = await AroniaTestHost.StartAsync<Aronia.TestModel.TestModel>(cms => cms.AddSite<Aronia.TestModel.MainSite>());

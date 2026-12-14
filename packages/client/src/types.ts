@@ -138,13 +138,14 @@ export interface Keyed<T> {
 
 /**
  * A component: embedded in an entry's fields, with a key that stays the same across reorders and versions. A shared
- * component (a standalone component's own entry) carries that entry's id in `sys.ref` and comes back resolved.
- * Component lists are discriminated unions on `type`.
+ * component (a standalone component's own entry) carries that entry's id in `sys.ref` and comes back resolved, with
+ * the locale of the document read in `sys.locale` (the reading locale, or one from its fallback chain), so its fields
+ * can be addressed in its own entry. Component lists are discriminated unions on `type`.
  */
 export interface Component<TType extends string, TFields extends object> {
   key: string;
   type: TType;
-  sys: { ref: string | null };
+  sys: { ref: string | null; locale?: string };
   fields: TFields;
 }
 
@@ -393,7 +394,7 @@ export type DraftValue<T> = T extends readonly (infer U)[]
         : T extends Link | GeoPoint
           ? T
           : T extends Component<infer K extends string, infer F extends object>
-            ? { key: string; type: K; sys: { ref: string | null }; fields: DraftFields<F> | null }
+            ? { key: string; type: K; sys: { ref: string | null; locale?: string }; fields: DraftFields<F> | null }
             : T extends object
               ? DraftFields<T>
               : T;

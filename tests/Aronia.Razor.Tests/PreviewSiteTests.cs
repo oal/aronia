@@ -110,11 +110,11 @@ public sealed class PreviewSiteTests
         Assert.Contains("aronia-preview", script.Text, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.NotModified, (await host.GetAsync("/__aronia/preview/overlay.js", headers: ("If-None-Match", script.Header("ETag")!))).Status);
 
-        // Components by key, down through the ones that hold them; a shared one is edited in its own entry. A listing's items are their own.
+        // Components by key, down through the ones that hold them; a shared one's fields are its own entry's, from its root. A listing's items are their own.
         var home = await host.GetAsync("/en?aronia_slot=" + Slot, headers: Cookie(entered));
         Assert.Contains($"<h2 data-aronia=\"{Id("home")}:en:sections[k:own].text\">", home.Text, StringComparison.Ordinal);
         Assert.Contains($"data-aronia=\"{Id("home")}:en:sections[k:cols].items[k:deep].text\"", home.Text, StringComparison.Ordinal);
-        Assert.Matches("<section id=\"lent\"><h2>", home.Text);
+        Assert.Contains($"<section id=\"lent\"><h2 data-aronia=\"{Id("shared")}:en:text\">", home.Text, StringComparison.Ordinal);
         Assert.Contains($"data-aronia=\"{Id("jam")}:en:heading\"", home.Text, StringComparison.Ordinal);
 
         // Everyone else has the published page, a tab beside the pane included.
