@@ -330,7 +330,7 @@ public sealed record GetUpload : IOperation<BlobView>
 }
 
 [Operation("uploads.file", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "An uploaded blob's file, or a transform of an image within the unsigned policy (a preset, or a width bucket with webp or jpeg; GET /media/policy), by its SHA-256: what the admin shows for an asset that isn't published. The response is the file itself (nosniff, sandboxed, an attachment for active types), never JSON.")]
+    Summary = "An uploaded blob's file, or a transform of an image within the unsigned policy (a preset, or a width bucket with avif, webp or jpeg; GET /media/policy), by its SHA-256: what the admin shows for an asset that isn't published. The response is the file itself (nosniff, sandboxed, an attachment for active types), never JSON.")]
 [HttpEndpoint("GET", "uploads/{sha256}/file")]
 [OperationExample("The file", """{ "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" }""")]
 [OperationExample("A thumbnail", """{ "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "w": 320, "fmt": "webp" }""")]
@@ -343,7 +343,7 @@ public sealed record GetUploadFile : IOperation<UploadFile>
     /// <summary>A width bucket (GET /media/policy).</summary>
     public int? W { get; init; }
 
-    /// <summary><c>webp</c> or <c>jpeg</c> (or a preset's formats).</summary>
+    /// <summary><c>avif</c>, <c>webp</c> or <c>jpeg</c> (or a preset's formats).</summary>
     public string? Fmt { get; init; }
 
     /// <summary>A preset from the schema manifest.</summary>

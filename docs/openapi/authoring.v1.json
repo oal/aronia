@@ -9416,7 +9416,7 @@
     "/uploads/{sha256}/file": {
       "get": {
         "operationId": "uploads.file",
-        "summary": "An uploaded blob's file, or a transform of an image within the unsigned policy (a preset, or a width bucket with webp or jpeg; GET /media/policy), by its SHA-256: what the admin shows for an asset that isn't published. The response is the file itself (nosniff, sandboxed, an attachment for active types), never JSON.",
+        "summary": "An uploaded blob's file, or a transform of an image within the unsigned policy (a preset, or a width bucket with avif, webp or jpeg; GET /media/policy), by its SHA-256: what the admin shows for an asset that isn't published. The response is the file itself (nosniff, sandboxed, an attachment for active types), never JSON.",
         "tags": [
           "uploads"
         ],

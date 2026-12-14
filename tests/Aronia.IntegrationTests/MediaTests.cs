@@ -159,7 +159,7 @@ public sealed class MediaTests : IDisposable
         Assert.Equal(HttpStatusCode.NotFound, (await GetBytesAsync(host, url)).Status);
     }
 
-    // Unsigned: a preset or a width bucket, with fmt among the preset's (or webp and jpeg) and dpr up to 2, never larger
+    // Unsigned: a preset or a width bucket, with fmt among the preset's (or avif, webp and jpeg) and dpr up to 2, never larger
     // than the source. Everything else is signed (and may enlarge).
     public static TheoryData<string, int, int, string, bool> Transforms() => new()
     {

@@ -1207,7 +1207,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   `access`, a restricted asset's signature: a read by a reader who sees the asset appends it to the asset's URL, and the
   file and its transforms are served only with it, `private` until it expires; without it, or with one that doesn't verify
   or has expired, the file is `refused`/`signatureRequired` (403) ([09](09-security.md#visibility-m20)).
-- `GET /media/policy` returns the transform policy: the unsigned set (`widths`, `formats` webp and jpeg, `dpr` 1–2,
+- `GET /media/policy` returns the transform policy: the unsigned set (`widths`, `formats` avif, webp and jpeg, `dpr` 1–2,
   `enlarge: false`, `presets` with name, width, height, fit and formats), `defaultQuality`, `maxDimension`, and
   `signed` (the parameters, formats, fits, quality range and `dpr` a signature allows, and how to sign). An unsigned
   transform is a preset or a `w` bucket and never enlarges the source.

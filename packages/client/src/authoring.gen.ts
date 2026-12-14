@@ -6520,7 +6520,7 @@ export interface AuthoringOperations {
   "tokens.revoke": { input: TokensRevokeInput; result: TokensRevokeResult };
   /** Upload a file as multipart/form-data (one part named 'file'), streamed, never buffered whole: returns its blob (SHA-256, size, the media type its bytes say, dimensions). The same bytes are stored once. An asset entry references the blob: { "blob": { "sha256": … } }. */
   "uploads.create": { input: UploadsCreateInput; result: UploadsCreateResult };
-  /** An uploaded blob's file, or a transform of an image within the unsigned policy (a preset, or a width bucket with webp or jpeg; GET /media/policy), by its SHA-256: what the admin shows for an asset that isn't published. The response is the file itself (nosniff, sandboxed, an attachment for active types), never JSON. */
+  /** An uploaded blob's file, or a transform of an image within the unsigned policy (a preset, or a width bucket with avif, webp or jpeg; GET /media/policy), by its SHA-256: what the admin shows for an asset that isn't published. The response is the file itself (nosniff, sandboxed, an attachment for active types), never JSON. */
   "uploads.file": { input: UploadsFileInput; result: Blob };
   /** Read an uploaded blob by its SHA-256 (lowercase hex), or by the SHA-256 of the file as it was uploaded when the stored bytes differ (an image's location stripped): whether the file is here already, so a client uploads only what is missing. The result names the stored blob's sha256. */
   "uploads.get": { input: UploadsGetInput; result: UploadsGetResult };
