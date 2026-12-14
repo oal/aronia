@@ -23,6 +23,7 @@ import { ProblemNotice } from "../../components/Problem.js";
 import { Badge, Button, EmptyState, SelectField } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { typeLabel, type FormModel } from "../../model/form.js";
+import { usesByEntry } from "../../model/uses.js";
 import type { EditorTarget } from "../session.js";
 import type { PreviewPlace } from "../../api.js";
 import {
@@ -128,15 +129,13 @@ export function usePreviewPages(target: EditorTarget, enabled: boolean) {
     queryFn: () => api.call("entries.whereUsed", { entry: target.entry, limit: 200, ...(changeset ? { changeset } : {}), ...(target.locale ? { locale: target.locale } : {}) }),
   });
   const pages = useMemo(() => {
-    const seen = new Map<string, PreviewPage>();
-    for (const item of uses.data?.items ?? []) {
-      // The layer's references (the core leaves out other changesets'); a page with an address in it, once.
-      const url = item.summary?.url ?? item.from.sys.url;
-      if (!url || seen.has(item.from.id)) continue;
-      seen.set(item.from.id, { id: item.from.id, title: item.summary?.title ?? item.from.sys.title ?? t("entry.untitled"), type: item.from.type, path: sitePath(url) });
-    }
-    return [...seen.values()];
-  }, [uses.data, t]);
+    // The layer's references (the core leaves out other changesets'); a page with an address in it, once: its row in
+    // the form's locale, else its invariant row, else its first (a row comes back per referring locale, and another
+    // locale's address opens that locale's page, so it is only the last resort).
+    const urlOf = (item: NonNullable<typeof uses.data>["items"][number]) => item.summary?.url ?? item.from.sys.url ?? null;
+    const chosen = usesByEntry(uses.data?.items ?? [], target.locale, (item) => !!urlOf(item));
+    return [...chosen.values()].map((item): PreviewPage => ({ id: item.from.id, title: item.summary?.title ?? item.from.sys.title ?? t("entry.untitled"), type: item.from.type, path: sitePath(urlOf(item)!) }));
+  }, [uses.data, target.locale, t]);
   return { uses, pages };
 }
 

@@ -16,6 +16,8 @@ const BASE = "/api/authoring/v1";
 const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
 const AUTHOR = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e99";
 const ARTICLE2 = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e55";
+const NOTICE = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e33";
+const ARTICLE3 = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e44";
 const PREVIEW = "https://www.example.com/__aronia/preview?path=/#token={token}";
 const SITE_ORIGIN = "https://www.example.com";
 const url = (call: Call) => new URL(call.path, "https://cms.example.com");
@@ -41,6 +43,7 @@ const manifest: Json = {
       ],
     },
     { key: "author", kind: "entry", name: "Author", label: "Author", titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] },
+    { key: "notice", kind: "entry", name: "Notice", label: "Notice", localized: true, titleField: "text", fields: [{ key: "text", kind: "text", label: "Text", required: true, localized: true }] },
     { key: "hero", kind: "component", name: "Hero", label: "Hero", titleField: "headline", fields: [{ key: "headline", kind: "text", label: "Headline", required: true }] },
   ],
   objects: [],
@@ -97,6 +100,16 @@ function author(): Json {
   };
 }
 
+function notice(locale: string): Json {
+  return {
+    id: NOTICE,
+    type: "notice",
+    locale,
+    sys: { site: null, version: null, revision: 1, status: "published", title: "Notice", url: null, locales: ["en", "nb"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] },
+    fields: { text: "Notice" },
+  };
+}
+
 function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boolean; operations?: string[] } = {}) {
   let written: { [key: string]: Json } = {};
   let revision = 2;
@@ -126,10 +139,11 @@ function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boo
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
     if (path === `${BASE}/entries/${ID}` && call.method === "GET") return { status: 200, body: article(url(call).searchParams.get("locale") ?? "en") };
     if (path === `${BASE}/entries/${AUTHOR}` && call.method === "GET") return { status: 200, body: author() };
+    if (path === `${BASE}/entries/${NOTICE}` && call.method === "GET") return { status: 200, body: notice(url(call).searchParams.get("locale") ?? "en") };
     if (path.endsWith("/leases")) return { status: 200, body: { entry: ID, locale: "en", changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
     if (path.endsWith("/leases/release")) return { status: 200, body: { released: true } };
     if (path.endsWith("/events")) return { status: 200, body: { items: [], next: null } };
-    if (path === `${BASE}/entries/${AUTHOR}/references`) {
+    if (path === `${BASE}/entries/${AUTHOR}/references` || path === `${BASE}/entries/${NOTICE}/references`) {
       // As the core answers: the layer's references only (another changeset's drafts are left out).
       const layer = new URL(call.path, "https://cms.example.com").searchParams.get("changeset");
       const items = (options.uses ?? []).filter((u) => {
@@ -554,6 +568,38 @@ describe("the preview pane", () => {
     const iframe = await frame();
     expect(new URL(iframe.src).searchParams.get("path")).toBe("/news/hello");
     expect(fake.calls.find((c) => pathOf(c) === `${BASE}/entries/${AUTHOR}/references`)).toBeTruthy();
+  });
+
+  it("offers each page that uses an entry once: its row in the form's locale, else its invariant row, else its first", async () => {
+    // The core answers a row per referring part's locale, ordered by entry and then locale: an invariant row first, then
+    // `en` before `nb`.
+    const use = (from: string, title: string, path: string, locale: string | null): Json => ({
+      from: { id: from, type: "article", sys: { title, url: path } },
+      to: { id: NOTICE, type: "notice", sys: { title: "Notice", url: null } },
+      locale,
+      path: "sections[0]",
+      kind: "ref",
+      required: false,
+      published: true,
+      draft: false,
+      changeset: null,
+    });
+    const uses = [
+      use(ID, "Hello", "/news/hello", "en"),
+      use(ID, "Hei", "/nb/news/hei", "nb"),
+      use(ARTICLE2, "Elsewhere", "/news/elsewhere-shared", null),
+      use(ARTICLE2, "Elsewhere", "/news/elsewhere", "en"),
+      // Used only in `en`: the last resort, its `en` address.
+      use(ARTICLE3, "Only here", "/news/only-here", "en"),
+    ];
+    const pages = () => within(screen.getByTestId("preview-uses")).getAllByRole("button").map((b) => b.textContent);
+    await open(host({ uses }), `/admin/entries/${NOTICE}?locale=nb`);
+    await screen.findByTestId("preview-uses");
+    expect(pages()).toEqual(["HeiArticle/nb/news/hei", "ElsewhereArticle/news/elsewhere-shared", "Only hereArticle/news/only-here"]);
+    cleanup();
+    await open(host({ uses }), `/admin/entries/${NOTICE}?locale=en`);
+    await screen.findByTestId("preview-uses");
+    expect(pages()).toEqual(["HelloArticle/news/hello", "ElsewhereArticle/news/elsewhere", "Only hereArticle/news/only-here"]);
   });
 
   it("is a sheet in the narrow arrangement: a modal dialog Preview opens, closed by Escape, the frame kept while closed", async () => {
