@@ -800,6 +800,14 @@ blockquote {
   min-width: 0;
   font-size: var(--text-sm);
 }
+/* The tab left a finished changeset when the admin started: information, not a warning. */
+.working-left {
+  border-color: var(--info-line);
+  background: var(--info-soft);
+}
+.working-left > .icon {
+  color: var(--accent);
+}
 .more-sheet {
   display: none;
 }

@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import type { PreviewResolver, Uploader } from "./api.js";
 import type { AdminConfig } from "./config.js";
 import { I18nProvider, isUiLanguage, type UiLanguage } from "./i18n/i18n.js";
 import { pickLanguage } from "./i18n/language.js";
+import { FINISHED_STATES, readWorkingIn, writeWorkingIn } from "./model/workingIn.js";
 import type { Session, SessionToken } from "./session.js";
 
 /** What every page uses: the session, the Authoring API client and the host's configuration. */
@@ -147,18 +148,11 @@ export function useSite(): SiteChoice {
   return useContext(SiteContext);
 }
 
-const WORKING_KEY = "aronia:working-in";
-
-function readStoredWorkingIn(): string | null {
-  try {
-    return sessionStorage.getItem(WORKING_KEY);
-  } catch {
-    return null;
-  }
-}
-
 /** An open form's check before the tab's edits go elsewhere: resolves whether the switch may go ahead. */
 export type SwitchGuard = (next: string | null) => Promise<boolean>;
+
+/** A changeset as `changesets.get` answers. */
+export type ChangesetRecord = AuthoringResult<"changesets.get">;
 
 export interface WorkingIn {
   /** The changeset this tab works in (docs/spec/13-admin.md#where-edits-go), or null for the shared draft. */
@@ -168,13 +162,24 @@ export interface WorkingIn {
    * person when something still isn't saved); resolves whether the tab switched.
    */
   setChangeset: (changeset: string | null) => Promise<boolean>;
-  /** Follows the address without asking (a link that names a changeset, once the form there has let it go). */
+  /**
+   * Follows the address without asking (a link that names a changeset, once the form there has let it go). The
+   * changeset is read first, as one restored when the admin starts is (`checking`).
+   */
   follow: (changeset: string | null) => void;
   /** Registers an open form's check for switching; returns what unregisters it. */
   guard: (check: SwitchGuard) => () => void;
   /** A changeset a write was refused for as no longer open (`changesetNotOpen`), until the tab switches. */
   closed: string | null;
   noteClosed: (changeset: string) => void;
+  /**
+   * Whether the tab's changeset is still being read before it is used: one restored when the admin starts or followed
+   * from an address, which the tab leaves for the shared draft when it is finished (published or abandoned).
+   */
+  checking: boolean;
+  /** The finished changeset the tab left that way, for the notice that says so once (until dismissed or a switch). */
+  left: ChangesetRecord | null;
+  dismissLeft: () => void;
 }
 
 const WorkingInContext = createContext<WorkingIn>({
@@ -184,35 +189,52 @@ const WorkingInContext = createContext<WorkingIn>({
   guard: () => () => {},
   closed: null,
   noteClosed: () => {},
+  checking: false,
+  left: null,
+  dismissLeft: () => {},
 });
 
-/** The working-in switch's choice, remembered per tab (sessionStorage; without storage, until the page reloads). */
+/**
+ * The working-in switch's choice, remembered per tab (sessionStorage; without storage, until the page reloads). A
+ * changeset the tab didn't choose while the admin was open (restored when it starts, or named by an address it
+ * follows) is read first: a finished one isn't taken up again; the tab goes back to the shared draft and says so once.
+ * While the person works in a changeset, nothing switches by itself: one that closes under them gets the alert
+ * (`WorkingInClosed`).
+ */
 function WorkingInProvider({ children }: { children: ReactNode }) {
-  const [changeset, setState] = useState<string | null>(readStoredWorkingIn);
+  const { api } = useApp();
+  const [changeset, setState] = useState<string | null>(readWorkingIn);
   const [closed, setClosed] = useState<string | null>(null);
+  const [unchecked, setUnchecked] = useState<string | null>(changeset);
+  const [left, setLeft] = useState<ChangesetRecord | null>(null);
   const current = useRef(changeset);
   const guards = useRef<SwitchGuard[]>([]);
-  const follow = useCallback((next: string | null) => {
+  const apply = useCallback((next: string | null) => {
     current.current = next;
     setState(next);
     setClosed(null);
-    try {
-      if (next === null) sessionStorage.removeItem(WORKING_KEY);
-      else sessionStorage.setItem(WORKING_KEY, next);
-    } catch {
-      // Kept in memory only.
-    }
+    writeWorkingIn(next);
   }, []);
+  const follow = useCallback(
+    (next: string | null) => {
+      if (next !== current.current) setLeft(null);
+      apply(next);
+      setUnchecked(next);
+    },
+    [apply],
+  );
   const setChangeset = useCallback(
     async (next: string | null) => {
       if (next === current.current) return true;
       for (const check of [...guards.current]) {
         if (!(await check(next))) return false;
       }
-      follow(next);
+      apply(next);
+      setUnchecked(null);
+      setLeft(null);
       return true;
     },
-    [follow],
+    [apply],
   );
   const guard = useCallback((check: SwitchGuard) => {
     guards.current = [...guards.current, check];
@@ -221,7 +243,33 @@ function WorkingInProvider({ children }: { children: ReactNode }) {
     };
   }, []);
   const noteClosed = useCallback((id: string) => setClosed(id), []);
-  const value = useMemo(() => ({ changeset, setChangeset, follow, guard, closed, noteClosed }), [changeset, setChangeset, follow, guard, closed, noteClosed]);
+  const dismissLeft = useCallback(() => setLeft(null), []);
+  const checking = unchecked !== null && unchecked === changeset;
+  const check = useQuery({
+    queryKey: ["changeset", unchecked, "check"],
+    queryFn: () => api.call("changesets.get", { changeset: unchecked! }),
+    enabled: checking,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+  useEffect(() => {
+    if (!checking) return;
+    if (check.data !== undefined && check.data.id === unchecked) {
+      setUnchecked(null);
+      if (FINISHED_STATES.includes(check.data.state)) {
+        apply(null);
+        setLeft(check.data);
+      }
+    } else if (check.isError) {
+      // Unreadable (gone, or not this person's to read): the tab stays, and the switch and the writes say what they find.
+      setUnchecked(null);
+    }
+  }, [checking, unchecked, check.data, check.isError, apply]);
+  const value = useMemo(
+    () => ({ changeset, setChangeset, follow, guard, closed, noteClosed, checking, left, dismissLeft }),
+    [changeset, setChangeset, follow, guard, closed, noteClosed, checking, left, dismissLeft],
+  );
   return <WorkingInContext.Provider value={value}>{children}</WorkingInContext.Provider>;
 }
 

@@ -692,6 +692,51 @@ describe("working in a changeset", () => {
     expect(h.fake.calls.some((c) => pathOf(c) === `${BASE}/changesets` && c.method === "GET")).toBe(false);
   });
 
+  // A finished changeset (published or abandoned) isn't taken up again when the admin starts or follows an address:
+  // the tab goes back to the shared draft and says so once. Any other state stays.
+  const finished = (state: string) => ({ ...(changeset as { [key: string]: Json }), state });
+  const readsIn = (h: Host, layer: string) => h.fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ID}` && c.method === "GET" && url(c).searchParams.get("changeset") === layer);
+
+  it("starts in the shared draft when the tab's changeset was published meanwhile, and says so once", async () => {
+    sessionStorage.setItem("aronia:working-in", CS);
+    const h = host(((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: finished("published") } : undefined)));
+    await open(h);
+    const notice = await screen.findByTestId("working-left");
+    expect(notice.getAttribute("role")).toBe("status");
+    expect(notice.textContent).toContain("Spring campaign has been published.");
+    expect(notice.textContent).toContain("this tab is back in the shared draft");
+    expect(within(notice).getByRole("link", { name: "Spring campaign" }).getAttribute("href")).toBe(`/admin/changesets/${CS}`);
+    expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
+    expect(inChangeset()).toBe(false);
+    expect(screen.queryByTestId("working-closed")).toBeNull();
+    // The form is the shared draft's; the finished changeset's was never read.
+    expect(readsIn(h, CS)).toBe(false);
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(notice).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByTestId("working-left")).toBeNull());
+  });
+
+  it("opens an address into an abandoned changeset in the shared draft, saying what happened to it", async () => {
+    const h = host(((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: finished("abandoned") } : undefined)));
+    await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
+    expect((await screen.findByTestId("working-left")).textContent).toContain("Spring campaign has been abandoned.");
+    expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
+    expect(readsIn(h, CS)).toBe(false);
+    expect(await screen.findByRole("textbox", { name: /^Heading/ })).toHaveProperty("value", "Hello");
+  });
+
+  it("keeps a restored changeset that is in review or scheduled: the frame says it takes no edits, nothing switches", async () => {
+    sessionStorage.setItem("aronia:working-in", CS);
+    const h = host(((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: finished("scheduled") } : undefined)));
+    await open(h);
+    await waitFor(() => expect(screen.getByTestId("working-in").dataset["closed"]).toBe("true"));
+    expect(inChangeset()).toBe(true);
+    expect(screen.getByTestId("working-closed").textContent).toContain("is scheduled");
+    expect(screen.queryByTestId("working-left")).toBeNull();
+    expect(sessionStorage.getItem("aronia:working-in")).toBe(CS);
+    await waitFor(() => expect(readsIn(h, CS)).toBe(true));
+  });
+
   it("follows a link into a changeset: the tab works in it", async () => {
     const h = host(((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: changeset } : undefined)));
     await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);

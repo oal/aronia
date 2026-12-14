@@ -84,7 +84,9 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     } else if (before.working !== working.changeset && working.changeset !== changeset) go(working.changeset);
     else if (before.url !== changeset && changeset !== working.changeset) working.follow(changeset);
   }, [changeset, working, navigate, id, search.locale]);
-  const settled = changeset === working.changeset;
+  // A changeset the tab came to without choosing it here (restored, or this address) is read before the form opens in
+  // it: a finished one sends the tab back to the shared draft (`useWorkingIn().checking`).
+  const settled = changeset === working.changeset && !working.checking;
   const entry = useQuery({
     queryKey: ["editor", id, search.locale ?? null, changeset],
     queryFn: () => api.call("entries.get", { entry: id, locale: search.locale ?? null, changeset }),

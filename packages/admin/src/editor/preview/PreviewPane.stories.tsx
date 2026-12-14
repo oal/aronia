@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useMemo } from "react";
-import type { Handler } from "../../../testing/fakeHost.js";
+import { problem, type Handler } from "../../../testing/fakeHost.js";
 import { SAMPLE_ID, ScratchForm, formHost, type Scratch } from "../../../testing/editorStory.js";
-import { ago, ids, inHours } from "../../../testing/fixtures.js";
+import { ago, changesetRecords, changesets, ids, inHours } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { useApp } from "../../app.js";
 import { PreviewChannel, previewOrigin } from "./link.js";
@@ -48,14 +48,24 @@ const previewHost: Handler = (call) => {
   return undefined;
 };
 
-function Pane({ routed }: { routed: boolean }) {
+/** A changeset that no longer takes edits: the host refuses its preview token. */
+const closedScratch: Scratch = { ...scratch, changeset: changesets.summer };
+
+const closedHost: Handler = (call) => {
+  const path = new URL(call.path, "https://cms.example.com").pathname;
+  if (path === `${BASE}/preview-tokens`) return problem(409, "conflict", "changesetNotOpen", "The changeset isn't open for this.", "Work in an open changeset or the shared draft.");
+  if (path === `${BASE}/changesets/${changesets.summer}`) return { status: 200, body: changesetRecords[changesets.summer]! };
+  return undefined;
+};
+
+function Pane({ routed, closed = false }: { routed: boolean; closed?: boolean }) {
   const { config } = useApp();
   const template = config.previewUrl ?? "";
   const origin = previewOrigin(template);
   const channel = useMemo(() => (origin ? new PreviewChannel(origin) : null), [origin]);
   return (
     <StoryRouter path="/entries/sample">
-      <ScratchForm scratch={scratch}>
+      <ScratchForm scratch={closed ? closedScratch : scratch}>
         {({ model, target }) =>
           channel ? (
             <div className="editor-canvas story-canvas">
@@ -88,3 +98,12 @@ export const Page: Story = {};
 
 /** An author (no page of its own), previewed through the page that uses it. */
 export const ThroughAPageThatUsesIt: Story = { args: { routed: false } };
+
+/**
+ * The changeset the form is in no longer takes edits, so the host makes no preview for it: the pane says so, with the
+ * way back to the shared draft.
+ */
+export const ChangesetClosed: Story = {
+  args: { closed: true },
+  parameters: { fakeHost: formHost(closedScratch, closedHost), workingIn: changesets.summer },
+};

@@ -11,12 +11,14 @@
 // to the editor to follow (`onFollow`). Since M17-C the pane tells the page which of the form's fields it may edit in
 // place (`aronia:fields`) and hands the edits that come back (`aronia:edit`, for those fields and following a person's
 // activation in the frame where it adds anything) to the editor (`onEdit`), and says when the page loads again or the
-// frame goes away (`onPageLoad`, M17-C2), which ends an edit whose end never came. Holds no rule: what the token may show, and what the site renders, are the
+// frame goes away (`onPageLoad`, M17-C2), which ends an edit whose end never came. A changeset that no longer takes
+// edits has no preview: the pane says so, with the way back to the shared draft. Holds no rule: what the token may show, and what the site renders, are the
 // core's and the site's.
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { isAroniaError } from "@aronia-cms/client";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ToggleButton, ToggleButtonGroup } from "react-aria-components";
-import { useApp, useSite } from "../../app.js";
+import { useApp, useSite, useWorkingIn } from "../../app.js";
 import { useWorkingState } from "../../components/WorkingIn.js";
 import { Icon, type IconName } from "../../components/icons.js";
 import { ProblemNotice } from "../../components/Problem.js";
@@ -370,7 +372,9 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
   ];
 
   let body: ReactNode;
-  if (token.isError) {
+  if (token.isError && changeset !== null && isAroniaError(token.error) && token.error.reason === "changesetNotOpen") {
+    body = <PreviewClosed changeset={changeset} />;
+  } else if (token.isError) {
     body = (
       <div className="preview-state">
         <ProblemNotice error={token.error} />
@@ -504,6 +508,33 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
       </div>
       {body}
     </section>
+  );
+}
+
+/**
+ * The pane's changeset no longer takes edits, so it has no preview (`preview.createToken` answered
+ * `changesetNotOpen`): the frame is told (the switch's alert), and the pane says so with the way back to the shared
+ * draft (the switch's guarded move, so the open form is asked first).
+ */
+function PreviewClosed({ changeset }: { changeset: string }) {
+  const { t } = useI18n();
+  const client = useQueryClient();
+  const { setChangeset, noteClosed } = useWorkingIn();
+  const working = useWorkingState();
+  useEffect(() => {
+    noteClosed(changeset);
+    void client.invalidateQueries({ queryKey: ["changeset", changeset] });
+  }, [changeset, noteClosed, client]);
+  const title = working.changeset === changeset ? working.title : t("working.aChangeset");
+  return (
+    <div className="preview-state" data-testid="preview-closed">
+      <EmptyState icon="alert" title={t("preview.closed.title", { title })}>
+        {t("preview.closed.text")}
+      </EmptyState>
+      <Button variant="primary" onPress={() => void setChangeset(null)}>
+        {t("working.backToShared")}
+      </Button>
+    </div>
   );
 }
 

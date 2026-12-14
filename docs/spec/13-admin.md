@@ -110,7 +110,8 @@ Changesets.
 - **Working in a changeset.** The working-in switch picks an open changeset the actor can write to, or creates one.
   While it is on, every write (fields, moves, unpublish, delete, restore) goes to that changeset, the tree and lists
   show the changeset's view, the preview shows its stack, and a banner says so. It is the same idea as a preview stack.
-  The choice is kept per tab.
+  The choice is kept per tab, forgotten on sign-out, and never brings a tab back into a published or abandoned
+  changeset.
 - **Agents' changesets** are opened like any changeset: read, previewed, edited (which makes the person an author),
   reviewed and published.
 - Where the environment's policy needs approval for direct publishes, the shared draft is still where editing happens;
@@ -162,6 +163,19 @@ whose top line has a 3 px edge in the attention colour and no changeset tint. So
 `entries.update` or `changesets.list`) who opens a `?changeset=` link sees a reduced switch (`data-reduced`): its name
 and description, and a menu holding only *Shared draft*, with no list of changesets read. Below 820 px "Edits go to"
 is hidden visually and stays in the switch's accessible name.
+
+The rule for a changeset that closes: **never switch silently while the person works; on load a finished changeset
+isn't restored.** While the admin is open, a changeset that stops taking edits under the person keeps the tab where it
+is, with the alert and **Back to the shared draft** (above). When the admin starts in a changeset (the tab's choice,
+restored after a reload or a new sign-in) or follows a `?changeset=` address, it reads that changeset first
+(`useWorkingIn().checking`; the editor reads no entry in it meanwhile). A finished one (`published` or `abandoned`; in
+review, approved, scheduled and failed aren't finished and stay) isn't taken up: the tab goes back to the shared draft
+and the top line says so once (`WorkingInLeft`, `role="status"`, `data-testid="working-left"`: the changeset, a link,
+"has been published" or "has been abandoned", and that the tab is back in the shared draft), until the person closes the
+notice or switches. Signing out forgets the tab's changeset with the palette's recent entries, so the next sign-in starts
+in the shared draft. When the preview is refused for the form's changeset (`preview.createToken` answers
+`changesetNotOpen`), the pane says the changeset is closed and offers **Back to the shared draft** (the guarded
+switch), and the frame shows the closed alert, instead of the refusal's plain words.
 
 ## The entry editor
 

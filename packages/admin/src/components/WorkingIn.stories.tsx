@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useWorkingIn } from "../app.js";
 import { changesets, libraryHost } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
-import { WorkingInClosed, WorkingInSwitch } from "./WorkingIn.js";
+import { WorkingInClosed, WorkingInLeft, WorkingInSwitch } from "./WorkingIn.js";
 
 function Topline({ defaultOpen }: { defaultOpen: boolean }) {
   const { changeset } = useWorkingIn();
@@ -13,6 +13,7 @@ function Topline({ defaultOpen }: { defaultOpen: boolean }) {
       </div>
       <div className="story-pad">
         <WorkingInClosed />
+        <WorkingInLeft />
       </div>
     </StoryRouter>
   );
@@ -39,8 +40,14 @@ export const InAChangeset: Story = { parameters: { workingIn: changesets.april }
 /** An agent's changeset: named, with its spark. */
 export const AgentsChangeset: Story = { parameters: { workingIn: changesets.claude } };
 
-/** The changeset was published meanwhile: the switch turns amber and the top line says so, with the way back. */
-export const NoLongerTakesEdits: Story = { parameters: { workingIn: changesets.published } };
+/** The changeset was scheduled meanwhile: the switch turns amber and the top line says so, with the way back. */
+export const NoLongerTakesEdits: Story = { parameters: { workingIn: changesets.summer } };
+
+/**
+ * The admin started in a changeset that has been published since: the tab is back in the shared draft, and the top
+ * line says so once.
+ */
+export const LeftAFinishedChangeset: Story = { parameters: { workingIn: changesets.published } };
 
 /** Its menu: the shared draft, the open changesets (agents' with their spark), the current one's page, New changeset. */
 export const MenuOpen: Story = { args: { defaultOpen: true }, parameters: { workingIn: changesets.april } };

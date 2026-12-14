@@ -2,6 +2,7 @@
 // go: the shared draft, or an open changeset they can write to (or a new one, with a title and description). The
 // choice is kept per tab (useWorkingIn) and in the editor's address (`?changeset=`); while it is on, the frame says so
 // (the switch filled in the changeset colour, the top line's edge and tint), and an alert when it stops taking edits.
+// A finished changeset isn't taken up again when the admin starts or follows an address: a notice says the tab left it.
 // It holds no rule: whether a changeset takes a write is the core's answer to the write.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -275,6 +276,35 @@ export function WorkingInClosed() {
       </p>
       <Button size="sm" variant="primary" onPress={() => void setChangeset(null)}>
         {t("working.backToShared")}
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * When the admin started (or followed an address) in a changeset that is finished (published or abandoned), the tab
+ * went back to the shared draft instead: the top line says so once, naming the changeset (a link) and what happened
+ * to it, until the person closes the notice or switches.
+ */
+export function WorkingInLeft() {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const { left, dismissLeft } = useWorkingIn();
+  if (left === null) return null;
+  return (
+    <div className="working-closed working-left" role="status" data-testid="working-left" data-state={left.state}>
+      <Icon name="changesets" />
+      <p className="working-closed-text">
+        <strong>
+          <Link to="/changesets/$id" params={{ id: left.id }} className="text-link">
+            {changesetTitle(left, i18n)}
+          </Link>{" "}
+          {left.state === "published" ? t("working.leftPublished") : t("working.leftAbandoned")}
+        </strong>{" "}
+        {t("working.leftText")}
+      </p>
+      <Button size="sm" onPress={dismissLeft}>
+        {t("common.close")}
       </Button>
     </div>
   );
