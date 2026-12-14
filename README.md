@@ -30,7 +30,7 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and Podman or 
 JavaScript front end.
 
 ```sh
-dotnet new install Aronia.Templates@0.1.0-preview.4
+dotnet new install Aronia.Templates@0.1.0-preview.6
 dotnet new aronia -n Example --frontend razor    # or tanstack (the default), astro or none; --skill adds a skill for coding agents
 cd Example && aspire run                         # or: dotnet aronia dev
 ```
@@ -78,7 +78,7 @@ Start Postgres and the sample host: the website of Halvard Outdoor, a made-up ma
 articles, pages, authors and tags in English and Norwegian:
 
 ```sh
-podman run -d --name aronia-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_example -p 127.0.0.1:5432:5432 postgres:18
+podman run -d --name aronia-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_example -p 127.0.0.1:5432:5432 docker.io/library/postgres:18
 dotnet run --project samples/Example.Cms        # http://localhost:5180, Development environment
 ```
 

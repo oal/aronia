@@ -15,7 +15,7 @@ namespace Aronia.Testing;
 /// (<c>CREATE DATABASE … TEMPLATE</c>), so tests run in parallel with no shared state.
 /// </summary>
 /// <remarks>
-/// The server is a Testcontainers <c>postgres:18</c> container. With rootless Podman and no <c>DOCKER_HOST</c>,
+/// The server is a Testcontainers <c>docker.io/library/postgres:18</c> container. With rootless Podman and no <c>DOCKER_HOST</c>,
 /// the Podman socket under <c>$XDG_RUNTIME_DIR</c> is used, and the container runs on the host's network
 /// (<see cref="ContainerRuntime.UseHostNetwork"/>): rootless Podman's published ports stall mid-sized results for a
 /// delayed-ACK interval. Set <c>ARONIA_TEST_POSTGRES</c> to a connection string (a superuser on a server you run) to
@@ -69,7 +69,7 @@ public sealed class AroniaPostgres : IAsyncDisposable
 
     /// <summary>
     /// A second shared server with the pgvector extension, started on first use, for the tests of vector search only (the
-    /// shared server stays plain <c>postgres:18</c>, as production databases without pgvector are).
+    /// shared server stays plain <c>docker.io/library/postgres:18</c>, as production databases without pgvector are).
     /// </summary>
     public static async Task<AroniaPostgres> GetVectorAsync()
     {
@@ -113,7 +113,7 @@ public sealed class AroniaPostgres : IAsyncDisposable
     }
 
     public static Task<AroniaPostgres> StartAsync() =>
-        StartAsync(ServerEnvironmentVariable, Environment.GetEnvironmentVariable(ImageEnvironmentVariable) ?? "postgres:18");
+        StartAsync(ServerEnvironmentVariable, Environment.GetEnvironmentVariable(ImageEnvironmentVariable) ?? "docker.io/library/postgres:18");
 
     private static async Task<AroniaPostgres> StartAsync(string serverVariable, string image)
     {

@@ -171,7 +171,8 @@ public static class AroniaResourceExtensions
     /// Wires a front end to the Aronia host: <c>ARONIA_URL</c> (and <c>ARONIA_READ_TOKEN</c> when a read token is given)
     /// for its server-side reads, and the revalidate webhook from the host to the front end's endpoint
     /// (<c>Aronia:Webhooks:Endpoints:{name}</c> with <c>Kind=revalidate</c>, posting to <c>/__aronia/revalidate</c>,
-    /// signed with the secret the front end gets as <c>ARONIA_REVALIDATE_SECRET</c>). It starts once the host is ready.
+    /// signed with the secret the front end gets as <c>ARONIA_REVALIDATE_SECRET</c>). It starts once the host is ready, with
+    /// <c>ASTRO_TELEMETRY_DISABLED=1</c> (Astro's anonymous telemetry off).
     /// With <paramref name="site"/>, the front end serves that site: its origin (<c>Aronia:Sites:{site}:Origin</c>) is the
     /// front end's endpoint, so <c>GET /sites</c> gives the front end its absolute URLs. For a site with a host per locale,
     /// name the <paramref name="locale"/> the endpoint serves too (<c>Aronia:Sites:{site}:Locales:{locale}:Origin</c>).
@@ -197,6 +198,8 @@ public static class AroniaResourceExtensions
         frontEnd
             .WithEnvironment("ARONIA_URL", aronia.Endpoint)
             .WithEnvironment("ARONIA_REVALIDATE_SECRET", aronia.RevalidateSecretValue)
+            // Astro's anonymous telemetry stays off in the dev loop (other front ends ignore the variable).
+            .WithEnvironment("ASTRO_TELEMETRY_DISABLED", "1")
             .WaitFor(aronia.Host);
         if (readToken is not null)
         {

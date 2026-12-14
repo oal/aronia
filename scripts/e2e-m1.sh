@@ -128,7 +128,7 @@ ok "built"
 step "Starting Postgres 18 ($CONTAINER on port $PG_PORT)"
 "$CONTAINER_CLI" rm -f "$CONTAINER" >/dev/null 2>&1 || true
 "$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e \
-  -p "127.0.0.1:$PG_PORT:5432" postgres:18 >/dev/null
+  -p "127.0.0.1:$PG_PORT:5432" docker.io/library/postgres:18 >/dev/null
 for _ in $(seq 1 60); do
   # pg_isready on the TCP socket: the image's init phase only listens on the Unix socket.
   if "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d aronia_e2e >/dev/null 2>&1; then break; fi
