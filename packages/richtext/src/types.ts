@@ -203,8 +203,14 @@ export type BlockType = BlockNode["type"];
 export interface RichText<C extends ComponentLike = never, B extends BlockType = BlockType> {
   type: "doc";
   attrs: { schemaVersion: typeof RICH_TEXT_SCHEMA_VERSION };
-  content: ([C] extends [never] ? BlockNodeOf[B] : BlockNodeOf[B] | ComponentNode<C>)[];
+  content: ([C] extends [never] ? BlockNodeOf[B] : BlockNodeOf[B] | ComponentNodeOf<C>)[];
 }
+
+/**
+ * One component node per component type in `C` (`ComponentNode<Quote> | ComponentNode<Hero>`, not one node whose
+ * type and fields are both unions), so a node's `componentType` goes with its own fields.
+ */
+export type ComponentNodeOf<C extends ComponentLike> = C extends ComponentLike ? ComponentNode<C> : never;
 
 /**
  * The block nodes by type. `RichText` looks its top-level nodes up here rather than with `Extract`, so TypeScript sees

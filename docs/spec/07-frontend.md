@@ -250,11 +250,18 @@ generated `Schema`, with no `any`:
   { headline: true }, quote: true }, seo: { title: true }, "*": true, sys: true }`. The result type is inferred: only
   the selected fields (all of them with `"*"`), a reference with a sub-selection becomes the entry (`Entry<"author",
   { name: string }> | null`), one selected with `true` stays a stub, a preset adds `presets: { card: string | null }`,
-  a component field's selection names component types (unnamed ones come back with empty fields), plain objects and
-  keyed lists are projected, and rich text, links, JSON and scalars are selected whole. Unknown fields, presets and
+  a component field's selection names component types (unnamed ones come back with empty fields, or whole with `"*":
+  true`: `sections: { "*": true, hero: { headline: true } }` is `sections{*,...hero{headline}}`), rich text that embeds
+  components takes the same selection of them (`body: { factBox: { source: { name: true } } }`, the document whole and
+  each embedded component's `attrs.fields` as selected), plain objects and keyed lists are projected, and rich text
+  without components, links, JSON and scalars are selected whole. Unknown fields, presets and
   component types are compile errors (and `TypeError`s at runtime). On the wire it is the compact syntax with keys
   sorted (`author{name},hero:card,sections{...hero{headline},...quote{*}}`), compiled with the field kinds of the
   generated `schema`, which `createClient` then needs.
+- `entries` lists one type or several in one sort and one cursor: `cms.entries(["article", "news"], { … })` is
+  `GET /entries?type=article,news`. The result is a union of the types' entries, `select` takes per-type fragments
+  (`"...article": { … }`) as `resolve` does, and `where` and `sort` take only fields every listed type can filter and
+  sort on. `where: { type }` narrows such a listing to some of its types and never widens it to others.
 - `where` takes only `[Filterable]` fields, each with its kind's operators (text and slugs: comparisons, `startsWith`,
   `match`; numbers, dates, times, instants and enums: comparisons; decimals, booleans, references and assets:
   equality and `exists`; lists and reference lists: `contains` and `exists`), values typed by the field (an enum's

@@ -481,10 +481,13 @@ export interface QueryBuilder<S extends SchemaShape> {
   resolve<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(path: string, options?: ResolveQueryOptions<S, X>): Query<ResolveResultOf<S, X>, "resolve">;
   /** What is published at a full URL, its site picked by the URL's host. */
   resolveUrl<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(url: string, options?: ResolveUrlOptions<X>): Query<ResolveResultOf<S, X>, "resolveUrl">;
-  /** A listing of one type's entries. */
+  /**
+   * A listing of one type's entries, or of several types' in one sort and one cursor (`["article", "news"]`; `where`
+   * and `sort` then take the fields every one of them can filter and sort on, and `"...article": { … }` selects per type).
+   */
   entries<K extends TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
-    type: K,
-    options?: EntriesOptions<S, K, X>,
+    type: K | readonly K[],
+    options?: EntriesOptions<S, NoInfer<K>, X>,
   ): Query<EntryList<Selected<S, K, X>>, "entries">;
   /** One entry by id, in the locale (or the first of its fallback chain where it is live). */
   entry<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
@@ -539,10 +542,13 @@ export interface AroniaClient<S extends SchemaShape> {
    * and reason `host`.
    */
   resolveUrl<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(url: string, options?: ResolveUrlOptions<X> & RequestOptions): Promise<ResolveResultOf<S, X>>;
-  /** A page of one type's entries: `{ items, next }`. Send `next` back as `cursor` for the next page, or use `pages`. */
+  /**
+   * A page of one type's entries, or several types' (`["article", "news"]`): `{ items, next }`. Send `next` back as
+   * `cursor` for the next page, or use `pages`.
+   */
   entries<K extends TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
-    type: K,
-    options?: EntriesOptions<S, K, X> & RequestOptions,
+    type: K | readonly K[],
+    options?: EntriesOptions<S, NoInfer<K>, X> & RequestOptions,
   ): Promise<EntryList<Selected<S, K, X>>>;
   entry<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
     id: string,
@@ -761,9 +767,11 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
       return { kind: "resolveUrl", args: args<QueryArgs["resolveUrl"]>({ url: withoutMarks(url), select: select(pageTypes(), options?.select) }) };
     },
     entries(type, options) {
+      const types: string[] = typeof type === "string" ? [type] : [...(type as readonly string[])];
+      if (types.length === 0) throw new TypeError("entries needs at least one type.");
       return {
         kind: "entries",
-        args: args<QueryArgs["entries"]>({ site: siteFor(options?.site), type, select: select([type], options?.select) }, options, ["select"]),
+        args: args<QueryArgs["entries"]>({ site: siteFor(options?.site), type: types.join(","), select: select(types, options?.select) }, options, ["select"]),
       };
     },
     entry(id, options) {

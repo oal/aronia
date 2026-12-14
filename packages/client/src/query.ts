@@ -117,8 +117,11 @@ export type Where<S extends SchemaShape, K> = {
 /** The system fields every listing sorts on. */
 export type SystemSortField = "publishedAt" | "updatedAt" | "createdAt" | "firstPublishedAt" | "title";
 
-/** A sort key: a `[Sortable]` or system field, `-` first for descending. */
-export type SortKey<S extends SchemaShape, K> = SortsOf<S, K> | SystemSortField extends infer F extends string ? F | `-${F}` : never;
+/** The `[Sortable]` fields every one of a set of type keys has (a listing of several sorts only on those). */
+type SortsOfEvery<S extends SchemaShape, K> = (K extends unknown ? (sorts: SortsOf<S, K>) => void : never) extends (sorts: infer F) => void ? F & string : never;
+
+/** A sort key: a `[Sortable]` field (of every listed type) or a system field, `-` first for descending. */
+export type SortKey<S extends SchemaShape, K> = SortsOfEvery<S, K> | SystemSortField extends infer F extends string ? F | `-${F}` : never;
 
 // ---------------------------------------------------------------------------------------------------------------
 // select
@@ -142,10 +145,19 @@ export type FieldsSelect<S extends SchemaShape, F> = { [P in keyof F & string]?:
 /** The selection of a referenced entry (it then comes back whole instead of as a stub): its fields, `"*"`, `sys`. */
 export type EntrySelect<S extends SchemaShape, T> = FieldsSelect<S, UnionFields<S, T>> & { sys?: true };
 
-/** The selection inside a component field: per component type, `true` or its fields. Unnamed types come back empty. */
+/**
+ * The selection inside a component field, or the components rich text embeds: per component type, `true` or its
+ * fields. Unnamed types come back empty, or whole with `"*"`.
+ */
 export type ComponentSelect<S extends SchemaShape, C> = {
   [T in C extends Component<infer K, object> ? K : never]?: true | FieldsSelect<S, C extends Component<T, infer F> ? F : never>;
-};
+} & { "*"?: true };
+
+/** A rich-text document as the generated types give it (`RichText<…>` from @aronia-cms/richtext). */
+type RichTextDoc<N> = { readonly type: "doc"; readonly content: readonly N[] };
+
+/** The components a rich-text document's nodes embed, as `Component`s (never when it allows none). */
+type EmbeddedComponents<N> = N extends { type: "component"; attrs: { componentType: infer T extends string; fields: infer F extends object } } ? Component<T, F> : never;
 
 /** What a field's selection can be, by the field's value type. */
 export type FieldSelect<S extends SchemaShape, V> =
@@ -157,7 +169,11 @@ export type FieldSelect<S extends SchemaShape, V> =
         ? true | EntrySelect<S, T>
         : Element<V> extends Component<string, object>
           ? true | ComponentSelect<S, Element<V>>
-          : Element<V> extends Keyed<infer O>
+          : Element<V> extends RichTextDoc<infer N>
+            ? [EmbeddedComponents<N>] extends [never]
+              ? true
+              : true | ComponentSelect<S, EmbeddedComponents<N>>
+            : Element<V> extends Keyed<infer O>
             ? true | FieldsSelect<S, O>
             : Element<V> extends Link | GeoPoint | { readonly type: "doc" } | string | number | boolean
               ? true
@@ -194,11 +210,24 @@ type PresetsOf<X> = X extends { preset: readonly (infer P extends string)[] } ? 
 
 type AssetSelected<S extends SchemaShape, T, V, X> = (keyof Omit<X, "preset"> extends never ? V : SelectedEntry<S, T, Omit<X, "preset">>) & PresetsOf<X>;
 
-type SelectedComponent<S extends SchemaShape, C, X> = C extends Component<infer T, infer F>
-  ? T extends keyof X
-    ? Component<T, X[T] extends true ? F : SelectedFields<S, F, X[T]>>
-    : Component<T, Empty>
-  : never;
+/** A component's fields as a component selection returns them: its own selection's, whole with `"*"`, else none. */
+type SelectedComponentFields<S extends SchemaShape, T, F, X> = T extends keyof X
+  ? X[T] extends true
+    ? F
+    : SelectedFields<S, F, X[T]>
+  : X extends { "*": true }
+    ? F
+    : Empty;
+
+type SelectedComponent<S extends SchemaShape, C, X> = C extends Component<infer T, infer F> ? Component<T, SelectedComponentFields<S, T, F, X>> : never;
+
+/** A rich-text node as a selection of its components returns it: an embedded component's fields as selected. */
+type SelectedNode<S extends SchemaShape, N, X> = N extends { type: "component"; attrs: { componentType: infer T; fields: infer F } }
+  ? { [P in keyof N]: P extends "attrs" ? { [Q in keyof N[P]]: Q extends "fields" ? SelectedComponentFields<S, T, F, X> : N[P][Q] } : N[P] }
+  : N;
+
+/** A rich-text document as a selection of its components returns it: the document whole, its components as selected. */
+type SelectedRichText<S extends SchemaShape, V, N, X> = { [P in keyof V]: P extends "content" ? SelectedNode<S, N, X>[] : V[P] };
 
 /** What a field returns for its selection. */
 export type SelectedValue<S extends SchemaShape, V, X> = X extends true
@@ -213,7 +242,9 @@ export type SelectedValue<S extends SchemaShape, V, X> = X extends true
           ? SelectedEntry<S, T, X> | null
           : V extends Component<string, object>
             ? SelectedComponent<S, V, X>
-            : V extends Keyed<infer O>
+            : V extends RichTextDoc<infer N>
+              ? SelectedRichText<S, V, N, X>
+              : V extends Keyed<infer O>
               ? Keyed<SelectedFields<S, O, X>>
               : V extends object
                 ? SelectedFields<S, V, X>
@@ -299,15 +330,23 @@ export function compileSelect(schema: SchemaInfo | undefined, types: readonly st
           parts.push(`${key}{${compile(field.targets ?? [], inner)}}`);
           break;
         case "component":
-        case "components": {
+        case "components":
+        case "richText": {
+          // Per component type, `true` or its fields; `"*"` keeps the types not named whole.
+          const allowed = field.components ?? [];
+          if (field.kind === "richText" && allowed.length === 0) {
+            throw new TypeError(`'${key}' embeds no components, so it can only be selected whole: use true.`);
+          }
           const fragments = Object.keys(inner)
             .sort()
-            .filter((type) => inner[type] !== undefined && inner[type] !== false)
+            .filter((type) => type !== "*" && inner[type] !== undefined && inner[type] !== false)
             .map((type) => {
+              if (allowed.length > 0 && !allowed.includes(type)) throw new TypeError(`'${key}': ${type} isn't a component type it allows (${allowed.join(", ")}).`);
               const sub = inner[type];
+              if (Array.isArray(sub)) throw new TypeError(`'${key}': ${type} takes true or a selection, not a list.`);
               return `...${type}{${sub === true ? "*" : compile([type], sub as SelectInput)}}`;
             });
-          parts.push(`${key}{${fragments.join(",")}}`);
+          parts.push(`${key}{${[...(inner["*"] === true ? ["*"] : []), ...fragments].join(",")}}`);
           break;
         }
         case "object":

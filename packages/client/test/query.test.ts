@@ -31,13 +31,9 @@ import {
   type Tree,
   type TreePage,
 } from "../src/index.js";
+import type { ComponentNode, RichText } from "@aronia-cms/richtext";
 
 // A schema in the shape aronia codegen writes, with every kind the builder distinguishes.
-/** Stands in for @aronia-cms/richtext's RichText (a document is `{ type: "doc" }`). */
-interface RichText<_C> {
-  type: "doc";
-  content: object[];
-}
 type Hero = Component<"hero", { headline: string; background: AssetStub<"image"> | null; callToAction: Link | null }>;
 type Quote = Component<"quote", { text: string; attribution: string | null }>;
 interface SeoMeta {
@@ -55,7 +51,8 @@ type Article = Entry<
     slug: string;
     heading: string;
     summary: string | null;
-    body: RichText<Quote>;
+    body: RichText<Quote | Hero>;
+    note: RichText;
     publishedOn: IsoDate;
     readingMinutes: number;
     kind: ArticleKind;
@@ -70,7 +67,7 @@ type Article = Entry<
 type Author = Entry<"author", { name: string; bio: string | null; portrait: AssetStub<"image"> | null }>;
 type Tag = Entry<"tag", { label: string }>;
 type Image = Entry<"image", { alt: string | null }>;
-type LandingPage = Entry<"landingPage", { slug: string; heading: string }>;
+type LandingPage = Entry<"landingPage", { slug: string; heading: string; publishedOn: IsoDate }>;
 type Menu = Entry<"menu", { key: string; items: Link[] }>;
 interface Schema {
   types: { article: Article; author: Author; tag: Tag; image: Image; landingPage: LandingPage; menu: Menu };
@@ -81,10 +78,10 @@ interface Schema {
     author: {};
     tag: { label: "text" };
     image: {};
-    landingPage: {};
+    landingPage: { publishedOn: "date" };
     menu: {};
   };
-  sorts: { article: "publishedOn" | "readingMinutes"; author: never; tag: "label"; image: never; landingPage: never; menu: never };
+  sorts: { article: "publishedOn" | "readingMinutes"; author: never; tag: "label"; image: never; landingPage: "publishedOn"; menu: never };
   singletons: { menu: true };
   presets: "card" | "wide";
 }
@@ -99,7 +96,8 @@ const schema = {
         slug: { kind: "slug" },
         heading: { kind: "text" },
         summary: { kind: "text" },
-        body: { kind: "richText", components: ["quote"] },
+        body: { kind: "richText", components: ["hero", "quote"] },
+        note: { kind: "richText" },
         publishedOn: { kind: "date" },
         readingMinutes: { kind: "number" },
         kind: { kind: "enum" },
@@ -114,7 +112,7 @@ const schema = {
     author: { kind: "entry", fields: { name: { kind: "text" }, bio: { kind: "text" }, portrait: { kind: "asset", targets: ["image"] } } },
     tag: { kind: "entry", fields: { label: { kind: "text" } } },
     image: { kind: "asset", fields: { alt: { kind: "text" } } },
-    landingPage: { kind: "page", fields: { slug: { kind: "slug" }, heading: { kind: "text" } } },
+    landingPage: { kind: "page", fields: { slug: { kind: "slug" }, heading: { kind: "text" }, publishedOn: { kind: "date" } } },
     menu: { kind: "entry", fields: { key: { kind: "text" }, items: { kind: "list" } } },
     hero: { kind: "component", fields: { headline: { kind: "text" }, background: { kind: "asset", targets: ["image"] }, callToAction: { kind: "link" } } },
     quote: { kind: "component", fields: { text: { kind: "text" }, attribution: { kind: "text" } } },
@@ -209,12 +207,81 @@ describe("select narrows the result type", () => {
     cms.q.entries("article", { select: { hero: { preset: ["huge"] } } });
     // @ts-expect-error: not a component type the field allows
     cms.q.entries("article", { select: { sections: { faq: true } } });
-    // @ts-expect-error: rich text is selected whole
+    // @ts-expect-error: rich text selects the components it embeds, nothing else
     cms.q.entries("article", { select: { body: { content: true } } });
+    // @ts-expect-error: rich text without components is selected whole
+    cms.q.entries("article", { select: { note: { quote: true } } });
     // @ts-expect-error: not a field of the referenced author
     cms.q.entries("article", { select: { author: { heading: true } } });
     // @ts-expect-error: not a singleton type
     cms.q.singleton("article");
+    };
+    expect(typeOnly).toThrow(TypeError);
+  });
+});
+
+describe("component selects", () => {
+  it("keeps the component types not named whole with '*'", () => {
+    const query = cms.q.entries("article", { select: { sections: { "*": true, hero: { headline: true } } } });
+    type Sections = NonNullable<typeof query.__result>["items"][number]["fields"]["sections"];
+    expectTypeOf<Sections>().toEqualTypeOf<(Component<"hero", { headline: string }> | Quote)[]>();
+    expect(query.args.select).toBe("sections{*,...hero{headline}}");
+    expect(cms.q.entries("article", { select: { sections: { "*": true } } }).args.select).toBe("sections{*}");
+  });
+
+  it("selects into the components rich text embeds, the document itself whole", () => {
+    const query = cms.q.entries("article", { select: { body: { quote: { text: true }, hero: { background: { alt: true } } } } });
+    expect(query.args.select).toBe("body{...hero{background{alt}},...quote{text}}");
+    type Body = NonNullable<typeof query.__result>["items"][number]["fields"]["body"];
+    expectTypeOf<Body["type"]>().toEqualTypeOf<"doc">();
+    type Embedded = Extract<Body["content"][number], { type: "component" }>;
+    type QuoteNode = Extract<Embedded, { attrs: { componentType: "quote" } }>;
+    type HeroNode = Extract<Embedded, { attrs: { componentType: "hero" } }>;
+    expectTypeOf<QuoteNode["attrs"]["fields"]>().toEqualTypeOf<{ text: string }>();
+    expectTypeOf<HeroNode["attrs"]["fields"]>().toEqualTypeOf<{ background: Entry<"image", { alt: string | null }> | null }>();
+    // What it returns is still rich text the renderers take.
+    expectTypeOf<Body>().toExtend<RichText<{ type: string; fields: object }>>();
+    // Each node keeps its own type's fields (not a union of every type's).
+    expectTypeOf<Extract<RichText<Quote | Hero>["content"][number], { type: "component" }>>().toEqualTypeOf<ComponentNode<Quote> | ComponentNode<Hero>>();
+
+    const rest = cms.q.entries("article", { select: { body: { "*": true, hero: { headline: true } } } });
+    expect(rest.args.select).toBe("body{*,...hero{headline}}");
+    type RestBody = NonNullable<typeof rest.__result>["items"][number]["fields"]["body"];
+    type RestQuote = Extract<RestBody["content"][number], { attrs: { componentType: "quote" } }>;
+    expectTypeOf<RestQuote["attrs"]["fields"]>().toEqualTypeOf<Quote["fields"]>();
+  });
+
+  it("refuses component types the field doesn't allow, and rich text without components, at runtime", () => {
+    expect(() => compileSelect(schema, ["article"], { sections: { faq: true } })).toThrow(/faq isn't a component type/);
+    expect(() => compileSelect(schema, ["article"], { note: { quote: true } })).toThrow(/embeds no components/);
+  });
+});
+
+describe("listings over several types", () => {
+  it("lists several types in one sort and one cursor, typed as a union with per-type fragments", () => {
+    const query = cms.q.entries(["article", "landingPage"], {
+      where: { publishedOn: { gte: "2027-01-01" }, type: "article" },
+      sort: ["-publishedOn"],
+      select: { heading: true, "...article": { author: { name: true } } },
+    });
+    expect(query.args).toMatchObject({ type: "article,landingPage", select: "...article{author{name}},heading", sort: ["-publishedOn"] });
+    type Item = NonNullable<typeof query.__result>["items"][number];
+    expectTypeOf<Item>().toEqualTypeOf<
+      Entry<"article", { heading: string; author: Entry<"author", { name: string }> | null }> | Entry<"landingPage", { heading: string }>
+    >();
+    expect(cms.q.entries(["tag"]).args.type).toBe("tag");
+    expect(() => cms.q.entries([])).toThrow(TypeError);
+  });
+
+  it("filters and sorts only on what every listed type has, and where.type only narrows", () => {
+    const typeOnly = () => {
+    // @ts-expect-error: readingMinutes is [Sortable] in article only
+    cms.q.entries(["article", "landingPage"], { sort: ["readingMinutes"] });
+    // @ts-expect-error: kind is [Filterable] in article only
+    cms.q.entries(["article", "landingPage"], { where: { kind: "story" } });
+    // @ts-expect-error: where.type narrows the listing, it never widens it
+    cms.q.entries(["article", "landingPage"], { where: { type: "tag" } });
+    cms.q.entries([]);
     };
     expect(typeOnly).toThrow(TypeError);
   });
@@ -271,7 +338,7 @@ describe("the wire forms", () => {
     expect(compileSelect(schema, ["tag"], { sys: true })).toBe("sys");
     expect(compileSelect(schema, ["article", "landingPage"], { "*": true, "...landingPage": { slug: true } })).toBe("*,...landingPage{slug}");
     expect(() => compileSelect(schema, ["article"], { "...tag": { label: true } })).toThrow(/isn't one of/);
-    expect(() => compileSelect(schema, ["article"], { body: { content: true } })).toThrow(/selected whole/);
+    expect(() => compileSelect(schema, ["article"], { body: { content: true } })).toThrow(/content isn't a component type/);
     expect(() => compileSelect(undefined, ["article"], { heading: true })).toThrow(/generated schema/);
   });
 
