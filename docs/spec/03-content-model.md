@@ -110,8 +110,8 @@ entry (`entries.original_published_at`), and the entry's **first publish** recor
 and `publishedAt` instead of the moment of that publish. So listings sorted or filtered by `publishedAt` put imported
 content where it belongs, without a modelled date field every listing must remember.
 
-- **Only the first publish.** It applies while no part of the entry was ever published: in a shared publish or when
-  the changeset it was created in publishes. Later publishes record their own moment (`firstPublishedAt` keeps the
+- **Only the first publish.** It applies while no part of the entry was ever published, whichever way that first
+  publish comes (a direct publish, or any changeset that publishes it). Later publishes record their own moment (`firstPublishedAt` keeps the
   original), and a variant first published later records its own `firstPublishedAt`.
 - **Not in preview.** A part never published has no publish times in its draft document, so a preview (a stack, the
   admin's) lists an imported entry as new; the publish places it.
