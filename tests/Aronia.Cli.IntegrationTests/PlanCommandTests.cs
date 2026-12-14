@@ -81,6 +81,35 @@ public sealed class PlanCommandTests
     }
 
     [Fact]
+    public async Task The_dry_run_of_a_publishing_plan_too_large_to_dry_run_warns_in_text_and_json()
+    {
+        await using var host = await SampleHost.StartAsync(new Dictionary<string, string?> { ["Aronia:Plans:DryRunStepLimit"] = "3", ["Aronia:Plans:ChunkSize"] = "2" });
+        using var cli = new CliSession(host, agent: true);
+        await cli.LoginAsync(agent: true);
+        var plan = Path.Combine(cli.Home, "plan.yaml");
+        File.WriteAllText(plan, "version: 1\nnamespace: 0d6c2b1a-3e4f-4a5b-8c7d-9e0f1a2b3c4d\nchangeset:\n  title: Authors\npublish: true\nsteps:\n" +
+            string.Concat(Enumerable.Range(0, 5).Select(i => $"  - create: author\n    key: a{i}\n    fields:\n      name: Author {i}\n")));
+
+        var json = (await cli.RunAsync("apply", plan, "--dry-run", "--json")).Ok();
+        var warning = Assert.Single(json.Envelope["meta"]!["warnings"]!.AsArray(), w => (string?)w!["code"] == "notDryRun")!;
+        Assert.Equal(5, (int?)warning["count"]);
+        Assert.Contains("changesets.validate", (string?)warning["message"], StringComparison.Ordinal);
+        Assert.NotNull((string?)json.Envelope["meta"]!["confirmToken"]);
+
+        var text = (await cli.RunAsync("apply", plan, "--dry-run", "--text")).Ok();
+        Assert.Contains("nothing applied: the plan's 5 steps are too many to dry-run", text.Out, StringComparison.Ordinal);
+        Assert.Contains("warning: The plan has 5 steps, more than the dry-run limit (3)", text.Error, StringComparison.Ordinal);
+
+        // Without --dry-run the CLI runs the dry run itself and stops for confirmation: the warning comes with the problem.
+        var unconfirmed = await cli.RunAsync("apply", plan, "--json");
+        Assert.Equal("confirmTokenRequired", (string?)unconfirmed.Problem["reason"]);
+        Assert.Contains(unconfirmed.Envelope["meta"]!["warnings"]!.AsArray(), w => (string?)w!["code"] == "notDryRun");
+        var unconfirmedText = await cli.RunAsync("apply", plan, "--text");
+        Assert.NotEqual(0, unconfirmedText.Exit);
+        Assert.Contains("warning: The plan has 5 steps", unconfirmedText.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Export_writes_a_plan_that_recreates_the_content_in_another_environment()
     {
         await using var source = await SampleHost.StartAsync();

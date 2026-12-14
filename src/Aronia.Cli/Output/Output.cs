@@ -176,6 +176,7 @@ internal sealed class CliOutput(CliContext context, OutputFormat format)
                 error.WriteLine("  fix:  " + problem.Fix.ToJsonString());
             }
             error.WriteLine($"  ({problem.Code}/{problem.Reason})");
+            WriteTextWarnings();
             return;
         }
         context.Out.WriteLine(Envelope(writer =>

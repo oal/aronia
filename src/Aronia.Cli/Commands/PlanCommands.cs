@@ -76,6 +76,11 @@ internal static class PlanCommands
         {
             return $"run {run["id"]}: {run["state"]} ({Invocation.Prefix} op runs.get run={run["id"]})";
         }
+        if ((data?["warnings"]?.AsArray() ?? []).Any(w => (string?)w?["code"] == "notDryRun"))
+        {
+            // A publishing plan too large to dry-run: its dry run applied nothing (the warning says how to check it).
+            return $"nothing applied: the plan's {data?["warnings"]!.AsArray().First(w => (string?)w?["code"] == "notDryRun")!["count"]} steps are too many to dry-run";
+        }
         var counts = (data?["steps"]?.AsArray() ?? []).GroupBy(s => (string?)s!["outcome"] ?? "?").Select(g => $"{g.Count()} {g.Key}");
         var text = new StringBuilder($"changeset {data?["changeset"] ?? "(none)"}: {string.Join(", ", counts)}");
         text.Append((bool?)data?["published"] == true ? "; published" : "; not published");

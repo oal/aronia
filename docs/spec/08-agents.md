@@ -271,6 +271,16 @@ dry run issues no token there is nothing to confirm and the command runs (on a t
 for a plan that publishes). `--dry-run` alone returns the dry run with
 `meta.dryRun` and `meta.confirmToken`.
 
+Scripting a confirmed command: in text mode the confirm token is only on stderr, in the `fix:` line of the
+`needs_confirmation` problem (or the `dry run: nothing was kept. Confirm with --confirm …` note). A script asks for
+the dry run in JSON and reads `meta.confirmToken` from the envelope (a `needs_confirmation` problem carries it as
+`error.details.confirmToken`), then repeats the command with `--confirm <token>` (single use, 10 minutes):
+
+```sh
+token=$(aronia cs publish "$changeset" --dry-run --json | jq -r '.meta.confirmToken')
+aronia cs publish "$changeset" --confirm "$token"
+```
+
 As built (M3), the server side of this: every write's dry run is the real run rolled back; a dry run of a destructive
 or external operation, of a publishing one that changed published state (a move or unpublish recorded in a changeset
 doesn't), or of one that asked (like a destructive schema apply) returns a confirm token
@@ -348,6 +358,24 @@ publish: true
 - As built (M3): `plans.apply` over `Aronia:Plans:DryRunStepLimit` steps returns `202` with a run, applied by the
   worker in chunks of `Aronia:Plans:ChunkSize` steps with the checkpoint in each chunk's transaction; `runs.get` polls
   it, `runs.cancel` stops it, and applying the same plan again resumes it. Content migrations do the same.
+  A plan that publishes has no dry run either: an agent's dry run of one (which it needs for the confirm token)
+  applies nothing, returns no steps and warns `notDryRun` with the step `count` and how to check the plan instead:
+  apply it with `publish: false`, validate its changeset (`changesets.validate`, `aronia cs validate`), then publish
+  the changeset. The CLI prints the warning (`warning: …` on stderr in text, `meta.warnings` in JSON), also when
+  `aronia apply` or `seed` runs that dry run itself and stops with `needs_confirmation`.
+- **Lists of objects.** An item of a list of plain objects (`IReadOnlyList<LinkItem>`) is `{ key, fields }`, like a
+  component without a type; its fields go under `fields`, never on the item itself (an item written as `{ label, target }`
+  is refused with a hint to move them). `key` is optional on new items (one is generated) and, like a component's,
+  unique within the part of the entry: across every list and component in it, not only within one list.
+
+  ```yaml
+  - set: { $key: home }
+    fields:
+      links:
+        - key: docs
+          fields: { label: Documentation }
+        - fields: { label: Contact }      # a key is generated
+  ```
 - **Idempotent by default.** Steps upsert by deterministic id (`mode: upsert`; `create` and `update` are strict
   alternatives). Re-applying a seed repairs whatever drifted.
 - A failing step is named by its index, action and key or target (`Step 62 (set 'home'): …`), and an id of the plan's
