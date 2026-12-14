@@ -545,13 +545,14 @@ internal static class EntryLoader
     }
 
     /// <summary>
-    /// An entry's title (<c>sys.title</c>, and every summary's): its title field's text. An asset whose title field is
+    /// An entry's title (<c>sys.title</c>, and every summary's): its title field's text, or for a type without a
+    /// <c>[Title]</c> its first text field that isn't blank and that every reader gets. An asset whose title field is
     /// empty (an upload nobody has described yet) goes by its file's name, so every surface names it alike; the name is
     /// never written into a field (an image's alt text stays empty).
     /// </summary>
     public static string? Title(ContentTypeSchema type, JsonObject fields)
     {
-        var title = type.TitleField is { } key && fields[key] is JsonValue value && value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : null;
+        var title = TextTitle(type, fields);
         if (type.Manifest.AssetKind is null || !IsBlank(title))
         {
             return title;
@@ -560,6 +561,28 @@ internal static class EntryLoader
             && file["name"] is JsonValue name && name.GetValueKind() == JsonValueKind.String && name.GetValue<string>() is { Length: > 0 } text
             ? text
             : title;
+    }
+
+    /// <summary>
+    /// The title the type's text fields give (<see cref="ContentTypeSchema.TitleFields"/>): the <c>[Title]</c> field's text
+    /// as it is, else the first of the type's other text fields that isn't blank, else null.
+    /// </summary>
+    private static string? TextTitle(ContentTypeSchema type, JsonObject fields)
+    {
+        if (type.TitleField is { } key)
+        {
+            return Text(fields[key]);
+        }
+        foreach (var candidate in type.TitleFields)
+        {
+            if (Text(fields[candidate]) is { } text && !IsBlank(text))
+            {
+                return text;
+            }
+        }
+        return null;
+
+        static string? Text(JsonNode? node) => node is JsonValue value && value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : null;
     }
 
     /// <summary>

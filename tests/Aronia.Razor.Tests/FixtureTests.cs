@@ -212,20 +212,17 @@ public sealed class FixtureTests
         }
     }
 
-    [Fact]
-    public void Stega_marks_stay_in_the_text_of_the_body_only()
+    public static TheoryData<string> MarkupCases() => [.. Fixture("stega/markup.json")["cases"]!.AsArray().Where(c => c!["keep"] is null).Select(c => (string)c!["name"]!)];
+
+    /// <summary>Marks left in a page's text and the attributes the overlay reads only, as <c>withMarksInTextOnly</c> leaves them.</summary>
+    [Theory]
+    [MemberData(nameof(MarkupCases))]
+    public void Stega_marks_stay_in_text_only(string name)
     {
-        var m = Stega.Mark("", "0198c1d2-0000-7000-8000-000000000001:en:heading");
-        m = m.Length > 0 ? m : Stega.Mark("x", "0198c1d2-0000-7000-8000-000000000001:en:heading")[1..];
-        Assert.NotEmpty(m);
-        Assert.Equal($"<html><head><title>a</title></head><body class=\"b\"><p title='c>'>d{m}</p><!--e--><script>f<g</script><textarea>h</textarea> 1 < 2{m} <a href=\"i\">j{m}</a></body></html>",
-            Markup.WithMarksInTextOnly($"<html><head><title>a{m}</title></head><body class=\"b{m}\"><p title='c{m}>'>d{m}</p><!--e{m}--><script>f<g{m}</script><textarea>h{m}</textarea> 1 < 2{m} <a href=\"i{m}\">j{m}</a></body></html>"));
-        Assert.Equal("no body", Markup.WithMarksInTextOnly("no body" + m));
-        // Cut off in the middle of anything, it ends.
-        foreach (var cut in new[] { "<body><", "<body><p a=\"", "<body><!--", "<body><script>" })
-        {
-            Assert.Equal(cut, Markup.WithMarksInTextOnly(cut));
-        }
+        var fixture = Fixture("stega/markup.json");
+        var c = fixture["cases"]!.AsArray().Single(c => (string)c!["name"]! == name)!;
+        var m = Stega.Encode((string)fixture["address"]!);
+        Assert.Equal(((string)c["clean"]!).Replace("{m}", m, StringComparison.Ordinal), Markup.WithMarksInTextOnly(((string)c["html"]!).Replace("{m}", m, StringComparison.Ordinal)));
     }
 
     /// <summary>HTML with its characters written out and its void elements unclosed, as both renderers mean it.</summary>

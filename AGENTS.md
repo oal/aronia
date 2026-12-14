@@ -137,6 +137,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   is one in `schema.ts`). The editor is made with `injectCSS: false` and no extension may render a `style` attribute
   (the CSP); its CSS is in `styles.css`. A node view with inputs keeps what it last wrote in local state
   (`ComponentView`): TipTap draws the new node a microtask later and a controlled input loses its caret meanwhile.
+- The title rule exists twice, on purpose: `EntryLoader.Title` with `ContentTypeSchema.TitleFields` (core: the `[Title]`
+  field, else the first text field with a value that every reader gets) and `packages/admin/src/model/title.ts` (the
+  editor's heading follows the fields per keystroke). A change to one is a change to both and to
+  `tests/fixtures/titles/cases.json`, which both suites run (`TitleFixtureTests`, `title.test.ts`).
 - The slug rule exists twice, on purpose: `Routing.Slugify` (core) and `packages/admin/src/model/slug.ts` (the form's
   slug follows the title per keystroke). A change to one is a change to both and to `tests/fixtures/slugs/cases.json`,
   which both suites run (`SlugFixtureTests`, `slug.test.ts`).
@@ -589,6 +593,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   fences' `example=…`): change both.
 - The Razor starter is in the template's `AroniaStarter.Cms` (`App.razor`, `Layouts`, `Templates`, `wwwroot`; left out of the other front ends).
   `ARONIA_E2E_TPL_ONLY=razor scripts/e2e-template.sh` proves it alone, in about a minute.
+- The HTML walk that leaves stega marks in a page's text only exists twice, on purpose: `Aronia.Razor`'s `Markup.WithMarksInTextOnly`
+  and `@aronia-cms/preview`'s `withMarksInTextOnly` (`markup.ts`, used by Astro's middleware with `astro-island` kept whole). A change
+  to one is a change to both and to `tests/fixtures/stega/markup.json` (`FixtureTests`, `markup.test.ts`).
 - Four rules of the Razor front end exist twice, on purpose: `PreviewRules` (with `HostRules`) and `@aronia-cms/preview`'s routes,
   `ImageRules` and `SeoRules` and `@aronia-cms/client`'s image and head helpers, `RichTextView` and `toHtml`. A change to one is a
   change to both and to `tests/fixtures/{preview,images,seo}/cases.json` and `tests/fixtures/richtext`, which both suites run

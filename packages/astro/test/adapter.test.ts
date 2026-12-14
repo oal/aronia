@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { APIContext } from "astro";
 import { createClient, createTagCache, signWebhook, type Entry, type ResolvedEntry } from "@aronia-cms/client";
 import { toHtml, type RichText } from "@aronia-cms/richtext";
+import { stegaEncode } from "@aronia-cms/preview";
 import { defineTemplates, editableFor, pageHead, aroniaMiddleware, resolvePage, richTextSegments, seoHead, type AroniaLocals, type ResolvedPage, type TemplateProps } from "../src/index.js";
 
 type Page = Entry<"landingPage", { heading: string }>;
@@ -483,6 +484,22 @@ describe("stega marks in the admin's pane (M17-A)", () => {
     await run(`aronia_preview=${token}`);
     await run(null);
     expect(asked).toEqual(["1", null, null, null]);
+  });
+
+  it("leaves marks in a page's text only, and islands as rendered, while the page has them", async () => {
+    const mark = stegaEncode("x", "0195-home:en:heading").slice(1);
+    const html = `<html><head><title>Home${mark}</title></head><body class="c${mark}"><h1 title="t${mark}">Home${mark}</h1><astro-island props="p${mark}"><i class="i${mark}"></i></astro-island></body></html>`;
+    const run = async (cookie: string | null, stream = false) => {
+      const middleware = aroniaMiddleware(stegaClient, { baseUrl: "https://cms.example.com", fetch: stegaCms, revalidateSecret: "", cache: null, stream });
+      const context = contextFor(new Request("https://www.example.com/", cookie ? { headers: { cookie } } : {}));
+      return (await middleware(context, async () => new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "content-length": "999" } }))) as Response;
+    };
+    const pane = await run(`aronia_preview=${token}; aronia_preview_admin=${encodeURIComponent(admin)}`);
+    expect(pane.headers.get("content-length")).toBeNull();
+    expect(await pane.text()).toBe(`<html><head><title>Home</title></head><body class="c"><h1 title="t${mark}">Home${mark}</h1><astro-island props="p${mark}"><i class="i${mark}"></i></astro-island></body></html>`);
+    // Outside the pane (no marks asked for) and while streaming, the page is as rendered.
+    expect(await (await run(`aronia_preview=${token}`)).text()).toBe(html);
+    expect(await (await run(`aronia_preview=${token}; aronia_preview_admin=${encodeURIComponent(admin)}`, true)).text()).toBe(html);
   });
 
   it("writes the head without marks", () => {

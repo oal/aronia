@@ -1,0 +1,75 @@
+{
+  "description": "Marks left in a rendered page's text only (docs/spec/07-frontend.md#stega), run by Aronia.Razor.Tests (FixtureTests, Markup.WithMarksInTextOnly) and @aronia-cms/preview (markup.test.ts, withMarksInTextOnly). {m} stands for a mark (of the address in `address`). A case with `keep` names elements kept whole, their attributes and what they hold (Astro's islands, which hydrate from them): only the TypeScript walk takes that option.",
+  "address": "0198c1d2-0000-7000-8000-000000000001:en:heading",
+  "cases": [
+    { "name": "text keeps its marks", "html": "<body><p>a{m}</p> b{m}</body>", "clean": "<body><p>a{m}</p> b{m}</body>" },
+    {
+      "name": "the head loses them",
+      "html": "<!doctype html><html lang=\"en\"><head><title>a{m}</title><meta name=\"description\" content=\"b{m}\"><script type=\"application/ld+json\">{\"headline\":\"c{m}\"}</script></head><body><h1>d{m}</h1></body></html>",
+      "clean": "<!doctype html><html lang=\"en\"><head><title>a</title><meta name=\"description\" content=\"b\"><script type=\"application/ld+json\">{\"headline\":\"c\"}</script></head><body><h1>d{m}</h1></body></html>"
+    },
+    {
+      "name": "the head's attributes lose them all",
+      "html": "<html><head><link rel=\"alternate\" title=\"a{m}\" href=\"/feed\"></head><body><abbr title=\"b{m}\">c</abbr></body></html>",
+      "clean": "<html><head><link rel=\"alternate\" title=\"a\" href=\"/feed\"></head><body><abbr title=\"b{m}\">c</abbr></body></html>"
+    },
+    {
+      "name": "a head without its closing tag ends at the body",
+      "html": "<head><title>a{m}</title><body><img alt=\"b{m}\">",
+      "clean": "<head><title>a</title><body><img alt=\"b{m}\">"
+    },
+    {
+      "name": "attributes lose them, but the ones the overlay reads",
+      "html": "<body class=\"b{m}\"><img src=\"/i{m}.png\" alt=\"a{m}\"><abbr title='t{m}'>x</abbr><button ARIA-LABEL=\"k{m}\" data-x=\"y{m}\">z{m}</button></body>",
+      "clean": "<body class=\"b\"><img src=\"/i.png\" alt=\"a{m}\"><abbr title='t{m}'>x</abbr><button ARIA-LABEL=\"k{m}\" data-x=\"y\">z{m}</button></body>"
+    },
+    {
+      "name": "values without quotes end at a space or the tag's end",
+      "html": "<body><a href=i{m} aria-label=l{m}>j{m}</a><a title = t{m} href=h{m}/>k</a></body>",
+      "clean": "<body><a href=i aria-label=l{m}>j{m}</a><a title = t{m} href=h/>k</a></body>"
+    },
+    {
+      "name": "attributes without a value",
+      "html": "<body><input disabled title=\"a{m}\" value=\"b{m}\" required></body>",
+      "clean": "<body><input disabled title=\"a{m}\" value=\"b\" required></body>"
+    },
+    {
+      "name": "a > in a quoted value",
+      "html": "<body><p data-x='c{m}>' title=\"d>{m}\">e{m}</p></body>",
+      "clean": "<body><p data-x='c>' title=\"d>{m}\">e{m}</p></body>"
+    },
+    {
+      "name": "comments, scripts, styles and text areas",
+      "html": "<body><!--e{m}--><script>f<g{m}</script><style>.h{m}{}</style><textarea>i{m}</textarea><p>j{m}</p></body>",
+      "clean": "<body><!--e--><script>f<g</script><style>.h{}</style><textarea>i</textarea><p>j{m}</p></body>"
+    },
+    {
+      "name": "tags and raw text in upper case",
+      "html": "<BODY><SCRIPT>a<p title=\"x\">{m}</SCRIPT><P CLASS=\"b{m}\">c{m}</P></BODY>",
+      "clean": "<BODY><SCRIPT>a<p title=\"x\"></SCRIPT><P CLASS=\"b\">c{m}</P></BODY>"
+    },
+    { "name": "a < in text", "html": "<body> 1 < 2{m} <p>x</p></body>", "clean": "<body> 1 < 2{m} <p>x</p></body>" },
+    {
+      "name": "a fragment without a body",
+      "html": "<p class=\"a{m}\">b{m}</p>",
+      "clean": "<p class=\"a\">b{m}</p>"
+    },
+    {
+      "name": "custom elements' names",
+      "html": "<body><my-card data-x=\"a{m}\" title=\"b{m}\">c{m}</my-card></body>",
+      "clean": "<body><my-card data-x=\"a\" title=\"b{m}\">c{m}</my-card></body>"
+    },
+    {
+      "name": "elements kept whole",
+      "keep": ["astro-island"],
+      "html": "<body><astro-island uid=\"1\" props=\"{&quot;t&quot;:[0,&quot;a{m}&quot;]}\"><div class=\"b{m}\">c{m}</div><template data-astro-template><astro-island props=\"d{m}\"></astro-island><i class=\"e{m}\"></i></template></astro-island><div class=\"f{m}\">g{m}</div></body>",
+      "clean": "<body><astro-island uid=\"1\" props=\"{&quot;t&quot;:[0,&quot;a{m}&quot;]}\"><div class=\"b{m}\">c{m}</div><template data-astro-template><astro-island props=\"d{m}\"></astro-island><i class=\"e{m}\"></i></template></astro-island><div class=\"f\">g{m}</div></body>"
+    },
+    { "name": "cut off in a tag", "html": "<body><", "clean": "<body><" },
+    { "name": "cut off in a value", "html": "<body><p class=\"a{m}", "clean": "<body><p class=\"a" },
+    { "name": "cut off in a kept value", "html": "<body><p title=\"a{m}", "clean": "<body><p title=\"a{m}" },
+    { "name": "cut off in a comment", "html": "<body><!--a{m}", "clean": "<body><!--a" },
+    { "name": "cut off in a script", "html": "<body><script>a{m}", "clean": "<body><script>a" },
+    { "name": "no marks", "html": "<body class=x><p>y</p></body>", "clean": "<body class=x><p>y</p></body>" }
+  ]
+}
