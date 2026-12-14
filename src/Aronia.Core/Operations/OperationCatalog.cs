@@ -126,7 +126,8 @@ public sealed class OperationCatalog
         }
         if (type == typeof(DateTimeOffset) || type == typeof(DateTimeOffset?))
         {
-            return new JsonObject { ["type"] = Type(), ["format"] = "date-time" };
+            // A time keeps its property's description (below).
+            schema = new JsonObject { ["type"] = Type(), ["format"] = "date-time" };
         }
         // A property's [Description] and [AllowedValues] (what an agent reads in a tool's input schema).
         if (context.PropertyInfo?.AttributeProvider is { } provider && schema is JsonObject described)

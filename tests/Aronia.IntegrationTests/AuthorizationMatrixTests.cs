@@ -42,7 +42,7 @@ public sealed partial class AuthorizationMatrixTests
     {
         "content.read", "content.write", "content.publish", "content.delete", "content.visibility", "changesets.approve", "assets.upload", "schema.apply",
         "users.manage", "roles.manage", "settings.manage", "webhooks.manage", "jobs.run", "handlers.manage", "tokens.manage", "audit.read",
-        "graphql.register", "sync.readPersonalData",
+        "graphql.register", "sync.readPersonalData", "content.backdate",
     };
 
     /// <summary>
@@ -55,8 +55,8 @@ public sealed partial class AuthorizationMatrixTests
         "audit.read", "graphql.register", "sync.readPersonalData",
     };
 
-    /// <summary>Permissions <c>*</c> doesn't stand for (09: <c>sync.readPersonalData</c>).</summary>
-    private static readonly HashSet<string> ExplicitOnly = new(StringComparer.Ordinal) { "sync.readPersonalData" };
+    /// <summary>Permissions <c>*</c> doesn't stand for (09: <c>sync.readPersonalData</c>, <c>content.backdate</c>).</summary>
+    private static readonly HashSet<string> ExplicitOnly = new(StringComparer.Ordinal) { "sync.readPersonalData", "content.backdate" };
 
     private enum Kind { Anonymous, ReadToken, PreviewToken, LocalDeveloper, User }
 
@@ -142,7 +142,7 @@ public sealed partial class AuthorizationMatrixTests
         scopes.Contains("admin") || permission switch
         {
             "content.read" or "sync.readPersonalData" => scopes.Contains("content:read"),
-            "content.write" or "assets.upload" or "content.visibility" => scopes.Contains("content:write"),
+            "content.write" or "assets.upload" or "content.visibility" or "content.backdate" => scopes.Contains("content:write"),
             "content.publish" => scopes.Contains("content:publish"),
             "content.delete" => scopes.Contains("content:delete"),
             "schema.apply" => scopes.Contains("schema:apply"),

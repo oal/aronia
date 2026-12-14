@@ -237,6 +237,9 @@ public interface IContentStore
 
     ValueTask SetLifecycleAsync(Guid id, string lifecycle, CancellationToken cancellationToken);
 
+    /// <summary>Sets the time an entry that was never published records as its first publish's (<see cref="EntryRow.OriginalPublishedAt"/>).</summary>
+    ValueTask SetOriginalPublishedAtAsync(Guid id, DateTimeOffset? at, CancellationToken cancellationToken);
+
     /// <summary>Sets the entry's own visibility as the shared draft has it (<see cref="EntryRow.Visibility"/>).</summary>
     ValueTask SetEntryVisibilityAsync(Guid id, string visibility, CancellationToken cancellationToken);
 

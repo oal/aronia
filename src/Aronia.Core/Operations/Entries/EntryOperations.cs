@@ -14,6 +14,7 @@ namespace Aronia.Operations.Entries;
 [HttpEndpoint("POST", "entries", SuccessStatus = 201)]
 [OperationExample("An article in the main site", """{ "type": "article", "site": "main", "locale": "en", "fields": { "slug": "hello", "heading": "Hello", "publishedOn": "2027-03-01", "author": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" } }""")]
 [OperationExample("An author, into a changeset", """{ "type": "author", "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "fields": { "name": "Kari Nordmann" } }""")]
+[OperationExample("An imported article that keeps its original publish time", """{ "type": "article", "site": "main", "locale": "en", "publishedAt": "2019-05-14T08:00:00Z", "fields": { "slug": "an-old-post", "heading": "An old post", "publishedOn": "2019-05-14", "author": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" } }""")]
 [OperationExample("A page right after a sibling", """{ "type": "landingPage", "site": "main", "parent": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "after": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "fields": { "slug": "pricing", "heading": "Pricing" } }""")]
 [OperationReasons(UsageReason.UnknownType, UsageReason.UnknownField, UsageReason.ReadOnlyField, ValidationReason.FieldInvalid, ValidationReason.NotAllowedChild, ValidationReason.CrossSite, ConflictReason.EntryExists, ConflictReason.SingletonExists, ConflictReason.ChangesetNotOpen, ConflictReason.NoRoomBetween, NotFoundReason.Entry, NotFoundReason.Site, NotFoundReason.Changeset, RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -64,10 +65,19 @@ public sealed record CreateEntry : IOperation<EntryWriteResult>, IValidatableOpe
     [Description("Who may read it once published: [\"public\"] (the default), [\"signedIn\"] or visibility groups the model declares. Anything but public needs content.visibility.")]
     public IReadOnlyList<string>? Visibility { get; init; }
 
+    /// <summary>
+    /// The time the content was first published elsewhere, for content brought in from another system: the entry's first
+    /// publish records it as <c>firstPublishedAt</c> and <c>publishedAt</c> instead of the moment it publishes. Not later
+    /// than now. Needs the <c>content.backdate</c> permission, which <c>*</c> doesn't give.
+    /// </summary>
+    [Description("For content brought in from elsewhere: when it was first published there. The entry's first publish records it as firstPublishedAt and publishedAt instead of the moment it publishes. Not later than now; needs content.backdate.")]
+    public DateTimeOffset? PublishedAt { get; init; }
+
     public IEnumerable<ProblemError> Validate() => WriteTargets.Validate(Target);
 
     IEnumerable<string> IRequiresPermissions.RequiredPermissions =>
-        Visibility is { Count: > 0 } names && !(names.Count == 1 && names[0] == Content.VisibilityRule.PublicName) ? [Access.Permissions.ContentVisibility] : [];
+        [.. Visibility is { Count: > 0 } names && !(names.Count == 1 && names[0] == Content.VisibilityRule.PublicName) ? [Access.Permissions.ContentVisibility] : Array.Empty<string>(),
+            .. PublishedAt is null ? Array.Empty<string>() : [Access.Permissions.ContentBackdate]];
 }
 
 [McpTool("update_entry", Title = "Update an entry", Description = "Change an entry's fields: set (by path), unset, and list ops on components by key. Rich-text fields take { \"$markdown\": \"…\" }. The change goes to your per-client changeset unless you name a changeset or target shared; the result's target says which.")]

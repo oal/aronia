@@ -121,6 +121,12 @@ _Avoid_: Lock, checkout, presence
 The version of a variant or invariant part that the Query API currently serves.
 _Avoid_: Live version, master version
 
+**Original publish time**:
+The time content brought in from elsewhere was first published there, given when its entry is created; the entry's
+first publish records it as `firstPublishedAt` and `publishedAt` instead of its own moment. The event log keeps when it
+really published.
+_Avoid_: Backdate (except as the permission's name), import date
+
 ## Changes
 
 **Changeset**:

@@ -102,6 +102,8 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
             SingletonKey = singletonKey,
             // Its own visibility: it takes effect when the entry first publishes (with its type's minimum and its parent's).
             Visibility = op.Visibility is { } names ? ctx.Schema.ParseVisibility(names, "/visibility").Encoded : VisibilityRule.Public.Encoded,
+            // Content brought in from elsewhere keeps its original publish time: its first publish records it.
+            OriginalPublishedAt = op.PublishedAt is { } at ? OriginalPublishTimes.Check(ctx, at, "/publishedAt") : null,
         };
         var locale = EntryLoader.ResolveLocale(ctx, entry, type, op.Locale);
         if (!type.HasVariants)

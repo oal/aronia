@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
@@ -6,6 +7,7 @@ using Aronia.Operations;
 using Aronia.Operations.Tokens;
 using Aronia.Problems;
 using Aronia.Sync;
+using Aronia.AspNetCore;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -169,6 +171,45 @@ public sealed class SyncTests : IDisposable
         await WaitForFeedAsync(source, items => Shows(items, article, i => !i.Live), await CursorAsync(target));
         await PullAsync(target);
         (await target.Query.GetJson($"entries/{article}?site=docs&locale=en")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+    }
+
+    [Fact]
+    public async Task An_entry_new_to_the_target_keeps_when_it_was_first_published_at_the_source_for_an_actor_with_content_backdate()
+    {
+        await using var source = await SourceAsync();
+        var kari = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
+        var firstPublished = source.Clock.GetUtcNow();
+        source.Clock.Advance(TimeSpan.FromDays(2));
+        var ola = await Entries.CreateAndPublishAsync(source, Entries.Author("Ola"));
+        await WaitForFeedAsync(source, items => Shows(items, kari) && Shows(items, ola));
+        Assert.Equal(firstPublished, (await source.ExecuteAsync(new GetSyncChanges { Limit = 500 })).Items.Last(i => i.Entry == Guid.Parse(kari)).FirstPublishedAt);
+        static async Task<DateTimeOffset> FirstPublishedAsync(AroniaTestHost host, string id) => DateTimeOffset.Parse(
+            (string)(await host.Query.GetJson($"entries/{id}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json["sys"]!["firstPublishedAt"]!, CultureInfo.InvariantCulture);
+
+        // The local developer holds content.backdate: the copies keep the source's times, days before the target's now.
+        await using (var target = await TargetAsync(source))
+        {
+            target.Clock.Advance(TimeSpan.FromDays(30));
+            Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+            Assert.Equal(firstPublished, await FirstPublishedAsync(target, kari));
+            Assert.Equal(firstPublished.AddDays(2), await FirstPublishedAsync(target, ola));
+        }
+
+        // An admin (*, which doesn't stand for content.backdate) syncs too: the copies record the moment they publish here.
+        await using (var target = await TargetAsync(source, new() { ["Aronia:Access:Grants:ada@example.com:Roles:0"] = "admin" }))
+        {
+            target.Clock.Advance(TimeSpan.FromDays(30));
+            using var admin = target.CreateAuthoringClient(await target.Services.IssueUserTokenAsync("ada@example.com", "Ada", ["content:read", "content:write", "content:publish"], Ct));
+            var steps = new List<JsonObject>();
+            for (var more = true; more;)
+            {
+                var step = (await admin.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Expect(HttpStatusCode.OK).Json;
+                steps.Add(step);
+                more = (bool?)step["more"] == true;
+            }
+            Assert.Equal("published", (string?)steps[^1]["step"]);
+            Assert.Equal(target.Clock.GetUtcNow(), await FirstPublishedAsync(target, kari));
+        }
     }
 
     [Fact]

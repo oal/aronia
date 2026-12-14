@@ -96,11 +96,42 @@ level and under `sys`, beside `fields`, never inside it, so they can't collide w
 | `version` | The published version read, or for a draft read the published version it is based on (null when never published) |
 | `revision` | Authoring reads only: the part's draft revision, sent back as `baseRevision` |
 | `status` | `published`, `changed` (published, with a shared draft or changeset drafts) or `unpublished` |
-| `createdAt`, `updatedAt`, `publishedAt`, `firstPublishedAt` | Timestamps, per part |
+| `createdAt`, `updatedAt`, `publishedAt`, `firstPublishedAt` | Timestamps, per part. `publishedAt` is when the part last published and `firstPublishedAt` when it first did, both the moment of that publish unless the entry came with an [original publish time](#original-publish-time) |
 | `title` | The display title: the text of the field marked `[Title]`. A type without one (typically a component type used as a shared component) is named by its first text field with a value that isn't blank, among the text fields that aren't retired and that every reader gets (no `[Visibility]`, no `[RequiresPermission]`), in the type's order; null when none has one (the admin then shows the entry as untitled). An asset type's other text fields never name it (it goes by its file's name, below). Migration 0009 named the documents stored before this rule by the applied model. The generator suggests a `[Title]` for such a type (`ARN0037`, [04](04-schema.md)). The admin follows the same rule while a person types (tests/fixtures/titles holds both to it). A computed title isn't supported: the admin names entries from their fields as they are typed, which a `[Computed]` value can't follow. *M14-B2*: an asset whose title field is empty goes by its blob's file name, so every surface names an upload alike before anyone describes it; the name is never written into a field (an image's alt text stays empty) |
 | `parent`, `folder`, `path` | Placement |
 | `visibility` | *As built (M20-A):* who may read the entry on the Query API (`["public"]`, `["signedIn"]` or group names), drafted and published like placement, and `effectiveVisibility`, its effective visibility down the tree as requirements that must all hold ([09](09-security.md#visibility-m20)) |
 | `url`, `alternates` | Canonical URL and other locales' URLs (pages only) |
+
+### Original publish time
+
+*As built (issue 72):* content brought in from elsewhere (an import, a seed, a copy of another environment) may keep
+the time it was first published there. `entries.create` and a plan's `create` step take `publishedAt`, stored on the
+entry (`entries.original_published_at`), and the entry's **first publish** records it as its parts' `firstPublishedAt`
+and `publishedAt` instead of the moment of that publish. So listings sorted or filtered by `publishedAt` put imported
+content where it belongs, without a modelled date field every listing must remember.
+
+- **Only the first publish.** It applies while no part of the entry was ever published, whichever way that first
+  publish comes (a direct publish, or any changeset that publishes it). Later publishes record their own moment (`firstPublishedAt` keeps the
+  original), and a variant first published later records its own `firstPublishedAt`.
+- **Not in preview.** A part never published has no publish times in its draft document, so a preview (a stack, the
+  admin's) lists an imported entry as new; the publish places it.
+- **Never later than now.** A time to come would be a schedule that listings hide, not a publish time: it is
+  `usage`/`badInput` (schedule a changeset instead).
+- **The event log keeps the truth.** Nothing that orders or delivers changes reads it: the event log, the change feed,
+  webhooks, event handlers, cache tags and sync cursors record the moment the entry really published, and history read
+  at a time follows versions' own times. A front end that polls with `where[publishedAt][gt]=<last run>` would miss
+  backdated content; follow the change feed instead.
+- **A permission of its own.** It needs `content.backdate` ([09](09-security.md#permissions)), which `*` doesn't stand
+  for: making content look older than it is should be a deliberate grant, not something every admin or agent can do.
+- **Plans upsert it.** A `create` step's `publishedAt` for an entry the plan's changeset created and that was never
+  published replaces the stored one; for one published already it must equal the time it first published (applying the
+  plan again changes nothing), or the step is refused; an entry outside the changeset that was never published (a
+  shared draft) is refused, since it would change outside the changeset's review. Times are kept to the microsecond, as
+  the database stores them. A content migration's steps need the permission too. `aronia export --published-at` writes each entry's `firstPublishedAt` into its
+  create step ([08](08-agents.md#plans)).
+- **Environment sync carries it.** An entry new to the target keeps the time it was first published at the source when
+  the actor syncing holds `content.backdate` without grant limits; otherwise it records the moment it publishes there
+  ([11](11-dx-testing.md#environment-sync)).
 
 ## Invariant part and variants
 

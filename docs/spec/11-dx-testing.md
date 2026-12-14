@@ -606,7 +606,8 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     entries whose published state changed after a cursor (`{transaction}.{position}` in the event log, read in
     transaction order as every consumer reads it, so a late commit is never skipped: an item's state is read as it is
     now, an event only says it changed), each with that state (`live`, `deleted`, the published parent of a tree page,
-    the invariant part's and each published variant's stored values, the blobs its file names), the environment's
+    the invariant part's and each published variant's stored values, the blobs its file names, its own visibility, and
+    `firstPublishedAt`, when the entry first published there, outside the three-way check's hash), the environment's
     identity and the schema hash; `scrub` replaces `[PersonalData]` values before they leave (the field's declared
     placeholder, with `{hash}` as 8 hex characters stable per entry and field; else a required text field's with
     `scrubbed-{8 hex}`; else an empty list, the field's default when it can't be null, or null: values that publish,
@@ -635,7 +636,11 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     `sync`) as a plan, so every write goes through the operations' handlers: an upsert by id of the default locale's
     values with the invariant part's, a set per other published variant, an unpublish of each variant published here
     that isn't published there (variants aren't deleted: there is no such operation, and the values stay as a draft), a
-    move when a page's parent changed, an unpublish or delete for what isn't live there. Before the steps, an entry
+    move when a page's parent changed, an unpublish or delete for what isn't live there. An entry new to the target
+    keeps when it was first published at the source as its [original publish time](03-content-model.md#original-publish-time)
+    (capped at the target's now, since clocks may disagree) when the actor syncing holds `content.backdate` without grant
+    limits (the local developer does), in a pull and a push alike: a pushed page is the caller's to write, so without the permission the
+    copy records the moment it publishes there, and sync never fails over it. Before the steps, an entry
     deleted here that is live there is restored in the changeset (a changeset that records an entry's restore may draft
     it; publishing restores it and publishes those drafts in one step), and parts published there but unpublished here
     are forked into the changeset, so they publish even where their values here are already the same. The cursor moves

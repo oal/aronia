@@ -108,6 +108,8 @@ internal static class Publisher
             };
             var after = before with { Entry = entry, Placement = plan.Move ?? before.Placement, VisibilityChange = null };
             var published = new List<(PartState, PartState)>();
+            // Now, unless the entry was never published and came with its original publish time.
+            var publishedAt = OriginalPublishTimes.For(ctx, before);
             foreach (var part in plan.Publish)
             {
                 var raw = part.RawCurrent;
@@ -121,8 +123,8 @@ internal static class Publisher
                 var row = part.Part with
                 {
                     PublishedVersionId = version.Id,
-                    PublishedAt = ctx.Now,
-                    FirstPublishedAt = part.Part.FirstPublishedAt ?? ctx.Now,
+                    PublishedAt = publishedAt,
+                    FirstPublishedAt = part.Part.FirstPublishedAt ?? publishedAt,
                     UpdatedAt = ctx.Now,
                 };
                 var state = part with { Part = row, Draft = null, Published = version, LastPublished = null };
