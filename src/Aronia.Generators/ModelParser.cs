@@ -1440,7 +1440,7 @@ internal static class ModelParser
     }
 
     /// <summary>The kind, number format and serializer accessor of a type that maps to a field kind directly.</summary>
-    private static (string Kind, string? Format, string Accessor)? MapScalar(ITypeSymbol type)
+    internal static (string Kind, string? Format, string Accessor)? MapScalar(ITypeSymbol type)
     {
         var fullName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).Replace("global::", "");
         var generic = type is INamedTypeSymbol { IsGenericType: true } named ? named.OriginalDefinition.ToDisplayString() : null;

@@ -38,6 +38,7 @@ ARN0032 | Aronia.Model | Warning | Label translation missing
 ARN0033 | Aronia.Model | Error | Stega doesn't apply
 ARN0036 | Aronia.Model | Error | Invalid visibility
 ARN0037 | Aronia.Model | Info | Type has no title field
+ARN0038 | Aronia.Reading | Error | A query filters or sorts on a field the engine refuses
 ARN0101 | Aronia.Catalog | Error | Operation has no handler
 ARN0102 | Aronia.Catalog | Error | Operation has more than one handler
 ARN0103 | Aronia.Catalog | Error | Two operations share a name

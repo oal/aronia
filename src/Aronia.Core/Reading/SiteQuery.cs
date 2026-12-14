@@ -42,7 +42,8 @@ public sealed record EntryPage<T>(IReadOnlyList<EntryRead<T>> Items, string? Nex
 /// <summary>
 /// A list of a site's entries. It says no more than the query engine can do: filters on <c>[Filterable]</c> fields, sorts
 /// on <c>[Sortable]</c> ones, each field with its kind's operators, and the engine's limits; anything else is refused with
-/// the engine's own <c>usage</c> problem when the list is read. Every filter has to hold. Fields the system keeps
+/// the engine's own <c>usage</c> problem when the list is read (and reported at build time, as ARN0038, where a lambda names
+/// the field). Every filter has to hold. Fields the system keeps
 /// (<c>parent</c>, <c>ancestor</c>, <c>publishedAt</c>, <c>updatedAt</c>, …) are named by their key. Make one per read;
 /// it isn't safe to share.
 /// </summary>
