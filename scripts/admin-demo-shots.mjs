@@ -1,0 +1,196 @@
+#!/usr/bin/env node
+// The website's docs figures, captured from the built admin demonstration (packages/admin/demo, `build:demo`): each
+// shot opens a scene (demo/scenes.ts) in headless Chromium at a fixed time and size, saves a WebP, and finds its pins.
+// A pin is a named element on the picture (the docs number it and say what it is), found by a Playwright selector when
+// the shot is taken: a selector that finds nothing fails the run, so a change to the admin that leaves a docs figure
+// wrong stops the package's build rather than the docs going stale.
+//
+//   node scripts/admin-demo-shots.mjs <playwright dir> <demo dir>
+//
+// <playwright dir> holds playwright-core and its browsers (scripts/admin-demo-shots.sh installs them); <demo dir> is the
+// demonstration build (artifacts/admin-demo). Writes <demo dir>/shots/<name>.webp and <demo dir>/shots/shots.json:
+//   { "version": 1, "shots": { "<name>": { "src": "shots/<name>.webp", "scene", "width", "height", "alt",
+//     "pins": { "<pin>": { "x", "y", "width", "height" } } } } }
+// width and height are CSS pixels (the picture has twice as many); a pin is its element's box as fractions of them, so
+// the docs choose where its number goes.
+import { createReadStream, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { extname, join, normalize, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+
+/** 2027-03-30, a Tuesday morning: the content's dates (April's talks, the March article) read as near. */
+const NOW = new Date("2027-03-30T08:00:00Z");
+const VIEWPORT = { width: 1280, height: 800 };
+const SCALE = 2;
+const QUALITY = 0.86;
+
+/**
+ * Each shot: the scene it opens, an alt text, the pins (name → selector), and optionally a step before it's taken
+ * (`click`, a selector) and an element to crop to (`clip`, a selector).
+ */
+const shots = {
+  home: {
+    scene: "home",
+    alt: "The admin's home page: the sections in the sidebar, what waits for your review, your changesets and what you edited recently.",
+    pins: { sections: 'nav[aria-label="Sections"]', workingIn: "button:has-text('Edits go to')", search: "button:has-text('Search')" },
+  },
+  tree: {
+    scene: "tree",
+    alt: "The page tree: the site's pages nested under Home, with their languages, whether they're on the site and who has them open.",
+    click: '[aria-label="Show the pages under"]',
+    pins: { types: 'nav[aria-label="Content"]', newPage: "button:has-text('New page')", drag: '[aria-label="Drag Home"]', actions: '[aria-label="Actions for Home"]' },
+  },
+  editor: {
+    scene: "editor",
+    alt: "The entry editor on the article “A weekend in Bergen” in the changeset Spring issue, with the live preview beside the form.",
+    pins: { workingIn: "button:has-text('Edits go to')", preview: 'section:has(button[aria-label="Reload the preview"])', fields: '[aria-label="Fields, problems and details"]', history: "header button:has-text('History')", publish: "header button:has-text('Publish changeset')" },
+  },
+  changesets: {
+    scene: "changesets",
+    alt: "The list of changesets, filtered by whose they are, their state and their kind.",
+    pins: { newChangeset: "button:has-text('New changeset')", filters: "main >> text=All changesets", list: "main table" },
+  },
+  review: {
+    scene: "review",
+    alt: "A changeset in review: its entries, what publishing it changes field by field, and the reviewer's approve and reject.",
+    pins: { entries: "section:has(h2:text-is('Entries'))", diff: "h2:text-is('What publishing it changes')", decision: "h2:text-is('Your decision')", publish: "button:has-text('Publish…')" },
+  },
+  media: {
+    scene: "media",
+    alt: "The asset library as a grid of images and files, with filters by type, media and status.",
+    pins: { upload: "button:has-text('Upload files')", filters: "text=Asset type", view: 'button[aria-label="List"]', status: "ul[aria-label='Assets'] > li:first-child >> text=Published" },
+  },
+  "media-list": {
+    scene: "media-list",
+    alt: "The asset library as a list, with each file's dimensions, size, status and last edit.",
+    pins: { list: "main table" },
+  },
+  asset: {
+    scene: "asset",
+    alt: "An image in the asset editor: its alt text, and its focal point set on the picture.",
+    pins: { altText: "main input[type=text]", focal: '[aria-label="Focal point"]', publish: "header button:has-text('Publish')" },
+  },
+  people: {
+    scene: "people",
+    alt: "People: everyone who can sign in, with their state, roles, how they sign in and when they last did.",
+    pins: { invite: "button:has-text('Invite')", roles: "main table th:has-text('Roles')", actions: '[aria-label="Actions for Nora Berg"]' },
+  },
+  handlers: {
+    scene: "handlers",
+    alt: "System › Event handlers: each handler's place in the event log, with its parked events to replay or skip.",
+    pins: { tabs: 'nav[aria-label="System sections"]', parked: "text=2 parked events", replay: '[aria-label="Replay the entry.published event for search.mirror"]' },
+  },
+  webhooks: {
+    scene: "webhooks",
+    alt: "System › Webhooks: where the site posts its events, and how the deliveries went.",
+    pins: { newWebhook: "button:has-text('New webhook')", list: "main table" },
+  },
+  jobs: {
+    scene: "jobs",
+    alt: "System › Jobs: the background jobs, their schedules and last runs, each with Run now.",
+    pins: { runNow: '[aria-label="Run now: versions.prune"]', list: "main table" },
+  },
+};
+
+const [pwDir, demoDir] = process.argv.slice(2);
+if (!pwDir || !demoDir) fail("usage: node scripts/admin-demo-shots.mjs <playwright dir> <demo dir>");
+const root = resolve(demoDir);
+if (!existsSync(join(root, "index.html"))) fail(`${root} has no index.html: build the demonstration first (pnpm --filter @aronia-cms/admin build:demo)`);
+process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(resolve(pwDir), "browsers");
+const { chromium } = await import(pathToFileURL(join(resolve(pwDir), "node_modules", "playwright-core", "index.mjs")).href);
+
+// The demonstration's files over HTTP on a free port (module scripts and BroadcastChannel want an origin).
+const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png", ".jpg": "image/jpeg", ".json": "application/json" };
+const server = createServer((req, res) => {
+  const path = normalize(join(root, decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname)));
+  if (!path.startsWith(root + sep) || !existsSync(path)) return void res.writeHead(404).end();
+  res.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" });
+  createReadStream(path).pipe(res);
+});
+await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+const origin = `http://127.0.0.1:${server.address().port}`;
+
+const out = join(root, "shots");
+rmSync(out, { recursive: true, force: true });
+mkdirSync(out, { recursive: true });
+
+const browser = await chromium.launch();
+const manifest = { version: 1, shots: {} };
+try {
+  const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: SCALE, reducedMotion: "reduce", colorScheme: "light", locale: "en-GB", timezoneId: "Europe/Oslo" });
+  for (const [name, shot] of Object.entries(shots)) {
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.clock.setFixedTime(NOW);
+    await page.goto(`${origin}/index.html?scene=${shot.scene}`);
+    await page.locator("main h1").first().waitFor();
+    if (shot.click) await page.locator(shot.click).first().click();
+    await settle(page);
+    if (errors.length > 0) fail(`${name}: the page threw: ${errors.join("; ")}`);
+
+    const box = shot.clip ? await boxOf(page, name, shot.clip) : { x: 0, y: 0, ...VIEWPORT };
+    const pins = {};
+    for (const [pin, selector] of Object.entries(shot.pins)) {
+      const b = await boxOf(page, `${name}.${pin}`, selector);
+      // Cut to the picture; one that starts outside it would be numbered off the picture.
+      const x = Math.max(b.x, box.x), y = Math.max(b.y, box.y);
+      const right = Math.min(b.x + b.width, box.x + box.width), bottom = Math.min(b.y + b.height, box.y + box.height);
+      if (b.x < box.x || b.y < box.y || right <= x || bottom <= y) fail(`${name}.${pin}: ${selector} starts outside the picture`);
+      pins[pin] = { x: round((x - box.x) / box.width), y: round((y - box.y) / box.height), width: round((right - x) / box.width), height: round((bottom - y) / box.height) };
+    }
+
+    const png = await page.screenshot({ clip: box, animations: "disabled", caret: "hide" });
+    writeFileSync(join(out, `${name}.webp`), await webp(page, png));
+    manifest.shots[name] = { src: `shots/${name}.webp`, scene: shot.scene, width: Math.round(box.width), height: Math.round(box.height), alt: shot.alt, pins };
+    console.log(`  ${name}: ${Object.keys(pins).join(", ")}`);
+    await page.close();
+  }
+} finally {
+  await browser.close();
+  server.close();
+}
+writeFileSync(join(out, "shots.json"), JSON.stringify(manifest, null, 2) + "\n");
+console.log(`${Object.keys(manifest.shots).length} shots in ${out}`);
+
+/** Fonts loaded, images decoded, nothing fetching, and two frames drawn. */
+async function settle(page) {
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all([...document.images].map((img) => (img.complete ? null : img.decode().catch(() => null))));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  });
+}
+
+/** The visible element's box, failing the run when the selector finds none: the docs would point at nothing. */
+async function boxOf(page, what, selector) {
+  const element = page.locator(selector).first();
+  if ((await element.count()) === 0 || !(await element.isVisible())) fail(`${what}: nothing visible matches ${selector}`);
+  return (await element.boundingBox()) ?? fail(`${what}: ${selector} has no box`);
+}
+
+/** The PNG as WebP, encoded by the browser's own canvas (no image library to install). */
+async function webp(page, png) {
+  const data = await page.evaluate(async ({ b64, quality }) => {
+    const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    canvas.getContext("2d").drawImage(bitmap, 0, 0);
+    const blob = await canvas.convertToBlob({ type: "image/webp", quality });
+    if (blob.type !== "image/webp") throw new Error(`the browser encoded ${blob.type}, not WebP`);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let s = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }, { b64: png.toString("base64"), quality: QUALITY });
+  return Buffer.from(data, "base64");
+}
+
+function round(n) {
+  return Math.round(n * 1000) / 1000;
+}
+
+function fail(message) {
+  console.error(`admin-demo-shots: ${message}`);
+  process.exit(1);
+}

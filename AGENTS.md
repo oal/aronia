@@ -123,8 +123,12 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   changeset, with a preview page in `demo/public/preview` fed over a BroadcastChannel, and an agent's changeset to
   review and approve). `pnpm --filter @aronia-cms/admin build:demo` writes static files with relative URLs to
   `artifacts/admin-demo` (its own Vite config; `dist/` is untouched). `src/Aronia.Admin.Demo` packs that build as static
-  web assets under `/admin-demo/` (`MapStaticAssets` serves them), for the site to take at Aronia's version; nuget.yml
-  unlists it, since it is the site's, not Aronia's users'. The app never imports `demo/`;
+  web assets under `/admin-demo/` (`MapStaticAssets` serves them), for the site to take at Aronia's version. The site's
+  docs open it at one part of the admin with `?scene=<name>` (`demo/scenes.ts`; the library scenes run on the stories'
+  fixtures) and show screenshots of those scenes: `scripts/admin-demo-shots.mjs` captures them, with named pins found by
+  selector, into `artifacts/admin-demo/shots` when packing with `-p:AdminDemoShots=true` (nuget.yml does). A change to
+  the admin that a pin's selector no longer finds fails that pack: move the pin (and tell the site if it is renamed).
+  The app never imports `demo/`;
   `pnpm test` typechecks it. A change to an operation the editor or review page calls may need its answer there too.
 - The editor's saving (`packages/admin/src/model/patch.ts`'s `EditBuffer`, `src/editor/session.ts`) has a fast-check
   model test, `test/session.properties.test.ts`: a simulated host with the core's patch semantics and a second writer.
