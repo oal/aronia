@@ -95,6 +95,46 @@ public sealed class ResolveUrlTests
     }
 
     [Fact]
+    public async Task A_batch_resolves_a_url_as_resolve_url_does_and_posts_a_select_too_long_for_one()
+    {
+        await using var host = await StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        await Entries.DocsRootAsync(host);
+        string[] urls = ["https://www.example.com/", "http://localhost:3000/en", "http://Example.com/en/news?page=2", "http://localhost:3000/en/nothing-here",
+            "https://cms.example.net/", "/just/a/path"];
+        var batch = new JsonObject();
+        for (var i = 0; i < urls.Length; i++)
+        {
+            batch["u" + i] = new JsonObject { ["resolveUrl"] = new JsonObject { ["url"] = urls[i] } };
+        }
+        var reply = (await host.Query.PostJson("batch", batch)).Expect(HttpStatusCode.OK).Json;
+        for (var i = 0; i < urls.Length; i++)
+        {
+            // Each holds what GET /resolve?url= answers: its body, or its problem without the trace id.
+            var alone = await host.Query.GetJson(Url(urls[i]));
+            var expected = alone.Json.DeepClone().AsObject();
+            expected.Remove("traceId");
+            var item = reply["u" + i]!.DeepClone().AsObject();
+            Assert.Equal(expected.ToJsonString(), item.ToJsonString());
+        }
+        Assert.Equal(home, (string?)reply["u0"]!["entry"]!["id"]);
+        Assert.Equal("redirect", (string?)reply["u2"]!["kind"]);
+        Assert.Equal("route", (string?)reply["u3"]!["reason"]);
+        Assert.Equal("host", (string?)reply["u4"]!["reason"]);
+        Assert.Equal("badInput", (string?)reply["u5"]!["reason"]);
+        // The URL names the site: resolveUrl takes no site.
+        Assert.Equal("badInput", (string?)(await host.Query.PostJson("batch", new JsonObject { ["u"] = new JsonObject { ["resolveUrl"] = new JsonObject { ["url"] = urls[0], ["site"] = "main" } } }))
+            .Expect(HttpStatusCode.OK).Json["u"]!["reason"]);
+
+        // A batch of one in a POST body (the client's fallback for a select too long for a URL) answers as the GET does.
+        var select = "heading";
+        var single = (await host.Query.GetJson(Url(urls[0]) + "&select=" + select)).Expect(HttpStatusCode.OK).Json;
+        var posted = (await host.Query.PostJson("batch", new JsonObject { ["query"] = new JsonObject { ["resolveUrl"] = new JsonObject { ["url"] = urls[0], ["select"] = select } } }))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(single.ToJsonString(), posted["query"]!.ToJsonString());
+    }
+
+    [Fact]
     public async Task An_alias_of_a_private_site_redirects_only_for_a_token_that_reads_it()
     {
         await using var host = await Hosts.StartAsync(new Dictionary<string, string?>

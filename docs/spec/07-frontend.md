@@ -243,7 +243,7 @@ The default site is the schema's only site.
 paged listing, search, routes or a tree by `next`. `q.tree()` (sent alone or in a batch) is one page of the tree's walk
 (`{ items, next, meta: { treeVersion } }`, each item typed with `depth` and `hasChildren`); `cms.tree()` walks every
 page and returns `{ root, truncated }`, nested, and `nestTree(items)` nests pages read by hand ([Navigation](#navigation)). The v0 gap phase added `resolveUrl(url, { select })` (`GET /resolve?url=`:
-the site picked by the URL's host, the same typed result as `resolve`; not batchable). Everything is typed by the
+the site picked by the URL's host, the same typed result as `resolve`; batchable too). Everything is typed by the
 generated `Schema`, with no `any`:
 
 - `select` is a typed object: `{ heading: true, author: { name: true }, hero: { preset: ["card"] }, sections: { hero:
@@ -265,6 +265,10 @@ generated `Schema`, with no `any`:
   compile error too), 1 to 10 of them, and the feed isn't batchable. Each name is typed as its query's result or a
   `BatchProblem`; `isProblem(value)` narrows, `unwrap(value)` returns the result or throws the `AroniaError`. The
   batch's tags reach the tag collector.
+- Any other query a batch can hold whose URL would pass `batchGetLimit` (a catch-all `resolve` whose `select` has a
+  fragment per page type, a long `where`) goes as a `POST /batch` of one, unwrapped: the caller gets the result, or the
+  `AroniaError` with the cache tags, that its GET would have given. Like any POST it isn't stored by shared caches or
+  retried, so keep a select that should be CDN-cached under the limit.
 - Preview is a per-request `token` (`cms.withToken(pdp)` or `{ token }` on any call).
 - The site: `cms.site(id?)` (`GET /sites/{site}`, default the client's site) and `cms.sites()` (`GET /sites`) give each
   site's locales, URL strategy, `origin` (and `origins` per locale) and `indexable` as the host configures them in this

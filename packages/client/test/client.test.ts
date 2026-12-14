@@ -142,7 +142,7 @@ describe("resolve", () => {
     expect(calls[0]!.url).toBe("http://cms.example.com/api/query/v1/sites/main/resolve?locale=en&path=%2F");
   });
 
-  it("resolves a full URL by its host, typed like resolve, and never batches it", async () => {
+  it("resolves a full URL by its host, typed like resolve, and batches it", async () => {
     const { impl, calls } = fakeFetch([() => json(resolved)]);
     const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
 
@@ -152,7 +152,7 @@ describe("resolve", () => {
     expectTypeOf(result).toEqualTypeOf<ResolveResult<Schema>>();
     expect(result.kind).toBe("entry");
     expect(cms.q.resolveUrl("https://example.com/")).toEqual({ kind: "resolveUrl", args: { url: "https://example.com/" } });
-    expect(() => toBatchEntry(cms.q.resolveUrl("https://example.com/"))).toThrow(/batch/);
+    expect(toBatchEntry(cms.q.resolveUrl("https://example.com/"))).toEqual({ resolveUrl: { url: "https://example.com/" } });
   });
 
   it("reads a site and the sites, and never batches them", async () => {
