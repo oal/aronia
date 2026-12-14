@@ -208,6 +208,7 @@ const PATHS = {
       <path d="M14.5 4.5v15M10.5 10l-2 2 2 2" />
     </>
   ),
+  fullScreen: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
   info: (
     <>
       <circle cx="12" cy="12" r="8.5" />

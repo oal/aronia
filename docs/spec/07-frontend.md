@@ -1367,10 +1367,16 @@ read-only ([13](13-admin.md#on-the-page)).
   path, label, multiLine }], messages }` naming the open form's fields it accepts edits for (labels and the overlay's
   announcements in the admin's language), sent again when the form changes entry, locale or layer, or what it may
   write changes.
-- **Pointing (M22-A, designed).** `{ type: "aronia:point", version, on }` (admin to preview) asks the overlay to
+- **Pointing (M22-A).** `{ type: "aronia:point", version, on }` (admin to preview) asks the overlay to
   outline regions under the pointer and send the next one clicked (or chosen with Enter) as `aronia:focus`, without
   following a link or starting an edit; Escape or `on: false` ends it. An overlay that supports it names `point` in
   `features`. The admin's full-screen preview uses it for the assistant ([13](13-admin.md#full-screen-m22-a)).
+  *As built*: `PREVIEW_FEATURES` is `["stega", "patch", "edit", "point"]`; while pointing the overlay marks the page
+  (`data-aronia-pointing`, a crosshair), outlines regions but not links, swallows clicks and double-clicks (no link
+  followed, no edit started; an edit can't start while pointing) and posts the region clicked, or the focused one on
+  Enter, as `aronia:focus`; pointing stays on until `on: false` or Escape, and Escape also posts `{ type:
+  "aronia:point", version: 2, on: false }` to the admin so its state follows (`readPoint` in `bridge.ts`;
+  `test/point.test.ts`).
 
 *As built (M17-B)*:
 

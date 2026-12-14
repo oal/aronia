@@ -51,6 +51,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   plan steps carry an entry's own visibility. M20-C restricted files (done): signed, hour-stable `access=` URLs for restricted assets' files.
   M20-D the admin (done): `editor/VisibilityPanel.tsx` in the Details tab, the tree's locks (`sites.tree`'s
   `effectiveVisibility`), the media library's badge, the review's visibility row (`changesets.diff`'s `visibility`); M20 is done.
+- **The full-screen preview (M22-A, [13](docs/spec/13-admin.md#full-screen-m22-a), done):** `/admin/preview` (`pages/preview`), the frame
+  shared with the pane (`editor/preview/frame.ts`), editing on the page through `usePageEdits` (`pageEdits.ts`), `aronia:point`
+  in the overlay; `E2E_ONLY=m22a` runs its admin flow. The assistant (M22-B, M22-C) is designed, not started.
 
 ## Build and test
 

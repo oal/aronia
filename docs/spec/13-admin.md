@@ -872,7 +872,7 @@ layer's draft route, M15-B). A page
 
 ### Full screen (M22-A)
 
-*Designed, not built.* The site at the whole window, with the admin reduced to a small bar: for reading a page as a
+The site at the whole window, with the admin reduced to a small bar: for reading a page as a
 visitor sees it, editing on it, and (with the assistant) asking for changes while watching them happen. It is the
 admin's own, useful without the assistant.
 
@@ -903,6 +903,45 @@ admin's own, useful without the assistant.
   [07](07-frontend.md#editing-on-the-page)); the overlay then outlines regions under the pointer and takes the next
   click or Enter on one as an `aronia:focus` without following a link or starting an edit; Escape or `aronia:point` with
   `off` ends it. With an overlay that doesn't name the feature, the panel says the page can't be pointed at.
+
+*As built (M22-A)*:
+
+- **The route** is `pages/preview/FullScreenPreview.tsx` at `/preview` (`readFullScreenSearch` in
+  `editor/preview/fullScreen.ts`), outside the shell (`Shell` draws only the outlet there). Besides `site`, `layer`,
+  `path` and `locale` it takes `from`, the admin path it was opened from, which **Exit** returns to (only a path inside
+  the admin, never `/preview` itself; else Home). A page the site navigates to *replaces* `path` in the address rather
+  than adding an entry: the frame's own navigation already adds one to the tab's joint history, so Back steps the frame
+  back and the address follows. The locale is the one the path resolves to (written back when `locale` is missing),
+  shown on the bar, not switched there. Without a preview site, a site or the right to make preview tokens the page
+  says there is nothing to preview.
+- **Shared with the pane**: `editor/preview/frame.ts` holds what `PreviewPane` and the full screen both use (the
+  token and its renewal, the frame's address, the message handling with double-click and following, the device
+  fitting, the stored device), and `PreviewPane.tsx` exports the device control, the stage and the layer token.
+  `editor/preview/pageEdits.ts` (`usePageEdits`) is editing on the page (M17-C/C2's rules), used by the entry editor
+  and the full screen alike.
+- **The session without a form** (`PageSession`) is an `EditorSession` on the resolved entry at the layer, flushed on
+  leaving and when the tab is hidden. It takes its lease only when an edit on the page starts (reading a page leases
+  nothing); before that, another person's lease on the part (the entry's `sys.leases`) leaves the page read-only. The
+  bar's title follows the edit as the form's heading does (`titleOf`), and shows the session's save state (as the editor's
+  header does) once the page has been edited.
+- **Edit {title}** is offered for any region the person focuses on the page (a single click, or Alt-click on a link):
+  another entry's opens its editor; the page's own opens the editor at that field.
+- **Entry points**: the editor's preview toolbar (**Full screen**, at the page the pane shows); a changeset's page
+  (**Preview**, for people who may make preview tokens: the first of its first 20 entries with an address there, its
+  own or its tree place's in the changeset, else the first entry's site's front page); a tree page's menu (**Preview**, pages with an address).
+- **The bar** is first in the document and drawn at the bottom (CSS `order`), with the safe area's inset under it; the
+  folded handle sits at the bottom left (away from the site's own badge), its state in `localStorage`
+  (`aronia:preview-bar`; a browser that refuses storage keeps the bar unfolded). On a phone (under 760 px) the device
+  control is gone and the site is drawn at the window's width. The bar leaves a place (`extra`) before Exit for the
+  assistant's button, empty until M22-C.
+- **Pointing** in the admin: `PreviewChannel.point(on)` (posted only to an overlay that names `point`, and posted
+  again after the frame reloads), `pointing`, and the frame hook's `onPoint`, which gets the region pointed at (an
+  `aronia:focus`, not handled as a focus) or `null` when the person pressed Escape on the page (the overlay posts
+  `aronia:point` with `on: false` to the admin). Nothing in M22-A turns it on; M22-C's panel will.
+- Tests: `test/full-screen.test.tsx` (route, bar, focus, folding, Exit, following, the formless session taking an
+  edit, leases, Norwegian, phones, the editor's entry point, pointing), `@aronia-cms/preview`'s `test/point.test.ts`;
+  stories for the bar and the page; `m22aFlow` in `scripts/admin-shots.mjs` (`E2E_ONLY=m22a`), screenshots in
+  `artifacts/admin-shots/m22-a/`.
 
 ## The assistant (M22)
 

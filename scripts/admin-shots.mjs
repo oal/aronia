@@ -2312,7 +2312,8 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
   // 4. Links in the pane (M17-C3): a plain click follows a link, as on the site, and the form follows the page; on a
   // link that holds a field a hint says how to reach it, and Alt-click opens its field without following the link.
   const framePath = () => a.page.locator('[data-testid="preview-pane"] .preview-path').textContent();
-  const crumb = a.site.locator("nav.breadcrumbs a").last();
+  // A link to another page of the site (the breadcrumbs' or the header's).
+  const crumb = a.site.locator(`nav.breadcrumbs a[href^="/"]:not([href="${articlePath}"]), header a[href^="/"]:not([href="${articlePath}"])`).first();
   const crumbHref = await crumb.getAttribute("href");
   // The breadcrumb is a plain link (a full-page navigation): the refreshes after the edits above finish first (#30).
   await a.refreshes.settled("the page after the edits on it");
@@ -4563,5 +4564,163 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir 
   await shoot(nb.page, "editor-outside-limits-en-dark-desktop");
   await nb.context.close();
   ok("the same in dark, axe and CSP clean");
+  return written;
+}
+
+/**
+ * M22-A in the browser: the full-screen preview. A changeset with the article in it is opened in full screen from its
+ * page (Preview): the site at the whole window with the bar along the bottom (the changeset's name, the page's title and
+ * path, focus on the bar), nothing else of the admin. The person walks the site in the frame (a link followed, the
+ * address's path following it, then Back to the article), edits the heading on the page (the bar names the field; the
+ * changeset's draft takes the edit, the shared draft doesn't), folds and unfolds the bar, and Exit lands back on the
+ * changeset's page. Axe and CSP clean; Norwegian and dark at phone width (no device widths). Screenshots in m22-a.
+ */
+export async function m22aFlow({ browser, host, storageState, out, dev, article }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const MARK = /⁤[​‌‍⁠]*⁤?/g;
+  const clean = (text) => (text ?? "").replace(MARK, "").trim();
+  const until = async (what, test, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(typeof what === "function" ? await what() : what);
+  };
+  const shoot = async (page, name) => {
+    const file = join(out, `${name}.png`);
+    await page.screenshot({ path: file });
+    written.push(file);
+  };
+  const shared = (await asDev("GET", `entries/${article}?locale=en`)).fields;
+  const articlePath = (await asDev("GET", `entries/${article}?locale=en`)).sys.url;
+  const cs = (await asDev("POST", "changesets", { title: "Full-screen walk" })).id;
+  await asDev("POST", `changesets/${cs}/entries`, { entry: article });
+  const inChangeset = async () => (await asDev("GET", `entries/${article}?locale=en&changeset=${cs}`)).fields;
+  const before = await asDev("GET", `entries/${article}?locale=en&changeset=${cs}`);
+  const title = before.sys.title;
+  const heading = before.fields.heading;
+  const open = async ({ theme, lang, viewport }) => {
+    const context = await browser.newContext({ ...VIEWPORTS[viewport], colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", storageState });
+    await watch(context);
+    await context.addInitScript(() => {
+      window.__aroniaMessages = [];
+      window.addEventListener("message", (e) => {
+        if (typeof e.data === "object" && e.data !== null && String(e.data.type ?? "").startsWith("aronia:")) window.__aroniaMessages.push(JSON.stringify(e.data).slice(0, 300));
+      });
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    return { context, page, errors, site: page.frameLocator('[data-testid="preview-frame"]') };
+  };
+  const report = async (page, site) => {
+    const admin = await page.evaluate(() => window.__aroniaMessages.slice(-10));
+    const inFrame = await site.locator("body").evaluate(() => window.__aroniaMessages.slice(-10)).catch(() => []);
+    return `; the admin heard ${JSON.stringify(admin)}; the frame heard ${JSON.stringify(inFrame)}`;
+  };
+  const addressPath = (page) => new URL(page.url()).searchParams.get("path");
+  const barPath = (page) => page.getByTestId("fs-path").textContent();
+
+  // 1. From the changeset's page: Preview opens the full-screen preview at its first page, in the changeset.
+  const a = await open({ theme: "light", lang: "en", viewport: "desktop" });
+  await a.page.goto(`${host}/admin/changesets/${cs}`);
+  await a.page.getByTestId("changeset-preview").click();
+  await a.page.waitForURL(/\/admin\/preview\?/, { timeout: 15_000 });
+  const address = new URL(a.page.url());
+  if (address.searchParams.get("layer") !== cs || address.searchParams.get("site") === null) fail(`Preview opened ${a.page.url()}, not the changeset's layer`);
+  if (address.searchParams.get("path") !== articlePath) fail(`Preview opened at ${address.searchParams.get("path")}, not the changeset's page ${articlePath}`);
+  await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the full-screen preview's page didn't load"));
+  const bar = a.page.getByRole("toolbar", { name: "Preview" });
+  await bar.waitFor({ timeout: 10_000 });
+  if ((await a.page.locator(".app-rail, .app-top").count()) !== 0) fail("the full-screen preview draws the admin's frame");
+  await until("the bar doesn't name the changeset", async () => (await bar.getByText("Full-screen walk").count()) === 1, 40);
+  await until(async () => `the bar's title reads ${JSON.stringify(await a.page.getByTestId("fs-title").textContent().catch(() => null))}`, async () => clean(await a.page.getByTestId("fs-title").textContent().catch(() => "")) === title, 40);
+  if (!(await bar.evaluate((el) => el.contains(document.activeElement)))) fail("focus didn't start on the bar");
+  const lastButton = await bar.getByRole("button").last().textContent();
+  if (lastButton?.trim() !== "Exit") fail(`the bar's last control is ${JSON.stringify(lastButton)}, not Exit`);
+  // The site at the window's width: the frame as wide as the window.
+  const frameWidth = await a.page.getByTestId("preview-frame").evaluate((el) => el.getBoundingClientRect().width);
+  if (Math.abs(frameWidth - VIEWPORTS.desktop.viewport.width) > 2) fail(`the frame is ${frameWidth} px wide in a ${VIEWPORTS.desktop.viewport.width} px window`);
+  ok(`Preview on the changeset's page opens the full-screen preview at ${articlePath} in the changeset: the bar names it and has the focus, Exit last, nothing else of the admin`);
+  await shoot(a.page, "full-screen-changeset-en-light-desktop");
+  await axeCheck(a.page, "the full-screen preview (en, light)");
+
+  // 2. Walk the site: a link followed in the frame puts its page in the address (replaced), and Back returns.
+  // A link to another page of the site (the breadcrumbs' or the header's).
+  const crumb = a.site.locator(`nav.breadcrumbs a[href^="/"]:not([href="${articlePath}"]), header a[href^="/"]:not([href="${articlePath}"])`).first();
+  const crumbHref = await crumb.getAttribute("href");
+  await crumb.click();
+  await until(async () => `following ${crumbHref} in the frame didn't reach the address (it says ${addressPath(a.page)})${await report(a.page, a.site)}`, async () => addressPath(a.page) === crumbHref && (await barPath(a.page))?.trim() === crumbHref, 60);
+  ok(`a link followed in the frame (${crumbHref}) is in the address and on the bar`);
+  await shoot(a.page, "full-screen-walked-en-light-desktop");
+  await a.page.evaluate(() => history.back());
+  await until(async () => `Back didn't take the frame back to the article (the address says ${addressPath(a.page)})${await report(a.page, a.site)}`, async () => addressPath(a.page) === articlePath && (await barPath(a.page))?.trim() === articlePath, 60);
+  if (!a.page.url().includes("/admin/preview?")) fail(`Back left the full-screen preview (${a.page.url()})`);
+  ok("Back steps the frame back to the article, the address following, still in full screen");
+
+  // 3. The heading edited on the page: the bar names the field, the changeset's draft takes it, the shared draft doesn't.
+  await until(async () => `the page never heard which fields it may edit${await report(a.page, a.site)}`, async () => (await a.site.locator("body").evaluate((_, id) => window.__aroniaMessages.some((m) => m.includes('"aronia:fields"') && m.includes(id) && m.includes('"heading"')), article)), 60);
+  const h1 = a.site.locator("h1").first();
+  await h1.dblclick();
+  await until(async () => `double-clicking the heading didn't start an edit in place${await report(a.page, a.site)}`, async () => (await a.site.locator("[data-aronia-editing]").count()) === 1, 20);
+  await a.page.keyboard.press("Control+End");
+  const typed = " – in full screen";
+  await a.page.keyboard.type(typed, { delay: 35 });
+  await until(async () => `the bar doesn't name the field being edited (${JSON.stringify(await a.page.getByTestId("fs-editing").textContent().catch(() => null))})`, async () => (await a.page.getByTestId("fs-editing").textContent().catch(() => null)) === "Editing Heading", 20);
+  await a.page.waitForTimeout(150);
+  await shoot(a.page, "full-screen-editing-en-light-desktop");
+  await a.page.keyboard.press("Enter");
+  const wanted = heading + typed;
+  await until(async () => `the edit on the page never reached the changeset's draft (it has ${JSON.stringify((await inChangeset()).heading)})`, async () => (await inChangeset()).heading === wanted);
+  if ((await asDev("GET", `entries/${article}?locale=en`)).fields.heading !== shared.heading) fail("the edit on the page in a changeset changed the shared draft");
+  await until(async () => `after the commit the page's heading reads ${JSON.stringify(await h1.textContent())}`, async () => clean(await h1.textContent()) === wanted, 40);
+  // The title follows the fields as the editor's heading does (the article's title is its heading when they agree).
+  const titleNow = title === heading ? wanted : title;
+  await until(async () => `the bar's title reads ${JSON.stringify(await a.page.getByTestId("fs-title").textContent())}, not ${JSON.stringify(titleNow)}`, async () => clean(await a.page.getByTestId("fs-title").textContent()) === titleNow, 20);
+  ok("the heading edited on the page in full screen went into the changeset's draft through the formless session; the bar named the field");
+
+  // 4. Fold and unfold: remembered, the handle a button.
+  await a.page.getByTestId("fs-fold").click();
+  const handle = a.page.getByRole("button", { name: "Show the preview bar" });
+  await handle.waitFor({ timeout: 5_000 });
+  if (!(await handle.evaluate((el) => el === document.activeElement))) fail("folding didn't put the focus on the handle");
+  await shoot(a.page, "full-screen-folded-en-light-desktop");
+  await a.page.reload();
+  await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
+  if ((await a.page.getByRole("toolbar", { name: "Preview" }).count()) !== 0) fail("the bar's fold wasn't remembered across a reload");
+  if (addressPath(a.page) !== articlePath || new URL(a.page.url()).searchParams.get("layer") !== cs) fail(`a reload landed at ${a.page.url()}`);
+  await handle.click();
+  await bar.waitFor({ timeout: 5_000 });
+  ok("the bar folds to a handle, stays folded across a reload (which lands on the same page and layer), and unfolds");
+  await cspCheck(a.page, "the full-screen preview (en, light)", a.errors);
+
+  // 5. Exit: back to the changeset's page.
+  await a.page.getByTestId("fs-exit").click();
+  await a.page.waitForURL(new RegExp(`/admin/changesets/${cs}$`), { timeout: 15_000 });
+  await a.page.getByTestId("changeset-preview").waitFor({ timeout: 15_000 });
+  ok("Exit lands back on the changeset's page");
+  await a.context.close();
+
+  // 6. Norwegian and dark at phone width: no device widths, the bar above the bottom edge, Exit last.
+  const b = await open({ theme: "dark", lang: "nb", viewport: "phone" });
+  await b.page.goto(`${host}/admin/preview?site=${encodeURIComponent(address.searchParams.get("site"))}&layer=${cs}&path=${encodeURIComponent(articlePath)}&locale=en`);
+  await b.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the full-screen preview didn't load at phone width"));
+  const nbBar = b.page.getByRole("toolbar", { name: "Forhåndsvisning" });
+  await nbBar.waitFor({ timeout: 10_000 });
+  if ((await nbBar.getByRole("radiogroup").count()) !== 0) fail("the device widths show on a phone");
+  if ((await nbBar.getByRole("button").last().textContent())?.trim() !== "Avslutt") fail("Exit isn't the bar's last control in Norwegian");
+  await shoot(b.page, "full-screen-nb-dark-phone");
+  await axeCheck(b.page, "the full-screen preview (nb, dark, phone)");
+  await cspCheck(b.page, "the full-screen preview (nb, dark, phone)", b.errors);
+  // Opened by its address alone: Exit goes Home.
+  await nbBar.getByRole("button", { name: "Avslutt" }).click();
+  await b.page.waitForURL(new RegExp(`${host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/admin/?$`), { timeout: 15_000 });
+  ok("in Norwegian and dark at phone width: no device widths, Avslutt last, axe and CSP clean; opened by its address, Exit goes Home");
+  await b.context.close();
+
+  await asDev("POST", `changesets/${cs}/abandon`, {});
   return written;
 }

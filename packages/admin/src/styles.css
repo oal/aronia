@@ -4904,6 +4904,144 @@ a.editor-layer:hover {
   }
 }
 
+/* The full-screen preview (M22-A): the site at the whole window, the bar along the bottom edge. The bar comes first in
+   the document (first in the tab order) and is drawn last; Desktop is the window's own width, unscaled, Tablet and
+   Phone their width, centred (scaled down only when the window is narrower). Folded, the bar is a small handle in the
+   corner the site's own preview badge doesn't use. */
+.fs {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+}
+.fs > .preview-stage,
+.fs > .fs-state {
+  order: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.fs .preview-stage {
+  padding: 0;
+}
+.fs .preview-stage-tablet,
+.fs .preview-stage-phone {
+  padding: var(--space-4);
+}
+.fs .preview-stage-desktop .preview-viewport {
+  border-radius: 0;
+  box-shadow: none;
+}
+.fs-bar {
+  order: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-4) calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+.fs-where {
+  display: flex;
+  flex: 1 1 260px;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+.fs-locale {
+  flex-shrink: 0;
+}
+.fs-page {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+.fs-title {
+  overflow: hidden;
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fs-path {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fs-editing {
+  flex-shrink: 0;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+.fs-saving {
+  flex-shrink: 0;
+  font-size: var(--text-sm);
+}
+.fs-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+.fs-handle {
+  position: fixed;
+  left: var(--space-3);
+  bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+}
+.fs-handle:hover {
+  background: var(--surface-2);
+}
+.fs-handle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.fs-handle-mark {
+  width: 18px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--text-2);
+}
+.fs-state {
+  display: grid;
+  place-items: center;
+}
+.fs-missing {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: var(--space-6);
+}
+@media (max-width: 759px) {
+  .fs-bar {
+    padding-inline: var(--space-3);
+  }
+  .fs-path {
+    display: none;
+  }
+  .fs-controls {
+    margin-left: 0;
+  }
+}
+
 /* The narrow arrangement's preview sheet: wide, over the page from the right (the whole screen on a phone). */
 .editor[data-layout="narrow"] .editor-canvas {
   position: fixed;

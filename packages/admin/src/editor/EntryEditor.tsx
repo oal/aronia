@@ -42,7 +42,7 @@ import { AddLocaleDialog, LocaleSwitcher, useLocaleStatuses, useSiteLocales, typ
 import { MarkersNotice } from "./markers.js";
 import { REVEAL_EVENT } from "./lists.js";
 import { parentPath, PreviewChannel, previewOrigin, type FocusRequest, type PageEdit, type PageFields } from "./preview/link.js";
-import { onPageFields } from "./preview/pageFields.js";
+import { usePageEdits } from "./preview/pageEdits.js";
 import { CANVAS_QUERY, editorArrangement, tabIds, TabBar, useMediaQuery, type Arrangement, type TabItem } from "./preview/layout.js";
 import { PreviewPane, usePreviewPages } from "./preview/PreviewPane.js";
 import { EditorSession, type Entry, type EditorTarget, type SaveState } from "./session.js";
@@ -608,87 +608,24 @@ function Editor({
       : {}),
   });
 
-  // The form's fields the pane's page may edit in place (M17-C): plain text the person may write here, labelled in the
-  // admin's language, sent again only when they change (component items added or removed, permissions, a lease).
-  const pageList = onPageFields(model, type, values, editorRegistry(), {
+  // The form's fields the pane's page may edit in place (M17-C) and the one edit open there (M17-C2), in
+  // `usePageEdits`: an edit from the page sets the field through the form as typing in it does, and its row is marked
+  // (and shown, its list item opened, without taking the focus from the page) while the page has it.
+  const { fields: pageFields, onEdit: editFromPage, endEdit: endPageEdit } = usePageEdits({
+    session,
+    model,
+    type,
+    target,
     readOnly,
     readOnlyFields: ctx.readOnlyFields,
-    label: (owner, field) => fieldLabel(model, owner, field, builtInLabel(t)),
-  });
-  const pageListKey = JSON.stringify(pageList.map((f) => [f.path, f.label, f.multiLine]));
-  const pageFieldDefs = useRef(new Map<string, (typeof pageList)[number]>());
-  pageFieldDefs.current = new Map(pageList.map((f) => [f.path, f]));
-  const pageFields = useMemo(
-    (): PageFields => ({
-      entry: target.entry,
-      locale: pageLocale,
-      editable: (JSON.parse(pageListKey) as [string, string, boolean][]).map(([path, label, multiLine]) => ({ path, label, multiLine })),
-      messages: {
-        start: t("preview.edit.start", { label: "{label}" }),
-        startMultiLine: t("preview.edit.startMultiLine", { label: "{label}" }),
-        commit: t("preview.edit.commit", { label: "{label}" }),
-        cancel: t("preview.edit.cancel"),
-        linkHint: t("preview.edit.linkHint", { key: isMac() ? "Option" : "Alt" }),
-      },
-    }),
-    [target.entry, pageLocale, pageListKey, t],
-  );
-  // The one edit open on the page (M17-C2): its field, the value the field had when it started, and the last value it set.
-  const pageEdit = useRef<{ path: string; start: string; last: string | null } | null>(null);
-  // The edit on the page ended without its end arriving (the page loaded again, the frame went away): its state goes,
-  // and the row is no longer marked. What it set stays (a draft like any other, in the history).
-  const endPageEdit = useLatest(() => {
-    if (pageEdit.current === null) return;
-    pageEdit.current = null;
-    setOnPage(null);
-    void session.flush();
-  });
-  // An edit from the page (the pane checked it is for one of these fields): set through the session as typing in the
-  // field does (the slug following the title, autosave as patches, the core's warnings, leases and conflicts), the other
-  // places on the page showing the field following. Bound to one edit (M17-C2): only a `start` following the person's
-  // activation in the frame opens one (closing any other), new values need the activation too and are taken only for
-  // that edit's field, and its end needs none: a commit writes its last value and a cancel sets back the start, each
-  // only while the field still holds what the page last set (the person may have typed in the form since).
-  const editFromPage = useLatest((edit: PageEdit, active: boolean) => {
-    const def = pageFieldDefs.current.get(edit.path);
-    if (!def || readOnly) return;
-    const valueNow = session.valueAt(edit.path);
-    const current = typeof valueNow === "string" ? valueNow : "";
-    const setText = (value: string) => {
-      if (value === current) return;
-      channel?.patch({ entry: target.entry, locale: pageLocale, path: edit.path, previous: current, value });
-      // As the text editor does: an emptied nullable field is null.
-      ctx.set(edit.path, value.length === 0 && def.field.nullable ? null : value);
-    };
-    if (edit.phase === "start") {
-      if (!active) return;
-      endPageEdit();
-      pageEdit.current = { path: edit.path, start: current, last: null };
-      setOnPage(edit.path);
-      // The row shown (its list item opened), without taking the focus from the page.
-      document.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: edit.path }));
-      requestAnimationFrame(() => document.querySelector(`.form-field[data-path="${CSS.escape(edit.path)}"]`)?.scrollIntoView?.({ block: "nearest" }));
-      return;
-    }
-    const state = pageEdit.current;
-    if (state === null || state.path !== edit.path) return;
-    // The field as the page left it: what it set last, or the start before it set anything.
-    const untouched = current === (state.last ?? state.start);
-    switch (edit.phase) {
-      case "input":
-        if (!active) return;
-        setText(edit.value);
-        state.last = edit.value;
-        return;
-      case "commit":
-        if (untouched) setText(edit.value);
-        endPageEdit();
-        return;
-      case "cancel":
-        if (untouched) setText(state.start);
-        endPageEdit();
-        return;
-    }
+    set: (path, value) => ctx.set(path, value),
+    channel,
+    onStart: ({ path }) => {
+      setOnPage(path);
+      document.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: path }));
+      requestAnimationFrame(() => document.querySelector(`.form-field[data-path="${CSS.escape(path)}"]`)?.scrollIntoView?.({ block: "nearest" }));
+    },
+    onEnd: () => setOnPage(null),
   });
 
   // The preview: the main area of the Canvas layout on a wide screen, a sheet over the page otherwise; only with a
