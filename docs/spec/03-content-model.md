@@ -97,7 +97,7 @@ level and under `sys`, beside `fields`, never inside it, so they can't collide w
 | `revision` | Authoring reads only: the part's draft revision, sent back as `baseRevision` |
 | `status` | `published`, `changed` (published, with a shared draft or changeset drafts) or `unpublished` |
 | `createdAt`, `updatedAt`, `publishedAt`, `firstPublishedAt` | Timestamps, per part |
-| `title` | The display title (from the field marked `[Title]`, or the type's title function). *M14-B2*: an asset whose title field is empty goes by its blob's file name, so every surface names an upload alike before anyone describes it; the name is never written into a field (an image's alt text stays empty) |
+| `title` | The display title: the text of the field marked `[Title]`, or null for a type without one (the admin then shows the entry as untitled). *M14-B2*: an asset whose title field is empty goes by its blob's file name, so every surface names an upload alike before anyone describes it; the name is never written into a field (an image's alt text stays empty) |
 | `parent`, `folder`, `path` | Placement |
 | `visibility` | *As built (M20-A):* who may read the entry on the Query API (`["public"]`, `["signedIn"]` or group names), drafted and published like placement, and `effectiveVisibility`, its effective visibility down the tree as requirements that must all hold ([09](09-security.md#visibility-m20)) |
 | `url`, `alternates` | Canonical URL and other locales' URLs (pages only) |
