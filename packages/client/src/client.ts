@@ -297,7 +297,10 @@ export interface ClientOptions<S extends SchemaShape> {
   headers?: Record<string, string>;
   /** The response header that carries cache tags, as the host is configured (`Cache-Tag` or `Surrogate-Key`). */
   cacheTagHeader?: string;
-  /** The longest batch URL sent as a GET (cacheable); a longer batch is a POST (never stored by shared caches). Default 4000. */
+  /**
+   * The longest URL sent as a GET (cacheable). A longer batch is a POST, and so is any other query a batch can hold, as a
+   * batch of one (never stored by shared caches, and not retried). Default 4000.
+   */
   batchGetLimit?: number;
   /**
    * The trusted documents `aronia codegen --graphql-documents` writes (`documents` from `aronia.documents.gen.ts`): how
@@ -478,12 +481,9 @@ export interface QueryBuilder<S extends SchemaShape> {
   resolve<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(path: string, options?: ResolveQueryOptions<S, X>): Query<ResolveResultOf<S, X>, "resolve">;
   /** What is published at a full URL, its site picked by the URL's host. */
   resolveUrl<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(url: string, options?: ResolveUrlOptions<X>): Query<ResolveResultOf<S, X>, "resolveUrl">;
-  /**
-   * A listing of one type's entries, or of several types' in one sort and one cursor (`["article", "news"]`; `where`
-   * and `sort` then take the fields every one of them can filter and sort on, and `"...article": { … }` selects per type).
-   */
+  /** A listing of one type's entries. */
   entries<K extends TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
-    type: K | readonly K[],
+    type: K,
     options?: EntriesOptions<S, K, X>,
   ): Query<EntryList<Selected<S, K, X>>, "entries">;
   /** One entry by id, in the locale (or the first of its fallback chain where it is live). */
@@ -539,12 +539,9 @@ export interface AroniaClient<S extends SchemaShape> {
    * and reason `host`.
    */
   resolveUrl<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(url: string, options?: ResolveUrlOptions<X> & RequestOptions): Promise<ResolveResultOf<S, X>>;
-  /**
-   * A page of one type's entries, or several types' (`["article", "news"]`): `{ items, next }`. Send `next` back as
-   * `cursor` for the next page, or use `pages`.
-   */
+  /** A page of one type's entries: `{ items, next }`. Send `next` back as `cursor` for the next page, or use `pages`. */
   entries<K extends TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
-    type: K | readonly K[],
+    type: K,
     options?: EntriesOptions<S, K, X> & RequestOptions,
   ): Promise<EntryList<Selected<S, K, X>>>;
   entry<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
@@ -764,11 +761,9 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
       return { kind: "resolveUrl", args: args<QueryArgs["resolveUrl"]>({ url: withoutMarks(url), select: select(pageTypes(), options?.select) }) };
     },
     entries(type, options) {
-      const types: string[] = typeof type === "string" ? [type] : [...(type as readonly string[])];
-      if (types.length === 0) throw new TypeError("entries needs at least one type.");
       return {
         kind: "entries",
-        args: args<QueryArgs["entries"]>({ site: siteFor(options?.site), type: types.join(","), select: select(types, options?.select) }, options, ["select"]),
+        args: args<QueryArgs["entries"]>({ site: siteFor(options?.site), type, select: select([type], options?.select) }, options, ["select"]),
       };
     },
     entry(id, options) {

@@ -267,8 +267,8 @@ generated `Schema`, with no `any`:
   batch's tags reach the tag collector.
 - Any other query a batch can hold whose URL would pass `batchGetLimit` (a catch-all `resolve` whose `select` has a
   fragment per page type, a long `where`) goes as a `POST /batch` of one, unwrapped: the caller gets the result, or the
-  `AroniaError` with the cache tags, that its GET would have given. Like any POST it isn't stored by shared caches, so
-  keep a select that should be CDN-cached under the limit.
+  `AroniaError` with the cache tags, that its GET would have given. Like any POST it isn't stored by shared caches or
+  retried, so keep a select that should be CDN-cached under the limit.
 - Preview is a per-request `token` (`cms.withToken(pdp)` or `{ token }` on any call).
 - The site: `cms.site(id?)` (`GET /sites/{site}`, default the client's site) and `cms.sites()` (`GET /sites`) give each
   site's locales, URL strategy, `origin` (and `origins` per locale) and `indexable` as the host configures them in this
