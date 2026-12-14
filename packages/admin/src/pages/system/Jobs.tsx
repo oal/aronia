@@ -318,7 +318,7 @@ export function RunDialog({ job, onClose, onQueued }: { job: Job | null; onClose
       })
       .finally(() => setBusy(false));
   };
-  const inputError = parsed.error ? t("system.syntax.json") : isAroniaError(checked) ? (checked.errors[0] ? `${checked.errors[0].pointer || "/"} ${checked.errors[0].message}` : (checked.detail ?? checked.title)) : undefined;
+  const inputError = parsed.error ? t("system.syntax.json") : isAroniaError(checked) ? (checked.fieldErrors[0] ? `${checked.fieldErrors[0].pointer || "/"} ${checked.fieldErrors[0].message}` : (checked.detail ?? checked.title)) : undefined;
   return (
     <SystemDialog
       isOpen

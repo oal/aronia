@@ -60,7 +60,7 @@ export function PublishProblems({ error, changeset, entry }: { error: unknown; c
   const i18n = useI18n();
   const { t } = i18n;
   const model = useFormModel();
-  const errors: readonly ProblemError[] = isAroniaError(error) ? error.errors : [];
+  const errors: readonly ProblemError[] = isAroniaError(error) ? error.fieldErrors : [];
   const ids = useMemo(() => errors.flatMap((e) => [e.entry ?? entry, e.target].filter((id): id is string => typeof id === "string")), [errors, entry]);
   const titles = useEntryTitles(ids, changeset);
   const untitled = t("entry.untitled");

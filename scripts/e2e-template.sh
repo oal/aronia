@@ -13,13 +13,14 @@
 #   5. Preview: draft a change in a changeset, make a preview link, enter preview through the front end's handshake
 #      route (HttpOnly cookie), see the draft (with editable attributes) only in preview, the bridge's event stream,
 #      and exit.
-#   6. Revalidation: the page is served from the front end's cache; publish the change, and the front end serves it
-#      as soon as the signed revalidate webhook purges the page (the cache keeps pages for an hour otherwise).
+#   6. Revalidation: the dev server keeps no page cache (a changed template shows on the next request); publish the
+#      change, the front end serves it, and the signed revalidate webhook was delivered.
 #   7. aronia dev: the same loop without Aspire.
 #   8. The Astro starter (`--frontend astro`, M10-C1): built and type-checked (astro check, astro build), then run
 #      under aronia dev: the seeded page through the catch-all page, preview (the handshake, the HttpOnly cookie, the
-#      draft with editable attributes, the bridge's stream, exit) and revalidation (the middleware's page cache purged
-#      by the signed webhook); then under its own AppHost (M10-C2): the seeded page through AddJavaScriptApp.
+#      draft with editable attributes, the bridge's stream, exit), no page cache under the dev server, and a publish seen
+#      on the next request; beside it the built server (node dist/server/entry.mjs, production) with a revalidate
+#      webhook of its own: its page cache serves the page until the publish's signed webhook purges it; then under its own AppHost (M10-C2): the seeded page through AddJavaScriptApp.
 #   9. The Razor starter (`--frontend razor`, M19-C) with a dotted name, without Node on the PATH: built with zero
 #      warnings (and ARN0034, from the packed analyzer, when a content type loses its template), tested, then under
 #      aronia dev: the seeded page, a 404, preview (the handshake, the cookie, the draft, exit) and a publish seen on
@@ -28,7 +29,7 @@
 #  10. Tear everything down: the AppHost (which stops its containers and processes), the data volume, user secrets.
 #
 # Needs: podman (or docker), dotnet, node, npm, pnpm, curl. The ports the template uses (5180, 5181, 15180, 19180,
-# 20180) must be free; ARONIA_E2E_TPL_{CMS,WEB,DASHBOARD}_PORT move them. ARONIA_E2E_SKIP_TESTS=1 skips the project's
+# 20180) and the Astro production server's (5182) must be free; ARONIA_E2E_TPL_{CMS,WEB,DASHBOARD,ASTRO}_PORT move them. ARONIA_E2E_SKIP_TESTS=1 skips the project's
 # tests. ARONIA_E2E_UPDATE=1 writes the starter's skill back into the template when it changed. ARONIA_E2E_ASPIRE names
 # an Aspire CLI (`dotnet tool install Aspire.Cli --tool-path …`): the AppHost then starts with `aspire run --detach` and
 # stops with `aspire stop`; without it, the built AppHost runs directly (what `aspire run` and `dotnet run` start).
@@ -39,6 +40,7 @@ WORK="$ROOT/artifacts/e2e-template"
 VERSION="0.1.0-e2e.$(date +%s)"
 CMS_PORT="${ARONIA_E2E_TPL_CMS_PORT:-5180}"
 WEB_PORT="${ARONIA_E2E_TPL_WEB_PORT:-5181}"
+ASTRO_PROD_PORT="${ARONIA_E2E_TPL_ASTRO_PORT:-5182}"
 DASHBOARD_PORT="${ARONIA_E2E_TPL_DASHBOARD_PORT:-15180}"
 CMS="http://localhost:$CMS_PORT"
 WEB="http://localhost:$WEB_PORT"
@@ -57,6 +59,7 @@ DEV_CONTAINER="aronia-dev-example"
 ASTRO_CONTAINER="aronia-dev-astrosite"
 RAZOR_CONTAINER="aronia-dev-acme-web"
 PUBLISHED_PID=""
+ASTRO_PROD_PID=""
 ONLY="${ARONIA_E2E_TPL_ONLY:-}"
 export ASTRO_TELEMETRY_DISABLED=1
 
@@ -125,6 +128,7 @@ cleanup() {
     kill -0 "$DEV_PID" 2>/dev/null && kill -KILL "$DEV_PID"
   fi
   [[ -n "$PUBLISHED_PID" ]] && kill "$PUBLISHED_PID" 2>/dev/null && wait "$PUBLISHED_PID" 2>/dev/null
+  [[ -n "$ASTRO_PROD_PID" ]] && kill "$ASTRO_PROD_PID" 2>/dev/null && wait "$ASTRO_PROD_PID" 2>/dev/null
   for c in "$DEV_CONTAINER" "$ASTRO_CONTAINER" "$RAZOR_CONTAINER"; do
     "$CONTAINER_CLI" rm -f "$c" >/dev/null 2>&1
     "$CONTAINER_CLI" volume rm -f "$c-pgdata" >/dev/null 2>&1
@@ -517,11 +521,11 @@ curl -sS -o /dev/null -D "$WORK/exit.headers" "$WEB/__aronia/preview/exit?path=/
 grep -qi "^set-cookie: aronia_preview=;.*Max-Age=0" "$WORK/exit.headers" || fail "exiting preview doesn't clear the cookie"
 ok "exit clears the cookie"
 
-step "Revalidation: publishing purges the front end's cached page through the signed webhook"
+step "Revalidation: the dev server renders every request, and publishing sends the signed webhook"
 curl -fsS -o /dev/null "$WEB/"
 curl -fsS -D "$WORK/cached.headers" -o "$WORK/cached.html" "$WEB/"
-grep -qi "^x-aronia-cache: hit" "$WORK/cached.headers" || fail "the front end doesn't cache the page"
-expect_contains "$WORK/cached.html" "<h1>Welcome</h1>" "the page is served from the front end's cache (kept an hour unless purged)"
+grep -qi "^x-aronia-cache:" "$WORK/cached.headers" && fail "the dev server keeps a page cache (a changed template wouldn't show)"
+expect_contains "$WORK/cached.html" "<h1>Welcome</h1>" "the dev server renders the page again, without a page cache"
 confirm="$(aronia cs publish "$CHANGESET" 2>/dev/null | json '$.error.details.confirmToken')" || true
 aronia cs publish "$CHANGESET" --confirm "$confirm" >"$WORK/publish.json"
 [[ "$(json '$.data.changeset.state' <"$WORK/publish.json")" == "published" ]] || fail "the changeset wasn't published"
@@ -636,9 +640,25 @@ expect_contains "$WORK/astro-stream.txt" "event: ready" "the bridge's event stre
 curl -sS -o /dev/null -D "$WORK/astro-exit.headers" "$WEB/__aronia/preview/exit?path=/"
 grep -qi "^set-cookie: aronia_preview=;.*Max-Age=0" "$WORK/astro-exit.headers" || fail "exiting preview (Astro) doesn't clear the cookie"
 ok "outside preview the page is published content; exit clears the cookie"
+# The built server (what npm start runs) in production keeps a page cache, purged by a revalidate webhook of its own.
+ASTRO_PROD="http://localhost:$ASTRO_PROD_PORT"
+aronia_astro webhooks create astro-production --url "$ASTRO_PROD/__aronia/revalidate" --kind revalidate >"$WORK/astro-webhook.json"
+ASTRO_SECRET="$(json '$.data.secret' <"$WORK/astro-webhook.json")"
+[[ "$ASTRO_SECRET" == whsec_* ]] || { cat "$WORK/astro-webhook.json" >&2; fail "webhooks create didn't print the revalidate webhook's secret"; }
+(cd "$ASTRO_PROJECT/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="$CMS" ARONIA_REVALIDATE_SECRET="$ASTRO_SECRET" node ./dist/server/entry.mjs) >"$WORK/astro-production.log" 2>&1 &
+ASTRO_PROD_PID=$!
+for _ in $(seq 1 60); do
+  curl -fsS -o /dev/null "$ASTRO_PROD/" 2>/dev/null && break
+  kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/astro-production.log" >&2; fail "the Astro production server exited"; }
+  sleep 0.5
+done
+curl -fsS -D "$WORK/astro-prod-cached.headers" -o "$WORK/astro-prod-cached.html" "$ASTRO_PROD/" || { tail -30 "$WORK/astro-production.log" >&2; fail "the Astro production server doesn't answer"; }
+grep -qi "^x-aronia-cache: hit" "$WORK/astro-prod-cached.headers" || { cat "$WORK/astro-prod-cached.headers" >&2; fail "the Astro production server doesn't cache the page"; }
+grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-prod-cached.html" || fail "the Astro production server's cached page isn't the published one"
+ok "the Astro production server keeps the page in its page cache (a revalidate secret, not development)"
 curl -fsS -o /dev/null "$WEB/"
 curl -fsS -D "$WORK/astro-cached.headers" -o /dev/null "$WEB/"
-grep -qi "^x-aronia-cache: hit" "$WORK/astro-cached.headers" || { cat "$WORK/astro-cached.headers" >&2; fail "the Astro front end doesn't cache the page"; }
+grep -qi "^x-aronia-cache:" "$WORK/astro-cached.headers" && { cat "$WORK/astro-cached.headers" >&2; fail "the Astro dev server keeps a page cache (a changed template wouldn't show)"; }
 confirm="$(aronia_astro cs publish "$CHANGESET" 2>/dev/null | json '$.error.details.confirmToken')" || true
 aronia_astro cs publish "$CHANGESET" --confirm "$confirm" >/dev/null
 for _ in $(seq 1 60); do
@@ -646,7 +666,15 @@ for _ in $(seq 1 60); do
   sleep 0.5
 done
 grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-after.html" || fail "after the publish the Astro front end still serves the old page"
-ok "the page is cached until the publish's signed revalidate webhook purges it"
+ok "the dev server keeps no page cache, and the published page shows on the next request"
+for _ in $(seq 1 60); do
+  curl -fsS -o "$WORK/astro-prod-after.html" "$ASTRO_PROD/" && grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-prod-after.html" && break
+  sleep 0.5
+done
+grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-prod-after.html" || { tail -30 "$WORK/astro-production.log" >&2; fail "after the publish the Astro production server still serves its cached page (the revalidate webhook didn't purge it)"; }
+ok "the publish's signed revalidate webhook purged the Astro production server's page cache"
+kill "$ASTRO_PROD_PID" 2>/dev/null; wait "$ASTRO_PROD_PID" 2>/dev/null || true
+ASTRO_PROD_PID=""
 kill -TERM "$DEV_PID"
 for _ in $(seq 1 60); do kill -0 "$DEV_PID" 2>/dev/null || break; sleep 1; done
 kill -0 "$DEV_PID" 2>/dev/null && fail "aronia dev didn't stop (Astro project)"

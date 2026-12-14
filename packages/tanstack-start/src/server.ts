@@ -10,6 +10,7 @@ import {
   createTagCollector,
   createRevalidateHandler,
   isAroniaError,
+  isDevelopment,
   isRestrictedError,
   type AnyEntry,
   type AroniaClient,
@@ -219,7 +220,9 @@ export interface AroniaHandlerOptions {
   revalidateSecret?: string;
   /**
    * The page cache. Default: one in memory when revalidation is configured (a revalidate secret), so a publish purges
-   * it; none without one, since nothing would tell it what changed. `null` turns it off (a CDN caches instead).
+   * it; none without one, since nothing would tell it what changed, and none in development (`isDevelopment()`: a dev
+   * server; Vitest counts, since `import.meta.env.DEV` is true there), where a changed template must show on the next
+   * request. `null` turns it off (a CDN caches instead); a cache passed here is used in development too.
    */
   cache?: TagCache | null;
   /** Purges elsewhere too, after the page cache: a CDN's purge-by-tag API (Cloudflare, Fastly, Netlify, …). */
@@ -245,7 +248,7 @@ export interface AroniaHandlerOptions {
  */
 export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Request, next: (request: Request) => Response | Promise<Response>) => Promise<Response> {
   const configuredSecret = () => options.revalidateSecret ?? env("ARONIA_REVALIDATE_SECRET");
-  const cache = options.cache === undefined ? (configuredSecret() ? createTagCache() : null) : options.cache;
+  const cache = options.cache === undefined ? (configuredSecret() && !isDevelopment() ? createTagCache() : null) : options.cache;
   const revalidatePath = options.revalidatePath ?? "/__aronia/revalidate";
   let revalidate: ((request: Request) => Promise<Response>) | null = null;
   let revalidateSecret: string | undefined;

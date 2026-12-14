@@ -553,7 +553,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `~/.aspire` (dashboard runs, CLI state).
 - The template E2E's last pass is the Astro starter (`--frontend astro`, the template's `web-astro/` renamed to `web/`):
   built, `astro check`ed and `astro build`ed, then run under `aronia dev` (page, 404, preview with an `Origin` header on
-  the handshake's form post, revalidation through the middleware's page cache). Its AppHost is built, not run. Astro 7
+  the handshake's form post, no page cache under the dev server, a publish seen on the next request). Its AppHost is built, not run. Astro 7
   starts `astro dev` in the background when it detects a coding agent (`CLAUDECODE` and friends), which looks like a
   crash to Aspire and `aronia dev`: the starter's `dev` script is `astro dev --ignore-lock`, which stays in the
   foreground. Under load a source-built SDK sometimes crashes a build ("Internal CLR error"); the script retries those.

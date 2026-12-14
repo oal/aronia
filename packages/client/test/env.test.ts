@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { isProduction } from "../src/env.js";
+import { developmentOf, isDevelopment, isProduction } from "../src/env.js";
 
 describe("isProduction", () => {
   it("reads NODE_ENV where process exists", () => {
@@ -34,5 +34,26 @@ describe("isProduction", () => {
     const replaced = source.match(/try \{([\s\S]*?)\} catch/)![1]!.replace("process.env.NODE_ENV", JSON.stringify("production"));
     const run = new Function(`const process = undefined; ${replaced}`) as () => boolean;
     expect(run()).toBe(true);
+  });
+});
+
+describe("isDevelopment", () => {
+  it("follows Vite's import.meta.env.DEV where Vite transformed the module, before NODE_ENV", () => {
+    // Vitest transforms through Vite with DEV true and NODE_ENV "test".
+    expect(process.env["NODE_ENV"]).not.toBe("development");
+    expect(isDevelopment()).toBe(true);
+  });
+
+  it("falls back to NODE_ENV where import.meta.env has no DEV, and to false without process", () => {
+    const node = (value: string | undefined) => () => value;
+    expect(developmentOf({}, node("development"))).toBe(true);
+    expect(developmentOf(undefined, node("development"))).toBe(true);
+    expect(developmentOf({}, node("production"))).toBe(false);
+    expect(developmentOf({}, node(undefined))).toBe(false);
+    expect(developmentOf(undefined, () => {
+      throw new ReferenceError("process is not defined");
+    })).toBe(false);
+    expect(developmentOf({ DEV: false }, node("development"))).toBe(false);
+    expect(developmentOf({ DEV: true }, node("production"))).toBe(true);
   });
 });

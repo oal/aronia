@@ -1,0 +1,62 @@
+import { describe, expect, it, vi } from "vitest";
+import type { APIContext } from "astro";
+import { createClient, createTagCache, type Entry } from "@aronia-cms/client";
+
+// The page cache's default follows isDevelopment(): a dev server renders every request, so a changed template shows.
+const state = vi.hoisted(() => ({ development: false }));
+vi.mock("@aronia-cms/client", async (importOriginal) => ({ ...(await importOriginal<object>()), isDevelopment: () => state.development }));
+const { aroniaMiddleware, resolvePage } = await import("../src/index.js");
+
+type Page = Entry<"landingPage", { heading: string }>;
+interface Schema {
+  types: { landingPage: Page };
+  pageTypes: "landingPage";
+  sites: { main: { locales: "en" } };
+}
+
+const sys = { site: "main", version: "1", status: "published" as const, title: "Home", url: "/", alternates: {}, createdAt: "", updatedAt: "", publishedAt: "", firstPublishedAt: "", parent: null, requestedLocale: "en" };
+const cms: typeof fetch = async (input, init) => {
+  const url = new URL(new Request(input, init).url);
+  if (url.pathname === "/api/query/v1/sites/main") {
+    return Response.json({ id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: "https://www.example.com", origins: { en: "https://www.example.com" }, indexable: true, meta: { cacheTags: [] } });
+  }
+  return Response.json(
+    { kind: "entry", entry: { id: "0195-home", type: "landingPage", locale: "en", sys, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [], meta: { cacheTags: ["e:0195-home"] } },
+    { headers: { "Cache-Tag": "e:0195-home" } },
+  );
+};
+const client = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms });
+const secret = "whsec_" + btoa("a-secret-of-thirty-two-bytes-ok!");
+
+/** Renders `/` twice through the middleware and says what each render showed. */
+async function twice(middleware: ReturnType<typeof aroniaMiddleware>): Promise<string[]> {
+  const shown: string[] = [];
+  for (const template of ["old template", "new template"]) {
+    const context = { request: new Request("https://www.example.com/"), url: new URL("https://www.example.com/"), locals: {}, isPrerendered: false } as unknown as APIContext;
+    const response = (await middleware(context, async () => {
+      await resolvePage(context);
+      return new Response(template, { headers: { "content-type": "text/html" } });
+    })) as Response;
+    shown.push(await response.text());
+  }
+  return shown;
+}
+
+describe("the page cache's default", () => {
+  const options = { baseUrl: "https://cms.example.com", fetch: cms, revalidateSecret: secret };
+
+  it("keeps pages outside development when a revalidate secret is configured", async () => {
+    state.development = false;
+    expect(await twice(aroniaMiddleware(client, options))).toEqual(["old template", "old template"]);
+  });
+
+  it("is none in development, so a changed template shows on the next request", async () => {
+    state.development = true;
+    expect(await twice(aroniaMiddleware(client, options))).toEqual(["old template", "new template"]);
+  });
+
+  it("is the cache passed in development too", async () => {
+    state.development = true;
+    expect(await twice(aroniaMiddleware(client, { ...options, cache: createTagCache() }))).toEqual(["old template", "old template"]);
+  });
+});
