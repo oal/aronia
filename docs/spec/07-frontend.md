@@ -350,7 +350,7 @@ absolute on the site's origin; `noindex` in preview and for a site that isn't `i
   preview bypass it). Without a `cache` option there is one in memory when a revalidate secret is configured, except in
   development (`isDevelopment()`: Vite's `import.meta.env.DEV`, else `NODE_ENV=development`), where a dev server, which
   `aronia dev` and the Aspire hosting give a secret, must show a changed template on the next request; a `cache` passed
-  in is used there too. Entering preview (`POST /__aronia/preview`) is refused (403) unless `Sec-Fetch-Site` is
+  in is used there too. Vitest sets `import.meta.env.DEV`, so tests of an app get no default cache either: pass one. Entering preview (`POST /__aronia/preview`) is refused (403) unless `Sec-Fetch-Site` is
   `same-origin` when the browser sends it, or a sent `Origin` names the front end's host (or `X-Forwarded-Host`), so
   another site can't put a browser into a preview of its choosing; a body that isn't a form or JSON is a 400.
 

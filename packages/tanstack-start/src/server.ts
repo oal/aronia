@@ -221,8 +221,8 @@ export interface AroniaHandlerOptions {
   /**
    * The page cache. Default: one in memory when revalidation is configured (a revalidate secret), so a publish purges
    * it; none without one, since nothing would tell it what changed, and none in development (`isDevelopment()`: a dev
-   * server), where a changed template must show on the next request. `null` turns it off (a CDN caches instead); a cache
-   * passed here is used in development too.
+   * server; Vitest counts, since `import.meta.env.DEV` is true there), where a changed template must show on the next
+   * request. `null` turns it off (a CDN caches instead); a cache passed here is used in development too.
    */
   cache?: TagCache | null;
   /** Purges elsewhere too, after the page cache: a CDN's purge-by-tag API (Cloudflare, Fastly, Netlify, …). */

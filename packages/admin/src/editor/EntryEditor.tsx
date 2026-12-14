@@ -776,7 +776,7 @@ function Editor({
         try {
           await api.call("entries.publish", { entry: target.entry }, { dryRun: true });
         } catch (error) {
-          if (isAroniaError(error) && error.fieldErrors.length > 0) errors = [...error.fieldErrors];
+          if (isAroniaError(error) && error.fieldErrors.length > 0) errors = error.fieldErrors;
           else other = error;
         }
       }

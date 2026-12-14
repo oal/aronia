@@ -6,6 +6,10 @@ import { AroniaError } from "@aronia-cms/client";
 // an empty array there the report read `.message` of undefined and the request never answered.
 type Collect = (error: unknown, root?: URL) => { message: string } | undefined;
 
+// This reads Astro's internal dist path (not in its exports), as of the astro version pinned in this package's
+// devDependencies. When an upgrade moves or renames it, find where the dev server's error handler
+// (vite-plugin-astro-server's recordServerError) gets its error's metadata now and point this at that function; if Astro
+// no longer reads `errors` there, check the new code still reports an AroniaError as itself before dropping the test.
 async function collectErrorMetadata(): Promise<Collect> {
   const url = new URL("./core/errors/dev/utils.js", import.meta.resolve("astro"));
   const module = (await import(url.href)) as { collectErrorMetadata: Collect };

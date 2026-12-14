@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { isDevelopment, isProduction } from "../src/env.js";
+import { developmentOf, isDevelopment, isProduction } from "../src/env.js";
 
 describe("isProduction", () => {
   it("reads NODE_ENV where process exists", () => {
@@ -45,14 +45,15 @@ describe("isDevelopment", () => {
   });
 
   it("falls back to NODE_ENV where import.meta.env has no DEV, and to false without process", () => {
-    const source = readFileSync(new URL("../src/env.ts", import.meta.url), "utf8");
-    const body = source.slice(source.indexOf("export function isDevelopment")).match(/\{([\s\S]*)\}\s*$/)![1]!;
-    const run = (meta: unknown, proc: unknown) =>
-      (new Function("meta", "process", body.replace("(import.meta as { env?: { DEV?: unknown } })", "meta")) as (m: unknown, p: unknown) => boolean)(meta, proc);
-    expect(run({}, { env: { NODE_ENV: "development" } })).toBe(true);
-    expect(run({}, { env: { NODE_ENV: "production" } })).toBe(false);
-    expect(run({}, { env: {} })).toBe(false);
-    expect(run({}, undefined)).toBe(false);
-    expect(run({ env: { DEV: false } }, { env: { NODE_ENV: "development" } })).toBe(false);
+    const node = (value: string | undefined) => () => value;
+    expect(developmentOf({}, node("development"))).toBe(true);
+    expect(developmentOf(undefined, node("development"))).toBe(true);
+    expect(developmentOf({}, node("production"))).toBe(false);
+    expect(developmentOf({}, node(undefined))).toBe(false);
+    expect(developmentOf(undefined, () => {
+      throw new ReferenceError("process is not defined");
+    })).toBe(false);
+    expect(developmentOf({ DEV: false }, node("development"))).toBe(false);
+    expect(developmentOf({ DEV: true }, node("production"))).toBe(true);
   });
 });

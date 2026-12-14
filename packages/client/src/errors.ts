@@ -66,7 +66,7 @@ export class AroniaError extends Error {
    * empty when it names none. Not called `errors` on purpose: tools that report errors (Astro's dev overlay, for one) take
    * an error with an `errors` array for an aggregate of others and report those instead of this one.
    */
-  readonly fieldErrors: readonly ProblemError[];
+  readonly fieldErrors: ProblemError[];
   readonly traceId: string | null;
   /** The problem's extension members (`stepUp`, `approvalPath`, `contentHash`, …); empty when it has none. */
   readonly extensions: { readonly [key: string]: JsonValue };
