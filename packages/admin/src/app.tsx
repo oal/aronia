@@ -245,27 +245,29 @@ function WorkingInProvider({ children }: { children: ReactNode }) {
   const noteClosed = useCallback((id: string) => setClosed(id), []);
   const dismissLeft = useCallback(() => setLeft(null), []);
   const checking = unchecked !== null && unchecked === changeset;
+  // The same query the switch reads the changeset with (`useWorkingChangeset`), read afresh here: one request, and the
+  // decision is made on an answer from now, never on one kept from before.
   const check = useQuery({
-    queryKey: ["changeset", unchecked, "check"],
+    queryKey: ["changeset", unchecked, "get"],
     queryFn: () => api.call("changesets.get", { changeset: unchecked! }),
     enabled: checking,
     staleTime: 0,
-    gcTime: 0,
-    retry: false,
   });
   useEffect(() => {
-    if (!checking) return;
-    if (check.data !== undefined && check.data.id === unchecked) {
-      setUnchecked(null);
+    if (!checking || check.isFetching) return;
+    if (check.data !== undefined) {
+      // The query's key ties the answer to the changeset asked for (the host answers its id in canonical form, which an
+      // address needn't use).
       if (FINISHED_STATES.includes(check.data.state)) {
         apply(null);
         setLeft(check.data);
       }
+      setUnchecked(null);
     } else if (check.isError) {
       // Unreadable (gone, or not this person's to read): the tab stays, and the switch and the writes say what they find.
       setUnchecked(null);
     }
-  }, [checking, unchecked, check.data, check.isError, apply]);
+  }, [checking, check.isFetching, check.data, check.isError, apply]);
   const value = useMemo(
     () => ({ changeset, setChangeset, follow, guard, closed, noteClosed, checking, left, dismissLeft }),
     [changeset, setChangeset, follow, guard, closed, noteClosed, checking, left, dismissLeft],

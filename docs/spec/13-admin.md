@@ -168,14 +168,20 @@ The rule for a changeset that closes: **never switch silently while the person w
 isn't restored.** While the admin is open, a changeset that stops taking edits under the person keeps the tab where it
 is, with the alert and **Back to the shared draft** (above). When the admin starts in a changeset (the tab's choice,
 restored after a reload or a new sign-in) or follows a `?changeset=` address, it reads that changeset first
-(`useWorkingIn().checking`; the editor reads no entry in it meanwhile). A finished one (`published` or `abandoned`; in
-review, approved, scheduled and failed aren't finished and stay) isn't taken up: the tab goes back to the shared draft
-and the top line says so once (`WorkingInLeft`, `role="status"`, `data-testid="working-left"`: the changeset, a link,
-"has been published" or "has been abandoned", and that the tab is back in the shared draft), until the person closes the
-notice or switches. Signing out forgets the tab's changeset with the palette's recent entries, so the next sign-in starts
-in the shared draft. When the preview is refused for the form's changeset (`preview.createToken` answers
-`changesetNotOpen`), the pane says the changeset is closed and offers **Back to the shared draft** (the guarded
-switch), and the frame shows the closed alert, instead of the refusal's plain words.
+(`useWorkingIn().checking`, one fresh read through the switch's own query). Meanwhile nothing reads in it: the editor
+opens no entry, Home's recent entries, the tree, the type lists, the keyed entries and the library wait, and the switch
+treats its state as unknown (never closed), so the alert never shows on the way out. A finished one (`published` or
+`abandoned`; in review, approved, scheduled and failed aren't finished and stay) isn't taken up: the tab goes back to
+the shared draft and the top line says so once (`WorkingInLeft`: a `role="status"` live region that is always in the
+page, `data-testid="working-left-region"`, filled with the notice, `data-testid="working-left"`: the changeset, a link,
+"has been published" or "has been abandoned", that the tab is back in the shared draft, and **Close notice**), until the
+person closes it or switches. The address's id may be in any form the core accepts (capitals, say); the check never
+compares it with the answer's. Signing out forgets this tab's changeset with the palette's recent entries (the choice
+is per tab, so other open tabs keep theirs until they load again), and the next sign-in starts in the shared draft.
+When the preview is refused for the form's changeset (`preview.createToken` answers `changesetNotOpen` for a published
+or abandoned changeset), the pane says the changeset is closed and offers **Back to the shared draft** (the guarded
+switch, after which the focus goes to the page's main area), and the frame shows the closed alert, instead of the
+refusal's plain words.
 
 ## The entry editor
 

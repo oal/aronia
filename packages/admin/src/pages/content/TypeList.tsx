@@ -71,13 +71,14 @@ export function TypeList({ model, type, search }: { model: FormModel; type: Type
   const access = useAccess();
   const navigate = useNavigate();
   const { site, sites } = useSite();
-  const { changeset } = useWorkingIn();
+  const { changeset, checking } = useWorkingIn();
   const label = typeLabel(model, type.key);
   useDocumentTitle(label);
   useBreadcrumbs([{ label: t("nav.content"), to: "/content" }, { label }]);
   const input = typeListInput(type, site, changeset, search);
   const query = useInfiniteQuery({
     queryKey: ["content", "list", input],
+    enabled: !checking,
     queryFn: ({ pageParam }) => api.call("entries.find", { ...input, limit: PAGE, ...(pageParam ? { cursor: pageParam } : {}) }),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.next ?? null,

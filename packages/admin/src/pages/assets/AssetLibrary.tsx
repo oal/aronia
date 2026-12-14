@@ -62,12 +62,13 @@ function AssetLibrary({ model, search }: { model: FormModel; search: AssetSearch
   const access = useAccess();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { changeset } = useWorkingIn();
+  const { changeset, checking } = useWorkingIn();
   const locale = useSiteLocale();
   const types = assetTypes(model).map((type) => type.key);
   const input = assetFindInput(types, changeset, search);
   const query = useInfiniteQuery({
     queryKey: ["assets", input],
+    enabled: !checking,
     queryFn: ({ pageParam }) => api.call("entries.find", { ...input, limit: PAGE, ...(pageParam ? { cursor: pageParam } : {}) }),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.next ?? null,

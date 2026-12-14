@@ -353,7 +353,7 @@ export const nb: Catalog = {
   "preview.noAddress.title": "Denne siden har ingen adresse ennå",
   "preview.noAddress.text": "Den får en når den har en plass på nettstedet og en slug. Imens kan du forhåndsvise forsiden.",
   "preview.closed.title": "{title} er lukket",
-  "preview.closed.text": "Et endringssett kan bare forhåndsvises mens det er åpent. Gå tilbake til felles utkast for å se nettstedet med de felles utkastene.",
+  "preview.closed.text": "Et publisert eller forkastet endringssett kan ikke forhåndsvises. Gå tilbake til felles utkast for å se nettstedet med de felles utkastene.",
   "preview.frontPage": "Forhåndsvis forsiden",
   "preview.uses.title": "Sider som bruker dette",
   "preview.uses.text": "Denne oppføringen har ingen egen side. Velg en side som bruker den for å se den der.",
@@ -606,6 +606,7 @@ export const nb: Catalog = {
   "working.leftPublished": "er publisert.",
   "working.leftAbandoned": "er forkastet.",
   "working.leftText": "Det tar ikke imot flere endringer, så denne fanen er tilbake i felles utkast.",
+  "working.leftClose": "Lukk meldingen",
 
   // The editor's locales and translation mode
   "locales.switcher": "Språk: {language}",

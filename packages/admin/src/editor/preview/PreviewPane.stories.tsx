@@ -48,13 +48,13 @@ const previewHost: Handler = (call) => {
   return undefined;
 };
 
-/** A changeset that no longer takes edits: the host refuses its preview token. */
-const closedScratch: Scratch = { ...scratch, changeset: changesets.summer };
+/** A changeset published while the form is in it: the host refuses its preview token. */
+const closedScratch: Scratch = { ...scratch, changeset: changesets.april };
 
 const closedHost: Handler = (call) => {
   const path = new URL(call.path, "https://cms.example.com").pathname;
   if (path === `${BASE}/preview-tokens`) return problem(409, "conflict", "changesetNotOpen", "The changeset isn't open for this.", "Work in an open changeset or the shared draft.");
-  if (path === `${BASE}/changesets/${changesets.summer}`) return { status: 200, body: changesetRecords[changesets.summer]! };
+  if (path === `${BASE}/changesets/${changesets.april}`) return { status: 200, body: changesetRecords[changesets.april]! };
   return undefined;
 };
 
@@ -100,10 +100,10 @@ export const Page: Story = {};
 export const ThroughAPageThatUsesIt: Story = { args: { routed: false } };
 
 /**
- * The changeset the form is in no longer takes edits, so the host makes no preview for it: the pane says so, with the
- * way back to the shared draft.
+ * The changeset the form is in was published meanwhile, so the host makes no preview for it: the pane says so, with
+ * the way back to the shared draft.
  */
 export const ChangesetClosed: Story = {
   args: { closed: true },
-  parameters: { fakeHost: formHost(closedScratch, closedHost), workingIn: changesets.summer },
+  parameters: { fakeHost: formHost(closedScratch, closedHost), workingIn: changesets.april },
 };

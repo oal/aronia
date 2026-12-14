@@ -53,15 +53,18 @@ const WRITABLE = ["open", "in_review", "approved"];
 export function useWorkingState() {
   const i18n = useI18n();
   const { t } = i18n;
-  const { changeset, closed } = useWorkingIn();
+  const { changeset, closed, checking } = useWorkingIn();
   const current = useWorkingChangeset();
   if (changeset === null) return { changeset, title: t("working.shared"), agent: false, writable: true, state: null, description: t("working.sharedDetail") };
-  const title = current.data ? changesetTitle(current.data, i18n) : t("working.aChangeset");
-  const state = current.data?.state ?? null;
-  const writable = closed !== changeset && (state === null || WRITABLE.includes(state));
+  // While the changeset is read before it is taken up (restored, or from an address), its state isn't known yet: a
+  // finished one is left for the shared draft without ever being shown as closed.
+  const known = checking ? undefined : current.data;
+  const title = known ? changesetTitle(known, i18n) : t("working.aChangeset");
+  const state = known?.state ?? null;
+  const writable = checking || (closed !== changeset && (state === null || WRITABLE.includes(state)));
   const closedWords = state && STATE_KEYS[state] ? t("working.closedState", { state: t(STATE_KEYS[state]).toLocaleLowerCase(i18n.lang) }) : t("working.closedNow");
   const description = writable ? `${t("working.banner")} ${title}.` : `${title} ${closedWords} ${t("working.closedText")}`;
-  return { changeset, title, agent: current.data?.kind === "agent", writable, state, description, closedWords };
+  return { changeset, title, agent: known?.kind === "agent", writable, state, description, closedWords };
 }
 
 /**
@@ -290,22 +293,26 @@ export function WorkingInLeft() {
   const i18n = useI18n();
   const { t } = i18n;
   const { left, dismissLeft } = useWorkingIn();
-  if (left === null) return null;
+  // The live region stays in the page and the notice is put into it, so that screen readers announce it.
   return (
-    <div className="working-closed working-left" role="status" data-testid="working-left" data-state={left.state}>
-      <Icon name="changesets" />
-      <p className="working-closed-text">
-        <strong>
-          <Link to="/changesets/$id" params={{ id: left.id }} className="text-link">
-            {changesetTitle(left, i18n)}
-          </Link>{" "}
-          {left.state === "published" ? t("working.leftPublished") : t("working.leftAbandoned")}
-        </strong>{" "}
-        {t("working.leftText")}
-      </p>
-      <Button size="sm" onPress={dismissLeft}>
-        {t("common.close")}
-      </Button>
+    <div className="working-left-region" role="status" data-testid="working-left-region">
+      {left === null ? null : (
+        <div className="working-closed working-left" data-testid="working-left" data-state={left.state}>
+          <Icon name="changesets" />
+          <p className="working-closed-text">
+            <strong>
+              <Link to="/changesets/$id" params={{ id: left.id }} className="text-link">
+                {changesetTitle(left, i18n)}
+              </Link>{" "}
+              {left.state === "published" ? t("working.leftPublished") : t("working.leftAbandoned")}
+            </strong>{" "}
+            {t("working.leftText")}
+          </p>
+          <Button size="sm" onPress={dismissLeft}>
+            {t("working.leftClose")}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

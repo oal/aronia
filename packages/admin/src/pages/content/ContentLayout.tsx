@@ -204,13 +204,14 @@ function SingletonLink({ model, type, site }: { model: FormModel; type: TypeDef;
 function KeyedGroup({ model, type, site }: { model: FormModel; type: TypeDef; site: string }) {
   const { t } = useI18n();
   const { api } = useApp();
-  const { changeset } = useWorkingIn();
+  const { changeset, checking } = useWorkingIn();
   const access = useAccess();
   const locale = useSiteLocale();
   const [creating, setCreating] = useState(false);
   const label = typeLabel(model, type.key);
   const query = useQuery({
     queryKey: ["content", "keyed", type.key, site, changeset],
+    enabled: !checking,
     queryFn: () => api.call("entries.find", { type: [type.key], site, sort: "title", limit: 100, ...(changeset ? { changeset } : {}) }),
   });
   return (

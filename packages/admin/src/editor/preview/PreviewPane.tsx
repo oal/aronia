@@ -512,7 +512,7 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
 }
 
 /**
- * The pane's changeset no longer takes edits, so it has no preview (`preview.createToken` answered
+ * The pane's changeset was published or abandoned, so it has no preview (`preview.createToken` answered
  * `changesetNotOpen`): the frame is told (the switch's alert), and the pane says so with the way back to the shared
  * draft (the switch's guarded move, so the open form is asked first).
  */
@@ -531,7 +531,15 @@ function PreviewClosed({ changeset }: { changeset: string }) {
       <EmptyState icon="alert" title={t("preview.closed.title", { title })}>
         {t("preview.closed.text")}
       </EmptyState>
-      <Button variant="primary" onPress={() => void setChangeset(null)}>
+      <Button
+        variant="primary"
+        onPress={() =>
+          void setChangeset(null).then((switched) => {
+            // The pane's content goes with the changeset: the focus goes to the page's main area, not the document.
+            if (switched) document.getElementById("main")?.focus();
+          })
+        }
+      >
         {t("working.backToShared")}
       </Button>
     </div>

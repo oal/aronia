@@ -100,6 +100,7 @@ function author(): Json {
 function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boolean; operations?: string[]; closed?: string } = {}) {
   let written: { [key: string]: Json } = {};
   let revision = 2;
+  let closedReads = 0;
   return fakeHost(async (call) => {
     const path = pathOf(call);
     if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
@@ -138,9 +139,11 @@ function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boo
       });
       return { status: 200, body: { items, next: null } };
     }
-    // A changeset that no longer takes edits (scheduled meanwhile): readable, but no preview token for it.
+    // A changeset published while the person works in it: open when the tab takes it up, published when read again,
+    // and no preview token for it.
     if (options.closed && path === `${BASE}/changesets/${options.closed}`) {
-      return { status: 200, body: { id: options.closed, title: "Spring campaign", description: null, state: "scheduled", kind: "manual", owner: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, createdAt: "2026-11-29T08:00:00Z", updatedAt: "2026-11-29T08:00:00Z", entries: [], changes: 0 } };
+      const state = closedReads++ === 0 ? "open" : "published";
+      return { status: 200, body: { id: options.closed, title: "Spring campaign", description: null, state, kind: "manual", owner: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, createdAt: "2026-11-29T08:00:00Z", updatedAt: "2026-11-29T08:00:00Z", entries: [], changes: 0 } };
     }
     if (options.closed && path === `${BASE}/preview-tokens` && JSON.stringify(call.body).includes(options.closed)) {
       return { status: 409, body: { type: "about:blank", title: "Not open", status: 409, code: "conflict", reason: "changesetNotOpen", detail: "The changeset isn't open for this." } };
@@ -872,14 +875,17 @@ describe("a changeset that no longer takes edits", () => {
     await open(fake, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
     const pane = await screen.findByTestId("preview-closed");
     expect(pane.textContent).toContain("Spring campaign is closed");
-    expect(pane.textContent).toContain("A changeset can be previewed only while it is open.");
+    expect(pane.textContent).toContain("A published or abandoned changeset has no preview.");
     expect(screen.queryByText("The changeset isn't open for this")).toBeNull();
-    // The frame is told too: the switch's alert, with its own way back.
+    // The frame is told too: the switch's alert, with its own way back, naming the state read again.
     await waitFor(() => expect(screen.getByTestId("working-in").dataset["closed"]).toBe("true"));
+    await waitFor(() => expect(screen.getByTestId("working-closed").textContent).toContain("is published"));
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(pane).getByRole("button", { name: "Back to the shared draft" }));
     await waitFor(() => expect(document.querySelector(".app")?.getAttribute("data-layer")).toBe("shared"));
     expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
+    // The focus goes to the page's main area, not back to the document.
+    await waitFor(() => expect(document.activeElement?.id).toBe("main"));
     // The pane shows the shared drafts.
     await frame();
     expect(screen.queryByTestId("preview-closed")).toBeNull();

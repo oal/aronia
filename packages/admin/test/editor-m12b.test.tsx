@@ -699,10 +699,23 @@ describe("working in a changeset", () => {
 
   it("starts in the shared draft when the tab's changeset was published meanwhile, and says so once", async () => {
     sessionStorage.setItem("aronia:working-in", CS);
+    // The changeset is never shown as closed on the way: no alert, no closed switch, at any commit.
+    let flashed = false;
+    const closedShown = () => document.querySelector("[data-testid='working-closed'], [data-closed='true']") !== null;
+    const watch = new MutationObserver(() => {
+      flashed ||= closedShown();
+    });
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true });
     const h = host(((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: finished("published") } : undefined)));
     await open(h);
     const notice = await screen.findByTestId("working-left");
-    expect(notice.getAttribute("role")).toBe("status");
+    watch.disconnect();
+    expect(flashed).toBe(false);
+    // One read of the changeset decides.
+    expect(h.fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}`)).toHaveLength(1);
+    // Said in a live region that was there before the notice.
+    expect(screen.getByTestId("working-left-region").getAttribute("role")).toBe("status");
+    expect(screen.getByTestId("working-left-region").contains(notice)).toBe(true);
     expect(notice.textContent).toContain("Spring campaign has been published.");
     expect(notice.textContent).toContain("this tab is back in the shared draft");
     expect(within(notice).getByRole("link", { name: "Spring campaign" }).getAttribute("href")).toBe(`/admin/changesets/${CS}`);
@@ -712,8 +725,27 @@ describe("working in a changeset", () => {
     // The form is the shared draft's; the finished changeset's was never read.
     expect(readsIn(h, CS)).toBe(false);
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(notice).getByRole("button", { name: "Close" }));
+    fireEvent.click(within(notice).getByRole("button", { name: "Close notice" }));
     await waitFor(() => expect(screen.queryByTestId("working-left")).toBeNull());
+    expect(screen.getByTestId("working-left-region")).toBeTruthy();
+  });
+
+  // The core takes a changeset id in any form a GUID has and answers it in canonical (lowercase) form.
+  const anyCase = (state: string) => (call: Call) => (pathOf(call).toLowerCase() === `${BASE}/changesets/${CS}` ? { status: 200, body: finished(state) } : undefined);
+
+  it("opens an address with the changeset's id in capitals: an open one is worked in", async () => {
+    const h = host(anyCase("open"));
+    await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS.toUpperCase()}`);
+    await waitFor(() => expect(readsIn(h, CS.toUpperCase())).toBe(true));
+    expect(screen.queryByTestId("working-left")).toBeNull();
+  });
+
+  it("opens an address with the changeset's id in capitals: a published one is left", async () => {
+    const h = host(anyCase("published"));
+    await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS.toUpperCase()}`);
+    expect((await screen.findByTestId("working-left")).textContent).toContain("has been published.");
+    expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
+    expect(readsIn(h, CS.toUpperCase())).toBe(false);
   });
 
   it("opens an address into an abandoned changeset in the shared draft, saying what happened to it", async () => {

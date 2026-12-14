@@ -365,7 +365,7 @@ export const en = {
   "preview.noAddress.title": "This page has no address yet",
   "preview.noAddress.text": "It gets one when it has a place in the site and a slug. Meanwhile you can preview the front page.",
   "preview.closed.title": "{title} is closed",
-  "preview.closed.text": "A changeset can be previewed only while it is open. Go back to the shared draft to see the site with the shared drafts.",
+  "preview.closed.text": "A published or abandoned changeset has no preview. Go back to the shared draft to see the site with the shared drafts.",
   "preview.frontPage": "Preview the front page",
   "preview.uses.title": "Pages that use this",
   "preview.uses.text": "This entry has no page of its own. Pick a page that uses it to see it there.",
@@ -618,6 +618,7 @@ export const en = {
   "working.leftPublished": "has been published.",
   "working.leftAbandoned": "has been abandoned.",
   "working.leftText": "It takes no more edits, so this tab is back in the shared draft.",
+  "working.leftClose": "Close notice",
 
   // The editor's locales and translation mode
   "locales.switcher": "Language: {language}",
