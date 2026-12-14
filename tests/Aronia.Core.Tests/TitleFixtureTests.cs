@@ -32,6 +32,12 @@ public sealed class TitleFixtureTests
             ["titleField"] = item["type"]!["titleField"]?.DeepClone(),
             ["fields"] = item["type"]!["fields"]!.DeepClone(),
         };
+        if (item["type"]!["assetKind"] is { } assetKind)
+        {
+            type["kind"] = "asset";
+            type["assetKind"] = assetKind.DeepClone();
+            type["fields"]!.AsArray().Insert(0, JsonNode.Parse("""{ "key": "blob", "kind": "blob" }"""));
+        }
         var manifest = new JsonObject
         {
             ["formatVersion"] = 1, ["hash"] = "sha256:titles",

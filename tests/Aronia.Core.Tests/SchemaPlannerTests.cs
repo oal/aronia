@@ -52,6 +52,7 @@ public sealed class SchemaPlannerTests
 
         var added = SchemaPlanner.Plan(older, newer).Steps.Single(s => s.Kind == SchemaStepKind.AlterType);
         Assert.True(added.ConsumerSafe);
+        Assert.True(added.ExpandCompatible);
         Assert.Contains("'heading', 'summary', 'tagline'", added.Description, StringComparison.Ordinal);
         Assert.Equal([SchemaActionKind.RebuildDocuments], added.Actions.Select(a => a.Kind));
         Assert.Contains(SchemaPlanner.Plan(newer, hidden).Steps, s => s.Kind == SchemaStepKind.AlterType && s.Description.Contains("'heading', 'tagline'", StringComparison.Ordinal));

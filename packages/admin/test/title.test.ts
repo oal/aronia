@@ -17,7 +17,7 @@ interface FixtureField {
 
 interface Case {
   name: string;
-  type: { titleField: string | null; fields: FixtureField[] };
+  type: { titleField: string | null; assetKind?: string; fields: FixtureField[] };
   fields: JsonObject;
   title: string | null;
 }
@@ -29,6 +29,7 @@ describe("titles from fields, as the core makes them", () => {
   it.each(fixtures.cases.map((c) => [c.name, c] as const))("%s", (_, c) => {
     const type: TitleType = {
       titleField: c.type.titleField,
+      assetKind: c.type.assetKind ?? null,
       fields: c.type.fields.map((f) => ({ key: f.key, kind: f.kind, retired: f.retired === true, requiresPermission: f.requiresPermission ?? null, visibility: f.visibility ?? null })),
     };
     expect(titleOf(type, c.fields)).toBe(c.title);

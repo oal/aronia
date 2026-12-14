@@ -591,11 +591,12 @@ public sealed class ContentTypeSchema : IFieldSet
     /// <summary>
     /// The fields an entry's title (<c>sys.title</c>) is read from, in order: the <c>[Title]</c> field alone, else every
     /// text field that isn't retired and that every reader gets (no <c>[Visibility]</c>, no <c>[RequiresPermission]</c>),
-    /// in the type's order. The title is the first of them with a value that isn't blank (<c>EntryLoader.Title</c>); the
+    /// in the type's order; none for an asset type (an asset without a title goes by its file's name). The title is the first of them with a value that isn't blank (<c>EntryLoader.Title</c>); the
     /// admin's <c>titleOf</c> applies the same rule, and tests/fixtures/titles holds both to it.
     /// </summary>
     public IReadOnlyList<string> TitleFields => _titleFields ??= TitleField is { } title
         ? [title]
+        : Manifest.AssetKind is not null ? []
         : [.. Fields.Where(f => f.Kind == FieldKind.Text && !f.Manifest.Retired && f.Visibility is null && f.Manifest.RequiresPermission is null).Select(f => f.Key)];
 
     private IReadOnlyList<string>? _titleFields;

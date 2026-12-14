@@ -563,10 +563,11 @@ public static class SchemaPlanner
         else if (type.TitleField is null && type.CanBeEntry && !previous.TitleFields.SequenceEqual(type.TitleFields, StringComparer.Ordinal)
             && !previous.TitleFields.Select(f => type.Fields.FirstOrDefault(n => n.Key == f || n.RenamedFrom.Contains(f))?.Key).SequenceEqual(type.TitleFields, StringComparer.Ordinal))
         {
-            // Without [Title] the title is the first text field with a value: other text fields mean other titles.
+            // Without [Title] the title is the first text field with a value: other text fields mean other titles. A title is
+            // derived, so a replica on the older manifest that still names entries the older way is harmless.
             steps.Add(new SchemaStep
             {
-                Kind = SchemaStepKind.AlterType, Type = key, ConsumerSafe = true,
+                Kind = SchemaStepKind.AlterType, Type = key, ConsumerSafe = true, ExpandCompatible = true,
                 Description = type.TitleFields.Count == 0
                     ? $"'{key}' has no text field to take its title from"
                     : $"Take the title of '{key}' from the first of {string.Join(", ", type.TitleFields.Select(f => $"'{f}'"))} with a value",

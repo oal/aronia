@@ -444,7 +444,9 @@ internal static class ModelParser
         }
 
         // [Title] only names a field: on anything else (a computed or get-only property) it would do nothing.
-        foreach (var property in type.GetMembers().OfType<IPropertySymbol>().Where(p => HasAttribute(p, "Aronia.TitleAttribute") && !fields.Any(f => f.PropertyName == p.Name)))
+        // (A field property the parser refused has its own diagnostic already.)
+        var fieldNames = new HashSet<string>(FieldProperties(type).Select(p => p.Name), StringComparer.Ordinal);
+        foreach (var property in type.GetMembers().OfType<IPropertySymbol>().Where(p => HasAttribute(p, "Aronia.TitleAttribute") && !fieldNames.Contains(p.Name)))
         {
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidTitle, property.Locations.FirstOrDefault(), HasAttribute(property, "Aronia.ComputedAttribute")
                 ? $"[Title] is on '{property.Name}', a computed property: the title is a text field's value (without [Title], the first text field with one)"
