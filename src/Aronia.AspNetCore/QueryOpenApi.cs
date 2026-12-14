@@ -223,7 +223,7 @@ public static class QueryOpenApi
             ["BatchRequest"] = new JsonObject
             {
                 ["type"] = "object",
-                ["description"] = "Up to 10 named sub-queries: { name: { kind: { parameters } } }, kind one of resolve, entries, entry, tree, singleton, routes, search, with the endpoint's parameters (where as JSON, sort as a string or a list).",
+                ["description"] = "Up to 10 named sub-queries: { name: { kind: { parameters } } }, kind one of resolve, resolveUrl, entries, entry, tree, singleton, routes, search, with the endpoint's parameters (where as JSON, sort as a string or a list).",
                 ["maxProperties"] = 10,
                 ["minProperties"] = 1,
                 ["additionalProperties"] = new JsonObject

@@ -243,18 +243,25 @@ The default site is the schema's only site.
 paged listing, search, routes or a tree by `next`. `q.tree()` (sent alone or in a batch) is one page of the tree's walk
 (`{ items, next, meta: { treeVersion } }`, each item typed with `depth` and `hasChildren`); `cms.tree()` walks every
 page and returns `{ root, truncated }`, nested, and `nestTree(items)` nests pages read by hand ([Navigation](#navigation)). The v0 gap phase added `resolveUrl(url, { select })` (`GET /resolve?url=`:
-the site picked by the URL's host, the same typed result as `resolve`; not batchable). Everything is typed by the
+the site picked by the URL's host, the same typed result as `resolve`; batchable too). Everything is typed by the
 generated `Schema`, with no `any`:
 
 - `select` is a typed object: `{ heading: true, author: { name: true }, hero: { preset: ["card"] }, sections: { hero:
   { headline: true }, quote: true }, seo: { title: true }, "*": true, sys: true }`. The result type is inferred: only
   the selected fields (all of them with `"*"`), a reference with a sub-selection becomes the entry (`Entry<"author",
   { name: string }> | null`), one selected with `true` stays a stub, a preset adds `presets: { card: string | null }`,
-  a component field's selection names component types (unnamed ones come back with empty fields), plain objects and
-  keyed lists are projected, and rich text, links, JSON and scalars are selected whole. Unknown fields, presets and
+  a component field's selection names component types (unnamed ones come back with empty fields, or whole with `"*":
+  true`: `sections: { "*": true, hero: { headline: true } }` is `sections{*,...hero{headline}}`), rich text that embeds
+  components takes the same selection of them (`body: { factBox: { source: { name: true } } }`, the document whole and
+  each embedded component's `attrs.fields` as selected), plain objects and keyed lists are projected, and rich text
+  without components, links, JSON and scalars are selected whole. Unknown fields, presets and
   component types are compile errors (and `TypeError`s at runtime). On the wire it is the compact syntax with keys
   sorted (`author{name},hero:card,sections{...hero{headline},...quote{*}}`), compiled with the field kinds of the
   generated `schema`, which `createClient` then needs.
+- `entries` lists one type or several in one sort and one cursor: `cms.entries(["article", "news"], { … })` is
+  `GET /entries?type=article,news`. The result is a union of the types' entries, `select` takes per-type fragments
+  (`"...article": { … }`) as `resolve` does, `where` takes only fields every listed type filters as the same kind, and
+  `sort` only fields every one can sort on (the host refuses any field whose kind or flags differ between them). `where: { type }` narrows such a listing to some of its types and never widens it to others.
 - `where` takes only `[Filterable]` fields, each with its kind's operators (text and slugs: comparisons, `startsWith`,
   `match`; numbers, dates, times, instants and enums: comparisons; decimals, booleans, references and assets:
   equality and `exists`; lists and reference lists: `contains` and `exists`), values typed by the field (an enum's
@@ -265,6 +272,10 @@ generated `Schema`, with no `any`:
   compile error too), 1 to 10 of them, and the feed isn't batchable. Each name is typed as its query's result or a
   `BatchProblem`; `isProblem(value)` narrows, `unwrap(value)` returns the result or throws the `AroniaError`. The
   batch's tags reach the tag collector.
+- Any other query a batch can hold whose URL would pass `batchGetLimit` (a catch-all `resolve` whose `select` has a
+  fragment per page type, a long `where`) goes as a `POST /batch` of one, unwrapped: the caller gets the result, or the
+  `AroniaError` with the cache tags, that its GET would have given. Like any POST it isn't stored by shared caches or
+  retried, so keep a select that should be CDN-cached under the limit.
 - Preview is a per-request `token` (`cms.withToken(pdp)` or `{ token }` on any call).
 - The site: `cms.site(id?)` (`GET /sites/{site}`, default the client's site) and `cms.sites()` (`GET /sites`) give each
   site's locales, URL strategy, `origin` (and `origins` per locale) and `indexable` as the host configures them in this
@@ -651,6 +662,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
 - **Visitors:** one hook maps the request's ASP.NET Core user to the visibility groups they may read. A page read for a
   visitor with groups is `private` and never cached publicly. Signing visitors in is the app's own ASP.NET Core code.
 - **Forms** are ordinary ASP.NET Core endpoints in the app, with a documented example.
+- **Page endpoints** answer below a page of a type (a feed, a fragment, JSON) with the page's preview, visibility, redirects and
+  cache tags ([below](#page-endpoints)).
 
 **As built (M19-B).**
 
@@ -673,7 +686,7 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   the locale the path names, and its layout should read nothing, as reading may be what failed. When it fails too, or there is
   none, the visitor gets a line of text. `sitemap.xml`, `robots.txt` and the preview routes fail with the same statuses and headers, in plain text.
 - **A page of the app's own** (search, a form's answer) is an endpoint that returns `SitePageResult<TComponent>`: the component
-  in the site's document, able to read the site as a template does. It is `no-store` unless the endpoint sets `Cache-Control`, and so is
+  in the site's document, able to read the site as a template does (or alone, with `SiteFragmentResult<TComponent>`). It is `no-store` unless the endpoint sets `Cache-Control`, and so is
   the 404 or redirect it may turn into.
 - **Whole pages.** A page is rendered before anything is sent, so the cache tags of every read are in its headers and a
   failure halfway is an error page.
@@ -803,6 +816,84 @@ component view just as well: the token is one visitor's, so ASP.NET Core makes t
 form on a page of its own where the page is read a lot. The token is protected with Data Protection keys from the database, which
 a [site-only host](02-architecture.md#a-database-user-that-may-only-read) reads and never makes.
 
+### Page endpoints
+
+A page answers at its own path only. A **page endpoint** answers at `{page}/{name}` for every page of a type: a feed at
+`/en/blog/feed.xml`, a fragment that a script loads at `/en/blog/more?after=…`, a calendar, JSON. It is the same as
+`[...path]/rss.ts` with `resolvePage` in Astro. It stores nothing: it isn't a [route](../../GLOSSARY.md), and only a front end knows it.
+
+```csharp example=page-endpoints
+// The front page's feed, at /en/feed.xml: its links absolute, as feed readers need them.
+app.MapPageEndpoint<Home>("feed.xml", async (SitePage<Home> home) =>
+{
+    var stories = await home.Site.Query<Story>().OrderBy(s => s.Rank).Take(20).ToListAsync();
+    var feed = new XElement("rss", new XAttribute("version", "2.0"), new XElement("channel",
+        new XElement("title", home.Entry.Heading),
+        new XElement("link", home.Request.AbsoluteUrl(home.Request.UrlOf(home.Resolved.Page))),
+        stories.Select(story => new XElement("item",
+            new XElement("title", story.Entry.Heading),
+            new XElement("link", home.Request.AbsoluteUrl(home.Request.UrlOf(story)))))));
+    return Results.Text(feed.ToString(), "application/rss+xml; charset=utf-8");
+});
+// More of the front page's stories, at /en/more?after=…: a fragment its script loads.
+app.MapPageEndpoint<Home>("more", (string? after) => new SiteFragmentResult<MoreStories>(new { After = after }));
+```
+
+```razor example=MoreStories.razor
+@inherits SiteComponent
+@* Rendered alone: no document, no layout. The front page's script adds it to its list. *@
+@foreach (var story in _stories?.Items ?? [])
+{
+    <li><a href="@UrlOf(story)" @attributes="Edit(story, s => s.Heading)">@story.Entry.Heading</a></li>
+}
+@if (_stories?.Next is { } next)
+{
+    <li><a rel="next" href="@Request.EndpointUrl("more")?after=@Uri.EscapeDataString(next)">More stories</a></li>
+}
+
+@code {
+    private EntryPage<Story>? _stories;
+
+    [Parameter]
+    public string? After { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var stories = Site.Query<Story>().OrderBy(s => s.Rank).Take(10);
+        // A cursor nobody gave out is the site's 404 page.
+        _stories = await (After is null ? stories : stories.After(After)).ToPageAsync();
+    }
+}
+```
+
+**As built.**
+
+- **Mapping.** `app.MapPageEndpoint<TPage>(name, handler)`, for a page type or an interface page types have; one mapped for the type
+  itself comes before one for an interface. The handler is a minimal API's: it takes a `SitePage<TPage>` (the entry with its
+  template's includes, `Resolved`, `Site`, `Request`, `Name`), the query and services, and returns what an endpoint returns. It
+  answers `GET` and `HEAD`. It runs inside the site's own endpoint, so a route group's prefix and conventions don't apply to it, and it
+  is as visible as its page: authorization attributes on the handler are refused, and anything more is the handler's to check.
+- **Where it answers.** Only where no page is at the path: the path's last segment names an endpoint, and its parent is a page of a
+  type that has it. A page at the path comes first. A slug never has a dot, so a name with one (`feed.xml`) can't be a child page's;
+  a child page named like one without (`more`) hides it. A path with a slash at its end names none.
+- **The parent's rules.** It reads as the page's path does: the preview, the visitor's groups and the host name. Where the parent is
+  a redirect, it redirects to the target with the name after it, whatever the target's type (a target without the endpoint is a 404 there). Where the parent is members-only, the visitor gets the page's
+  answer (the visitors' scheme, or `OnRestricted`). Anything else is the site's 404 page, and so is a handler's 404 without a
+  body, or `NavigationManager.NotFound()` in what it renders.
+- **The response** is held until the handler returns, like a page, and has the headers a page has: the cache tags of what the
+  page and the handler read, `Cache-Control` (a `private` or `no-store` the handler sets stays), `Vary`, and in a preview
+  `private, no-store`. A failure is the site's error page.
+- **Stega marks** are off in a page endpoint, also in the admin's pane: a mark in a feed or JSON is junk. `Edit(…)` still gives
+  a fragment's elements their addresses there.
+- **What it returns.** `SiteFragmentResult<TComponent>` renders a component alone, without the document, its layout, the head or
+  structured data, reading the site as a template does; an endpoint of the app's own may return one too (`no-store` there, as
+  `SitePageResult`). `SitePageResult<TComponent>` renders one in the site's document: its canonical URL and `hreflang` links are
+  the page's with the name after them, and it has no structured data, which describes the page at its own address. Anything
+  else (`Results.Text`, an object as JSON) is the handler's.
+- **Links.** `Request.EndpointUrl("feed.xml")` on a page links to its endpoint, and `SiteRequest.EndpointUrl(url, name)` to another
+  page's (from `UrlOf`). `Request.AbsoluteUrl(path)` puts a path on the origin of the request's locale, for a feed or a calendar.
+  Nothing adds `<link rel="alternate">` for a feed: a template adds it to `PageHead`.
+
 ### Words the site writes
 
 The content's words come from the CMS; the words a template writes itself ("Read more", "Page not found", a menu's
@@ -810,7 +901,9 @@ The content's words come from the CMS; the words a template writes itself ("Read
 request's `CurrentCulture` and `CurrentUICulture` are set for its template, layout and components, so `IStringLocalizer`
 with `.resx` files (`Text.resx`, `Text.nb.resx`) speaks the page's locale and `@price` and `ToString("D")` are written its way.
 It is the locale the path resolves to, also on the 404 and error pages and a page of the app's own, and in a locale whose
-page is served from its fallback chain (the page is in the reading locale; the content may not be).
+page is served from its fallback chain (the page is in the reading locale; the content may not be). A [page
+endpoint](#page-endpoints)'s fragment or page renders in its page's culture; the handler itself runs in the host's, as a feed
+writes for machines.
 
 - `options.Culture` is a function of the `SiteRequest` that gives the culture: by default the one .NET knows by the locale's
   name (`RazorSiteOptions.CultureOf`: `nb`, `en-GB`), none for a name that isn't a culture's or under invariant globalization.

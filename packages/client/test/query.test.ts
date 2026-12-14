@@ -6,6 +6,7 @@ import {
   compileSelect,
   createClient,
   createTagCollector,
+  isAroniaError,
   isProblem,
   localeFromHost,
   localeFromPath,
@@ -17,6 +18,7 @@ import {
   sitemap,
   unwrap,
   urlOf,
+  type AroniaError,
   type AssetStub,
   type BatchProblem,
   type Component,
@@ -29,13 +31,9 @@ import {
   type Tree,
   type TreePage,
 } from "../src/index.js";
+import type { ComponentLike, RichText } from "@aronia-cms/richtext";
 
 // A schema in the shape aronia codegen writes, with every kind the builder distinguishes.
-/** Stands in for @aronia-cms/richtext's RichText (a document is `{ type: "doc" }`). */
-interface RichText<_C> {
-  type: "doc";
-  content: object[];
-}
 type Hero = Component<"hero", { headline: string; background: AssetStub<"image"> | null; callToAction: Link | null }>;
 type Quote = Component<"quote", { text: string; attribution: string | null }>;
 interface SeoMeta {
@@ -53,7 +51,8 @@ type Article = Entry<
     slug: string;
     heading: string;
     summary: string | null;
-    body: RichText<Quote>;
+    body: RichText<Quote | Hero>;
+    note: RichText;
     publishedOn: IsoDate;
     readingMinutes: number;
     kind: ArticleKind;
@@ -68,7 +67,7 @@ type Article = Entry<
 type Author = Entry<"author", { name: string; bio: string | null; portrait: AssetStub<"image"> | null }>;
 type Tag = Entry<"tag", { label: string }>;
 type Image = Entry<"image", { alt: string | null }>;
-type LandingPage = Entry<"landingPage", { slug: string; heading: string }>;
+type LandingPage = Entry<"landingPage", { slug: string; heading: string; publishedOn: IsoDate }>;
 type Menu = Entry<"menu", { key: string; items: Link[] }>;
 interface Schema {
   types: { article: Article; author: Author; tag: Tag; image: Image; landingPage: LandingPage; menu: Menu };
@@ -79,10 +78,10 @@ interface Schema {
     author: {};
     tag: { label: "text" };
     image: {};
-    landingPage: {};
+    landingPage: { publishedOn: "date"; slug: "text" };
     menu: {};
   };
-  sorts: { article: "publishedOn" | "readingMinutes"; author: never; tag: "label"; image: never; landingPage: never; menu: never };
+  sorts: { article: "publishedOn" | "readingMinutes"; author: never; tag: "label"; image: never; landingPage: "publishedOn"; menu: never };
   singletons: { menu: true };
   presets: "card" | "wide";
 }
@@ -97,7 +96,8 @@ const schema = {
         slug: { kind: "slug" },
         heading: { kind: "text" },
         summary: { kind: "text" },
-        body: { kind: "richText", components: ["quote"] },
+        body: { kind: "richText", components: ["hero", "quote"] },
+        note: { kind: "richText" },
         publishedOn: { kind: "date" },
         readingMinutes: { kind: "number" },
         kind: { kind: "enum" },
@@ -112,7 +112,7 @@ const schema = {
     author: { kind: "entry", fields: { name: { kind: "text" }, bio: { kind: "text" }, portrait: { kind: "asset", targets: ["image"] } } },
     tag: { kind: "entry", fields: { label: { kind: "text" } } },
     image: { kind: "asset", fields: { alt: { kind: "text" } } },
-    landingPage: { kind: "page", fields: { slug: { kind: "slug" }, heading: { kind: "text" } } },
+    landingPage: { kind: "page", fields: { slug: { kind: "slug" }, heading: { kind: "text" }, publishedOn: { kind: "date" } } },
     menu: { kind: "entry", fields: { key: { kind: "text" }, items: { kind: "list" } } },
     hero: { kind: "component", fields: { headline: { kind: "text" }, background: { kind: "asset", targets: ["image"] }, callToAction: { kind: "link" } } },
     quote: { kind: "component", fields: { text: { kind: "text" }, attribution: { kind: "text" } } },
@@ -207,12 +207,79 @@ describe("select narrows the result type", () => {
     cms.q.entries("article", { select: { hero: { preset: ["huge"] } } });
     // @ts-expect-error: not a component type the field allows
     cms.q.entries("article", { select: { sections: { faq: true } } });
-    // @ts-expect-error: rich text is selected whole
+    // @ts-expect-error: rich text selects the components it embeds, nothing else
     cms.q.entries("article", { select: { body: { content: true } } });
+    // @ts-expect-error: rich text without components is selected whole
+    cms.q.entries("article", { select: { note: { quote: true } } });
     // @ts-expect-error: not a field of the referenced author
     cms.q.entries("article", { select: { author: { heading: true } } });
     // @ts-expect-error: not a singleton type
     cms.q.singleton("article");
+    };
+    expect(typeOnly).toThrow(TypeError);
+  });
+});
+
+describe("component selects", () => {
+  it("keeps the component types not named whole with '*'", () => {
+    const query = cms.q.entries("article", { select: { sections: { "*": true, hero: { headline: true } } } });
+    type Sections = NonNullable<typeof query.__result>["items"][number]["fields"]["sections"];
+    expectTypeOf<Sections>().toEqualTypeOf<(Component<"hero", { headline: string }> | Quote)[]>();
+    expect(query.args.select).toBe("sections{*,...hero{headline}}");
+    expect(cms.q.entries("article", { select: { sections: { "*": true } } }).args.select).toBe("sections{*}");
+  });
+
+  it("selects into the components rich text embeds, the document itself whole", () => {
+    const query = cms.q.entries("article", { select: { body: { quote: { text: true }, hero: { background: { alt: true } } } } });
+    expect(query.args.select).toBe("body{...hero{background{alt}},...quote{text}}");
+    type Body = NonNullable<typeof query.__result>["items"][number]["fields"]["body"];
+    expectTypeOf<Body>().toEqualTypeOf<
+      RichText<Component<"hero", { background: Entry<"image", { alt: string | null }> | null }> | Component<"quote", { text: string }>>
+    >();
+    // Still rich text a renderer infers its components from (as @aronia-cms/react's and astro's do).
+    const render = <C extends ComponentLike>(_value: RichText<C>, components: { [T in C["type"]]: (fields: Extract<C, { type: T }>["fields"]) => string }) => components;
+    const renderers = (body: Body) => render(body, { quote: (fields) => fields.text, hero: (fields) => fields.background?.fields.alt ?? "" });
+    expectTypeOf(renderers).returns.toHaveProperty("quote");
+
+    const rest = cms.q.entries("article", { select: { body: { "*": true, hero: { headline: true } } } });
+    expect(rest.args.select).toBe("body{*,...hero{headline}}");
+    type RestBody = NonNullable<typeof rest.__result>["items"][number]["fields"]["body"];
+    expectTypeOf<RestBody>().toEqualTypeOf<RichText<Component<"hero", { headline: string }> | Quote>>();
+  });
+
+  it("refuses component types the field doesn't allow, and rich text without components, at runtime", () => {
+    expect(() => compileSelect(schema, ["article"], { sections: { faq: true } })).toThrow(/faq isn't a component type/);
+    expect(() => compileSelect(schema, ["article"], { note: { quote: true } })).toThrow(/embeds no components/);
+  });
+});
+
+describe("listings over several types", () => {
+  it("lists several types in one sort and one cursor, typed as a union with per-type fragments", () => {
+    const query = cms.q.entries(["article", "landingPage"], {
+      where: { publishedOn: { gte: "2027-01-01" }, type: "article" },
+      sort: ["-publishedOn"],
+      select: { heading: true, "...article": { author: { name: true } } },
+    });
+    expect(query.args).toMatchObject({ type: "article,landingPage", select: "...article{author{name}},heading", sort: ["-publishedOn"] });
+    type Item = NonNullable<typeof query.__result>["items"][number];
+    expectTypeOf<Item>().toEqualTypeOf<
+      Entry<"article", { heading: string; author: Entry<"author", { name: string }> | null }> | Entry<"landingPage", { heading: string }>
+    >();
+    expect(cms.q.entries(["tag"]).args.type).toBe("tag");
+    expect(() => cms.q.entries([])).toThrow(TypeError);
+  });
+
+  it("filters and sorts only on what every listed type has, and where.type only narrows", () => {
+    const typeOnly = () => {
+    // @ts-expect-error: readingMinutes is [Sortable] in article only
+    cms.q.entries(["article", "landingPage"], { sort: ["readingMinutes"] });
+    // @ts-expect-error: kind is [Filterable] in article only
+    cms.q.entries(["article", "landingPage"], { where: { kind: "story" } });
+    // @ts-expect-error: slug is filtered as a slug in article and as text in landingPage
+    cms.q.entries(["article", "landingPage"], { where: { slug: "hello" } });
+    // @ts-expect-error: where.type narrows the listing, it never widens it
+    cms.q.entries(["article", "landingPage"], { where: { type: "tag" } });
+    cms.q.entries([]);
     };
     expect(typeOnly).toThrow(TypeError);
   });
@@ -269,7 +336,7 @@ describe("the wire forms", () => {
     expect(compileSelect(schema, ["tag"], { sys: true })).toBe("sys");
     expect(compileSelect(schema, ["article", "landingPage"], { "*": true, "...landingPage": { slug: true } })).toBe("*,...landingPage{slug}");
     expect(() => compileSelect(schema, ["article"], { "...tag": { label: true } })).toThrow(/isn't one of/);
-    expect(() => compileSelect(schema, ["article"], { body: { content: true } })).toThrow(/selected whole/);
+    expect(() => compileSelect(schema, ["article"], { body: { content: true } })).toThrow(/content isn't a component type/);
     expect(() => compileSelect(undefined, ["article"], { heading: true })).toThrow(/generated schema/);
   });
 
@@ -358,6 +425,41 @@ describe("batch", () => {
     expect(() => client.q.batch({})).toThrow(/1 to 10/);
     // @ts-expect-error: the feed isn't batchable
     expect(() => client.q.batch({ f: client.q.feed() })).toThrow(/feed/);
+  });
+
+  it("posts any other query too long for a URL as a batch of one, answering as its GET would", async () => {
+    // Stands in for a long select: what makes the URL long doesn't matter.
+    const long = "/" + "x".repeat(120);
+    const select = { heading: true } as const;
+    const { impl, calls } = fakeFetch([
+      () => json({ query: page, meta: { cacheTags: ["e:0195"] } }, { "cache-tag": "e:0195" }),
+      () => json({ query: problem, meta: { cacheTags: ["r:main:en"] } }, { "cache-tag": "r:main:en" }),
+      () => json({ query: page, meta: { cacheTags: ["e:0195"] } }),
+      () => json({ items: [], next: null, meta: { cacheTags: [] } }),
+    ]);
+    const tags = createTagCollector();
+    const client = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, batchGetLimit: 100 }).withTags(tags);
+
+    const resolved = await client.resolve(long, { select });
+    expect(calls[0]!.method).toBe("POST");
+    expect(calls[0]!.url).toBe("http://cms.example.com/api/query/v1/batch");
+    expect(JSON.parse(calls[0]!.body!)).toEqual({ query: { resolve: { site: "main", path: long, select: "heading" } } });
+    expect(resolved).toEqual(page);
+    expect(tags.tags).toEqual(["e:0195"]);
+
+    // A problem throws the error the GET would have, with its cache tags (a 404 revalidates too).
+    const error = await client.resolve(long, { select }).catch((e: unknown) => e);
+    expect(isAroniaError(error, "not_found")).toBe(true);
+    expect((error as AroniaError).status).toBe(404);
+    expect((error as AroniaError).cacheTags).toEqual(["r:main:en"]);
+
+    // A full URL is batchable too, so a long select there posts the same way.
+    await client.resolveUrl("https://www.example.com" + long, { select });
+    expect(JSON.parse(calls[2]!.body!)).toEqual({ query: { resolveUrl: { url: "https://www.example.com" + long, select: "heading" } } });
+
+    // A short query is still a GET.
+    await client.routes();
+    expect(calls[3]!.method).toBe("GET");
   });
 
   it("encodes JSON canonically", () => {

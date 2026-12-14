@@ -1,0 +1,24 @@
+@inherits SiteComponent
+@* Rendered alone: no document, no layout. The front page's script adds it to its list. *@
+@foreach (var story in _stories?.Items ?? [])
+{
+    <li><a href="@UrlOf(story)" @attributes="Edit(story, s => s.Heading)">@story.Entry.Heading</a></li>
+}
+@if (_stories?.Next is { } next)
+{
+    <li><a rel="next" href="@Request.EndpointUrl("more")?after=@Uri.EscapeDataString(next)">More stories</a></li>
+}
+
+@code {
+    private EntryPage<Story>? _stories;
+
+    [Parameter]
+    public string? After { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var stories = Site.Query<Story>().OrderBy(s => s.Rank).Take(10);
+        // A cursor nobody gave out is the site's 404 page.
+        _stories = await (After is null ? stories : stories.After(After)).ToPageAsync();
+    }
+}

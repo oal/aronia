@@ -65,6 +65,7 @@ public sealed class SiteOnlyDatabaseTests
         app.MapAronia();
         ExampleApp.Endpoints(app);
         app.MapGet("/en/search", (string? q) => new SitePageResult<SearchPage>(new { Query = q }));
+        app.MapPageEndpoint<Story>("data.json", (SitePage<Story> story) => new { heading = story.Entry.Heading });
         await app.StartAsync(Ct);
         return app;
     }
@@ -102,6 +103,10 @@ public sealed class SiteOnlyDatabaseTests
         Assert.Contains("Jam", (await OkAsync(app, "/en/jam")).Text, StringComparison.Ordinal);
         await OkAsync(app, "/en");
         Assert.Contains("Results for", (await OkAsync(app, "/en/search?q=jam")).Text, StringComparison.Ordinal);
+        // Page endpoints: JSON, a feed and a fragment with a list.
+        Assert.Equal("""{"heading":"Jam"}""", (await OkAsync(app, "/en/jam/data.json")).Text);
+        Assert.Contains("<link>https://www.example.com/en/jam</link>", (await OkAsync(app, "/en/feed.xml")).Text, StringComparison.Ordinal);
+        Assert.Contains(">Chutney</a>", (await OkAsync(app, "/en/more")).Text, StringComparison.Ordinal);
         const string entries = "/__aronia/api/query/v1/entries?site=main&locale=en&type=story&limit=1";
         var first = (await OkAsync(app, entries)).Json;
         Assert.NotEqual((string?)first["items"]![0]!["id"], (string?)(await OkAsync(app, entries + "&cursor=" + first["next"])).Json["items"]![0]!["id"]);

@@ -1,0 +1,4 @@
+@inherits SiteComponent
+@* A story's page endpoint in the site's document: the story, printable. *@
+<PageHead Title="@($"{Page!.Page.Title} (print)")" XDefault="en" />
+<h1 class="print">@Page.Page.Title</h1>

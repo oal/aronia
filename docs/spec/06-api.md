@@ -1026,8 +1026,9 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   with a sub-selection is expanded: a reference, reference list, internal link or asset becomes the full entry (shaped
   the same way), a plain object or component list is projected (`sections{...hero{headline},...faq{items}}`, or fields
   common to the allowed component types), and so is rich text that embeds components (`body{...factBox{*,source{name}}}`, M19-B:
-  the document itself always comes whole, and a component type that isn't named comes back without fields; the typed
-  client's `select` doesn't offer it yet, and GraphQL returns rich text whole). Expansion goes at most three levels deep (`badSelect` beyond) and costs one
+  the document itself always comes whole, and a component type that isn't named comes back without fields; GraphQL
+  returns rich text whole). Inside a component field or rich text, `*` keeps the component types not named whole
+  (`sections{*,...hero{headline}}`: a named type gets its own selection only). Expansion goes at most three levels deep (`badSelect` beyond) and costs one
   batched lookup per level. `hero:card:wide` adds `presets: { card, wide }` to an asset stub; preset names come from
   the manifest (`[ImagePreset]` on the model class, 04), and their URLs are the file's URL with `&preset=` (M6-A). Unknown fields,
   presets and component types are `badSelect`, naming what is allowed. Where the type is learned only when the entry is
@@ -1100,7 +1101,7 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   an alias that is the origin itself (its host on the origin's port, which would redirect to itself), the renamed
   `Hosts` key or any other key a site doesn't take fail at startup. On a site with a host per locale, the host names
   the locale too (`Aronia:Sites:{site}:Locales:{locale}:Origin` and `:Aliases`): the path resolves in that locale, and
-  an alias redirects to its own locale's origin, with `locale` in the answer. `batch` resolves by site, path and locale only. Assets, the transform policy and the preview handshake check
+  an alias redirects to its own locale's origin, with `locale` in the answer. In a `batch` the same lookup is the `resolveUrl` kind (`{ "url": …, "select": … }`, no `site`: the host names it), which answers exactly as `GET /resolve?url=` does. Assets, the transform policy and the preview handshake check
   are M6-A's, the preview stream M6-B's (below).
 
 ### Sites
@@ -1250,7 +1251,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   a stack's tree as it does the published one ([Trees](#trees)).
 - **Batch:** `GET /batch?q=<json>` (the batch as JSON with object keys sorted and no insignificant whitespace, so equal
   batches share a cache entry) and `POST /batch` (the same JSON as the body; never stored by shared caches). Up to 10
-  sub-queries, each `{ "name": { "kind": { parameters } } }` with a kind of `resolve`, `entries`, `entry`, `tree`,
+  sub-queries, each `{ "name": { "kind": { parameters } } }` with a kind of `resolve`, `resolveUrl`, `entries`, `entry`, `tree`,
   `singleton`, `routes` or `search` and the endpoint's parameters (`site` per sub-query, `where` as JSON, `sort` as a
   string or a list, `count: "exact"` or `true`). Names are letters, digits, `-` and `_`, and not `meta`. Each name holds
   exactly what its endpoint returns (its body with its own `meta.cacheTags`, or its problem without a `traceId`); an
@@ -1347,7 +1348,9 @@ listing of related articles and site settings. `batch` runs up to 10 named sub-q
 - Sub-queries run in the query engine with shared batching, so their reference expansions share SQL round trips.
 - **Caching:** `GET /batch?q=<canonical encoding>` is cacheable like any other read. The client encodes it
   deterministically, so equal batches share a CDN entry. `POST` is for batches too large for a URL and is not
-  publicly cacheable. The response carries the **union of the sub-queries' cache tags** and the strictest
+  publicly cacheable. It is also the way to send any one query too long for a URL (a catch-all route's `select` with a
+  fragment per page type, for one): as a batch of one, whose item is exactly what the single endpoint would have
+  answered. The typed client does that by itself ([07](07-frontend.md#the-client-and-the-typed-query-builder)). The response carries the **union of the sub-queries' cache tags** and the strictest
   `Cache-Control` among them.
 - GraphQL needs no batch endpoint, because one GraphQL document can already hold several root fields.
 
