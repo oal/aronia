@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -116,7 +117,7 @@ public static class PageEndpointExtensions
     /// and the response carries the cache tags of what the page and the handler read.
     /// </summary>
     /// <typeparam name="TPage">The page type, or an interface page types have; one mapped for a type itself comes before one for an interface.</typeparam>
-    /// <param name="endpoints">The app.</param>
+    /// <param name="endpoints">The app. A route group's prefix and conventions (<c>RequireAuthorization</c>, filters) don't apply to a page endpoint.</param>
     /// <param name="name">
     /// The last segment of the path: letters, digits, <c>-</c>, <c>.</c>, <c>_</c> and <c>~</c>. A slug never has a dot, so a name with one
     /// (<c>feed.xml</c>) is never a child page's path; a child page at a name without one (<c>more</c>) hides the endpoint.
@@ -132,6 +133,11 @@ public static class PageEndpointExtensions
         if (!PageEndpoints.IsName(name))
         {
             throw new ArgumentException($"'{name}' isn't a page endpoint's name: one path segment of letters, digits, '-', '.', '_' and '~'.", nameof(name));
+        }
+        // It runs inside the site's catch-all endpoint: a group's prefix and conventions, and the handler's attributes, don't apply.
+        if (handler.Method.GetCustomAttributes(inherit: true).Any(a => a is IAuthorizeData or IAllowAnonymous))
+        {
+            throw new InvalidOperationException($"Aronia: the page endpoint '{name}' is as visible as its page (docs/spec/07-frontend.md#page-endpoints); authorization attributes on its handler don't apply.");
         }
         var mapped = endpoints.ServiceProvider.GetService<PageEndpoints>()
             ?? throw new InvalidOperationException("Aronia: MapPageEndpoint is for a site the host renders; call AddRazorSite first.");

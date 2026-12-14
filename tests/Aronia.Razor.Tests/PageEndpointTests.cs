@@ -1,6 +1,9 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
 using Aronia.Content;
 using static Aronia.Razor.Tests.SiteHost;
 
@@ -67,6 +70,10 @@ public sealed class PageEndpointTests
         Assert.Contains("<a href=\"/en/jam\">Jam</a>", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Relish", text, StringComparison.Ordinal);
         Assert.Contains(more.Tags, t => t.StartsWith("l:main:story:en", StringComparison.Ordinal));
+        // HEAD measures what GET sends.
+        var head = await host.GetAsync("/en/more", HttpMethod.Head);
+        Assert.Equal((HttpStatusCode.OK, "", more.Header("Content-Length")), (head.Status, head.Text, head.Header("Content-Length")));
+        Assert.NotEqual("0", head.Header("Content-Length"));
 
         // Its link to the next part is the endpoint's, and the query is the handler's.
         var next = WebUtility.HtmlDecode(Regex.Match(text, "rel=\"next\" href=\"([^\"]+)\"").Groups[1].Value);
@@ -123,6 +130,8 @@ public sealed class PageEndpointTests
         // The page's structured data describes the page at its own address, not this one.
         Assert.DoesNotContain("ld+json", print.Text, StringComparison.Ordinal);
         Assert.Contains($"e:{Id("jam"):N}", print.Tags.Select(t => t.Replace("-", "", StringComparison.Ordinal)));
+        var head = await host.GetAsync("/en/jam/print", HttpMethod.Head);
+        Assert.Equal((HttpStatusCode.OK, "", print.Header("Content-Length")), (head.Status, head.Text, head.Header("Content-Length")));
     }
 
     [Fact]
@@ -142,6 +151,18 @@ public sealed class PageEndpointTests
         var member = await host.GetAsync("/en/jams/data.json", headers: ("X-Test-Groups", "members"));
         Assert.Equal((HttpStatusCode.OK, "private, max-age=0"), (member.Status, member.Header("Cache-Control")));
         Assert.Contains("Cookie", member.Header("Vary"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_endpoint_is_mapped_once_and_is_as_visible_as_its_page()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddSingleton<PageEndpoints>();
+        await using var app = builder.Build();
+        app.MapPageEndpoint<Site.Home>("feed.xml", () => "fine");
+        Assert.Throws<InvalidOperationException>(() => app.MapPageEndpoint<Site.Home>("feed.xml", () => "twice"));
+        Assert.Throws<InvalidOperationException>(() => app.MapPageEndpoint<Site.Home>("stats.json", [Authorize] () => "guarded"));
+        Assert.Throws<ArgumentException>(() => app.MapPageEndpoint<Site.Home>("a/b", () => "nested"));
     }
 
     [Fact]

@@ -83,7 +83,11 @@ public sealed class SiteRequest
             : [.. SeoRules.Alternates(Urls(page), Address, xDefault).Select(a => a with { Href = AtEndpoint(a.Href) })];
 
     /// <summary>Where a link to an endpoint of this request's page goes: <c>EndpointUrl("feed.xml")</c> on <c>/en/blog</c> is <c>/en/blog/feed.xml</c>.</summary>
-    public string? EndpointUrl(string name) => Page is { } page ? EndpointUrl(UrlOf(page.Page), name) : null;
+    public string? EndpointUrl(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return Page is { } page ? EndpointUrl(UrlOf(page.Page), name) : null;
+    }
 
     /// <summary>A page's URL, as <c>UrlOf</c> gives it, with an endpoint's name after its path; null for a page without one.</summary>
     public static string? EndpointUrl(string? pageUrl, string name)

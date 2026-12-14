@@ -95,7 +95,8 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// </summary>
     private async Task<bool> EndpointAsync(HttpContext context, SiteRequest request, string parent, string name)
     {
-        if (request.Site.Scope.Stega)
+        var earlier = request.Site;
+        if (earlier.Scope.Stega)
         {
             // Marks are for the page in the admin's pane, and would be junk in a feed or JSON. What the missed read tagged
             // doesn't matter here: a preview is never kept.
@@ -116,6 +117,8 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
                 await RestrictedAsync(context, request, restricted).ConfigureAwait(false);
                 return true;
             default:
+                // The site's 404 page, read as the path's.
+                request.Open(context, earlier, request.Address, request.Preview, request.OffOrigin);
                 return false;
         }
     }
@@ -371,7 +374,8 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         html = request.Site.Scope.Stega ? Markup.WithMarksInTextOnly(html) : html;
         response.ContentType ??= "text/html; charset=utf-8";
         response.ContentLength = html.Length;
-        if (!HttpMethods.IsHead(context.Request.Method))
+        // In a page endpoint the body goes to the endpoint's buffer, which a HEAD request measures and doesn't send.
+        if (!HttpMethods.IsHead(context.Request.Method) || request.PageEndpoint is not null)
         {
             await body.WriteAsync(html, context.RequestAborted).ConfigureAwait(false);
         }

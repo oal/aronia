@@ -859,12 +859,13 @@ app.MapPageEndpoint<Home>("more", (string? after) => new SiteFragmentResult<More
 - **Mapping.** `app.MapPageEndpoint<TPage>(name, handler)`, for a page type or an interface page types have; one mapped for the type
   itself comes before one for an interface. The handler is a minimal API's: it takes a `SitePage<TPage>` (the entry with its
   template's includes, `Resolved`, `Site`, `Request`, `Name`), the query and services, and returns what an endpoint returns. It
-  answers `GET` and `HEAD`.
+  answers `GET` and `HEAD`. It runs inside the site's own endpoint, so a route group's prefix and conventions don't apply to it, and it
+  is as visible as its page: authorization attributes on the handler are refused, and anything more is the handler's to check.
 - **Where it answers.** Only where no page is at the path: the path's last segment names an endpoint, and its parent is a page of a
   type that has it. A page at the path comes first. A slug never has a dot, so a name with one (`feed.xml`) can't be a child page's;
   a child page named like one without (`more`) hides it. A path with a slash at its end names none.
 - **The parent's rules.** It reads as the page's path does: the preview, the visitor's groups and the host name. Where the parent is
-  a redirect, it redirects to the target with the name after it. Where the parent is members-only, the visitor gets the page's
+  a redirect, it redirects to the target with the name after it, whatever the target's type (a target without the endpoint is a 404 there). Where the parent is members-only, the visitor gets the page's
   answer (the visitors' scheme, or `OnRestricted`). Anything else is the site's 404 page, and so is a handler's 404 without a
   body, or `NavigationManager.NotFound()` in what it renders.
 - **The response** is held until the handler returns, like a page, and has the headers a page has: the cache tags of what the
