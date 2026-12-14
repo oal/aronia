@@ -288,7 +288,12 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   exit.href = exitHref();
   exit.textContent = "Exit";
   badge.append(label, exit);
-  doc.body.appendChild(badge);
+  // In the admin's frame (the pane, the full-screen preview) the admin shows the layer and its own way out, so the
+  // badge, whose Exit would leave the frame's preview rather than the admin's view, is left out.
+  const inFrame = win.parent !== win;
+  const adminOrigin = options.adminOrigin !== undefined ? options.adminOrigin : (options.session.adminOrigin ?? null);
+  const linked = inFrame && typeof adminOrigin === "string" && adminOrigin.length > 0;
+  if (!linked) doc.body.appendChild(badge);
 
   // The layer the outlines of regions found from stega marks are drawn in: the overlay never writes to the page's own
   // elements for them (a framework renders those, and hydration must find them as it rendered them).
@@ -438,9 +443,6 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     if (selection && !selection.isCollapsed) writeClean(event.dataTransfer);
   };
 
-  const inFrame = win.parent !== win;
-  const adminOrigin = options.adminOrigin !== undefined ? options.adminOrigin : (options.session.adminOrigin ?? null);
-  const linked = inFrame && typeof adminOrigin === "string" && adminOrigin.length > 0;
   // Regions show on hover only where clicking one does something: in the admin's pane, or standing alone while Alt is
   // held (Alt-click copies the command). A preview tab of its own looks like the site otherwise.
   const root = doc.documentElement;

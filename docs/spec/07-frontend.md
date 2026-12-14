@@ -1045,7 +1045,8 @@ SSR requests ──with preview token──▶ Query API (overlay; private, no-s
   patches plain text in place as an editor types ([Editing on the page](#editing-on-the-page)), before the server's
   render catches up.
 - `/__aronia/preview/exit` leaves preview. A visible preview badge shows the stack (shared drafts, changesets) and
-  the expiry.
+  the expiry. In the admin's frame (the editor's pane, the full-screen preview) the badge is left out: the admin shows
+  the layer and its own way out.
 - Preview links can be handed out by agents. A link from MCP is signed and short-lived, audited, and limited to the
   changesets the actor may read.
 - As built (M4-B): the Query API side. A preview token works on every Query endpoint of its site (resolve, listings,
