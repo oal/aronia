@@ -23,6 +23,24 @@ import { ChangesetEntries } from "./changeset/ChangesetEntries.js";
 import { fullScreenSearch } from "../editor/preview/fullScreen.js";
 import { sitePath } from "../editor/preview/link.js";
 
+/** How many of a changeset's entries Preview looks at for a page to open, and how many it reads at once. */
+const PREVIEW_LOOKS = 20;
+const PREVIEW_AT_ONCE = 5;
+
+/** `fn` over `items`, at most `limit` at once; the results in the items' order. */
+async function inParallel<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const at = next++;
+      results[at] = await fn(items[at]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
 /** How often the page reads the changeset again. */
 const REFRESH_MS = 30_000;
 
@@ -264,26 +282,29 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
     }
   }, [resume, diff.data, diff.isFetching, id, navigate, approve, t]);
 
-  // Preview (M22-A): the full-screen preview at the changeset's first page (the first of its entries with an address in
-  // the changeset, its own or its place in the changeset's tree), else that site's front page; Exit comes back here.
+  // Preview (M22-A): the full-screen preview at the changeset's first page (in the changeset's order, the first of its
+  // first 20 entries with an address there, its own or its place's in the changeset's tree), else the front page of the
+  // first entry's site; Exit comes back here. The entries are read a few at a time, not one after another.
   const preview = useMutation({
     mutationFn: async () => {
       if (!config.previewUrl) throw new Error(t("review.preview.nothing"));
-      let fallback: { site: string; locale: string | null } | null = null;
-      for (const item of (loaded?.entries ?? []).slice(0, 20)) {
+      const look = async (item: { entry: string }) => {
         const entry = await api.call("entries.get", { entry: item.entry, changeset: id });
         const site = entry.sys.site;
-        if (!site) continue;
-        fallback ??= { site, locale: entry.locale ?? null };
+        if (!site) return null;
         let url = entry.sys.url ?? null;
         if (url === null) {
           const tree = await api.call("sites.tree", { site, root: entry.id, depth: 0, changeset: id, locale: entry.locale ?? null, limit: 1 }).catch(() => null);
           url = tree?.items.find((node) => node.id === entry.id)?.url ?? null;
         }
-        if (url !== null) return { site, path: sitePath(url), locale: entry.locale ?? null };
-      }
+        return { site, locale: entry.locale ?? null, path: url === null ? null : sitePath(url) };
+      };
+      const pages = await inParallel((loaded?.entries ?? []).slice(0, PREVIEW_LOOKS), PREVIEW_AT_ONCE, look);
+      const found = pages.find((page) => page !== null && page.path !== null) ?? null;
+      if (found !== null && found.path !== null) return { site: found.site, path: found.path, locale: found.locale };
+      const fallback = pages.find((page) => page !== null) ?? null;
       if (fallback === null) throw new Error(loaded && loaded.entries.length > 0 ? t("review.preview.noSite") : t("review.preview.nothing"));
-      return { ...fallback, path: "/" };
+      return { site: fallback.site, locale: fallback.locale, path: "/" };
     },
     onSuccess: (page) => {
       void navigate({ to: "/preview", search: fullScreenSearch({ site: page.site, changeset: id, path: page.path, locale: page.locale, from: `/changesets/${id}` }) });

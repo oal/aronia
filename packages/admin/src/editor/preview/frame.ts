@@ -186,7 +186,8 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
         showingRef.current = message.path;
         setShowing(message.path);
         setReady(true);
-        channel.ready(message.features);
+        // Pointing that the new page's overlay can't take ends there, and the pointer hears it.
+        if (channel.ready(message.features)) onPointRef.current?.(null);
         onPageLoadRef.current?.();
         onShowingRef.current?.(message.path, own);
         if (!own && before !== null && !samePath(before, message.path)) follow(message.path);

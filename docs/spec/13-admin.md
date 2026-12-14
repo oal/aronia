@@ -924,11 +924,20 @@ admin's own, useful without the assistant.
   nothing); before that, another person's lease on the part (the entry's `sys.leases`) leaves the page read-only. The
   bar's title follows the edit as the form's heading does (`titleOf`), and shows the session's save state (as the editor's
   header does) once the page has been edited.
+- **An edit cut short.** An edit open on the page ends in the admin when its field is taken away while it is open (in
+  `usePageEdits`, for the editor too): a lease that turns out to be someone else's (the full screen asks for it only once
+  the edit started), a permission gone, the field no longer offered. The field goes back to its value at the start, as
+  a cancel does (only while it still holds what the page set last), the page is patched back and offered nothing, and
+  the bar stops naming the field; the overlay's own cancel, refused by then, changes nothing.
 - **Edit {title}** is offered for any region the person focuses on the page (a single click, or Alt-click on a link):
   another entry's opens its editor; the page's own opens the editor at that field.
 - **Entry points**: the editor's preview toolbar (**Full screen**, at the page the pane shows); a changeset's page
-  (**Preview**, for people who may make preview tokens: the first of its first 20 entries with an address there, its
-  own or its tree place's in the changeset, else the first entry's site's front page); a tree page's menu (**Preview**, pages with an address).
+  (**Preview**, for people who may make preview tokens: in the changeset's order, the first of its first 20 entries
+  with an address there, its own or its tree place's in the changeset, else the front page of the first of them on a
+  site; read five at a time); a tree page's menu (**Preview**, pages with an address).
+- **Focus** starts on the bar's first enabled control. Reload, Edit and Open in a new tab wait for the page (its
+  preview token, its entry), so they are disabled at first; once one before the focused control is enabled, the focus
+  moves to it, unless the person has moved it meanwhile (on a phone it would otherwise stay on Fold).
 - **The bar** is first in the document and drawn at the bottom (CSS `order`), with the safe area's inset under it; the
   folded handle sits at the bottom left (away from the site's own badge), its state in `localStorage`
   (`aronia:preview-bar`; a browser that refuses storage keeps the bar unfolded). On a phone (under 760 px) the device
@@ -936,8 +945,9 @@ admin's own, useful without the assistant.
   assistant's button, empty until M22-C.
 - **Pointing** in the admin: `PreviewChannel.point(on)` (posted only to an overlay that names `point`, and posted
   again after the frame reloads), `pointing`, and the frame hook's `onPoint`, which gets the region pointed at (an
-  `aronia:focus`, not handled as a focus) or `null` when the person pressed Escape on the page (the overlay posts
-  `aronia:point` with `on: false` to the admin). Nothing in M22-A turns it on; M22-C's panel will.
+  `aronia:focus`, not handled as a focus) or `null` when pointing ends without one: Escape on the page (the overlay posts
+  `aronia:point` with `on: false` to the admin), or a new page whose overlay doesn't point. Pointing outlives a Reload
+  or a new frame: the next page's `aronia:ready` is asked again. Nothing in M22-A turns it on; M22-C's panel will.
 - Tests: `test/full-screen.test.tsx` (route, bar, focus, folding, Exit, following, the formless session taking an
   edit, leases, Norwegian, phones, the editor's entry point, pointing), `@aronia-cms/preview`'s `test/point.test.ts`;
   stories for the bar and the page; `m22aFlow` in `scripts/admin-shots.mjs` (`E2E_ONLY=m22a`), screenshots in

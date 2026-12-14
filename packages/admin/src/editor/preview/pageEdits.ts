@@ -73,7 +73,7 @@ export function usePageEdits({ session, model, type, target, readOnly, readOnlyF
     [target.entry, pageLocale, listKey, t],
   );
   // The one edit open on the page: its field, the value the field had when it started, and the last value it set.
-  const open = useRef<{ path: string; start: string; last: string | null } | null>(null);
+  const open = useRef<{ path: string; start: string; last: string | null; nullable: boolean } | null>(null);
   // The edit on the page ended (or its end never arrived: the page loaded again, the frame went away): its state goes.
   // What it set stays (a draft like any other, in the history), written at once.
   const endEdit = useLatest(() => {
@@ -96,7 +96,7 @@ export function usePageEdits({ session, model, type, target, readOnly, readOnlyF
     if (edit.phase === "start") {
       if (!active) return;
       endEdit();
-      open.current = { path: edit.path, start: current, last: null };
+      open.current = { path: edit.path, start: current, last: null, nullable: def.field.nullable };
       onStart?.(def);
       return;
     }
@@ -120,5 +120,21 @@ export function usePageEdits({ session, model, type, target, readOnly, readOnlyF
         return;
     }
   });
+  // The open edit's field was taken away while it was open (a lease answered for someone else, a permission gone, the
+  // field no longer offered): the edit ends here, since the page's own cancel would now be refused, and the field goes
+  // back to what it held when the edit started, as a cancel does (only while it still holds what the page set last).
+  // A layout effect, so it runs before the session's passive `setReadOnly(true)` would refuse the revert.
+  const listPaths = useMemo(() => new Set((JSON.parse(listKey) as [string][]).map(([path]) => path)), [listKey]);
+  useLayoutEffect(() => {
+    const state = open.current;
+    if (state === null || (!readOnly && listPaths.has(state.path))) return;
+    const valueNow = session.valueAt(state.path);
+    const current = typeof valueNow === "string" ? valueNow : "";
+    if (state.last !== null && current === state.last && current !== state.start) {
+      channel?.patch({ entry: target.entry, locale: pageLocale, path: state.path, previous: current, value: state.start });
+      set(state.path, state.start.length === 0 && state.nullable ? null : state.start);
+    }
+    endEdit();
+  }, [readOnly, listPaths, session, channel, target.entry, pageLocale, set, endEdit]);
   return { fields, onEdit, endEdit };
 }

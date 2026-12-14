@@ -352,10 +352,12 @@ export class PreviewChannel {
     return this.frame;
   }
 
-  /** The iframe the site loads in (null when it goes). A new frame's overlay says again what it does. */
+  /**
+   * The iframe the site loads in (null when it goes). A new frame's overlay says again what it does. Pointing outlives a
+   * frame that goes (a Reload, a remount): the next frame's `ready` asks again, if its overlay points.
+   */
   attach(frame: HTMLIFrameElement | null): void {
     if (frame !== this.frame) this.features = new Set();
-    if (frame === null) this.isPointing = false;
     this.frame = frame;
   }
 
@@ -372,16 +374,18 @@ export class PreviewChannel {
 
   /**
    * The overlay is listening (a page loaded) and does `features`: the last highlight goes again, and the fields the page
-   * may edit. The page was rendered by the server, so what earlier patches showed is forgotten.
+   * may edit. The page was rendered by the server, so what earlier patches showed is forgotten. Returns whether pointing
+   * ended here (it was on, and the new page's overlay doesn't point).
    */
-  ready(features: readonly string[] = []): void {
+  ready(features: readonly string[] = []): boolean {
     this.features = new Set(features);
     this.shown.clear();
     if (this.last !== null) this.post(this.highlightMessage(this.last));
     this.fieldsJson = null;
     if (this.fieldsSent !== null) this.fields(this.fieldsSent);
     // A new page while pointing: it is asked again (an overlay that doesn't point ends it).
-    if (this.isPointing) this.point(true);
+    if (!this.isPointing) return false;
+    return !this.point(true);
   }
 
   /**

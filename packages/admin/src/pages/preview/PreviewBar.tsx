@@ -48,17 +48,29 @@ export function PreviewBar({ changeset, changesetTitle = null, language, title, 
   const { t } = useI18n();
   const bar = useRef<HTMLDivElement>(null);
   const handle = useRef<HTMLButtonElement>(null);
-  // Focus starts on the bar's first control; folding moves it to the handle, unfolding back to the bar.
+  // Focus starts on the bar's first enabled control; folding moves it to the handle, unfolding back to the bar. Controls
+  // that wait for the page (Reload, Edit, Open in a new tab) are disabled at first: while the focus is still where the
+  // bar put it, it moves to an earlier control once one is enabled, so it doesn't stay on a later one (Fold on a phone).
   const first = useRef(true);
+  const placed = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const at = first.current;
     first.current = false;
+    placed.current = null;
     if (folded) {
       if (!at) handle.current?.focus();
       return;
     }
-    firstControl(bar.current)?.focus();
+    placed.current = firstControl(bar.current);
+    placed.current?.focus();
   }, [folded]);
+  const enabled = [onReload, onEdit, onOpenTab, other, device].map((x) => x !== null).join();
+  useEffect(() => {
+    const now = firstControl(bar.current);
+    if (folded || placed.current === null || now === null || now === placed.current || document.activeElement !== placed.current) return;
+    placed.current = now;
+    now.focus();
+  }, [folded, enabled]);
   if (folded) {
     return (
       <button ref={handle} type="button" className="fs-handle" aria-label={t("fullScreen.unfold")} aria-expanded="false" onClick={() => onFold(false)} data-testid="fs-unfold">

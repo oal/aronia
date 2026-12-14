@@ -87,7 +87,7 @@ function author(): Json {
   };
 }
 
-function host(options: { leases?: Json[]; operations?: string[] } = {}) {
+function host(options: { leases?: Json[]; operations?: string[]; leaseAnswer?: Promise<Json>; tokenWait?: Promise<void> } = {}) {
   let revision = 2;
   let heading = "Hello";
   return fakeHost(async (call) => {
@@ -110,6 +110,7 @@ function host(options: { leases?: Json[]; operations?: string[] } = {}) {
     if (path === `${BASE}/entries/${ID}` && call.method === "GET") return { status: 200, body: article(ID, heading, "/news/hello", options.leases ?? []) };
     if (path === `${BASE}/entries/${ARTICLE2}` && call.method === "GET") return { status: 200, body: article(ARTICLE2, "Elsewhere", "/news/elsewhere") };
     if (path === `${BASE}/entries/${AUTHOR}` && call.method === "GET") return { status: 200, body: author() };
+    if (path.endsWith("/leases") && options.leaseAnswer) return { status: 200, body: await options.leaseAnswer };
     if (path.endsWith("/leases")) return { status: 200, body: { entry: ID, locale: "en", changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
     if (path.endsWith("/leases/release")) return { status: 200, body: { released: true } };
     if (path.endsWith("/events")) return { status: 200, body: { items: [], next: null } };
@@ -118,6 +119,7 @@ function host(options: { leases?: Json[]; operations?: string[] } = {}) {
       return { status: 200, body: { id: CS, title: "Spring campaign", description: null, state: "open", kind: "named", owner: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, createdAt: "2026-11-29T08:00:00Z", updatedAt: "2026-11-29T08:00:00Z", entries: [], changes: 1, conflicts: 0, contentHash: "sha256:one", version: 1, publishAt: null, publishedAt: null, review: { state: "none", required: 0, approvals: [], rejected: null, approved: false, approvalStale: false, approvalPath: `/admin/changesets/${CS}`, history: [], authors: [] } } };
     }
     if (path === `${BASE}/preview-tokens`) {
+      await options.tokenWait;
       return {
         status: 201,
         body: {
@@ -325,6 +327,21 @@ describe("the full-screen preview", () => {
     await frame();
     expect(screen.queryByRole("radiogroup", { name: "Width" })).toBeNull();
     expect(screen.getByTestId("preview-viewport").getAttribute("data-device")).toBe("desktop");
+    // Focus starts on the first control, Reload, once it is enabled (not on Fold, the first enabled one at first).
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reload the preview" })));
+  });
+
+  it("leaves the focus where the person moved it when a control before it is enabled", async () => {
+    viewport(390);
+    let token: () => void = () => undefined;
+    open(host({ tokenWait: new Promise<void>((resolve) => (token = resolve)) }), at("/news/hello"));
+    const exit = await screen.findByRole("button", { name: "Exit" });
+    expect(screen.getByRole("button", { name: "Reload the preview" }).hasAttribute("disabled")).toBe(true);
+    exit.focus();
+    token();
+    await frame();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reload the preview" }).hasAttribute("disabled")).toBe(false));
+    expect(document.activeElement).toBe(exit);
   });
 
   it("says there is nothing to preview without a site in the address", async () => {
@@ -378,6 +395,32 @@ describe("editing on the page in full screen", () => {
     fromSite(iframe, edit("commit", "Nope"));
     await new Promise((r) => setTimeout(r, 50));
     expect(updates(fake)).toHaveLength(0);
+  });
+
+  it("ends an open edit when its lease turns out to be someone else's, putting the field back as a cancel does", async () => {
+    let answer: (body: Json) => void = () => undefined;
+    const kari = { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari", locale: "en", layer: CS, since: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:00:00Z" };
+    const fake = host({ leaseAnswer: new Promise<Json>((resolve) => (answer = resolve)) });
+    open(fake, at("/news/hello"));
+    const iframe = await frame();
+    const post = siteOf(iframe).postMessage;
+    fromSite(iframe, ready("/news/hello"));
+    await waitFor(() => expect(fieldsSent(post).at(-1)?.entry).toBe(ID));
+    fromSite(iframe, edit("start", "Hello"));
+    fromSite(iframe, edit("input", "Hello there"));
+    await waitFor(() => expect(screen.getByTestId("fs-title").textContent).toBe("Hello there"));
+    expect(screen.getByTestId("fs-editing").textContent).toBe("Editing Heading");
+    // Kari holds it: the answer comes after the edit started and took input.
+    answer({ entry: ID, locale: "en", changeset: CS, held: false, lease: kari, takenOver: false, renewAfter: 30 });
+    await waitFor(() => expect(screen.queryByTestId("fs-editing")).toBeNull());
+    // The page is told the field is back as it was, and is offered nothing to edit.
+    await waitFor(() => expect(fieldsSent(post).at(-1)!.editable).toEqual([]));
+    expect(post.mock.calls.some((c) => (c[0] as { type: string; previous?: string; value?: string }).type === "aronia:patch" && (c[0] as { previous: string }).previous === "Hello there" && (c[0] as { value: string }).value === "Hello")).toBe(true);
+    expect(screen.getByTestId("fs-title").textContent).toBe("Hello");
+    // The page's own cancel, refused now, changes nothing; nothing typed is written.
+    fromSite(iframe, edit("cancel", "Hello there"));
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(updates(fake).every((u) => (u.body as { set?: { heading?: string } }).set?.heading !== "Hello there")).toBe(true);
   });
 
   it("ignores an input that no gesture in the frame started", async () => {
@@ -434,6 +477,13 @@ describe("pointing (M22-A)", () => {
     expect(posted).toEqual([{ type: "aronia:point", version: 2, on: true }]);
     channel.ready(["point"]);
     expect(posted.at(-1)).toEqual({ type: "aronia:point", version: 2, on: true });
+    // A frame that goes and a new one (a Reload): still pointing, asked again once its overlay says it points.
+    channel.attach(null);
+    channel.attach(iframe);
+    expect(channel.pointing).toBe(true);
+    posted.length = 0;
+    expect(channel.ready(["point"])).toBe(false);
+    expect(posted).toEqual([{ type: "aronia:point", version: 2, on: true }]);
     expect(channel.takePoint()).toBe(true);
     expect(channel.pointing).toBe(false);
     expect(channel.takePoint()).toBe(false);
@@ -453,8 +503,11 @@ describe("pointing (M22-A)", () => {
         <button type="button" onClick={() => setOn(channel.point(true))}>
           Point
         </button>
+        <button type="button" onClick={frame.reload}>
+          Reload
+        </button>
         <span data-testid="pointing">{on ? "on" : "off"}</span>
-        {frame.src ? <iframe ref={frame.frameRef} src={frame.src} title="Site" data-testid="preview-frame" /> : null}
+        {frame.src ? <iframe key={frame.nonce} ref={frame.frameRef} src={frame.src} title="Site" data-testid="preview-frame" /> : null}
       </div>
     );
   }
@@ -481,6 +534,27 @@ describe("pointing (M22-A)", () => {
     // Escape in the page ends it: the pointer hears null.
     fireEvent.click(screen.getByRole("button", { name: "Point" }));
     fromSite(iframe, { type: "aronia:point", version: 2, on: false });
+    expect(onPoint).toHaveBeenLastCalledWith(null);
+  });
+
+  it("keeps pointing across a Reload (a new frame), asking the new page again, and ends it when that page can't point", async () => {
+    const onPoint = vi.fn();
+    render(
+      <FakeAdmin services={servicesFor(host(), { previewUrl: PREVIEW })} queries={testQueryClient()}>
+        <Pointer onPoint={onPoint} onFocus={() => undefined} />
+      </FakeAdmin>,
+    );
+    const first = await frame();
+    fromSite(first, ready("/news/hello"));
+    fireEvent.click(screen.getByRole("button", { name: "Point" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    await waitFor(() => expect(screen.getByTestId("preview-frame")).not.toBe(first));
+    const second = await frame();
+    fromSite(second, ready("/news/hello"));
+    expect(siteOf(second).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: 2, on: true }, SITE_ORIGIN);
+    expect(onPoint).not.toHaveBeenCalled();
+    // The page there now, without pointing: it ends, and the pointer hears it.
+    fromSite(second, ready("/news/hello", ["stega", "patch", "edit"]));
     expect(onPoint).toHaveBeenLastCalledWith(null);
   });
 });

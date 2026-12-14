@@ -140,6 +140,9 @@ export const PREVIEW_PROTOCOL_VERSION = 2;
  * What this overlay does beyond focus and highlight, said in `aronia:ready`: reads stega marks, applies `aronia:patch`,
  * edits plain text in place (`aronia:fields`, `aronia:edit`), points (`aronia:point`, M22-A).
  */
+/** What a press and a release send before a click: swallowed while pointing (M22-A). */
+const PRESSES = ["pointerdown", "mousedown", "pointerup", "mouseup"] as const;
+
 export const PREVIEW_FEATURES: readonly string[] = ["stega", "patch", "edit", "point"];
 
 /** Preview to admin: a region was clicked; the admin focuses the field. */
@@ -461,6 +464,13 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   const onBlur = () => {
     if (!linked) showRegions(false);
     drawHover();
+  };
+  // Pointing (M22-A): the press and release before a click are the admin's too, so a router, menu or drag on the page that
+  // acts on them does nothing (the window's capture phase, before any of the page's own listeners).
+  const onPressWhilePointing = (event: Event) => {
+    if (!pointing) return;
+    event.preventDefault();
+    event.stopPropagation();
   };
   const onClick = (event: MouseEvent) => {
     // Pointing (M22-A): the click is the admin's, never the page's (no link followed, no button pressed); a region's
@@ -806,6 +816,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     };
   }
   win.addEventListener("popstate", later);
+  for (const type of PRESSES) win.addEventListener(type, onPressWhilePointing, true);
   doc.addEventListener("click", onClick, true);
   doc.addEventListener("dblclick", onDoubleClick, true);
   doc.addEventListener("keydown", onEnterKey, true);
@@ -832,6 +843,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     }
     win.removeEventListener("popstate", later);
     editing?.end("cancel");
+    for (const type of PRESSES) win.removeEventListener(type, onPressWhilePointing, true);
     doc.removeEventListener("click", onClick, true);
     doc.removeEventListener("dblclick", onDoubleClick, true);
     doc.removeEventListener("keydown", onEnterKey, true);

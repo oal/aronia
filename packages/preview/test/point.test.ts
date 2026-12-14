@@ -119,4 +119,27 @@ describe("pointing (M22-A)", () => {
     expect(readPoint({ type: "aronia:point", version: 2, on: "yes" })).toBeNull();
     expect(readPoint(point(true))).toEqual(point(true));
   });
+
+  it("keeps the page's own press and release listeners from hearing them while pointing, and gives them back after", () => {
+    const { parent } = frame();
+    const { link } = page();
+    const heard: string[] = [];
+    const types = ["pointerdown", "mousedown", "pointerup", "mouseup"];
+    for (const type of types) link.addEventListener(type, () => heard.push(type));
+    document.addEventListener("mousedown", () => heard.push("document mousedown"), true);
+    unmount = mountPreviewOverlay({ session });
+    send(point(true), parent);
+    // Whether each was prevented.
+    const fire = () =>
+      types.map((type) => {
+        const event = type.startsWith("pointer") ? new PointerEvent(type, { bubbles: true, cancelable: true }) : new MouseEvent(type, { bubbles: true, cancelable: true });
+        link.dispatchEvent(event);
+        return event.defaultPrevented;
+      });
+    expect(fire()).toEqual([true, true, true, true]);
+    expect(heard).toEqual([]);
+    send(point(false), parent);
+    expect(fire()).toEqual([false, false, false, false]);
+    expect(heard).toEqual(["pointerdown", "document mousedown", "mousedown", "pointerup", "mouseup"]);
+  });
 });
