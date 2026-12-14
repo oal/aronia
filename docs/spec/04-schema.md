@@ -475,7 +475,7 @@ that uses none of them has the same manifest as before.
 | `refs` | a list of references | Never null; `[]` when empty |
 | `link` | `{ "kind": "internal", "ref": {…}, "anchor": null, "query": null }` or `{ "kind": "external", "href": "https://…" }` | Returned with a resolved `url` (and the internal link's `ref` as a stub); `url` is ignored on input |
 | `component` | `{ "key": "7Hq2", "type": "hero", "fields": {…} }`, or `{ "key", "type", "ref": "…" }` for a shared one | Returned as `{ key, type, sys: { ref }, fields }`, a shared component resolved to its entry's fields |
-| `objects` | a list of `{ "key": "a1B2", "fields": {…} }` | Never null. Keys are generated when missing and unique within the part, like components'. A patch sends the list whole (paths into items by key come later). |
+| `objects` | a list of `{ "key": "a1B2", "fields": {…} }` | Never null. Keys are generated when missing and unique within the part, across every list and component in it (`fieldInvalid`, "The item key … is used more than once"). A field of the object given on the item instead of in `fields` is refused with a hint to move it. A patch sends the list whole (paths into items by key come later). |
 | `components` | a list of components | Never null |
 | `object` | an object with every field of the plain object | Missing fields take their defaults on input |
 
