@@ -538,6 +538,7 @@ await step(2, "Invitation by email, a passkey, the review UI", async (c) => {
   await shot(ola, "admin-home");
   c.expect(ola.page.url().startsWith(`${origin}/admin`) && (await sessionStatus(ola)) === 200, `Ola is signed in to ${origin}/admin (the session cookie works on the https origin)`, `the admin page is ${ola.page.url()}, session token ${await sessionStatus(ola)}`);
   const cookies = await ola.context.cookies(origin);
+  // Production keeps the default name (development adds the port: aronia_session_{port}).
   const session = cookies.find((k) => k.name === "aronia_session");
   state.sessionCookie = session;
   c.expect(session && session.secure && session.httpOnly && session.sameSite === "Strict", `aronia_session is Secure, HttpOnly, SameSite=Strict (${JSON.stringify(session && { secure: session.secure, httpOnly: session.httpOnly, sameSite: session.sameSite, expires: Math.round((session.expires * 1000 - Date.now()) / 3600000) + "h" })})`, `aronia_session: ${JSON.stringify(session)}`);

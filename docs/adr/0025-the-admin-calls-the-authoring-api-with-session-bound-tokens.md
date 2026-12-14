@@ -3,7 +3,8 @@
 M8-C's review and approval UI (and later the admin) is a static bundle the host serves ([ADR 0024](0024-admin-on-react-and-tanstack.md)),
 talking to the Authoring API only. Approving a changeset needs a person in a first-party interactive session with a
 recent step-up, which no token with API scopes alone may stand in for (docs/spec/09-security.md#approvals). Sessions
-live in the `aronia_session` cookie the host's sign-in pages set (`HttpOnly`, `SameSite=Strict`). The question was how a
+live in the `aronia_session` cookie the host's sign-in pages set (`HttpOnly`, `SameSite=Strict`; its name now follows
+[09](../spec/09-security.md#identity): the port in development, `Aronia:Identity:SessionCookie`). The question was how a
 page on the host calls the API as that session. We chose **session-bound bearer tokens**: the page posts to
 `POST /auth/session/token` (same origin, the session cookie) and gets a short-lived OAuth access token (`aro_`, at most
 15 minutes, never past the session) for the Authoring API that names the session (`details.session`). The page calls
