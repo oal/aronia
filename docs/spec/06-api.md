@@ -1015,7 +1015,10 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
 
 - **Listings** read the site's documents (its own and shared entries) in the requested locale. With a fallback chain
   (any locale but a site's default), each entry is served in the first locale of the chain that has its document
-  (entry fallback), and filters and sorting apply to what is served. Without `sort`, the newest published come first.
+  (entry fallback), and filters and sorting apply to what is served. So a listing in `nb` also has the entries that
+  only `en` has, served in `en` (their `locale` says so); to keep only entries with content in the requested locale,
+  filter on it: `where[locale]=nb` (`where: { locale: "nb" }` in the typed client, `.Where("locale", "nb")` in C#).
+  Without `sort`, the newest published come first.
 - **`select`.** Entries always carry `id`, `type`, `locale` and `sys`; `select=sys` returns no fields. A field selected
   with a sub-selection is expanded: a reference, reference list, internal link or asset becomes the full entry (shaped
   the same way), a plain object or component list is projected (`sections{...hero{headline},...faq{items}}`, or fields

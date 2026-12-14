@@ -312,7 +312,7 @@ internal sealed partial class ReadModel(SchemaRegistry registry, ILogger logger)
     /// An entry as the engine shaped it, as an instance of its C# type, with what the read resolved on its references; null
     /// when the code's model no longer has its type (a schema plan that removes it is pending).
     /// </summary>
-    public object? ReadEntry(JsonObject document, Selection selection, bool query)
+    public object? ReadEntry(JsonObject document, Selection selection, bool query, ReadIncludes includes)
     {
         var key = (string)document["type"]!;
         if (Code.FindTypeOrAlias(key) is not { } type)
@@ -320,7 +320,11 @@ internal sealed partial class ReadModel(SchemaRegistry registry, ILogger logger)
             Skipped("entry type", key, "entries");
             return null;
         }
-        return Read(type, document["fields"] as JsonObject ?? [], new Level(this, type, selection.ForEntryType(key), type.Manifest.Name, [], query ? Declaration.Query : Declaration.Template));
+        return Read(type, document["fields"] as JsonObject ?? [], new Level(this, type, selection.ForEntryType(key), type.Manifest.Name, [], query ? Declaration.Query : Declaration.Template)
+        {
+            Declared = includes,
+            Renderer = query ? null : includes.RendererOf(_byKey[type.Key].ClrType),
+        });
     }
 
     private readonly ConcurrentDictionary<(string What, string Name, string Where), bool> _skipped = new();
@@ -358,6 +362,12 @@ internal sealed partial class ReadModel(SchemaRegistry registry, ILogger logger)
         /// <summary>Whether this level is in an included entry: an include there is a longer path, never a component view's.</summary>
         private bool Included { get; init; }
 
+        /// <summary>The read's declared includes, which know the classes that render model types.</summary>
+        public ReadIncludes Declared { get; init; } = ReadIncludes.None;
+
+        /// <summary>The C# name of the template or component view where a missing include would be declared, when one is known.</summary>
+        public string? Renderer { get; init; }
+
         private FieldSelection? Of(string key) =>
             selection is null ? null
             : selection.Fields.GetValueOrDefault(key)
@@ -371,7 +381,7 @@ internal sealed partial class ReadModel(SchemaRegistry registry, ILogger logger)
             IReadOnlyList<string> at = [.. path, PropertyName(field)];
             if (component is null)
             {
-                return new Level(model, set?.FindField(field)?.Object, inner, owner, at, declared) { Included = Included };
+                return new Level(model, set?.FindField(field)?.Object, inner, owner, at, declared) { Included = Included, Declared = Declared, Renderer = Renderer };
             }
             var type = model.Code.FindTypeOrAlias(component);
             var own = inner is null ? null
@@ -379,8 +389,12 @@ internal sealed partial class ReadModel(SchemaRegistry registry, ILogger logger)
                 : type?.RenamedFrom.FirstOrDefault(inner.Fragments.ContainsKey) is { } earlier ? inner.ForComponent(earlier)
                 : inner.ForComponent(component);
             return Included
-                ? new Level(model, type, own, owner, at, declared) { Included = true }
-                : new Level(model, type, own, type?.Manifest.Name ?? component, [], Declaration.ComponentView);
+                ? new Level(model, type, own, owner, at, declared) { Included = true, Declared = Declared, Renderer = Renderer }
+                : new Level(model, type, own, type?.Manifest.Name ?? component, [], Declaration.ComponentView)
+                {
+                    Declared = Declared,
+                    Renderer = type is not null && model._byKey.TryGetValue(type.Key, out var info) ? Declared.RendererOf(info.ClrType) : null,
+                };
         }
 
         private string Where(string field) => $"{(set is null ? owner : NameOf(set))}.{field}";
@@ -420,7 +434,10 @@ internal sealed partial class ReadModel(SchemaRegistry registry, ILogger logger)
 
         public override object? ReadEntry(string field, string type, JsonObject fields) =>
             model.Code.FindTypeOrAlias(type) is { } target
-                ? model.Read(target, fields, new Level(model, target, Of(field)?.Expand?.ForEntryType(type), owner, [.. path, PropertyName(field)], declared) { Included = true })
+                ? model.Read(target, fields, new Level(model, target, Of(field)?.Expand?.ForEntryType(type), owner, [.. path, PropertyName(field)], declared)
+                {
+                    Included = true, Declared = Declared, Renderer = Renderer,
+                })
                 : null;
 
         public override NotIncludedException NotIncluded(string field)
@@ -429,9 +446,10 @@ internal sealed partial class ReadModel(SchemaRegistry registry, ILogger logger)
             var add = declared switch
             {
                 Declaration.Query => $"add .Include{Quoted(include)} to the query",
-                Declaration.ComponentView => $"add [Include{Quoted(include)}] to the component view of {owner}",
-                _ => $"add [Include{Quoted(include)}] to the template of {owner}, or name it in the read",
+                Declaration.ComponentView => $"add [Include{Quoted(include)}] to the component view of {owner}{Named()}",
+                _ => $"add [Include{Quoted(include)}] to the template of {owner}{Named()}, or name it in the read",
             };
+            string Named() => Renderer is null ? "" : $" ({Renderer})";
             return new NotIncludedException(
                 $"{owner}.{string.Join(".", include)} wasn't included in this read, so its Entry isn't here: {add}. Its Title and Url are there without it.", include);
         }

@@ -27,12 +27,30 @@ public sealed class ReadIncludes
 
     public IReadOnlyList<DeclaredInclude> Declared { get; }
 
+    /// <summary>The classes that render model types, when the includes came from them: what a missing include's message names.</summary>
+    private IReadOnlyList<(Type Model, Type Renderer)> Renderers { get; init; } = [];
+
     /// <summary>The includes of <see cref="IncludeAttribute"/>s on classes that render model types.</summary>
     /// <param name="renderers">Each class with the model type it renders.</param>
     public static ReadIncludes From(IEnumerable<(Type Model, Type Renderer)> renderers)
     {
         ArgumentNullException.ThrowIfNull(renderers);
-        return new ReadIncludes(renderers.SelectMany(r => r.Renderer.GetCustomAttributes<IncludeAttribute>(inherit: true).Select(i => new DeclaredInclude(r.Model, i.Path))));
+        var list = renderers.ToList();
+        return new ReadIncludes(list.SelectMany(r => r.Renderer.GetCustomAttributes<IncludeAttribute>(inherit: true).Select(i => new DeclaredInclude(r.Model, i.Path))))
+        {
+            Renderers = list,
+        };
+    }
+
+    /// <summary>
+    /// The C# name of the class that renders <paramref name="model"/> (a template or a component view): the one made for
+    /// the type itself, else the only one for a type or interface it has; null when none (or several) does.
+    /// </summary>
+    internal string? RendererOf(Type model)
+    {
+        var exact = Renderers.Where(r => r.Model == model).Select(r => r.Renderer).Distinct().ToList();
+        var found = exact.Count > 0 ? exact : [.. Renderers.Where(r => r.Model.IsAssignableFrom(model)).Select(r => r.Renderer).Distinct()];
+        return found.Count == 1 ? found[0].Name : null;
     }
 
     internal IEnumerable<IReadOnlyList<string>> For(Type model) => Declared.Where(d => d.Model.IsAssignableFrom(model)).Select(d => d.Path);

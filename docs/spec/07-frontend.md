@@ -415,7 +415,7 @@ host. It is supported like the TanStack Start and Astro adapters and proved by t
 change, and Razor can do nothing the Query API can't.
 
 ```razor
-@* Templates/ArticlePage.razor *@
+@* Templates/ArticleTemplate.razor *@
 @inherits PageTemplate<Article>
 @attribute [Include(nameof(Article.Author))]
 
@@ -441,6 +441,14 @@ change, and Razor can do nothing the Query API can't.
   routable content type and one per component type. An analyzer warns about a type without one, and a page whose
   type has no template is an error in development that names the type.
 - Templates are found again on hot reload, so a template added under `dotnet watch` shows without a restart.
+- **Name a template `{Type}Template.razor` and a component view `{Type}View.razor`** (`ArticleTemplate`, `QuoteView`), as
+  the sample site does. A Razor component is a class named after its file, so `Templates/Article.razor` would be a class
+  `Article` that hides the model's `Article` inside it (`PageTemplate<Article>` would name the component itself). For the
+  same reason, avoid model types named like `Aronia.Razor`'s own components (`PageHead`, `SiteHead`, `PageView`,
+  `Picture`, `RichTextView`, `ComponentList`) and its other public types (`PageTemplate`, `ComponentView`,
+  `SiteComponent`, `SiteRequest`, `SitePageResult`, `PreviewSession`, `NotFoundTemplate`, `ErrorTemplate`), or name one
+  with its namespace where both are imported. Templates and views also have `Entry`, `Value`, `Page` and `Site` as
+  members, which a model type of that name gives way to in expressions.
 - **The site owns its document** (`App.razor`) and layouts. Aronia supplies the parts: the page head (title,
   description, canonical URL, `hreflang`, `noindex`, [structured data](#structured-data)), `Picture`,
   `RichTextView`, `ComponentList` and the preview scripts. Scoped CSS, slots (`RenderFragment`) and injected services are Razor's own.
@@ -594,7 +602,10 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   made from the reads must stay out of shared caches.
 - **The query** has `Where(field, value)` (a `null` finds entries without one), `Where(field, Is.AtLeast, value)`, `WhereIn`,
   `WhereContains`, `WhereExists`, `OrderBy`, `OrderByDescending`, `Include` and `Take`. System fields are named by key
-  (`.Where("parent", id)`, `.OrderByDescending("publishedAt")`). Without `Take` it reads the Query API's
+  (`.Where("parent", id)`, `.OrderByDescending("publishedAt")`): `parent` finds a page's children, `ancestor`
+  (`.Where("ancestor", id)`) every page below it at any depth. A list in a locale with a fallback chain also has the
+  entries served from the chain's other locales (in their locale, `EntryRead<T>.Locale`), as the Query API's listings
+  do ([06](06-api.md#query-api)); `.Where("locale", locale)` keeps only those that have content in the locale itself. Without `Take` it reads the Query API's
   default page of 50, and at most 500. `ToPageAsync` also returns `Next`, the engine's cursor, which `After(cursor)` takes to
   read the page that follows, published or in a preview (M19-B). The engine refuses what it can't do, with the Query API's own problems.
 - **Search** (0.1.0-preview.6) is `Search<T>(text)`: the Query API's [search](06-api.md#search) of the entries of a type or

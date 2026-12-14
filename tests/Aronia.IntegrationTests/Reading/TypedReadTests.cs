@@ -162,7 +162,12 @@ public sealed class TypedReadTests : IDisposable
         // Inside an included entry the include is a longer path; a component view's doesn't reach in there.
         var site = await OpenAsync(host, includes: Includes);
         var whole = (Essay)Assert.IsType<ResolvedPage>(await site.ResolveAsync("/en/ridge", Ct)).Page.Entry;
-        Assert.Equal(["Author", "Company", "Founder"], Missing(() => whole.Author.Entry!.Company!.Entry!.Founder!.Entry).Path);
+        var founder = Missing(() => whole.Author.Entry!.Company!.Entry!.Founder!.Entry);
+        Assert.Equal(["Author", "Company", "Founder"], founder.Path);
+        // Where the includes came from the classes that render the types, the message names the class too.
+        Assert.Contains("""to the template of Essay (EssayTemplate)""", founder.Message, StringComparison.Ordinal);
+        Assert.Contains("""[Include("Person", "Company")] to the component view of Byline (BylineView)""",
+            Missing(() => ((Byline)whole.Parts[0].Value!).Person!.Entry!.Company!.Entry).Message, StringComparison.Ordinal);
         Assert.Contains("""[Include("Author", "Parts", "Person")]""", Missing(() => ((Byline)whole.Author.Entry!.Parts[0].Value!).Person!.Entry).Message, StringComparison.Ordinal);
         // A query says so in its own words.
         var listed = (await site.Query<Essay>().Where(e => e.Kind, EssayKind.Guide).ToListAsync(Ct))[0].Entry;
@@ -349,6 +354,53 @@ public sealed class TypedReadTests : IDisposable
         Assert.Equal("notFilterable", await Refused(q => q.Where(e => e.Kind, Is.StartingWith, EssayKind.Guide)));
         Assert.Equal("notSortable", await Refused(q => q.OrderBy(e => e.Summary)));
         Assert.Equal("badInput", await Refused(q => q.Take(501)));
+    }
+
+    [Fact]
+    public async Task A_list_below_a_page_at_any_depth_is_the_query_apis()
+    {
+        await using var host = await StartAsync();
+        var plan = JsonNode.Parse($$"""
+            {
+              "version": 1, "namespace": "{{Ns}}", "changeset": { "title": "Deeper" }, "publish": true,
+              "steps": [ { "create": "essay", "key": "summit", "site": "main", "parent": { "$key": "ridge" }, "locale": "en",
+                "fields": { "slug": "summit", "heading": "The summit", "author": { "$key": "nora" } } } ]
+            }
+            """)!;
+        (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.OK);
+
+        async Task<List<string?>> Titles(Func<SiteQuery<Essay>, SiteQuery<Essay>> build, string query)
+        {
+            var site = await OpenAsync(host);
+            var rest = (await host.Query.GetJson("entries?site=main&type=essay&" + query)).Expect(HttpStatusCode.OK);
+            var typed = await build(site.Query<Essay>()).ToListAsync(Ct);
+            AssertSame(rest.Json["items"], new JsonArray([.. typed.Select(t => t.Document.DeepClone())]));
+            return [.. typed.Select(t => t.Title)];
+        }
+
+        // The parent's children only, and every page below the ancestor.
+        Assert.Equal(["The lake", "The ridge", "The valley"], await Titles(q => q.Where("parent", Id("home")).OrderBy("title"), $"where[parent]={Id("home")}&sort=title"));
+        Assert.Equal(["The lake", "The ridge", "The summit", "The valley"],
+            await Titles(q => q.Where("ancestor", Id("home")).OrderBy("title"), $"where[ancestor]={Id("home")}&sort=title"));
+        Assert.Equal(["The summit"], await Titles(q => q.Where("ancestor", Id("ridge")), $"where[ancestor]={Id("ridge")}"));
+    }
+
+    [Fact]
+    public async Task A_list_in_a_locale_keeps_only_what_has_that_locale_when_it_filters_on_it()
+    {
+        await using var host = await StartAsync();
+        (await host.Authoring.PostJson($"entries/{Id("home")}/locales", new JsonObject { ["locale"] = "nb", ["from"] = "en" })).Expect(HttpStatusCode.Created);
+        (await Cs.PatchAsync(host, Id("home").ToString(), null, new JsonObject { ["heading"] = "Hjem" }, "nb")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{Id("home")}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+
+        var site = await OpenAsync(host, new ReadRequest { Locale = "nb" });
+        // The fallback chain serves the English pages too; filtering on the locale leaves them out.
+        Assert.Equal([("Hjem", "nb"), ("The lake", "en"), ("The ridge", "en"), ("The valley", "en")],
+            (await site.Query<IPage>().OrderBy("title").ToListAsync(Ct)).Select(p => (p.Title, p.Locale)));
+        var rest = (await host.Query.GetJson("entries?site=main&type=gallery,essay&locale=nb&where[locale]=nb")).Expect(HttpStatusCode.OK);
+        var typed = await site.Query<IPage>().Where("locale", "nb").ToListAsync(Ct);
+        Assert.Equal(rest.Json["items"]!.AsArray().Select(i => ((string)i!["id"]!, (string)i["locale"]!)), typed.Select(t => (t.Id.ToString(), t.Locale)));
+        Assert.Equal([("Hjem", "nb")], typed.Select(p => (p.Title, p.Locale)));
     }
 
     [Fact]
