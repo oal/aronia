@@ -638,8 +638,8 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     that isn't published there (variants aren't deleted: there is no such operation, and the values stay as a draft), a
     move when a page's parent changed, an unpublish or delete for what isn't live there. An entry new to the target
     keeps when it was first published at the source as its [original publish time](03-content-model.md#original-publish-time)
-    (capped at the target's now, since clocks may disagree) when the actor syncing holds `content.backdate` (the local
-    developer does), in a pull and a push alike: a pushed page is the caller's to write, so without the permission the
+    (capped at the target's now, since clocks may disagree) when the actor syncing holds `content.backdate` without grant
+    limits (the local developer does), in a pull and a push alike: a pushed page is the caller's to write, so without the permission the
     copy records the moment it publishes there, and sync never fails over it. Before the steps, an entry
     deleted here that is live there is restored in the changeset (a changeset that records an entry's restore may draft
     it; publishing restores it and publishes those drafts in one step), and parts published there but unpublished here

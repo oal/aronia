@@ -1297,9 +1297,10 @@ internal static class SyncApplier
                 // Its own visibility, when it differs from what it has here (a new entry here is public).
                 Visibility = SyncItems.Rule(item) is var rule && rule != (existing is null ? VisibilityRule.Public : SyncItems.Rule(existing)) ? rule.ToNames() : null,
                 // An entry new here keeps the time it was first published at the source, for an actor who may give one
-                // (content.backdate: a pushed page is the caller's to write); an entry this environment has keeps its own. Not
+                // wherever the entry lands (content.backdate without grant limits: a pushed page is the caller's to write, and
+                // a limit would refuse the page); an entry this environment has keeps its own. Not
                 // later than now here: the environments' clocks may disagree.
-                PublishedAt = existing is null && ctx.Actor.HasPermission(Operations.Access.Permissions.ContentBackdate) && item.FirstPublishedAt is { } first
+                PublishedAt = existing is null && ctx.Actor.HasPermissionEverywhere(Operations.Access.Permissions.ContentBackdate) && item.FirstPublishedAt is { } first
                     ? (first > ctx.Now ? ctx.Now : first) : null,
             });
             foreach (var other in variants.Keys.Where(k => k != locale).Order(StringComparer.Ordinal))

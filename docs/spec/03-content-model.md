@@ -113,6 +113,8 @@ content where it belongs, without a modelled date field every listing must remem
 - **Only the first publish.** It applies while no part of the entry was ever published: in a shared publish or when
   the changeset it was created in publishes. Later publishes record their own moment (`firstPublishedAt` keeps the
   original), and a variant first published later records its own `firstPublishedAt`.
+- **Not in preview.** A part never published has no publish times in its draft document, so a preview (a stack, the
+  admin's) lists an imported entry as new; the publish places it.
 - **Never later than now.** A time to come would be a schedule that listings hide, not a publish time: it is
   `usage`/`badInput` (schedule a changeset instead).
 - **The event log keeps the truth.** Nothing that orders or delivers changes reads it: the event log, the change feed,
@@ -121,12 +123,14 @@ content where it belongs, without a modelled date field every listing must remem
   backdated content; follow the change feed instead.
 - **A permission of its own.** It needs `content.backdate` ([09](09-security.md#permissions)), which `*` doesn't stand
   for: making content look older than it is should be a deliberate grant, not something every admin or agent can do.
-- **Plans upsert it.** A `create` step's `publishedAt` for an entry that exists and was never published replaces the
-  stored one; for one published already it must equal the time it first published (applying the plan again changes
-  nothing), or the step is refused. `aronia export --published-at` writes each entry's `firstPublishedAt` into its
+- **Plans upsert it.** A `create` step's `publishedAt` for an entry the plan's changeset created and that was never
+  published replaces the stored one; for one published already it must equal the time it first published (applying the
+  plan again changes nothing), or the step is refused; an entry outside the changeset that was never published (a
+  shared draft) is refused, since it would change outside the changeset's review. Times are kept to the microsecond, as
+  the database stores them. A content migration's steps need the permission too. `aronia export --published-at` writes each entry's `firstPublishedAt` into its
   create step ([08](08-agents.md#plans)).
 - **Environment sync carries it.** An entry new to the target keeps the time it was first published at the source when
-  the actor syncing holds `content.backdate`; otherwise it records the moment it publishes there
+  the actor syncing holds `content.backdate` without grant limits; otherwise it records the moment it publishes there
   ([11](11-dx-testing.md#environment-sync)).
 
 ## Invariant part and variants

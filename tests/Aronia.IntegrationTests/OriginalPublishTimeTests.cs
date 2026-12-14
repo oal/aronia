@@ -177,6 +177,27 @@ public sealed class OriginalPublishTimeTests
         Assert.Equal("/steps/0/publishedAt", (string?)other["errors"]![0]!["pointer"]);
         (await host.Authoring.PostJson("plans/apply", Plan(Original, "set"))).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
 
+        // A time finer than the database keeps (microseconds) is kept as it stores it: applying it again changes nothing.
+        var fine = Plan("2019-05-14T08:00:00.1234567Z");
+        fine["plan"]!["steps"]![0]!["key"] = "fine";
+        fine["plan"]!["steps"]![0]!["fields"]!["slug"] = "fine";
+        fine["plan"]!["steps"]![0]!["parent"] = id;
+        (await host.Authoring.PostJson("plans/apply", fine.DeepClone())).Expect(HttpStatusCode.OK);
+        var fineAgain = (await host.Authoring.PostJson("plans/apply", fine)).Expect(HttpStatusCode.OK).Json;
+        Assert.Null((string?)fineAgain["changeset"]);
+
+        // An entry outside the plan's changeset that was never published (a shared draft) takes no time from a plan: it
+        // would change outside the changeset's review.
+        var shared = await Entries.CreateAsync(host, Page("shared", publishedAt: null, parent: id));
+        var onShared = Plan(Original);
+        onShared["plan"]!["steps"]![0]!.AsObject().Remove("key");
+        onShared["plan"]!["steps"]![0]!["id"] = shared;
+        onShared["plan"]!["steps"]![0]!["fields"]!["slug"] = "shared";
+        onShared["plan"]!["steps"]![0]!["parent"] = id;
+        var refused = (await host.Authoring.PostJson("plans/apply", onShared)).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Equal("/steps/0/publishedAt", (string?)refused["errors"]![0]!["pointer"]);
+        Assert.Null(await Database.ScalarTextAsync(host, "SELECT original_published_at::text FROM aronia.entries WHERE id = $1::uuid", shared));
+
         // An admin may apply the plan without publishedAt, but not with it.
         var admin = await ClientAsync(host, Admin);
         (await admin.PostJson("plans/apply", Plan(Original))).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");

@@ -115,6 +115,12 @@ internal static class PlanExecutor
             throw Fail.Refused(RefusedReason.MissingPermission, "The plan publishes its changeset, which needs the permission 'content.publish'.",
                 "Apply it without publish: true, and have someone who may publish publish the changeset.");
         }
+        if (plan.Steps.Any(s => s.PublishedAt is not null) && !ctx.Actor.HasPermission(Operations.Access.Permissions.ContentBackdate))
+        {
+            // As for publish above: a content migration's plan is built here, and its operation doesn't declare it.
+            throw Fail.Refused(RefusedReason.MissingPermission, "The plan gives entries an original publish time (publishedAt), which needs the permission 'content.backdate'.",
+                "Leave out publishedAt, or have someone whose role names content.backdate apply it.");
+        }
         var names = new PlanNames(plan);
         Guid IdOf(string key) => names.IdOf(key);
 
@@ -253,7 +259,7 @@ internal static class PlanExecutor
         }
         var result = await ApplyActionAsync(ctx, step, index, changeset, idOf, warnings, names, created, ct).ConfigureAwait(false);
         if (step.PublishedAt is { } publishedAt && result.Outcome != "created"
-            && await OriginalPublishTimes.SetAsync(ctx, result.Entry, publishedAt, $"/steps/{index}/publishedAt", ct).ConfigureAwait(false) && result.Outcome == "unchanged")
+            && await OriginalPublishTimes.SetAsync(ctx, result.Entry, changeset, publishedAt, $"/steps/{index}/publishedAt", ct).ConfigureAwait(false) && result.Outcome == "unchanged")
         {
             // An entry the plan made before isn't published yet, and takes the time it gives now.
             result = result with { Outcome = "updated" };

@@ -416,8 +416,9 @@ publish: true
   time the content was first published elsewhere, which the entry's first publish records as `firstPublishedAt` and
   `publishedAt` ([03](03-content-model.md#original-publish-time)). It needs `content.backdate`, which `*` doesn't give
   (the local developer has it); a time later than now is refused. For an entry that exists it is upserted: replaced
-  while the entry was never published, and for one published already it must be the time it first published, so
-  applying the plan again changes nothing; other steps refuse it.
+  while the plan's changeset created the entry and it was never published, refused for a never-published entry outside
+  the changeset, and for one published already it must be the time it first published, so applying the plan again
+  changes nothing; other steps refuse it.
 - `@file` paths are relative to the plan and can't leave its
   folder. Files are content-addressed and only uploaded when their blob is missing.
 - **Export writes plans.** `export` emits a plan folder (texts and files beside it). `--with-refs` adds the closure
@@ -436,8 +437,8 @@ publish: true
   link that resolves outside the folder, and the domain core refuses the same paths in any plan it is sent
   (`usage`/`badInput`). `aronia export [<ref>…] [--type] [--site]
   [--with-refs] [--published-at] -o <dir>` writes `plan.yaml`: a `create` step per entry by `id` (its default locale's fields, reference
-  stubs as ids, computed fields left out; with `--published-at`, a published entry's `firstPublishedAt` as the step's
-  `publishedAt`, so the copy keeps its dates), a `set` step per other locale (its localized fields). Entries that aren't tree pages come first,
+  stubs as ids, computed fields left out; with `--published-at`, when a published entry first published, the
+  earliest of its locales' `firstPublishedAt`, as the step's `publishedAt`, so the copy keeps its dates), a `set` step per other locale (its localized fields). Entries that aren't tree pages come first,
   referenced ones before the entries that refer to them where the references allow it. Then come the tree pages,
   parents before children and siblings in the tree's order (published siblings as the Query API's tree has them, then
   the rest). Applying the export recreates that order, and a reference to a later step is fine (a cycle, such as a

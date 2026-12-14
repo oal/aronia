@@ -76,9 +76,20 @@ internal static class PlanExport
             {
                 create["locale"] = locale;
             }
-            if (publishedAt && (string?)first["sys"]?["firstPublishedAt"] is { } firstPublished)
+            // When the entry first published: the earliest of its locales' (each variant's own first publish; the entry's first
+            // publish published one of them), filled in below once every locale is read.
+            var firstPublished = new List<string>();
+            void FirstPublished(JsonNode read)
             {
-                create["publishedAt"] = firstPublished;
+                if ((string?)read["sys"]?["firstPublishedAt"] is { } at)
+                {
+                    firstPublished.Add(at);
+                }
+            }
+            if (publishedAt)
+            {
+                FirstPublished(first);
+                create["publishedAt"] = null;
             }
             create["fields"] = Fields(first["fields"] as JsonObject, computed, null, references, referenceNodes);
             if (type.Kind == "asset" && create["fields"]?["blob"] is JsonObject blob && (string?)blob["sha256"] is { Length: 64 } sha)
@@ -100,8 +111,20 @@ internal static class PlanExport
             foreach (var other in first["sys"]?["locales"]?.AsArray().Select(l => (string?)l).Where(l => l is not null && l != (string?)first["locale"]) ?? [])
             {
                 var read = (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = id, ["locale"] = other }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
+                if (publishedAt)
+                {
+                    FirstPublished(read);
+                }
                 var localized = type.Fields.Where(f => f.Localized).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
                 steps.Add(new JsonObject { ["set"] = (string?)first["id"], ["locale"] = other, ["fields"] = Fields(read["fields"] as JsonObject, computed, localized, references, referenceNodes) });
+            }
+            if (publishedAt && firstPublished.Count > 0)
+            {
+                create["publishedAt"] = firstPublished.MinBy(at => DateTimeOffset.Parse(at, System.Globalization.CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                create.Remove("publishedAt");
             }
             exported[id] = new Exported(steps, references, parentId, (string?)first["sys"]?["site"], type.IsTreePage, type);
             order.Add(id);
