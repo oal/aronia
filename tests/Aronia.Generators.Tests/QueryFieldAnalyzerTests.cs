@@ -35,6 +35,13 @@ public sealed class QueryFieldAnalyzerTests
             [Title, Filterable] public string Heading { get; init; } = "";
             [Filterable] public int Rank { get; init; }
         }
+        public abstract record Listing { [Filterable, Sortable] public virtual string Teaser { get; init; } = ""; [Filterable] public int Weight { get; init; } }
+        [Page("listed")] public sealed partial record Listed : Listing, IPage<Listed>
+        {
+            [Title] public string Name { get; init; } = "";
+            public override string Teaser { get; init; } = "";
+            public new int Weight { get; init; }
+        }
         [Page("guide")] public sealed partial record Guide : IPage<Guide>, IListed
         {
             [Title, Filterable, Sortable] public string Heading { get; init; } = "";
@@ -94,6 +101,8 @@ public sealed class QueryFieldAnalyzerTests
                 .WhereExists(a => a.Labels).OrderBy(a => a.PublishedOn).OrderByDescending(a => a.Heading)
                 .Where("publishedAt", Is.AtLeast, DateTimeOffset.UnixEpoch).OrderBy("rank");
             site.Query<IListed>().Where(l => l.Heading, "x");
+            // The model reads a base type's declaration of a field, and its attributes, as the engine does.
+            site.Query<Listed>().Where(l => l.Teaser, "x").OrderBy(l => l.Teaser).WhereIn(l => l.Weight, 1, 2);
             """, modelApart));
     }
 

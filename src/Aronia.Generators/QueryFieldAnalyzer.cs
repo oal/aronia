@@ -181,21 +181,14 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
         {
             return "enum";
         }
-        return type is INamedTypeSymbol { IsGenericType: true } list && list.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.IReadOnlyList<T>" ? "list" : "object";
+        // A list of scalars or enums; a list of plain objects has no operators.
+        return type is INamedTypeSymbol { IsGenericType: true } list && list.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.IReadOnlyList<T>" &&
+            (ModelParser.MapScalar(list.TypeArguments[0]) is not null || list.TypeArguments[0].TypeKind == TypeKind.Enum) ? "list" : "object";
     }
 
-    /// <summary>A field's property by name, the type's own or a base type's, as the model reads fields.</summary>
-    private static IPropertySymbol? FieldProperty(INamedTypeSymbol type, string name)
-    {
-        for (var at = type; at is not null && at.SpecialType != SpecialType.System_Object; at = at.BaseType)
-        {
-            if (at.GetMembers(name).OfType<IPropertySymbol>().FirstOrDefault(p => p is { IsStatic: false, IsIndexer: false, DeclaredAccessibility: Accessibility.Public }) is { } property)
-            {
-                return property.SetMethod is null || Has(property, "Aronia.ComputedAttribute") ? null : property;
-            }
-        }
-        return null;
-    }
+    /// <summary>A field's property by name, as the model reads fields: a base type's declaration first, so its attributes count.</summary>
+    private static IPropertySymbol? FieldProperty(INamedTypeSymbol type, string name) =>
+        ModelParser.FieldProperties(type).FirstOrDefault(p => p.Name == name);
 
     private static string Key(string name) => char.ToLowerInvariant(name[0]) + name.Substring(1);
 

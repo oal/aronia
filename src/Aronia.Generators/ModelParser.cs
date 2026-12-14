@@ -1844,7 +1844,7 @@ internal static class ModelParser
         return body is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax } access ? model.GetSymbolInfo(access).Symbol as IPropertySymbol : null;
     }
 
-    private static IEnumerable<IPropertySymbol> FieldProperties(INamedTypeSymbol type)
+    internal static IEnumerable<IPropertySymbol> FieldProperties(INamedTypeSymbol type)
     {
         var chain = new List<INamedTypeSymbol>();
         for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
