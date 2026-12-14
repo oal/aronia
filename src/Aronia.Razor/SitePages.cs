@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
@@ -330,6 +331,9 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// </summary>
     private async Task RenderAsync(HttpContext context, SiteRequest request, int status, bool bare = false)
     {
+        // The locale is the path's once it is resolved, which may be after the request was opened. Chosen before the response is
+        // touched: a choice that throws fails like any other part of the page.
+        request.Culture = options.Culture?.Invoke(request);
         var response = context.Response;
         response.StatusCode = status;
         var body = response.Body;
@@ -337,6 +341,13 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         response.Body = page;
         var endpoint = context.GetEndpoint();
         context.SetEndpoint(assets.With(endpoint));
+        var (culture, uiCulture) = (CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture);
+        if (request.Culture is { } pages)
+        {
+            // The page's locale, for what its templates write themselves (docs/spec/07-frontend.md#words-the-site-writes).
+            CultureInfo.CurrentCulture = pages;
+            CultureInfo.CurrentUICulture = pages;
+        }
         try
         {
             // Every read has finished when this returns: the document and everything in it is rendered.
@@ -346,6 +357,8 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         {
             response.Body = body;
             context.SetEndpoint(endpoint);
+            CultureInfo.CurrentCulture = culture;
+            CultureInfo.CurrentUICulture = uiCulture;
             // What a Blazor app's script would read; a site has none. It is added, so a second render would fail on it.
             response.Headers.Remove("blazor-enhanced-nav");
         }

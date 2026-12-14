@@ -13,7 +13,7 @@
         {
             <p class="card-summary">@Article.Entry.Summary</p>
         }
-        <p class="meta"><time datetime="@Article.Entry.PublishedOn.ToString("yyyy-MM-dd")">@Request.Words().Date(Article.Entry.PublishedOn)</time></p>
+        <p class="meta"><time datetime="@Article.Entry.PublishedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@Request.Words().Date(Article.Entry.PublishedOn)</time></p>
     </div>
 </article>
 

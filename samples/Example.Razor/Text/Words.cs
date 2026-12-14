@@ -6,7 +6,8 @@ namespace Example.Razor.Text;
 
 /// <summary>
 /// The words the site itself writes, in each of its locales (the content's words come from the CMS). Every word is required,
-/// so a locale that misses one doesn't build.
+/// so a locale that misses one doesn't build. A page renders in its locale's culture, so dates are written its way; a site
+/// that prefers <c>.resx</c> files has <c>IStringLocalizer</c> instead (docs/spec/07-frontend.md#words-the-site-writes).
 /// </summary>
 public sealed record Words
 {
@@ -36,8 +37,7 @@ public sealed record Words
     public required string ErrorTitle { get; init; }
     public required string ErrorText { get; init; }
 
-    /// <summary>How dates are written.</summary>
-    public required CultureInfo Culture { get; init; }
+    /// <summary>How dates are written, in the page's culture.</summary>
     public required string DateFormat { get; init; }
 
     public string Kind(ArticleKind kind) => kind switch
@@ -47,7 +47,7 @@ public sealed record Words
         _ => Story,
     };
 
-    public string Date(DateOnly date) => date.ToString(DateFormat, Culture);
+    public string Date(DateOnly date) => date.ToString(DateFormat, CultureInfo.CurrentCulture);
 
     /// <summary>The words of a locale; the default locale's for one the site has none for.</summary>
     public static Words Of(string locale) => locale == "nb" ? s_norwegian : s_english;
@@ -79,7 +79,6 @@ public sealed record Words
         InThisSection = "In this section",
         ErrorTitle = "Something went wrong",
         ErrorText = "The page couldn't be loaded. Please try again in a moment.",
-        Culture = CultureInfo.GetCultureInfo("en-GB"),
         DateFormat = "d MMMM yyyy",
     };
 
@@ -110,7 +109,6 @@ public sealed record Words
         InThisSection = "I denne delen",
         ErrorTitle = "Noe gikk galt",
         ErrorText = "Siden kunne ikke lastes. Prøv igjen om litt.",
-        Culture = CultureInfo.GetCultureInfo("nb-NO"),
         DateFormat = "d. MMMM yyyy",
     };
 }
