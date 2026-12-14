@@ -57,6 +57,37 @@ public sealed class GraphQLRootTests
     }
 
     [Fact]
+    public async Task Listings_filter_on_the_entries_ids_like_REST()
+    {
+        await using var host = await SampleContent.StartAsync();
+        var gql = new GraphQLHarness(host);
+        var all = (await host.Query.GetJson("entries?site=main&type=article&sort=title&limit=3")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        var ids = all.Select(i => (string)i!["id"]!).ToList();
+        Assert.True(ids.Count >= 2);
+        var wanted = new JsonArray([.. ids.Skip(1).Select(id => (JsonNode)JsonValue.Create(id))]);
+
+        var body = await gql.RunAsync("""
+            query Q($ids: [ID!], $not: ID) {
+              articles(where: { id: { in: $ids } }, sort: [title_ASC]) { nodes { id heading } totalCount }
+              entries(where: { id: { ne: $not } }, types: [article], sort: [title_ASC], first: 3) { nodes { id } }
+            }
+            """, new JsonObject { ["ids"] = wanted, ["not"] = ids[0] });
+        Assert.True(body["errors"] is null, body.ToJsonString());
+        var rest = (await host.Query.GetJson($"entries?site=main&type=article&where[id][in]={string.Join(",", ids.Skip(1))}&sort=title&count=exact&select=heading")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(rest["items"]!.AsArray().Select(i => (string?)i!["id"]), body["data"]!["articles"]!["nodes"]!.AsArray().Select(n => (string?)n!["id"]));
+        Assert.Equal(ids.Skip(1), body["data"]!["articles"]!["nodes"]!.AsArray().Select(n => (string?)n!["id"]));
+        Assert.Equal(ids.Count - 1, (long)body["data"]!["articles"]!["totalCount"]!);
+        Assert.DoesNotContain(ids[0], body["data"]!["entries"]!["nodes"]!.AsArray().Select(n => (string?)n!["id"]));
+
+        // An id that isn't one is the engine's refusal.
+        var refused = await gql.RunAsync("{ articles(where: { id: { eq: \"x\" } }) { nodes { id } } }");
+        Assert.NotNull(refused["errors"]);
+        // An entry always has its id: the schema has no exists for it.
+        var noExists = await gql.RunAsync("{ articles(where: { id: { exists: true } }) { nodes { id } } }");
+        Assert.Contains("exists", noExists["errors"]!.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task REST_refuses_a_per_type_selection_for_a_type_the_query_never_returns()
     {
         await using var host = await SampleContent.StartAsync();

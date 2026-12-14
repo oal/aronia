@@ -205,6 +205,14 @@ input IdFilter {
   exists: Boolean
 }
 
+"An entry's own id."
+input EntryIdFilter {
+  eq: ID
+  ne: ID
+  in: [ID!]
+  nin: [ID!]
+}
+
 input IdsFilter {
   contains: [ID!]
   exists: Boolean
@@ -247,6 +255,7 @@ input PageWhere {
   and: [PageWhere!]
   or: [PageWhere!]
   not: PageWhere
+  id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -292,6 +301,7 @@ input RedirectEntryWhere {
   and: [RedirectEntryWhere!]
   or: [RedirectEntryWhere!]
   not: RedirectEntryWhere
+  id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -334,6 +344,7 @@ input EntryWhere {
   and: [EntryWhere!]
   or: [EntryWhere!]
   not: EntryWhere
+  id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter

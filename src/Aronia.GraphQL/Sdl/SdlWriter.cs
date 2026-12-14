@@ -77,7 +77,7 @@ internal static class SdlWriter
     [
         "Query", "Entry", "Sys", "Alternate", "RichText", "Link", "Breadcrumb", "Route", "EntryRoute", "Redirect", "ResolveResult", "PageInfo",
         "ImagePresets", "JSON", "Date", "DateTime", "String", "Int", "Float", "Boolean", "ID", "StringFilter", "IntFilter", "FloatFilter",
-        "BooleanFilter", "DateFilter", "DateTimeFilter", "IdFilter", "IdsFilter", "StringsFilter", "TreeConnection", "TreeItem", "EntryConnection", "SearchConnection",
+        "BooleanFilter", "DateFilter", "DateTimeFilter", "IdFilter", "EntryIdFilter", "IdsFilter", "StringsFilter", "TreeConnection", "TreeItem", "EntryConnection", "SearchConnection",
         "EntryWhere", "EntrySort", "EntryType", "SearchHit", "SearchSnippet", "SnippetMatch", "SnippetSection",
     ];
 
@@ -471,7 +471,7 @@ internal static class SdlWriter
                 .Append("!]!\n  pageInfo: PageInfo!\n  \"With it selected, the listing counts every match.\"\n  totalCount: Int\n}\n\n");
         }
 
-        private const string SystemWhereFields = "  publishedAt: DateTimeFilter\n  updatedAt: DateTimeFilter\n  createdAt: DateTimeFilter\n  firstPublishedAt: DateTimeFilter\n  locale: StringFilter\n  parent: IdFilter\n  ancestor: IdFilter\n";
+        private const string SystemWhereFields = "  id: EntryIdFilter\n  publishedAt: DateTimeFilter\n  updatedAt: DateTimeFilter\n  createdAt: DateTimeFilter\n  firstPublishedAt: DateTimeFilter\n  locale: StringFilter\n  parent: IdFilter\n  ancestor: IdFilter\n";
 
         private string? FilterType(Dictionary<string, object?> field) => field.Str("kind") switch
         {
@@ -767,6 +767,14 @@ internal static class SdlWriter
           in: [ID!]
           nin: [ID!]
           exists: Boolean
+        }
+
+        "An entry's own id."
+        input EntryIdFilter {
+          eq: ID
+          ne: ID
+          in: [ID!]
+          nin: [ID!]
         }
 
         input IdsFilter {

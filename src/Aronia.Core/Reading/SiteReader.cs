@@ -165,6 +165,50 @@ public sealed class SiteReader
         return result.Body is { } body && types.Any(t => Model.ReadKey(t) == (string?)body["type"]) ? Read<T>(body, selection, query: false) : null;
     }
 
+    /// <summary>
+    /// Entries by id, in the order given: those of type <typeparamref name="T"/> live in the locale or its fallbacks that the
+    /// reader is admitted to. The rest are left out, as a list leaves them out (<see cref="EntryAsync{T}"/> says
+    /// <c>restricted</c> instead), and an id given twice comes once. A query per 100 ids (the engine's <c>in</c>), up to the
+    /// Query API's largest page (500, a whole page of <see cref="TreeAsync"/>); more are refused with a <c>usage</c> problem.
+    /// For pages a <see cref="TreeAsync"/> found, or entries chosen elsewhere.
+    /// </summary>
+    /// <param name="ids">The entries' ids.</param>
+    /// <param name="include">References to read whole, as for <see cref="EntryAsync{T}"/>.</param>
+    /// <param name="cancellationToken">Stops the read.</param>
+    public async Task<IReadOnlyList<EntryRead<T>>> EntriesAsync<T>(IEnumerable<Guid> ids, IReadOnlyCollection<string>? include = null, CancellationToken cancellationToken = default)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var wanted = ids.Distinct().ToList();
+        // Each id's own tag, also of one not found: publishing it purges what was made without it.
+        Track(wanted.Select(id => $"e:{id}"));
+        if (wanted.Count == 0)
+        {
+            return [];
+        }
+        var max = _engine.Options.MaxLimit;
+        if (wanted.Count > max)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"EntriesAsync reads 1 to {max} ids at a time.", "Read them in parts.",
+                [new ProblemError("/ids", "badInput", $"{wanted.Count} ids")]);
+        }
+        // A chunk is one page: never more ids than the engine's 'in' takes, nor than a page holds.
+        var found = new Dictionary<Guid, EntryRead<T>>();
+        foreach (var chunk in wanted.Chunk(Math.Min(MaxIdsPerRead, max)))
+        {
+            var query = Query<T>().WhereIn("id", chunk).Take(chunk.Length);
+            foreach (var path in Paths(include))
+            {
+                query.Include([.. path]);
+            }
+            foreach (var entry in (await query.ToPageAsync(cancellationToken).ConfigureAwait(false)).Items)
+            {
+                found[entry.Id] = entry;
+            }
+        }
+        return [.. wanted.Where(found.ContainsKey).Select(id => found[id])];
+    }
+
     /// <summary>The site's singleton of a type, or null when none is live in the locale or its fallbacks.</summary>
     /// <param name="key">A keyed singleton's key (a menu's <c>main</c>).</param>
     /// <param name="include">References to read whole, as for <see cref="EntryAsync{T}"/>.</param>
@@ -224,7 +268,10 @@ public sealed class SiteReader
     {
         var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, include);
         var result = Track(await _engine.EntriesAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken).ConfigureAwait(false));
-        return new EntryPage<T>([.. result.Body!["items"]!.AsArray().OfType<JsonObject>().Select(item => Read<T>(item, selection, query: true))], (string?)result.Body["next"]);
+        return new EntryPage<T>([.. result.Body!["items"]!.AsArray().OfType<JsonObject>().Select(item => Read<T>(item, selection, query: true))], (string?)result.Body["next"])
+        {
+            Total = (int?)(long?)result.Body["total"],
+        };
     }
 
     internal async Task<SearchPage<T>> SearchAsync<T>(SearchRequest request, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<IReadOnlyList<string>> include,
@@ -236,6 +283,9 @@ public sealed class SiteReader
             .Select(item => new SearchHit<T>(Read<T>(item, selection, query: true), item["meta"]?["snippet"] as JsonObject));
         return new SearchPage<T>([.. items], (string?)result.Body["next"]);
     }
+
+    /// <summary>The most values the engine's <c>in</c> takes.</summary>
+    private const int MaxIdsPerRead = 100;
 
     /// <summary>What every entry carries (its title, its URL), and no fields.</summary>
     private static readonly Selection s_sysOnly = SelectParser.Parse("sys");

@@ -744,7 +744,7 @@ The generator reports model errors at compile time. Examples:
 | `ARN0012` | An optional field has no default the manifest can record (mark it `required`, make it nullable, or give it a constant initializer) |
 | `ARN0013` | A constraint doesn't apply to the field's kind (`[MaxLength]` on a number, `[MaxItems]` on a single value, `[Unique]` on rich text or inside a component, an invalid `[Pattern]`) |
 | `ARN0014` | `[Title]` is on a field that isn't text, on more than one field, or on a property that isn't a field (a `[Computed]` or get-only one) |
-| `ARN0015` | A field uses a reserved key (`slug` on a page) |
+| `ARN0015` | A field uses a reserved key (`slug` on a page, `parent` on a term type, `id` on any entry type) |
 | `ARN0016` | A content type can't be constructed (no accessible parameterless constructor, or a positional record) |
 | `ARN0017` | A site declaration is invalid (id, locales, URL strategy, or not a partial `ISite` class) |
 | `ARN0018` | Content types are declared but the assembly has no content model class (a warning; no manifest is written) |

@@ -323,6 +323,11 @@ internal static class ModelParser
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ReservedKey, property.Locations.FirstOrDefault(), "slug", type.Name, "every page has a built-in slug field"));
                 continue;
             }
+            if ((kind != "component" || standalone) && field.Key == "id")
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ReservedKey, property.Locations.FirstOrDefault(), "id", type.Name, "every entry has its id, which queries filter on as id"));
+                continue;
+            }
             if (isTerm && field.Key == "parent")
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ReservedKey, property.Locations.FirstOrDefault(), "parent", type.Name, "every term type has a built-in parent field"));

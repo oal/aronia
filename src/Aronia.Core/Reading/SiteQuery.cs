@@ -37,7 +37,11 @@ public enum Is
 /// What <see cref="SiteQuery{T}.After"/> takes to read the page that follows with the same query, or null on the last one.
 /// It is safe in a URL's query string (escaped), and only good for the same filters, sort, site and locale.
 /// </param>
-public sealed record EntryPage<T>(IReadOnlyList<EntryRead<T>> Items, string? Next) where T : class;
+public sealed record EntryPage<T>(IReadOnlyList<EntryRead<T>> Items, string? Next) where T : class
+{
+    /// <summary>How many entries match the query on every page, with <see cref="SiteQuery{T}.WithTotal"/>; null without it.</summary>
+    public int? Total { get; init; }
+}
 
 /// <summary>
 /// A list of a site's entries. It says no more than the query engine can do: filters on <c>[Filterable]</c> fields, sorts
@@ -56,6 +60,7 @@ public sealed class SiteQuery<T> where T : class
     private readonly List<IReadOnlyList<string>> _include = [];
     private int? _limit;
     private string? _cursor;
+    private bool _total;
 
     internal SiteQuery(SiteReader reader, IReadOnlyList<ContentTypeSchema> types)
     {
@@ -81,10 +86,23 @@ public sealed class SiteQuery<T> where T : class
     }
 
     /// <summary>Entries whose field is one of the values (at most 100).</summary>
-    public SiteQuery<T> WhereIn<TValue>(Expression<Func<T, TValue>> field, params IEnumerable<TValue> values) => Add(PlanValues.KeyOf(field), "in", values);
+    public SiteQuery<T> WhereIn<TValue>(Expression<Func<T, TValue>> field, params IEnumerable<TValue> values) => Add(PlanValues.KeyOf(field), false, "in", values);
+
+    /// <summary>Entries whose <c>id</c> or <c>parent</c> is one of the ids (at most 100): <c>.WhereIn("id", ids)</c>.</summary>
+    public SiteQuery<T> WhereIn(string systemField, params IEnumerable<Guid> ids) => Add(SystemIn(systemField, "id", "parent"), true, "in", ids);
+
+    /// <summary>Entries whose <c>type</c> or <c>locale</c> is one of the values: <c>.WhereIn("locale", "nb", "nn")</c>.</summary>
+    public SiteQuery<T> WhereIn(string systemField, params IEnumerable<string> values) => Add(SystemIn(systemField, "type", "locale"), true, "in", values);
+
+    private static string SystemIn(string systemField, params string[] allowed)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(systemField);
+        return allowed.Contains(systemField, StringComparer.Ordinal) ? systemField
+            : throw new ArgumentException($"This WhereIn takes the system field {string.Join(" or ", allowed)}; a content field is named with a lambda.", nameof(systemField));
+    }
 
     /// <summary>Entries whose list holds every one of the values: <c>.WhereContains(a =&gt; a.Tags, tag)</c>.</summary>
-    public SiteQuery<T> WhereContains<TItem>(Expression<Func<T, IEnumerable<TItem>>> field, params IEnumerable<TItem> values) => Add(PlanValues.KeyOf(field), "contains", values);
+    public SiteQuery<T> WhereContains<TItem>(Expression<Func<T, IEnumerable<TItem>>> field, params IEnumerable<TItem> values) => Add(PlanValues.KeyOf(field), false, "contains", values);
 
     /// <summary>Entries whose field has a value, or with <paramref name="exists"/> false, none.</summary>
     public SiteQuery<T> WhereExists<TValue>(Expression<Func<T, TValue>> field, bool exists = true)
@@ -124,6 +142,16 @@ public sealed class SiteQuery<T> where T : class
     }
 
     /// <summary>
+    /// Counts every entry the query matches into <see cref="EntryPage{T}.Total"/>, for a list that says how many there are
+    /// (the Query API's <c>count=exact</c>: one more query).
+    /// </summary>
+    public SiteQuery<T> WithTotal()
+    {
+        _total = true;
+        return this;
+    }
+
+    /// <summary>
     /// Reads from where an earlier page ended: its <see cref="EntryPage{T}.Next"/>; null or empty reads the first page. A
     /// cursor of another query, or one that was changed, is refused with the engine's <c>badCursor</c> problem when the
     /// list is read.
@@ -146,7 +174,7 @@ public sealed class SiteQuery<T> where T : class
         if (types.Count == 0)
         {
             _reader.TrackList(_types);
-            return new EntryPage<T>([], null);
+            return new EntryPage<T>([], null) { Total = _total ? 0 : null };
         }
         string Key(string key, bool system) => system ? key : _types.Select(t => t.FindField(key) is { } f ? _reader.Model.ReadKey(t, f) : null).FirstOrDefault(k => k is not null) ?? key;
         var where = _where.Select(w => new JsonObject { [Key(w.Key, w.System)] = new JsonObject { [w.Operator] = w.Operand?.DeepClone() } }).ToList();
@@ -157,6 +185,7 @@ public sealed class SiteQuery<T> where T : class
             Sort = _sort.Count == 0 ? null : string.Join(",", _sort.Select(s => (s.Descending ? "-" : "") + Key(s.Key, s.System))),
             Limit = _limit,
             Cursor = _cursor,
+            Count = _total,
         };
         try
         {
@@ -190,10 +219,10 @@ public sealed class SiteQuery<T> where T : class
         return this;
     }
 
-    private SiteQuery<T> Add<TValue>(string key, string op, IEnumerable<TValue> values)
+    private SiteQuery<T> Add<TValue>(string key, bool system, string op, IEnumerable<TValue> values)
     {
         ArgumentNullException.ThrowIfNull(values);
-        _where.Add((key, false, op, new JsonArray([.. values.Select(v => ToJson(v))])));
+        _where.Add((key, system, op, new JsonArray([.. values.Select(v => ToJson(v))])));
         return this;
     }
 

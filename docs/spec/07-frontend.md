@@ -265,7 +265,8 @@ generated `Schema`, with no `any`:
 - `where` takes only `[Filterable]` fields, each with its kind's operators (text and slugs: comparisons, `startsWith`,
   `match`; numbers, dates, times, instants and enums: comparisons; decimals, booleans, references and assets:
   equality and `exists`; lists and reference lists: `contains` and `exists`), values typed by the field (an enum's
-  members, ids for references), the system fields (`type`, `locale`, `parent`, `ancestor`, the timestamps) and
+  members, ids for references), the system fields (`id` with `eq ne in nin`, `type`, `locale`, `parent`, `ancestor`, the
+  timestamps) and
   `and`/`or`/`not`. `sort` takes `[Sortable]` and system fields, `-` for descending. `locale` is one of the schema's.
 - `batch` sends one `GET /batch?q=` with the canonical encoding (keys sorted, no whitespace), or a `POST` when the
   URL would pass `batchGetLimit` (default 4 000 characters). Names are letters, digits, `-` and `_`, not `meta` (a
@@ -612,21 +613,24 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   visitor); a preview token is checked as the Query API checks it. `ReadScopes` makes the scope for the Query API's endpoints
   too, so there is one definition of what a token or a group may read.
 - **Reads.** `ResolveAsync(path)` returns a `ResolvedPage`, a `ResolvedRedirect` or a `ResolvedNothing` (with `Gone`).
-  `EntryAsync<T>(id, include: ["Author.Company"])`, `SingletonAsync<T>(key)` and `Query<T>()` read the rest. `T` is a content type
-  or an interface; an entry of another type is `null`. After a path is resolved, later reads are in its locale unless the
+  `EntryAsync<T>(id, include: ["Author.Company"])`, `EntriesAsync<T>(ids, include)`, `SingletonAsync<T>(key)` and `Query<T>()` read
+  the rest. `T` is a content type or an interface; an entry of another type is `null`. `EntriesAsync` reads entries by id, a query
+  (`where[id][in]`) per 100 and up to a page of the tree (500), in the order given, for the pages a `TreeAsync` found or entries chosen elsewhere: one that isn't live,
+  is of another type or that the reader isn't admitted to is left out, as a list leaves it out, and each id's `e:` tag is kept. After a path is resolved, later reads are in its locale unless the
   request named one.
 - **Results are `EntryRead<T>`**: `Entry` is the model's type, and beside it are the id, title, URL, alternates, locale
   and times, which no model type has a property for. A list is `IReadOnlyList<EntryRead<T>>`, not a list of `T`.
 - **Cache tags** of everything read collect in `SiteReader.CacheTags`, misses included, and `Personal` says whether a response
   made from the reads must stay out of shared caches.
 - **The query** has `Where(field, value)` (a `null` finds entries without one), `Where(field, Is.AtLeast, value)`, `WhereIn`,
-  `WhereContains`, `WhereExists`, `OrderBy`, `OrderByDescending`, `Include` and `Take`. System fields are named by key
-  (`.Where("parent", id)`, `.OrderByDescending("publishedAt")`): `parent` finds a page's children, `ancestor`
+  `WhereContains`, `WhereExists`, `OrderBy`, `OrderByDescending`, `Include`, `Take` and `WithTotal`. System fields are named by key
+  (`.Where("parent", id)`, `.WhereIn("id", ids)`, `.OrderByDescending("publishedAt")`): `parent` finds a page's children, `ancestor`
   (`.Where("ancestor", id)`) every page below it at any depth. A list in a locale with a fallback chain also has the
   entries served from the chain's other locales (in their locale, `EntryRead<T>.Locale`), as the Query API's listings
   do ([06](06-api.md#query-api)); `.Where("locale", locale)` keeps only those that have content in the locale itself. Without `Take` it reads the Query API's
   default page of 50, and at most 500. `ToPageAsync` also returns `Next`, the engine's cursor, which `After(cursor)` takes to
-  read the page that follows, published or in a preview (M19-B). The engine refuses what it can't do, with the Query API's own problems.
+  read the page that follows, published or in a preview (M19-B), and with `WithTotal()` the number of entries the query matches
+  on every page (`EntryPage<T>.Total`, the Query API's `count=exact`: one more query). The engine refuses what it can't do, with the Query API's own problems.
 - **Search** (0.1.0-preview.6) is `Search<T>(text)`: the Query API's [search](06-api.md#search) of the entries of a type or
   an interface in the locale, with `AsYouType()` (`prefix=true`), `WithSnippets()`, `Include`, `Take` (1 to 50, 20
   without it), `After(cursor)`, `ToListAsync` and `ToPageAsync`. A hit is a `SearchHit<T>`: the `EntryRead<T>`, and with

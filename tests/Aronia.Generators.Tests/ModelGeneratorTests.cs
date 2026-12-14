@@ -426,6 +426,8 @@ public sealed class ModelGeneratorTests
     [InlineData("ARN0014", """[Entry("e")] public sealed partial record E : IEntry { public required string Name { get; init; } [Title, Computed] public string Label => Name.ToUpperInvariant(); }""")]
     [InlineData("ARN0014", """[Entry("e")] public sealed partial record E : IEntry { public required string Name { get; init; } [Title] public string Label => Name; }""")]
     [InlineData("ARN0015", """[Page("p")] public sealed partial record P : IPage<P> { public string? Slug { get; init; } }""")]
+    // ARN0015: every entry has its id, which queries filter on.
+    [InlineData("ARN0015", """[Entry("e")] public sealed partial record E : IEntry { public string? Id { get; init; } }""")]
     [InlineData("ARN0016", """[Entry("e")] public sealed partial record E(string Name) : IEntry;""")]
     [InlineData("ARN0017", """[Site("main", "english")] public sealed partial class S : ISite;""")]
     [InlineData("ARN0017", """[Site("main")] public sealed partial class S : ISite;""")]

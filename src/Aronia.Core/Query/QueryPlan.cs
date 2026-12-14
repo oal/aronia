@@ -92,7 +92,7 @@ public sealed record TreeQuery(ReadSource Source, string SiteId, string Locale, 
     public TreePosition? After { get; init; }
 }
 
-/// <summary>A system field queries may filter or sort on (06: <c>type</c>, <c>parent</c>, <c>ancestor</c>, <c>folder</c>, timestamps, <c>locale</c>).</summary>
+/// <summary>A system field queries may filter or sort on (06: <c>id</c>, <c>type</c>, <c>parent</c>, <c>ancestor</c>, <c>folder</c>, timestamps, <c>locale</c>).</summary>
 public enum SystemField
 {
     Type,
@@ -105,6 +105,7 @@ public enum SystemField
     FirstPublishedAt,
     Locale,
     Title,
+    Id,
 }
 
 /// <summary>A field a query filters or sorts on: a system field, or a content field (with its schema).</summary>
@@ -270,7 +271,7 @@ public interface IQueryEmbedder
 /// <summary>Parses and checks <c>where</c> and <c>sort</c> against the manifest (06), with typed errors.</summary>
 public static class QueryParser
 {
-    private static readonly string[] SystemFilterable = ["type", "parent", "ancestor", "folder", "publishedAt", "updatedAt", "createdAt", "firstPublishedAt", "locale"];
+    private static readonly string[] SystemFilterable = ["id", "type", "parent", "ancestor", "folder", "publishedAt", "updatedAt", "createdAt", "firstPublishedAt", "locale"];
     private static readonly string[] SystemSortable = ["publishedAt", "updatedAt", "createdAt", "firstPublishedAt", "title"];
 
     /// <summary>
@@ -488,7 +489,7 @@ public static class QueryParser
     /// <summary>The operators a field takes.</summary>
     public static IReadOnlyList<string> OperatorsOf(QueryField field) => field.System switch
     {
-        SystemField.Type or SystemField.Locale => ["eq", "ne", "in", "nin"],
+        SystemField.Id or SystemField.Type or SystemField.Locale => ["eq", "ne", "in", "nin"],
         SystemField.Parent => ["eq", "ne", "in", "nin", "exists"],
         SystemField.Ancestor => ["eq"],
         SystemField.Folder => [],
@@ -560,7 +561,7 @@ public static class QueryParser
                         throw BadValue(field, pointer, "an instant (2027-03-01T09:30:00Z) or a date (2027-03-01)");
                     }
                     return JsonValue.Create(instant.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
-                case SystemField.Parent or SystemField.Ancestor:
+                case SystemField.Id or SystemField.Parent or SystemField.Ancestor:
                     return text is not null && Guid.TryParse(text, out var id) ? JsonValue.Create(id.ToString()) : throw BadValue(field, pointer, "an entry id");
                 default:
                     return text is not null ? JsonValue.Create(text) : throw BadValue(field, pointer, "a string");

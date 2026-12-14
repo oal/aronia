@@ -387,7 +387,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
   `where[publishedOn][gte]=2027-01-01&where[author]=0195…&where[or][0][type]=article`.
   - Operators: `eq`, `ne`, `in`, `nin`, `gt`, `gte`, `lt`, `lte`, `exists`, `contains` (lists and references),
     `startsWith`, `match` (full text).
-  - Allowed on system fields (`type`, `parent`, `ancestor`, `folder`, `publishedAt`, `updatedAt`, `locale`) and on
+  - Allowed on system fields (`id`, `type`, `parent`, `ancestor`, `folder`, `publishedAt`, `updatedAt`, `locale`) and on
     fields marked `[Filterable]`.
   - Filtering on anything else is a `usage` error naming the allowed fields. Silently ignoring unknown query
     parameters hides typos.
@@ -1041,7 +1041,8 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   Operators by kind: text and slugs `eq ne in nin gt gte lt lte exists startsWith`; numbers, dates, times, instants and
   enums the same without `startsWith`; decimals and booleans `eq ne (in nin) exists`; references and assets
   `eq ne in nin exists` (by id); reference lists and lists `contains` (every value given) and `exists`. System fields:
-  `type`, `locale` (`eq ne in nin`), `parent` (and `exists`), `ancestor` (`eq`, through the placements' tree paths;
+  `id` (the entry's own; `eq ne in nin`, so `where[id][in]=…` reads a set of entries by id, up to 100), `type`,
+  `locale` (`eq ne in nin`), `parent` (and `exists`), `ancestor` (`eq`, through the placements' tree paths;
   a preview stack reads the tree publishing it would leave, from the ancestor down at any depth, and a page that its
   layers' moves put in a cycle is in no tree, so nothing matches below it), `publishedAt`, `updatedAt`, `createdAt`,
   `firstPublishedAt` (comparisons). `folder` is `notSupported` until the library has folders. `match` (M4-B) takes
