@@ -214,7 +214,9 @@ internal static class PlanExecutor
         var names = new PlanNames(plan);
         Guid IdOf(string key) => names.IdOf(key);
         var keyless = KeylessIds(ctx, plan, offset, chunk.Steps.Count);
-        await LockAsync(ctx, chunk, IdOf, ct, keyless.Values).ConfigureAwait(false);
+        // The entries of later chunks that this chunk makes first (CreateFirstAsync) are written here too, and may replace an
+        // entry left behind in a finished changeset (ExistingAsync): they are locked with the chunk's own.
+        await LockAsync(ctx, chunk, IdOf, ct, [.. keyless.Values, .. LaterCreates(ctx, plan, offset, chunk.Steps.Count, names)]).ConfigureAwait(false);
         var created = await CreateFirstAsync(ctx, plan, offset, chunk.Steps.Count, changesetId, names, keyless, ct).ConfigureAwait(false);
         var results = new List<PlanStepResult>();
         ctx.MarkdownKeys = key => IdOf(key);
@@ -379,15 +381,31 @@ internal static class PlanExecutor
             return row;
         }
         var other = await ctx.Content.GetChangesetAsync(createdIn, ct).ConfigureAwait(false);
+        var extensions = new JsonObject { ["changeset"] = createdIn.ToString(), ["entry"] = id.ToString() };
         if (other is null || other.State is ChangesetStates.Abandoned or ChangesetStates.Published)
         {
+            // Left behind: removed, unless something outside it names it (which its own changeset's end would have cleared).
+            // The plan locked the id before its first write (LockAsync, LaterCreates).
+            if (await ctx.Content.IsUnpublishedEntryHeldAsync(id, ct).ConfigureAwait(false))
+            {
+                throw Fail.Conflict(ConflictReason.EntryExists,
+                    $"The entry '{id}' was left in the changeset {(other is null ? createdIn.ToString() : $"{ChangesetLabels.Of(other)} ({other.Id}, {other.State})")}, and other content names it, so the plan can't create it afresh.",
+                    "Give the step another key or id.", extensions: extensions);
+            }
             await ctx.Content.PurgeUnpublishedEntryAsync(id, ct).ConfigureAwait(false);
             return null;
         }
+        var hint = other.State switch
+        {
+            ChangesetStates.Open => $"Publish or abandon that changeset (changesets.abandon removes the entries created in it) and apply the plan again, or apply the plan into it (changeset.id: \"{other.Id}\").",
+            ChangesetStates.Scheduled => "Unschedule that changeset first (changesets.unschedule), then publish or abandon it (changesets.abandon removes the entries created in it) and apply the plan again.",
+            ChangesetStates.Failed => "Abandon that changeset (changesets.abandon removes the entries created in it), or unschedule it to reopen it and publish it, then apply the plan again.",
+            ChangesetStates.Publishing => "Wait for that changeset's publish to finish, then apply the plan again.",
+            _ => "Publish or abandon that changeset (changesets.abandon removes the entries created in it), then apply the plan again.",
+        };
         throw Fail.Conflict(ConflictReason.EntryInAnotherChangeset,
             $"The entry '{id}' exists only in the changeset {ChangesetLabels.Of(other)} ({other.Id}, {other.State}), not in the one the plan applies into.",
-            $"Publish or abandon that changeset (changesets.abandon removes the entries created in it) and apply the plan again, or apply the plan into it (changeset.id: \"{other.Id}\").",
-            extensions: new JsonObject { ["changeset"] = other.Id.ToString(), ["entry"] = id.ToString() });
+            hint, extensions: extensions);
     }
 
     private static EntryRef? Neighbour(JsonNode? target, Func<string, Guid> idOf) => target is null ? null : new EntryRef(Target(target, idOf));
@@ -451,44 +469,9 @@ internal static class PlanExecutor
         PlanNames names, IReadOnlyDictionary<int, Guid> keyless, CancellationToken ct)
     {
         Guid IdOf(string key) => names.IdOf(key);
-        // The first create step of each entry with a known id (a key or an id), and the ids the slice's steps name.
-        var creates = new Dictionary<Guid, int>();
-        for (var i = 0; i < plan.Steps.Count; i++)
-        {
-            var step = plan.Steps[i];
-            if (step.Action != "create" || Mode(step) == "update")
-            {
-                continue;
-            }
-            if ((step.Id ?? (step.Key is { } key ? IdOf(key) : null)) is { } id)
-            {
-                creates.TryAdd(id, i);
-            }
-        }
-        var wanted = new SortedSet<int>(keyless.Keys);
-        for (var i = offset; i < offset + count; i++)
-        {
-            var step = plan.Steps[i];
-            if (step.Action == "create" && (step.Id ?? (step.Key is { } key ? IdOf(key) : null)) is { } own && creates.TryGetValue(own, out var first) && first == i)
-            {
-                wanted.Add(i);
-            }
-            try
-            {
-                foreach (var referenced in Referenced(step, names, creates))
-                {
-                    if (creates.TryGetValue(referenced, out var later) && later >= offset + count)
-                    {
-                        wanted.Add(later);
-                    }
-                }
-            }
-            catch (ProblemException ex)
-            {
-                // Before any step runs (a key link that can't name a key, a key without a namespace): named like a step's own.
-                throw names.Annotate(ex, step, i);
-            }
-        }
+        var creates = CreateSteps(plan, names);
+        var wanted = WantedSteps(plan, offset, count, names, creates);
+        wanted.UnionWith(keyless.Keys);
 
         var made = new Dictionary<int, Guid>();
         var visiting = new HashSet<int>();
@@ -512,10 +495,10 @@ internal static class PlanExecutor
                 {
                     return;
                 }
-                // A parent the plan creates in a later step comes first.
-                if (step.Parent is { } parent && !(parent is JsonObject o && o.ContainsKey("path")) && creates.TryGetValue(Target(parent, IdOf), out var parentStep))
+                // A parent the plan creates in a later step comes first, and so does the entry its route hangs from (below).
+                foreach (var before in Dependencies(ctx, step, names, creates))
                 {
-                    await MakeAsync(parentStep).ConfigureAwait(false);
+                    await MakeAsync(before).ConfigureAwait(false);
                 }
                 // A keyed singleton is created with its key (it is fixed once created).
                 JsonObject? fields = null;
@@ -529,17 +512,8 @@ internal static class PlanExecutor
                 // nowhere. A referenced entry the plan creates comes first.
                 if (type?.Route?.Reference?.Field is { } anchorField && step.Fields?[anchorField] is { } anchorValue)
                 {
-                    var anchor = ResolveKeys(anchorValue.DeepClone(), IdOf, names, null);
-                    if (anchor is JsonObject reference && Guid.TryParse((string?)reference["id"], out var anchorId) && creates.TryGetValue(anchorId, out var anchorStep))
-                    {
-                        await MakeAsync(anchorStep).ConfigureAwait(false);
-                    }
-                    else if (anchor is JsonValue text && Guid.TryParse((string?)text, out var anchorText) && creates.TryGetValue(anchorText, out var anchorTextStep))
-                    {
-                        await MakeAsync(anchorTextStep).ConfigureAwait(false);
-                    }
                     fields ??= [];
-                    fields[anchorField] = anchor;
+                    fields[anchorField] = ResolveKeys(anchorValue.DeepClone(), IdOf, names, null);
                 }
                 made[index] = await CreateAsync(ctx, step, id, fields, changeset, IdOf, ct, place: false).ConfigureAwait(false);
             }
@@ -548,6 +522,110 @@ internal static class PlanExecutor
                 throw names.Annotate(ex, step, index);
             }
         }
+    }
+
+    /// <summary>The first create step of each entry the plan creates with a known id (a key or an id), by that id.</summary>
+    private static Dictionary<Guid, int> CreateSteps(PlanDocument plan, PlanNames names)
+    {
+        var creates = new Dictionary<Guid, int>();
+        for (var i = 0; i < plan.Steps.Count; i++)
+        {
+            var step = plan.Steps[i];
+            if (step.Action == "create" && Mode(step) != "update" && (step.Id ?? (step.Key is { } key ? names.IdOf(key) : null)) is { } id)
+            {
+                creates.TryAdd(id, i);
+            }
+        }
+        return creates;
+    }
+
+    /// <summary>
+    /// The create steps <see cref="CreateFirstAsync"/> runs first for the steps from <paramref name="offset"/> (of
+    /// <paramref name="count"/>): the slice's own first creates, and those of later steps that the slice refers to.
+    /// </summary>
+    private static SortedSet<int> WantedSteps(PlanDocument plan, int offset, int count, PlanNames names, IReadOnlyDictionary<Guid, int> creates)
+    {
+        var wanted = new SortedSet<int>();
+        for (var i = offset; i < offset + count; i++)
+        {
+            var step = plan.Steps[i];
+            if (step.Action == "create" && (step.Id ?? (step.Key is { } key ? names.IdOf(key) : null)) is { } own && creates.TryGetValue(own, out var first) && first == i)
+            {
+                wanted.Add(i);
+            }
+            try
+            {
+                foreach (var referenced in Referenced(step, names, creates))
+                {
+                    if (creates.TryGetValue(referenced, out var later) && later >= offset + count)
+                    {
+                        wanted.Add(later);
+                    }
+                }
+            }
+            catch (ProblemException ex)
+            {
+                // Before any step runs (a key link that can't name a key, a key without a namespace): named like a step's own.
+                throw names.Annotate(ex, step, i);
+            }
+        }
+        return wanted;
+    }
+
+    /// <summary>
+    /// The create steps a create step's entry needs made before it: its parent's, and the entry its route hangs from
+    /// (an article's category), when the plan creates them.
+    /// </summary>
+    private static IEnumerable<int> Dependencies(OperationContext ctx, PlanStep step, PlanNames names, IReadOnlyDictionary<Guid, int> creates)
+    {
+        Guid IdOf(string key) => names.IdOf(key);
+        if (step.Parent is { } parent && !(parent is JsonObject o && o.ContainsKey("path")) && creates.TryGetValue(Target(parent, IdOf), out var parentStep))
+        {
+            yield return parentStep;
+        }
+        if (ctx.Schema.FindType(step.Create!)?.Route?.Reference?.Field is { } anchorField && step.Fields?[anchorField] is { } anchorValue)
+        {
+            var anchor = ResolveKeys(anchorValue.DeepClone(), IdOf, names, null);
+            if ((anchor is JsonObject reference ? (string?)reference["id"] : anchor is JsonValue text ? (string?)text : null) is { } value
+                && Guid.TryParse(value, out var anchorId) && creates.TryGetValue(anchorId, out var anchorStep))
+            {
+                yield return anchorStep;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The entries of create steps after the slice from <paramref name="offset"/> (of <paramref name="count"/>) that
+    /// <see cref="CreateFirstAsync"/> makes in the slice's transaction: those the slice refers to, with the parents and
+    /// anchors they need first. A chunk locks them before it writes, as it does its own steps' entries.
+    /// </summary>
+    private static IEnumerable<Guid> LaterCreates(OperationContext ctx, PlanDocument plan, int offset, int count, PlanNames names)
+    {
+        var creates = CreateSteps(plan, names);
+        var pending = new Stack<int>(WantedSteps(plan, offset, count, names, creates));
+        var seen = new HashSet<int>();
+        var ids = new List<Guid>();
+        while (pending.TryPop(out var index))
+        {
+            if (!seen.Add(index))
+            {
+                continue;
+            }
+            var step = plan.Steps[index];
+            ids.Add(step.Id ?? names.IdOf(step.Key!));
+            try
+            {
+                foreach (var before in Dependencies(ctx, step, names, creates))
+                {
+                    pending.Push(before);
+                }
+            }
+            catch (ProblemException ex)
+            {
+                throw names.Annotate(ex, step, index);
+            }
+        }
+        return ids;
     }
 
     /// <summary>

@@ -352,8 +352,10 @@ publish: true
   failed run's changeset still holds the entries it created. Abandon it first (`changesets.abandon` removes every entry
   created in it), or apply the fixed plan into it with `changeset.id`. A create step (or a `$asset` value) whose entry
   exists only in another changeset that isn't finished is refused with `conflict`/`entryInAnotherChangeset`, naming that
-  changeset in `changeset`; one left only in a published or abandoned changeset (nothing can reach it) is removed and
-  created afresh.
+  changeset in `changeset` (the hint follows its state: an open one can also take the plan, a scheduled one is
+  unscheduled first); one left only in a published or abandoned changeset (nothing can reach it) is removed and created
+  afresh, unless other content names it (`entryExists`). A chunk locks the entries of later steps it creates first
+  along with its own, so two runs never remove each other's.
 - **Idempotent by default.** Steps upsert by deterministic id (`mode: upsert`; `create` and `update` are strict
   alternatives). Re-applying a seed repairs whatever drifted.
 - A failing step is named by its index, action and key or target (`Step 62 (set 'home'): …`), and an id of the plan's

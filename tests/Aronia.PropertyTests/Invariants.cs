@@ -116,6 +116,7 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
         // programs' throwaway ones (CreateIn) included.
         await ZeroAsync(connection, ids, "an entry exists only in a changeset that was published or abandoned", """
             SELECT count(*) FROM aronia.entries e JOIN aronia.changesets c ON c.id = e.created_in
+            -- Over every entry: the program's ids ($1) are only bound, as ZeroAsync binds them for every check.
             WHERE c.state IN ('published', 'abandoned') AND cardinality($1::uuid[]) >= 0
             """);
         // M20-A: every live document carries its entry's effective visibility (what every publish path writes).

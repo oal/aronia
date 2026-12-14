@@ -127,6 +127,7 @@ public sealed class PlanRunAbandonTests
         Assert.Equal("entryInAnotherChangeset", (string?)problem["reason"]);
         Assert.Equal(first.ToString(), (string?)problem["extensions"]!["changeset"]);
         Assert.StartsWith("Step 0 (create 'article-0')", (string?)problem["detail"], StringComparison.Ordinal);
+        Assert.Contains($"changeset.id: \"{first}\"", (string?)problem["hint"], StringComparison.Ordinal);
 
         // Abandoning the first changeset clears the way: applying the fixed plan again resumes its run.
         await AbandonAsync(host, first);
@@ -164,5 +165,24 @@ public sealed class PlanRunAbandonTests
         Assert.True("succeeded" == (string?)fixedRun["state"], fixedRun.ToJsonString());
         Assert.Equal(0, await CreatedInAsync(host, second));
         Assert.Equal(before + 12, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries"));
+    }
+
+    [Fact]
+    public async Task An_entry_left_in_a_finished_changeset_that_other_content_names_is_refused_not_removed()
+    {
+        await using var host = await StartAsync();
+        await Routes.PageAsync(host, "home");
+        var failed = await RunAsync(host, Plan(broken: 10, publish: false));
+        var changeset = Guid.Parse((string)failed["changeset"]!);
+        await Database.ScalarAsync(host, "WITH u AS (UPDATE aronia.changesets SET state = 'abandoned' WHERE id = $1 RETURNING 1) SELECT count(*) FROM u", changeset);
+        // As if it had been published once: something outside its own unpublished rows holds it.
+        var article = DeterministicId.Create(Seed, "article-0");
+        await Database.ScalarAsync(host, "WITH u AS (UPDATE aronia.parts SET first_published_at = now() WHERE entry_id = $1 RETURNING 1) SELECT count(*) FROM u", article);
+
+        var refused = await RunAsync(host, Plan(broken: null, publish: false));
+        Assert.Equal("failed", (string?)refused["state"]);
+        Assert.Equal("entryExists", (string?)refused["problem"]!["reason"]);
+        Assert.Equal(changeset.ToString(), (string?)refused["problem"]!["extensions"]!["changeset"]);
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE id = $1", article));
     }
 }
