@@ -638,6 +638,26 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         await WriteAsync("UPDATE entries SET created_in = $2 WHERE id = $1", ct, Sql.Uuid(entryId), Sql.Uuid(changesetId)).ConfigureAwait(false);
     }
 
+    public async ValueTask<IReadOnlyList<Guid>> GetEntriesCreatedInAsync(Guid changesetId, CancellationToken ct) =>
+        await ListAsync("SELECT id FROM entries WHERE created_in = $1 ORDER BY id", r => r.GetGuid(0), ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+
+    public async ValueTask<bool> IsUnpublishedEntryHeldAsync(Guid entryId, CancellationToken ct)
+    {
+        // What PurgeUnpublishedEntryAsync doesn't remove and the entry's foreign keys would refuse.
+        await using var command = await CommandAsync(ct, """
+            SELECT EXISTS (SELECT 1 FROM parts WHERE entry_id = $1 AND (published_version_id IS NOT NULL OR first_published_at IS NOT NULL))
+                OR EXISTS (SELECT 1 FROM versions WHERE (entry_id = $1 AND kind <> 'checkpoint') OR (parent_id = $1 AND entry_id <> $1))
+                OR EXISTS (SELECT 1 FROM published_documents WHERE entry_id = $1)
+                OR EXISTS (SELECT 1 FROM placements WHERE entry_id = $1 OR parent_id = $1)
+                OR EXISTS (SELECT 1 FROM routes WHERE entry_id = $1 OR anchor_entry_id = $1 OR source_entry_id = $1)
+                OR EXISTS (SELECT 1 FROM search_documents WHERE entry_id = $1)
+                OR EXISTS (SELECT 1 FROM reference_index WHERE NOT draft AND (from_entry_id = $1 OR to_entry_id = $1))
+                OR EXISTS (SELECT 1 FROM drafts WHERE parent_id = $1 AND entry_id <> $1)
+                OR EXISTS (SELECT 1 FROM draft_places WHERE parent_id = $1 AND entry_id <> $1)
+            """, Sql.Uuid(entryId));
+        return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+    }
+
     public async ValueTask PurgeUnpublishedEntryAsync(Guid entryId, CancellationToken ct)
     {
         TouchFindKeys(entryId);

@@ -169,7 +169,7 @@ node "$PLAYWRIGHT/node_modules/playwright-core/cli.js" install chromium-headless
 ok "playwright-core $PLAYWRIGHT_VERSION with headless Chromium"
 
 step "Postgres, the fake OIDC provider, the sample host and its front end"
-"$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e --memory "${ARONIA_E2E_ADMIN_PG_MEMORY:-2g}" -p "127.0.0.1:$PG_PORT:5432" postgres:18 >/dev/null
+"$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e --memory "${ARONIA_E2E_ADMIN_PG_MEMORY:-2g}" -p "127.0.0.1:$PG_PORT:5432" docker.io/library/postgres:18 >/dev/null
 node scripts/mcp-claude.mjs oidc "$OIDC_PORT" >"$WORK/oidc.log" 2>&1 &
 OIDC_PID=$!
 dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log" >&2; fail "the sample host didn't build"; }

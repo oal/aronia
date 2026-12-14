@@ -1,6 +1,6 @@
 # The sample's front end (samples/web) with the workspace packages it uses. Build from the repository root:
 #   docker build -f deploy/kitchensink/web.Dockerfile .
-FROM node:24-slim AS build
+FROM docker.io/library/node:24-slim AS build
 RUN npm install -g pnpm@12.4.1
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
@@ -11,7 +11,7 @@ RUN pnpm --filter "example-web..." build
 # The app with its production dependencies, the workspace packages copied in.
 RUN pnpm --filter example-web deploy --legacy --prod /out && rm -rf /out/dist && cp -r samples/web/dist /out/dist
 
-FROM node:24-slim
+FROM docker.io/library/node:24-slim
 WORKDIR /app
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \

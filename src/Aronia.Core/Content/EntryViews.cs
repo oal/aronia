@@ -267,7 +267,7 @@ public sealed record FieldChange(string Path, JsonNode? Before, JsonNode? After)
 
 public sealed record WriteWarning(string Code, string? Path, string Message)
 {
-    /// <summary>How many things the warning is about, when it counts them (<c>unplacedChildren</c>: the pages).</summary>
+    /// <summary>How many things the warning is about, when it counts them (<c>unplacedChildren</c>: the pages; <c>notDryRun</c>: the plan's steps).</summary>
     public int? Count { get; init; }
 
     /// <summary>The first entries it is about, when it names them (<c>unplacedChildren</c>: up to 20 of the pages, in tree order).</summary>

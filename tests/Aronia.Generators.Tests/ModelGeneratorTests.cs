@@ -588,6 +588,53 @@ public sealed class CompleteModelGeneratorTests
     }
 
     [Fact]
+    public void Entry_types_take_the_fields_of_abstract_base_records()
+    {
+        // Two levels of abstract base records share fields (attributes included) with a page and an entry type; an
+        // interface with properties treats them alike as a reference target.
+        var run = Run("""
+            public sealed record Seo { public string? Description { get; init; } }
+            public interface ITeaser : IEntry { string Heading { get; } string? Summary { get; } }
+            public abstract record Content : ITeaser
+            {
+                [Title, MaxLength(80)] public required string Heading { get; init; }
+                public string? Summary { get; init; }
+            }
+            public abstract record PageBase : Content { public Seo Seo { get; init; } = new(); }
+            [Page("article")] public sealed partial record Article : PageBase, IPage<Article>
+            {
+                public static RoutePattern<Article> Route { get; } = RoutePattern.For<Article>().Slug();
+                public RichText Body { get; init; } = RichText.Empty;
+            }
+            [Entry("author")] public sealed partial record Author : Content { public string? Bio { get; init; } }
+            [Entry("list")] public sealed partial record Reading : IEntry { public Refs<ITeaser> Items { get; init; } = []; }
+            public static class Probe
+            {
+                public static string Run()
+                {
+                    var article = new Article { Heading = "Hello", Summary = "S", Seo = new Seo { Description = "D" } };
+                    var info = SampleModel.Model.Find<Article>()!;
+                    var json = info.ToFields(article);
+                    return (info.FromFields(json) == article ? "equal " : "different ") + json.ToJsonString();
+                }
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var manifest = run.Source("aronia.schema.g.cs");
+        // The base's fields come first, in declaration order from the root of the chain, then the type's own.
+        Assert.Matches("\"key\": \"article\"[\\s\\S]*?\"key\": \"heading\"[\\s\\S]*?\"key\": \"summary\"[\\s\\S]*?\"key\": \"seo\"[\\s\\S]*?\"key\": \"body\"", manifest);
+        Assert.Matches("\"key\": \"author\"[\\s\\S]*?\"key\": \"heading\"[\\s\\S]*?\"key\": \"summary\"[\\s\\S]*?\"key\": \"bio\"", manifest);
+        Assert.Contains("\"maxLength\": 80", manifest, StringComparison.Ordinal);
+        Assert.Matches("\"targets\": \\[\"article\", \"author\"\\]", manifest);
+        using var stream = new MemoryStream();
+        var emit = run.Output.Emit(stream, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emit.Success, string.Join("\n", emit.Diagnostics));
+        var result = (string)System.Reflection.Assembly.Load(stream.ToArray()).GetType("Sample.Model.Probe")!.GetMethod("Run")!.Invoke(null, null)!;
+        Assert.StartsWith("equal {\"heading\":\"Hello\",\"summary\":\"S\",\"seo\":{\"description\":\"D\"},\"body\":", result, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_list_of_objects_takes_Retired_and_RenamedFrom()
     {
         var run = Run("""

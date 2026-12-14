@@ -161,7 +161,7 @@ node "$PLAYWRIGHT/node_modules/playwright-core/cli.js" install chromium-headless
 ok "playwright-core $PLAYWRIGHT_VERSION with headless Chromium"
 
 step "Postgres, the Razor site with its admin, the seed, the TanStack site"
-"$CONTAINER_CLI" run -d --name "$CONTAINER" --memory "${ARONIA_E2E_RAZOR_PG_MEMORY:-2g}" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e -p "127.0.0.1:$PG_PORT:5432" postgres:18 >/dev/null
+"$CONTAINER_CLI" run -d --name "$CONTAINER" --memory "${ARONIA_E2E_RAZOR_PG_MEMORY:-2g}" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e -p "127.0.0.1:$PG_PORT:5432" docker.io/library/postgres:18 >/dev/null
 database_ready
 start_host same-origin Development
 aronia() { (cd "$ROOT/samples" && ARONIA_CONFIG_DIR="$WORK/aronia-config" ARONIA_AGENT=0 dotnet run --no-build --project ../src/Aronia.Cli -- "$@"); }
