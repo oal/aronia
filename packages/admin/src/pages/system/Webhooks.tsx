@@ -577,8 +577,8 @@ function inputOf(form: Form, webhook: Webhook | null, showsDocuments: boolean): 
 export function errorsByField(error: unknown): { [field: string]: string } {
   if (!isAroniaError(error)) return {};
   const found: { [field: string]: string } = {};
-  const one = error.errors.length === 1;
-  for (const e of error.errors) {
+  const one = error.fieldErrors.length === 1;
+  for (const e of error.fieldErrors) {
     const field = e.pointer.split("/")[1] ?? "";
     if (field && found[field] === undefined) found[field] = (one ? error.detail : null) ?? (e.message || error.detail || error.title);
   }

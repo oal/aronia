@@ -250,6 +250,28 @@ describe("resolve", () => {
     expect(e.traceId).toBe("00-1");
   });
 
+  it("keeps the problem's errors as fieldErrors, never as an errors array on the error itself", async () => {
+    // Error reporters (Astro's dev overlay, for one) take an error with an array `errors` for an aggregate and report
+    // its first item instead: undefined when it is empty (a 414 without a problem body), so the report itself failed.
+    const placed = { pointer: "/fields/title", code: "required", message: "A title is required." };
+    const problem = { type: "about:blank", title: "Invalid", status: 422, code: "validation" as const, reason: null, detail: null, hint: null, fix: null, errors: [placed] };
+    const { impl } = fakeFetch([
+      () => json(problem, { status: 422, headers: { "content-type": "application/problem+json" } }),
+      () => new Response("", { status: 414 }),
+    ]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, retries: 0 });
+
+    const invalid = (await cms.resolve("/a").catch((e: unknown) => e)) as AroniaError;
+    expect(invalid.fieldErrors).toEqual([placed]);
+    const tooLong = (await cms.resolve("/b").catch((e: unknown) => e)) as AroniaError;
+    expect(isAroniaError(tooLong)).toBe(true);
+    expect(tooLong.fieldErrors).toEqual([]);
+    for (const error of [invalid, tooLong, new AroniaError({ ...problem, errors: [] })]) {
+      expect("errors" in error).toBe(false);
+      expect(Array.isArray((error as unknown as { errors?: unknown }).errors)).toBe(false);
+    }
+  });
+
   it("builds a problem from the status when the body isn't JSON", async () => {
     const { impl } = fakeFetch([() => new Response("oops", { status: 500 })]);
     const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, retries: 0 });

@@ -359,7 +359,7 @@ export class EditorSession {
     const sentView = applyAsPatch(this.buffer.server, changes, this.buffer.shape);
     const named = new Map<number, string>();
     const opIndex = changes.flatMap((c, i) => (c.kind === "op" ? [i] : []));
-    for (const problem of isAroniaError(error) ? error.errors : []) {
+    for (const problem of isAroniaError(error) ? error.fieldErrors : []) {
       const pointer = problem.pointer ?? "";
       const parts = pointer.split("/").slice(1).map(unescapePointer);
       let path: string | null = null;

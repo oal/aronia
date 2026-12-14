@@ -61,7 +61,12 @@ export class AroniaError extends Error {
   readonly detail: string | null;
   readonly hint: string | null;
   readonly fix: ProblemFix | null;
-  readonly errors: ProblemError[];
+  /**
+   * Where the problem is: the problem's `errors` (each a JSON Pointer into the input or the entry, a code and a message),
+   * empty when it names none. Not called `errors` on purpose: tools that report errors (Astro's dev overlay, for one) take
+   * an error with an `errors` array for an aggregate of others and report those instead of this one.
+   */
+  readonly fieldErrors: readonly ProblemError[];
   readonly traceId: string | null;
   /** The problem's extension members (`stepUp`, `approvalPath`, `contentHash`, …); empty when it has none. */
   readonly extensions: { readonly [key: string]: JsonValue };
@@ -78,7 +83,7 @@ export class AroniaError extends Error {
     this.detail = problem.detail;
     this.hint = problem.hint;
     this.fix = problem.fix;
-    this.errors = problem.errors;
+    this.fieldErrors = problem.errors;
     this.traceId = problem.traceId ?? null;
     this.extensions = problem.extensions ?? {};
   }

@@ -222,7 +222,9 @@ const { page, menu, related } = await cms.batch({
 - `batch()` sends one `GET /batch` with a deterministic encoding, so it is CDN-cacheable, and falls back to `POST`
   for large batches. Each key is typed by its sub-query.
 - Errors are thrown as `AroniaError`, carrying the problem's `code`, `reason`, `hint` and `fix`, all typed. A
-  network failure or timeout is `code: "unavailable"` with `reason: "unreachable"` or `"timeout"` and status 0.
+  network failure or timeout is `code: "unavailable"` with `reason: "unreachable"` or `"timeout"` and status 0. The
+  problem's `errors` are the error's `fieldErrors` (empty when it names none): an error object with an array `errors`
+  reads as an aggregate to error reporters (Astro's dev overlay reports its first item, and failed on an empty one).
 
 **What exists today (M1):** `createClient`, `resolve`, and logical query descriptors: `cms.q.resolve(path)` returns
 `{ kind: "resolve", args: { site, path } }`, `cms.run(query)` sends it, and `buildRequest` is the one place that
