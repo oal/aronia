@@ -1,0 +1,77 @@
+{
+  "about": "An entry's title (sys.title): the [Title] field's text as it is; for a type without one, the first text field with a value that isn't blank (spaces, tabs and line breaks), among the text fields that aren't retired and that every reader gets (no visibility, no required permission), in the type's order; else null. The core's EntryLoader.Title (TitleFixtureTests) and the admin's titleOf (title.test.ts) both run these. Fields are written as the manifest writes them.",
+  "cases": [
+    {
+      "name": "the [Title] field",
+      "type": { "titleField": "name", "fields": [{ "key": "lead", "kind": "text" }, { "key": "name", "kind": "text" }] },
+      "fields": { "lead": "A lead", "name": "Ada" },
+      "title": "Ada"
+    },
+    {
+      "name": "a blank [Title] field stays blank: no other field stands in",
+      "type": { "titleField": "name", "fields": [{ "key": "lead", "kind": "text" }, { "key": "name", "kind": "text" }] },
+      "fields": { "lead": "A lead", "name": "  " },
+      "title": "  "
+    },
+    {
+      "name": "a missing [Title] field is no title",
+      "type": { "titleField": "name", "fields": [{ "key": "lead", "kind": "text" }, { "key": "name", "kind": "text" }] },
+      "fields": { "lead": "A lead", "name": null },
+      "title": null
+    },
+    {
+      "name": "without [Title]: the first text field",
+      "type": { "titleField": null, "fields": [{ "key": "question", "kind": "text" }, { "key": "hint", "kind": "text" }] },
+      "fields": { "question": "How do I reset my password?", "hint": "Settings" },
+      "title": "How do I reset my password?"
+    },
+    {
+      "name": "without [Title]: fields of other kinds are passed over",
+      "type": { "titleField": null, "fields": [{ "key": "wide", "kind": "boolean" }, { "key": "count", "kind": "number", "format": "int32" }, { "key": "body", "kind": "richText" }, { "key": "label", "kind": "text" }] },
+      "fields": { "wide": true, "count": 3, "body": { "type": "doc", "content": [] }, "label": "About" },
+      "title": "About"
+    },
+    {
+      "name": "without [Title]: blank and missing text is passed over",
+      "type": { "titleField": null, "fields": [{ "key": "a", "kind": "text" }, { "key": "b", "kind": "text" }, { "key": "c", "kind": "text" }, { "key": "d", "kind": "text" }] },
+      "fields": { "a": null, "b": " \t\n\r", "d": "Fourth" },
+      "title": "Fourth"
+    },
+    {
+      "name": "without [Title]: the value is kept as it is",
+      "type": { "titleField": null, "fields": [{ "key": "label", "kind": "text" }] },
+      "fields": { "label": "  Padded " },
+      "title": "  Padded "
+    },
+    {
+      "name": "without [Title]: a field with a visibility is never the title",
+      "type": { "titleField": null, "fields": [{ "key": "note", "kind": "text", "visibility": ["nobody"] }, { "key": "label", "kind": "text" }] },
+      "fields": { "note": "Internal note", "label": "Public label" },
+      "title": "Public label"
+    },
+    {
+      "name": "without [Title]: a field that needs a permission is never the title",
+      "type": { "titleField": null, "fields": [{ "key": "secret", "kind": "text", "requiresPermission": "Legal" }, { "key": "label", "kind": "text" }] },
+      "fields": { "secret": "Under embargo", "label": "Public label" },
+      "title": "Public label"
+    },
+    {
+      "name": "without [Title]: a retired field is never the title",
+      "type": { "titleField": null, "fields": [{ "key": "old", "kind": "text", "retired": true }, { "key": "label", "kind": "text" }] },
+      "fields": { "old": "Old name", "label": "New name" },
+      "title": "New name"
+    },
+    {
+      "name": "without [Title]: hidden fields only, so no title",
+      "type": { "titleField": null, "fields": [{ "key": "note", "kind": "text", "visibility": ["nobody"] }] },
+      "fields": { "note": "Internal note" },
+      "title": null
+    },
+    {
+      "name": "without [Title]: no text at all",
+      "type": { "titleField": null, "fields": [{ "key": "c", "kind": "text" }] },
+      "fields": { "c": "   " },
+      "title": null
+    }
+  ]
+}

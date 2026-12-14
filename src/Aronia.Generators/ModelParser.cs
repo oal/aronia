@@ -443,6 +443,23 @@ internal static class ModelParser
                 kind == "asset" ? "one AssetBlob property named Blob ([Invariant] public AssetBlob? Blob { get; init; })" : "no AssetBlob property (only asset types hold blobs)"));
         }
 
+        // [Title] only names a field: on anything else (a computed or get-only property) it would do nothing.
+        foreach (var property in type.GetMembers().OfType<IPropertySymbol>().Where(p => HasAttribute(p, "Aronia.TitleAttribute") && !fields.Any(f => f.PropertyName == p.Name)))
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidTitle, property.Locations.FirstOrDefault(), HasAttribute(property, "Aronia.ComputedAttribute")
+                ? $"[Title] is on '{property.Name}', a computed property: the title is a text field's value (without [Title], the first text field with one)"
+                : $"[Title] is on '{property.Name}', which isn't a field (a public property with a getter and an init or set accessor)"));
+        }
+
+        // A type whose entries editors pick and list, without [Title]: they are named by its first text field with a value.
+        if (!builtIn && titleField is null && singletonAttribute is null && (kind is "page" or "entry" || (kind == "component" && standalone)))
+        {
+            var named = fields.Where(f => f.Kind == "text" && !f.BuiltIn && !f.Retired && f.Visibility.Count == 0 && f.Permission is null).Select(f => $"'{f.PropertyName}'").ToList();
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NoTitle, location, named.Count > 0
+                ? $"'{type.Name}' has no [Title] field: its entries are named by the first of {string.Join(", ", named)} with a value. Mark the field that names them with [Title] to choose it."
+                : $"'{type.Name}' has no [Title] field and no text field every reader gets, so its entries are untitled in the admin, the pickers and listings. Add a text field marked [Title]."));
+        }
+
         // Read before the diagnostics are copied into the model: what is wrong with it is among them.
         var visibility = ReadVisibility(type, kind, location, diagnostics);
 

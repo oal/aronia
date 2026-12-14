@@ -30,6 +30,7 @@ import { errorText, releaseLeaseOnExit, type PreviewPlace } from "../api.js";
 import type { EditorSearch } from "./search.js";
 import { getAt, topOf } from "../model/patch.js";
 import { pointerToPath } from "../model/problems.js";
+import { titleOf } from "../model/title.js";
 import { FormContext, type ChangedFields, type TranslationView } from "./context.js";
 import { EditorHeader, type HeaderAction } from "./EditorHeader.js";
 import { DiscardDialog } from "./Discard.js";
@@ -542,8 +543,10 @@ function Editor({
 
   const values = session.values;
   const sys = session.sys;
-  const titleField = type.titleField;
-  const liveTitle = titleField && typeof values[titleField] === "string" && (values[titleField] as string).trim().length > 0 ? (values[titleField] as string) : sys.title;
+  // The title as the fields give it while typing (the core's rule, `titleOf`); the entry's own otherwise, which names an
+  // asset nobody described by its file.
+  const typedTitle = titleOf(type, values);
+  const liveTitle = typedTitle !== null && typedTitle.trim().length > 0 ? typedTitle : sys.title;
 
   // Locales: the site's, each variant's status in this layer; the one the person came from (translation mode's default).
   const { locales: siteLocales, defaultLocale } = useSiteLocales(sys);

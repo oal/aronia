@@ -14,7 +14,11 @@ internal static class GeneratorHarness
 
     public sealed record Run(GeneratorDriverRunResult Result, Compilation Output)
     {
-        public IReadOnlyList<Diagnostic> GeneratorDiagnostics => Result.Diagnostics;
+        /// <summary>The warnings and errors the generator reports: what fails or clutters a build.</summary>
+        public IReadOnlyList<Diagnostic> GeneratorDiagnostics => [.. Result.Diagnostics.Where(d => d.Severity > DiagnosticSeverity.Info)];
+
+        /// <summary>Every diagnostic the generator reports, its suggestions (Info, such as ARN0037) included.</summary>
+        public IReadOnlyList<Diagnostic> AllDiagnostics => Result.Diagnostics;
 
         public IReadOnlyList<Diagnostic> CompileErrors =>
             [.. Output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error)];

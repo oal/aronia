@@ -423,6 +423,8 @@ public sealed class ModelGeneratorTests
     [InlineData("ARN0007", """[Entry("e")] public sealed partial record E : IEntry { [Sortable] public Refs<E> Related { get; init; } = []; }""")]
     [InlineData("ARN0007", """[Entry("e")] public sealed partial record E : IEntry { [Searchable(SearchWeight.A)] public int Count { get; init; } }""")]
     [InlineData("ARN0014", """[Entry("e")] public sealed partial record E : IEntry { [Title] public int N { get; init; } }""")]
+    [InlineData("ARN0014", """[Entry("e")] public sealed partial record E : IEntry { public required string Name { get; init; } [Title, Computed] public string Label => Name.ToUpperInvariant(); }""")]
+    [InlineData("ARN0014", """[Entry("e")] public sealed partial record E : IEntry { public required string Name { get; init; } [Title] public string Label => Name; }""")]
     [InlineData("ARN0015", """[Page("p")] public sealed partial record P : IPage<P> { public string? Slug { get; init; } }""")]
     [InlineData("ARN0016", """[Entry("e")] public sealed partial record E(string Name) : IEntry;""")]
     [InlineData("ARN0017", """[Site("main", "english")] public sealed partial class S : ISite;""")]
@@ -451,6 +453,50 @@ public sealed class ModelGeneratorTests
         var diagnostic = Assert.Single(run.GeneratorDiagnostics);
         Assert.Equal("ARN0018", diagnostic.Id);
         Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+    }
+
+    [Fact]
+    public void Tells_which_field_names_entries_of_a_type_without_a_title()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Entry("question")] public sealed partial record Question : IEntry
+            {
+                [Visibility(Visibility.Nobody)] public string? Note { get; init; }
+                public required string Text { get; init; }
+                public string? Hint { get; init; }
+            }
+            """);
+        var info = Assert.Single(run.AllDiagnostics, d => d.Id == "ARN0037");
+        Assert.Equal(DiagnosticSeverity.Info, info.Severity);
+        Assert.Contains("the first of 'Text', 'Hint' with a value", info.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Empty(run.CompileErrors);
+
+        var shared = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Component("promo", Standalone = true)] public sealed partial record Promo : IComponent { public bool Wide { get; init; } }
+            """);
+        Assert.Contains("no text field every reader gets", Assert.Single(shared.AllDiagnostics, d => d.Id == "ARN0037").GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // Named by [Title]; a singleton is named by its type; an inline-only component isn't picked or listed; an asset goes by its file.
+    [InlineData("""[Entry("e")] public sealed partial record E : IEntry { [Title] public required string Name { get; init; } }""")]
+    [InlineData("""[Entry("e"), Singleton] public sealed partial record E : IEntry { public string? Tagline { get; init; } }""")]
+    [InlineData("""[Component("c")] public sealed partial record C : IComponent { public string? Text { get; init; } }""")]
+    public void Says_nothing_about_titles_where_none_is_needed(string declaration)
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), $$"""
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            {{declaration}}
+            """);
+        Assert.DoesNotContain(run.AllDiagnostics, d => d.Id == "ARN0037");
     }
 
     [Fact]

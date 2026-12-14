@@ -560,6 +560,19 @@ public static class SchemaPlanner
                 Actions = type.CanBeEntry ? [new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = key }] : [],
             });
         }
+        else if (type.TitleField is null && type.CanBeEntry && !previous.TitleFields.SequenceEqual(type.TitleFields, StringComparer.Ordinal)
+            && !previous.TitleFields.Select(f => type.Fields.FirstOrDefault(n => n.Key == f || n.RenamedFrom.Contains(f))?.Key).SequenceEqual(type.TitleFields, StringComparer.Ordinal))
+        {
+            // Without [Title] the title is the first text field with a value: other text fields mean other titles.
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.AlterType, Type = key, ConsumerSafe = true,
+                Description = type.TitleFields.Count == 0
+                    ? $"'{key}' has no text field to take its title from"
+                    : $"Take the title of '{key}' from the first of {string.Join(", ", type.TitleFields.Select(f => $"'{f}'"))} with a value",
+                Actions = [new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = key }],
+            });
+        }
         PlanTreeRules(previous, type, steps);
         PlanSingleton(previous, type, steps);
         if (!Same(previous.Manifest.Computed, type.Manifest.Computed))

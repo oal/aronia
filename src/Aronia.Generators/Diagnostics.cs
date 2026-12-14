@@ -80,6 +80,10 @@ internal static class Diagnostics
         "ARN0014", "Invalid title field", "{0}",
         Model, DiagnosticSeverity.Error, true);
 
+    public static readonly DiagnosticDescriptor NoTitle = new(
+        "ARN0037", "Type has no title field", "{0}",
+        Model, DiagnosticSeverity.Info, true);
+
     public static readonly DiagnosticDescriptor ReservedKey = new(
         "ARN0015", "Reserved field key", "The field key '{0}' on '{1}' is reserved: {2}",
         Model, DiagnosticSeverity.Error, true);
