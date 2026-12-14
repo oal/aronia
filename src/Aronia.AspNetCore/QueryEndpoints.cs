@@ -876,11 +876,11 @@ internal static class QueryApi
         {
             ResultContentType = "application/graphql", ResultDescription = "The SDL, with an ETag of the read schema's manifest hash.",
         },
-        new("assets.get", "assets/{id}/{name}", "A published asset's file, or a transform of an image (docs/spec/10-platform.md#media); with preview, the file a preview showed; a restricted asset's only with access. Unsigned: a preset (with an optional w bucket and fmt among its formats) or a w bucket (with fmt webp or jpeg), dpr up to 2, never larger than the source; anything else needs sig (GET /media/policy).",
+        new("assets.get", "assets/{id}/{name}", "A published asset's file, or a transform of an image (docs/spec/10-platform.md#media); with preview, the file a preview showed; a restricted asset's only with access. Unsigned: a preset (with an optional w bucket and fmt among its formats) or a w bucket (with fmt avif, webp or jpeg; avif within the host's AVIF budget, else WebP with Aronia-Transform-Fallback), dpr up to 2, never larger than the source; anything else needs sig (GET /media/policy).",
             [new("id", "path", "string", "The asset entry's id.", Required: true, Format: "uuid"), new("name", "path", "string", "The file name (any; the stub's url carries the stored one).", Required: true),
              new("v", "query", "string", "The first 12 hex digits of the blob's SHA-256: the URL changes with the file, and the response is immutable."),
              Transform("preset", "A named preset from the manifest."), Transform("w", "Width: one of the policy's buckets unsigned."), Transform("h", "Height (signed)."),
-             Transform("fit", "cover, contain, fill or inside (signed)."), Transform("fmt", "webp or jpeg (png signed); with a preset, one of its formats."),
+             Transform("fit", "cover, contain, fill or inside (signed)."), Transform("fmt", "avif, webp or jpeg (png signed); avif within the host's AVIF budget, else WebP with Aronia-Transform-Fallback; with a preset, one of its formats."),
              Transform("q", "Quality 1–100 (signed)."), Transform("dpr", "Device pixel ratio: 1 or 2 unsigned, 3 signed."),
              Transform("fp", "A focal point x,y from 0 to 1 for cover crops (signed)."), Transform("sig", "The signature of a transform outside the unsigned policy (made on the server)."),
              new("preview", "query", "string", "A preview's grant, which reads through a preview token add to every asset URL: serves the blob the preview showed (published or not) while the token is live, private, no-store."),

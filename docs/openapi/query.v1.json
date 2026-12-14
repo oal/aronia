@@ -23,7 +23,7 @@
     "/assets/{id}/{name}": {
       "get": {
         "operationId": "assets.get",
-        "summary": "A published asset's file, or a transform of an image (docs/spec/10-platform.md#media); with preview, the file a preview showed; a restricted asset's only with access. Unsigned: a preset (with an optional w bucket and fmt among its formats) or a w bucket (with fmt webp or jpeg), dpr up to 2, never larger than the source; anything else needs sig (GET /media/policy).",
+        "summary": "A published asset's file, or a transform of an image (docs/spec/10-platform.md#media); with preview, the file a preview showed; a restricted asset's only with access. Unsigned: a preset (with an optional w bucket and fmt among its formats) or a w bucket (with fmt avif, webp or jpeg; avif within the host's AVIF budget, else WebP with Aronia-Transform-Fallback), dpr up to 2, never larger than the source; anything else needs sig (GET /media/policy).",
         "parameters": [
           {
             "name": "id",
@@ -93,7 +93,7 @@
             "name": "fmt",
             "in": "query",
             "required": false,
-            "description": "webp or jpeg (png signed); with a preset, one of its formats.",
+            "description": "avif, webp or jpeg (png signed); avif within the host's AVIF budget, else WebP with Aronia-Transform-Fallback; with a preset, one of its formats.",
             "schema": {
               "type": "string"
             }
