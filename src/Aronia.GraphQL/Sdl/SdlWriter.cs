@@ -471,7 +471,7 @@ internal static class SdlWriter
                 .Append("!]!\n  pageInfo: PageInfo!\n  \"With it selected, the listing counts every match.\"\n  totalCount: Int\n}\n\n");
         }
 
-        private const string SystemWhereFields = "  publishedAt: DateTimeFilter\n  updatedAt: DateTimeFilter\n  createdAt: DateTimeFilter\n  firstPublishedAt: DateTimeFilter\n  locale: StringFilter\n  parent: IdFilter\n  ancestor: IdFilter\n";
+        private const string SystemWhereFields = "  id: IdFilter\n  publishedAt: DateTimeFilter\n  updatedAt: DateTimeFilter\n  createdAt: DateTimeFilter\n  firstPublishedAt: DateTimeFilter\n  locale: StringFilter\n  parent: IdFilter\n  ancestor: IdFilter\n";
 
         private string? FilterType(Dictionary<string, object?> field) => field.Str("kind") switch
         {

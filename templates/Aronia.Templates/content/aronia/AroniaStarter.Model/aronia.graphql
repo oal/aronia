@@ -247,6 +247,7 @@ input PageWhere {
   and: [PageWhere!]
   or: [PageWhere!]
   not: PageWhere
+  id: IdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -292,6 +293,7 @@ input RedirectEntryWhere {
   and: [RedirectEntryWhere!]
   or: [RedirectEntryWhere!]
   not: RedirectEntryWhere
+  id: IdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -334,6 +336,7 @@ input EntryWhere {
   and: [EntryWhere!]
   or: [EntryWhere!]
   not: EntryWhere
+  id: IdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter

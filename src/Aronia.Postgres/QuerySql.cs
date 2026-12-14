@@ -411,6 +411,19 @@ internal sealed class QuerySql
                     _ => throw new InvalidOperationException(c.Operator),
                 };
             }
+            case SystemField.Id:
+            {
+                // The entry's own id: compared as a uuid, so the id set reaches the relation's entry_id indexes.
+                var ids = texts.Select(t => Guid.Parse(t!)).ToList();
+                return c.Operator switch
+                {
+                    "eq" => $"d.entry_id = {Param(Sql.Uuid(ids[0]))}",
+                    "ne" => $"d.entry_id <> {Param(Sql.Uuid(ids[0]))}",
+                    "in" => $"d.entry_id = ANY({Param(Sql.UuidArray(ids))})",
+                    "nin" => $"NOT (d.entry_id = ANY({Param(Sql.UuidArray(ids))}))",
+                    _ => throw new InvalidOperationException(c.Operator),
+                };
+            }
             case SystemField.Ancestor:
             {
                 var ancestor = Param(Sql.Uuid(Guid.Parse(texts[0]!)));

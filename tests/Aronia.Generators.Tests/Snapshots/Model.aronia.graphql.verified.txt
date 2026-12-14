@@ -248,6 +248,7 @@ input ArticleWhere {
   and: [ArticleWhere!]
   or: [ArticleWhere!]
   not: ArticleWhere
+  id: IdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -291,6 +292,7 @@ input AuthorWhere {
   and: [AuthorWhere!]
   or: [AuthorWhere!]
   not: AuthorWhere
+  id: IdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -353,6 +355,7 @@ input RedirectEntryWhere {
   and: [RedirectEntryWhere!]
   or: [RedirectEntryWhere!]
   not: RedirectEntryWhere
+  id: IdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -396,6 +399,7 @@ input EntryWhere {
   and: [EntryWhere!]
   or: [EntryWhere!]
   not: EntryWhere
+  id: IdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter

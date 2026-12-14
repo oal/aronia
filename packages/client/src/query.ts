@@ -89,6 +89,8 @@ type InstantFilter = string | { eq?: string; ne?: string; gt?: string; gte?: str
 
 /** The system fields every listing filters on. */
 export interface SystemWhere<S extends SchemaShape, K> {
+  /** The entry's own id: `{ in: ids }` reads a set of entries (at most 100). */
+  id?: string | { eq?: string; ne?: string; in?: readonly string[]; nin?: readonly string[] };
   type?: K | { eq?: K; ne?: K; in?: readonly K[]; nin?: readonly K[] };
   /** The locale an entry is served in: the listing's own keeps out what its fallback chain fills in. */
   locale?: LocaleOf<S> | { eq?: LocaleOf<S>; ne?: LocaleOf<S>; in?: readonly LocaleOf<S>[]; nin?: readonly LocaleOf<S>[] };

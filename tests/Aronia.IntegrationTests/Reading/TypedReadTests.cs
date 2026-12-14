@@ -440,6 +440,101 @@ public sealed class TypedReadTests : IDisposable
     }
 
     [Fact]
+    public async Task A_page_with_its_total_counts_every_match_as_the_query_api_does()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host);
+        var rest = (await host.Query.GetJson("entries?site=main&type=essay&sort=title&limit=2&count=exact")).Expect(HttpStatusCode.OK);
+        var page = await site.Query<Essay>().OrderBy("title").Take(2).WithTotal().ToPageAsync(Ct);
+        AssertSame(rest.Json["items"], new JsonArray([.. page.Items.Select(t => t.Document.DeepClone())]));
+        AssertSameTags(rest, site);
+        Assert.Equal((int)rest.Json["total"]!, page.Total);
+        Assert.Equal(3, page.Total);
+        // Every page has the same total, and a filter counts what it keeps.
+        Assert.Equal(3, (await site.Query<Essay>().OrderBy("title").Take(2).After(page.Next).WithTotal().ToPageAsync(Ct)).Total);
+        Assert.Equal(2, (await site.Query<Essay>().Where(e => e.Kind, EssayKind.Guide).Take(1).WithTotal().ToPageAsync(Ct)).Total);
+        Assert.Equal(0, (await site.Query<Essay>().Where(e => e.Kind, EssayKind.Story).Where(e => e.Editor, Is.NotEqualTo, null).WithTotal().ToPageAsync(Ct)).Total);
+        // Without asking, there is no count.
+        Assert.Null((await site.Query<Essay>().ToPageAsync(Ct)).Total);
+    }
+
+    [Fact]
+    public async Task A_list_filters_on_the_entries_ids_as_the_query_api_does()
+    {
+        await using var host = await StartAsync();
+
+        async Task<List<string?>> Titles(Func<SiteQuery<Essay>, SiteQuery<Essay>> build, string query)
+        {
+            var site = await OpenAsync(host);
+            var rest = (await host.Query.GetJson("entries?site=main&type=essay&" + query)).Expect(HttpStatusCode.OK);
+            var typed = await build(site.Query<Essay>()).ToListAsync(Ct);
+            AssertSame(rest.Json["items"], new JsonArray([.. typed.Select(t => t.Document.DeepClone())]));
+            AssertSameTags(rest, site);
+            return [.. typed.Select(t => t.Title)];
+        }
+
+        Assert.Equal(["The ridge"], await Titles(q => q.Where("id", Id("ridge")), $"where[id]={Id("ridge")}"));
+        Assert.Equal(["The lake", "The valley"], await Titles(q => q.Where("id", Is.NotEqualTo, Id("ridge")).OrderBy("title"), $"where[id][ne]={Id("ridge")}&sort=title"));
+        Assert.Equal(["The lake", "The ridge"], await Titles(q => q.WhereIn("id", Id("ridge"), Id("lake"), Id("kari")).OrderBy("title"),
+            $"where[id][in]={Id("ridge")},{Id("lake")},{Id("kari")}&sort=title"));
+        Assert.Equal(["The valley"], await Titles(q => q.Where("id", Is.NotEqualTo, Id("ridge")).Where("id", Is.NotEqualTo, Id("lake")),
+            $"where[id][nin]={Id("ridge")},{Id("lake")}"));
+
+        // An id is an id, and 'in' takes at most 100 of them.
+        var refused = (await host.Query.GetJson("entries?site=main&type=essay&where[id]=ridge")).Expect(HttpStatusCode.BadRequest);
+        Assert.Equal("badInput", (string?)refused.Json["reason"]);
+        Assert.Equal("notFilterable", (string?)(await host.Query.GetJson("entries?site=main&type=essay&where[id][gt]=" + Id("ridge"))).Expect(HttpStatusCode.BadRequest).Json["reason"]);
+        var many = Enumerable.Range(0, 101).Select(_ => (object)Guid.NewGuid()).ToList();
+        Assert.Equal("badInput", (await Assert.ThrowsAsync<ProblemException>(async () => await (await OpenAsync(host)).Query<Essay>().WhereIn("id", many).ToListAsync(Ct))).Problem.Reason);
+    }
+
+    [Fact]
+    public async Task Entries_by_id_come_in_the_order_given_with_what_isnt_there_left_out()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host, new ReadRequest { Locale = "en" });
+
+        // The tree's children, whole, in the editors' order: one read for the tree and one for the entries.
+        var children = (await site.TreeAsync(Id("home"), depth: 1, cancellationToken: Ct)).Items.Where(i => i.Depth == 1).Select(i => i.Id).ToList();
+        var essays = await site.EntriesAsync<Essay>(children, ["Author.Company"], Ct);
+        Assert.Equal(children, essays.Select(e => e.Id));
+        Assert.Equal(["The ridge", "The valley", "The lake"], essays.Select(e => e.Title));
+        Assert.Equal("Ridge Press", essays[0].Entry.Author.Entry!.Company!.Entry!.Name);
+
+        // The documents are the Query API's for the same selection.
+        var rest = (await host.Query.GetJson($"entries?site=main&type=essay&locale=en&where[id][in]={string.Join(",", children)}&select=*,author{{*,company{{*}}}}")).Expect(HttpStatusCode.OK);
+        var byId = rest.Json["items"]!.AsArray().ToDictionary(i => Guid.Parse((string)i!["id"]!), i => i);
+        foreach (var essay in essays)
+        {
+            AssertSame(byId[essay.Id], essay.Document);
+        }
+
+        // An id that names nothing, another type's entry or a repeat is left out, and every id's tag is kept.
+        var missing = Guid.CreateVersion7();
+        var later = await OpenAsync(host);
+        var some = await later.EntriesAsync<Essay>([Id("lake"), missing, Id("kari"), Id("ridge"), Id("lake")], cancellationToken: Ct);
+        Assert.Equal([Id("lake"), Id("ridge")], some.Select(e => e.Id));
+        Assert.Contains($"e:{missing}", later.CacheTags);
+        Assert.Contains($"e:{Id("kari")}", later.CacheTags);
+        Assert.Contains("l:main:essay:en", later.CacheTags);
+
+        // Over an interface, each its own type; none asked for is none read.
+        Assert.Equal([typeof(Person), typeof(Essay)], (await later.EntriesAsync<IEntry>([Id("kari"), Id("ridge")], cancellationToken: Ct)).Select(e => e.Entry.GetType()));
+        Assert.Empty(await later.EntriesAsync<Essay>([], cancellationToken: Ct));
+
+        // A reader who isn't admitted gets a list without it, where EntryAsync says restricted.
+        await HideAsync(host, "valley", "members");
+        var anonymous = await OpenAsync(host);
+        Assert.Equal([Id("ridge"), Id("lake")], (await anonymous.EntriesAsync<Essay>(children, cancellationToken: Ct)).Select(e => e.Id));
+        Assert.Equal("restricted", (await Assert.ThrowsAsync<ProblemException>(() => anonymous.EntryAsync<Essay>(Id("valley"), cancellationToken: Ct))).Problem.Reason);
+        var member = await OpenAsync(host, new ReadRequest { VisitorGroups = ["members"] });
+        Assert.Equal(children, (await member.EntriesAsync<Essay>(children, cancellationToken: Ct)).Select(e => e.Id));
+
+        // More than one read holds is the engine's refusal.
+        Assert.Equal("badInput", (await Assert.ThrowsAsync<ProblemException>(() => site.EntriesAsync<Essay>([.. Enumerable.Range(0, 101).Select(_ => Guid.NewGuid())], cancellationToken: Ct))).Problem.Reason);
+    }
+
+    [Fact]
     public async Task The_tree_is_the_query_apis_in_the_editors_order()
     {
         await using var host = await StartAsync();

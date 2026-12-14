@@ -165,6 +165,35 @@ public sealed class SiteReader
         return result.Body is { } body && types.Any(t => Model.ReadKey(t) == (string?)body["type"]) ? Read<T>(body, selection, query: false) : null;
     }
 
+    /// <summary>
+    /// Entries by id, in the order given: those of type <typeparamref name="T"/> live in the locale or its fallbacks that the
+    /// reader is admitted to. The rest are left out, as a list leaves them out (<see cref="EntryAsync{T}"/> says
+    /// <c>restricted</c> instead), and an id given twice comes once. One read for at most 100 ids; more are refused with the
+    /// engine's <c>usage</c> problem. For pages a <see cref="TreeAsync"/> found, or entries chosen elsewhere.
+    /// </summary>
+    /// <param name="ids">The entries' ids.</param>
+    /// <param name="include">References to read whole, as for <see cref="EntryAsync{T}"/>.</param>
+    /// <param name="cancellationToken">Stops the read.</param>
+    public async Task<IReadOnlyList<EntryRead<T>>> EntriesAsync<T>(IEnumerable<Guid> ids, IReadOnlyCollection<string>? include = null, CancellationToken cancellationToken = default)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var wanted = ids.Distinct().ToList();
+        // Each id's own tag, also of one not found: publishing it purges what was made without it.
+        Track(wanted.Select(id => $"e:{id}"));
+        if (wanted.Count == 0)
+        {
+            return [];
+        }
+        var query = Query<T>().WhereIn("id", wanted.Cast<object>()).Take(Math.Min(wanted.Count, _engine.Options.MaxLimit));
+        foreach (var path in Paths(include))
+        {
+            query.Include([.. path]);
+        }
+        var found = (await query.ToPageAsync(cancellationToken).ConfigureAwait(false)).Items.ToDictionary(e => e.Id);
+        return [.. wanted.Where(found.ContainsKey).Select(id => found[id])];
+    }
+
     /// <summary>The site's singleton of a type, or null when none is live in the locale or its fallbacks.</summary>
     /// <param name="key">A keyed singleton's key (a menu's <c>main</c>).</param>
     /// <param name="include">References to read whole, as for <see cref="EntryAsync{T}"/>.</param>
@@ -224,7 +253,10 @@ public sealed class SiteReader
     {
         var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, include);
         var result = Track(await _engine.EntriesAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken).ConfigureAwait(false));
-        return new EntryPage<T>([.. result.Body!["items"]!.AsArray().OfType<JsonObject>().Select(item => Read<T>(item, selection, query: true))], (string?)result.Body["next"]);
+        return new EntryPage<T>([.. result.Body!["items"]!.AsArray().OfType<JsonObject>().Select(item => Read<T>(item, selection, query: true))], (string?)result.Body["next"])
+        {
+            Total = (int?)(long?)result.Body["total"],
+        };
     }
 
     internal async Task<SearchPage<T>> SearchAsync<T>(SearchRequest request, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<IReadOnlyList<string>> include,

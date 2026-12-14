@@ -296,6 +296,7 @@ describe("where and sort are typed by [Filterable] and [Sortable]", () => {
         author: { ne: "a1" },
         slug: { startsWith: "how-" },
         parent: "p1",
+        id: { in: ["e1", "e2"] },
         publishedAt: { lt: "2027-06-01" },
         or: [{ kind: { in: ["story"] } }, { not: { author: { exists: true } } }],
       },
@@ -311,6 +312,8 @@ describe("where and sort are typed by [Filterable] and [Sortable]", () => {
     cms.q.entries("article", { where: { kind: "poem" } });
     // @ts-expect-error: readingMinutes compares numbers
     cms.q.entries("article", { where: { readingMinutes: { gt: "5" } } });
+    // @ts-expect-error: an entry's id has no order
+    cms.q.entries("article", { where: { id: { gt: "e1" } } });
     // @ts-expect-error: heading isn't [Sortable]
     cms.q.entries("article", { sort: ["heading"] });
     // @ts-expect-error: not a locale of the site
