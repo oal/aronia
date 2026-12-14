@@ -9,7 +9,7 @@ using Aronia.Search.Vector;
 
 // The sample host. Start Postgres, then run this project (see AGENTS.md, "Running the sample site"):
 //
-//   podman run -d --name aronia-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_example -p 127.0.0.1:5432:5432 postgres:18
+//   podman run -d --name aronia-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_example -p 127.0.0.1:5432:5432 docker.io/library/postgres:18
 //   dotnet run --project samples/Example.Cms
 //
 // The system schema migrates and the content model's schema plan applies at startup. Uploads are kept under

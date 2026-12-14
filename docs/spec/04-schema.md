@@ -201,7 +201,12 @@ ones the model declares. When the query engine reads an entry, they carry what i
 
 - The error is `NotIncludedException`. It names the reference from the entry or component that declares it, where the include
   goes and what to write: `Essay.Author.Company wasn't included in this read, so its Entry isn't here: add
-  [Include("Author", "Company")] to the template of Essay, …`.
+  [Include("Author", "Company")] to the template of Essay (EssayTemplate), …`. The class in brackets is the template or
+  component view that renders the type (its own, else the one for the nearest interface or base type, as the Razor front
+  end picks it), when the read's includes came from those classes (`ReadIncludes.From`, as the Razor front end's do). Only
+  a resolved page takes its template's includes, so only its message names the template: a read by id or a singleton's
+  says to name it in the read (`include: ["Author.Company"]`), and a query's to add `.Include(…)` to the query. A
+  component view's includes apply in every read.
 - An *optional* reference to an entry that isn't live, or is hidden from the reader, is `null` itself, and such an item of a
   list is left out, as in the Query API. A *required* one can't be `null` in C#, so it is a reference to nothing: an empty
   `Id`, no `Title` and no `Url`, and `Entry` is `null` when it was included. The same goes for a required `Asset<T>` (no `File`) and
@@ -475,7 +480,7 @@ that uses none of them has the same manifest as before.
 | `refs` | a list of references | Never null; `[]` when empty |
 | `link` | `{ "kind": "internal", "ref": {…}, "anchor": null, "query": null }` or `{ "kind": "external", "href": "https://…" }` | Returned with a resolved `url` (and the internal link's `ref` as a stub); `url` is ignored on input |
 | `component` | `{ "key": "7Hq2", "type": "hero", "fields": {…} }`, or `{ "key", "type", "ref": "…" }` for a shared one | Returned as `{ key, type, sys: { ref }, fields }`, a shared component resolved to its entry's fields |
-| `objects` | a list of `{ "key": "a1B2", "fields": {…} }` | Never null. Keys are generated when missing and unique within the part, like components'. A patch sends the list whole (paths into items by key come later). |
+| `objects` | a list of `{ "key": "a1B2", "fields": {…} }` | Never null. Keys are generated when missing and unique within the part, across every list and component in it (`fieldInvalid`: "The item key …", "The component key …", or "The key …" when an item and a component share it, "… is used more than once"). A field of the object given on the item instead of in `fields` is refused with a hint to move it. A patch sends the list whole (paths into items by key come later). |
 | `components` | a list of components | Never null |
 | `object` | an object with every field of the plain object | Missing fields take their defaults on input |
 

@@ -485,8 +485,9 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   token, a `plans.apply` or `migrations.run` with `publish: true` does), and asks for a token for destructive schema
   steps outside development; a dry run of any publishing, destructive or external operation returns one. A plan over
   the dry-run limit that publishes is confirmed when its run starts (its publish happens later, in the worker): for an
-  agent client its dry run applies nothing and returns the confirm token, bound to the plan; the real call with the
-  token starts the run. The state a plan's token binds to is what its steps read (its new changeset under a stable
+  agent client its dry run applies nothing and returns the confirm token, bound to the plan, with a `notDryRun` warning
+  (the step `count`, and how to check it instead: apply or run it with `publish: false` and validate its changeset); the
+  real call with the token starts the run. The state a plan's token binds to is what its steps read (its new changeset under a stable
   name, not its id).
 
 ### Concurrency and idempotency
@@ -1015,7 +1016,10 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
 
 - **Listings** read the site's documents (its own and shared entries) in the requested locale. With a fallback chain
   (any locale but a site's default), each entry is served in the first locale of the chain that has its document
-  (entry fallback), and filters and sorting apply to what is served. Without `sort`, the newest published come first.
+  (entry fallback), and filters and sorting apply to what is served. So a listing in `nb` also has the entries that
+  only `en` has, served in `en` (their `locale` says so); to keep only entries with content in the requested locale,
+  filter on it: `where[locale]=nb` (`where: { locale: "nb" }` in the typed client, `.Where("locale", "nb")` in C#).
+  Without `sort`, the newest published come first.
 - **`select`.** Entries always carry `id`, `type`, `locale` and `sys`; `select=sys` returns no fields. A field selected
   with a sub-selection is expanded: a reference, reference list, internal link or asset becomes the full entry (shaped
   the same way), a plain object or component list is projected (`sections{...hero{headline},...faq{items}}`, or fields

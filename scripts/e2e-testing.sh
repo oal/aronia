@@ -71,7 +71,7 @@ export PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT/browsers"
 ok "headless Chromium for @playwright/test $(cd samples/web && pnpm exec playwright --version)"
 
 step "Postgres, the sample host and its seed, the front end"
-"$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e -p "127.0.0.1:$PG_PORT:5432" postgres:18 >/dev/null
+"$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e -p "127.0.0.1:$PG_PORT:5432" docker.io/library/postgres:18 >/dev/null
 for _ in $(seq 1 60); do
   "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d aronia_e2e >/dev/null 2>&1 && break
   sleep 0.5

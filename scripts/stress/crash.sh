@@ -71,7 +71,7 @@ fi
 step "Starting Postgres 18 ($CONTAINER on port $ARONIA_CRASH_PG_PORT, host network, 2 GB)"
 "$CONTAINER_CLI" rm -f "$CONTAINER" >/dev/null 2>&1 || true
 "$CONTAINER_CLI" run -d --name "$CONTAINER" --network host --memory 2g -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=postgres \
-  postgres:18 -c port="$ARONIA_CRASH_PG_PORT" -c listen_addresses=127.0.0.1 -c shared_buffers=256MB -c max_connections=200 >/dev/null
+  docker.io/library/postgres:18 -c port="$ARONIA_CRASH_PG_PORT" -c listen_addresses=127.0.0.1 -c shared_buffers=256MB -c max_connections=200 >/dev/null
 for _ in $(seq 1 60); do
   if "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.0.1 -p "$ARONIA_CRASH_PG_PORT" -U postgres >/dev/null 2>&1; then break; fi
   sleep 0.5

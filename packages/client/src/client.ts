@@ -361,6 +361,11 @@ export interface ResolveUrlOptions<X> {
 }
 
 export interface EntriesOptions<S extends SchemaShape, K, X> extends SiteOption<S> {
+  /**
+   * The locale to list in (the site's default without one). With a fallback chain the list also has entries that only a
+   * locale later in the chain has, each served in that locale (its `locale` says which); add `where: { locale }` to
+   * keep only entries with content in this one.
+   */
   locale?: S["sites"][keyof S["sites"]]["locales"] & string;
   /** Filters on `[Filterable]` and system fields: `{ publishedOn: { gte: "2027-01-01" } }`. */
   where?: Where<S, K>;

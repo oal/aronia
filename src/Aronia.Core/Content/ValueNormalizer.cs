@@ -369,6 +369,15 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
         {
             throw FieldValues.Invalid(field, pointer, $"must be an item {{ \"key\": …, \"fields\": {{ … }} }} of {field.Object!.Name}");
         }
+        // The object's own fields given straight on the item ({ icon, page }) belong under 'fields': say so.
+        var misplaced = item.Select(p => p.Key).Where(k => k is not ("key" or "fields") && field.Object!.FindField(k) is not null).ToList();
+        if (misplaced.Count > 0)
+        {
+            var quoted = misplaced.Select(k => $"'{k}'").ToList();
+            var names = quoted.Count == 1 ? quoted[0] : string.Join(", ", quoted[..^1]) + " and " + quoted[^1];
+            throw FieldValues.Invalid(field, pointer + "/" + misplaced[0], $"has the property '{misplaced[0]}', which is a field of {field.Object!.Name} and goes in the item's 'fields'",
+                $"An item of a list of objects is {{ key, fields: {{ … }} }}: put {names} in 'fields'.");
+        }
         CheckKeys(field, pointer, item, ["key", "fields"]);
         string? key = null;
         if (item["key"] is { } keyNode)

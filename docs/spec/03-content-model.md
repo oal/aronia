@@ -505,6 +505,44 @@ comes due.
     `entries.update`'s path, so forking, field permissions, validation, conflict checks and the undo call are the
     same as for any edit. Fields the version doesn't hold (added since) and placement stay as they are; a singleton's
     key never changes. Restoring is a draft write: nothing is published or changed in place.
+
+## Sharing fields between types
+
+Content types are C# records, and three plain C# tools let several of them share fields or be treated alike. None of
+them is a concept of its own: the manifest lists each content type with all of its fields, wherever they were declared.
+
+- **An abstract base record** shares fields. A content type takes every public field property of its base records, at
+  any depth, with their attributes (`[Title]`, `[MaxLength]`, `[Localized]`, …), the root of the chain's first and its
+  own last. The base itself carries no `[Page]`, `[Entry]` or `[Component]` attribute and isn't a content type (an
+  attributed abstract type is `ARN0016`, since Aronia can't construct it). Declare a field once in the chain: don't
+  declare a base's field again in a derived record. A `new` property isn't a field of its own (the manifest keeps the
+  base's), and the generated code reads and writes the `new` member, so the base's property keeps its default.
+
+  ```csharp
+  public abstract record Content : IEntry
+  {
+      [Title, MaxLength(120)] public required string Heading { get; init; }
+      public string? Summary { get; init; }
+  }
+
+  public abstract record PageBase : Content { public SeoMeta Seo { get; init; } = new(); }
+
+  [Page("article")]
+  public sealed partial record Article : PageBase, IPage<Article> { /* heading, summary, seo, then its own fields */ }
+
+  [Entry("author")]
+  public sealed partial record Author : Content { /* heading, summary, then its own fields */ }
+  ```
+
+- **A plain object** groups fields that belong together (`SeoMeta`, an address) as one field: the group has one key,
+  its fields are addressed by name (`seo.title`), and any type can hold one. Prefer it to a base record when the
+  fields read as one thing, or when only some types need them.
+- **An interface with properties** treats several types alike. It names the allowed set of a reference
+  (`Refs<ITeaser>` accepts every content type that implements `ITeaser`), of a components field
+  (`Components<ISection>`), and of a typed read in C# (`site.Query<ITeaser>()` lists entries of every such type,
+  each as its own C# type). Its properties let code read what the types share without knowing which one it has; the
+  types still declare the fields (a base record can do that for them).
+
 ## Components
 
 Some CMSs have several overlapping block concepts (shared, local, inline, lists). Aronia has
@@ -519,6 +557,16 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
 - **Standalone component types** can also exist as their own entries (a "shared hero"). A `Components<T>` list
   may hold either embedded instances or references to standalone entries of an allowed type. The Query API
   returns both in the same shape. A shared one carries `ref` (the source entry id) in its metadata.
+  A standalone component is shared through a `Component<T>` or `Components<T>` field, never a `Ref<T>`: references
+  point to entries of entry and page types, and `Ref<T>` to a component type is `ARN0020`. In C#,
+  `Component<T>.Shared<THero>(id)` is a shared one (`IsShared`, `SharedEntryId`), and reading it gives the entry's
+  fields as `Value`. A standalone component entry can be read by id and listed by its type, but it has no route
+  pattern, so it has no URL and `resolve` never returns it. Content that pages reference and that should have its own
+  URL, or be a reference target of its own (an author, a product, a downloadable report), belongs in an entry or page
+  type, referenced with `Ref<T>`.
+- **A components list holds components only.** To place an entry in one (an article among a page's sections), give
+  the list a component that references it, such as a teaser with a `Ref<Article>` and the fields that frame it
+  (a heading, a layout); the reference index sees it like any other reference.
 - **Converting** an embedded component into a standalone entry, or the reverse, is an operation
   (`components.extract`, `components.inline`; built in M3), not a manual copy.
 - **As built:** a key is 1–16 letters, digits, `-` and `_`, starting with a letter or digit (`hero-code`); Aronia generates four-character keys for components saved without
@@ -738,7 +786,11 @@ their anchor ([Routes](#routes)).
 
 - **Tree pages** live in a site's tree. A site has one root page (a tree page with no parent), whose path is the
   locale prefix (`/`, or `/en` with a locale prefix); its slug isn't part of any path. Every other tree page appends
-  its slug to its parent's path, and can't be published before its parent (`parentNotLive`). A second root page
+  its slug to its parent's path, so it is published in a locale only when its parent has a canonical route (is live)
+  in that locale; a fallback route doesn't count:
+  publishing a page's `nb` variant under a parent that is live in `en` only is `parentNotLive` (publish the parent's
+  `nb` variant first, or in the same changeset). In a site that serves fallback routes, the parent's fallback route
+  places the page's own fallback route, never a canonical one ([Fallback and routes](#fallback-and-routes)). A second root page
   fails the publish on route uniqueness (`routeTaken`). Use the tree for hierarchical, navigation-shaped content. The tree rules
   (`[ChildTypes<…>]`, `[ParentTypes<…>]`, `[LeafPage]`) are checked by the analyzer and by moves. As built, they are
   in the manifest and checked when a page is created with a parent and when it moves (`notAllowedChild`): the

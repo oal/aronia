@@ -27,12 +27,31 @@ public sealed class ReadIncludes
 
     public IReadOnlyList<DeclaredInclude> Declared { get; }
 
+    /// <summary>The classes that render model types, when the includes came from them: what a missing include's message names.</summary>
+    private IReadOnlyList<(Type Model, Type Renderer)> Renderers { get; init; } = [];
+
     /// <summary>The includes of <see cref="IncludeAttribute"/>s on classes that render model types.</summary>
     /// <param name="renderers">Each class with the model type it renders.</param>
     public static ReadIncludes From(IEnumerable<(Type Model, Type Renderer)> renderers)
     {
         ArgumentNullException.ThrowIfNull(renderers);
-        return new ReadIncludes(renderers.SelectMany(r => r.Renderer.GetCustomAttributes<IncludeAttribute>(inherit: true).Select(i => new DeclaredInclude(r.Model, i.Path))));
+        var list = renderers.ToList();
+        return new ReadIncludes(list.SelectMany(r => r.Renderer.GetCustomAttributes<IncludeAttribute>(inherit: true).Select(i => new DeclaredInclude(r.Model, i.Path))))
+        {
+            Renderers = list,
+        };
+    }
+
+    /// <summary>
+    /// The C# name of the class that renders <paramref name="model"/> (a template or a component view), by the Razor front
+    /// end's rule: its own, else the one for the nearest interface or base type it has; null when none does, or when two
+    /// are equally near.
+    /// </summary>
+    internal string? RendererOf(Type model)
+    {
+        var fit = Renderers.Where(r => r.Model.IsAssignableFrom(model)).ToList();
+        var nearest = fit.Where(r => !fit.Any(o => o.Model != r.Model && r.Model.IsAssignableFrom(o.Model))).Select(r => r.Renderer).Distinct().ToList();
+        return nearest.Count == 1 ? nearest[0].Name : null;
     }
 
     internal IEnumerable<IReadOnlyList<string>> For(Type model) => Declared.Where(d => d.Model.IsAssignableFrom(model)).Select(d => d.Path);

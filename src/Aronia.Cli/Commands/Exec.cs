@@ -161,6 +161,12 @@ internal static class Exec
             // Nothing to confirm here (the server issues no token for it): run it.
             return await OperationCaller.CallAsync(connection, operation, input, call, cancellationToken).ConfigureAwait(false);
         }
+        // What the dry run warned about (a plan too large to dry-run, say) is the user's to see before confirming, in
+        // meta.warnings and as warning lines, not only inside details.dryRun.
+        foreach (var warning in dry.Data?["warnings"]?.AsArray() ?? [])
+        {
+            output.Warnings.Add(warning!.DeepClone());
+        }
         var commandLine = Invocation.Command(output.CommandLine);
         throw new CliProblemException(new CliProblem("needs_confirmation", "confirmTokenRequired",
             $"{operation.Name} changes published content or removes data, so it needs confirming. Nothing changed yet.",

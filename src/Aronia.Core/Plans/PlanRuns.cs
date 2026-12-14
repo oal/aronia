@@ -34,6 +34,19 @@ internal static class PlanRuns
 {
     public const string ApplyOperation = "plans.apply";
 
+    /// <summary>
+    /// The warning on the dry run of a publishing plan over the dry-run limit: it applied nothing (so its <c>steps</c> are
+    /// empty) and only returns the confirm token. The way to check such a plan first is its unpublished changeset.
+    /// </summary>
+    internal static Content.WriteWarning NotDryRun(int steps, int limit, string? migration) =>
+        new("notDryRun", null,
+            (migration is null ? $"The plan has {steps} steps" : $"The content migration '{migration}' has {steps} steps") +
+            $", more than the dry-run limit ({limit}), so it applies in chunks and can't be dry-run: this dry run applied nothing and only returns the confirm token. " +
+            $"To check it first, {(migration is null ? "apply it" : "run it")} with publish: false and validate its changeset (changesets.validate, or cs validate in the CLI), then publish the changeset.")
+        {
+            Count = steps,
+        };
+
     public static async ValueTask<PlanApplyResult> StartAsync(OperationContext ctx, PlanDocument plan, string kind, string? migration, PlanOptions options, CancellationToken ct)
     {
         if (plan.Version != 1)
@@ -52,7 +65,11 @@ internal static class PlanRuns
                 $"Run '{ctx.Operation.Name}' with dryRun=true (it starts nothing and returns a confirm token), then repeat the call with Aronia-Confirm-Token. Or apply it with publish: false and publish the changeset.");
             if (ctx.DryRun)
             {
-                return new PlanApplyResult(null, [], false, true) { Migration = migration };
+                return new PlanApplyResult(null, [], false, true)
+                {
+                    Migration = migration,
+                    Warnings = [NotDryRun(plan.Steps.Count, options.DryRunStepLimit, migration)],
+                };
             }
         }
         if (ctx.DryRun)
