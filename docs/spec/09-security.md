@@ -183,9 +183,16 @@ below). The principles below hold in both.
     granted in `Aronia:Access:Grants` with no user yet). `Aronia:Identity:BuiltInUsers: false` keeps M7's behaviour:
     straight to the provider, no passkeys, no recovery.
   - **Sessions:** signing in on the host's pages (a passkey, a password, a provider, an invitation or recovery link, the
-    local developer) starts a session in the `aronia_session` cookie (`HttpOnly`, `SameSite=Strict`, Secure over https,
+    local developer) starts a session in the session cookie (`HttpOnly`, `SameSite=Strict`, Secure over https,
     12 hours; only the hash of its secret is stored, in `user_sessions`) that records how (`passkey`, `password`,
-    `oidc:{provider}`, `local`) and when the person signed in, and (M8-B2) when it last stepped up. Sessions never
+    `oidc:{provider}`, `local`) and when the person signed in, and (M8-B2) when it last stepped up. The cookie is
+    `aronia_session`, or `Aronia:Identity:SessionCookie` when set (used as it is, in every environment). Browsers keep
+    cookies per host name, not per port, so in development (without the setting) a request on a port other than 80 or
+    443 gets the request's port in the name (`aronia_session_5280`): two hosts on one machine (`http://localhost:5280`
+    and `http://localhost:5380`) then don't sign each other out. The other identity cookies that aren't per flow (the
+    recovery and device pages' form cookies, `aronia_recover` and `aronia_device`, and the external sign-in cookie
+    `aronia_oidc_external`) take the port the same way in development. A name is no boundary: anything served on the
+    same host name, on any port, can read these cookies whatever they are called; a separate host name is. Sessions never
     authenticate the APIs directly: a page on the host gets a short-lived bearer token bound to its session
     (`POST /auth/session/token`, [ADR 0025](../adr/0025-the-admin-calls-the-authoring-api-with-session-bound-tokens.md)).
     Its answer carries the session's CSRF value (`csrf`, derived from the session's stored hash, never a cookie), which

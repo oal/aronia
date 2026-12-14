@@ -19,6 +19,14 @@ public sealed class AroniaIdentityOptions
     /// </summary>
     public string? Issuer { get; set; }
 
+    /// <summary>
+    /// The session cookie's name (docs/spec/09-security.md#identity). Unset: <c>aronia_session</c>, and in development on a
+    /// port other than 80 or 443 <c>aronia_session_{port}</c>, so hosts on other ports of one machine don't replace each
+    /// other's sessions (browsers keep cookies per host name, not per port). Set, it is used as it is, in every environment.
+    /// A name is no boundary: anything served on the same host name can read the cookie whatever it is called.
+    /// </summary>
+    public string? SessionCookie { get; set; }
+
     /// <summary>How long an access token (<c>aro_</c>) works. Default one hour.</summary>
     public TimeSpan AccessTokenLifetime { get; set; } = TimeSpan.FromHours(1);
 
@@ -215,6 +223,11 @@ internal sealed partial class AroniaIdentityOptionsValidator(IOptions<AroniaHost
         {
             failures.Add($"Aronia:Identity:Issuer ('{options.Issuer}') must be an absolute http(s) URL without a query, fragment or user info: the host's public base URL.");
         }
+        if (options.SessionCookie is { } cookie && (!CookieName().IsMatch(cookie) || cookie.StartsWith("__Host-", StringComparison.OrdinalIgnoreCase) ||
+            cookie.StartsWith("__Secure-", StringComparison.OrdinalIgnoreCase)))
+        {
+            failures.Add($"Aronia:Identity:SessionCookie ('{cookie}') must be 1 to 64 letters, digits, dashes, dots and underscores, without a __Host- or __Secure- prefix.");
+        }
         if (options.AccessTokenLifetime <= TimeSpan.Zero || options.RefreshTokenLifetime <= TimeSpan.Zero || options.MaxConnectionLifetime <= TimeSpan.Zero || options.RefreshReuseGrace < TimeSpan.Zero ||
             options.InvitationLifetime <= TimeSpan.Zero || options.RecoveryLifetime <= TimeSpan.Zero || options.HandedLinkLifetime <= TimeSpan.Zero)
         {
@@ -287,6 +300,9 @@ internal sealed partial class AroniaIdentityOptionsValidator(IOptions<AroniaHost
 
     [System.Text.RegularExpressions.GeneratedRegex("^[a-z0-9][a-z0-9-]{0,31}$")]
     private static partial System.Text.RegularExpressions.Regex ProviderName();
+
+    [System.Text.RegularExpressions.GeneratedRegex("^[A-Za-z0-9_.-]{1,64}$")]
+    private static partial System.Text.RegularExpressions.Regex CookieName();
 }
 
 /// <summary>
