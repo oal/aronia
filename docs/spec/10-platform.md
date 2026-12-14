@@ -755,7 +755,7 @@ public sealed class NewsletterModule : IAroniaModule
 | Event consumers ([event handlers](#event-handlers), M18-A) | Asynchronous, from the outbox | After commit |
 | Jobs | Scheduled | The worker |
 | Endpoints | Plain ASP.NET Core, beside the CMS | Requests |
-| Admin extensions | Later | – |
+| Admin extensions | Later ([13](13-admin.md#later)) | – |
 
 The rules for modules:
 

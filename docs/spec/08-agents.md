@@ -5,7 +5,8 @@ Agents are first-class users. Two kinds matter:
 - **Coding agents** (Claude Code and similar) work in a developer's repository. They use the **CLI**, or the CLI's
   **stdio MCP server**, against local and remote environments with the developer's identity.
 - **Editors' assistants** (Claude, ChatGPT and other MCP hosts) work for an editor. They use the **remote MCP
-  server** built into the host and sign in as that editor through OAuth.
+  server** built into the host and sign in as that editor through OAuth. Since M22 an editor without one can use the
+  **admin assistant**, built into the admin on a model the host configures ([below](#the-admin-assistant-m22)).
 
 Both reach the same operations through the same executor as the HTTP API
 ([06 API](06-api.md#the-operation-catalog)). An agent can never do anything the same user couldn't, and it is never
@@ -803,6 +804,187 @@ rules below plus the actor, the environment and what its token may do.
 
 To use it from Claude Code, add a `.mcp.json` beside `aronia.json` (see AGENTS.md): `{ "mcpServers": { "aronia": {
 "command": "aronia", "args": ["mcp", "--env", "local"] } } }`.
+
+## The admin assistant (M22)
+
+*Designed, not built.* An agent built into the admin, for editors who don't bring an assistant of their own: they ask
+in words, it does the content work in a changeset, and they review and publish it. It is optional
+(`Aronia.Assistant`), runs in the host on a model the host configures, and keeps no conversations
+([ADR 0034](../adr/0034-the-admin-assistant-runs-in-the-host.md)). It acts as the person, through a client of its own,
+in a changeset per conversation, and never sees or writes personal data unless the host allows it
+([ADR 0035](../adr/0035-the-assistant-writes-in-its-own-changeset-and-withholds-personal-data.md)). What it adds over
+the remote MCP server is where it sits: it is told the page, entry, layer and locale the person is on and, in the
+full-screen preview, the element they clicked, and the preview shows its changes as it makes them
+([13](13-admin.md#the-assistant-m22)).
+
+### Setting it up
+
+```csharp
+builder.AddAronia(cms => cms
+    .AddAdmin()
+    .AddAssistant());   // Aronia:Assistant from configuration
+```
+
+```json
+{
+  "Aronia": {
+    "Assistant": {
+      "Models": {
+        "default": { "Protocol": "anthropic", "Model": "claude-sonnet-5-5" },
+        "thorough": { "Protocol": "anthropic", "Model": "claude-opus-5-5", "Effort": "high" }
+      },
+      "InstructionsFile": "assistant.md",
+      "DailyBudget": 2000000
+    }
+  }
+}
+```
+
+- **Models** are named; the first is the default, and the person picks one when starting a conversation (the panel
+  shows the names). Each has a `Protocol` (`anthropic`: the Messages API; `openai`: Chat Completions, also Azure
+  OpenAI, OpenRouter, Ollama and vLLM), an `Endpoint` (the protocol's public one when left out), a `Model`, an `ApiKey`
+  and optional `Effort` and `MaxOutputTokens`. Keys come from configuration (user secrets, environment variables, a
+  vault provider), are never stored in the database, never sent to the browser and never logged; the clients go
+  through `SafeHttp`. A host may instead register its own `IChatClient` (Microsoft.Extensions.AI) under a model's
+  name; [prompt caching](#prompt-caching) is then that client's to get right.
+- **Instructions** the site adds (a style guide, tone, terms, what never to touch) are deployed with the host:
+  `Instructions` (text) or `InstructionsFile` (a Markdown file beside the host). They are never written in the admin
+  ([01](01-vision-scope.md#non-goals)).
+- **Who may use it:** the permission `assistant.use` ([09](09-security.md#permissions)), which the built-in `editor`
+  and `admin` roles have and the local developer holds. Without it the admin shows no assistant.
+- **Limits:** `MaxStepsPerTurn` (tool calls in one turn, default 25), `MaxOutputTokens` per model call (default
+  8 000), `DailyBudget` per person ([below](#limits-and-cost)), `MaxConversationTokens` (default 200 000, where the
+  panel offers a new conversation) and the `assistant` rate-limit policy ([06](06-api.md#rate-limits)).
+- **Off** in restored mode ([11](11-dx-testing.md#environment-sync)) like every other outbound call, on a site-only host
+  (it is a CMS surface), and when no model is configured; startup logs why, and `aronia doctor` reports it.
+
+### A turn
+
+The admin posts `POST /api/authoring/v1/assistant/turns` with the conversation so far (exactly as the host returned
+it), the person's new message and the turn's context, and reads server-sent events back. Only a session-bound token
+([ADR 0025](../adr/0025-the-admin-calls-the-authoring-api-with-session-bound-tokens.md)) may call it: a personal access
+token or an outside client's OAuth token is refused, so no other agent spends the host's model budget. It is not an
+operation and not in the catalog (it changes nothing itself; every change it causes is an operation through the
+executor), and it is not in `authoring.v1.json`; its wire shape is this section's.
+
+1. The host builds the request ([Prompt caching](#prompt-caching)), calls the model and streams its text as `text`
+   events.
+2. For each tool call the model makes, it runs the operation through the executor as the assistant's actor and sends
+   `tool` (the tool, its input with personal data left out, the outcome or the problem's reason) and, for a write,
+   `wrote` (the entry, locale and layer, which the admin's preview and open form refresh from). A problem goes back to
+   the model as the tool's result, as remote MCP does.
+3. A write that needs a confirm token (deleting, moving a published page, anything `ctx.RequireConfirmation` asks for)
+   runs its dry run and ends the turn with `confirm` (what the dry run showed, the token). The admin shows it with
+   **Apply** and **Don't**; the next turn carries the answer, and the token only with Apply.
+4. The turn ends with `done` (the stop reason: answered, confirmation, step limit, output limit, budget, cancelled)
+   and `usage`. The admin appends the turn's messages to the conversation. Stopping in the panel cancels the request;
+   writes already made stay in the changeset.
+
+Nothing of the turn outlives the request. The admin keeps the conversation in `sessionStorage` per tab (it survives a
+reload and is gone with the tab); the host keeps only usage counts.
+
+### Its tools
+
+The curated `[McpTool]` operations of [Tools](#tools) that do content work and its workflow, read from the catalog as
+both MCP servers do (one definition): reading (`find_entries`, `get_entry`, `resolve_url`, `list_tree`, `where_used`,
+`get_history`, `get_version`, `diff_versions`, `search`, `view_media`), writing drafts (`create_entry`, `update_entry`,
+`add_locale`, `move_entry`, `delete_entry`, `restore_version`) and the workflow around them (`get_changeset`,
+`validate_changeset`, `request_review`). The ones the catalog doesn't mark yet (`resolve_url`, `list_tree`,
+`diff_versions`, `search`, `view_media`) get `[McpTool]` in M22-B, for both MCP servers too. The composite tools
+aren't needed: the schema is in the system text and the person in the turn's context. An operation is offered when
+its `[McpTool]` says `Assistant = true`; modules' tools can say so too. Never offered: publishing, scheduling, approving,
+abandoning a changeset, uploads from a URL, and anything on the platform (schema, tokens, webhooks, jobs, handlers,
+people, sync). The set is the same for every person on the host: a tool the person may not use is refused by the
+executor, not hidden (hiding it would give each person a different prefix, see below).
+
+### Where its writes go
+
+The actor is the person's user, the client `aronia-assistant` (first party, an agent) and the turn's session. The
+first write of a conversation creates its changeset (kind `agent`, "Assistant: {first words of the request}", the
+model's one-paragraph summary of the request in its description, rewritten as the conversation goes); the person may
+instead pick, when starting a conversation, an open changeset they may write to. The loop sets `changeset` on every
+write and drops a `target` the model gives; unpublish, delete and restore are recorded in it, as for any agent. The
+admin shows the changeset in the panel, with **Open** and **Preview**; publishing is the person's, through the
+Changesets section, with every approval rule as it is ([09](09-security.md#approvals)): the person whose assistant
+wrote a change is its author.
+
+### Personal data
+
+Unless `Aronia:Assistant:SendPersonalData` is true, the assistant's actor withholds personal data
+([ADR 0035](../adr/0035-the-assistant-writes-in-its-own-changeset-and-withholds-personal-data.md)):
+
+- **Reads leave `[PersonalData]` fields out** on every authoring read path (entries, versions, history and diffs,
+  changeset diffs, search results and snippets, references' stubs), titles taken from such a field included (the
+  entry then reads as its type's label and id), and add `withheld: [field, …]` beside the entry, so the model knows the
+  field exists and has a value. The rule is the actor's, in the core's authoring reads (`EntryLoader`'s shaping), not a
+  filter in the package.
+- **Writes that name a withheld field are refused** with `fieldWithheld` in `EntryWrites.CheckFieldPermissions`, so
+  every write path (creates, updates, plans, locales) is covered. `[PersonalData]` is only allowed on an entry type's
+  own fields ([04](04-schema.md#editor-and-query-metadata), ARN0028), so a patch either names it or leaves it as it is;
+  server-side copies (restore, duplicate, rebase) keep stored values.
+- **Search matches on them stay.** A person asking for "the author Kari" gives the model the name; the result is the
+  entry by type and id, its snippets from withheld fields left out.
+- The instructions tell the model why a field is missing and to ask the person to fill it in themselves.
+
+Members-only content is sent: it is the site's own material, which the person can read. The setup docs say plainly
+that everything the assistant reads goes to the configured provider.
+
+### Context from the admin
+
+Each turn carries what the person is looking at, as structured data in that turn's message: the section and route, the
+open entry (id, type, locale, the layer), the full-screen preview's page and, when the person pointed at something,
+the element (entry, locale, field path and its current value, from the overlay's `aronia:fields` regions), the
+person's name and the admin's language (the assistant answers in it). No screenshots and no images of the page in the
+first cut.
+
+### Prompt caching
+
+Most of a turn's input is the same as the step before it, and the same as every other person's first step. Requests
+are built so the provider's prompt cache hits:
+
+- **A fixed prefix.** In order: the tools (the fixed set above, sorted by name, schemas serialized by the
+  source-generated contract, so byte-stable), then the system text (the rules agents are given below, the assistant's
+  own rules, the site's instructions, and a compact schema summary: types, fields, labels, allowed children). The
+  prefix changes only with a deploy or a schema change, so it is shared by every person and conversation on the host.
+  Nothing per person, per turn or per time goes in it: no date, no name, no page, no layer.
+- **Append only.** The admin sends the conversation back exactly as the host returned it (opaque blocks, thinking
+  blocks included); the host never edits or reorders earlier messages, and per-turn context goes into that turn's
+  message. The model and its effort are fixed for a conversation (choosing another model starts a new one).
+- **Markers (`anthropic`).** An explicit cache breakpoint on the last system block (the shared prefix), and one on the
+  last block of each request, so every step of the tool loop reads the step before it. The TTL is the default
+  5 minutes (`CacheTtl: "1h"` for hosts where editors pause longer between messages); a 5-minute entry stays warm
+  while turns follow each other.
+- **`openai`.** Prefix caching is the provider's and automatic over a size; the same order makes it hit, and requests
+  carry `prompt_cache_key` (a hash of the host's prefix).
+- **Small results.** Tools read with `select` and without full rich text unless asked, and a result over
+  `MaxToolResultTokens` (default 8 000) is cut with a note saying so: what goes into the conversation is paid for on
+  every later step.
+- **Long conversations** aren't compacted silently: past `MaxConversationTokens` the panel offers to continue in a new
+  conversation that starts from a summary the model writes.
+- **Checked.** Tests render each protocol's requests for scripted conversations and require that two people's first
+  requests are byte-identical up to the system breakpoint and that each request starts with the previous one's bytes;
+  usage records cache reads and writes, and `aronia.assistant.tokens` (by kind: input, cache write, cache read,
+  output) shows the hit rate.
+
+### Limits and cost
+
+- **Budget per person and day** (`DailyBudget`, in weighted tokens; none when unset): uncached input counts 1, cache
+  writes 1.25, cache reads 0.1 and output 5, unless a model sets its own `Weights`. A turn starts only with budget left
+  and stops (`budget`) when a step would pass it; the panel shows what is left.
+- **The step limit** ends a turn after `MaxStepsPerTurn` tool calls (`steps`), with what was done kept.
+- **Rate limit:** the `assistant` policy counts turns per person.
+- **Storage:** `assistant_usage` (user, day, model, the four token counts, turns), made by the package's startup task
+  in plain SQL as `Aronia.Search.Vector` makes its tables ([10](10-platform.md#modules)); rows older than 90 days are
+  removed by its job. No content, prompt or answer is stored or logged.
+
+### Tests
+
+A scripted `IChatClient` (`ScriptedChatClient` in `Aronia.Testing`) answers turns from a list, so integration tests run
+the loop without a provider: tools through the executor, the changeset per conversation, refusals reaching the model,
+confirmations ending a turn, limits and budgets, withheld fields left out of every read and refused on write, and the
+endpoint refusing a token that isn't session-bound. The property suite gains a withholding actor (no write of it ever
+changes a `[PersonalData]` value). `e2e-admin.sh` gets an `m22` flow on the scripted model: a conversation in the
+editor, a change seen live in the full-screen preview, Apply on a confirmation, the changeset published by the person.
 
 ## Skills and agent documentation
 

@@ -15,8 +15,9 @@ field, a child type, an approval, a lease) is the core's, and the admin shows wh
   CLI, MCP and plans; views only developers need (schema plans beyond their approval page, tokens, runs, sync, GraphQL
   documents) stay there.
 - **A complete editing surface.** An editor can do every content task by hand. Agents work in their own changesets
-  ([08](08-agents.md)), and the admin is where people review, preview, approve and publish that work. There is no
-  embedded chat ([01](01-vision-scope.md#non-goals)).
+  ([08](08-agents.md)), and the admin is where people review, preview, approve and publish that work. Since M22 a host
+  can add an assistant to the admin ([The assistant](#the-assistant-m22)), an agent like the others: it works in a
+  changeset, and the person reviews and publishes. The host stores no conversation ([01](01-vision-scope.md#non-goals)).
 - **One app at `/admin`.** The admin grows out of the review UI (`packages/admin`, served by `Aronia.Admin`'s
   `AddAdmin()`): one bundle, one sign-in, one CSP. The review and approval pages become the review part of the
   admin's Changesets section, at the same URLs, so approval links the CLI and MCP hand out keep working.
@@ -869,6 +870,79 @@ layer's draft route, M15-B). A page
   sample doesn't mark with `editable()` focused from the page, a patch shown before the refresh, a heading edited on
   the page and the form, the draft and the page agreeing after; screenshots in `artifacts/admin-shots/m17-*/`.
 
+### Full screen (M22-A)
+
+*Designed, not built.* The site at the whole window, with the admin reduced to a small bar: for reading a page as a
+visitor sees it, editing on it, and (with the assistant) asking for changes while watching them happen. It is the
+admin's own, useful without the assistant.
+
+- **Where.** `/admin/preview?site=&layer=&path=&locale=` (the layer `shared` or a changeset id). Opened from the
+  editor's preview toolbar (**Full screen**), a changeset's page (**Preview**, where it opens on the changeset's first
+  page) and a tree page's menu (**Preview**). The address is the state, so a reload, Back and a shared link land on the
+  same page and layer.
+- **The frame** is the pane's (`PreviewPane`'s link, token, slot, device widths and following, [Preview](#preview)) at
+  the window's size: Desktop shows the site at the window's own width, unscaled; Tablet and Phone are drawn at their
+  width, centred. Navigation inside the site follows as in the pane, and changes the address (`path`).
+- **The bar** is a labelled toolbar along the bottom edge: the layer (its token, *Shared drafts* or the changeset's
+  colour), the locale, the page's title and path, the device control, Reload, **Edit** (the page's entry in the editor
+  at this layer), Open in a new tab, **Exit** (back where it was opened from, else Home) and, with the assistant, its
+  button. It folds to a small handle at the corner, remembered per browser; the handle is a button that unfolds it.
+  Nothing else of the admin is drawn.
+- **Editing on the page** works as in the pane (M17-C): the page's entry (the one the path resolves to in the layer)
+  gets an editor session without a form, which takes `aronia:edit` through `set` and autosaves as patches, leases,
+  history and conflicts included; the bar names the field being edited. A click on another entry's region (Alt-click on
+  a link) offers **Edit {title}**, which opens the editor.
+- **Phones.** The bar sits above the system's bottom edge; device widths are hidden (the phone is the device).
+- **Keyboard and accessibility.** Focus starts on the bar's first control; F6 moves between the bar and the frame;
+  Escape isn't taken (the site may use it); Exit is always the bar's last control. The frame is titled as in the pane.
+  Axe runs on the bar in both languages and themes, as elsewhere.
+- **Pointing** (for the assistant): the admin posts `aronia:point` (admin to preview, a new feature of protocol
+  version 2: the overlay names `point` in `aronia:ready`'s `features`; in `bridge.ts`, `link.ts` and
+  [07](07-frontend.md#editing-on-the-page)); the overlay then outlines regions under the pointer and takes the next
+  click or Enter on one as an `aronia:focus` without following a link or starting an edit; Escape or `aronia:point` with
+  `off` ends it. With an overlay that doesn't name the feature, the panel says the page can't be pointed at.
+
+## The assistant (M22)
+
+*Designed, not built.* The admin's side of the assistant in [08](08-agents.md#the-admin-assistant-m22). Shown only when
+the host has it on (`aronia-config`'s `assistant`: the models' names, the budget unit) and `access.mine` lists
+`assistant.use`. No rule lives here: the panel shows what the turns' events say.
+
+- **The panel.** The frame's top line has an **Assistant** button (beside Search; Ctrl/Cmd-J) that opens a panel docked
+  on the right of the frame on every page, over the page below 1200 px, as a sheet on a phone. In the full-screen
+  preview it opens from the bar as a small window over the site's corner, which can be moved to the other side and
+  folded. One conversation per tab, the same in the panel and in full screen.
+- **Starting.** A new conversation asks nothing by default: the default model and a new changeset. **Options** offers
+  the model (when the host names more than one) and **Work in**: a new changeset, or an open changeset the person may
+  write to (`changesets.list`). **New conversation** ends the current one (its changeset stays).
+- **The conversation** is a `role="log"` list: the person's messages; the assistant's text (Markdown through
+  `@aronia-cms/richtext`'s parser, rendered as the admin renders rich text, never as HTML), shown as it streams and
+  announced once complete; each tool call as a compact row ("Updated *Title* on *Spring sale* (nb)", "Searched for
+  'opening hours'") linking to the entry at the changeset; a refusal as the row's reason in words; a confirmation as a
+  card with what the dry run showed and **Apply** / **Don't**; the stop reason when it isn't an answer (the step limit,
+  the budget). The box takes Enter to send and Shift+Enter for a new line, and **Stop** while a turn runs.
+- **The changeset** shows as a card at the top once it exists: its title, how many entries it changes, **Open** (its
+  page in Changesets) and **Preview** (full screen at the changeset). When the conversation's first write creates it,
+  the admin offers to switch the tab's working-in layer to it, so the open form and the preview pane show the
+  assistant's changes; in full screen the preview switches to it on its own.
+- **Live changes.** A `wrote` event for the entry open in the form at that layer makes the editor session read it again
+  (`EditorSession` takes another writer's changes as it does a colleague's, typed changes kept and rebased); a preview at
+  that layer reloads through its stream's `change` event, as after any write. Nothing is patched in place from the
+  model's output.
+- **Context** sent with each turn ([08](08-agents.md#context-from-the-admin)): the route, the open entry, locale and
+  layer, the full-screen preview's page and what was pointed at. **Point** (in full screen, and beside the pane in the
+  editor) starts pointing; the chosen element shows as a chip in the box ("*Hero heading* on *Spring sale*"), removable,
+  sent with the next message.
+- **Kept** in `sessionStorage` per user (`aronia:assistant:{user id}`): the conversation, the model and the changeset.
+  Signing out forgets every user's in the browser, as for the recent entries.
+- **Budget.** The panel shows what is left today when the host has a budget, and says when it is spent.
+- **Languages and accessibility.** Every string in `en.ts` and `nb.ts`; the assistant is told the admin's language. The
+  log, the cards and the box are reachable by keyboard; streaming text isn't read out token by token; the panel's
+  opening moves focus to the box and closing returns it to the button.
+- **Tests.** Stories for the panel's states (empty, streaming, a tool row, a refusal, a confirmation, the changeset
+  card, budget spent, pointing) on the fake host with a scripted event stream; Vitest for the conversation's storage,
+  the events' handling and the refresh of an open form; the `m22` flow in `e2e-admin.sh` ([08](08-agents.md#tests)).
+
 ## Content
 
 - **The tree** (`sites.tree`): the site's pages in the current layer, drafts and unpublished pages included, each with
@@ -1719,9 +1793,14 @@ leaves empty. With this, everything in the table is built.
 
 The first cut keeps room for these; none of them is in it.
 
-- **Plugin field editors.** A model names an editor with `[Editor("key")]`; a module or the host registers its script,
-  which the host serves under the admin's CSP and loads into the editor registry. Built-in editors use the same
-  registry, so a plugin is one more entry in it. Plugins are code deployed with the host, never written in the admin.
+- **Admin extensions**, starting with plugin field editors. A model names an editor with `[Editor("key")]`; a module or
+  the host registers its script, which the host serves under the admin's CSP (`/admin/static/ext/{name}/`, `'self'`)
+  and loads into the editor registry. Built-in editors use the same registry, so a plugin is one more entry in it.
+  The same mechanism can later give modules pages and navigation entries, panels in the editor and palette actions.
+  It needs a public, versioned API (`@aronia-cms/admin-extensions`: the registration, the session's typed client,
+  i18n, the tokens and a few components) and one React shared through an import map, whose hash the host adds to the
+  CSP; that is an ADR of its own when it is built. The assistant (M22) doesn't wait for it: its UI is the admin's own.
+  Extensions are code deployed with the host, never written in the admin.
 - More UI languages, cropping per preset, asset folders, grant limits in the UI, and real-time co-editing on top of
   patches (a CRDT per rich-text field while a session is open; TipTap's Yjs binding is the likely path; open question 1
   in [12](12-roadmap.md#open-questions)).
