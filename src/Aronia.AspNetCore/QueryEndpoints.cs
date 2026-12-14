@@ -705,38 +705,15 @@ internal static class QueryApi
             [new("url", "query", "string", "The absolute http or https URL, with the locale prefix in its path (none with a host per locale). Its fragment is ignored, and its query string too unless it redirects from an alias.", Required: true), SelectQuery], "Resolved",
             async context =>
             {
-                var text = Query(context, "url");
-                if (text is null || !Uri.TryCreate(text, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https") || url.HostNameType == UriHostNameType.Unknown)
+                var target = UrlTargets.Match(context.RequestServices.GetRequiredService<SiteOrigins>(), Query(context, "url"));
+                var scope = await QueryEndpoints.ScopeAsync(context, target.Site.Id).ConfigureAwait(false);
+                if (target.Redirect is { } redirect)
                 {
-                    throw Fail.Usage(UsageReason.BadInput, "url must be an absolute http or https URL.", "Send ?url=https://www.example.com/en/hello (URL-encoded), or resolve by path with sites/{site}/resolve.",
-                        [new ProblemError("/url", "badInput", text is null ? "missing" : "not an absolute http(s) URL")]);
-                }
-                var origins = context.RequestServices.GetRequiredService<SiteOrigins>();
-                var match = origins.Match(url) ?? throw Fail.NotFound(NotFoundReason.Host,
-                    origins.Configured ? $"No site served here has the host '{url.Authority}' as its origin or an alias." : "No site has an origin configured, and this host serves more than one site.",
-                    "Set the site's origin or aliases (Aronia:Sites:{site}:Origin, :Aliases), or resolve by path with sites/{site}/resolve.");
-                if (!match.Site.PathsNameLocale && match.Locale is null)
-                {
-                    // A host per locale: only a locale's origin or alias says which locale the path is in.
-                    throw Fail.NotFound(NotFoundReason.Host, $"'{match.Site.Id}' serves each locale on its own host, and no locale's origin or alias here is '{url.Authority}'.",
-                        $"Set Aronia:Sites:{match.Site.Id}:Locales:{{locale}}:Origin, or resolve by path with sites/{match.Site.Id}/resolve?locale=.");
-                }
-                var scope = await QueryEndpoints.ScopeAsync(context, match.Site.Id).ConfigureAwait(false);
-                var address = origins.AddressOf(match.Site.Id);
-                if (match.Alias && (match.Locale is not null ? address.OriginOf(match.Locale) : address.Origin) is { } origin)
-                {
-                    // An alias answers with the origin (its locale's, with a host per locale): the same path and query there,
-                    // permanently (the method kept).
-                    var redirect = new JsonObject { ["kind"] = "redirect", ["location"] = origin + url.PathAndQuery, ["status"] = StatusCodes.Status308PermanentRedirect };
-                    if (match.Locale is not null)
-                    {
-                        redirect["locale"] = match.Locale;
-                    }
                     await QueryEndpoints.WriteAsync(context, scope, new QueryResult(redirect, [], false)).ConfigureAwait(false);
                     return;
                 }
                 var now = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
-                var result = await Engine(context).ResolveAsync(scope, Uri.UnescapeDataString(url.AbsolutePath), match.Locale, Query(context, "select"), now, context.RequestAborted).ConfigureAwait(false);
+                var result = await Engine(context).ResolveAsync(scope, target.Path, target.Locale, Query(context, "select"), now, context.RequestAborted).ConfigureAwait(false);
                 await QueryEndpoints.WriteAsync(context, scope, result).ConfigureAwait(false);
             }),
         new("sites.list", "sites", "The sites this host serves that the request may read: { items }, each with its locales, URL strategy, origin (and origins per locale) and whether search engines may index it, from this environment's configuration (Aronia:Sites:{site}). A private site is listed only with a token for it. Changes only when the host restarts.",

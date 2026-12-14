@@ -22,6 +22,9 @@ public interface IUrlSites
 
     /// <summary>A site's address as this environment configures it (<c>sites.list</c>): no origin and no aliases when none are configured.</summary>
     SiteAddress AddressOf(string siteId) => new(null, [], false);
+
+    /// <summary>Whether any site has an origin (a miss then names the host; otherwise the host has none configured).</summary>
+    bool Configured => true;
 }
 
 /// <summary>

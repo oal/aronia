@@ -6,6 +6,7 @@ import {
   compileSelect,
   createClient,
   createTagCollector,
+  isAroniaError,
   isProblem,
   localeFromHost,
   localeFromPath,
@@ -17,6 +18,7 @@ import {
   sitemap,
   unwrap,
   urlOf,
+  type AroniaError,
   type AssetStub,
   type BatchProblem,
   type Component,
@@ -358,6 +360,41 @@ describe("batch", () => {
     expect(() => client.q.batch({})).toThrow(/1 to 10/);
     // @ts-expect-error: the feed isn't batchable
     expect(() => client.q.batch({ f: client.q.feed() })).toThrow(/feed/);
+  });
+
+  it("posts any other query too long for a URL as a batch of one, answering as its GET would", async () => {
+    // Stands in for a long select: what makes the URL long doesn't matter.
+    const long = "/" + "x".repeat(120);
+    const select = { heading: true } as const;
+    const { impl, calls } = fakeFetch([
+      () => json({ query: page, meta: { cacheTags: ["e:0195"] } }, { "cache-tag": "e:0195" }),
+      () => json({ query: problem, meta: { cacheTags: ["r:main:en"] } }, { "cache-tag": "r:main:en" }),
+      () => json({ query: page, meta: { cacheTags: ["e:0195"] } }),
+      () => json({ items: [], next: null, meta: { cacheTags: [] } }),
+    ]);
+    const tags = createTagCollector();
+    const client = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, batchGetLimit: 100 }).withTags(tags);
+
+    const resolved = await client.resolve(long, { select });
+    expect(calls[0]!.method).toBe("POST");
+    expect(calls[0]!.url).toBe("http://cms.example.com/api/query/v1/batch");
+    expect(JSON.parse(calls[0]!.body!)).toEqual({ query: { resolve: { site: "main", path: long, select: "heading" } } });
+    expect(resolved).toEqual(page);
+    expect(tags.tags).toEqual(["e:0195"]);
+
+    // A problem throws the error the GET would have, with its cache tags (a 404 revalidates too).
+    const error = await client.resolve(long, { select }).catch((e: unknown) => e);
+    expect(isAroniaError(error, "not_found")).toBe(true);
+    expect((error as AroniaError).status).toBe(404);
+    expect((error as AroniaError).cacheTags).toEqual(["r:main:en"]);
+
+    // A full URL is batchable too, so a long select there posts the same way.
+    await client.resolveUrl("https://www.example.com" + long, { select });
+    expect(JSON.parse(calls[2]!.body!)).toEqual({ query: { resolveUrl: { url: "https://www.example.com" + long, select: "heading" } } });
+
+    // A short query is still a GET.
+    await client.routes();
+    expect(calls[3]!.method).toBe("GET");
   });
 
   it("encodes JSON canonically", () => {

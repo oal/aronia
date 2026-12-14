@@ -209,7 +209,7 @@ public static class SearchFallbackWarning
 /// batch and GraphQL (v1) compose the same calls.
 /// </summary>
 public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, QueryOptions options, IStackOverlayBuilder? overlays = null, Media.IAssetUrls? assets = null,
-    IQueryEmbedder? embedder = null, RateLimits.RateLimiter? limiter = null)
+    IQueryEmbedder? embedder = null, RateLimits.RateLimiter? limiter = null, IUrlSites? urlSites = null)
 {
     /// <summary>Builds asset URLs for stubs and asset entries.</summary>
     public Media.IAssetUrls? AssetUrls => assets;
@@ -1057,7 +1057,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
 
     /// <summary>
     /// <c>batch</c> (ADR 0018): up to <see cref="MaxBatch"/> named sub-queries, each <c>{ kind: { arguments } }</c> with a
-    /// kind of <c>resolve</c>, <c>entries</c>, <c>entry</c>, <c>tree</c>, <c>singleton</c>, <c>routes</c> or <c>search</c> and
+    /// kind of <c>resolve</c>, <c>resolveUrl</c> (its site picked by the URL's host, as <c>resolve.url</c> does), <c>entries</c>, <c>entry</c>, <c>tree</c>, <c>singleton</c>, <c>routes</c> or <c>search</c> and
     /// the single endpoint's parameters (<c>where</c> as JSON, <c>sort</c> as a string or a list). Each runs as its own
     /// engine call, concurrently, with one reference cache for the request, and yields exactly what the single endpoint
     /// would (its body or its problem, with its cache tags). One failing doesn't fail the others. <paramref name="scopeFor"/>
@@ -1087,8 +1087,13 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             try
             {
                 var (kind, args) = BatchArguments(pair.Key, pair.Value);
-                scope = (await scopeFor(Text(args, "site")).ConfigureAwait(false)) with { Cache = cache };
-                var result = await RunAsync(scope, kind, args, now, ct).ConfigureAwait(false);
+                // resolveUrl has no site: the URL's host names it.
+                var target = kind == "resolveUrl" ? UrlTargets.Match(urlSites, Text(args, "url")) : null;
+                scope = (await scopeFor(target?.Site.Id ?? Text(args, "site")).ConfigureAwait(false)) with { Cache = cache };
+                var result = target is not null
+                    ? target.Redirect is { } redirect ? new QueryResult(redirect, [], false)
+                        : await ResolveAsync(scope, target.Path, target.Locale, Text(args, "select"), now, ct).ConfigureAwait(false)
+                    : await RunAsync(scope, kind, args, now, ct).ConfigureAwait(false);
                 return new BatchItem(pair.Key, result, scope);
             }
             catch (ProblemException ex)
@@ -1106,6 +1111,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     private static readonly Dictionary<string, string[]> BatchParameters = new(StringComparer.Ordinal)
     {
         ["resolve"] = ["site", "path", "locale", "select"],
+        ["resolveUrl"] = ["url", "select"],
         ["entries"] = ["site", "type", "locale", "where", "sort", "limit", "cursor", "select", "count"],
         ["entry"] = ["site", "id", "locale", "select"],
         ["tree"] = ["site", "root", "depth", "locale", "select", "limit", "cursor"],

@@ -89,8 +89,8 @@ export interface QueryArgs {
 
 export type QueryKind = keyof QueryArgs;
 
-/** The kinds a batch can hold (the feed moves on by itself, so it isn't one; a batch resolves by site and path; sites are configuration). */
-export type BatchableKind = Exclude<QueryKind, "feed" | "batch" | "resolveUrl" | "site" | "sites">;
+/** The kinds a batch can hold (the feed moves on by itself, so it isn't one; sites are configuration). */
+export type BatchableKind = Exclude<QueryKind, "feed" | "batch" | "site" | "sites">;
 
 /** One sub-query of a batch on the wire: `{ "resolve": { "site": …, "path": … } }`. */
 export type BatchEntry = { [K in BatchableKind]?: QueryArgs[K] };
@@ -110,11 +110,19 @@ export type Query<TResult, K extends QueryKind = QueryKind> = {
 
 /** A query as one entry of a batch: `{ "resolve": { "site": …, "path": … } }`. */
 export function toBatchEntry(query: Query<unknown>): BatchEntry {
-  if (query.kind === "feed" || query.kind === "batch" || query.kind === "resolveUrl" || query.kind === "site" || query.kind === "sites") {
+  if (!isBatchable(query)) {
     throw new TypeError(`A batch can't hold a ${query.kind} query.`);
   }
   return { [query.kind]: { ...query.args } } as BatchEntry;
 }
+
+/** Whether a batch can hold the query (`BatchableKind`). */
+function isBatchable(query: Query<unknown>): query is Query<unknown, BatchableKind> {
+  return query.kind !== "feed" && query.kind !== "batch" && query.kind !== "site" && query.kind !== "sites";
+}
+
+/** The name a query too long for a URL takes in the one-item batch it is posted as. */
+const LONG_QUERY = "query";
 
 function set(params: Record<string, string>, name: string, value: string | number | undefined): void {
   if (value !== undefined) params[name] = String(value);
@@ -468,11 +476,14 @@ export function unwrap<T>(value: T | BatchProblem): T {
 export interface QueryBuilder<S extends SchemaShape> {
   /** The catch-all route: what is published at `path`. */
   resolve<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(path: string, options?: ResolveQueryOptions<S, X>): Query<ResolveResultOf<S, X>, "resolve">;
-  /** What is published at a full URL, its site picked by the URL's host (not batchable). */
+  /** What is published at a full URL, its site picked by the URL's host. */
   resolveUrl<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(url: string, options?: ResolveUrlOptions<X>): Query<ResolveResultOf<S, X>, "resolveUrl">;
-  /** A listing of one type's entries. */
+  /**
+   * A listing of one type's entries, or of several types' in one sort and one cursor (`["article", "news"]`; `where`
+   * and `sort` then take the fields every one of them can filter and sort on, and `"...article": { … }` selects per type).
+   */
   entries<K extends TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
-    type: K,
+    type: K | readonly K[],
     options?: EntriesOptions<S, K, X>,
   ): Query<EntryList<Selected<S, K, X>>, "entries">;
   /** One entry by id, in the locale (or the first of its fallback chain where it is live). */
@@ -528,9 +539,12 @@ export interface AroniaClient<S extends SchemaShape> {
    * and reason `host`.
    */
   resolveUrl<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(url: string, options?: ResolveUrlOptions<X> & RequestOptions): Promise<ResolveResultOf<S, X>>;
-  /** A page of one type's entries: `{ items, next }`. Send `next` back as `cursor` for the next page, or use `pages`. */
+  /**
+   * A page of one type's entries, or several types' (`["article", "news"]`): `{ items, next }`. Send `next` back as
+   * `cursor` for the next page, or use `pages`.
+   */
   entries<K extends TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
-    type: K,
+    type: K | readonly K[],
     options?: EntriesOptions<S, K, X> & RequestOptions,
   ): Promise<EntryList<Selected<S, K, X>>>;
   entry<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
@@ -750,9 +764,11 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
       return { kind: "resolveUrl", args: args<QueryArgs["resolveUrl"]>({ url: withoutMarks(url), select: select(pageTypes(), options?.select) }) };
     },
     entries(type, options) {
+      const types: string[] = typeof type === "string" ? [type] : [...(type as readonly string[])];
+      if (types.length === 0) throw new TypeError("entries needs at least one type.");
       return {
         kind: "entries",
-        args: args<QueryArgs["entries"]>({ site: siteFor(options?.site), type, select: select([type], options?.select) }, options, ["select"]),
+        args: args<QueryArgs["entries"]>({ site: siteFor(options?.site), type: types.join(","), select: select(types, options?.select) }, options, ["select"]),
       };
     },
     entry(id, options) {
@@ -842,10 +858,12 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
   async function send_<T>(query: Query<T>, options?: RequestOptions): Promise<T> {
     let url = buildUrl(config.baseUrl, query);
     let body: string | undefined;
-    if (query.kind === "batch" && url.length > config.batchGetLimit) {
-      // Too long for a URL: the same JSON as a POST body (never stored by shared caches).
+    // Too long for a URL (a long select, a large where): the same JSON as a POST body (never stored by shared caches).
+    // A batch posts itself; any other query a batch can hold goes as a batch of one, and its answer is unwrapped below.
+    const wrapped = url.length > config.batchGetLimit && query.kind !== "batch" && isBatchable(query);
+    if (url.length > config.batchGetLimit && (query.kind === "batch" || wrapped)) {
       url = `${config.baseUrl}${QUERY_API_PATH}/batch`;
-      body = canonicalJson(query.args.queries);
+      body = canonicalJson(query.kind === "batch" ? query.args.queries : { [LONG_QUERY]: toBatchEntry(query) });
     }
     const token = options?.token ?? scope.token;
     const fetched = await send(config, inFlight, url, body, token, options?.signal, "application/json", scope.stega, visitorOf(options));
@@ -868,6 +886,27 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
         },
         { cause: fetched.parseError, cacheTags: fetched.tags },
       );
+    }
+    if (wrapped) {
+      // What the query's own GET would have answered: its body (with its own meta), or its problem thrown as that GET's.
+      const item = (fetched.body as Record<string, unknown> | null)?.[LONG_QUERY];
+      if (item === undefined || item === null || typeof item !== "object") {
+        throw new AroniaError(
+          {
+            title: "The Aronia host sent a batch without the query",
+            status: fetched.status,
+            code: "internal",
+            reason: "badResponse",
+            detail: `POST ${url} returned a batch without '${LONG_QUERY}', the query sent in it.`,
+            hint: "Check that ARONIA_URL points at an Aronia host, not at a proxy or another site.",
+            fix: null,
+            errors: [],
+          },
+          { cacheTags: fetched.tags },
+        );
+      }
+      if (isProblem(item)) throw problemError(toProblem(item.status, item), { cacheTags: fetched.tags });
+      return item as T;
     }
     return fetched.body as T;
   }
