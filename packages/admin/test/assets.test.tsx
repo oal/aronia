@@ -466,6 +466,27 @@ describe("an asset's form", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("shows each entry as its row in the form's locale (an invariant one for an asset), its fields from every row", async () => {
+    // The core answers a row per referring part's locale, `en` before the invariant row.
+    const inLocale = (locale: string | null, title: string, field: string, address: string): Json =>
+      use(ARTICLE, title, field, { locale, summary: row(ARTICLE, title, "article", null, { locale, status: "published", url: address }) });
+    const h = editorHost((call) => {
+      if (pathOf(call) === `${BASE}/entries/${IMG}/references`)
+        return { status: 200, body: { items: [inLocale("en", "Lakes of the north", "gallery[k2]", "/en/lakes"), inLocale(null, "Lakes", "hero", "/lakes")], next: null } };
+      return undefined;
+    });
+    renderAt(`/admin/entries/${IMG}`, h);
+    fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
+    const panel = await screen.findByTestId("where-used");
+    const link = await within(panel).findByRole("link", { name: "Lakes" });
+    expect(link.getAttribute("href")).toBe(`/admin/entries/${ARTICLE}`);
+    const items = within(panel).getAllByRole("listitem");
+    expect(items).toHaveLength(1);
+    expect(items[0]!.textContent).toContain("/lakes");
+    expect(items[0]!.textContent).not.toContain("/en/lakes");
+    expect(items[0]!.textContent).toContain("In Gallery and Hero image");
+  });
+
   it("asks for where it is used in the changeset the tab works in", async () => {
     sessionStorage.setItem("aronia:working-in", CS);
     const h = editorHost((call) => {
