@@ -22,7 +22,7 @@ public static class IdentitySessions
     public static string CookieName(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return context.RequestServices.GetRequiredService<IOptions<AroniaIdentityOptions>>().Value.SessionCookie is { Length: > 0 } configured
+        return context.RequestServices.GetRequiredService<IOptions<AroniaIdentityOptions>>().Value.SessionCookie is { } configured && !string.IsNullOrWhiteSpace(configured)
             ? configured
             : IdentityCookies.Name(context, Cookie);
     }

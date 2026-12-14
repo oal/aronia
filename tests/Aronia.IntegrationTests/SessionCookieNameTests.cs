@@ -1,5 +1,6 @@
 using System.Net;
 using Aronia.Admin;
+using Aronia.AspNetCore;
 using Aronia.Mcp;
 using Aronia.Testing;
 
@@ -98,9 +99,61 @@ public sealed class SessionCookieNameTests
     }
 
     [Fact]
-    public async Task A_session_cookie_name_that_is_not_a_plain_token_stops_the_host()
+    public async Task Outside_development_a_person_signs_in_with_the_plain_session_cookie()
     {
-        var failure = await Assert.ThrowsAnyAsync<Exception>(() => StartAsync(new Dictionary<string, string?> { ["Aronia:Identity:SessionCookie"] = "__Host-session" }));
-        Assert.Contains("Aronia:Identity:SessionCookie", failure.ToString(), StringComparison.Ordinal);
+        // The issuer must be the address the browser uses, so the host also listens on a port chosen up front.
+        int port;
+        using (var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0))
+        {
+            probe.Start();
+            port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        }
+        var address = new Uri($"http://localhost:{port}/");
+        await using var host = await StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Environment"] = "staging",
+            ["Aronia:Authoring:DevelopmentToken"] = null,
+            ["Aronia:Identity:Issuer"] = address.ToString(),
+            ["Aronia:Email:Sender"] = "none",
+            ["Aronia:Access:Grants:owner@example.com:Roles:0"] = "admin",
+            ["Kestrel:Endpoints:Issuer:Url"] = $"http://127.0.0.1:{port}",
+        });
+        var (link, _) = await host.Services.IssueRecoveryLinkAsync("owner@example.com", Ct);
+        Assert.StartsWith(address.ToString(), link, StringComparison.Ordinal);
+        using var browser = new SignInBrowser();
+
+        await browser.RegisterPasskeyAsync(new Uri(link), cancellationToken: Ct);
+
+        var names = Names(browser, address);
+        Assert.Contains("aronia_session", names);
+        Assert.DoesNotContain($"aronia_session_{port}", names);
+        var token = await browser.SessionTokenAsync(address, Ct);
+        Assert.False(string.IsNullOrEmpty((string?)token["access_token"]));
+        Assert.Equal("owner@example.com", (string?)token["user"]!["id"]);
+    }
+
+    [Theory]
+    [InlineData("__Host-session", "__Host- or __Secure- prefix")]
+    [InlineData("__Secure-session", "__Host- or __Secure- prefix")]
+    [InlineData("aronia session", "letters, digits")]
+    [InlineData("aronia_recover", "Aronia's other cookies")]
+    [InlineData("aronia_preview_s_1", "Aronia's other cookies")]
+    [InlineData("aronia_flow_x", "Aronia's other cookies")]
+    public async Task A_session_cookie_name_that_cannot_work_stops_the_host(string name, string reason)
+    {
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() => StartAsync(new Dictionary<string, string?> { ["Aronia:Identity:SessionCookie"] = name }));
+        Assert.Contains($"Aronia:Identity:SessionCookie ('{name}')", failure.ToString(), StringComparison.Ordinal);
+        Assert.Contains(reason, failure.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_blank_session_cookie_name_is_unset()
+    {
+        await using var host = await StartAsync(new Dictionary<string, string?> { ["Aronia:Identity:SessionCookie"] = " " });
+        using var browser = new SignInBrowser();
+
+        await SignInLocallyAsync(browser, host);
+
+        Assert.Contains($"aronia_session_{host.Address!.Port}", Names(browser, host.Address));
     }
 }

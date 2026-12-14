@@ -223,10 +223,24 @@ internal sealed partial class AroniaIdentityOptionsValidator(IOptions<AroniaHost
         {
             failures.Add($"Aronia:Identity:Issuer ('{options.Issuer}') must be an absolute http(s) URL without a query, fragment or user info: the host's public base URL.");
         }
-        if (options.SessionCookie is { } cookie && (!CookieName().IsMatch(cookie) || cookie.StartsWith("__Host-", StringComparison.OrdinalIgnoreCase) ||
-            cookie.StartsWith("__Secure-", StringComparison.OrdinalIgnoreCase)))
+        if (!string.IsNullOrWhiteSpace(options.SessionCookie))
         {
-            failures.Add($"Aronia:Identity:SessionCookie ('{cookie}') must be 1 to 64 letters, digits, dashes, dots and underscores, without a __Host- or __Secure- prefix.");
+            var cookie = options.SessionCookie;
+            if (!CookieName().IsMatch(cookie))
+            {
+                failures.Add($"Aronia:Identity:SessionCookie ('{cookie}') must be 1 to 64 letters, digits, dashes, dots and underscores.");
+            }
+            else if (cookie.StartsWith("__Host-", StringComparison.OrdinalIgnoreCase) || cookie.StartsWith("__Secure-", StringComparison.OrdinalIgnoreCase))
+            {
+                failures.Add($"Aronia:Identity:SessionCookie ('{cookie}') has a __Host- or __Secure- prefix: browsers drop such a cookie unless it is Secure, " +
+                    "and the session cookie is Secure only on https requests (a request over http behind a proxy would never keep its session). Use a name without the prefix.");
+            }
+            else if (OwnCookieNames.Any(n => cookie.Equals(n, StringComparison.OrdinalIgnoreCase)) ||
+                OwnCookiePrefixes.Any(p => cookie.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
+            {
+                failures.Add($"Aronia:Identity:SessionCookie ('{cookie}') is the name of one of Aronia's other cookies ({string.Join(", ", OwnCookieNames)}, " +
+                    $"or one starting with {string.Join(", ", OwnCookiePrefixes)}). Choose another name.");
+            }
         }
         if (options.AccessTokenLifetime <= TimeSpan.Zero || options.RefreshTokenLifetime <= TimeSpan.Zero || options.MaxConnectionLifetime <= TimeSpan.Zero || options.RefreshReuseGrace < TimeSpan.Zero ||
             options.InvitationLifetime <= TimeSpan.Zero || options.RecoveryLifetime <= TimeSpan.Zero || options.HandedLinkLifetime <= TimeSpan.Zero)
@@ -300,6 +314,11 @@ internal sealed partial class AroniaIdentityOptionsValidator(IOptions<AroniaHost
 
     [System.Text.RegularExpressions.GeneratedRegex("^[a-z0-9][a-z0-9-]{0,31}$")]
     private static partial System.Text.RegularExpressions.Regex ProviderName();
+
+    /// <summary>Aronia's other cookies, which the session cookie's configured name must not take.</summary>
+    private static readonly string[] OwnCookieNames = ["aronia_recover", "aronia_device", "aronia_oidc_external"];
+
+    private static readonly string[] OwnCookiePrefixes = ["aronia_preview", "aronia_flow_", "aronia_oauth_"];
 
     [System.Text.RegularExpressions.GeneratedRegex("^[A-Za-z0-9_.-]{1,64}$")]
     private static partial System.Text.RegularExpressions.Regex CookieName();
