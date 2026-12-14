@@ -466,6 +466,62 @@ describe("an asset's form", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("shows each entry as its row in the form's locale, else its invariant one, its fields from every row", async () => {
+    // The core answers a row per referring part's locale, an entry's invariant row first.
+    const inLocale = (locale: string | null, title: string, field: string, address: string): Json =>
+      use(ARTICLE, title, field, { locale, summary: row(ARTICLE, title, "article", null, { locale, status: "published", url: address }) });
+    const h = editorHost((call) => {
+      if (pathOf(call) === `${BASE}/entries/${IMG}/references`)
+        return { status: 200, body: { items: [inLocale(null, "Lakes", "hero", "/lakes"), inLocale("en", "Lakes of the north", "gallery[k2]", "/en/lakes")], next: null } };
+      return undefined;
+    });
+    renderAt(`/admin/entries/${IMG}`, h);
+    fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
+    const panel = await screen.findByTestId("where-used");
+    const link = await within(panel).findByRole("link", { name: "Lakes" });
+    expect(link.getAttribute("href")).toBe(`/admin/entries/${ARTICLE}`);
+    const items = within(panel).getAllByRole("listitem");
+    expect(items).toHaveLength(1);
+    expect(items[0]!.textContent).not.toContain("/en/lakes");
+    expect(items[0]!.textContent).toContain("In Hero image and Gallery");
+  });
+
+  it("shows each entry as its row in the form's locale for a localized asset, not its invariant or first row", async () => {
+    // A localized asset type, its form in nb; the core's order: the invariant row, then `en`, then `nb`.
+    const localized = {
+      ...(manifest as { [key: string]: Json }),
+      types: [
+        ...((manifest as { types: Json[] }).types),
+        { key: "poster", kind: "asset", name: "Poster", label: "Poster", assetKind: "image", localized: true, titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt text", nullable: true, localized: true }, { key: "blob", kind: "blob", required: true }] },
+      ],
+    };
+    const inLocale = (locale: string | null, title: string, field: string, address: string): Json =>
+      use(ARTICLE, title, field, { locale, summary: row(ARTICLE, title, "article", null, { locale, status: "published", url: address }) });
+    const h = editorHost((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: localized } };
+      if (path === `${BASE}/entries/${IMG}` && call.method === "GET") {
+        const entry = imageEntry({ alt: "Innsjø ved daggry", blob: file("aa".repeat(32), "lake.jpg", "image/jpeg") }, 2) as { [key: string]: Json };
+        return { status: 200, body: { ...entry, type: "poster", locale: "nb", sys: { ...(entry["sys"] as { [key: string]: Json }), locales: ["en", "nb"] } } };
+      }
+      if (path === `${BASE}/entries/${IMG}/references`)
+        return {
+          status: 200,
+          body: { items: [inLocale(null, "Lakes", "hero", "/lakes"), inLocale("en", "Lakes of the north", "gallery[k2]", "/en/lakes"), inLocale("nb", "Innsjøer i nord", "gallery[k2]", "/nb/innsjoer")], next: null },
+        };
+      return undefined;
+    });
+    renderAt(`/admin/entries/${IMG}?locale=nb`, h);
+    fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
+    const panel = await screen.findByTestId("where-used");
+    const link = await within(panel).findByRole("link", { name: "Innsjøer i nord" });
+    expect(link.getAttribute("href")).toBe(`/admin/entries/${ARTICLE}?locale=nb`);
+    const items = within(panel).getAllByRole("listitem");
+    expect(items).toHaveLength(1);
+    expect(items[0]!.textContent).toContain("/nb/innsjoer");
+    expect(items[0]!.textContent).toContain("In Hero image and Gallery");
+  });
+
   it("asks for where it is used in the changeset the tab works in", async () => {
     sessionStorage.setItem("aronia:working-in", CS);
     const h = editorHost((call) => {

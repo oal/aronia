@@ -2,6 +2,7 @@
 // POST /auth/session/token for a short-lived bearer token bound to it, refreshes it before it expires, and signs
 // out through POST /auth/signout with the session's CSRF value. Without a session it goes to /auth/signin?return=.
 import { forgetRecent } from "./model/recent.js";
+import { forgetWorkingIn } from "./model/workingIn.js";
 
 /** Who is signed in, as the session token answer says. */
 export interface SessionUser {
@@ -145,11 +146,12 @@ export class Session {
   }
 
   /**
-   * Signs out: what this browser remembers for the person goes first (the palette's recent entries), then the host ends
-   * the session and expires its tokens, and the browser goes to the sign-in page.
+   * Signs out: what this browser remembers for the person goes first (the palette's recent entries, the changeset the
+   * tab works in), then the host ends the session and expires its tokens, and the browser goes to the sign-in page.
    */
   async signOut(): Promise<void> {
     forgetRecent();
+    forgetWorkingIn();
     const csrf = this.current?.csrf ?? (await this.refresh()).csrf;
     const response = await this.env.fetch("/auth/signout", {
       method: "POST",

@@ -156,6 +156,10 @@ Then the loop is:
   MCP host's sign-in in development without an identity provider shows the sign-in page with "Continue as the local
   developer" beside the passkey button (straight through when `Aronia:Identity:BuiltInUsers` is false), and
   invitation and recovery emails go to the host's log (the development sender).
+- **Two projects at once.** Each project's `aronia dev` names its Postgres container after its directory; give the
+  second one another `--pg-port`, and its host and front end other ports (`aronia.json`'s local URL and `dev.webPort`). Browsers keep cookies per host
+  name, not per port, so in development the host puts its port in its sign-in cookies' names (`aronia_session_5280`,
+  [09](09-security.md#identity)), and signing in to one doesn't sign you out of the other.
 - **The seed is idempotent.** It is applied on first run, and `aronia seed` repairs it later. `aronia reset` drops
   and reseeds the database, and is refused unless the environment is `development` or `test`. As built (M5-B): `aronia
   seed` applies the seed plan through `plans.apply` (a second apply reports every step `unchanged` and publishes

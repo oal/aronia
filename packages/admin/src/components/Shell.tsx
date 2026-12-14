@@ -8,7 +8,7 @@ import { Icon, Mark } from "./icons.js";
 import { SECTIONS, type SectionPath } from "./sections.js";
 import { initials, PersonMenu, SignOutProblem, usePersonName, useSignOut } from "./PersonMenu.js";
 import { SiteSwitcher } from "./SiteSwitcher.js";
-import { WorkingInClosed, WorkingInSwitch, useWorkingState } from "./WorkingIn.js";
+import { WorkingInClosed, WorkingInLeft, WorkingInSwitch, useWorkingState } from "./WorkingIn.js";
 import { GlobalSearch } from "./CommandPalette.js";
 import { Button } from "./ui.js";
 
@@ -118,6 +118,7 @@ export function Frame({ children }: { children: ReactNode }) {
               <GlobalSearch />
             </div>
             <WorkingInClosed />
+            <WorkingInLeft />
           </header>
           <main ref={mainRef} id="main" className="app-main" tabIndex={-1}>
             {children}

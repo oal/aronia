@@ -1,7 +1,7 @@
 // Where an asset is used (docs/spec/13-admin.md#assets): the entries that reference it as the form's layer has them
 // (entries.whereUsed with the changeset, 20 references a page, "Show more" on the cursor), each entry once with its
-// title, type, status and the fields it uses it in, linked to its form. The core decides what the layer sees (other
-// changesets' drafts and deleted entries are left out).
+// title, type, status and the fields it uses it in (its row in the form's locale, else an invariant one), linked to
+// its form. The core decides what the layer sees (other changesets' drafts and deleted entries are left out).
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useApp } from "../app.js";
@@ -9,6 +9,7 @@ import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, EntryStatusBadge } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { fieldLabel, typeLabel, type FormModel } from "../model/form.js";
+import { usesByEntry } from "../model/uses.js";
 import type { EditorTarget } from "./session.js";
 
 interface UseRow {
@@ -32,24 +33,30 @@ export function WhereUsedPanel({ target, model }: { target: EditorTarget; model:
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.next ?? null,
   });
-  // Each referring entry once, in the order the pages give them, with the fields it uses the asset in.
-  const rows = new Map<string, UseRow>();
-  for (const item of query.data?.pages.flatMap((p) => p.items) ?? []) {
+  // Each referring entry once, in the order the pages give them, as the form's locale has it (the core answers a row per
+  // referring locale), with the fields it uses the asset in (from every row).
+  const items = query.data?.pages.flatMap((p) => p.items) ?? [];
+  const fields = new Map<string, string[]>();
+  for (const item of items) {
     const type = item.summary?.type ?? item.from.type;
     const top = item.path.split(/[.[]/)[0] ?? item.path;
     const field = model.types.get(type)?.fields.find((f) => f.key === top);
     const label = field ? fieldLabel(model, { type }, field) : top;
-    const row = rows.get(item.from.id) ?? {
-      id: item.from.id,
-      type,
+    const labels = fields.get(item.from.id) ?? [];
+    if (!labels.includes(label)) labels.push(label);
+    fields.set(item.from.id, labels);
+  }
+  const rows = new Map<string, UseRow>();
+  for (const [id, item] of usesByEntry(items, target.locale)) {
+    rows.set(id, {
+      id,
+      type: item.summary?.type ?? item.from.type,
       title: item.summary?.title ?? item.from.sys.title,
       status: item.summary?.status ?? (item.published ? "published" : "unpublished"),
       locale: item.summary?.locale ?? item.locale,
       url: item.summary?.url ?? item.from.sys.url,
-      fields: [],
-    };
-    if (!row.fields.includes(label)) row.fields.push(label);
-    rows.set(item.from.id, row);
+      fields: fields.get(id) ?? [],
+    });
   }
   const list = [...rows.values()];
   return (

@@ -99,6 +99,7 @@ public static class IdentityBuilderExtensions
             .AddCookie(IdentityEndpoints.ExternalScheme, cookie =>
             {
                 cookie.Cookie.Name = "aronia_oidc_external";
+                cookie.CookieManager = new PerPortCookieManager(new ChunkingCookieManager());
                 cookie.Cookie.HttpOnly = true;
                 cookie.Cookie.SameSite = SameSiteMode.Lax;
             })

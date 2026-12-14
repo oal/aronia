@@ -11,18 +11,21 @@
 // to the editor to follow (`onFollow`). Since M17-C the pane tells the page which of the form's fields it may edit in
 // place (`aronia:fields`) and hands the edits that come back (`aronia:edit`, for those fields and following a person's
 // activation in the frame where it adds anything) to the editor (`onEdit`), and says when the page loads again or the
-// frame goes away (`onPageLoad`, M17-C2), which ends an edit whose end never came. Holds no rule: what the token may show, and what the site renders, are the
+// frame goes away (`onPageLoad`, M17-C2), which ends an edit whose end never came. A changeset that no longer takes
+// edits has no preview: the pane says so, with the way back to the shared draft. Holds no rule: what the token may show, and what the site renders, are the
 // core's and the site's.
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { isAroniaError } from "@aronia-cms/client";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ToggleButton, ToggleButtonGroup } from "react-aria-components";
-import { useApp, useSite } from "../../app.js";
+import { useApp, useSite, useWorkingIn } from "../../app.js";
 import { useWorkingState } from "../../components/WorkingIn.js";
 import { Icon, type IconName } from "../../components/icons.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { Badge, Button, EmptyState, SelectField } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { typeLabel, type FormModel } from "../../model/form.js";
+import { usesByEntry } from "../../model/uses.js";
 import type { EditorTarget } from "../session.js";
 import type { PreviewPlace } from "../../api.js";
 import {
@@ -128,15 +131,13 @@ export function usePreviewPages(target: EditorTarget, enabled: boolean) {
     queryFn: () => api.call("entries.whereUsed", { entry: target.entry, limit: 200, ...(changeset ? { changeset } : {}), ...(target.locale ? { locale: target.locale } : {}) }),
   });
   const pages = useMemo(() => {
-    const seen = new Map<string, PreviewPage>();
-    for (const item of uses.data?.items ?? []) {
-      // The layer's references (the core leaves out other changesets'); a page with an address in it, once.
-      const url = item.summary?.url ?? item.from.sys.url;
-      if (!url || seen.has(item.from.id)) continue;
-      seen.set(item.from.id, { id: item.from.id, title: item.summary?.title ?? item.from.sys.title ?? t("entry.untitled"), type: item.from.type, path: sitePath(url) });
-    }
-    return [...seen.values()];
-  }, [uses.data, t]);
+    // The layer's references (the core leaves out other changesets'); a page with an address in it, once: its row in
+    // the form's locale, else its invariant row, else its first (a row comes back per referring locale, and another
+    // locale's address opens that locale's page, so it is only the last resort).
+    const urlOf = (item: NonNullable<typeof uses.data>["items"][number]) => item.summary?.url ?? item.from.sys.url ?? null;
+    const chosen = usesByEntry(uses.data?.items ?? [], target.locale, (item) => !!urlOf(item));
+    return [...chosen.values()].map((item): PreviewPage => ({ id: item.from.id, title: item.summary?.title ?? item.from.sys.title ?? t("entry.untitled"), type: item.from.type, path: sitePath(urlOf(item)!) }));
+  }, [uses.data, target.locale, t]);
   return { uses, pages };
 }
 
@@ -370,7 +371,9 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
   ];
 
   let body: ReactNode;
-  if (token.isError) {
+  if (token.isError && changeset !== null && isAroniaError(token.error) && token.error.reason === "changesetNotOpen") {
+    body = <PreviewClosed changeset={changeset} />;
+  } else if (token.isError) {
     body = (
       <div className="preview-state">
         <ProblemNotice error={token.error} />
@@ -504,6 +507,41 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
       </div>
       {body}
     </section>
+  );
+}
+
+/**
+ * The pane's changeset was published or abandoned, so it has no preview (`preview.createToken` answered
+ * `changesetNotOpen`): the frame is told (the switch's alert), and the pane says so with the way back to the shared
+ * draft (the switch's guarded move, so the open form is asked first).
+ */
+function PreviewClosed({ changeset }: { changeset: string }) {
+  const { t } = useI18n();
+  const client = useQueryClient();
+  const { setChangeset, noteClosed } = useWorkingIn();
+  const working = useWorkingState();
+  useEffect(() => {
+    noteClosed(changeset);
+    void client.invalidateQueries({ queryKey: ["changeset", changeset] });
+  }, [changeset, noteClosed, client]);
+  const title = working.changeset === changeset ? working.title : t("working.aChangeset");
+  return (
+    <div className="preview-state" data-testid="preview-closed">
+      <EmptyState icon="alert" title={t("preview.closed.title", { title })}>
+        {t("preview.closed.text")}
+      </EmptyState>
+      <Button
+        variant="primary"
+        onPress={() =>
+          void setChangeset(null).then((switched) => {
+            // The pane's content goes with the changeset: the focus goes to the page's main area, not the document.
+            if (switched) document.getElementById("main")?.focus();
+          })
+        }
+      >
+        {t("working.backToShared")}
+      </Button>
+    </div>
   );
 }
 

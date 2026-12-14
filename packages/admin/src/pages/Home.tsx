@@ -189,9 +189,11 @@ function RecentPanel() {
   const { t, lang } = useI18n();
   const { api } = useApp();
   // In a changeset (the working-in switch), the entries as that changeset has them.
-  const { changeset } = useWorkingIn();
+  const { changeset, checking } = useWorkingIn();
   const query = useQuery({
     queryKey: ["entries", "home", "recent", changeset],
+    // Not in a changeset the tab is still reading before it takes it up (it may be finished).
+    enabled: !checking,
     queryFn: () => api.call("entries.find", { editedBy: "me", sort: "-updatedAt", limit: 6, ...(changeset ? { changeset } : {}) }),
   });
   const schema = useQuery({ queryKey: ["schema"], queryFn: () => api.call("schema.get"), staleTime: 5 * 60_000 });
