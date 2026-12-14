@@ -422,7 +422,7 @@ that uses none of them has the same manifest as before.
 | `types[].name` | The C# type name, for generated type names (`Article`) |
 | `types[].kind` | `page` (routable), `entry`, *M2* `component` or *M2* `asset` |
 | `types[].localized` | The type's default for its fields (`[Localized]` on the type). |
-| `types[].titleField` | The key of the `[Title]` field, or `null` |
+| `types[].titleField` | The key of the `[Title]` field, or `null` (the entries are then named by their first text field with a value, [03](03-content-model.md#system-fields)) |
 | `types[].route` | Pages only (`null` otherwise): the route pattern as `tokens`, and `tree: true` when the pattern uses `parent`. Tokens: `parent`, `slug`, *M2* `literal:{segment}`, `field:{key}` (`field:{key}:{format}` for a date), `ref:{field}:{targetField}` (a segment from the entry a required reference points to) and `mount:{settingsType}:{field}` (the page a singleton's reference points to). Without a declared `Route`, a page's tokens are `["parent", "slug"]`. |
 | `types[].standalone` | *M2*, components only: `Standalone = true`, so the component type can also exist as a shared entry |
 | `types[].plural` | When declared: `Plural = "people"` on `[Page]`, `[Entry]`, `[Asset]` or `[Component]`, the name GraphQL gives the type's listing (a key-shaped word, `ARN0008` otherwise) |
@@ -566,7 +566,7 @@ applied manifest and the code's manifest.
 | Change a route pattern | `route` | Recomputes the route of every live page of the type through the publishing pipeline: collisions are refused, old paths become redirects, reference prefixes move in one row each. Switching between tree pages and a collection needs a migration. | Safe (old URLs redirect) |
 | Tighten a constraint, allowed types or nodes, enum members, tree rules or allowed sites | `alterField`, `alterType` | None: the plan lists the published entries the new rules refuse (`affected`, `affectedCount`; for a new `[Unique]`, the entries sharing a value); they keep their values until published again | Safe, except removed enum members and types (breaking) |
 | Make a type a singleton | `alterType` | Records each entry's singleton key; refused while a site has more than one (the entries are listed) | Safe |
-| Change computed values or the title field | `alterType` | Projects the type's published and draft documents again | Removing a computed value is breaking |
+| Change computed values or the title field; for a type without `[Title]`, change which text fields name its entries (add, remove, retire or reorder one, or give it a visibility or a permission) | `alterType` | Projects the type's published and draft documents again | Removing a computed value is breaking |
 | Change a site's fallback-routing mode or fallback chains | `alterSite` | Recomputes the site's routes (fallback routes appear or go) | Safe |
 | Add a visibility group, rename one (`RenamedFrom` on `[VisibilityGroup]`) | `addGroup`, `rename` | A rename rewrites entries' and read tokens' visibility under the new name | Safe |
 | Remove a visibility group | `prune` | Refused while an entry's visibility, a type, a field or a read token names it (the plan lists them; *as built (M20-A)*: entries, through the `groupInUse` check, and a type through the generator); never by dropping the level, so a schema change can't make content more public | Breaking for read tokens and front ends that name it |
@@ -743,7 +743,7 @@ The generator reports model errors at compile time. Examples:
 | `ARN0011` | A type declared with `[Page]` doesn't implement `IPage<Self>`, one declared with `[Entry]` doesn't implement `IEntry` (or is a page or an asset), one declared with `[Component]` doesn't implement `IComponent` (or is an entry), or one declared with `[Asset]` doesn't implement exactly one asset interface |
 | `ARN0012` | An optional field has no default the manifest can record (mark it `required`, make it nullable, or give it a constant initializer) |
 | `ARN0013` | A constraint doesn't apply to the field's kind (`[MaxLength]` on a number, `[MaxItems]` on a single value, `[Unique]` on rich text or inside a component, an invalid `[Pattern]`) |
-| `ARN0014` | `[Title]` is on a field that isn't text, or on more than one field |
+| `ARN0014` | `[Title]` is on a field that isn't text, on more than one field, or on a property that isn't a field (a `[Computed]` or get-only one) |
 | `ARN0015` | A field uses a reserved key (`slug` on a page) |
 | `ARN0016` | A content type can't be constructed (no accessible parameterless constructor, or a positional record) |
 | `ARN0017` | A site declaration is invalid (id, locales, URL strategy, or not a partial `ISite` class) |
@@ -764,6 +764,7 @@ The generator reports model errors at compile time. Examples:
 | `ARN0032` | *M11-A*: a labels file doesn't translate every `[Display]` text (a warning, one per file; the default text shows instead) |
 | `ARN0034` | *M19-B*: nothing renders a type of the model (a warning, in a project that has page templates, a 404 page or an error page): a page type without a `PageTemplate<T>`, or a component type without a `ComponentView<T>`, its own or an interface's. `[assembly: WithoutView(typeof(T))]` silences one |
 | `ARN0035` | *M19-B*: a path in an `[Include]` on a template or component view names no reference of the type, or goes more than three references deep |
+| `ARN0037` | A page or entry type, or a standalone component type, has no `[Title]` field (a suggestion, Info: nothing fails). It names the text fields its entries are named by instead ([03](03-content-model.md#system-fields)), or says they will be untitled when it has none. Singletons, inline-only component types and assets aren't reported |
 
 `ARN0034` and `ARN0035` come with `Aronia.Razor`, not `Aronia.Abstractions`: they run in the site's project, not the model's, and
 see the classes Razor generates ([07](07-frontend.md#templates-and-component-views)).

@@ -137,6 +137,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   is one in `schema.ts`). The editor is made with `injectCSS: false` and no extension may render a `style` attribute
   (the CSP); its CSS is in `styles.css`. A node view with inputs keeps what it last wrote in local state
   (`ComponentView`): TipTap draws the new node a microtask later and a controlled input loses its caret meanwhile.
+- The title rule exists twice, on purpose: `EntryLoader.Title` with `ContentTypeSchema.TitleFields` (core: the `[Title]`
+  field, else the first text field with a value that every reader gets) and `packages/admin/src/model/title.ts` (the
+  editor's heading follows the fields per keystroke). A change to one is a change to both and to
+  `tests/fixtures/titles/cases.json`, which both suites run (`TitleFixtureTests`, `title.test.ts`).
 - The slug rule exists twice, on purpose: `Routing.Slugify` (core) and `packages/admin/src/model/slug.ts` (the form's
   slug follows the title per keystroke). A change to one is a change to both and to `tests/fixtures/slugs/cases.json`,
   which both suites run (`SlugFixtureTests`, `slug.test.ts`).

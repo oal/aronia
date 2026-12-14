@@ -39,6 +39,31 @@ public sealed class SchemaPlannerTests
     }
 
     [Fact]
+    public void Without_a_title_field_other_text_fields_rebuild_the_titles()
+    {
+        // No [Title]: an entry is named by its first text field with a value, so another text field (or one hidden from
+        // readers) means other titles, and the documents are built again.
+        const string untitled = "\"titleField\": null";
+        var older = TestSchemas.With("sha256:older", ("\"titleField\": \"heading\"", untitled), (
+            """{ "key": "summary", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false },""", ""));
+        var newer = TestSchemas.With("sha256:newer", ("\"titleField\": \"heading\"", untitled));
+        var hidden = TestSchemas.With("sha256:hidden", ("\"titleField\": \"heading\"", untitled), (
+            "\"key\": \"summary\", \"kind\": \"text\",", "\"key\": \"summary\", \"visibility\": [\"nobody\"], \"kind\": \"text\","));
+
+        var added = SchemaPlanner.Plan(older, newer).Steps.Single(s => s.Kind == SchemaStepKind.AlterType);
+        Assert.True(added.ConsumerSafe);
+        Assert.True(added.ExpandCompatible);
+        Assert.Contains("'heading', 'summary', 'tagline'", added.Description, StringComparison.Ordinal);
+        Assert.Equal([SchemaActionKind.RebuildDocuments], added.Actions.Select(a => a.Kind));
+        Assert.Contains(SchemaPlanner.Plan(newer, hidden).Steps, s => s.Kind == SchemaStepKind.AlterType && s.Description.Contains("'heading', 'tagline'", StringComparison.Ordinal));
+
+        // With [Title] the other text fields don't name anything.
+        Assert.DoesNotContain(SchemaPlanner.Plan(TestSchemas.With("sha256:older", (
+            """{ "key": "summary", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false },""", "")), TestSchemas.Schema).Steps,
+            s => s.Kind == SchemaStepKind.AlterType);
+    }
+
+    [Fact]
     public void Making_a_field_required_is_supported_but_breaking_for_consumers()
     {
         var older = TestSchemas.With("sha256:older", (
