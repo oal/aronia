@@ -1024,7 +1024,10 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   client's `select` doesn't offer it yet, and GraphQL returns rich text whole). Expansion goes at most three levels deep (`badSelect` beyond) and costs one
   batched lookup per level. `hero:card:wide` adds `presets: { card, wide }` to an asset stub; preset names come from
   the manifest (`[ImagePreset]` on the model class, 04), and their URLs are the file's URL with `&preset=` (M6-A). Unknown fields,
-  presets and component types are `badSelect`, naming what is allowed.
+  presets and component types are `badSelect`, naming what is allowed. Where the type is learned only when the entry is
+  read (`resolve` by path or URL, an entry by id), a field is checked against every type the read may return, as in a
+  reference to several types or a listing of several: a field the found entry's type lacks is left out of it, and only a
+  field no such type has is `badSelect`. A catch-all route can so select `heading,author{name}` whatever page it lands on.
 - **`where`** takes bracket syntax over REST and the same structure as JSON (for batch): a field maps to a value
   (equality) or to operators; `and`/`or` take lists, `not` an object. Content fields must be `[Filterable]` in every
   queried type (a content-field filter needs `type`); values are typed by the field (`usage`/`badInput` otherwise).
