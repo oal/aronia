@@ -102,7 +102,16 @@ public sealed class AssistantState : IAdminAssistantInfo, IDisposable
 /// </summary>
 public sealed class PendingConfirmations(TimeProvider clock)
 {
-    internal sealed record Entry(string Operation, JsonObject Input, string Token, DateTimeOffset Expires);
+    /// <summary>
+    /// A dry run's token, with the call it answers and the calls the same answer made after it (<paramref name="Call"/>,
+    /// <paramref name="Rest"/>): after the person's answer the loop runs only those, so a history that changed them is refused.
+    /// </summary>
+    internal sealed record Entry(string Operation, JsonObject Input, string Token, DateTimeOffset Expires, JsonObject Call, IReadOnlyList<JsonObject> Rest)
+    {
+        /// <summary>Whether the conversation's open calls are the ones the host left waiting.</summary>
+        public bool Matches(IReadOnlyList<JsonObject> open) =>
+            open.Count == Rest.Count + 1 && JsonNode.DeepEquals(open[0], Call) && Rest.Select((c, i) => JsonNode.DeepEquals(open[i + 1], c)).All(same => same);
+    }
 
     private readonly ConcurrentDictionary<(Guid Session, string ToolCall), Entry> _entries = new();
 
@@ -118,6 +127,10 @@ public sealed class PendingConfirmations(TimeProvider clock)
         }
         _entries[(session, toolCall)] = entry;
     }
+
+    /// <summary>The live entry for a call, left in place.</summary>
+    internal Entry? Peek(Guid session, string toolCall) =>
+        _entries.TryGetValue((session, toolCall), out var entry) && entry.Expires > clock.GetUtcNow() ? entry : null;
 
     internal Entry? Take(Guid session, string toolCall) =>
         _entries.TryRemove((session, toolCall), out var entry) && entry.Expires > clock.GetUtcNow() ? entry : null;

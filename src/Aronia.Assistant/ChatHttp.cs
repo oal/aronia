@@ -116,8 +116,8 @@ public abstract class HttpChatClient : IChatClient
         var endpoint = new Uri((model.Endpoint is { Length: > 0 } configured ? configured : anthropic ? "https://api.anthropic.com/v1" : "https://api.openai.com/v1").TrimEnd('/') + "/");
         var http = new HttpClient(SafeHttp.CreateHandler(model.AllowPrivateNetwork || development, TimeSpan.FromSeconds(10))) { Timeout = options.RequestTimeout };
         return anthropic
-            ? new AnthropicChatClient(http, endpoint, model.Model!, model.ApiKey, model.MaxOutputTokens, model.Effort, options.CacheTtl)
-            : new OpenAIChatClient(http, endpoint, model.Model!, model.ApiKey, model.MaxOutputTokens, model.Effort);
+            ? new AnthropicChatClient(http, endpoint, model.Model!, model.ApiKey, model.MaxOutputTokens, model.Effort, options.CacheTtl) { IdleTimeout = options.StreamIdleTimeout }
+            : new OpenAIChatClient(http, endpoint, model.Model!, model.ApiKey, model.MaxOutputTokens, model.Effort) { IdleTimeout = options.StreamIdleTimeout };
     }
 
     /// <summary>The request body for a conversation: the bytes tests pin.</summary>
@@ -154,10 +154,49 @@ public abstract class HttpChatClient : IChatClient
             var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             throw new ModelProviderException($"The model provider ({Provider}) answered {(int)response.StatusCode}: {(text.Length > 300 ? text[..300] : text)}", response.StatusCode);
         }
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        await foreach (var update in ReadAsync(ServerSentEvents.ReadAsync(stream, cancellationToken), cancellationToken).ConfigureAwait(false))
+        await foreach (var update in ReadAsync(Watched(ServerSentEvents.ReadAsync(stream, idle.Token), idle, cancellationToken), cancellationToken).ConfigureAwait(false))
         {
             yield return update;
+        }
+    }
+
+    /// <summary>
+    /// How long the stream may send nothing (not even a keep-alive) before the answer counts as failed:
+    /// <c>HttpClient.Timeout</c> covers only the wait for the headers.
+    /// </summary>
+    public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(90);
+
+    /// <summary>The events, with <see cref="IdleTimeout"/> restarted before each: a stall becomes a provider failure.</summary>
+    private async IAsyncEnumerable<ServerSentEvent> Watched(IAsyncEnumerable<ServerSentEvent> events, CancellationTokenSource idle, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await using var reader = events.GetAsyncEnumerator(idle.Token);
+        while (true)
+        {
+            bool more;
+            idle.CancelAfter(IdleTimeout);
+            try
+            {
+                more = await reader.MoveNextAsync().ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new ModelProviderException($"The model provider ({Provider}) sent nothing for {IdleTimeout.TotalSeconds:0} seconds.");
+            }
+            catch (IOException) when (idle.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                throw new ModelProviderException($"The model provider ({Provider}) sent nothing for {IdleTimeout.TotalSeconds:0} seconds.");
+            }
+            finally
+            {
+                idle.CancelAfter(Timeout.InfiniteTimeSpan);
+            }
+            if (!more)
+            {
+                yield break;
+            }
+            yield return reader.Current;
         }
     }
 
@@ -224,6 +263,33 @@ public abstract class HttpChatClient : IChatClient
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// A tool call from the input text the model streamed: arguments when it is a JSON object (or empty), otherwise no
+    /// arguments and the parse failure in <see cref="FunctionCallContent.Exception"/>, which the loop answers instead of running it.
+    /// </summary>
+    protected static FunctionCallContent Call(string id, string name, string input)
+    {
+        if (input.Trim().Length == 0)
+        {
+            return new FunctionCallContent(id, name, new Dictionary<string, object?>());
+        }
+        try
+        {
+            if (JsonNode.Parse(input) is JsonObject arguments)
+            {
+                return new FunctionCallContent(id, name, Conversation.Arguments(arguments));
+            }
+        }
+        catch (JsonException)
+        {
+            // Below.
+        }
+        return new FunctionCallContent(id, name, new Dictionary<string, object?>())
+        {
+            Exception = new InvalidDataException($"The input wasn't a JSON object: {(input.Length > 200 ? input[..200] + "…" : input)}"),
+        };
     }
 
     protected static long Long(JsonNode? node) => node is JsonValue value && value.TryGetValue<long>(out var number) ? number : 0;

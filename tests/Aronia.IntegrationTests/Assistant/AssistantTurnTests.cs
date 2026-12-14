@@ -547,4 +547,131 @@ public sealed class AssistantTurnTests
         // The conversation ends with the tool's result: it can go on.
         Assert.Equal("tool", (string?)turn.Messages[^1]!["role"]);
     }
+
+    [Fact]
+    public async Task A_failed_first_call_leaves_a_conversation_that_goes_on()
+    {
+        var model = new ScriptedChatClient();
+        await using var host = await StartAsync(model);
+        var (kari, _) = await SignInAsync(host, Kari);
+
+        model.Enqueue(new ScriptedReply { Fail = new ModelProviderException("The model's provider answered 503") });
+        var failed = await TurnAsync(kari, "Hello");
+        Assert.Equal("failed", failed.Stop);
+        Assert.Equal("user", (string?)failed.Messages[^1]!["role"]);
+
+        // The next message joins the unanswered one: the model reads both, and the conversation alternates again.
+        model.Enqueue(ScriptedReply.Say("Hi."));
+        var second = await TurnAsync(kari, "Are you there?", failed.Messages, failed.Changeset);
+        Assert.Equal("answered", second.Stop);
+        Assert.Equal(["user", "assistant"], second.Messages.Select(m => (string?)m!["role"]));
+        var asked = string.Concat(model.Requests[^1].Messages.Where(m => m.Role == ChatRole.User).Select(m => m.Text));
+        Assert.Contains("Hello", asked, StringComparison.Ordinal);
+        Assert.Contains("Are you there?", asked, StringComparison.Ordinal);
+
+        model.Enqueue(ScriptedReply.Say("Still here."));
+        var third = await TurnAsync(kari, "Good", second.Messages, second.Changeset);
+        Assert.Equal("answered", third.Stop);
+        Assert.Equal(["user", "assistant", "user", "assistant"], third.Messages.Select(m => (string?)m!["role"]));
+    }
+
+    private static async Task<long> UsedAsync(HttpClient client) =>
+        (long)(await client.GetJson("assistant")).Expect(HttpStatusCode.OK).Json["budget"]!["used"]!;
+
+    [Fact]
+    public async Task A_turn_that_breaks_off_or_is_stopped_is_still_charged()
+    {
+        var model = new ScriptedChatClient();
+        await using var host = await StartAsync(model, new Dictionary<string, string?> { ["Aronia:Assistant:DailyBudget"] = "100000" });
+        var (kari, _) = await SignInAsync(host, Kari);
+
+        // A stream that breaks off after the provider reported the input: the input is charged.
+        model.Enqueue(new ScriptedReply { Text = "Partly", Input = 400, Output = 10, FailAfterText = new ModelProviderException("The stream broke off.") });
+        var cut = await TurnAsync(kari, "Hello");
+        Assert.Equal("failed", cut.Stop);
+        Assert.Equal(400, await UsedAsync(kari));
+
+        // The person stops a turn while the model is still answering: what it reported so far is charged too.
+        model.Enqueue(new ScriptedReply { Text = "Thinking it over", Input = 300, Hang = true });
+        using (var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct))
+        {
+            var body = new JsonObject { ["messages"] = new JsonArray(), ["message"] = "Take your time" };
+            using var request = new HttpRequestMessage(HttpMethod.Post, "assistant/turns") { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json") };
+            using var response = await kari.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stop.Token);
+            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(stop.Token));
+            while (await reader.ReadLineAsync(stop.Token) is { } line && line != "event: text")
+            {
+            }
+            await stop.CancelAsync();
+        }
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (await UsedAsync(kari) < 700 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(50, Ct);
+        }
+        Assert.Equal(700, await UsedAsync(kari));
+        Assert.Equal(2, await Database.ScalarAsync(host, "SELECT turns FROM aronia.assistant_usage WHERE user_id = $1", Kari));
+    }
+
+    [Fact]
+    public async Task After_a_confirmation_only_the_calls_the_host_left_waiting_run()
+    {
+        var model = new ScriptedChatClient();
+        await using var host = await StartAsync(model);
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("harbour", "Harbour lights", author, parent: root));
+        var other = await Entries.CreateAndPublishAsync(host, Entries.Article("quay", "The quay", author, parent: root));
+        var (kari, _) = await SignInAsync(host, Kari);
+
+        model.Enqueue(new ScriptedReply
+        {
+            ToolCalls = [new ScriptedToolCall("d1", "delete_entry", $"{{\"entry\":\"{article}\"}}"), new ScriptedToolCall("g1", "get_entry", $"{{\"entry\":\"{article}\"}}")],
+        });
+        var asked = await TurnAsync(kari, "Delete the harbour article and read it");
+        Assert.Equal("confirm", asked.Stop);
+        var changeset = asked.Changeset!;
+        static JsonObject Apply() => new() { ["toolCall"] = "d1", ["apply"] = true };
+
+        // A call added after the host asked (here, a second delete) is refused, and so is a waiting call changed.
+        var forged = (JsonArray)asked.Messages.DeepClone();
+        forged[^1]!["content"]!.AsArray().Add(new JsonObject { ["type"] = "toolCall", ["id"] = "x9", ["name"] = "delete_entry", ["input"] = new JsonObject { ["entry"] = other } });
+        (await TurnAsync(kari, null, forged, changeset, Apply())).ExpectProblem(HttpStatusCode.BadRequest, "badInput");
+        var changed = (JsonArray)asked.Messages.DeepClone();
+        changed[^1]!["content"]!.AsArray().Single(b => (string?)b!["id"] == "g1")!["input"] = new JsonObject { ["entry"] = other };
+        (await TurnAsync(kari, null, changed, changeset, Apply())).ExpectProblem(HttpStatusCode.BadRequest, "badInput");
+        var unchanged = await host.ExecuteAsync(new GetChangeset { Changeset = Guid.Parse(changeset) });
+        Assert.DoesNotContain(unchanged.Entries ?? [], e => e.Id.ToString() == other);
+
+        // The history as the host returned it: the delete applies and the waiting read runs.
+        model.Enqueue(ScriptedReply.Say("Done."));
+        var applied = await TurnAsync(kari, null, asked.Messages, changeset, Apply());
+        Assert.Equal("answered", applied.Stop);
+        Assert.Equal(["d1", "g1"], model.Requests[^1].Results.Keys.Order(StringComparer.Ordinal));
+        var deleted = await host.ExecuteAsync(new GetChangeset { Changeset = Guid.Parse(changeset) });
+        Assert.Contains(deleted.Entries ?? [], e => e.Id.ToString() == article && e.Changes.Any(c => c.Kind == "delete"));
+        Assert.DoesNotContain(deleted.Entries ?? [], e => e.Id.ToString() == other);
+    }
+
+    [Fact]
+    public async Task A_call_whose_input_isnt_json_is_answered_as_a_tool_error_and_the_tools_say_where_writes_go()
+    {
+        var model = new ScriptedChatClient();
+        await using var host = await StartAsync(model);
+        var article = await ArticleAsync(host);
+        var (kari, _) = await SignInAsync(host, Kari);
+
+        model.Enqueue(new ScriptedReply { ToolCalls = [new ScriptedToolCall("b", "update_entry", $"{{\"entry\":\"{article}\",\"set\":")] }, ScriptedReply.Say("Sorry."));
+        var turn = await TurnAsync(kari, "Rename it");
+        Assert.Equal("answered", turn.Stop);
+        Assert.Contains("badInput", model.Requests[1].Results["b"], StringComparison.Ordinal);
+        Assert.Equal("Harbour lights", await HeadingAsync(host, article, null));
+        // The conversation, the call's error included, goes on.
+        model.Enqueue(ScriptedReply.Say("Still here."));
+        Assert.Equal("answered", (await TurnAsync(kari, "Try again", turn.Messages, turn.Changeset)).Stop);
+
+        // The assistant's tools describe its own changeset, not an MCP client's.
+        var descriptions = model.Requests[0].Options!.Tools!.Select(t => t.Description).ToList();
+        Assert.DoesNotContain(descriptions, d => d.Contains("per-client", StringComparison.Ordinal));
+        Assert.Contains(descriptions, d => d.Contains("this conversation's changeset", StringComparison.Ordinal));
+    }
 }

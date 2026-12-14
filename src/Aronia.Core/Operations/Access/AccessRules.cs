@@ -64,6 +64,14 @@ public static class Permissions
     public static IReadOnlyList<string> Explicit { get; } = [SyncReadPersonalData, ContentBackdate];
 
     /// <summary>
+    /// The permissions that give no rights over content or people (<see cref="AssistantUse"/>: the assistant acts as the
+    /// person, within their own permissions). Granting a role and acting on another user's access don't require the actor
+    /// to hold them (docs/spec/09-security.md#permissions), so a custom role that grants <c>editor</c> or <c>author</c>
+    /// without them keeps working.
+    /// </summary>
+    public static IReadOnlyList<string> NoRights { get; } = [AssistantUse];
+
+    /// <summary>
     /// The built-in permissions that administer the platform rather than content: a limited grant
     /// (docs/spec/09-security.md#grant-limits-m21) never gives them, since none of them is about an entry.
     /// </summary>

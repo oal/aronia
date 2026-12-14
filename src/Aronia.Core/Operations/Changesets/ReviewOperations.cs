@@ -417,7 +417,7 @@ public static class ChangesetReviews
             var written = ctx.WrittenChangesets.TryGetValue(id, out var approved);
             if (written)
             {
-                await ctx.Content.RecordAuthorsAsync([new ChangesetAuthorRow(id, ctx.Actor.Kind, ctx.Actor.Id, ctx.Actor.Agent, ctx.Now) { Client = ctx.Actor.Client }], ct).ConfigureAwait(false);
+                await ctx.Content.RecordAuthorsAsync([new ChangesetAuthorRow(id, ctx.Actor.Kind, ctx.Actor.Id, ctx.Actor.Agent, ctx.Now) { Client = ctx.Actor.AuthorClient }], ct).ConfigureAwait(false);
             }
             if (!(approved || ctx.ChangedChangesets.Contains(id)) || changeset.State != ChangesetStates.Approved)
             {

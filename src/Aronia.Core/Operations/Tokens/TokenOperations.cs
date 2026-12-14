@@ -731,6 +731,7 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
                 Agent = row.Agent, Permissions = AccessRules.Effective(granted, row.Scopes), TokenId = row.Id, TokenExpiresAt = row.ExpiresAt, UserSince = userAccess?.Since,
                 Grants = grants is null ? null : AccessRules.EffectiveGrants(grants, access.AllRoles, row.Scopes),
                 SessionId = (string?)row.Details["session"] is { } boundTo && Guid.TryParse(boundTo, out var sessionId) ? sessionId : null,
+                RegisteredClient = row.Kind == TokenKinds.OAuth,
             };
     }
 

@@ -55,7 +55,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   shared with the pane (`editor/preview/frame.ts`), editing on the page through `usePageEdits` (`pageEdits.ts`), `aronia:point`
   in the overlay; `E2E_ONLY=m22a` runs its admin flow. M22-B's core half is built: `[McpTool(Assistant = true)]` marks the
   assistant's tools (`list_tree` on `sites.tree` among them, `GET /operations`' `mcpTool.assistant`), `assistant.use`,
-  `Actor.AssistantClient` (the person's own leases don't count against it, `EditLeases.Own`; the property suite's
+  `Actor.AssistantClient` with `Actor.Assistant`, a flag only the assistant's own actor sets (never a token's name; tests
+  mark one with `TransformActors`; the person's own leases don't count against it, `EditLeases.Own`; the property suite's
   `assistantWriter` run), `Actor.WithholdsPersonalData` (`EntryLoader.Withhold`, `withheld` on entry and version reads),
   `changesets.list`'s `authorClient` (`changeset_authors.clients`), `AssistantRules` and the `assistant` rate policy
   (`AssistantCoreTests`). The package is built too (`Aronia.Assistant`, `AddAssistant()`: `AssistantEndpoints` with the

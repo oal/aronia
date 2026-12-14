@@ -180,9 +180,34 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
     /// </summary>
     public const string AssistantClient = "aronia-assistant";
 
-    /// <summary>Whether this actor is the admin assistant acting for its user (<see cref="AssistantClient"/>).</summary>
+    /// <summary>
+    /// Set by <c>Aronia.Assistant</c> only, where it builds its actor from the person's session (never from a token's name
+    /// or client, which anyone can call <see cref="AssistantClient"/>), and never stored.
+    /// </summary>
     [JsonIgnore]
-    public bool IsAssistant => Kind == ActorKind.User && Client == AssistantClient;
+    public bool Assistant { get; init; }
+
+    /// <summary>Whether this actor is the admin assistant acting for its user (<see cref="Assistant"/>).</summary>
+    [JsonIgnore]
+    public bool IsAssistant => Assistant && Kind == ActorKind.User;
+
+    /// <summary>
+    /// The actor's client came from a registration (an OAuth client's token, first party or not), not from a name a token was
+    /// given: set by the token authenticator. Only such clients (and service clients and the assistant) are recorded as a
+    /// changeset author's (<see cref="AuthorClient"/>).
+    /// </summary>
+    [JsonIgnore]
+    public bool RegisteredClient { get; init; }
+
+    /// <summary>
+    /// The client recorded in <c>changeset_authors.clients</c> for this actor's writes (<c>changesets.list</c>'s
+    /// <c>authorClient</c>): a service's, a registered OAuth client's, or the assistant's; never a personal token's name.
+    /// </summary>
+    [JsonIgnore]
+    public string? AuthorClient =>
+        IsAssistant ? AssistantClient
+        : Kind == ActorKind.Service || RegisteredClient ? Client
+        : null;
 
     /// <summary>The actor as recorded in the event log and on versions.</summary>
     public ActorRef ToRef() => new(Kind, Id, Client) { Origin = Origin };

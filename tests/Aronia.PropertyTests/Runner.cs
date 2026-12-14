@@ -36,8 +36,8 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             ? _writer ??= host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(OwnEntriesWriter, "Nora", ["content:read", "content:write", "content:publish", "content:delete"],
                 CancellationToken.None))
         : assistantWriter
-            // The local developer through the admin assistant's client (not flagged an agent here, so its writes go where the
-            // person's would: the model's targets are the same; the lease rule is the client's).
+            // The local developer as the admin assistant (the host started with assistant: true flags this client's actors;
+            // not an agent here, so its writes go where the person's would: the model's targets are the same).
             ? _writer ??= host.CreateAuthoringClient(await TokenAsync(Operations.Actor.AssistantClient, agent: false))
         : host.Authoring;
 
@@ -1077,8 +1077,19 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
     }
 
     /// <summary>A starting point for <see cref="AroniaTestHost"/> with the test model's sites, the other editor granted, and leases blocking or not.</summary>
-    public static Task<AroniaTestHost> StartHostAsync(bool blockingLeases = false) =>
-        AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), configuration: new Dictionary<string, string?>
+    /// <param name="assistant">
+    /// Requests through a token whose client is <see cref="Operations.Actor.AssistantClient"/> sign in as the admin assistant
+    /// (<see cref="Operations.Actor.Assistant"/>), which no token gives outside tests.
+    /// </param>
+    public static Task<AroniaTestHost> StartHostAsync(bool blockingLeases = false, bool assistant = false) =>
+        AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<DocsSite>();
+            if (assistant)
+            {
+                cms.Services.TransformActors(a => a.Kind == Operations.ActorKind.User && a.Client == Operations.Actor.AssistantClient ? a with { Assistant = true } : a);
+            }
+        }, configuration: new Dictionary<string, string?>
         {
             [$"Aronia:Access:Grants:{OtherEditor}:Roles:0"] = "editor",
             [$"Aronia:Access:Grants:{OwnEntriesWriter}:Roles:0"] = "editor",

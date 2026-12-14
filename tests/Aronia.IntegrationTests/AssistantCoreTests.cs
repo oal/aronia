@@ -45,6 +45,7 @@ public sealed class AssistantCoreTests
         Actor.ForUser(user, host.Services.GetRequiredService<AccessOptions>(), ["content:read", "content:write"], Actor.AssistantClient) with
         {
             Agent = true,
+            Assistant = true,
             WithholdsPersonalData = withhold,
         };
 
@@ -204,6 +205,59 @@ public sealed class AssistantCoreTests
         Assert.Contains(hers, Ids((await kari.GetJson("changesets?author=me")).Expect(HttpStatusCode.OK).Json));
         var blank = (await kari.GetJson("changesets?authorClient=%20")).Expect(HttpStatusCode.BadRequest).Json;
         Assert.Equal("/authorClient", (string?)blank["errors"]![0]!["pointer"]);
+    }
+
+    [Fact]
+    public async Task A_token_named_like_the_assistant_isnt_the_assistant_and_a_personal_tokens_name_isnt_an_author_client()
+    {
+        await using var host = await StartAsync();
+        var (article, changeset) = await LeasedArticleAsync(host);
+        using var kari = await ClientAsync(host, Kari);
+        // An agent acting for Kari under the assistant's client name: only Aronia.Assistant's actor is the assistant, so her
+        // lease warns it as it warns any other agent.
+        var lookalike = Actor.ForUser(Kari, host.Services.GetRequiredService<AccessOptions>(), ["content:read", "content:write"], Actor.AssistantClient) with { Agent = true };
+        Assert.False(lookalike.IsAssistant);
+        (await kari.PostJson($"entries/{article}/leases", new JsonObject { ["locale"] = "en", ["changeset"] = changeset.ToString() })).Expect(HttpStatusCode.OK);
+        var warned = await AsAsync(host, lookalike, Heading(article, changeset, "Lookalike"));
+        Assert.Contains(warned.Warnings, w => w.Code == "leasedBy");
+
+        // A personal token Kari named after the assistant's client writes a changeset of its own: it isn't listed as the
+        // assistant's, and no personal token's name is recorded as a client (only OAuth and service clients, and the assistant).
+        using var named = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Kari, Actor.AssistantClient, ["content:read", "content:write"], Ct));
+        var its = (string)(await named.PostJson("changesets", new JsonObject { ["title"] = "Named" })).Expect(HttpStatusCode.Created).Json["id"]!;
+        (await named.PostJson($"changesets/{its}/entries", new JsonObject { ["entry"] = article.ToString() })).Expect(HttpStatusCode.OK);
+        static List<string> Ids(JsonNode list) => [.. list["items"]!.AsArray().Select(i => (string)i!["id"]!)];
+        Assert.Empty(Ids((await kari.GetJson("changesets?authorClient=aronia-assistant")).Expect(HttpStatusCode.OK).Json));
+        // Nor is any personal token's name recorded as a client: only OAuth and service clients, and the assistant.
+        Assert.Equal(0L, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.changeset_authors WHERE cardinality(clients) > 0"));
+    }
+
+    [Theory]
+    [InlineData("editor")]
+    [InlineData("author")]
+    public async Task A_custom_role_without_assistant_use_still_grants_editor_and_author(string role)
+    {
+        const string lead = "lead@example.com";
+        string[] permissions =
+        [
+            Permissions.ContentRead, Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete,
+            Permissions.ContentVisibility, Permissions.ChangesetsApprove, Permissions.AssetsUpload,
+            Permissions.UsersManage, Permissions.RolesManage,
+        ];
+        var configuration = new Dictionary<string, string?> { [$"Aronia:Access:Grants:{lead}:Roles:0"] = "lead" };
+        foreach (var (permission, i) in permissions.Select((p, i) => (p, i)))
+        {
+            configuration[$"Aronia:Access:Roles:lead:{i}"] = permission;
+        }
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>(), configuration: configuration);
+        var now = host.Clock.GetUtcNow();
+        await Database.ExecuteAsync(host, "INSERT INTO aronia.users (id, email, name, created_at) VALUES ($1, $1, $1, $2)", "new@example.com", now);
+        var access = host.Services.GetRequiredService<AccessOptions>();
+
+        // assistant.use gives nothing beyond the person's own rights, so a granter needn't hold it.
+        var user = await host.Executor.ExecuteAsync(new Operations.Users.SetUserRoles { User = "new@example.com", Roles = [role] },
+            new ExecutionOptions(Actor.ForUser(lead, access, ["admin"])), Ct);
+        Assert.Equal(role, user.Roles.Single().Role);
     }
 
     private static UpdateEntry Heading(Guid article, Guid changeset, string heading, string locale = "en") =>

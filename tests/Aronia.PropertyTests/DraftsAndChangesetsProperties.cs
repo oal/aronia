@@ -63,7 +63,7 @@ public sealed class DraftsAndChangesetsProperties
     [Fact]
     public async Task The_assistant_is_not_held_back_by_its_persons_own_leases()
     {
-        await using var host = await ProgramRunner.StartHostAsync(blockingLeases: true);
+        await using var host = await ProgramRunner.StartHostAsync(blockingLeases: true, assistant: true);
         var runner = new ProgramRunner(host, blockingLeases: true, assistantWriter: true);
 
         await Programs.Program.SampleAsync(

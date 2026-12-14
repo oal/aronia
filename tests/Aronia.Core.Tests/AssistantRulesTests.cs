@@ -57,11 +57,16 @@ public sealed partial class AssistantRulesTests
     }
 
     [Fact]
-    public void The_assistants_actor_is_a_user_through_its_own_client()
+    public void The_assistant_is_the_flag_its_own_actor_sets_never_a_client_name()
     {
         Assert.Equal("aronia-assistant", Actor.AssistantClient);
-        Assert.True(new Actor(ActorKind.User, "kari@example.com", "Kari", Actor.AssistantClient, ["*"]).IsAssistant);
-        Assert.False(new Actor(ActorKind.User, "kari@example.com", "Kari", "aronia-admin", ["*"]).IsAssistant);
-        Assert.False(new Actor(ActorKind.Service, "bot", "Bot", Actor.AssistantClient, ["*"]).IsAssistant);
+        // A client named like the assistant's (a personal token's name, say) isn't the assistant.
+        Assert.False(new Actor(ActorKind.User, "kari@example.com", "Kari", Actor.AssistantClient, ["*"]).IsAssistant);
+        Assert.True((new Actor(ActorKind.User, "kari@example.com", "Kari", Actor.AssistantClient, ["*"]) with { Assistant = true }).IsAssistant);
+        // The client an author is recorded through: the assistant, an OAuth or service client, never a personal token's name.
+        Assert.Equal(Actor.AssistantClient, (new Actor(ActorKind.User, "kari@example.com", "Kari", "anything", ["*"]) with { Assistant = true }).AuthorClient);
+        Assert.Null(new Actor(ActorKind.User, "kari@example.com", "Kari", "Kari's laptop", ["*"]).AuthorClient);
+        Assert.Equal("claude", (new Actor(ActorKind.User, "kari@example.com", "Kari", "claude", ["*"]) with { RegisteredClient = true }).AuthorClient);
+        Assert.False((new Actor(ActorKind.Service, "bot", "Bot", Actor.AssistantClient, ["*"]) with { Assistant = true }).IsAssistant);
     }
 }

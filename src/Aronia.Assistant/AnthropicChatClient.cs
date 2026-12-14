@@ -92,7 +92,12 @@ public sealed class AnthropicChatClient(HttpClient http, Uri endpoint, string mo
         writer.WriteEndObject();
     }
 
-    private static bool Renders(AIContent content) => content is TextContent or TextReasoningContent or FunctionCallContent or FunctionResultContent;
+    /// <summary>What goes into a request: never thinking without a signature (the API refuses it), nor any other content.</summary>
+    private static bool Renders(AIContent content) => content switch
+    {
+        TextReasoningContent reasoning => reasoning.AdditionalProperties?.ContainsKey(Conversation.RedactedKey) == true || reasoning.ProtectedData is { Length: > 0 },
+        _ => content is TextContent or FunctionCallContent or FunctionResultContent,
+    };
 
     private void CacheControl(Utf8JsonWriter writer)
     {
@@ -121,7 +126,7 @@ public sealed class AnthropicChatClient(HttpClient http, Uri endpoint, string mo
             case TextReasoningContent reasoning:
                 writer.WriteString("type", "thinking");
                 writer.WriteString("thinking", reasoning.Text);
-                writer.WriteString("signature", reasoning.ProtectedData ?? "");
+                writer.WriteString("signature", reasoning.ProtectedData);
                 break;
             case FunctionCallContent call:
                 writer.WriteString("type", "tool_use");
@@ -163,8 +168,11 @@ public sealed class AnthropicChatClient(HttpClient http, Uri endpoint, string mo
     {
         var blocks = new Dictionary<long, Block>();
         long input = 0, cacheWrite = 0, cacheRead = 0, output = 0;
+        // What message_start reported, sent at once (so a turn stopped or failed later is still charged), and the rest at the end.
+        (long Input, long CacheWrite, long CacheRead, long Output) sent = default;
         string? stop = null;
         string? id = null;
+        var complete = false;
         await foreach (var sse in events.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             if (Parse(sse.Data) is not { } data)
@@ -181,6 +189,8 @@ public sealed class AnthropicChatClient(HttpClient http, Uri endpoint, string mo
                         cacheWrite = Long(started["cache_creation_input_tokens"]);
                         cacheRead = Long(started["cache_read_input_tokens"]);
                         output = Long(started["output_tokens"]);
+                        sent = (input, cacheWrite, cacheRead, output);
+                        yield return new ChatResponseUpdate(ChatRole.Assistant, [new UsageContent(Usage(input, cacheWrite, cacheRead, output))]) { ResponseId = id };
                     }
                     break;
                 case "content_block_start":
@@ -226,8 +236,7 @@ public sealed class AnthropicChatClient(HttpClient http, Uri endpoint, string mo
                         switch (done.Type)
                         {
                             case "tool_use":
-                                var arguments = done.Text.Length == 0 ? new JsonObject() : Parse(done.Text.ToString()) ?? new JsonObject();
-                                yield return Update(id, new FunctionCallContent(done.Id ?? "", done.Name ?? "", Conversation.Arguments(arguments)));
+                                yield return Update(id, Call(done.Id ?? "", done.Name ?? "", done.Text.ToString()));
                                 break;
                             case "thinking":
                                 yield return Update(id, new TextReasoningContent(done.Text.ToString()) { ProtectedData = done.Signature });
@@ -248,11 +257,20 @@ public sealed class AnthropicChatClient(HttpClient http, Uri endpoint, string mo
                         cacheRead = usage["cache_read_input_tokens"] is null ? cacheRead : Long(usage["cache_read_input_tokens"]);
                     }
                     break;
+                case "message_stop":
+                    complete = true;
+                    break;
                 case "error":
                     throw new ModelProviderException($"The model provider (anthropic) failed mid-answer: {(string?)data["error"]?["type"]}: {(string?)data["error"]?["message"]}");
             }
         }
-        yield return new ChatResponseUpdate(ChatRole.Assistant, [new UsageContent(Usage(input, cacheWrite, cacheRead, output))])
+        yield return new ChatResponseUpdate(ChatRole.Assistant,
+            [new UsageContent(Usage(input - sent.Input, cacheWrite - sent.CacheWrite, cacheRead - sent.CacheRead, output - sent.Output))]) { ResponseId = id };
+        if (!complete)
+        {
+            throw new ModelProviderException("The model provider (anthropic) ended the answer before message_stop: the connection was cut.");
+        }
+        yield return new ChatResponseUpdate(ChatRole.Assistant, [])
         {
             ResponseId = id,
             FinishReason = stop switch

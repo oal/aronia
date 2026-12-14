@@ -72,9 +72,20 @@ public sealed partial class AssistantTools
                 properties["select"] = new JsonObject { ["type"] = "string", ["description"] = "Only these fields (comma-separated), returned whole." };
             }
             var element = JsonSerializer.SerializeToElement(schema, AssistantJsonContext.Default.JsonObject);
-            _tools[tool.Name] = new ToolEntry(AIFunctionFactory.CreateDeclaration(tool.Name, tool.Description ?? operation.Metadata.Summary, element), operation);
+            _tools[tool.Name] = new ToolEntry(AIFunctionFactory.CreateDeclaration(tool.Name, Describe(tool.Description ?? operation.Metadata.Summary), element), operation);
         }
     }
+
+    /// <summary>
+    /// A tool's description for the assistant: the MCP tools' text, where it tells an agent it chooses its changeset (its
+    /// per-client one, a named one or shared) said as the assistant's case, its conversation's changeset. The same text
+    /// every time, so the cached prefix stays stable.
+    /// </summary>
+    internal static string Describe(string description) =>
+        PerClient().Replace(description, "this conversation's changeset");
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"your per-client changeset unless you name a changeset or target shared(; the result's target says which)?")]
+    private static partial System.Text.RegularExpressions.Regex PerClient();
 
     /// <summary>The tool declarations, sorted by name.</summary>
     public IReadOnlyList<AITool> Declarations => [.. _tools.Values.Select(t => (AITool)t.Declaration)];

@@ -81,6 +81,14 @@ public sealed class ScriptedChatClient : IChatClient
         {
             throw failure;
         }
+        // The input first, as a provider reports it when the answer starts; the output with the end.
+        yield return new ChatResponseUpdate(ChatRole.Assistant, [new UsageContent(new UsageDetails
+        {
+            InputTokenCount = reply.Input + reply.CacheRead + reply.CacheWrite,
+            CachedInputTokenCount = reply.CacheRead,
+            OutputTokenCount = 0,
+            AdditionalCounts = new() { ["CacheCreationInputTokens"] = reply.CacheWrite },
+        })]);
         if (reply.Text is { Length: > 0 } text)
         {
             // In pieces of up to eight characters, as a model streams.
@@ -91,25 +99,20 @@ public sealed class ScriptedChatClient : IChatClient
                 yield return new ChatResponseUpdate(ChatRole.Assistant, text.Substring(i, Math.Min(8, text.Length - i)));
             }
         }
+        if (reply.Hang)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+        }
+        if (reply.FailAfterText is { } cut)
+        {
+            throw cut;
+        }
         var calls = new List<AIContent>();
         foreach (var call in reply.ToolCalls)
         {
-            using var document = JsonDocument.Parse(call.Input);
-            var arguments = new Dictionary<string, object?>(StringComparer.Ordinal);
-            foreach (var property in document.RootElement.EnumerateObject())
-            {
-                arguments[property.Name] = property.Value.Clone();
-            }
-            calls.Add(new FunctionCallContent(call.Id, call.Name, arguments));
+            calls.Add(Parse(call));
         }
-        var usage = new UsageDetails
-        {
-            InputTokenCount = reply.Input + reply.CacheRead + reply.CacheWrite,
-            CachedInputTokenCount = reply.CacheRead,
-            OutputTokenCount = reply.Output,
-            AdditionalCounts = new() { ["CacheCreationInputTokens"] = reply.CacheWrite },
-        };
-        calls.Add(new UsageContent(usage));
+        calls.Add(new UsageContent(new UsageDetails { InputTokenCount = 0, OutputTokenCount = reply.Output }));
         yield return new ChatResponseUpdate(ChatRole.Assistant, calls)
         {
             FinishReason = reply.Finish ?? (reply.ToolCalls.Count > 0 ? ChatFinishReason.ToolCalls : ChatFinishReason.Stop),
@@ -120,6 +123,29 @@ public sealed class ScriptedChatClient : IChatClient
 
     public void Dispose()
     {
+    }
+
+    /// <summary>A call's input as the built-in clients read it: input that isn't a JSON object marks the call.</summary>
+    private static FunctionCallContent Parse(ScriptedToolCall call)
+    {
+        var arguments = new Dictionary<string, object?>(StringComparer.Ordinal);
+        try
+        {
+            using var document = JsonDocument.Parse(call.Input);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return new FunctionCallContent(call.Id, call.Name, arguments) { Exception = new InvalidDataException("The tool call's input isn't a JSON object.") };
+            }
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                arguments[property.Name] = property.Value.Clone();
+            }
+        }
+        catch (JsonException ex)
+        {
+            return new FunctionCallContent(call.Id, call.Name, arguments) { Exception = new InvalidDataException("The tool call's input isn't valid JSON.", ex) };
+        }
+        return new FunctionCallContent(call.Id, call.Name, arguments);
     }
 }
 
@@ -142,8 +168,9 @@ public sealed record ScriptedRequest(IReadOnlyList<ChatMessage> Messages, ChatOp
 public sealed record ScriptedToolCall(string Id, string Name, string Input);
 
 /// <summary>
-/// One answer of the scripted model: text, tool calls and the tokens it reports. <see cref="Before"/> runs before it answers
-/// (to sign out, say); <see cref="Fail"/> makes the request fail instead.
+/// One answer of the scripted model: text, tool calls and the tokens it reports (the input when it starts, the output at
+/// the end). <see cref="Before"/> runs before it answers (to sign out, say); <see cref="Fail"/> makes the request fail
+/// instead, <see cref="FailAfterText"/> breaks it off after the text, and <see cref="Hang"/> leaves it waiting.
 /// </summary>
 public sealed record ScriptedReply
 {
@@ -164,6 +191,12 @@ public sealed record ScriptedReply
     public Func<CancellationToken, Task>? Before { get; init; }
 
     public Exception? Fail { get; init; }
+
+    /// <summary>Thrown after the text (and after the input was reported): a stream that breaks off.</summary>
+    public Exception? FailAfterText { get; init; }
+
+    /// <summary>After the text, waits until the request is cancelled (the person stopping, or a stall).</summary>
+    public bool Hang { get; init; }
 
     /// <summary>An answer in words.</summary>
     public static ScriptedReply Say(string text) => new() { Text = text };

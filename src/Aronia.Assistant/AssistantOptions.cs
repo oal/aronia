@@ -45,8 +45,14 @@ public sealed class AssistantOptions
     /// <summary>Send <c>[PersonalData]</c> values to the model too (off by default: entry reads withhold them).</summary>
     public bool SendPersonalData { get; set; }
 
-    /// <summary>How long a model request may take before it fails (default five minutes).</summary>
+    /// <summary>How long a model request may wait for the provider's answer to start (default five minutes).</summary>
     public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// How long a model's stream may send nothing (not even a keep-alive) before the turn ends as <c>failed</c> (default 90
+    /// seconds; the built-in clients).
+    /// </summary>
+    public TimeSpan StreamIdleTimeout { get; set; } = TimeSpan.FromSeconds(90);
 
     /// <summary>The default model's name: <c>default</c> when there is one, else the first by name.</summary>
     public string? DefaultModel =>
@@ -104,6 +110,10 @@ public sealed class AssistantOptions
         if (MaxStepsPerTurn < 1 || MaxToolResultTokens < 100 || MaxConversationTokens < 1000 || MaxRequestBytes < 64 * 1024)
         {
             yield return $"{Section} has an invalid MaxStepsPerTurn (at least 1), MaxToolResultTokens (at least 100), MaxConversationTokens (at least 1000) or MaxRequestBytes (at least 64 KiB).";
+        }
+        if (StreamIdleTimeout < TimeSpan.FromSeconds(1) || RequestTimeout < TimeSpan.FromSeconds(1))
+        {
+            yield return $"{Section}:StreamIdleTimeout and RequestTimeout are at least a second.";
         }
         if (DailyBudget is < 0)
         {

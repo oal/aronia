@@ -279,7 +279,9 @@ public sealed class ChatClientTests
         Assert.Equal("toolu_1", call.CallId);
         Assert.Equal("find_entries", call.Name);
         Assert.Equal("article", ((JsonElement)call.Arguments!["type"]!).GetString());
-        var usage = contents.OfType<UsageContent>().Single().Details;
+        // The input as the answer starts (so a stopped answer is charged for it), the output with the end.
+        Assert.Equal(2312, contents.OfType<UsageContent>().First().Details.InputTokenCount);
+        var usage = Usage(contents);
         Assert.Equal(2312, usage.InputTokenCount);
         Assert.Equal(2000, usage.CachedInputTokenCount);
         Assert.Equal(300, usage.AdditionalCounts!["CacheCreationInputTokens"]);
@@ -287,6 +289,135 @@ public sealed class ChatClientTests
         Assert.Equal(ChatFinishReason.ToolCalls, updates[^1].FinishReason);
         // In order: thinking, text, the call.
         Assert.True(contents.IndexOf(reasoning) < contents.IndexOf(call));
+    }
+
+    private static UsageDetails Usage(List<AIContent> contents)
+    {
+        var usage = new UsageDetails();
+        foreach (var part in contents.OfType<UsageContent>())
+        {
+            usage.Add(part.Details);
+        }
+        return usage;
+    }
+
+    private const string AnthropicStart = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"usage\":{\"input_tokens\":7}}}\n\n";
+
+    private static string AnthropicTool(string id, string partialJson) =>
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"" + id + "\",\"name\":\"find_entries\",\"input\":{}}}\n\n" +
+        "event: content_block_delta\ndata: " + new JsonObject { ["type"] = "content_block_delta", ["index"] = 0, ["delta"] = new JsonObject { ["type"] = "input_json_delta", ["partial_json"] = partialJson } }.ToJsonString() + "\n\n" +
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n";
+
+    private const string AnthropicEnd = "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":3}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+
+    [Fact]
+    public async Task A_stream_cut_off_before_its_end_is_a_provider_failure()
+    {
+        // Anthropic without message_stop: a whole block, then nothing.
+        var anthropic = AnthropicStart + AnthropicTool("toolu_1", "{\"type\":\"article\"}");
+        await Assert.ThrowsAsync<ModelProviderException>(() => ReadAsync(Anthropic(new FakeHandler(anthropic))));
+        // OpenAI without [DONE] or a finish reason.
+        const string openai = "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Let me \"}}]}\n\n";
+        await Assert.ThrowsAsync<ModelProviderException>(() => ReadAsync(OpenAI(new FakeHandler(openai))));
+        // A finish reason without [DONE] is a whole answer.
+        const string finished = "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Done.\"},\"finish_reason\":\"stop\"}]}\n\n";
+        Assert.Equal(ChatFinishReason.Stop, (await ReadAsync(OpenAI(new FakeHandler(finished))))[^1].FinishReason);
+    }
+
+    [Fact]
+    public async Task A_tool_calls_input_that_isnt_a_json_object_is_marked_not_made_empty()
+    {
+        var anthropic = AnthropicStart + AnthropicTool("toolu_1", "{\"type\":\"art") + AnthropicEnd;
+        var call = (await ReadAsync(Anthropic(new FakeHandler(anthropic)))).SelectMany(u => u.Contents).OfType<FunctionCallContent>().Single();
+        Assert.NotNull(call.Exception);
+        // The conversation keeps the call with its error, which the loop answers as a tool error.
+        var made = Conversation.FromAnswer([call], "default")!;
+        Assert.NotNull(made["content"]![0]![Conversation.InputError]);
+
+        const string openai = "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_9\",\"function\":{\"name\":\"find_entries\",\"arguments\":\"[1,2]\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n";
+        Assert.NotNull((await ReadAsync(OpenAI(new FakeHandler(openai)))).SelectMany(u => u.Contents).OfType<FunctionCallContent>().Single().Exception);
+    }
+
+    [Fact]
+    public async Task OpenAI_gives_a_tool_call_without_an_id_one_of_its_own()
+    {
+        const string stream = """
+            data: {"id":"c","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"find_entries","arguments":"{}"}},{"index":1,"function":{"name":"find_entries","arguments":"{\"type\":\"article\"}"}}]}}]}
+
+            data: {"id":"c","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+            data: [DONE]
+
+
+            """;
+        var calls = (await ReadAsync(OpenAI(new FakeHandler(stream.Replace("\r\n", "\n", StringComparison.Ordinal))))).SelectMany(u => u.Contents).OfType<FunctionCallContent>().ToList();
+        Assert.Equal(["call_0", "call_1"], calls.Select(c => c.CallId));
+        Assert.All(calls, c => Assert.Null(c.Exception));
+    }
+
+    /// <summary>A body that sends its first bytes and then nothing, until the request is cancelled.</summary>
+    private sealed class StallingHandler(string first) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream(Encoding.UTF8.GetBytes(first))) });
+    }
+
+    private sealed class StallingStream(byte[] first) : Stream
+    {
+        private int sent;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (sent < first.Length)
+            {
+                var n = Math.Min(buffer.Length, first.Length - sent);
+                first.AsMemory(sent, n).CopyTo(buffer);
+                sent += n;
+                return n;
+            }
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+    }
+
+    [Theory]
+    [InlineData("anthropic")]
+    [InlineData("openai")]
+    public async Task A_stream_that_stalls_fails_after_the_idle_timeout(string protocol)
+    {
+        var started = DateTime.UtcNow;
+        HttpChatClient client = protocol == "anthropic"
+            ? new AnthropicChatClient(new HttpClient(new StallingHandler(AnthropicStart)), new Uri("https://models.example.com/v1/"), "model-a", "key-a", 4000, null, "5m") { IdleTimeout = TimeSpan.FromMilliseconds(300) }
+            : new OpenAIChatClient(new HttpClient(new StallingHandler("data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"}}]}\n\n")), new Uri("https://models.example.com/v1/"), "model-o", "key-o", 4000, null) { IdleTimeout = TimeSpan.FromMilliseconds(300) };
+        var failure = await Assert.ThrowsAsync<ModelProviderException>(() => ReadAsync(client));
+        Assert.Contains("sent nothing", failure.Message, StringComparison.Ordinal);
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(20));
+    }
+
+    [Fact]
+    public void Thinking_without_a_signature_is_never_sent_and_never_accepted_back()
+    {
+        var unsigned = Steps()[1];
+        unsigned[1]!["content"]![0]!.AsObject().Remove("signature");
+        // The conversation's check refuses it...
+        Assert.ThrowsAny<Exception>(() => Conversation.Check(unsigned, "default"));
+        // ...and the client leaves it out rather than send an empty signature.
+        var rendered = Render(Anthropic(), unsigned, "kari");
+        Assert.DoesNotContain("\"signature\"", rendered, StringComparison.Ordinal);
+        Assert.Equal("text", (string?)JsonNode.Parse(rendered)!["messages"]![1]!["content"]![0]!["type"]);
+        // An answer's thinking without a signature isn't kept.
+        var answer = Conversation.FromAnswer([new TextReasoningContent("Hmm."), new TextContent("Done.")], "default")!;
+        Assert.Equal(["text"], answer["content"]!.AsArray().Select(b => (string?)b!["type"]));
     }
 
     [Fact]
@@ -336,7 +467,7 @@ public sealed class ChatClientTests
         Assert.Equal(["call_1", "call_2"], calls.Select(c => c.CallId));
         Assert.Equal("article", ((JsonElement)calls[0].Arguments!["type"]!).GetString());
         Assert.Equal("e1", ((JsonElement)calls[1].Arguments!["entry"]!).GetString());
-        var usage = contents.OfType<UsageContent>().Single().Details;
+        var usage = Usage(contents);
         Assert.Equal(2500, usage.InputTokenCount);
         Assert.Equal(2048, usage.CachedInputTokenCount);
         Assert.Equal(40, usage.OutputTokenCount);

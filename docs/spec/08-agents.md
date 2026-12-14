@@ -939,6 +939,19 @@ where this section was silent or differs:
   reason? }` when it ends; `usage` is `{ input, cacheWrite, cacheRead, output }` per model call; `confirm` is
   `{ toolCall, tool, input, dryRun }`. A provider failure or timeout after the stream started ends the turn with
   `done`'s stop `failed` and a `problem` (`message`): what was done stays, and the conversation can go on.
+- **A turn that ends before the model answers** (`failed` on the first call, `sessionEnded`, `budget`, an empty answer)
+  returns a conversation that ends in the person's message. The next turn's message joins that message rather than
+  following it, so the conversation still alternates and goes on.
+- **The stream.** The built-in clients fail a call whose stream sends nothing, not even a keep-alive, for
+  `Aronia:Assistant:StreamIdleTimeout` (90 s). `RequestTimeout` (120 s) covers only the wait for the response's headers.
+  A stream that ends without its end (Anthropic's `message_stop`, OpenAI's `[DONE]` or a `finish_reason`) is a provider
+  failure, not a short answer. A tool call whose input isn't a JSON object keeps the call with `inputError`, and is
+  answered to the model as a `badInput` tool error without running. An OpenAI tool call without an id gets `call_<n>`,
+  its index in the answer. Thinking without a signature is never kept or sent back, and a conversation that carries one
+  is refused. A host's own `IChatClient` brings its own timeouts.
+- **Permissions** are read once per turn, from the token at the turn's start. The session is checked before each model
+  call and tool step, so signing out or a disabled user ends the turn at its next step. A role changed during a turn
+  applies from the next turn.
 - **Refusals before the stream:** `sessionRequired` (403: not a user's session-bound token, or the session ended),
   `assistantOff` (503), `missingPermission`, `modelChanged`, `conversationTooLong`, `budgetSpent` (429), a changeset that
   doesn't exist (404) or isn't open, in review or approved (409 `changesetNotOpen`, checked as the person through
@@ -946,7 +959,10 @@ where this section was silent or differs:
   confirmation is due or the other way round. A turn's model call or tool step finds a session signed out, revoked,
   expired or of a disabled user and ends with `sessionEnded`; its unrun calls are answered "not run".
 - **Confirm tokens** are kept in the process, by session and tool call, for the token's ten minutes (single replica, as
-  for remote MCP). An Apply after that, or on another replica, answers the call "expired" and nothing changes.
+  for remote MCP), with the call and the open calls after it as the host returned them. A conversation sent back with
+  other open calls (one added, or one's input changed) is refused with `badInput`, and only those kept calls run after
+  the answer. An Apply after that, or on another replica, answers the call "expired", answers the calls after it
+  "not run", and nothing changes.
 - **The step limit** answers the calls past it "not run" (so the conversation stays complete) and stops with `steps`.
 - **`GET /api/authoring/v1/assistant`** answers `{ on, off, models, defaultModel, budget: { day, daily, used, remaining }
   | null }` for any authoring token with `assistant.use`: the panel's remaining budget, and what `aronia doctor` reports.
@@ -971,6 +987,10 @@ scheduling, approving, abandoning, and anything on the platform (schema, tokens,
 sync). The set is the same for every person on the host: a tool the person may not use is refused by the executor,
 not hidden (hiding it would give each person a different prefix, see below).
 
+*As built (M22-B, the host side):* the tools' descriptions are the MCP servers' with one change. "your per-client
+changeset unless you name a changeset or target shared" becomes "this conversation's changeset" (`AssistantTools`),
+which is the same text for everyone, so the cached prefix holds.
+
 ### Where its writes go
 
 The actor is the person's user, the client `aronia-assistant` (first party, an agent) and the turn's session.
@@ -988,16 +1008,18 @@ The actor is the person's user, the client `aronia-assistant` (first party, an a
   preview) neither warns nor refuses its writes: it is the person's own work. Other people's leases warn, or refuse
   with `draftLeased` under `Aronia:Leases:Blocking`, and the refusal goes back to the model, which tells the person.
   The lease check (`EditLeases.CheckWriteAsync`) compares the user alone when the writer's client is
-  `aronia-assistant`; `NoteModel` predicts it. *As built (M22-B):* the client id is `Actor.AssistantClient` (a user
-  actor through it is `Actor.IsAssistant`) and the rule `EditLeases.Own`; another agent acting for the person is still a
-  holder of its own. The property suite runs the note programs with the assistant as the writer on blocking leases, a
+  `aronia-assistant`; `NoteModel` predicts it. *As built (M22-B):* the client id is `Actor.AssistantClient`. Only
+  `Aronia.Assistant`'s own actor is the assistant: `Actor.Assistant` is a flag that only its actor sets, and it never
+  comes from a token's name or client, so a token named `aronia-assistant` is an ordinary token. The rule is
+  `EditLeases.Own`; another agent acting for the person is still a holder of its own. The property suite runs the note programs with the assistant as the writer on blocking leases, a
   lease of the same user through an agent beside the other editor's.
 - **Publishing** is the person's, through the Changesets section, with every approval rule as it is.
 - **Leftovers.** **New conversation** with an unpublished changeset that has changes asks whether to keep it or abandon
   it; a closed tab leaves it open. The Changesets list can show the assistant's changesets (a new `changesets.list`
   filter on the authors' client). *As built (M22-B):* `authorClient` (with `author`, that author's writes through the
   client; alone, anyone's), from `changeset_authors.clients`, which records each client an author wrote through
-  (migration `0011`; writes recorded before have none).
+  (migration `0011`; writes recorded before have none). Only real clients are recorded (`Actor.AuthorClient`): the
+  assistant, OAuth clients and service clients. A personal token's name is not a client.
 
 *As built (M22-B, the host side):* the changeset's description is the person's first request (cut at 500 characters),
 not a summary the model writes, and isn't rewritten; the person's own changeset to choose is the panel's (M22-C), and the
@@ -1091,7 +1113,10 @@ are built so the provider's prompt cache hits:
 
 *As built (M22-B):* the budget is checked before the turn (refused with `budgetSpent`) and before each model call
 (stopping with `budget`), so a turn may pass it by the one step that crossed it. Each model call's tokens are recorded
-when it ends (`assistant_usage`, upserted per user, UTC day and model; `turns` counts a turn once), with
+when it ends, however it ends: a stopped, failed or stalled call is charged for what the provider reported so far
+(`assistant_usage`, upserted per user, UTC day and model; `turns` counts a turn once). Anthropic reports the input as the
+answer starts. OpenAI reports usage only at the end, so a broken OpenAI call is charged nothing. Each call's tokens also
+go to
 `aronia.assistant.tokens` on the `Aronia.Assistant` meter. The table lives in the system schema on a pool of its own of at
 most 2 connections; the startup task makes it and does nothing on a site-only host.
 
@@ -1103,7 +1128,11 @@ changesets), refusals reaching the model, a confirmation answered both ways, the
 limits and budgets, the session ending a turn, withheld fields left out of entry reads, a forged changeset id refused,
 and the endpoint refusing a token that isn't session-bound. *As built (M22-B):* `tests/Aronia.IntegrationTests/Assistant`
 (`AssistantTurnTests` on `ScriptedChatClient`; `ChatClientTests` renders both protocols' requests for a scripted
-conversation with thinking, a declined confirmation and a later message, and reads hand-written event streams).
+conversation with thinking, a declined confirmation and a later message, and reads hand-written event streams, cut-off,
+stalled and malformed ones included). `ScriptedReply` can fail before the answer (`Fail`), break off after its text
+(`FailAfterText`) or wait until the request is cancelled (`Hang`). The property suite's assistant writer is a token
+through the assistant's client that its host marks as the assistant (`TransformActors` in `Aronia.Testing`), since no
+token is the assistant by its name.
 `e2e-admin.sh` gets an `m22` flow on the scripted model: a
 conversation in the editor, a change seen live in the full-screen preview, Apply on a confirmation, the changeset
 published by the person.

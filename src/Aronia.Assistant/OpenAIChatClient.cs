@@ -143,7 +143,7 @@ public sealed class OpenAIChatClient(HttpClient http, Uri endpoint, string model
         hash.TransformBlock(bytes, 0, bytes.Length, null, 0);
     }
 
-    private sealed class Call
+    private sealed class OpenCall
     {
         public string? Id { get; set; }
 
@@ -154,14 +154,16 @@ public sealed class OpenAIChatClient(HttpClient http, Uri endpoint, string model
 
     protected override async IAsyncEnumerable<ChatResponseUpdate> ReadAsync(IAsyncEnumerable<ServerSentEvent> events, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var calls = new SortedDictionary<long, Call>();
+        var calls = new SortedDictionary<long, OpenCall>();
         string? finish = null;
         string? id = null;
         UsageDetails? usage = null;
+        var complete = false;
         await foreach (var sse in events.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             if (sse.Data == "[DONE]")
             {
+                complete = true;
                 break;
             }
             if (Parse(sse.Data) is not { } chunk)
@@ -208,20 +210,29 @@ public sealed class OpenAIChatClient(HttpClient http, Uri endpoint, string model
                 var index = Long(piece["index"]);
                 if (!calls.TryGetValue(index, out var call))
                 {
-                    calls[index] = call = new Call();
+                    calls[index] = call = new OpenCall();
                 }
                 call.Id ??= (string?)piece["id"];
                 call.Name ??= (string?)piece["function"]?["name"];
                 call.Arguments.Append((string?)piece["function"]?["arguments"]);
             }
         }
+        if (usage is not null)
+        {
+            yield return new ChatResponseUpdate(ChatRole.Assistant, [new UsageContent(usage)]) { ResponseId = id };
+        }
+        if (!complete && finish is null)
+        {
+            throw new ModelProviderException("The model provider (openai) ended the answer without a finish reason or [DONE]: the connection was cut.");
+        }
+        var n = 0;
         foreach (var call in calls.Values)
         {
-            var arguments = call.Arguments.Length == 0 ? new JsonObject() : Parse(call.Arguments.ToString()) ?? new JsonObject();
-            yield return new ChatResponseUpdate(ChatRole.Assistant, [new FunctionCallContent(call.Id ?? "", call.Name ?? "", Conversation.Arguments(arguments))]) { ResponseId = id };
+            // A server that sends no id gets one stable within the answer.
+            yield return new ChatResponseUpdate(ChatRole.Assistant, [Call(call.Id is { Length: > 0 } given ? given : $"call_{n}", call.Name ?? "", call.Arguments.ToString())]) { ResponseId = id };
+            n++;
         }
-        List<AIContent> last = usage is null ? [] : [new UsageContent(usage)];
-        yield return new ChatResponseUpdate(ChatRole.Assistant, last)
+        yield return new ChatResponseUpdate(ChatRole.Assistant, [])
         {
             ResponseId = id,
             FinishReason = finish switch

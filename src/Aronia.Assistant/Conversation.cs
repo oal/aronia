@@ -84,7 +84,7 @@ internal static class Conversation
                                 RequireText(block, at);
                                 break;
                             case "thinking":
-                                if (Text(block!["text"]) is null || (block["signature"] is { } sig && Text(sig) is null))
+                                if (Text(block!["text"]) is null || Text(block["signature"]) is not { Length: > 0 })
                                 {
                                     throw Bad(at, "A thinking block has text and a signature.");
                                 }
@@ -190,6 +190,9 @@ internal static class Conversation
     /// <summary>Marks a reasoning content that stands for a redacted thinking block (its data in <see cref="TextReasoningContent.ProtectedData"/>).</summary>
     public const string RedactedKey = "aronia.redacted";
 
+    /// <summary>On a toolCall block: why its input didn't parse (the loop answers it with that instead of running it).</summary>
+    public const string InputError = "inputError";
+
     /// <summary>A tool call's input as arguments, in its order, each value a <see cref="JsonElement"/> (written back as it came).</summary>
     public static Dictionary<string, object?> Arguments(JsonObject input)
     {
@@ -252,19 +255,21 @@ internal static class Conversation
                     {
                         blocks.Add(new JsonObject { ["type"] = "redactedThinking", ["data"] = reasoning.ProtectedData ?? "" });
                     }
-                    else if (reasoning.ProtectedData is not null || reasoning.Text.Length > 0)
+                    else if (reasoning.ProtectedData is { Length: > 0 } signature)
                     {
-                        var block = new JsonObject { ["type"] = "thinking", ["text"] = reasoning.Text };
-                        if (reasoning.ProtectedData is { } signature)
-                        {
-                            block["signature"] = signature;
-                        }
-                        blocks.Add(block);
+                        // Thinking without a signature can't be sent back (the provider would refuse it): it is left out.
+                        blocks.Add(new JsonObject { ["type"] = "thinking", ["text"] = reasoning.Text, ["signature"] = signature });
                     }
                     break;
                 case FunctionCallContent call:
                     Flush();
-                    blocks.Add(new JsonObject { ["type"] = "toolCall", ["id"] = call.CallId, ["name"] = call.Name, ["input"] = Input(call.Arguments) });
+                    var made = new JsonObject { ["type"] = "toolCall", ["id"] = call.CallId, ["name"] = call.Name, ["input"] = Input(call.Arguments) };
+                    if (call.Exception is { } bad)
+                    {
+                        // The model's input didn't parse: the call is kept (the provider needs it answered) and answered with the error.
+                        made[InputError] = bad.Message;
+                    }
+                    blocks.Add(made);
                     break;
             }
         }
