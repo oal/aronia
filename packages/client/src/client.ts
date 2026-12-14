@@ -351,12 +351,12 @@ export interface ResolveQueryOptions<S extends SchemaShape, X> extends SiteOptio
    * "/" is every locale's root); elsewhere the path's prefix says it. The adapters pass the request host's locale.
    */
   locale?: S["sites"][keyof S["sites"]]["locales"] & string;
-  /** What to return of the page (any page type's fields); references expanded when selected. Default: every field. */
+  /** What to return of the page (any page type's fields: those its own type lacks are left out); references expanded when selected. Default: every field. */
   select?: X;
 }
 
 export interface ResolveUrlOptions<X> {
-  /** What to return of the page (any page type's fields); references expanded when selected. Default: every field. */
+  /** What to return of the page (any page type's fields: those its own type lacks are left out); references expanded when selected. Default: every field. */
   select?: X;
 }
 
