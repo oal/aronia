@@ -251,6 +251,12 @@ public enum ConflictReason
     /// <summary>No sort key fits between two siblings' stored keys (written outside Aronia: equal, or adjacent like "b" and "b0").</summary>
     NoRoomBetween,
 
+    /// <summary>
+    /// A plan's create step names an entry that exists only in another changeset that isn't finished (open, in review,
+    /// scheduled or failed): publish or abandon that changeset, or apply the plan into it.
+    /// </summary>
+    EntryInAnotherChangeset,
+
     /// <summary>The event handler is declared by this host, so its cursor stays (M18-A: only one no longer declared is forgotten).</summary>
     HandlerDeclared,
 

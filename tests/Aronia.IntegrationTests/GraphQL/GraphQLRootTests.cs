@@ -68,6 +68,55 @@ public sealed class GraphQLRootTests
     }
 
     [Fact]
+    public async Task Resolve_and_an_entry_by_id_check_a_select_against_every_type_they_may_return()
+    {
+        await using var host = await SampleContent.StartAsync();
+        const string select = "heading,summary,author{name},intro";
+        // A catch-all route's select names any page type's fields: those the page's type lacks are left out.
+        var article = (await host.Query.GetJson($"sites/main/resolve?path=/journal/2027/layering-for-autumn-hikes&select={select}")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!.AsObject();
+        Assert.Equal("Layering for autumn hikes", (string?)article["heading"]);
+        Assert.Equal("Ingrid Haugland", (string?)article["author"]!["fields"]!["name"]);
+        Assert.False(article.ContainsKey("intro"));
+        var home = (await host.Query.GetJson($"sites/main/resolve?path=/&select={select}")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!.AsObject();
+        Assert.Equal(["heading", "summary"], home.Select(f => f.Key).Order(StringComparer.Ordinal));
+        var journal = (await host.Query.GetJson($"resolve?url={Uri.EscapeDataString("https://www.example.com/journal")}&select={select}")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!.AsObject();
+        Assert.Equal(["heading", "intro"], journal.Select(f => f.Key).Order(StringComparer.Ordinal));
+        var author = (await host.Query.GetJson($"entries/{SampleContent.Id("ingrid")}?site=main&select=name,heading")).Expect(HttpStatusCode.OK).Json["fields"]!.AsObject();
+        Assert.Equal(["name"], author.Select(f => f.Key));
+
+        // A field no type has is refused, whatever the path resolves to, and so is a bad sub-selection of another type's field.
+        var refused = (await host.Query.GetJson("sites/main/resolve?path=/&select=heading,bogus")).Problem(HttpStatusCode.BadRequest, "usage", "badSelect");
+        Assert.Contains("bogus", (string?)refused["detail"], StringComparison.Ordinal);
+        (await host.Query.GetJson("sites/main/resolve?path=/&select=heading,author{bogus}")).Problem(HttpStatusCode.BadRequest, "usage", "badSelect");
+        (await host.Query.GetJson($"entries/{SampleContent.Id("ingrid")}?site=main&select=name,bogus")).Problem(HttpStatusCode.BadRequest, "usage", "badSelect");
+        // A per-type selection is still checked against its own type.
+        (await host.Query.GetJson("sites/main/resolve?path=/&select=...landingPage{author}")).Problem(HttpStatusCode.BadRequest, "usage", "badSelect");
+        var fragments = (await host.Query.GetJson("sites/main/resolve?path=/&select=heading,...article{author{name}},...landingPage{summary}")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!.AsObject();
+        Assert.Equal(["heading", "summary"], fragments.Select(f => f.Key).Order(StringComparer.Ordinal));
+
+        // Batch and GraphQL answer the same.
+        var batch = (await host.Query.PostJson("batch", new JsonObject
+        {
+            ["home"] = new JsonObject { ["resolve"] = new JsonObject { ["site"] = "main", ["path"] = "/", ["select"] = select } },
+            ["article"] = new JsonObject { ["resolve"] = new JsonObject { ["site"] = "main", ["path"] = "/journal/2027/layering-for-autumn-hikes", ["select"] = select } },
+            ["bad"] = new JsonObject { ["resolve"] = new JsonObject { ["site"] = "main", ["path"] = "/", ["select"] = "bogus" } },
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["heading", "summary"], batch["home"]!["entry"]!["fields"]!.AsObject().Select(f => f.Key).Order(StringComparer.Ordinal));
+        Assert.Equal("Ingrid Haugland", (string?)batch["article"]!["entry"]!["fields"]!["author"]!["fields"]!["name"]);
+        Assert.Equal("badSelect", (string?)batch["bad"]!["reason"]);
+        var gql = new GraphQLHarness(host);
+        var body = await gql.RunAsync("""
+            {
+              home: resolve(path: "/") { ... on EntryRoute { entry { __typename ... on LandingPage { heading summary } ... on Article { heading author { name } } } } }
+              article: resolve(path: "/journal/2027/layering-for-autumn-hikes") { ... on EntryRoute { entry { __typename ... on LandingPage { heading summary } ... on Article { heading author { name } } } } }
+            }
+            """);
+        Assert.True(body["errors"] is null, body.ToJsonString());
+        Assert.Equal("Halvard Outdoor", (string?)body["data"]!["home"]!["entry"]!["heading"]);
+        Assert.Equal("Ingrid Haugland", (string?)body["data"]!["article"]!["entry"]!["author"]!["name"]);
+    }
+
+    [Fact]
     public async Task The_tree_returns_REST_trees_pages_with_a_selection_per_page_type()
     {
         await using var host = await SampleContent.StartAsync();

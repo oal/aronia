@@ -1353,13 +1353,14 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// Checks a selection against the queried types: a field must exist in at least one of them. Per-type selections
     /// (<c>...article{heading}</c> at an entry's level; GraphQL's <c>... on Article</c>) must name a type the query can
     /// return (<paramref name="possible"/>: the queried types, or any type <c>resolve</c> or an entry by id may return,
-    /// which learn their type when read): another is <c>badSelect</c>. Over one type, its fragment is merged in; over
+    /// which learn their type when read): another is <c>badSelect</c>. Over the one type such a read found, a shared field
+    /// only another possible type has is left out (a field none has is refused). Over one type, its fragment is merged in; over
     /// several (a listing of several types, the tree, search), each type gets its own checked selection (the shared fields
     /// it has and its fragment), which the shaper picks by each entry's type (<see cref="Selection.ForEntryType"/>).
     /// </summary>
     private Selection CheckSelection(Selection selection, ContentSchema schema, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<ContentTypeSchema>? possible = null) =>
         selection.Checked is { } known
-            ? known.GetOrAdd((schema, string.Join(',', types.Select(t => t.Key)) + (possible is null ? "" : $"/{possible.Count}")), _ => CheckSelectionOnce(selection, schema, types, possible))
+            ? known.GetOrAdd((schema, string.Join(',', types.Select(t => t.Key)) + (possible is null ? "" : "/" + string.Join(',', possible.Select(t => t.Key)))), _ => CheckSelectionOnce(selection, schema, types, possible))
             : CheckSelectionOnce(selection, schema, types, possible);
 
     private Selection CheckSelectionOnce(Selection selection, ContentSchema schema, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<ContentTypeSchema>? possible)
@@ -1367,6 +1368,43 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         if (selection == Selection.All)
         {
             return selection;
+        }
+        if (types.Count == 1 && possible is not null && selection.Fields.Keys.Any(k => types[0].FindByAlias(k) is null))
+        {
+            // Resolve and an entry by id learn the type when read: a shared field another type they may return has is left
+            // out for this one, as in a reference to several types. It is checked against the types that have it, so a bad
+            // sub-selection fails whatever the path resolves to: fine if one of them takes it (two types may give one key
+            // different kinds), refused with the first refusal when none does. A field none of them has is refused below.
+            foreach (var (name, field) in selection.Fields)
+            {
+                if (types[0].FindByAlias(name) is not null)
+                {
+                    continue;
+                }
+                var alone = new Selection(false, false, new Dictionary<string, FieldSelection>(StringComparer.Ordinal) { [name] = field },
+                    new Dictionary<string, Selection>(StringComparer.Ordinal));
+                ProblemException? refusal = null;
+                foreach (var owner in possible.Where(t => t.FindByAlias(name) is not null))
+                {
+                    try
+                    {
+                        SelectParser.Check(alone, schema, owner, Presets);
+                        refusal = null;
+                        break;
+                    }
+                    catch (ProblemException ex)
+                    {
+                        refusal ??= ex;
+                    }
+                }
+                if (refusal is not null)
+                {
+                    throw refusal;
+                }
+            }
+            selection = new Selection(selection.IncludesAll, selection.Sys,
+                selection.Fields.Where(f => types[0].FindByAlias(f.Key) is not null || possible.All(t => t.FindByAlias(f.Key) is null)).ToDictionary(f => f.Key, f => f.Value, StringComparer.Ordinal),
+                selection.Fragments);
         }
         if (selection.Fragments.Count > 0)
         {

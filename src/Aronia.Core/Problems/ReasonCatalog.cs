@@ -150,6 +150,8 @@ public static class ReasonCatalog
         Info(ConflictReason.RouteTaken, "Another live page has the route.", "Choose another slug or parent."),
         Info(ConflictReason.NoRoomBetween, "No sort key fits between the two neighbours' keys: they are equal, or adjacent (as 'b' and 'b0').", "Move one of the neighbours (it gets a new key), then try again."),
         Info(ConflictReason.EntryExists, "An entry with the id exists already.", "Update it instead, or use another key."),
+        Info(ConflictReason.EntryInAnotherChangeset, "The entry exists only in another changeset that isn't finished, so the plan can't create or update it in its own.",
+            "Publish or abandon that changeset (named in 'changeset'; abandoning removes the entries created in it; unschedule a scheduled one first), then apply the plan again; an open one can also take the plan (changeset.id)."),
         Info(ConflictReason.ConcurrentChange, "A concurrent change got there first (or the same idempotency key is still running).", "Retry; read the current state first."),
         Info(ConflictReason.VariantExists, "The entry already has a variant in the locale.", "Update that variant instead."),
         Info(ConflictReason.ChangesetNotOpen, "The changeset is scheduled, published, failed or abandoned, so it takes no writes.", "Unschedule it, or write into another changeset."),

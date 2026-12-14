@@ -351,16 +351,21 @@ export interface ResolveQueryOptions<S extends SchemaShape, X> extends SiteOptio
    * "/" is every locale's root); elsewhere the path's prefix says it. The adapters pass the request host's locale.
    */
   locale?: S["sites"][keyof S["sites"]]["locales"] & string;
-  /** What to return of the page (any page type's fields); references expanded when selected. Default: every field. */
+  /** What to return of the page (any page type's fields: those its own type lacks are left out); references expanded when selected. Default: every field. */
   select?: X;
 }
 
 export interface ResolveUrlOptions<X> {
-  /** What to return of the page (any page type's fields); references expanded when selected. Default: every field. */
+  /** What to return of the page (any page type's fields: those its own type lacks are left out); references expanded when selected. Default: every field. */
   select?: X;
 }
 
 export interface EntriesOptions<S extends SchemaShape, K, X> extends SiteOption<S> {
+  /**
+   * The locale to list in (the site's default without one). With a fallback chain the list also has entries that only a
+   * locale later in the chain has, each served in that locale (its `locale` says which); add `where: { locale }` to
+   * keep only entries with content in this one.
+   */
   locale?: S["sites"][keyof S["sites"]]["locales"] & string;
   /** Filters on `[Filterable]` and system fields: `{ publishedOn: { gte: "2027-01-01" } }`. */
   where?: Where<S, K>;

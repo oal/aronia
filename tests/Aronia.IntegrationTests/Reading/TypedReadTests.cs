@@ -35,6 +35,10 @@ public sealed class TypedReadTests : IDisposable
     [Include(nameof(Byline.Person))]
     private sealed class BylineView;
 
+    private sealed class AnyPageTemplate;
+
+    private sealed class EntryTemplate;
+
     private static readonly ReadIncludes Includes = ReadIncludes.From([(typeof(Essay), typeof(EssayTemplate)), (typeof(Byline), typeof(BylineView))]);
 
     private const string EssaySelect = "*,author{*,company{*}},related{*,...gallery{*,curator{*}}},credits{*,publisher{*}}," + PartsSelect;
@@ -138,6 +142,22 @@ public sealed class TypedReadTests : IDisposable
     }
 
     [Fact]
+    public async Task Resolve_takes_a_sub_selection_any_type_with_the_field_accepts_when_two_give_it_different_kinds()
+    {
+        // 'lead' is text on a gallery and a component on a label; an essay has neither, so either may be what the select means.
+        await using var host = await StartAsync();
+        var essay = (await host.Query.GetJson($"sites/main/resolve?path=/en/ridge&select={Escape("heading,lead{...quote{text}}")}")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!.AsObject();
+        Assert.Equal("The ridge", (string?)essay["heading"]);
+        Assert.False(essay.ContainsKey("lead"));
+        (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select={Escape("heading,lead{...quote{text}}")}")).Expect(HttpStatusCode.OK);
+        // Refused only when no type that has the field takes it.
+        (await host.Query.GetJson($"sites/main/resolve?path=/en/ridge&select={Escape("heading,lead{...nothing{text}}")}")).Problem(HttpStatusCode.BadRequest, "usage", "badSelect");
+        // The type found has the field: checked strictly against it.
+        (await host.Query.GetJson($"sites/main/resolve?path=/en&select={Escape("heading,lead{...quote{text}}")}")).Problem(HttpStatusCode.BadRequest, "usage", "badSelect");
+        Assert.Equal("Home", (string?)(await host.Query.GetJson($"sites/main/resolve?path=/en&select={Escape("heading,lead")}")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!["heading"]);
+    }
+
+    [Fact]
     public async Task Reading_an_entry_that_wasnt_included_names_the_include_to_add()
     {
         await using var host = await StartAsync();
@@ -162,8 +182,26 @@ public sealed class TypedReadTests : IDisposable
         // Inside an included entry the include is a longer path; a component view's doesn't reach in there.
         var site = await OpenAsync(host, includes: Includes);
         var whole = (Essay)Assert.IsType<ResolvedPage>(await site.ResolveAsync("/en/ridge", Ct)).Page.Entry;
-        Assert.Equal(["Author", "Company", "Founder"], Missing(() => whole.Author.Entry!.Company!.Entry!.Founder!.Entry).Path);
+        var founder = Missing(() => whole.Author.Entry!.Company!.Entry!.Founder!.Entry);
+        Assert.Equal(["Author", "Company", "Founder"], founder.Path);
+        // Where the includes came from the classes that render the types, the message names the class too.
+        Assert.Contains("""to the template of Essay (EssayTemplate)""", founder.Message, StringComparison.Ordinal);
+        Assert.Contains("""[Include("Person", "Company")] to the component view of Byline (BylineView)""",
+            Missing(() => ((Byline)whole.Parts[0].Value!).Person!.Entry!.Company!.Entry).Message, StringComparison.Ordinal);
         Assert.Contains("""[Include("Author", "Parts", "Person")]""", Missing(() => ((Byline)whole.Author.Entry!.Parts[0].Value!).Person!.Entry).Message, StringComparison.Ordinal);
+        // A read by id or a singleton doesn't take the template's includes: the include goes in the read.
+        var read = (await site.EntryAsync<Essay>(Id("ridge"), cancellationToken: Ct))!.Entry;
+        var byId = Missing(() => read.Author.Entry);
+        Assert.Contains("""name it in the read (include: ["Author"])""", byId.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("template", byId.Message, StringComparison.Ordinal);
+        var settings = (await site.SingletonAsync<ReadingSettings>(cancellationToken: Ct))!.Entry;
+        Assert.Contains("""name it in the read (include: ["Contact"])""", Missing(() => settings.Contact!.Entry).Message, StringComparison.Ordinal);
+        // A type without a template of its own names the one for the nearest interface it has.
+        var fallback = await OpenAsync(host, includes: ReadIncludes.From([(typeof(IEntry), typeof(EntryTemplate)), (typeof(IPage), typeof(AnyPageTemplate)), (typeof(Essay), typeof(EssayTemplate))]));
+        var gallery = (Gallery)Assert.IsType<ResolvedPage>(await fallback.ResolveAsync("/en", Ct)).Page.Entry;
+        Assert.Contains("""[Include("Curator")] to the template of Gallery (AnyPageTemplate)""", Missing(() => gallery.Curator!.Entry).Message, StringComparison.Ordinal);
+        var ridge = (Essay)Assert.IsType<ResolvedPage>(await fallback.ResolveAsync("/en/ridge", Ct)).Page.Entry;
+        Assert.Contains("""to the template of Essay (EssayTemplate)""", Missing(() => ridge.Editor!.Entry).Message, StringComparison.Ordinal);
         // A query says so in its own words.
         var listed = (await site.Query<Essay>().Where(e => e.Kind, EssayKind.Guide).ToListAsync(Ct))[0].Entry;
         Assert.Contains("""add .Include("Author") to the query""", Missing(() => listed.Author.Entry).Message, StringComparison.Ordinal);
@@ -349,6 +387,53 @@ public sealed class TypedReadTests : IDisposable
         Assert.Equal("notFilterable", await Refused(q => q.Where(e => e.Kind, Is.StartingWith, EssayKind.Guide)));
         Assert.Equal("notSortable", await Refused(q => q.OrderBy(e => e.Summary)));
         Assert.Equal("badInput", await Refused(q => q.Take(501)));
+    }
+
+    [Fact]
+    public async Task A_list_below_a_page_at_any_depth_is_the_query_apis()
+    {
+        await using var host = await StartAsync();
+        var plan = JsonNode.Parse($$"""
+            {
+              "version": 1, "namespace": "{{Ns}}", "changeset": { "title": "Deeper" }, "publish": true,
+              "steps": [ { "create": "essay", "key": "summit", "site": "main", "parent": { "$key": "ridge" }, "locale": "en",
+                "fields": { "slug": "summit", "heading": "The summit", "author": { "$key": "nora" } } } ]
+            }
+            """)!;
+        (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.OK);
+
+        async Task<List<string?>> Titles(Func<SiteQuery<Essay>, SiteQuery<Essay>> build, string query)
+        {
+            var site = await OpenAsync(host);
+            var rest = (await host.Query.GetJson("entries?site=main&type=essay&" + query)).Expect(HttpStatusCode.OK);
+            var typed = await build(site.Query<Essay>()).ToListAsync(Ct);
+            AssertSame(rest.Json["items"], new JsonArray([.. typed.Select(t => t.Document.DeepClone())]));
+            return [.. typed.Select(t => t.Title)];
+        }
+
+        // The parent's children only, and every page below the ancestor.
+        Assert.Equal(["The lake", "The ridge", "The valley"], await Titles(q => q.Where("parent", Id("home")).OrderBy("title"), $"where[parent]={Id("home")}&sort=title"));
+        Assert.Equal(["The lake", "The ridge", "The summit", "The valley"],
+            await Titles(q => q.Where("ancestor", Id("home")).OrderBy("title"), $"where[ancestor]={Id("home")}&sort=title"));
+        Assert.Equal(["The summit"], await Titles(q => q.Where("ancestor", Id("ridge")), $"where[ancestor]={Id("ridge")}"));
+    }
+
+    [Fact]
+    public async Task A_list_in_a_locale_keeps_only_what_has_that_locale_when_it_filters_on_it()
+    {
+        await using var host = await StartAsync();
+        (await host.Authoring.PostJson($"entries/{Id("home")}/locales", new JsonObject { ["locale"] = "nb", ["from"] = "en" })).Expect(HttpStatusCode.Created);
+        (await Cs.PatchAsync(host, Id("home").ToString(), null, new JsonObject { ["heading"] = "Hjem" }, "nb")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{Id("home")}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+
+        var site = await OpenAsync(host, new ReadRequest { Locale = "nb" });
+        // The fallback chain serves the English pages too; filtering on the locale leaves them out.
+        Assert.Equal([("Hjem", "nb"), ("The lake", "en"), ("The ridge", "en"), ("The valley", "en")],
+            (await site.Query<IPage>().OrderBy("title").ToListAsync(Ct)).Select(p => (p.Title, p.Locale)));
+        var rest = (await host.Query.GetJson("entries?site=main&type=gallery,essay&locale=nb&where[locale]=nb")).Expect(HttpStatusCode.OK);
+        var typed = await site.Query<IPage>().Where("locale", "nb").ToListAsync(Ct);
+        Assert.Equal(rest.Json["items"]!.AsArray().Select(i => ((string)i!["id"]!, (string)i["locale"]!)), typed.Select(t => (t.Id.ToString(), t.Locale)));
+        Assert.Equal([("Hjem", "nb")], typed.Select(p => (p.Title, p.Locale)));
     }
 
     [Fact]

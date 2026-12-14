@@ -111,6 +111,14 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
             ) d
             WHERE NOT EXISTS (SELECT 1 FROM aronia.draft_documents dd WHERE dd.entry_id = d.entry_id AND dd.layer_id = d.layer)
             """);
+        // An entry made in a changeset exists only there until it publishes (which clears created_in) or is abandoned (which
+        // removes the entry): none points at a finished changeset, where nothing could reach it. Over every entry, the
+        // programs' throwaway ones (CreateIn) included.
+        await ZeroAsync(connection, ids, "an entry exists only in a changeset that was published or abandoned", """
+            SELECT count(*) FROM aronia.entries e JOIN aronia.changesets c ON c.id = e.created_in
+            -- Over every entry: the program's ids ($1) are only bound, as ZeroAsync binds them for every check.
+            WHERE c.state IN ('published', 'abandoned') AND cardinality($1::uuid[]) >= 0
+            """);
         // M20-A: every live document carries its entry's effective visibility (what every publish path writes).
         await ZeroAsync(connection, ids, "every live document carries its entry's effective visibility", """
             SELECT count(*) FROM aronia.published_documents pd JOIN aronia.entries e ON e.id = pd.entry_id

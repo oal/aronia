@@ -1,6 +1,6 @@
 # The sample host (samples/Example.Cms), built from this repository's source. Build from the repository root:
 #   docker build -f deploy/kitchensink/cms.Dockerfile .
-FROM node:24-slim AS admin
+FROM docker.io/library/node:24-slim AS admin
 RUN npm install -g pnpm@12.4.1
 WORKDIR /src
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./

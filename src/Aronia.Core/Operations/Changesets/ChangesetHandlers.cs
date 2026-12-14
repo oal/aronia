@@ -522,8 +522,12 @@ internal sealed class AbandonChangesetHandler : IOperationHandler<AbandonChanges
 
         var changes = await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
         var drafts = await ctx.Content.GetChangesetDraftsAsync(changeset.Id, ct).ConfigureAwait(false);
-        var entries = drafts.Select(d => d.EntryId).Concat(changes.Select(c => c.EntryId)).Distinct().Order().ToList();
-        var created = changes.Where(c => c.Kind == ChangeKinds.Create).Select(c => c.EntryId).ToHashSet();
+        // Every entry that exists only in the changeset goes with it, whether or not a create change still names it: none
+        // may be left behind pointing at an abandoned changeset, where nothing can reach it and a plan's upsert by the same
+        // id would find it in the way.
+        var createdIn = await ctx.Content.GetEntriesCreatedInAsync(changeset.Id, ct).ConfigureAwait(false);
+        var entries = drafts.Select(d => d.EntryId).Concat(changes.Select(c => c.EntryId)).Concat(createdIn).Distinct().Order().ToList();
+        var created = changes.Where(c => c.Kind == ChangeKinds.Create).Select(c => c.EntryId).Concat(createdIn).ToHashSet();
         foreach (var id in entries)
         {
             await ctx.Content.LockEntryAsync(id, ct).ConfigureAwait(false);

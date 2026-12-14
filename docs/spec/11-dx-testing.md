@@ -48,7 +48,9 @@ Example/
   front end (codegen into `web/src/aronia.gen.ts`, preview on port 5181, `dev.web`); the AppHost runs it with
   `AddJavaScriptApp("web", "../web")` on `aronia.WebPort` (its port in `PORT`) with `WithAronia`; `aronia dev` runs `npm run
   dev`, which is `astro dev --ignore-lock`: Astro 7 starts its dev server in the background when it detects a coding
-  agent, which Aspire and `aronia dev` would take for a crash; `--ignore-lock` keeps it in the foreground. The template
+  agent, which Aspire and `aronia dev` would take for a crash; `--ignore-lock` keeps it in the foreground. Both start
+  it with `ASTRO_TELEMETRY_DISABLED=1`, so Astro's anonymous telemetry stays off; its `README.md` says how to turn it
+  off for `astro` commands run by hand (`npx astro telemetry disable`). The template
   E2E builds and type-checks it and runs it under `aronia dev` (the seeded page, a 404, preview and revalidation), and
   then under its AppHost (the seeded page; M10-C2).
   As built (M7): the host calls `AddMcp()` (the remote MCP server at `/mcp` with its OAuth flow), and the project has a
@@ -209,7 +211,7 @@ As built (M6-B):
   every start repairs the seed content) and `aronia codegen --watch`. `AroniaResourceOptions.Cli` runs the seed and
   codegen with another CLI instead of the local tool (an executable path, relative to the project root: a CLI built
   from source), and `AroniaResources.WebPort` is `aronia.json`'s `dev.webPort`. `WithAronia` gives the front end `ARONIA_URL` and `ARONIA_REVALIDATE_SECRET` (and
-  `ARONIA_READ_TOKEN` when a read-token parameter is passed), waits for the host, and configures the host's revalidate
+  `ARONIA_READ_TOKEN` when a read-token parameter is passed, and `ASTRO_TELEMETRY_DISABLED=1`, as `aronia dev` does), waits for the host, and configures the host's revalidate
   webhook to the front end (`Aronia:Webhooks:Endpoints:web:{Url,Secret,Kind=revalidate}`, posting to
   `/__aronia/revalidate`; development allows loopback targets). `aspire run` (the Aspire CLI) or `dotnet run --project
   Example.AppHost` starts it; with Podman, set `ASPIRE_CONTAINER_RUNTIME=podman`. The AppHost turns `ASPIRE010` off: DCP
@@ -312,10 +314,10 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
   `TESTCONTAINERS_RYUK_DISABLED=true` if it doesn't on a machine. With that socket the Postgres servers run on the
   host's network, on a free port of 127.0.0.1 (`ContainerRuntime.UseHostNetwork`; `ARONIA_TEST_HOST_NETWORK=0` or `1`
   decides instead), for the reason `aronia dev` does. `ARONIA_TEST_POSTGRES` (a superuser connection
-  string) uses an existing server instead of a container, and `ARONIA_TEST_POSTGRES_IMAGE` overrides `postgres:18`.
+  string) uses an existing server instead of a container, and `ARONIA_TEST_POSTGRES_IMAGE` overrides `docker.io/library/postgres:18`.
   The template database is built by the same startup code a host runs (migrations, then the schema plan), once per
   manifest hash. Since M10-A a second shared server has pgvector, for vector search tests only (the shared server stays
-  plain `postgres:18`, as databases without pgvector are): `AroniaTestHost.StartAsync<TModel>(…, server: await
+  plain `docker.io/library/postgres:18`, as databases without pgvector are): `AroniaTestHost.StartAsync<TModel>(…, server: await
   AroniaPostgres.GetVectorAsync())`, `docker.io/pgvector/pgvector:pg18` by default (`ARONIA_TEST_PGVECTOR_IMAGE`
   overrides it, `ARONIA_TEST_PGVECTOR` names a server you run).
 - Helpers:

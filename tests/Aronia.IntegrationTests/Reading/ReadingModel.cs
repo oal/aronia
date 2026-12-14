@@ -98,6 +98,9 @@ public sealed partial record Gallery : IPage<Gallery>
 
     [Invariant]
     public Ref<Person>? Curator { get; init; }
+
+    /// <summary>Text here, a component on <c>label</c> (ShelfTypes): one key, two kinds.</summary>
+    public string? Lead { get; init; }
 }
 
 public sealed record Credits

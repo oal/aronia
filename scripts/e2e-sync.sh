@@ -118,7 +118,7 @@ ok "built"
 step "Starting Postgres 18 ($CONTAINER on port $PG_PORT) with three databases"
 "$CONTAINER_CLI" rm -f "$CONTAINER" >/dev/null 2>&1 || true
 "$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_prod \
-  -p "127.0.0.1:$PG_PORT:5432" postgres:18 >/dev/null
+  -p "127.0.0.1:$PG_PORT:5432" docker.io/library/postgres:18 >/dev/null
 for _ in $(seq 1 60); do
   if "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d aronia_prod >/dev/null 2>&1; then break; fi
   sleep 0.5

@@ -98,12 +98,7 @@ internal static class DevCommand
                     }
                 }
                 log.Note($"Front end: npm run dev at {webUrl}");
-                children.Add(Start(context, "web", npm, ["run", "dev"], web, new Dictionary<string, string>
-                {
-                    ["PORT"] = config.DevWebPort.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    ["ARONIA_URL"] = baseUrl,
-                    ["ARONIA_REVALIDATE_SECRET"] = secret,
-                }));
+                children.Add(Start(context, "web", npm, ["run", "dev"], web, WebEnvironment(config.DevWebPort, baseUrl, secret)));
             }
             var skill = KeepSkillAsync(context, log, baseUrl, token, Path.Combine(config.Directory, ".claude", "skills", "aronia"), root, stop.Token);
             log.Note("Running. Press Ctrl+C to stop.");
@@ -175,6 +170,18 @@ internal static class DevCommand
             return null;
         }
     }
+
+    /// <summary>
+    /// The environment the front end's dev server runs in: its port, the host's URL and the revalidate secret, as Aspire
+    /// gives them, and Astro's anonymous telemetry off (other front ends ignore the variable).
+    /// </summary>
+    internal static Dictionary<string, string> WebEnvironment(int port, string baseUrl, string secret) => new()
+    {
+        ["PORT"] = port.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        ["ARONIA_URL"] = baseUrl,
+        ["ARONIA_REVALIDATE_SECRET"] = secret,
+        ["ASTRO_TELEMETRY_DISABLED"] = "1",
+    };
 
     /// <summary>
     /// The environment the host runs in under <c>dotnet watch</c>: development, the container's database, the development
@@ -340,7 +347,7 @@ internal static class DevCommand
         var (started, text) = exists == 0
             ? await RunToEndAsync(runtime, ["start", name], cancellationToken).ConfigureAwait(false)
             : await RunToEndAsync(runtime, ["run", "-d", "--name", name, "-e", "POSTGRES_PASSWORD=postgres", "-e", "POSTGRES_DB=aronia", .. network,
-                "-v", $"{name}-pgdata:/var/lib/postgresql", "postgres:18", .. settings], cancellationToken).ConfigureAwait(false);
+                "-v", $"{name}-pgdata:/var/lib/postgresql", "docker.io/library/postgres:18", .. settings], cancellationToken).ConfigureAwait(false);
         if (started != 0)
         {
             throw new CliProblemException(new CliProblem("internal", "processFailed", $"Postgres didn't start: {text.Trim()}",

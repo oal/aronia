@@ -51,4 +51,19 @@ public sealed class DevEnvironmentTests
         Assert.Equal("http://localhost:5181", perLocale["Aronia__Sites__main__Locales__en__Origin"]);
         Assert.DoesNotContain("Aronia__Sites__main__Origin", perLocale.Keys);
     }
+
+    [Fact]
+    public void The_front_end_gets_its_port_the_hosts_url_the_secret_and_astro_telemetry_off()
+    {
+        var environment = DevCommand.WebEnvironment(5181, "http://localhost:5180", "secret");
+
+        var expected = new Dictionary<string, string>
+        {
+            ["PORT"] = "5181",
+            ["ARONIA_URL"] = "http://localhost:5180",
+            ["ARONIA_REVALIDATE_SECRET"] = "secret",
+            ["ASTRO_TELEMETRY_DISABLED"] = "1",
+        };
+        Assert.Equal(expected, environment);
+    }
 }

@@ -430,7 +430,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 | `unauthenticated` | 401 | 8 | `missingToken`, `invalidToken`, `tokenExpired`, `tokenRevoked` |
 | `refused` | 403 | 3 | `missingPermission`, `missingScope`, `environmentPolicy`, `approvalRequired`, `personRequired`, `stepUpRequired`, `authorCannotApprove` (M8-B2), `serviceClient` (M8-B2), `publishingDisabled`, `destructiveNotAllowed`, `localIdentityNotAllowed`, `ownUser` (M8-A), `lastRoleManager` (M15-B2), `draftLeased` (only when leases are blocking) |
 | `not_found` | 404 | 2 | `entry`, `version`, `changeset`, `route`, `site`, `operation`, `gone`, `singleton`, `run`, `token`, `migration`, `component`, `user` (M8-A), `endpoint` (content the actor can't read is also `not_found`) |
-| `conflict` | 409 | 5 | `revisionMismatch`, `fieldConflict`, `routeTaken`, `entryExists`, `variantExists`, `concurrentChange`, `changesetNotOpen`, `contentChanged`, `approvalStale`, `idempotencyKeyReused`, `singletonExists`, `runFinished`, `userExists` (M8-A), `noRoomBetween` |
+| `conflict` | 409 | 5 | `revisionMismatch`, `fieldConflict`, `routeTaken`, `entryExists`, `entryInAnotherChangeset` (a plan's create step), `variantExists`, `concurrentChange`, `changesetNotOpen`, `contentChanged`, `approvalStale`, `idempotencyKeyReused`, `singletonExists`, `runFinished`, `userExists` (M8-A), `noRoomBetween` |
 | `validation` | 422 | 5 | `fieldInvalid`, `requiredMissing`, `invariantNotPublished`, `requiredRefNotLive`, `notAllowedChild`, `parentNotLive`, `referenced`, `liveChildren`, `notUnique`, `breaksScheduled`, `entryDeleted`, `crossSite`, `addressReserved` (M19-C, [03](03-content-model.md#reserved-addresses-m19)) |
 | `needs_confirmation` | 428 | 6 | `confirmTokenRequired`, `referencesWillBreak`, `destructiveSteps` |
 | `rate_limited` | 429 | 4 | `tooManyStreams`, `tooManyEmails` (M8-A), `tooManyRequests` (M10-A, [rate limits](#rate-limits)) |
@@ -485,8 +485,9 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   token, a `plans.apply` or `migrations.run` with `publish: true` does), and asks for a token for destructive schema
   steps outside development; a dry run of any publishing, destructive or external operation returns one. A plan over
   the dry-run limit that publishes is confirmed when its run starts (its publish happens later, in the worker): for an
-  agent client its dry run applies nothing and returns the confirm token, bound to the plan; the real call with the
-  token starts the run. The state a plan's token binds to is what its steps read (its new changeset under a stable
+  agent client its dry run applies nothing and returns the confirm token, bound to the plan, with a `notDryRun` warning
+  (the step `count`, and how to check it instead: apply or run it with `publish: false` and validate its changeset); the
+  real call with the token starts the run. The state a plan's token binds to is what its steps read (its new changeset under a stable
   name, not its id).
 
 ### Concurrency and idempotency
@@ -1015,7 +1016,10 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
 
 - **Listings** read the site's documents (its own and shared entries) in the requested locale. With a fallback chain
   (any locale but a site's default), each entry is served in the first locale of the chain that has its document
-  (entry fallback), and filters and sorting apply to what is served. Without `sort`, the newest published come first.
+  (entry fallback), and filters and sorting apply to what is served. So a listing in `nb` also has the entries that
+  only `en` has, served in `en` (their `locale` says so); to keep only entries with content in the requested locale,
+  filter on it: `where[locale]=nb` (`where: { locale: "nb" }` in the typed client, `.Where("locale", "nb")` in C#).
+  Without `sort`, the newest published come first.
 - **`select`.** Entries always carry `id`, `type`, `locale` and `sys`; `select=sys` returns no fields. A field selected
   with a sub-selection is expanded: a reference, reference list, internal link or asset becomes the full entry (shaped
   the same way), a plain object or component list is projected (`sections{...hero{headline},...faq{items}}`, or fields
@@ -1024,7 +1028,10 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   client's `select` doesn't offer it yet, and GraphQL returns rich text whole). Expansion goes at most three levels deep (`badSelect` beyond) and costs one
   batched lookup per level. `hero:card:wide` adds `presets: { card, wide }` to an asset stub; preset names come from
   the manifest (`[ImagePreset]` on the model class, 04), and their URLs are the file's URL with `&preset=` (M6-A). Unknown fields,
-  presets and component types are `badSelect`, naming what is allowed.
+  presets and component types are `badSelect`, naming what is allowed. Where the type is learned only when the entry is
+  read (`resolve` by path or URL, an entry by id), a field is checked against every type the read may return, as in a
+  reference to several types or a listing of several: a field the found entry's type lacks is left out of it, and a
+  field no such type has, or a sub-selection none of them accepts, is `badSelect`. A catch-all route can so select `heading,author{name}` whatever page it lands on.
 - **`where`** takes bracket syntax over REST and the same structure as JSON (for batch): a field maps to a value
   (equality) or to operators; `and`/`or` take lists, `not` an object. Content fields must be `[Filterable]` in every
   queried type (a content-field filter needs `type`); values are typed by the field (`usage`/`badInput` otherwise).
