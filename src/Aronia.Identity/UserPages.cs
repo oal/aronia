@@ -229,7 +229,7 @@ internal sealed partial class IdentityEndpoints
         }
         // Double-submit: the form's value must match this browser's cookie (the form has no request or flow to bind to).
         var csrf = UserAccounts.Secret();
-        context.Response.Cookies.Append(RecoverCookie, csrf, FlowCookieOptions(context, TimeSpan.FromMinutes(30)));
+        context.Response.Cookies.Append(IdentityCookies.Name(context, RecoverCookie), csrf, FlowCookieOptions(context, TimeSpan.FromMinutes(30)));
         var html = new StringBuilder($"<h1>{Encode(t["Recover.Title"])}</h1>");
         if (message is not null)
         {
@@ -254,7 +254,7 @@ internal sealed partial class IdentityEndpoints
             return;
         }
         var form = await context.Request.ReadFormAsync(context.RequestAborted).ConfigureAwait(false);
-        var cookie = context.Request.Cookies[RecoverCookie];
+        var cookie = context.Request.Cookies[IdentityCookies.Name(context, RecoverCookie)];
         if (cookie is null || !CsrfMatches(form["csrf"].ToString(), cookie))
         {
             await ConsentPage.ErrorAsync(context, "Page.Refused", "Recover.FormStale", 403).ConfigureAwait(false);

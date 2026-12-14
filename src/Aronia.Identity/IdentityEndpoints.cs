@@ -664,7 +664,7 @@ internal sealed partial class IdentityEndpoints : IAroniaEndpoints
     private static async Task DevicePageAsync(HttpContext context)
     {
         var csrf = AuthorizationServer.Secret();
-        context.Response.Cookies.Append(DeviceCookie, csrf, new CookieOptions
+        context.Response.Cookies.Append(IdentityCookies.Name(context, DeviceCookie), csrf, new CookieOptions
         {
             HttpOnly = true,
             Secure = context.Request.IsHttps,
@@ -687,7 +687,7 @@ internal sealed partial class IdentityEndpoints : IAroniaEndpoints
             return;
         }
         var form = await context.Request.ReadFormAsync(context.RequestAborted).ConfigureAwait(false);
-        var cookie = context.Request.Cookies[DeviceCookie];
+        var cookie = context.Request.Cookies[IdentityCookies.Name(context, DeviceCookie)];
         if (cookie is null || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(form["csrf"].ToString()), Encoding.UTF8.GetBytes(cookie)))
         {
             await ConsentPage.ErrorAsync(context, "Page.Refused", "Form.StaleReopen", 403).ConfigureAwait(false);
