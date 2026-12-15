@@ -81,7 +81,8 @@ public sealed record Tick : Command;
 public sealed record RunDue : Command;
 
 /// <summary>
-/// drafts.lease by an actor (0: the writer, who runs every other command; 1: another editor) on a variant (Part 1: en,
+/// drafts.lease by an actor (0: the writer, who runs every other command; 1: another editor; 2: the writer's user through
+/// an agent of theirs) on a variant (Part 1: en,
 /// 2: nb) in the shared draft (Slot null) or a changeset: taken, renewed, or (TakeOver) taken from its holder.
 /// </summary>
 public sealed record TakeLease(int Actor, int? Slot, int Entry, int Part, bool TakeOver) : Command;
@@ -123,8 +124,8 @@ public static class Programs
 
     private static readonly Gen<Command> MoveCommand = Gen.Select(Slot, Entry, (c, e) => (Command)new MoveIn(c, e));
 
-    /// <summary>Mostly the other editor, so the writer's writes meet their leases.</summary>
-    private static readonly Gen<int> Actor = Gen.Frequency((1, Gen.Const(0)), (3, Gen.Const(1)));
+    /// <summary>Mostly the other editor, so the writer's writes meet their leases; sometimes the writer's user through another client.</summary>
+    private static readonly Gen<int> Actor = Gen.Frequency((1, Gen.Const(0)), (3, Gen.Const(1)), (1, Gen.Const(2)));
 
     private static readonly Gen<int> Variant = Gen.Int[1, 2];
 

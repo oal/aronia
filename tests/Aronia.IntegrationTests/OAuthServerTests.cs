@@ -333,6 +333,7 @@ public sealed partial class RemoteMcpTests
             ["Aronia:Access:Roles:keeper:1"] = "content.read",
             ["Aronia:Access:Roles:keeper:2"] = "content.write",
             ["Aronia:Access:Roles:keeper:3"] = "assets.upload",
+            ["Aronia:Access:Roles:keeper:4"] = "assistant.use",
             ["Aronia:Access:Grants:keeper@example.com:Roles:0"] = "keeper",
         });
         var host = setup.Host;

@@ -37,7 +37,7 @@ public sealed record CreateChangeset : IOperation<ChangesetView>, IValidatableOp
     }
 }
 
-[McpTool("get_changeset", Title = "Get a changeset", Description = "Read a changeset: its state, entries and structural changes. With diff true, also what publishing it would change, per field and component, a page of entries at a time (pass the diff's next as diffCursor for the next page).")]
+[McpTool("get_changeset", Assistant = true, Title = "Get a changeset", Description = "Read a changeset: its state, entries and structural changes. With diff true, also what publishing it would change, per field and component, a page of entries at a time (pass the diff's next as diffCursor for the next page).")]
 [Operation("changesets.get", Effect = Effect.Read, Scope = Scopes.ContentRead,
     Summary = "Read a changeset: its state, row version, content hash, and every entry it changes (drafted parts with their changed fields and conflicts, and structural changes).")]
 [HttpEndpoint("GET", "changesets/{changeset}")]
@@ -51,12 +51,13 @@ public sealed record GetChangeset : IOperation<ChangesetView>
 
 [McpTool("list_changesets", Title = "List changesets", Description = "List changesets: yours and your colleagues', most recently updated first. finished false lists only those still under way (open, in review, scheduled, …), true only published and abandoned ones; state picks one state.")]
 [Operation("changesets.list", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author, or those awaiting your review.")]
+    Summary = "List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author (and the client an author wrote through), or those awaiting your review.")]
 [HttpEndpoint("GET", "changesets")]
 [OperationExample("Open changesets", """{ "state": "open", "limit": 20 }""")]
 [OperationExample("Still under way (not published or abandoned)", """{ "finished": false }""")]
 [OperationExample("Mine, open", """{ "state": "open", "owner": "me" }""")]
 [OperationExample("Waiting for my review", """{ "awaitingMyReview": true }""")]
+[OperationExample("Mine, written by the admin assistant", """{ "author": "me", "authorClient": "aronia-assistant", "finished": false }""")]
 [OperationExample("Scheduled, soonest first", """{ "state": "scheduled", "sort": "publishAt", "limit": 5 }""")]
 [OperationExample("The next page", """{ "state": "open", "limit": 20, "after": "639012345678901234_0195f3b01a2b7c3d8e4f5a6b7c8d9e01" }""")]
 [OperationReasons(UsageReason.BadInput)]
@@ -78,6 +79,12 @@ public sealed record ListChangesets : IOperation<ChangesetList>, IValidatableOpe
 
     /// <summary>Only changesets this actor wrote to (directly or through an agent): <c>me</c>, or an actor's id.</summary>
     public string? Author { get; init; }
+
+    /// <summary>
+    /// Only changesets written to through this client (<c>aronia-assistant</c>: the admin assistant's), by the
+    /// <c>author</c> when one is named, else by anyone. Writes recorded before M22-B have no client.
+    /// </summary>
+    public string? AuthorClient { get; init; }
 
     /// <summary>
     /// Only changesets waiting for you to review them: in review, not written to by you, and you may approve (a person
@@ -126,6 +133,10 @@ public sealed record ListChangesets : IOperation<ChangesetList>, IValidatableOpe
             {
                 yield return new ProblemError("/" + name, "badInput", $"'{name}' must be \"me\" or an actor's id");
             }
+        }
+        if (AuthorClient is not null && string.IsNullOrWhiteSpace(AuthorClient))
+        {
+            yield return new ProblemError("/authorClient", "badInput", "'authorClient' must be a client's name");
         }
         if (Limit is < 1 or > 200)
         {
@@ -267,7 +278,7 @@ public sealed record DiffChangeset : IOperation<ChangesetDiff>
     public string? Cursor { get; init; }
 }
 
-[McpTool("validate_changeset", Title = "Validate a changeset", Description = "Validate a changeset as publishing it would, without publishing: the problems that would block it.")]
+[McpTool("validate_changeset", Assistant = true, Title = "Validate a changeset", Description = "Validate a changeset as publishing it would, without publishing: the problems that would block it.")]
 [Operation("changesets.validate", Effect = Effect.Read, Scope = Scopes.ContentRead,
     Summary = "Validate the changeset's whole future published state now, as publishing would: field rules, conflicts, publishing order, required references, uniqueness, routes and scheduled changesets.")]
 [HttpEndpoint("POST", "changesets/{changeset}/validate")]

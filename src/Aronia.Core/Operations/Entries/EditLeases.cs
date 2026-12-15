@@ -244,6 +244,15 @@ internal static class EditLeases
     }
 
     /// <summary>
+    /// Whether a lease is the writer's own, so it neither warns nor refuses the write: the same holder; and for the admin
+    /// assistant (<see cref="Actor.AssistantClient"/>, docs/spec/08-agents.md#where-its-writes-go), any lease of the same
+    /// user, through any client (their open form, their full-screen preview): it is the person's own work. Another agent
+    /// acting for the person stays a holder of its own.
+    /// </summary>
+    public static bool Own(Actor writer, LeaseRow lease) =>
+        HolderOf(lease) == HolderOf(writer) || (writer.IsAssistant && lease.Actor.Kind == writer.Kind && lease.Actor.Id == writer.Id);
+
+    /// <summary>
     /// The check a write to a part in a layer runs: each live lease on it held by someone else becomes a
     /// <c>leasedBy</c> warning on the operation's result, or, with blocking leases, refuses the write. Reads the leases
     /// once per operation when none is live anywhere, and once per entry and layer otherwise; an entry this operation
@@ -266,8 +275,7 @@ internal static class EditLeases
             leases = await ctx.Content.GetLeasesAsync([entryId], ctx.Now, ct).ConfigureAwait(false);
             cache.ByEntry[entryId] = leases;
         }
-        var mine = HolderOf(ctx.Actor);
-        var others = leases.Where(l => l.ChangesetId == layer && (partLocale.Length == 0 || l.Locale == partLocale) && HolderOf(l) != mine).ToList();
+        var others = leases.Where(l => l.ChangesetId == layer && (partLocale.Length == 0 || l.Locale == partLocale) && !Own(ctx.Actor, l)).ToList();
         if (others.Count == 0)
         {
             return;

@@ -20,6 +20,20 @@ public interface IAroniaEndpoints
     void Map(IEndpointRouteBuilder endpoints);
 }
 
+/// <summary>
+/// What the admin's page learns about the admin assistant (<c>Aronia.Assistant</c>, M22) for its <c>aronia-config</c>:
+/// registered by <c>AddAssistant()</c>, so <c>Aronia.Admin</c> needs no reference to it. Null from <see cref="ForAdmin"/>
+/// while the assistant is off.
+/// </summary>
+public interface IAdminAssistantInfo
+{
+    /// <summary>The models' names (the default first) and whether a daily budget applies; null while the assistant is off.</summary>
+    AdminAssistantConfig? ForAdmin();
+}
+
+/// <summary>The assistant as the admin's <c>aronia-config</c> carries it (docs/spec/08-agents.md#the-admin-assistant-m22).</summary>
+public sealed record AdminAssistantConfig(IReadOnlyList<string> Models, bool Budget);
+
 /// <summary>The addresses of the site a host renders, as opposed to the CMS's: <c>Aronia.Razor</c> adds them.</summary>
 internal interface ISiteEndpoints : IAroniaEndpoints;
 

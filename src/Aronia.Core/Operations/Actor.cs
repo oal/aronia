@@ -165,6 +165,60 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
     /// </summary>
     public Guid? SessionId { get; init; }
 
+    /// <summary>
+    /// Authoring reads leave out the values of <c>[PersonalData]</c> fields for this actor and name them in
+    /// <c>withheld</c> instead (docs/spec/08-agents.md#personal-data): the admin assistant's actor, unless
+    /// <c>Aronia:Assistant:SendPersonalData</c>. Best effort, not a boundary: it shapes the entry reads that go through
+    /// <see cref="Entries.EntryLoader"/> (<c>entries.get</c>, write results with their changes, undo and conflict markers,
+    /// <c>entries.getVersion</c>), and refuses no write.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool WithholdsPersonalData { get; init; }
+
+    /// <summary>
+    /// The client the admin assistant acts through (docs/spec/08-agents.md#where-its-writes-go): first party, an agent,
+    /// with the person's user and the turn's session. The person's own edit leases don't count against its writes.
+    /// </summary>
+    public const string AssistantClient = "aronia-assistant";
+
+    /// <summary>
+    /// Set by <c>Aronia.Assistant</c> only, where it builds its actor from the person's session (never from a token's name
+    /// or client, which anyone can call <see cref="AssistantClient"/>), and never stored.
+    /// </summary>
+    [JsonIgnore]
+    public bool Assistant { get; init; }
+
+    /// <summary>Whether this actor is the admin assistant acting for its user (<see cref="Assistant"/>).</summary>
+    [JsonIgnore]
+    public bool IsAssistant => Assistant && Kind == ActorKind.User;
+
+    /// <summary>
+    /// The one changeset this actor's content writes may go to (the nil UUID for none yet): set by <c>Aronia.Assistant</c> on
+    /// the actor its write tools run as, whatever the tool (a module's included), and never stored. The core refuses every
+    /// other target with <c>outsideChangeset</c>: the shared drafts, another changeset, the per-client one, and publishing,
+    /// directly or through a changeset (docs/spec/08-agents.md#where-its-writes-go).
+    /// </summary>
+    [JsonIgnore]
+    public Guid? ConfinedTo { get; init; }
+
+    /// <summary>
+    /// The actor's client came from a registration (an OAuth client's token, first party or not), not from a name a token was
+    /// given: set by the token authenticator. Only such clients (and service clients and the assistant) are recorded as a
+    /// changeset author's (<see cref="AuthorClient"/>).
+    /// </summary>
+    [JsonIgnore]
+    public bool RegisteredClient { get; init; }
+
+    /// <summary>
+    /// The client recorded in <c>changeset_authors.clients</c> for this actor's writes (<c>changesets.list</c>'s
+    /// <c>authorClient</c>): a service's, a registered OAuth client's, or the assistant's; never a personal token's name.
+    /// </summary>
+    [JsonIgnore]
+    public string? AuthorClient =>
+        IsAssistant ? AssistantClient
+        : Kind == ActorKind.Service || RegisteredClient ? Client
+        : null;
+
     /// <summary>The actor as recorded in the event log and on versions.</summary>
     public ActorRef ToRef() => new(Kind, Id, Client) { Origin = Origin };
 }

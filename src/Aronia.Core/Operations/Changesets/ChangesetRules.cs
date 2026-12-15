@@ -71,9 +71,26 @@ internal static class ChangesetRules
     /// </summary>
     public static readonly Guid AgentChangesetNamespace = new("3325a6d0-8ffe-4976-8f14-67284438cdbc");
 
-    public static async ValueTask<ChangesetRow> LockAsync(OperationContext ctx, Guid id, bool exclusive, CancellationToken ct) =>
-        Observed(ctx, await ctx.Content.LockChangesetAsync(id, exclusive, ct).ConfigureAwait(false)
+    public static async ValueTask<ChangesetRow> LockAsync(OperationContext ctx, Guid id, bool exclusive, CancellationToken ct)
+    {
+        EnsureWithin(ctx.Actor, id);
+        return Observed(ctx, await ctx.Content.LockChangesetAsync(id, exclusive, ct).ConfigureAwait(false)
             ?? throw Fail.NotFound(NotFoundReason.Changeset, $"There is no changeset '{id}'.", "List changesets with changesets.list."));
+    }
+
+    /// <summary>
+    /// Refuses a content write that leaves the changeset its actor is confined to (<see cref="Actor.ConfinedTo"/>);
+    /// <paramref name="changeset"/> is null for the shared drafts and for a change to published content.
+    /// </summary>
+    public static void EnsureWithin(Actor actor, Guid? changeset)
+    {
+        if (actor.ConfinedTo is { } only && changeset != only)
+        {
+            throw Fail.Refused(RefusedReason.OutsideChangeset,
+                $"{actor.Client ?? "This client"} writes only in its conversation's changeset, not in {(changeset is null ? "the shared drafts or published content" : $"the changeset '{changeset}'")}.",
+                "Make the change with a tool that writes in the conversation's changeset; a person makes the others, and publishes.");
+        }
+    }
 
     public static async ValueTask<ChangesetRow> GetAsync(OperationContext ctx, Guid id, CancellationToken ct) =>
         Observed(ctx, await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false)
@@ -324,6 +341,7 @@ internal static class WriteTargets
     public static async ValueTask<ResolvedTarget> ResolveAsync(OperationContext ctx, Guid? changeset, string? target, CancellationToken ct, Guid? entry = null, bool writes = true)
     {
         Check(changeset, target);
+        ChangesetRules.EnsureWithin(ctx.Actor, changeset);
         if (changeset is { } id)
         {
             var row = await ChangesetRules.LockAsync(ctx, id, exclusive: false, ct).ConfigureAwait(false);

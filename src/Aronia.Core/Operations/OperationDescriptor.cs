@@ -28,7 +28,11 @@ public sealed record OperationMetadata(string Name, Effect Effect, string Scope,
 }
 
 /// <summary>An operation's own MCP tool: its name, description and title (<see cref="McpToolAttribute"/>).</summary>
-public sealed record McpToolMetadata(string Name, string? Description, string? Title = null);
+public sealed record McpToolMetadata(string Name, string? Description, string? Title = null)
+{
+    /// <summary>Whether the admin assistant offers the tool too (<see cref="McpToolAttribute.Assistant"/>).</summary>
+    public bool Assistant { get; init; }
+}
 
 /// <summary>An MCP tool's annotations (the MCP specification's hints).</summary>
 public sealed record McpToolAnnotations(bool ReadOnlyHint, bool DestructiveHint, bool IdempotentHint, bool OpenWorldHint);

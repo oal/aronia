@@ -52,8 +52,11 @@ public sealed record OperationDescription(
     public OperationMcpTool? McpTool { get; init; }
 }
 
-/// <summary>An operation's MCP tool as the catalog lists it: what both MCP servers build the tool from.</summary>
-public sealed record OperationMcpTool(string Name, string Title, string Description, Aronia.Operations.McpToolAnnotations Annotations);
+/// <summary>
+/// An operation's MCP tool as the catalog lists it: what both MCP servers build the tool from, and whether the admin
+/// assistant offers it too (<c>[McpTool(Assistant = true)]</c>).
+/// </summary>
+public sealed record OperationMcpTool(string Name, string Title, string Description, Aronia.Operations.McpToolAnnotations Annotations, bool Assistant);
 
 public sealed record OperationHttp(string Method, string Path, int SuccessStatus);
 

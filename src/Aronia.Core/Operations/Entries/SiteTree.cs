@@ -9,6 +9,7 @@ using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
 
+[McpTool("list_tree", Assistant = true, Title = "List the page tree", Description = "A site's page tree as the shared drafts (or a changeset) have it, depth first: each page's id, title, type, status, URL, parent, depth and whether it has children. Start from root (a page's id) and keep depth small (0: one level); page on with cursor (the next of the answer). Use it to find where a page sits or what is under it before moving or creating pages.")]
 [Operation("sites.tree", Effect = Effect.Read, Scope = Scopes.ContentRead,
     Summary = "A site's page tree as the shared drafts (or a changeset) have it, depth first, a page at a time: published, changed and unpublished pages alike, each with its title, type, status per locale and whether it has children. Paged with next; the cost is the page's, never the tree's.")]
 [HttpEndpoint("GET", "sites/{site}/tree")]

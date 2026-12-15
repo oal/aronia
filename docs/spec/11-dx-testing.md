@@ -290,9 +290,11 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
   advancing the clock, or passes `Aronia:Roles = web,worker` in the host's configuration to run the worker loop on
   the fake clock.
 - `ARONIA_TEST_LOG=<file>` appends the hosts' warnings and errors (the cause of a test's 500) to a file.
-- *M22, designed:* `ScriptedChatClient` is an `IChatClient` that answers the admin assistant's model calls from a list
-  (text, tool calls, usage), registered under a model's name, so tests run the assistant's loop without a provider
-  ([08](08-agents.md#tests)).
+- `ScriptedChatClient` (M22-B) is an `IChatClient` that answers the admin assistant's model calls from a list of
+  `ScriptedReply` (text, tool calls, token counts, an action `Before` it answers, or a failure), streamed in pieces, and
+  keeps every request (`Requests`: messages, tools, the last tool results), registered under a model's name
+  (`cms.Services.AddKeyedSingleton<IChatClient>("default", scripted)`), so tests run the assistant's loop without a
+  provider ([08](08-agents.md#tests)).
 - `RemoteAddress` sets the address requests come from (first in the pipeline); with `Aronia:ForwardedHeaders:KnownProxies`
   in the host's configuration, a test sends `X-Forwarded-For` from one of them as a proxy would.
 - As built (M7): `FakeOidcProvider` is a small OpenID Connect provider on a loopback port (discovery, JWKS, an

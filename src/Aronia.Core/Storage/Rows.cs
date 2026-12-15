@@ -449,6 +449,9 @@ public sealed record EntryFindRow(Guid Id, DateTimeOffset CreatedAt, DateTimeOff
 /// </summary>
 public sealed record ChangesetListFilter(string? OwnerId = null, string? AuthorId = null, ActorRef? NotAuthor = null)
 {
+    /// <summary>Only changesets an author wrote to through this client (with <see cref="AuthorId"/>, the same author).</summary>
+    public string? AuthorClient { get; init; }
+
     /// <summary>Soonest publish time first (only changesets that have one), instead of most recently updated first; the position is then the publish time's.</summary>
     public bool ByPublishAt { get; init; }
 }
@@ -466,7 +469,11 @@ public sealed record ChangesetReviewRow(Guid Id, Guid ChangesetId, string Kind, 
 }
 
 /// <summary>Someone who wrote to a changeset (an agent's writes count for its user, whose id it acts with).</summary>
-public sealed record ChangesetAuthorRow(Guid ChangesetId, ActorKind Kind, string Id, bool Agent, DateTimeOffset FirstAt);
+public sealed record ChangesetAuthorRow(Guid ChangesetId, ActorKind Kind, string Id, bool Agent, DateTimeOffset FirstAt)
+{
+    /// <summary>The client the write came through (recorded among the author's clients); null for none.</summary>
+    public string? Client { get; init; }
+}
 
 /// <summary>A person's approval of a schema plan, by the plan's hash (from the applied manifest to the code's).</summary>
 /// <summary>

@@ -309,6 +309,29 @@ internal static class DoctorCommand
 
             try
             {
+                // The admin assistant (docs/spec/08-agents.md#the-admin-assistant-m22), when the host adds it: on, or why not.
+                var assistant = (await connection.Client.SendAsync(HttpMethod.Get, "api/authoring/v1/assistant", null, null, ct).ConfigureAwait(false)).Json;
+                var models = string.Join(", ", (assistant?["models"]?.AsArray() ?? []).Select(m => (string?)m));
+                if ((bool?)assistant?["on"] == true)
+                {
+                    add("assistant", "ok", $"The admin assistant is on (models: {models})" + (assistant?["budget"] is JsonObject ? ", with a daily budget per person." : ", without a daily budget."), null, name);
+                }
+                else
+                {
+                    add("assistant", "warning", $"The admin assistant is added but off: {(string?)assistant?["off"]}", "configure a model under Aronia:Assistant:Models", name);
+                }
+            }
+            catch (CliProblemException e) when (e.Problem.Code is "not_found" or "refused")
+            {
+                // Not added (or not for this token): nothing to say.
+            }
+            catch (CliProblemException e)
+            {
+                add("assistant", "info", e.Problem.Message, null, name);
+            }
+
+            try
+            {
                 // Where each site is public comes from the host's configuration per environment (Aronia:Sites:{site}:Origin, or
                 // each locale's with a host per locale); a production site without one has no absolute URLs for sitemaps and
                 // canonical links, and a locale without its own host can't be picked by URL.

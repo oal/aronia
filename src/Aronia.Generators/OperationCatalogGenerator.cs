@@ -39,6 +39,9 @@ internal sealed record OperationModel(
 
     /// <summary>The MCP tool's title from <c>[McpTool]</c>, or null.</summary>
     public string? McpToolTitle { get; init; }
+
+    /// <summary>Whether <c>[McpTool]</c> sets <c>Assistant = true</c>.</summary>
+    public bool McpToolAssistant { get; init; }
 }
 
 internal sealed record HandlerModel(string HandlerType, string OperationType, string ResultType, LocationInfo? Location);
@@ -145,6 +148,7 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
             McpToolName = mcpTool?.ConstructorArguments.FirstOrDefault().Value as string,
             McpToolDescription = mcpTool?.NamedArguments.FirstOrDefault(a => a.Key == "Description").Value.Value as string,
             McpToolTitle = mcpTool?.NamedArguments.FirstOrDefault(a => a.Key == "Title").Value.Value as string,
+            McpToolAssistant = mcpTool?.NamedArguments.FirstOrDefault(a => a.Key == "Assistant").Value.Value as bool? ?? false,
         };
     }
 
@@ -234,7 +238,8 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
                 {
                     sb.Append("                McpTool = new global::Aronia.Operations.McpToolMetadata(").Append(Literal(op.McpToolName)).Append(", ")
                         .Append(op.McpToolDescription is null ? "null" : Literal(op.McpToolDescription)).Append(", ")
-                        .Append(op.McpToolTitle is null ? "null" : Literal(op.McpToolTitle)).Append("),\n");
+                        .Append(op.McpToolTitle is null ? "null" : Literal(op.McpToolTitle)).Append(')')
+                        .Append(op.McpToolAssistant ? " { Assistant = true }" : "").Append(",\n");
                 }
                 sb.Append("            },\n");
                 sb.Append("            ");

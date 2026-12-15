@@ -783,7 +783,7 @@ M18-A's event handlers, and admin extensions later. What a module does today, fr
 - endpoints as plain ASP.NET Core, mapped by the host or by `MapAronia()` from an `IAroniaEndpoints` in DI (as the
   admin, identity and MCP packages do);
 - its own tables, made by a startup task (an `IAroniaStartupTask` registered in `cms.Services`, as
-  `Aronia.Search.Vector` makes its tables) rather than migrations Aronia runs;
+  `Aronia.Search.Vector` and `Aronia.Assistant` make theirs) rather than migrations Aronia runs;
 - services through `cms.Services`, and an extension method on the builder to bundle all of this
   (`cms.AddNewsletter()`), as Aronia's own packages do (`AddMcp()`, `AddVectorSearch()`).
 

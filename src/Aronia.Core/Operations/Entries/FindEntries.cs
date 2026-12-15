@@ -7,7 +7,7 @@ using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
 
-[McpTool("find_entries", Title = "Find entries", Description = "Find entries by type, site, a text in their title (drafts included), status (draft, published, changed, scheduled, deleted), locale, who last edited them (editedBy: me) or an asset's media type; newest first, or sorted by title or last edit. Returns summaries (id, title, status per locale, URL, last edit); read one with get_entry. Page with cursor = next.")]
+[McpTool("find_entries", Assistant = true, Title = "Find entries", Description = "Find entries by type, site, a text in their title (drafts included), status (draft, published, changed, scheduled, deleted), locale, who last edited them (editedBy: me) or an asset's media type; newest first, or sorted by title or last edit. Returns summaries (id, title, status per locale, URL, last edit); read one with get_entry. Page with cursor = next.")]
 [Operation("entries.find", Effect = Effect.Read, Scope = Scopes.ContentRead,
     Summary = "Find entries as the Authoring API sees them (drafts included): by type and site, a text in their title, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); read one with entries.get.")]
 [HttpEndpoint("GET", "entries")]

@@ -54,7 +54,22 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - **The full-screen preview (M22-A, [13](docs/spec/13-admin.md#full-screen-m22-a), done):** `/admin/preview` (`pages/preview`), the frame
   shared with the pane (`editor/preview/frame.ts`), editing on the page through `usePageEdits` (`pageEdits.ts`), its sessions in
   `PageSessions.tsx` (one per entry, locale and layer, kept past their page while something isn't saved, handed to the editor
-  through `editor/handOver.ts`; no conflict UI of its own), `aronia:point` in the overlay; `E2E_ONLY=m22a` runs its admin flow. The assistant (M22-B, M22-C) is designed, not started.
+  through `editor/handOver.ts`; no conflict UI of its own), `aronia:point` in the overlay; `E2E_ONLY=m22a` runs its admin flow.
+  M22-B's core half is built: `[McpTool(Assistant = true)]` marks the
+  assistant's tools (`list_tree` on `sites.tree` among them, `GET /operations`' `mcpTool.assistant`), `assistant.use`,
+  `Actor.AssistantClient` with `Actor.Assistant`, a flag only the assistant's own actor sets (never a token's name; tests
+  mark one with `TransformActors`; the person's own leases don't count against it, `EditLeases.Own`; the property suite's
+  `assistantWriter` run), `Actor.WithholdsPersonalData` (`EntryLoader.Withhold`, `withheld` on entry and version reads, and on write results' changes,
+  undo and conflict markers, applied by the executor: a new result that carries field values joins it), `Actor.ConfinedTo`
+  (the one changeset the assistant's writes may touch; `ChangesetRules.EnsureWithin`, `outsideChangeset`),
+  `changesets.list`'s `authorClient` (`changeset_authors.clients`), `AssistantRules` and the `assistant` rate policy
+  (`AssistantCoreTests`). The package is built too (`Aronia.Assistant`, `AddAssistant()`: `AssistantEndpoints` with the
+  turn at `POST /api/authoring/v1/assistant/turns`, `AssistantTurn`'s loop, the `anthropic` and `openai` clients written byte
+  for byte in `Render`, `assistant_usage` and budgets, one running turn per person in `assistant_turns` (`AssistantTurnLease`),
+  the session and rights read again before every step (`AssistantTurn.StepAsync`), `PendingConfirmations` that answer a
+  resent Apply from what the first did; every way a turn ends answers its open tool calls). What both MCP servers' host side
+  and the assistant do to a tool's input and result is `AgentTools` (`Aronia.AspNetCore`). Its tests are `tests/Aronia.IntegrationTests/Assistant` on
+  `ScriptedChatClient` (`Aronia.Testing`), never a provider. The panel and M22-C are next.
 
 ## Build and test
 

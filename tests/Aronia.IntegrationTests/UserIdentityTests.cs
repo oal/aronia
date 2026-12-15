@@ -572,6 +572,7 @@ public sealed partial class RemoteMcpTests
             ["Aronia:Access:Roles:grantor:2"] = "content.read",
             ["Aronia:Access:Roles:grantor:3"] = "content.write",
             ["Aronia:Access:Roles:grantor:4"] = "assets.upload",
+            ["Aronia:Access:Roles:grantor:5"] = "assistant.use",
             ["Aronia:Access:Grants:hr@example.com:Roles:0"] = "people",
             ["Aronia:Access:Grants:lead@example.com:Roles:0"] = "grantor",
             ["Aronia:Access:Grants:new@example.com:Roles:0"] = "people",

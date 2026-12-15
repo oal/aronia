@@ -567,7 +567,7 @@ internal static class UserViews
     /// <summary>The first permission a grant gives that no grant of the actor gives with limits no narrower; null when the actor covers it.</summary>
     private static async ValueTask<string?> BeyondAsync(OperationContext ctx, AccessOptions access, GrantedRole grant, CancellationToken ct)
     {
-        var permissions = AccessRules.GrantedSomewhere([grant], access.AllRoles);
+        var permissions = AccessRules.GrantedSomewhere([grant], access.AllRoles).Where(p => !Access.Permissions.NoRights.Contains(p)).ToList();
         if (ctx.Actor.Grants is not { } mine)
         {
             return permissions.FirstOrDefault(p => !ctx.Actor.HasPermission(p));

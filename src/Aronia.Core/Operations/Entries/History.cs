@@ -222,7 +222,15 @@ public sealed record VersionList(IReadOnlyList<VersionSummary> Items, string? Ne
 /// A version with its values: the part's fields as the version holds them, read through the key history into the
 /// current schema's shape (fields added since have their defaults), and the drafted or published tree parent it recorded.
 /// </summary>
-public sealed record VersionView(Guid Entry, string Type, VersionSummary Version, Guid? Parent, JsonObject Fields);
+public sealed record VersionView(Guid Entry, string Type, VersionSummary Version, Guid? Parent, JsonObject Fields)
+{
+    /// <summary>
+    /// The <c>[PersonalData]</c> fields with a value left out of <see cref="Fields"/> for this reader (the admin assistant,
+    /// docs/spec/08-agents.md#personal-data); left out when none was.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Withheld { get; init; }
+}
 
 internal sealed class CheckpointDraftHandler : IOperationHandler<CheckpointDraft, CheckpointResult>
 {
@@ -252,7 +260,7 @@ internal sealed class CheckpointDraftHandler : IOperationHandler<CheckpointDraft
     }
 }
 
-[McpTool("get_history", Title = "Entry history", Description = "List an entry's history, newest first: published versions and draft checkpoints (explicit saves and the autosave history), with who made each and when. Read one with get_version; put one back into a draft with restore_version.")]
+[McpTool("get_history", Assistant = true, Title = "Entry history", Description = "List an entry's history, newest first: published versions and draft checkpoints (explicit saves and the autosave history), with who made each and when. Read one with get_version; put one back into a draft with restore_version.")]
 [Operation("entries.versions", Effect = Effect.Read, Scope = Scopes.ContentRead,
     Summary = "List an entry's history, newest first: its published versions (kept forever) and draft checkpoints (explicit saves, the autosave history; kept for the retention period), each with its part, layer, actor, time and parents. Read one with entries.getVersion.")]
 [HttpEndpoint("GET", "entries/{entry}/versions")]
@@ -337,7 +345,7 @@ internal sealed class ListVersionsHandler : IOperationHandler<ListVersions, Vers
     }
 }
 
-[McpTool("get_version", Title = "Read a version", Description = "Read one version from an entry's history (get_history): a published version or a draft checkpoint, with its fields in the current schema's shape.")]
+[McpTool("get_version", Assistant = true, Title = "Read a version", Description = "Read one version from an entry's history (get_history): a published version or a draft checkpoint, with its fields in the current schema's shape.")]
 [Operation("entries.getVersion", Effect = Effect.Read, Scope = Scopes.ContentRead,
     Summary = "Read one version of an entry (published or a checkpoint): the part's fields as it holds them, read through the key history into the current schema's shape.")]
 [HttpEndpoint("GET", "entries/{entry}/versions/{version}")]
@@ -359,12 +367,15 @@ internal sealed class GetVersionHandler : IOperationHandler<GetVersion, VersionV
         var version = await Checkpoints.GetAsync(ctx, loaded.Entry.Id, op.Version, ct).ConfigureAwait(false);
         var current = loaded.AllParts.Select(p => p.Part.PublishedVersionId).OfType<Guid>().ToHashSet();
         var names = await ActorNames.LoadAsync(ctx, [version.Actor.Id], ct).ConfigureAwait(false);
-        return new VersionView(loaded.Entry.Id, loaded.Type.Key, Checkpoints.Summary(version, current, names), version.ParentId,
-            Checkpoints.ReadFields(ctx, loaded.Type, version, defaults: true));
+        var fields = Checkpoints.ReadFields(ctx, loaded.Type, version, defaults: true);
+        return new VersionView(loaded.Entry.Id, loaded.Type.Key, Checkpoints.Summary(version, current, names), version.ParentId, fields)
+        {
+            Withheld = EntryLoader.Withhold(ctx.Actor, loaded.Type, fields),
+        };
     }
 }
 
-[McpTool("restore_version", Title = "Restore a version", Description = "Write an earlier version's values (from get_history) into a draft: your per-client changeset unless you name a changeset or target shared. Nothing is published or changed in place; review the draft and publish it as usual. fields restores only those fields.")]
+[McpTool("restore_version", Assistant = true, Title = "Restore a version", Description = "Write an earlier version's values (from get_history) into a draft: your per-client changeset unless you name a changeset or target shared. Nothing is published or changed in place; review the draft and publish it as usual. fields restores only those fields.")]
 [Operation("entries.restoreVersion", Effect = Effect.Write, Scope = Scopes.ContentWrite,
     Summary = "Restore an earlier version (published or a checkpoint) into a draft (the shared draft or a changeset's): its values are written as a patch through the normal write path (forking, field permissions, validation, conflicts), never in place. Fields the version doesn't have, and placement, stay as they are.")]
 [HttpEndpoint("POST", "entries/{entry}/versions/{version}/restore")]
