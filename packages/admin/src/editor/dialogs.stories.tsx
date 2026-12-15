@@ -88,7 +88,7 @@ function Dialog({ which }: { which: Which }) {
           ) : which === "discard" ? (
             <DiscardDialog isOpen={open} onOpenChange={setOpen} target={target} session={session} model={model} type={type} onDiscarded={() => setOpen(false)} />
           ) : which === "leave" ? (
-            <LeaveDialog isOpen={open} kind="leave" session={session} model={model} type={type} onKeep={() => setOpen(false)} onDiscard={() => setOpen(false)} />
+            <LeaveDialog isOpen={open} kind="leave" forms={[{ session, model, type }]} onKeep={() => setOpen(false)} onDiscard={() => setOpen(false)} />
           ) : which === "history" ? (
             <HistoryDrawer isOpen={open} onOpenChange={setOpen} target={target} entryType="sample" session={session} readOnly={false} onRestored={() => setOpen(false)} onReread={() => undefined} />
           ) : (

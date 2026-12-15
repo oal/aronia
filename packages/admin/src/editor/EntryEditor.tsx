@@ -37,7 +37,7 @@ import { DiscardDialog } from "./Discard.js";
 import { UnsavedNotice, useLeaveCheck } from "./leave.js";
 import { FormSections, idFor } from "./Form.js";
 import { HistoryDrawer } from "./History.js";
-import { useLease, type Lease } from "./lease.js";
+import { holderName, othersLeases, useLease, type Lease } from "./lease.js";
 import { AddLocaleDialog, LocaleSwitcher, useLocaleStatuses, useSiteLocales, type LocaleStatus } from "./locales.js";
 import { MarkersNotice } from "./markers.js";
 import { REVEAL_EVENT } from "./lists.js";
@@ -45,7 +45,8 @@ import { parentPath, PreviewChannel, previewOrigin, type FocusRequest, type Page
 import { usePageEdits } from "./preview/pageEdits.js";
 import { CANVAS_QUERY, editorArrangement, tabIds, TabBar, useMediaQuery, type Arrangement, type TabItem } from "./preview/layout.js";
 import { PreviewPane, usePreviewPages } from "./preview/PreviewPane.js";
-import { EditorSession, type Entry, type EditorTarget, type SaveState } from "./session.js";
+import { handedOver, received } from "./handOver.js";
+import { EditorSession, REFRESH_MS, type Entry, type EditorTarget, type SaveState } from "./session.js";
 import { editorRegistry, sessionOptions, useFormValue, type PlacedProblem } from "./useFormValue.js";
 import { WhereUsedPanel } from "./WhereUsed.js";
 import { VisibilityPanel } from "./VisibilityPanel.js";
@@ -54,9 +55,6 @@ import { rightsFor, writes } from "../model/rights.js";
 import { PublishChangesetDialog } from "../pages/changeset/PublishChangeset.js";
 import { rememberRecent } from "../model/recent.js";
 import { builtInLabel } from "../components/fieldLabels.js";
-
-/** How often an open form reads the draft again (another editor's saved changes, status, leases). */
-const REFRESH_MS = 30_000;
 
 /** The page: reads the model and the entry, then opens the form for its locale and layer. */
 export function EntryEditorPage({ id, search }: { id: string; search: EditorSearch }) {
@@ -404,11 +402,6 @@ export function SaveIndicator({ state, savedAt, onRetry }: { state: SaveState; s
   );
 }
 
-function holderName(lease: Pick<Lease, "name" | "actor">, t: ReturnType<typeof useI18n>["t"], adminClient: string | null): string {
-  const who = actorName({ ...lease.actor, name: lease.name ?? null }, { t });
-  return throughAgent(lease.actor, adminClient) ? t("people.throughAgent", { who }) : who;
-}
-
 const TRANSLATION_KEY = "aronia:translation";
 
 /** The inspector's tabs: the form, what the last check found, and the entry's details. */
@@ -468,8 +461,14 @@ function Editor({
   const working = useWorkingIn();
   const frame = useEditorFrame();
   const { channel, announce, sheetOpen, closeSheet, setChrome } = frame;
-  const [session] = useState(() => new EditorSession(api, target, initial, sessionOptions(model, type)));
+  // A session the full-screen preview handed over (an edit on the page that couldn't be saved) goes on here, with what
+  // was typed held or in conflict as it was, over the draft as it is now.
+  const [session] = useState(() => handedOver(target) ?? new EditorSession(api, target, initial, sessionOptions(model, type)));
   useSyncExternalStore(session.subscribe, session.getVersion, session.getVersion);
+  useEffect(() => {
+    if (received(session)) session.refreshed(initial);
+    // Once, as the form opens.
+  }, [session]);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
   // What the actor may do with this entry where the layer has it: the core's answer under grant limits, else access.mine's.
   const rights = rightsFor(access.data, session.sys.site, type.key, session.sys.rights);
@@ -511,14 +510,7 @@ function Editor({
   }, [session]);
 
   // Read again now and then: another editor's saved changes show (an answer older than what the form has is ignored).
-  const reread = useCallback(
-    () =>
-      api
-        .call("entries.get", { entry: target.entry, locale: target.locale, changeset: target.changeset })
-        .then((entry) => session.refreshed(entry))
-        .catch(() => undefined),
-    [api, session, target.entry, target.locale, target.changeset],
-  );
+  const reread = useCallback(() => session.reread(), [session]);
   useEffect(() => {
     const timer = setInterval(() => {
       if (document.visibilityState === "hidden" || session.dirty) return;
@@ -753,7 +745,7 @@ function Editor({
     }
   };
 
-  const otherLeases = (sys.leases ?? []).filter((l) => !(l.actor.id === me?.user.id && !throughAgent(l.actor, adminClient)) && (l.locale === null || l.locale === target.locale) && (l.layer ?? null) === target.changeset);
+  const otherLeases = othersLeases(sys.leases, target, me?.user.id ?? null, adminClient);
   const typeName = typeLabel(model, type.key);
   const leasedBy = session.warnings.filter((w) => w.code === "leasedBy");
   const canDiscard = mayRun(access.data, "drafts.discard") && !readOnly;

@@ -854,6 +854,13 @@ layer's draft route, M15-B). A page
   the page's last value (or the start, before any): typing in the form since wins. The pane's `onPageLoad` (every
   `aronia:ready`, a new link or Reload, the frame element going or changing) ends the open edit and unmarks its row; a
   form changing entry, locale or layer remounts, which drops it too.
+  *As built (after M22-A's review)*: the page keeps its text while a region is edited, whatever is saved meanwhile, so
+  the session remembers what the page showed there as the edit started (`EditorSession.openPlace`). The draft is read
+  again as the edit starts. When the page was ahead of the form (it had followed another person's save the form hadn't
+  read), the edit is based on what the page showed and saves as usual; when someone else changes the field after that,
+  what is typed on the page is a conflict at once (`collide`), never a write over a change the person hasn't seen.
+  Cancel puts the field back to the draft's value. The property test's `pageStart`, `pageType` and `pageEnd` commands
+  and its `unseenOnPage` check cover this.
 - **Accessibility.** In-place editing is a pointer convenience over the form, which stays the complete way to edit; a
   region being edited has `role="textbox"` and the field's label as its `aria-label` (from `aronia:fields`, which
   carries labels in the admin's language), and the overlay announces the start and end of an edit in a live region.
@@ -919,11 +926,29 @@ admin's own, useful without the assistant.
   fitting, the stored device), and `PreviewPane.tsx` exports the device control, the stage and the layer token.
   `editor/preview/pageEdits.ts` (`usePageEdits`) is editing on the page (M17-C/C2's rules), used by the entry editor
   and the full screen alike.
-- **The session without a form** (`PageSession`) is an `EditorSession` on the resolved entry at the layer, flushed on
-  leaving and when the tab is hidden. It takes its lease only when an edit on the page starts (reading a page leases
-  nothing); before that, another person's lease on the part (the entry's `sys.leases`) leaves the page read-only. The
-  bar's title follows the edit as the form's heading does (`titleOf`), and shows the session's save state (as the editor's
-  header does) once the page has been edited.
+- **The session without a form** (`PageSession` in `pages/preview/PageSessions.tsx`) is an `EditorSession` on the
+  resolved entry at the layer. It takes its lease only when an edit on the page starts (reading a page leases nothing);
+  while someone else holds the part (the entry's `sys.leases`, or the answer to its own request) the page takes no edits
+  and the bar says "{name} is editing this page", until that lease ends. The bar's title follows the edit as the form's
+  heading does (`titleOf`), and shows the session's save state (as the editor's header does) once the page has been
+  edited. The draft is read again on the editor's interval (`REFRESH_MS`), when the page says it is ready and as an edit
+  starts, and what is being typed is kept ([On the page](#on-the-page)).
+- **One session per part.** The sessions live above the frame, one for each entry, locale and layer (`partKey`), so a
+  page reached again by any way finds the one it had. A page the person leaves is written at once. If something there
+  still isn't saved, its session is **kept**, with its lease, and the bar says "Unsaved edit on {title}" with **Go back**
+  (to its page and layer; the frame loads it again even when its link named that page all along) and **Discard**; there
+  can be several. Back on the page, the text the core refused is drawn on it
+  again. A kept save that didn't arrive is tried again on the interval and when the browser is online again; once it is
+  saved, the session closes and its lease is released, as it is by Discard.
+- **Leaving.** Exit, Edit, Edit {title} and the browser's Back out of the preview go through the editor's leave check
+  (`useLeaveQuestion` in `editor/leave.tsx`, which `useLeaveCheck` uses too): every page's typing is written first, its
+  answer awaited, and the person is asked only when something still isn't saved, with each entry named. Closing the tab
+  prompts while something isn't saved. So Edit opens the form with what was just saved.
+- **Resolving in the editor.** The bar has no conflict UI. A change that was refused, or that someone else changed
+  too, shows as "Needs your attention" with a link, **Resolve {field} in the editor**. Opening the entry's own form
+  (with the link, or Edit) hands its session over in memory (`editor/handOver.ts`), held changes and conflicts
+  included, so the form's own Try again, Keep yours and Discard work on it. Nothing is lost by that, so it isn't asked about; edits kept on other
+  entries are. From the shared drafts, Edit also moves the tab's working-in switch to the shared drafts.
 - **An edit cut short.** An edit open on the page ends in the admin when its field is taken away while it is open (in
   `usePageEdits`, for the editor too): a lease that turns out to be someone else's (the full screen asks for it only once
   the edit started), a permission gone, the field no longer offered. The field goes back to its value at the start, as
@@ -934,7 +959,8 @@ admin's own, useful without the assistant.
 - **Entry points**: the editor's preview toolbar (**Full screen**, at the page the pane shows); a changeset's page
   (**Preview**, for people who may make preview tokens: in the changeset's order, the first of its first 20 entries
   with an address there, its own or its tree place's in the changeset, else the front page of the first of them on a
-  site; read five at a time); a tree page's menu (**Preview**, pages with an address).
+  site; read five at a time; entries the changeset deletes are left out, and one that can't be read counts as having no
+  page); a tree page's menu (**Preview**, pages with an address).
 - **Focus** starts on the bar's first enabled control. Reload, Edit and Open in a new tab wait for the page (its
   preview token, its entry), so they are disabled at first; once one before the focused control is enabled, the focus
   moves to it, unless the person has moved it meanwhile (on a phone it would otherwise stay on Fold).
@@ -943,13 +969,21 @@ admin's own, useful without the assistant.
   (`aronia:preview-bar`; a browser that refuses storage keeps the bar unfolded). On a phone (under 760 px) the device
   control is gone and the site is drawn at the window's width. The bar leaves a place (`extra`) before Exit for the
   assistant's button, empty until M22-C.
+- **Said aloud.** A polite status region beside the bar, there whether it is folded or not, says "Not saved", "Needs your
+  attention" with the field, the kept edits and who is editing the page; a save tried again isn't said anew. While
+  something waits for the person the folded handle shows the alert icon and names it ("Show the preview bar (Not
+  saved)").
+- **The shell** leaves the preview bare by the route drawn, not by the address: while the person leaves, the address is
+  already the next page's, and the shell drawn around the preview then would mount it, and its sessions, again.
 - **Pointing** in the admin: `PreviewChannel.point(on)` (posted only to an overlay that names `point`, and posted
   again after the frame reloads), `pointing`, and the frame hook's `onPoint`, which gets the region pointed at (an
   `aronia:focus`, not handled as a focus) or `null` when pointing ends without one: Escape on the page (the overlay posts
   `aronia:point` with `on: false` to the admin), or a new page whose overlay doesn't point. Pointing outlives a Reload
   or a new frame: the next page's `aronia:ready` is asked again. Nothing in M22-A turns it on; M22-C's panel will.
 - Tests: `test/full-screen.test.tsx` (route, bar, focus, folding, Exit, following, the formless session taking an
-  edit, leases, Norwegian, phones, the editor's entry point, pointing), `@aronia-cms/preview`'s `test/point.test.ts`;
+  edit, leaving with a refused and with an unfinished save, kept edits, the hand-over to the editor, a draft changed
+  elsewhere, leases, Norwegian, phones, the editor's entry point, pointing), `test/changesets-m15a.test.tsx` (a
+  changeset's Preview), `test/session.properties.test.ts` (edits on the page), `@aronia-cms/preview`'s `test/point.test.ts`;
   stories for the bar and the page; `m22aFlow` in `scripts/admin-shots.mjs` (`E2E_ONLY=m22a`), screenshots in
   `artifacts/admin-shots/m22-a/`.
 

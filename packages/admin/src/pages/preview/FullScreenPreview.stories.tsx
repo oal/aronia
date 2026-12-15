@@ -1,3 +1,4 @@
+// Covers: PageSessions.tsx (it draws nothing of its own; its states are the bar's stories)
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { Handler } from "../../../testing/fakeHost.js";
 import { changesetHost, changesets, editorHost, ids } from "../../../testing/fixtures.js";

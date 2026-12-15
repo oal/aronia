@@ -107,8 +107,9 @@
 #      its page (Preview): the site at the window's width, the bar along the bottom naming the changeset and the page,
 #      focus on the bar, Exit last; a link followed in the frame puts its path in the address, Back returns; the heading
 #      edited on the page goes into the changeset's draft (the bar names the field); the bar folds to a handle that a
-#      reload keeps; Exit lands back on the changeset's page; Norwegian and dark at phone width. Screenshots in
-#      artifacts/admin-shots/m22-a/. E2E_ONLY=m22a.
+#      reload keeps; a heading changed elsewhere is edited on the page without a conflict; a refused edit is kept past its
+#      page, asked about by Exit and by closing the tab, and resolved in the editor; Exit lands back on the changeset's
+#      page; Norwegian and dark at phone width. Screenshots in artifacts/admin-shots/m22-a/. E2E_ONLY=m22a.
 #
 # Playwright (playwright-core) and its headless Chromium are installed once into ARONIA_E2E_ADMIN_PLAYWRIGHT (default
 # ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright), never into the repository or globally. Everything the script starts is

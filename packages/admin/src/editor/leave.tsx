@@ -5,7 +5,7 @@
 // something still isn't saved, the person chooses to keep editing, copy it, or discard it and go. Shared by the entry
 // editor and the picker's Create new form. Holds no rule.
 import { useBlocker } from "@tanstack/react-router";
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import type { JsonValue } from "@aronia-cms/client";
 import { toMarkdown, toPlainText, type RichText } from "@aronia-cms/richtext";
@@ -19,6 +19,45 @@ import { ValuePreview } from "./fields.js";
 import { actorName } from "../model/review.js";
 import type { ConflictView, EditorSession, EditorTarget } from "./session.js";
 
+/** An open form, as the leave check names what isn't saved in it. */
+export interface OpenForm {
+  session: EditorSession;
+  model: FormModel;
+  type: TypeDef;
+  /** The entry's title, where more than one entry may be open (the full-screen preview). */
+  title?: string;
+}
+
+/**
+ * The question before open forms are left: `ask` writes what isn't written yet and resolves whether the person may go,
+ * asking them only when something still isn't saved. One question at a time: a new one answers the last with staying.
+ */
+export function useLeaveQuestion(kind: "leave" | "switch"): { ask: (forms: readonly OpenForm[]) => Promise<boolean>; cancel: () => void; dialog: ReactNode } {
+  const [open, setOpen] = useState<{ forms: readonly OpenForm[]; answer: (go: boolean) => void } | null>(null);
+  const pending = useRef<((go: boolean) => void) | null>(null);
+  const cancel = useCallback(() => pending.current?.(false), []);
+  const ask = useCallback(
+    async (forms: readonly OpenForm[]) => {
+      await Promise.all(forms.map((f) => f.session.flush()));
+      const unsaved = forms.filter((f) => f.session.unsaved);
+      if (unsaved.length === 0) return true;
+      cancel();
+      return new Promise<boolean>((resolve) => {
+        const answer = (go: boolean) => {
+          pending.current = null;
+          setOpen(null);
+          resolve(go);
+        };
+        pending.current = answer;
+        setOpen({ forms: unsaved, answer });
+      });
+    },
+    [cancel],
+  );
+  const dialog = <LeaveDialog isOpen={open !== null} kind={kind} forms={open?.forms ?? []} onKeep={() => open?.answer(false)} onDiscard={() => open?.answer(true)} />;
+  return { ask, cancel, dialog };
+}
+
 /**
  * The leave check of an open form: before navigating away (the router's blocker, and the browser's own prompt on
  * unload) and before the working-in switch moves the tab's edits elsewhere (`useWorkingIn().guard`). Returns the two
@@ -27,50 +66,27 @@ import type { ConflictView, EditorSession, EditorTarget } from "./session.js";
  */
 export function useLeaveCheck(session: EditorSession, target: EditorTarget, model: FormModel, type: TypeDef, passed = false): ReactNode {
   const { guard } = useWorkingIn();
-  const [switching, setSwitching] = useState<((go: boolean) => void) | null>(null);
+  const leaving = useLeaveQuestion("leave");
+  const switching = useLeaveQuestion("switch");
+  const form = useMemo((): OpenForm => ({ session, model, type }), [session, model, type]);
+  const { ask: askSwitch, cancel: cancelSwitch } = switching;
   useEffect(() => {
-    let pending: ((go: boolean) => void) | null = null;
-    const unregister = guard(async (next) => {
-      if (passed || next === target.changeset) return true;
-      await session.flush();
-      if (!session.unsaved) return true;
-      return new Promise<boolean>((resolve) => {
-        pending = (go) => {
-          pending = null;
-          setSwitching(null);
-          resolve(go);
-        };
-        setSwitching(() => pending);
-      });
-    });
+    const unregister = guard(async (next) => passed || next === target.changeset || askSwitch([form]));
     return () => {
       unregister();
-      pending?.(false);
+      cancelSwitch();
     };
-  }, [guard, session, target.changeset, passed]);
+  }, [guard, form, target.changeset, passed, askSwitch, cancelSwitch]);
   // Leaving with unsent changes: written first; asked only when they still can't be.
-  const blocker = useBlocker({
-    shouldBlockFn: async () => {
-      if (!session.unsaved) return false;
-      await session.flush();
-      return session.unsaved;
-    },
+  useBlocker({
+    shouldBlockFn: async () => session.unsaved && !(await leaving.ask([form])),
     enableBeforeUnload: () => session.unsaved,
-    withResolver: true,
     disabled: passed,
   });
   return (
     <>
-      <LeaveDialog
-        isOpen={blocker.status === "blocked"}
-        kind="leave"
-        session={session}
-        model={model}
-        type={type}
-        onKeep={() => blocker.reset?.()}
-        onDiscard={() => blocker.proceed?.()}
-      />
-      <LeaveDialog isOpen={switching !== null} kind="switch" session={session} model={model} type={type} onKeep={() => switching?.(false)} onDiscard={() => switching?.(true)} />
+      {leaving.dialog}
+      {switching.dialog}
     </>
   );
 }
@@ -114,17 +130,14 @@ export function unsavedText(session: EditorSession, model: FormModel, type: Type
 export function LeaveDialog({
   isOpen,
   kind,
-  session,
-  model,
-  type,
+  forms,
   onKeep,
   onDiscard,
 }: {
   isOpen: boolean;
   kind: "leave" | "switch";
-  session: EditorSession;
-  model: FormModel;
-  type: TypeDef;
+  /** The forms with something not saved. */
+  forms: readonly OpenForm[];
   onKeep: () => void;
   onDiscard: () => void;
 }) {
@@ -133,11 +146,7 @@ export function LeaveDialog({
   useEffect(() => {
     if (!isOpen) setCopied("no");
   }, [isOpen]);
-  const text = isOpen ? unsavedText(session, model, type) : "";
-  const held = session.heldAt();
-  const conflicts = session.conflictList();
-  const values = session.values;
-  const shape = session.buffer.shape;
+  const text = isOpen ? forms.map((f) => [f.title, unsavedText(f.session, f.model, f.type)].filter(Boolean).join("\n\n")).join("\n\n") : "";
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
@@ -162,21 +171,16 @@ export function LeaveDialog({
           </Heading>
           <div className="dialog-body">
             <p>{t(kind === "switch" ? "editor.leave.switchText" : "editor.leave.text")}</p>
-            {held.length > 0 || conflicts.length > 0 ? (
-              <ul className="unsaved-list" aria-label={t("editor.leave.what")} data-testid="leave-unsaved">
-                {held.map((h, i) => (
-                  <li key={`h${i}`}>
-                    <strong>{pathLabel(model, type, values, shape, pathOf(h.change))}</strong>: {h.refusal.message}
-                  </li>
-                ))}
-                {conflicts.map((c) => (
-                  <li key={`c${c.path}`}>
-                    <strong>{pathLabel(model, type, values, shape, c.path) || pathLabel(model, type, session.buffer.server, shape, c.path)}</strong>:{" "}
-                    {c.by ? t("conflict.changedBy", { name: actorName(c.by, { t }) }) : t("conflict.changed")}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+            {forms.map((form, i) => (
+              <Fragment key={i}>
+                {form.title !== undefined ? (
+                  <p className="unsaved-entry">
+                    <strong>{form.title}</strong>
+                  </p>
+                ) : null}
+                <UnsavedList form={form} />
+              </Fragment>
+            ))}
             {copied === "yes" ? (
               <p role="status" className="muted">
                 {t("editor.leave.copied")}
@@ -205,6 +209,31 @@ export function LeaveDialog({
         </Dialog>
       </Modal>
     </ModalOverlay>
+  );
+}
+
+/** What a form holds that isn't saved: each place in words, with why. */
+function UnsavedList({ form: { session, model, type, title } }: { form: OpenForm }) {
+  const { t } = useI18n();
+  const held = session.heldAt();
+  const conflicts = session.conflictList();
+  if (held.length === 0 && conflicts.length === 0) return null;
+  const values = session.values;
+  const shape = session.buffer.shape;
+  return (
+    <ul className="unsaved-list" aria-label={title ?? t("editor.leave.what")} data-testid="leave-unsaved">
+      {held.map((h, i) => (
+        <li key={`h${i}`}>
+          <strong>{pathLabel(model, type, values, shape, pathOf(h.change))}</strong>: {h.refusal.message}
+        </li>
+      ))}
+      {conflicts.map((c) => (
+        <li key={`c${c.path}`}>
+          <strong>{pathLabel(model, type, values, shape, c.path) || pathLabel(model, type, session.buffer.server, shape, c.path)}</strong>:{" "}
+          {c.by ? t("conflict.changedBy", { name: actorName(c.by, { t }) }) : t("conflict.changed")}
+        </li>
+      ))}
+    </ul>
   );
 }
 
