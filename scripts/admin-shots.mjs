@@ -2316,6 +2316,7 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
   // link that holds a field a hint says how to reach it, and Alt-click opens its field without following the link.
   const framePath = () => a.page.locator('[data-testid="preview-pane"] .preview-path').textContent();
   // A link to another page of the site (the breadcrumbs' or the header's).
+  const articlePath = (await asDev("GET", `entries/${article}?locale=en`)).sys.url;
   const crumb = a.site.locator(`nav.breadcrumbs a[href^="/"]:not([href="${articlePath}"]), header a[href^="/"]:not([href="${articlePath}"])`).first();
   const crumbHref = await crumb.getAttribute("href");
   // The breadcrumb is a plain link (a full-page navigation): the refreshes after the edits above finish first (#30).
