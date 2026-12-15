@@ -1032,9 +1032,11 @@ the operation requires one.
 
 **A module's tool** (`Assistant = true`) is taken as marked. One whose input has a `changeset` gets the conversation's, as
 the core's do. One without writes something of the module's own, and makes no changeset; it runs like any other tool.
-Neither can write content elsewhere: the actor of every write is confined to the conversation's changeset
+Neither can write content elsewhere: the actor of every tool, one marked as a read too, is confined to the conversation's changeset
 (`Actor.ConfinedTo`; to none before there is one), and the core refuses content written to the shared draft or another
-changeset, or published, with `outsideChangeset`, whatever the tool's handler does.
+changeset, or published, with `outsideChangeset`, whatever the tool's handler does. Moving a shared draft into the
+changeset is refused too, since it discards the draft there, and so is a plan large enough to apply as a background run. A
+job a module's tool queues runs later as `system:{name}` with that job's own grants, outside the confinement.
 
 ### Where its writes go
 
@@ -1160,14 +1162,17 @@ are built so the provider's prompt cache hits:
 - **Rate limit:** the `assistant` policy counts turns per person.
 - **Storage:** `assistant_usage` (user, day, model, the four token counts, turns), made by the package's startup task
   in plain SQL as `Aronia.Search.Vector` makes its tables ([10](10-platform.md#modules)). The `assistant.usage.prune`
-  job (destructive, daily) removes rows older than 90 days. No content, prompt or answer is stored or logged.
+  job (destructive, daily) removes rows older than 90 days. No content, prompt or answer is stored or logged,
+  except what a provider's own error message repeats: its first 300 characters go to the log, without the key.
 
-*As built (M22-B):* the budget is checked before the turn (refused with `budgetSpent`) and before each model call
+*As built (M22-B):* the budget is checked before the turn (refused with `budgetSpent`, unless it answers a confirmation:
+that is taken, and the turn ends with `budget` after it) and before each model call
 (stopping with `budget`), so a turn may pass it by the one step that crossed it. Each model call's tokens are recorded
 when it ends, however it ends: a stopped, failed or stalled call is charged for what the provider reported so far
 (`assistant_usage`, upserted per user, UTC day and model; `turns` counts a turn once). Anthropic reports the input as the
 answer starts. OpenAI reports usage only at the end, and some compatible servers never do, so a call whose provider
-reported nothing is charged an estimate: everything sent (the system text, the tools, the conversation) as uncached
+reported nothing is charged an estimate. One that broke off or was stopped after its input was reported is charged at
+least what arrived as output. The estimate: everything sent (the system text, the tools, the conversation) as uncached
 input, and everything that arrived as output, at 4 characters a token. It errs high, since what was read from a cache
 isn't known, and a person who stops an answer before it begins is charged for what was sent. A call the provider refused,
 or that never reached it, is free. Each call's tokens, estimated ones too, also go to

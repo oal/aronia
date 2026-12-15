@@ -128,7 +128,8 @@ internal sealed partial class AssistantTurn(
             throw Fail.Usage(UsageReason.ConversationTooLong, $"The conversation is longer than this host's {Options.MaxConversationTokens} tokens.",
                 "Continue in a new conversation that starts from a summary of this one.");
         }
-        if (!await budget.HasLeftAsync(actor.Id, ct).ConfigureAwait(false))
+        // An answer to a confirmation asks no model itself: it is taken, and the turn ends (`budget`) before the next model call.
+        if (pending.Calls.Count == 0 && !await budget.HasLeftAsync(actor.Id, ct).ConfigureAwait(false))
         {
             throw Fail.RateLimited(RateLimitedReason.BudgetSpent, "You have spent today's assistant budget.", "Wait for the next day (UTC), or ask an administrator to raise it.");
         }
@@ -227,6 +228,9 @@ internal sealed partial class AssistantTurn(
         /// <summary>Whether the model is being asked: a failure then is the provider's.</summary>
         public bool Asking { get; set; }
 
+        /// <summary>The confirmation the person answers, with what became of it and the calls after it so far.</summary>
+        public PendingConfirmations.Entry? Kept { get; set; }
+
         /// <summary>Why the calls left don't run, when a step check ended the turn.</summary>
         public string Ending { get; set; } = "";
 
@@ -319,6 +323,14 @@ internal sealed partial class AssistantTurn(
     {
         if (pending.Calls.Count > 0)
         {
+            // Found first: however the turn ends, an answer sent again is told what the first one did.
+            run.Kept = confirmations.Find(PendingConfirmations.Place.Of(run.Actor.SessionId!.Value, run.Changeset, run.Messages), Conversation.Text(pending.Calls[0]["id"])!);
+            if (run.Kept?.Done.Made is { } made && run.Changeset is null)
+            {
+                run.Changeset = made.Id;
+                run.Made = made;
+                await run.Emit("changeset", new JsonObject { ["id"] = made.Id.ToString(), ["title"] = made.Title }).ConfigureAwait(false);
+            }
             if (await StepAsync(run, ct).ConfigureAwait(false) is { } over)
             {
                 return Ended(run, pending.Calls, over);
@@ -377,6 +389,7 @@ internal sealed partial class AssistantTurn(
             // What the model wrote (characters), for the estimate when the provider reports no usage, and whether it began.
             var written = new Written();
             var begun = false;
+            var ended = false;
             AssistantTokens tokens;
             bool estimated;
             run.Asking = true;
@@ -407,6 +420,7 @@ internal sealed partial class AssistantTurn(
                         }
                     }
                 }
+                ended = true;
             }
             finally
             {
@@ -417,6 +431,11 @@ internal sealed partial class AssistantTurn(
                 if (estimated)
                 {
                     tokens = Estimate(run.Messages, written.Characters);
+                }
+                else if (!ended && OutputTokens(written.Characters) is var arrived && arrived > tokens.Output)
+                {
+                    // Broken off before its output was reported (Anthropic reports the input first): what arrived counts.
+                    tokens = tokens with { Output = arrived };
                 }
                 await budget.RecordAsync(run.Actor.Id, run.Request.Model, tokens, turn: !run.Counted, CancellationToken.None).ConfigureAwait(false);
                 run.Counted = true;
@@ -553,14 +572,8 @@ internal sealed partial class AssistantTurn(
     {
         var id = Conversation.Text(calls[0]["id"])!;
         var name = Conversation.Text(calls[0]["name"])!;
-        var kept = confirmations.Find(PendingConfirmations.Place.Of(run.Actor.SessionId!.Value, run.Changeset, run.Messages), id);
+        var kept = run.Kept;
         var live = kept is not null && confirmations.Live(kept);
-        if (kept?.Done.Made is { } made && run.Changeset is null)
-        {
-            run.Changeset = made.Id;
-            run.Made = made;
-            await run.Emit("changeset", new JsonObject { ["id"] = made.Id.ToString(), ["title"] = made.Title }).ConfigureAwait(false);
-        }
         ToolOutcome outcome;
         if (kept?.Done.Outcomes.TryGetValue(id, out var known) == true && !(known is ToolOutcome.Unknown && run.Request.Apply && live))
         {
@@ -644,7 +657,7 @@ internal sealed partial class AssistantTurn(
     }
 
     /// <summary>Answers calls the turn won't run because a step check ended it (<see cref="Run.Ending"/> says why).</summary>
-    private static string Ended(Run run, IEnumerable<JsonObject> calls, string stop)
+    private string Ended(Run run, IEnumerable<JsonObject> calls, string stop)
     {
         NotRun(run, calls, run.Ending);
         return stop;
@@ -654,7 +667,7 @@ internal sealed partial class AssistantTurn(
     /// After a failure, answers the calls the conversation leaves open: the one that was running may have done its work, the
     /// others didn't run. Without this every later message would be refused, since a call waits for its answer.
     /// </summary>
-    private static void AnswerOpen(Run run)
+    private void AnswerOpen(Run run)
     {
         var last = run.Messages.Count - 1;
         while (last >= 0 && Conversation.Text(run.Messages[last]?["role"]) == Conversation.Tool)
@@ -680,11 +693,15 @@ internal sealed partial class AssistantTurn(
         }
     }
 
-    private static void NotRun(Run run, IEnumerable<JsonObject> calls, string why)
+    private void NotRun(Run run, IEnumerable<JsonObject> calls, string why)
     {
         foreach (var call in calls)
         {
-            run.Results().Add(Conversation.ResultBlock(Conversation.Text(call["id"])!, new JsonObject { ["notRun"] = true, ["message"] = why }.ToJsonString(Conversation.ModelJson)));
+            var id = Conversation.Text(call["id"])!;
+            // An earlier answer to the same confirmation may have run it: what it did then stands.
+            run.Results().Add(Conversation.ResultBlock(id, run.Kept?.Done.Outcomes.TryGetValue(id, out var known) == true
+                ? Cut(known.Content)
+                : new JsonObject { ["notRun"] = true, ["message"] = why }.ToJsonString(Conversation.ModelJson)));
         }
     }
 
@@ -754,7 +771,9 @@ internal sealed partial class AssistantTurn(
     /// </summary>
     private AssistantTokens Estimate(JsonArray messages, long written) => new(
         (prompt.Length + tools.DeclarationsLength) / Conversation.CharactersPerToken + Conversation.EstimateTokens(messages), 0, 0,
-        (written + Conversation.CharactersPerToken - 1) / Conversation.CharactersPerToken);
+        OutputTokens(written));
+
+    private static long OutputTokens(long written) => (written + Conversation.CharactersPerToken - 1) / Conversation.CharactersPerToken;
 
     /// <summary>Counts what a model wrote as it arrives: text, and tool inputs and reasoning by their pieces or, when a client doesn't report those, whole.</summary>
     private sealed class Written

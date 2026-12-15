@@ -8,6 +8,7 @@ using Aronia.Content;
 using Aronia.Operations;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
+using Aronia.Plans;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests.Assistant;
@@ -436,6 +437,12 @@ public sealed partial class AssistantTurnTests
         }
         Assert.True(after > charged + usage["input"]!.GetValue<long>() / 2);
 
+        // One broken off after its input was reported, as Anthropic does: the text that arrived counts as output.
+        model.Enqueue(new ScriptedReply { Text = new string('z', 4000), Input = 10, FailAfterText = new ModelProviderException("cut") });
+        Assert.Equal("failed", (await TurnAsync(kari, "Write a lot")).Stop);
+        Assert.Equal(after + 10 + 5 * 1000, await UsedAsync(kari));
+        after += 10 + 5 * 1000;
+
         // One the provider refused is free, and reported usage isn't estimated.
         model.Enqueue(new ScriptedReply { Fail = new ModelProviderException("refused", HttpStatusCode.Unauthorized) }, new ScriptedReply { Text = "Hi.", Input = 7, Output = 1 });
         await TurnAsync(kari, "Hello");
@@ -644,7 +651,60 @@ public sealed partial class AssistantTurnTests
         await RefusedAsync(new PublishChangeset { Changeset = changeset });
         await RefusedAsync(new PublishEntry { Entry = Guid.Parse(article) });
         await RefusedAsync(new UnpublishEntry { Entry = new EntryRef(Guid.Parse(article)) });
+        // Moving a shared draft into its changeset discards it there, and a run would go on as a stored, unconfined actor.
+        var colleagues = (await host.ExecuteAsync(new CreateEntry { Type = "author", Fields = new JsonObject { ["name"] = "Drafted" } })).Entry.Id;
+        await RefusedAsync(new AddChangesetEntry { Changeset = changeset, Entry = new EntryRef(colleagues), Move = true });
+        await RefusedAsync(new AddChangesetEntry { Changeset = changeset, Entry = new EntryRef(colleagues), From = "shared", DiscardShared = true });
+        await RefusedAsync(new ApplyPlan
+        {
+            Plan = new PlanDocument
+            {
+                Version = 1,
+                Changeset = new PlanChangeset { Title = "Many" },
+                Steps = [.. Enumerable.Range(0, 501).Select(i => new PlanStep { Create = "author", Key = $"o{i}", Fields = new JsonObject { ["name"] = $"Author {i}" } })],
+            },
+        });
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.runs"));
+        Assert.Equal("Drafted", (string?)(await host.ExecuteAsync(new GetEntry { Entry = new EntryRef(colleagues) })).Fields["name"]);
         Assert.Equal("Harbour lights", await HeadingAsync(host, article, null));
+    }
+
+    [Fact]
+    public async Task An_answer_to_a_confirmation_is_taken_when_its_question_spent_the_budget()
+    {
+        var model = new ScriptedChatClient();
+        await using var host = await StartAsync(model, new Dictionary<string, string?> { ["Aronia:Assistant:DailyBudget"] = "1000" });
+        var article = await ArticleAsync(host);
+        var (kari, _) = await SignInAsync(host, Kari);
+        model.Enqueue(ScriptedReply.Call("d", "delete_entry", new { entry = article }) with { Input = 2000 });
+        var asked = await TurnAsync(kari, "Delete it");
+        Assert.Equal("confirm", asked.Stop);
+        var applied = await TurnAsync(kari, null, asked.Messages, asked.Changeset, Answer("d"));
+        Assert.Equal("budget", applied.Stop);
+        Assert.DoesNotContain("\"error\"", Result(applied, "d"), StringComparison.Ordinal);
+        Assert.Single(model.Requests);
+        (await TurnAsync(kari, "More", applied.Messages, applied.Changeset)).ExpectProblem(HttpStatusCode.TooManyRequests, "budgetSpent");
+    }
+
+    [Fact]
+    public async Task An_answer_sent_again_that_ends_before_it_runs_still_tells_what_the_first_did()
+    {
+        var model = new ScriptedChatClient();
+        await using var host = await StartAsync(model);
+        var article = await ArticleAsync(host);
+        var (kari, _) = await SignInAsync(host, Kari);
+        model.Enqueue(ScriptedReply.Call("d", "delete_entry", new { entry = article }), ScriptedReply.Say("Deleted."));
+        var asked = await TurnAsync(kari, "Delete it");
+        var first = await TurnAsync(kari, null, asked.Messages, asked.Changeset, Answer("d"));
+        Assert.DoesNotContain("notRun", Result(first, "d"), StringComparison.Ordinal);
+
+        // The second answer's turn starts (the token is cached), and breaks as its rights are read again.
+        await Database.ExecuteAsync(host, "ALTER TABLE aronia.grants RENAME TO grants_away");
+        var again = await TurnAsync(kari, null, asked.Messages, asked.Changeset, Answer("d"));
+        await Database.ExecuteAsync(host, "ALTER TABLE aronia.grants_away RENAME TO grants");
+        Assert.Equal("failed", again.Stop);
+        Assert.Equal(Result(first, "d"), Result(again, "d"));
+        Assert.Equal(first.Changeset, again.Changeset);
     }
 
     // Rights through a whole turn.

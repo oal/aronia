@@ -418,6 +418,44 @@ public sealed class ChatClientTests
         Assert.EndsWith("x", failure.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("anthropic")]
+    [InlineData("openai")]
+    public async Task An_error_in_a_stream_is_cut_and_holds_no_key(string protocol)
+    {
+        var error = "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"secret-key " + new string('x', 5000) + "\"}}\n\n";
+        var http = new HttpClient(new FakeHandler(error));
+        var endpoint = new Uri("https://models.example.com/v1/");
+        IChatClient client = protocol == "anthropic"
+            ? new AnthropicChatClient(http, endpoint, "model-a", "secret-key", 4000, null, "5m")
+            : new OpenAIChatClient(http, endpoint, "model-a", "secret-key", 4000, null);
+        var failure = await Assert.ThrowsAsync<ModelProviderException>(() => ReadAsync(client));
+        Assert.DoesNotContain("secret-key", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("[key]", failure.Message, StringComparison.Ordinal);
+        Assert.True(failure.Message.Length < 500);
+    }
+
+    private sealed class ResetStream : MemoryStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            throw new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
+    }
+
+    private sealed class ResetHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new ResetStream()) });
+    }
+
+    [Fact]
+    public async Task A_connection_that_breaks_off_is_the_providers_failure()
+    {
+        var failure = await Assert.ThrowsAsync<ModelProviderException>(() =>
+            ReadAsync(new OpenAIChatClient(new HttpClient(new ResetHandler()), new Uri("https://models.example.com/v1/"), "model-a", null, 4000, null)));
+        Assert.Equal(ModelProviderFailure.Overloaded, failure.Kind);
+        Assert.Contains("broke off", failure.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Text_for_the_model_is_written_as_it_is()
     {

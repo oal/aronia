@@ -596,13 +596,13 @@ public sealed partial class AssistantTurnTests
         await using var host = await StartAsync(model, new Dictionary<string, string?> { ["Aronia:Assistant:DailyBudget"] = "100000" });
         var (kari, _) = await SignInAsync(host, Kari);
 
-        // A stream that breaks off after the provider reported the input: the input is charged.
+        // A stream that breaks off after the provider reported the input: the input is charged, and the text that arrived.
         model.Enqueue(new ScriptedReply { Text = "Partly", Input = 400, Output = 10, FailAfterText = new ModelProviderException("The stream broke off.") });
         var cut = await TurnAsync(kari, "Hello");
         Assert.Equal("failed", cut.Stop);
-        Assert.Equal(400, await UsedAsync(kari));
+        Assert.Equal(400 + 5 * 2, await UsedAsync(kari));
 
-        // The person stops a turn while the model is still answering: what it reported so far is charged too.
+        // The person stops a turn while the model is still answering: what it reported so far is charged too, and what arrived before the stop.
         model.Enqueue(new ScriptedReply { Text = "Thinking it over", Input = 300, Hang = true });
         using (var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct))
         {
@@ -616,11 +616,11 @@ public sealed partial class AssistantTurnTests
             await stop.CancelAsync();
         }
         var deadline = DateTime.UtcNow.AddSeconds(15);
-        while (await UsedAsync(kari) < 700 && DateTime.UtcNow < deadline)
+        while (await UsedAsync(kari) <= 410 && DateTime.UtcNow < deadline)
         {
             await Task.Delay(50, Ct);
         }
-        Assert.Equal(700, await UsedAsync(kari));
+        Assert.InRange(await UsedAsync(kari), 710 + 5 * 2, 710 + 5 * 5);
         Assert.Equal(2, await Database.ScalarAsync(host, "SELECT turns FROM aronia.assistant_usage WHERE user_id = $1", Kari));
     }
 

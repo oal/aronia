@@ -116,11 +116,10 @@ public sealed partial class AssistantTools
     internal bool WritesToChangeset(string name) => _tools.TryGetValue(name, out var tool) && IsWrite(tool.Operation) && tool.TakesChangeset;
 
     /// <summary>
-    /// The actor a write runs as: confined to the conversation's changeset (the nil UUID while there is none), so the core
-    /// refuses content written anywhere else, whatever the tool's handler does with its input.
+    /// The actor a tool runs as: confined to the conversation's changeset (the nil UUID while there is none), so the core
+    /// refuses content written anywhere else, whatever the tool's handler does with its input, or is marked as.
     /// </summary>
-    private static Actor Confined(Actor actor, OperationDescriptor operation, Guid? changeset) =>
-        IsWrite(operation) ? actor with { ConfinedTo = changeset ?? Guid.Empty } : actor;
+    private static Actor Confined(Actor actor, Guid? changeset) => actor with { ConfinedTo = changeset ?? Guid.Empty };
 
     /// <summary>
     /// Runs a tool as <paramref name="actor"/>, with <paramref name="changeset"/> as every write's target. A write that needs
@@ -136,7 +135,7 @@ public sealed partial class AssistantTools
         var operation = tool.Operation;
         var writes = IsWrite(operation);
         var input = (JsonObject)arguments.DeepClone();
-        actor = Confined(actor, operation, changeset);
+        actor = Confined(actor, changeset);
         try
         {
             var extras = AgentTools.TakeExtras(name, input);
@@ -194,7 +193,7 @@ public sealed partial class AssistantTools
     internal async Task<ToolOutcome> ConfirmAsync(Actor actor, string toolName, string operationName, JsonObject input, Guid? changeset, string token, CancellationToken ct)
     {
         var operation = _executor.Catalog.Find(operationName)!;
-        actor = Confined(actor, operation, changeset);
+        actor = Confined(actor, changeset);
         try
         {
             var outcome = await RunAsync(actor, operation, input, dryRun: false, token, ct).ConfigureAwait(false);

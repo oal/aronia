@@ -172,7 +172,7 @@ public sealed class OpenAIChatClient(HttpClient http, Uri endpoint, string model
             }
             if (chunk["error"] is JsonObject error)
             {
-                throw new ModelProviderException($"The model provider (openai) failed mid-answer: {(string?)error["message"]}");
+                throw new ModelProviderException($"The model provider (openai) failed mid-answer: {Said((string?)error["message"])}");
             }
             id ??= (string?)chunk["id"];
             if (chunk["usage"] is JsonObject counts)

@@ -226,8 +226,12 @@ public abstract class HttpChatClient : IChatClient
         {
             // Cut short: what arrived is enough beside the status.
         }
-        return AgentTools.Cut(Encoding.UTF8.GetString(buffer, 0, length), MaxErrorText);
+        return Said(Encoding.UTF8.GetString(buffer, 0, length));
     }
+
+    /// <summary>What a provider said about a failure, as the host's log may hold it: its start only, and never the key, should it be echoed.</summary>
+    protected string Said(string? text) =>
+        AgentTools.Cut(ApiKey is { Length: > 0 } key ? (text ?? "").Replace(key, "[key]", StringComparison.Ordinal) : text ?? "", MaxErrorText);
 
     /// <summary>
     /// How long the stream may send nothing (not even a keep-alive) before the answer counts as failed:
@@ -254,6 +258,10 @@ public abstract class HttpChatClient : IChatClient
             catch (IOException) when (idle.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
                 throw new ModelProviderException($"The model provider ({Provider}) sent nothing for {IdleTimeout.TotalSeconds:0} seconds.", kind: ModelProviderFailure.Overloaded);
+            }
+            catch (IOException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new ModelProviderException($"The connection to the model provider ({Provider}) broke off mid-answer: {ex.Message}", kind: ModelProviderFailure.Overloaded);
             }
             finally
             {
