@@ -390,6 +390,7 @@
           "Aronia.AspNetCore": "[0.1.0, )",
           "Aronia.Postgres": "[0.1.0, )",
           "Microsoft.AspNetCore.TestHost": "[10.0.14, )",
+          "Microsoft.Extensions.AI.Abstractions": "[10.11.0, )",
           "Microsoft.Extensions.TimeProvider.Testing": "[10.10.0, )",
           "Testcontainers.PostgreSql": "[4.17.0, )"
         }
@@ -439,6 +440,12 @@
         "requested": "[10.0.14, )",
         "resolved": "10.0.14",
         "contentHash": "u4AX1M5Uzmw7V3NCdJJO4ITwH0DDDufyzmVlksE4QguVd23Co8adaREMp2VahlRB5f/rmtaFYVJIA1iIFnchmQ=="
+      },
+      "Microsoft.Extensions.AI.Abstractions": {
+        "type": "CentralTransitive",
+        "requested": "[10.11.0, )",
+        "resolved": "10.11.0",
+        "contentHash": "h4DX/TdJU4fk1GGaf19n6Kujkj6VXbGeL4UEOsQ8+ZJC5fVApPauokCtvBP684BYbczUYZQNfo1mbmyHG4WVSg=="
       },
       "Microsoft.Extensions.DependencyInjection.Abstractions": {
         "type": "CentralTransitive",

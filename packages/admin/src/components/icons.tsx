@@ -208,6 +208,7 @@ const PATHS = {
       <path d="M14.5 4.5v15M10.5 10l-2 2 2 2" />
     </>
   ),
+  fullScreen: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
   info: (
     <>
       <circle cx="12" cy="12" r="8.5" />
@@ -261,6 +262,10 @@ const PATHS = {
       <path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3" />
     </>
   ),
+  /** Pointing at an element on the page for the assistant (M22-C): a pointer's arrow. */
+  point: <path d="M5.5 3.5 18 10l-5.6 1.9L10 17.5z" />,
+  /** The assistant's window moves to the other side of the full-screen preview (M22-C). */
+  swap: <path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4-4-4 4 4 4" />,
   /** An agent's mark, always beside its name (agents get no colour of their own; the spark is drawn filled). */
   spark: (
     <path

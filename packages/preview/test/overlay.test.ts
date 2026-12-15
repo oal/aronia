@@ -42,7 +42,7 @@ describe("the overlay in the admin's pane", () => {
     const { posted } = frame();
     page();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
-    expect(posted).toEqual([{ data: { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/", features: ["stega", "patch", "edit"] }, origin: ADMIN }]);
+    expect(posted).toEqual([{ data: { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/", features: ["stega", "patch", "edit", "point"] }, origin: ADMIN }]);
     click('[data-aronia="e1:en:sections[k:a].headline"]');
     expect(posted[1]).toEqual({ data: { type: "aronia:focus", version: 2, entry: "e1", locale: "en", path: "sections[k:a].headline" }, origin: ADMIN });
   });
@@ -236,6 +236,17 @@ describe("where regions show on hover", () => {
     window.dispatchEvent(new Event("blur"));
     expect(mark()).toBeNull();
   });
+
+  it("shows the badge with its Exit standing alone, and none in the admin's frame", () => {
+    page();
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    expect(document.querySelector<HTMLAnchorElement>("#aronia-preview-badge a")!.getAttribute("href")).toBe("/__aronia/preview/exit?path=%2F");
+    unmount();
+    expect(document.querySelector("#aronia-preview-badge")).toBeNull();
+    frame();
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    expect(document.querySelector("#aronia-preview-badge")).toBeNull();
+  });
 });
 
 describe("the frame's slot and its page (M14-A)", () => {
@@ -263,7 +274,8 @@ describe("the frame's slot and its page (M14-A)", () => {
     document.cookie = "aronia_preview_slot=SlotB5678; Path=/";
     document.querySelector("p")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     expect(selector()).toBe("SlotA1234");
-    expect(document.querySelector<HTMLAnchorElement>("#aronia-preview-badge a")!.getAttribute("href")).toBe("/__aronia/preview/exit?path=%2F&slot=SlotA1234");
+    // In the admin's frame the admin shows the layer and its own way out: no badge, so no second Exit.
+    expect(document.querySelector("#aronia-preview-badge")).toBeNull();
     // The bridge names the slot in its stream, and a refresh's fetches name it in a header.
     let url = "";
     const listeners = new Map<string, () => void>();
@@ -305,10 +317,10 @@ describe("the frame's slot and its page (M14-A)", () => {
     page();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
     history.pushState(null, "", "/en/news?page=2");
-    await vi.waitFor(() => expect(posted.at(-1)).toEqual({ data: { type: "aronia:ready", version: 2, path: "/en/news?page=2", features: ["stega", "patch", "edit"] }, origin: ADMIN }));
+    await vi.waitFor(() => expect(posted.at(-1)).toEqual({ data: { type: "aronia:ready", version: 2, path: "/en/news?page=2", features: ["stega", "patch", "edit", "point"] }, origin: ADMIN }));
     history.replaceState(null, "", "/en/news?page=2");
     history.pushState(null, "", "/en/about");
     await vi.waitFor(() => expect(posted.filter((p) => (p.data as { type: string }).type === "aronia:ready").map((p) => (p.data as { path: string }).path)).toEqual(["/", "/en/news?page=2", "/en/about"]));
-    expect(document.querySelector<HTMLAnchorElement>("#aronia-preview-badge a")!.getAttribute("href")).toBe("/__aronia/preview/exit?path=%2Fen%2Fabout");
+    expect(document.querySelector("#aronia-preview-badge")).toBeNull();
   });
 });

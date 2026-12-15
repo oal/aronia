@@ -34,6 +34,7 @@ A host references `Aronia` and the optional packages it uses; a content-model pr
 | `Aronia.Identity` | Built-in users with passkeys, OIDC providers and the OAuth server |
 | `Aronia.GraphQL` | Read-only GraphQL over the query engine |
 | `Aronia.Mcp` | The remote MCP server |
+| `Aronia.Assistant` | The admin assistant, on a model the host configures |
 | `Aronia.Media.NetVips` | Image probing and transforms |
 | `Aronia.Blobs.S3`, `Aronia.Blobs.Azure` | Blob stores |
 | `Aronia.Search.Vector` | Vector and hybrid search on pgvector |

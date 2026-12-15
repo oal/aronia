@@ -1,6 +1,7 @@
 using Example.Model;
 using Aronia.Admin;
 using Aronia.AspNetCore;
+using Aronia.Assistant;
 using Aronia.Blobs.S3;
 using Aronia.Mcp;
 using Aronia.Media.NetVips;
@@ -60,6 +61,14 @@ builder.AddAronia(cms =>
     if (builder.Configuration["Aronia:Search:Vector:Model"] is { Length: > 0 })
     {
         cms.AddVectorSearch();
+    }
+    // The admin assistant (docs/spec/08-agents.md#the-admin-assistant-m22), off unless a model is configured, in user
+    // secrets or the environment, never in a committed file (the key):
+    //   Aronia__Assistant__Models__default__Protocol=anthropic Aronia__Assistant__Models__default__Model=claude-opus-5-5
+    //   Aronia__Assistant__Models__default__ApiKey=...
+    if (builder.Configuration.GetSection("Aronia:Assistant:Models").GetChildren().Any())
+    {
+        cms.AddAssistant();
     }
     // A demonstration event handler and job with input for the admin's System section (Reactions.cs), off by default.
     if (builder.Configuration.GetValue<bool>("Example:Reactions:Enabled"))

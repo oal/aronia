@@ -110,6 +110,13 @@ public sealed class McpToolAttribute(string name) : Attribute
 
     /// <summary>A short human-readable title (<c>Find entries</c>). Defaults to the name with spaces.</summary>
     public string? Title { get; set; }
+
+    /// <summary>
+    /// The admin assistant offers the tool too (docs/spec/08-agents.md#its-tools): the same name, description, schema and
+    /// annotations as the MCP servers'. The set is the same for every person on the host; the executor refuses what a
+    /// person may not do. Modules' tools may set it as well.
+    /// </summary>
+    public bool Assistant { get; set; }
 }
 
 /// <summary>Marks the partial static class the generator fills with an assembly's operation descriptors.</summary>

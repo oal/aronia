@@ -6,7 +6,7 @@
 // first (moveFlow). New child page, duplicate, unpublish and delete are in the row's menu; deleted
 // pages are listed under a filter, with Restore.
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover, Separator, Tree, TreeItem, TreeItemContent, useDragAndDrop, type Key } from "react-aria-components";
 import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
@@ -27,6 +27,8 @@ import { canPlace, childTypesFor, mayPlace, moveInput, type Placed, type Placeme
 import { TOP, TreeStore, type TreeNode } from "./treeStore.js";
 import { RestrictedMark } from "../../editor/VisibilityPanel.js";
 import { restricted } from "../../model/visibility.js";
+import { fullScreenSearch, hereInAdmin } from "../../editor/preview/fullScreen.js";
+import { sitePath } from "../../editor/preview/link.js";
 import { limitedIn, rightsFor, writes, writesShared, type Rights } from "../../model/rights.js";
 
 /** The tree page's address: `/admin/content?deleted=1` lists the deleted pages instead. */
@@ -166,6 +168,14 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
 
   const open = (node: TreeNode) =>
     void navigate({ to: "/entries/$id", params: { id: node.id }, search: { ...(node.locale ? { locale: node.locale } : {}), ...(scope.changeset ? { changeset: scope.changeset } : {}) } });
+  // Preview (M22-A): the page full screen, in this view's layer and locale; Exit comes back to the tree.
+  const { config } = useApp();
+  const here = useRouterState({ select: (s) => hereInAdmin(s.location.href) });
+  const canPreview = config.previewUrl !== null && mayRun(access.data, "preview.createToken");
+  const previewPage = (node: TreeNode) => {
+    if (!node.url) return;
+    void navigate({ to: "/preview", search: fullScreenSearch({ site: scope.site, changeset: scope.changeset, path: sitePath(node.url), locale: node.locale ?? scope.locale, from: here }) });
+  };
 
   const expand = async (id: string) => {
     setExpanded((keys) => new Set(keys).add(id));
@@ -254,6 +264,9 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
     switch (key) {
       case "open":
         open(node);
+        break;
+      case "preview":
+        previewPage(node);
         break;
       case "child":
         setPending({ kind: "child", node });
@@ -424,6 +437,7 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
                 last={sibling(node.id, 1) === null}
                 pasteUnder={cut !== null && cut !== node.id && placeable(store.find(cut) ?? { id: cut, type: "", parent: null }, { kind: "on", target: node.id })}
                 pasteAfter={cut !== null && cut !== node.id && placeable(store.find(cut) ?? { id: cut, type: "", parent: null }, { kind: "after", target: node.id })}
+                canPreview={canPreview && !!node.url}
               />
             </div>
           )}
@@ -583,6 +597,7 @@ function RowMenu({
   last,
   pasteUnder,
   pasteAfter,
+  canPreview = false,
 }: {
   node: TreeNode;
   title: string;
@@ -598,6 +613,8 @@ function RowMenu({
   last: boolean;
   pasteUnder: boolean;
   pasteAfter: boolean;
+  /** The page has an address in this view's layer, and the admin can preview it (full screen, M22-A). */
+  canPreview?: boolean;
 }) {
   const { t } = useI18n();
   const access = useAccess();
@@ -616,6 +633,12 @@ function RowMenu({
             <Icon name="pencil" />
             {t("content.tree.open")}
           </MenuItem>
+          {canPreview ? (
+            <MenuItem id="preview" className="menu-item" textValue={t("content.tree.preview")}>
+              <Icon name="fullScreen" />
+              {t("content.tree.preview")}
+            </MenuItem>
+          ) : null}
           {canAdd ? (
             <MenuItem id="addToChangeset" className="menu-item" textValue={t("shared.add")}>
               <Icon name="plus" />

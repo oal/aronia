@@ -35,6 +35,13 @@ public sealed record EntryView : Operations.IVersionedResult
     public required EntrySys Sys { get; init; }
 
     public required JsonObject Fields { get; init; }
+
+    /// <summary>
+    /// The <c>[PersonalData]</c> fields with a value that this read left out of <see cref="Fields"/> for its reader (the
+    /// admin assistant, docs/spec/08-agents.md#personal-data); left out when none was.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Withheld { get; init; }
 }
 
 /// <summary>System fields of an authoring read.</summary>
@@ -263,6 +270,14 @@ public sealed record DraftInfo(long Revision, IReadOnlyList<string> ChangedField
 public sealed record FieldChange(string Path, JsonNode? Before, JsonNode? After)
 {
     public string? Component { get; init; }
+
+    /// <summary>
+    /// True when the change is of a <c>[PersonalData]</c> field and the actor doesn't get such values (the admin assistant,
+    /// docs/spec/08-agents.md#personal-data): <see cref="Before"/> and <see cref="After"/> are then null, whatever they were.
+    /// Left out otherwise.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Withheld { get; init; }
 }
 
 public sealed record WriteWarning(string Code, string? Path, string Message)
@@ -276,7 +291,15 @@ public sealed record WriteWarning(string Code, string? Path, string Message)
 
 public sealed record WriteLinks(string? Preview, string? Admin, string? Live);
 
-public sealed record UndoCall(string Operation, JsonObject Input);
+public sealed record UndoCall(string Operation, JsonObject Input)
+{
+    /// <summary>
+    /// The <c>[PersonalData]</c> fields the write changed that this undo leaves out, for an actor that doesn't get their
+    /// values (docs/spec/08-agents.md#personal-data): running it doesn't put them back. Left out when there are none.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Withheld { get; init; }
+}
 
 /// <summary>
 /// What a publish wrote: the new version of each part it published (<see cref="Version"/> and <see cref="Number"/> are

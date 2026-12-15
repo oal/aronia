@@ -71,6 +71,8 @@ public static class ReasonCatalog
         Info(UsageReason.NotSupported, "The change isn't supported (a schema step that can't apply, an unsupported value).", "Follow the hint: often expand/contract with a content migration."),
         Info(UsageReason.ReadOnlyField, "The field is retired or computed, so it can't be written.", "Leave it out of the input; a retired field is read-only until it is pruned."),
         Info(UsageReason.NotFilterable, "A where names a field that isn't a system field or [Filterable], or an operator the field doesn't take.", "Filter on the fields the problem lists, or mark the field [Filterable] in the model."),
+        Info(UsageReason.ModelChanged, "An admin assistant turn names another model than the conversation's earlier messages were made with: a conversation keeps its model.", "Send the model the conversation started with, or start a new conversation with the other model."),
+        Info(UsageReason.ConversationTooLong, "The admin assistant's conversation is longer than Aronia:Assistant:MaxConversationTokens allows.", "Start a new conversation."),
         Info(UsageReason.FieldHidden, "A where or sort names a field whose visibility doesn't admit the reader (it is left out of their documents).", "Filter and sort on fields every reader of the query gets, or read with a token (and visitor groups) the field admits."),
         Info(UsageReason.NotSortable, "A sort names a field that isn't a system field or [Sortable].", "Sort on the fields the problem lists, or mark the field [Sortable] in the model."),
         Info(UsageReason.BadSelect, "A select doesn't parse, names an unknown field or preset, or nests deeper than allowed.", "Write select like heading,author{name},sections{...hero{headline}}; errors[] points at the problem."),
@@ -110,6 +112,8 @@ public static class ReasonCatalog
         Info(RefusedReason.LastSignInMethod, "Removing the passkey would leave you no way to sign in here: no other passkey, no password and no identity provider.", "Add another passkey first; or remove it anyway (allowLastSignInMethod) and sign in again through a recovery link or a new invitation."),
         Info(RefusedReason.ServiceClient, "A service client acting with its own access token can't create tokens or clients: they would outlive its secret's rotation and its deletion.", "Sign in as a person, or use a service token, for that."),
         Info(RefusedReason.UserRequired, "Preferences belong to a stored user: a service token or client, Aronia itself, or an identity without a user (the local developer before it signs in on the host's pages) has none.", "Set them as a person signed in to the host (the local developer: sign in on the host's pages once)."),
+        Info(RefusedReason.SessionRequired, "The admin assistant takes only a token bound to a person's session on the host's own pages (the admin's); a personal access token, an outside client's OAuth token or a service token can't spend the host's model budget.", "Use the assistant in the admin, or bring your own assistant through the MCP server."),
+        Info(RefusedReason.OutsideChangeset, "The admin assistant writes only in its conversation's changeset, and the tool would have written elsewhere (the shared drafts, another changeset) or published.", "Make the change in the conversation's changeset; a person makes the others, and publishes."),
         Info(RefusedReason.DraftLeased, "Someone else holds the edit lease on the part (an open form), and this environment makes edit leases blocking (Aronia:Leases:Blocking): only the holder writes to it.", "Wait until they close it (a lease lapses two minutes after its last renewal), or take it over with drafts.lease and takeOver: true."),
         Info(RefusedReason.Restricted, "The entry is live, but its visibility doesn't admit the reader (the read token's groups, narrowed to the visitor's).",
             "Show the visitor that the page is for others (visibility says who); a read token or visitor groups that include one of them read it."),
@@ -166,6 +170,7 @@ public static class ReasonCatalog
             "Pull again with reset: true (aronia sync pull --reset) to read its change feed from the start; the three-way check still protects this environment's changes."),
         Info(ConflictReason.HandlerDeclared, "The event handler is declared by this host, so its cursor and parked events stay.", "Remove the handler from the host's code and deploy first; forget it after that."),
         Info(ConflictReason.HandlerNotBlocked, "The event handler isn't waiting on a failing event, so there is nothing to skip.", "See handlers.list for where it is; parked events are replayed with handlers.replay."),
+        Info(ConflictReason.TurnRunning, "The admin assistant is already answering the person, in this tab or another: one turn runs at a time.", "Wait until it ends or stop it, then send again. A turn whose host died stops counting after half a minute."),
         Info(ConflictReason.UserExists, "The address is a user who has signed in already, or a disabled user.", "Change their roles with users.setRoles, or enable them with users.enable; a user who lost their passkey recovers it by email."),
 
         Info(ValidationReason.FieldInvalid, "A field value breaks the field's rules.", "errors[] names the field and the rule."),
@@ -203,6 +208,7 @@ public static class ReasonCatalog
             "Check Aronia:Sync:Sources:{name}:Url and Token (a token of the source with content:read), and that the source runs the same Aronia version."),
         Info(UnavailableReason.DatabaseUnavailable, "The database didn't answer: it is restarting, or the connection to it was lost. Nothing was written.",
             "Retry in a moment (Retry-After); the host reconnects by itself."),
+        Info(UnavailableReason.AssistantOff, "The admin assistant is off on this host: no model is configured (Aronia:Assistant:Models), the database was restored from another environment, or this is a site-only host.", "Configure a model, or adopt the database (aronia env adopt); aronia doctor says why it is off."),
         Info(UnavailableReason.BlobStoreUnavailable, "The blob store didn't take the file (a folder that isn't writable, a bucket or container out of reach). Nothing was uploaded.",
             "Upload it again later; the host's log says why."),
         Info(UnavailableReason.RestoredDatabase, "The database belongs to another environment (a restored copy): jobs, webhooks, email and other outbound work are off here.",
@@ -210,6 +216,7 @@ public static class ReasonCatalog
 
         Info(RateLimitedReason.TooManyStreams, "Too many preview streams are open for the token or on the replica.", "Close another preview stream, or wait for one to end."),
         Info(RateLimitedReason.TooManyEmails, "Too many emails went to the address in the last hour.", "Wait an hour, or check the address."),
+        Info(RateLimitedReason.BudgetSpent, "The person has spent their admin assistant budget for the day (Aronia:Assistant:DailyBudget, in weighted tokens; a day in UTC).", "Wait for the next day (UTC), or ask an administrator to raise the budget."),
         Info(RateLimitedReason.TooManyRequests, "Too many requests from the actor, the client or the network in the rate limit's window.", "Wait for Retry-After (RateLimit says what is left), then send fewer requests."),
     ];
 

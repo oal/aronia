@@ -475,6 +475,12 @@
           "Aronia.GraphQL": "[0.1.0, )"
         }
       },
+      "aronia.cli": {
+        "type": "Project",
+        "dependencies": {
+          "System.CommandLine": "[2.0.15, )"
+        }
+      },
       "aronia.core": {
         "type": "Project",
         "dependencies": {
@@ -522,6 +528,7 @@
           "Aronia.AspNetCore": "[0.1.0, )",
           "Aronia.Postgres": "[0.1.0, )",
           "Microsoft.AspNetCore.TestHost": "[10.0.14, )",
+          "Microsoft.Extensions.AI.Abstractions": "[10.11.0, )",
           "Microsoft.Extensions.TimeProvider.Testing": "[10.10.0, )",
           "Testcontainers.PostgreSql": "[4.17.0, )"
         }
@@ -595,6 +602,12 @@
         "requested": "[10.0.16, )",
         "resolved": "10.0.16",
         "contentHash": "RwBTKBhOWE9vu8iX9RQPoEooRSaBwGdQMK+fRRjzan21cmjstnitC5d31xmxzdtXnpxXSFVhw1GZFOIo7NTHkA=="
+      },
+      "Microsoft.Extensions.AI.Abstractions": {
+        "type": "CentralTransitive",
+        "requested": "[10.11.0, )",
+        "resolved": "10.11.0",
+        "contentHash": "h4DX/TdJU4fk1GGaf19n6Kujkj6VXbGeL4UEOsQ8+ZJC5fVApPauokCtvBP684BYbczUYZQNfo1mbmyHG4WVSg=="
       },
       "Microsoft.Extensions.DependencyInjection.Abstractions": {
         "type": "CentralTransitive",
@@ -672,12 +685,6 @@
         "contentHash": "srY8z/oMPvh/t8axtO2DwrHajhFMH7tnqKildvYrVQIfICi8fOn3yIBWkVPAcrKmHMwvXRJ/XsQM3VMR6DOYfQ==",
         "dependencies": {
           "xunit.v3.common": "[3.2.2]"
-        }
-      },
-      "Aronia.Cli": {
-        "type": "Project",
-        "dependencies": {
-          "System.CommandLine": "[2.0.15, )"
         }
       }
     }

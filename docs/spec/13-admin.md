@@ -854,6 +854,13 @@ layer's draft route, M15-B). A page
   the page's last value (or the start, before any): typing in the form since wins. The pane's `onPageLoad` (every
   `aronia:ready`, a new link or Reload, the frame element going or changing) ends the open edit and unmarks its row; a
   form changing entry, locale or layer remounts, which drops it too.
+  *As built (after M22-A's review)*: the page keeps its text while a region is edited, whatever is saved meanwhile, so
+  the session remembers what the page showed there as the edit started (`EditorSession.openPlace`). The draft is read
+  again as the edit starts. When the page was ahead of the form (it had followed another person's save the form hadn't
+  read), the edit is based on what the page showed and saves as usual; when someone else changes the field after that,
+  what is typed on the page is a conflict at once (`collide`), never a write over a change the person hasn't seen.
+  Cancel puts the field back to the draft's value. The property test's `pageStart`, `pageType` and `pageEnd` commands
+  and its `unseenOnPage` check cover this.
 - **Accessibility.** In-place editing is a pointer convenience over the form, which stays the complete way to edit; a
   region being edited has `role="textbox"` and the field's label as its `aria-label` (from `aronia:fields`, which
   carries labels in the admin's language), and the overlay announces the start and end of an edit in a live region.
@@ -872,7 +879,7 @@ layer's draft route, M15-B). A page
 
 ### Full screen (M22-A)
 
-*Designed, not built.* The site at the whole window, with the admin reduced to a small bar: for reading a page as a
+The site at the whole window, with the admin reduced to a small bar: for reading a page as a
 visitor sees it, editing on it, and (with the assistant) asking for changes while watching them happen. It is the
 admin's own, useful without the assistant.
 
@@ -904,10 +911,88 @@ admin's own, useful without the assistant.
   click or Enter on one as an `aronia:focus` without following a link or starting an edit; Escape or `aronia:point` with
   `off` ends it. With an overlay that doesn't name the feature, the panel says the page can't be pointed at.
 
+*As built (M22-A)*:
+
+- **The route** is `pages/preview/FullScreenPreview.tsx` at `/preview` (`readFullScreenSearch` in
+  `editor/preview/fullScreen.ts`), outside the shell (`Shell` draws only the outlet there). Besides `site`, `layer`,
+  `path` and `locale` it takes `from`, the admin path it was opened from, which **Exit** returns to (only a path inside
+  the admin, never `/preview` itself; else Home). A page the site navigates to *replaces* `path` in the address rather
+  than adding an entry: the frame's own navigation already adds one to the tab's joint history, so Back steps the frame
+  back and the address follows. The locale is the one the path resolves to (written back when `locale` is missing),
+  shown on the bar, not switched there. Without a preview site, a site or the right to make preview tokens the page
+  says there is nothing to preview.
+- **Shared with the pane**: `editor/preview/frame.ts` holds what `PreviewPane` and the full screen both use (the
+  token and its renewal, the frame's address, the message handling with double-click and following, the device
+  fitting, the stored device), and `PreviewPane.tsx` exports the device control, the stage and the layer token.
+  `editor/preview/pageEdits.ts` (`usePageEdits`) is editing on the page (M17-C/C2's rules), used by the entry editor
+  and the full screen alike.
+- **The session without a form** (`PageSession` in `pages/preview/PageSessions.tsx`) is an `EditorSession` on the
+  resolved entry at the layer. It takes its lease only when an edit on the page starts (reading a page leases nothing);
+  while someone else holds the part (the entry's `sys.leases`, or the answer to its own request) the page takes no edits
+  and the bar says "{name} is editing this page", until that lease ends. The bar's title follows the edit as the form's
+  heading does (`titleOf`), and shows the session's save state (as the editor's header does) once the page has been
+  edited. The draft is read again on the editor's interval (`REFRESH_MS`), when the page says it is ready and as an edit
+  starts, and what is being typed is kept ([On the page](#on-the-page)).
+- **One session per part.** The sessions live above the frame, one for each entry, locale and layer (`partKey`), so a
+  page reached again by any way finds the one it had. A page the person leaves is written at once. If something there
+  still isn't saved, its session is **kept**, with its lease, and the bar says "Unsaved edit on {title}" with **Go back**
+  (to its page and layer; the frame loads it again even when its link named that page all along) and **Discard**; there
+  can be several. Back on the page, the text that isn't saved (refused, or not arrived) is drawn on it
+  again. A kept save that didn't arrive is tried again on the interval and when the browser is online again; once it is
+  saved, the session closes and its lease is released, as it is by Discard.
+- **Leaving.** Exit, Edit, Edit {title} and the browser's Back out of the preview go through the editor's leave check
+  (`useLeaveQuestion` in `editor/leave.tsx`, which `useLeaveCheck` uses too): every page's typing is written first, its
+  answer awaited, and the person is asked only when something still isn't saved, with each entry named. Closing the tab
+  prompts while something isn't saved. So Edit opens the form with what was just saved.
+- **Resolving in the editor.** The bar has no conflict UI. A change that was refused, or that someone else changed
+  too, shows as "Needs your attention" with a link, **Resolve {field} in the editor**. Opening the entry's own form
+  (with the link, or Edit) hands its session over in memory (`editor/handOver.ts`), held changes and conflicts
+  included, so the form's own Try again, Keep yours and Discard work on it. Nothing is lost by that, so it isn't asked about; edits kept on other
+  entries are. It is asked about when its form wouldn't take it: the changeset was finished meanwhile, the entry can't
+  be read, or the tab works in another changeset. Should the form fail to take it even so, the editor's page shows what
+  it holds with Copy and Discard (`WaitingNotice`), and leaving asks about it. From the shared drafts, Edit also moves the tab's working-in switch to the shared drafts.
+- **An edit cut short.** An edit open on the page ends in the admin when its field is taken away while it is open (in
+  `usePageEdits`, for the editor too): a lease that turns out to be someone else's (the full screen asks for it only once
+  the edit started), a permission gone, the field no longer offered. The field goes back to its value at the start, as
+  a cancel does (only while it still holds what the page set last), the page is patched back and offered nothing, and
+  the bar stops naming the field; the overlay's own cancel, refused by then, changes nothing.
+- **Edit {title}** is offered for any region the person focuses on the page (a single click, or Alt-click on a link):
+  another entry's opens its editor; the page's own opens the editor at that field.
+- **Entry points**: the editor's preview toolbar (**Full screen**, at the page the pane shows); a changeset's page
+  (**Preview**, for people who may make preview tokens: in the changeset's order, the first of its first 20 entries
+  with an address there, its own or its tree place's in the changeset, else the front page of the first of them on a
+  site; read five at a time; entries the changeset deletes are left out, and one that can't be read counts as having no
+  page); a tree page's menu (**Preview**, pages with an address).
+- **Focus** starts on the bar's first enabled control. Reload, Edit and Open in a new tab wait for the page (its
+  preview token, its entry), so they are disabled at first; once one before the focused control is enabled, the focus
+  moves to it, unless the person has moved it meanwhile (on a phone it would otherwise stay on Fold).
+- **The bar** is first in the document and drawn at the bottom (CSS `order`), with the safe area's inset under it; the
+  folded handle sits at the bottom left (away from the site's own badge), its state in `localStorage`
+  (`aronia:preview-bar`; a browser that refuses storage keeps the bar unfolded). On a phone (under 760 px) the device
+  control is gone and the site is drawn at the window's width. The bar leaves a place (`extra`) before Exit for the
+  assistant's button, which M22-C fills (a bar drawn anew while the assistant's window has the focus leaves it there).
+- **Said aloud.** A polite status region beside the bar, there whether it is folded or not, says "Not saved", "Needs your
+  attention" with the field, the kept edits and who is editing the page; a save tried again isn't said anew. While
+  something waits for the person the folded handle shows the alert icon and names it ("Show the preview bar (Not
+  saved)").
+- **The shell** leaves the preview bare by the route drawn, not by the address: while the person leaves, the address is
+  already the next page's, and the shell drawn around the preview then would mount it, and its sessions, again.
+- **Pointing** in the admin: `PreviewChannel.point(on)` (posted only to an overlay that names `point`, and posted
+  again after the frame reloads), `pointing`, and the frame hook's `onPoint`, which gets the region pointed at (an
+  `aronia:focus`, not handled as a focus) or `null` when pointing ends without one: Escape on the page (the overlay posts
+  `aronia:point` with `on: false` to the admin), or a new page whose overlay doesn't point. Pointing outlives a Reload
+  or a new frame: the next page's `aronia:ready` is asked again. Nothing in M22-A turns it on; M22-C's panel does (its **Point**, [below](#the-assistant-m22)).
+- Tests: `test/full-screen.test.tsx` (route, bar, focus, folding, Exit, following, the formless session taking an
+  edit, leaving with a refused and with an unfinished save, kept edits, the hand-over to the editor, a draft changed
+  elsewhere, leases, Norwegian, phones, the editor's entry point, pointing), `test/changesets-m15a.test.tsx` (a
+  changeset's Preview), `test/session.properties.test.ts` (edits on the page), `@aronia-cms/preview`'s `test/point.test.ts`;
+  stories for the bar and the page; `m22aFlow` in `scripts/admin-shots.mjs` (`E2E_ONLY=m22a`), screenshots in
+  `artifacts/admin-shots/m22-a/`.
+
 ## The assistant (M22)
 
-*Designed, not built.* The admin's side of the assistant in [08](08-agents.md#the-admin-assistant-m22). Shown only when
-the host has it on (`aronia-config`'s `assistant`: the models' names, the budget unit) and `access.mine` lists
+*Built (M22-B's panel, M22-C's full screen and pointing).* The admin's side of the assistant in [08](08-agents.md#the-admin-assistant-m22). Shown only when
+the host has it on (`aronia-config`'s `assistant`: the models' names, and `budget`, whether a daily budget applies) and `access.mine` lists
 `assistant.use`. No rule lives here: the panel shows what the turns' events say.
 
 - **The panel.** The frame's top line has an **Assistant** button (beside Search; the palette's **Ask the assistant**
@@ -915,13 +1000,14 @@ the host has it on (`aronia-config`'s `assistant`: the models' names, the budget
   on the right of the frame on every page, over the page below 1200 px, as a sheet on a phone. In the full-screen
   preview it opens from the bar as a small window over the site's corner, which can be moved to the other side and
   folded. One conversation per tab, the same in the panel and in full screen.
-- **Starting.** A new conversation asks nothing by default: the default model and a new changeset. **Options** offers
+- **Starting.** A new conversation asks nothing by default: the default model (the one named `default`, else the first by name) and a new changeset. **Options** offers
   the model (when the host names more than one) and **Work in**: a new changeset, or an open changeset the person may
   write to (`changesets.list`), with the note that the assistant becomes one of its authors, so it needs the approvals
   agents' work needs and loses an approval it had. **New conversation** ends the current one; when its changeset is
   unpublished and has changes, it asks **Keep the changeset** or **Abandon it** (`changesets.abandon`, with its dry run).
 - **The conversation** is a `role="log"` list: the person's messages; the assistant's text (Markdown through
-  `@aronia-cms/richtext`'s parser, rendered as the admin renders rich text, never as HTML), shown as it streams and
+  `@aronia-cms/richtext`'s parser, rendered as the admin renders rich text, never as HTML; its links open in a new tab,
+  only for addresses `isSafeHref` allows), shown as it streams and
   announced once complete; each tool call as a compact row ("Updated *Title* on *Spring sale* (nb)", "Searched for
   'opening hours'") linking to the entry at the changeset; a refusal as the row's reason in words; a confirmation as a
   card with what the dry run showed and **Apply** / **Don't**; the stop reason when it isn't an answer (the step limit,
@@ -935,12 +1021,13 @@ the host has it on (`aronia-config`'s `assistant`: the models' names, the budget
   that layer reloads through its stream's `change` event, as after any write. Nothing is patched in place from the
   model's output.
 - **Context** sent with each turn ([08](08-agents.md#context-from-the-admin)): the route, the open entry, locale and
-  layer, the full-screen preview's page, what was pointed at (its value from the editor session or `entries.get`, left
-  out for a field the manifest marks `personalData` unless the host sends personal data), the date and time zone. **Point** (in full screen, and beside the pane in the
+  layer, the full-screen preview's page, what was pointed at (its reference: the host reads the value, withholding
+  personal data), the date and time zone. **Point** (in full screen, and beside the pane in the
   editor) starts pointing; the chosen element shows as a chip in the box ("*Hero heading* on *Spring sale*"), removable,
   sent with the next message.
 - **Kept** in `sessionStorage` per user (`aronia:assistant:{user id}`): the conversation, the model and the changeset.
-  Signing out forgets every user's in the browser, as for the recent entries. A duplicated tab starts with a copy (the
+  Signing out forgets every user's in the browser's open tabs, as for the recent entries; a tab another person signs in
+  to drops what it shows and the turn on its way. A duplicated tab starts with a copy (the
   browser copies `sessionStorage`) and goes on as a conversation of its own in the same changeset; the transcript is
   the tab's, the changeset shared.
 - **Budget.** The panel shows what is left today when the host has a budget, and says when it is spent.
@@ -950,6 +1037,111 @@ the host has it on (`aronia-config`'s `assistant`: the models' names, the budget
 - **Tests.** Stories for the panel's states (empty, streaming, a tool row, a refusal, a confirmation, the changeset
   card, budget spent, pointing) on the fake host with a scripted event stream; Vitest for the conversation's storage,
   the events' handling and the refresh of an open form; the `m22` flow in `e2e-admin.sh` ([08](08-agents.md#tests)).
+
+*As built (M22-B, the panel):* `packages/admin/src/assistant`. `wire.ts` is the one module that knows the endpoint
+(`GET /assistant`, the turn's server-sent events read as they arrive, the session token as for every other call, one
+retry after a 401); `conversation.ts` keeps the conversation (as the host returned it, sent back unchanged: the
+`messages` event replaces it, never appends) and reads the transcript from it, a person's messages that joined after a
+turn that failed before answering shown one by one; `AssistantProvider.tsx` runs turns; `AssistantPanel.tsx` and
+`parts.tsx` draw them. Where it differs from the above:
+
+- **Starting** has no **Options**: the model is a choice on the empty conversation when the host names more than one,
+  and the changeset is always the conversation's own. Choosing an open changeset to work in is M22-C's, with full screen.
+- **Preview** on the changeset card opens the full-screen preview at the changeset's first page (as the changeset's own
+  page does, `changesetPreviewPage`), when the host has a preview site.
+- **The changeset's first write** shows **Work in it** / **Not now** at the top of the panel; Work in it sets the tab's
+  working-in. The open form reads its entry again on a `wrote` event for its entry, locale and layer
+  (`useAssistantLink` in `EntryEditor`).
+- **Context** is the route, the open entry, its type, locale and layer, the site, the admin's language, the person, the
+  date and the time zone, as structured values only; the full-screen page and what was pointed at come with M22-C.
+- A turn refused before its stream starts puts the message back in the box, before whatever was typed since. A turn cut
+  short (**Stop**, a connection that broke off, a page reloaded under it) sends no conversation back, so the model
+  doesn't remember it and reads the changeset again when asked. The panel names the changes the turn finished (from its
+  tool events), and a step that was still running as not known, since it may have made its change; they stay in the
+  changeset. The message goes back into the box only when no tool step had started. A confirmation stays (in the tab and
+  in `sessionStorage`) until a conversation from the host replaces it, so an answer that fails or is stopped can be sent
+  again. Focus moves to the confirmation's heading when it appears and back to the box after Apply or Don't, and to the
+  notice when the assistant turns out off or the budget spent. The log is `aria-live="off"`; a status line says the
+  answer once it is complete. A finished or empty changeset is left without asking on **New conversation**.
+- A message sent while another answer runs (in another tab, say: [08](08-agents.md#one-turn-at-a-time)) is refused in the
+  panel's words and goes back into the box; a turn another one took the place of, and one whose person lost
+  `assistant.use`, end with a line saying so. A step whose end nobody saw (`outcomeUnknown`) is shown as not known, never
+  as refused: it may have made its change. Calls the model made after the one that asks show as waiting, and run in
+  their own rows once it is answered.
+- The confirmation of a module's own tool shows what the tool was given and what its trial run answered, and says it may
+  change things outside the changeset.
+- A status line says how a turn ended when it wasn't an answer. On a phone the page behind the panel is inert.
+- The `m22b` flow in `e2e-admin.sh` runs the panel on the real host with a scripted model on loopback
+  (`scripts/assistant-model.mjs`, OpenAI's protocol); the `m22` flow above, with full screen, is M22-C's.
+
+*As built (M22-C, full screen and pointing):* `assistant/pointing.ts` (`usePointing`, the pointed element and what the
+turn's context carries of it), the panel's `variant="window"`, and `pages/preview/FullScreenPreview.tsx`. Where it differs
+from the above or says more:
+
+- **The window.** The bar's **Assistant** button (before Exit, which stays last) opens the panel as a window over the
+  site's top right corner (380 px wide, at most 620 px tall), moved to the top left and folded to its head from its own
+  head, both remembered per browser (`aronia:assistant-window`). On a phone (under 760 px) it is a sheet above the bar
+  (62% of the height) that shrinks to its head and the pointing line while the person points, so the page shows. It is
+  drawn beside the full screen rather than in it, so when the preview switches layers the window, its conversation and
+  the focus stay. Opening it there moves the focus to its box; a full screen opened while the panel was already open
+  (from the editor) leaves the focus on the bar, as M22-A says.
+- **Point** is a button above the box wherever a page with a preview offers a pointer: the full screen, and the editor's
+  pane (whose page the panel can point at while the pane is shown: the narrow arrangement's closed sheet offers none). It turns
+  pointing on through the frame's channel (`PreviewChannel.point`); the panel says what to do and offers **Stop
+  pointing**; Escape in the panel ends pointing before it closes the panel, and Escape on the page ends it there. An
+  overlay that doesn't name `point` leaves the button disabled with "This page can't be pointed at." While pointing,
+  **Stop pointing** has the focus, and the focus goes back to the box when pointing ends. While pointing, an
+  `aronia:focus` is taken without the frame's focus, unlike every other one (the overlay keeps the press before the
+  click from the page, which keeps the focus out of the frame too), asking only for an activation
+  (`navigator.userActivation`). That check is no safeguard: the person's own press on **Point** makes the activation
+  active, so the page could name any region in that time, and any entry it references (an author card) is a legitimate
+  thing to point at. What keeps pointing safe is elsewhere: the host reads the value as the person's assistant, with
+  their rights and the withholding of personal data ([08](08-agents.md#context-from-the-admin)), and the person sees
+  the chip, naming the field and the entry, before anything is sent, and can remove it.
+- **The pointed element**: a region whose entry isn't a uuid or whose path isn't a field path makes no chip. The chip
+  names the field (its label, walking objects, components and lists by key in the model) and the entry (its title), from
+  the page's editor session when it is the page's entry, else from `entries.get` at the layer shown ("*Heading* on
+  *Spring sale*", the remove button named after it), and the focus comes back to the box. The next message carries its
+  reference only (`pointed`: `entry`, `locale`, `path` and `changeset`, the layer shown); before it goes, the page's own
+  editor session for that entry is saved, so the host reads what was typed; when the save fails or leaves changes
+  refused or in conflict, nothing is sent, the message and chip stay, and a notice says to resolve them first. A read
+  for the chip that comes back after the message went (or after the chip was removed) is dropped. The host reads the value and decides what
+  the model gets ([08](08-agents.md#context-from-the-admin)). The chip goes with the message; one refused before its
+  turn started gets the chip back with its words. The person's message in the log says what it was sent pointing at
+  (read from the turn's context, as the host wrote it, in the conversation; the field's label in the admin's language,
+  by the `fieldId` the host names). The pointing line's live region holds its
+  words only; **Stop pointing** sits beside it.
+- **Context** in full screen adds `page` (`site`, `path`, `locale`, `entry`) and the layer shown, and the page's entry as
+  the open entry (its session links to the assistant as the form does: a `wrote` event for it at the layer shown reads
+  it again).
+- **Following the changeset.** A write the assistant makes in another layer than the one shown (the first write's new
+  changeset, or a chosen one) replaces the address's `layer` with it while the person still looks at the layer the
+  conversation last showed (where the turn started, or what it followed to): the frame gets a token for that changeset
+  and shows the same page. While the person is editing on the page the switch waits and happens when the edit ends. A
+  layer the person chose meanwhile stays, and the panel offers the changeset instead (**Show its changeset**). Writes in the layer shown reach the page through its stream's `change` event, as before. After
+  following, the panel says that the page shows the changeset over what is published, so shared drafts that aren't
+  published don't show, with **Show the shared drafts**. That is the preview stack's rule (03, and the changeset preview
+  above): a changeset's stack is published content plus the changeset, so a reference to an entry that was never
+  published (an author, an uploaded hero image) doesn't resolve there, and a value with an unpublished change in the
+  shared drafts is not what the changeset starts from. The **Work in it** offer isn't made where the page already shows
+  the changeset.
+- **Work in** is offered on the empty conversation (no **Options** behind it), to someone `access.mine` says may run
+  `entries.update` and `changesets.update`: **A new changeset** (the default) or an open changeset from `changesets.list`, with the note about authorship and approvals; the choice is the conversation's
+  `changeset` from the first turn on, checked by the host before the first model call (as a write into it would be:
+  readable, in a state writes take, and the person may write into changesets) and on every write. **New conversation** leaves a chosen changeset
+  as it is (it never offers to abandon it), and a chosen changeset never offers **Work in it** (no `changeset` event).
+- Tests: `test/assistant-full-screen.test.tsx` (the window, focus, Point on and off, Escape, a page that can't point,
+  regions that aren't an entry's field, the chip and its removal, the reference sent, a nested field and another entry,
+  the refused message getting its chip back, following the changeset with its notice and back to the shared drafts, the
+  offer when the person chose another layer mid-turn, re-reading the page's entry, Work in, the window's side and fold,
+  Norwegian, the editor's pane saving the form before the turn, and its closed sheet offering no pointer); the host's
+  side in `AssistantTurnTests` (a value read at the layer shown, personal data withheld, a path inside it, bogus
+  pointers, a value over the limit, non-ASCII text, a person who can't read, and chosen changesets that are published,
+  abandoned or only readable); stories for the window, pointing, the chip, a page that can't point and a chosen
+  changeset, and the full screen with the assistant; the `m22` flow in `e2e-admin.sh`
+  (`E2E_ONLY=m22`), screenshots in `artifacts/admin-shots/m22-c/`.
+- **Fixes from verifying M22-B:** the context's `layer` is the open entry's own when there is one (its shared draft was
+  sent as the tab's working changeset).
 
 ## Content
 

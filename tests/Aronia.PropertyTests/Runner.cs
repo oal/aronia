@@ -20,7 +20,7 @@ namespace Aronia.PropertyTests;
 /// (<see cref="OtherEditor"/>) takes and releases edit leases, whose <c>leasedBy</c> warnings (or, on a host with
 /// blocking leases, <c>draftLeased</c> refusals) the model predicts.
 /// </summary>
-public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = false, bool limitedWriter = false)
+public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = false, bool limitedWriter = false, bool assistantWriter = false)
 {
     /// <summary>
     /// The writer when <c>limitedWriter</c> is set: a user whose editor grant covers only the entries they created
@@ -32,9 +32,30 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
     private HttpClient? _writer;
 
     private async Task<HttpClient> WriterAsync() =>
-        !limitedWriter ? host.Authoring
-        : _writer ??= host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(OwnEntriesWriter, "Nora", ["content:read", "content:write", "content:publish", "content:delete"],
-            CancellationToken.None));
+        limitedWriter
+            ? _writer ??= host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(OwnEntriesWriter, "Nora", ["content:read", "content:write", "content:publish", "content:delete"],
+                CancellationToken.None))
+        : assistantWriter
+            // The local developer as the admin assistant (the host started with assistant: true flags this client's actors;
+            // not an agent here, so its writes go where the person's would: the model's targets are the same).
+            ? _writer ??= host.CreateAuthoringClient(await TokenAsync(Operations.Actor.AssistantClient, agent: false))
+        : host.Authoring;
+
+    /// <summary>The writer's user through another client: an agent of theirs, a lease holder of its own (<see cref="NoteModel.WriterElsewhere"/>).</summary>
+    private HttpClient? _writerElsewhere;
+
+    /// <summary>A token of the writer's user (the local developer, or <see cref="OwnEntriesWriter"/>) through a client.</summary>
+    private async Task<string> TokenAsync(string client, bool agent)
+    {
+        string[] scopes = ["content:read", "content:write", "content:publish", "content:delete"];
+        var token = new Operations.Tokens.CreateToken { Name = client, Scopes = scopes, Client = client, Agent = agent };
+        if (!limitedWriter)
+        {
+            return (await host.ExecuteAsync(token)).Secret;
+        }
+        var actor = Operations.Actor.ForUser(OwnEntriesWriter, host.Services.GetRequiredService<Operations.Access.AccessOptions>(), scopes);
+        return (await host.Executor.ExecuteAsync(token, new Operations.ExecutionOptions(actor))).Secret;
+    }
 
     /// <summary>The editor who holds leases beside the writer (granted the editor role by <see cref="StartHostAsync"/>).</summary>
     public const string OtherEditor = "kari@example.com";
@@ -75,7 +96,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             await SendAsync(HttpMethod.Post, $"entries/{entries[e]}/publish", null, HttpStatusCode.OK, client);
         }
         var order = Enumerable.Range(0, entries.Length).OrderBy(i => entries[i]).ToList();
-        var model = new NoteModel(Programs.Entries, Programs.Changesets, order) { Blocking = blockingLeases, Foreign = foreign };
+        var model = new NoteModel(Programs.Entries, Programs.Changesets, order) { Blocking = blockingLeases, Foreign = foreign, AssistantWriter = assistantWriter };
         var changesets = new Guid[Programs.Changesets];
         for (var c = 0; c < changesets.Length; c++)
         {
@@ -778,6 +799,11 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         {
             body["changeset"] = changesets[c].ToString();
         }
+        else
+        {
+            // The shared draft by name: an agent's untargeted lease (the writer's, through an agent) is on its per-client changeset.
+            body["target"] = "shared";
+        }
         return body;
     }
 
@@ -791,15 +817,17 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         {
             throw new PropertyFailure($"{l} answered held: {held}, takenOver: {takenOver}; the model says held: {expected.Held}, takenOver: {expected.TakenOver}.");
         }
+        // The writer and the writer's agent are one user: lease answers name them by the same id.
+        static int User(int actor) => actor == NoteModel.WriterElsewhere ? NoteModel.Writer : actor;
         if (held)
         {
-            if (_holders.TryGetValue(l.Actor, out var known) && known != holder)
+            if (_holders.TryGetValue(User(l.Actor), out var known) && known != holder)
             {
                 throw new PropertyFailure($"{l} names {holder} as the holder; actor {l.Actor} held leases as {known} before.");
             }
-            _holders[l.Actor] = holder;
+            _holders[User(l.Actor)] = holder;
         }
-        else if (_holders.TryGetValue(expected.Holder, out var other) ? other != holder : _holders.ContainsValue(holder))
+        else if (_holders.TryGetValue(User(expected.Holder), out var other) ? other != holder : _holders.ContainsValue(holder))
         {
             throw new PropertyFailure($"{l} names {holder} as the holder; the model says actor {expected.Holder}.");
         }
@@ -810,6 +838,10 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         if (actor == NoteModel.Writer)
         {
             return await WriterAsync();
+        }
+        if (actor == NoteModel.WriterElsewhere)
+        {
+            return _writerElsewhere ??= host.CreateAuthoringClient(await TokenAsync("claude-code", agent: true));
         }
         return _other ??= host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(OtherEditor, "Kari Nordmann", ["content:read", "content:write"], CancellationToken.None));
     }
@@ -1045,8 +1077,19 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
     }
 
     /// <summary>A starting point for <see cref="AroniaTestHost"/> with the test model's sites, the other editor granted, and leases blocking or not.</summary>
-    public static Task<AroniaTestHost> StartHostAsync(bool blockingLeases = false) =>
-        AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), configuration: new Dictionary<string, string?>
+    /// <param name="assistant">
+    /// Requests through a token whose client is <see cref="Operations.Actor.AssistantClient"/> sign in as the admin assistant
+    /// (<see cref="Operations.Actor.Assistant"/>), which no token gives outside tests.
+    /// </param>
+    public static Task<AroniaTestHost> StartHostAsync(bool blockingLeases = false, bool assistant = false) =>
+        AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<DocsSite>();
+            if (assistant)
+            {
+                cms.Services.TransformActors(a => a.Kind == Operations.ActorKind.User && a.Client == Operations.Actor.AssistantClient ? a with { Assistant = true } : a);
+            }
+        }, configuration: new Dictionary<string, string?>
         {
             [$"Aronia:Access:Grants:{OtherEditor}:Roles:0"] = "editor",
             [$"Aronia:Access:Grants:{OwnEntriesWriter}:Roles:0"] = "editor",

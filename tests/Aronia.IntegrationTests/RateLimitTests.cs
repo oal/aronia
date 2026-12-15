@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Example.Model;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.AspNetCore;
 using Aronia.Mcp;
 using Aronia.RateLimits;
 using Aronia.Testing;
@@ -186,6 +187,52 @@ public sealed class RateLimitTests
         var mcp = await McpAsync();
         Assert.Equal(HttpStatusCode.TooManyRequests, mcp.StatusCode);
         Assert.StartsWith("\"mcp.network\"", mcp.Headers.GetValues("RateLimit-Policy").Single(), StringComparison.Ordinal);
+    }
+
+    /// <summary>A module's endpoint counted against the assistant policy, as <c>Aronia.Assistant</c>'s turn endpoint is (M22-B).</summary>
+    private sealed class AssistantLikeEndpoint : IAroniaEndpoints
+    {
+        public void Map(Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints) =>
+            Microsoft.AspNetCore.Builder.EndpointRouteBuilderExtensions.MapPost(endpoints, "/test/assistant/turns", () => Microsoft.AspNetCore.Http.Results.Ok())
+                .RequireRateLimit(RateLimitPolicies.Assistant);
+    }
+
+    [Fact]
+    public async Task The_assistant_policy_counts_turns_per_person_apart_from_the_Authoring_API()
+    {
+        Assert.Equal(20, new RateLimitOptions().Assistant.PerActor);
+        await using var host = await StartAsync(new() { ["Assistant:PerActor"] = "2", ["Assistant:PerNetwork"] = "1" },
+            c => c.Services.AddSingleton<IAroniaEndpoints, AssistantLikeEndpoint>());
+        var first = (await host.ExecuteAsync(new Operations.Tokens.CreateToken { Name = "One", Scopes = ["admin"], Client = "aronia-admin" })).Secret;
+        var second = (await host.ExecuteAsync(new Operations.Tokens.CreateToken { Name = "Two", Scopes = ["admin"] })).Secret;
+        host.RemoteAddress = Somewhere;
+        using var turns = new HttpClient(host.CreateHandler()) { BaseAddress = new Uri(host.Query.BaseAddress!, "/test/assistant/") };
+        async Task<HttpResponseMessage> TurnAsync(string? token)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "turns");
+            if (token is not null)
+            {
+                request.Headers.Authorization = new("Bearer", token);
+            }
+            return await turns.SendAsync(request, Ct);
+        }
+
+        // Per person (the user, whichever of their tokens), and not per client: the policy names no client limit.
+        var ok = await TurnAsync(first);
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        Assert.Equal("\"assistant.actor\";q=2;w=60", ok.Headers.GetValues("RateLimit-Policy").Single());
+        Assert.Equal(HttpStatusCode.OK, (await TurnAsync(second)).StatusCode);
+        var refused = await TurnAsync(first);
+        Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
+        Assert.Contains("assistant.actor", JsonNode.Parse(await refused.Content.ReadAsStringAsync(Ct))!["detail"]!.GetValue<string>(), StringComparison.Ordinal);
+        // The Authoring API counts apart.
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(host.Authoring, "meta", first)).StatusCode);
+        // Without a token the network counts (one here).
+        Assert.Equal(HttpStatusCode.OK, (await TurnAsync(null)).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await TurnAsync(null)).StatusCode);
+        // The window passes.
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(HttpStatusCode.OK, (await TurnAsync(first)).StatusCode);
     }
 
     [Fact]

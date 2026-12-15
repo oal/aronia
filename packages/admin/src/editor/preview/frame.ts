@@ -1,0 +1,306 @@
+// What the preview pane and the full-screen preview share (docs/spec/13-admin.md#preview, #full-screen-m22-a): the
+// preview token for a layer (made again before it expires), the frame's link (the tab's slot, the admin's origin, the
+// page it shows kept across a renewal), the messages from the site in the frame (`aronia:ready`, `aronia:focus` after a
+// person's gesture there, `aronia:edit` for the fields offered, and since M22-A the region pointed at), the pages the
+// person goes to inside the frame, and the device widths drawn and scaled to fit. Holds no rule.
+import { useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useApp } from "../../app.js";
+import type { PreviewPlace } from "../../api.js";
+import { DEVICE_PIXELS, TAB_SLOT, previewLink, readPreviewMessage, samePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel } from "./link.js";
+
+const DEVICE_KEY = "aronia:preview-device";
+
+/** The device the person chose last in this browser (Desktop when nothing, or storage that throws). */
+export function readDevice(): DeviceWidth {
+  try {
+    const stored = localStorage.getItem(DEVICE_KEY);
+    return stored === "tablet" || stored === "phone" ? stored : "desktop";
+  } catch {
+    return "desktop";
+  }
+}
+
+export function writeDevice(device: DeviceWidth): void {
+  try {
+    localStorage.setItem(DEVICE_KEY, device);
+  } catch {
+    // Without storage the choice lasts as long as the page.
+  }
+}
+
+/** A token is made again this long before it expires, and never sooner than this after the last. */
+const RENEW_BEFORE_MS = 45_000;
+const RENEW_AT_LEAST_MS = 30_000;
+const MAX_TIMER_MS = 2_147_483_647 - 60_000;
+
+function renewIn(expiresAt: string | null | undefined): number | false {
+  if (!expiresAt) return false;
+  // A timer can't wait longer than about 24.8 days (a longer one fires at once).
+  return Math.min(MAX_TIMER_MS, Math.max(RENEW_AT_LEAST_MS, Date.parse(expiresAt) - Date.now() - RENEW_BEFORE_MS));
+}
+
+/** The preview token for a site's layer (the shared drafts, or a changeset), made again 45 seconds before it expires. */
+export function usePreviewToken(site: string, changeset: string | null) {
+  const { api } = useApp();
+  return useQuery({
+    queryKey: ["preview-token", site, changeset],
+    queryFn: async () => {
+      const created = await api.call("preview.createToken", changeset ? { site, changesets: [changeset] } : { site, shared: true });
+      return { secret: created.secret, expiresAt: created.token.expiresAt };
+    },
+    retry: false,
+    gcTime: 0,
+    staleTime: (query) => {
+      const ms = renewIn(query.state.data?.expiresAt);
+      return ms === false ? Number.POSITIVE_INFINITY : ms;
+    },
+    refetchInterval: (query) => renewIn(query.state.data?.expiresAt),
+    // Not while the admin's tab is in the background: renewed when it comes back (a stale token is fetched on focus).
+    refetchIntervalInBackground: false,
+  });
+}
+
+/**
+ * How long a focus from the page waits when its field can be edited on the page: a double-click there edits the
+ * field in place, and the form taking the focus meanwhile would end that edit (M17-C3; Windows' default time).
+ */
+export const DOUBLE_CLICK_MS = 500;
+
+/**
+ * Whether a message from the frame follows a person's click or key press there, so a script in the previewed site can't
+ * move the form's focus by itself: the frame has the focus (a click or key press in it puts it there; a gesture
+ * elsewhere in the admin takes it away), and the browser reports a user activation (a frame's reaches the page that
+ * frames it) where it reports one.
+ */
+export function activated(frame: HTMLIFrameElement | null): boolean {
+  if (frame === null || document.activeElement !== frame) return false;
+  const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+  return activation === undefined || activation.isActive;
+}
+
+/** Whether the browser reports the person's activation now (a frame's reaches the page that frames it), where it reports one. */
+export function pointGesture(): boolean {
+  const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+  return activation === undefined || activation.isActive;
+}
+
+export interface PreviewFrameOptions {
+  channel: PreviewChannel;
+  /** The preview route with `{token}` (Aronia:Admin:PreviewUrl). */
+  template: string;
+  site: string;
+  /** The layer: a changeset, or null for the shared drafts. */
+  changeset: string | null;
+  /** The locale the link names, for a site with a host per locale (its paths name none); else null. */
+  linkLocale: string | null;
+  /** The page to open; null while it isn't known (`startPending`) or there is none. */
+  start: string | null;
+  /** The page to open is still being read: the frame keeps the page it shows meanwhile. */
+  startPending?: boolean;
+  /** A region was clicked in the frame (after a person's gesture there). */
+  onFocus: (focus: FocusRequest) => void;
+  /** The person went to another page inside the frame: its entry in the token's stack. Never for the frame's own loads. */
+  onFollow?: (place: PreviewPlace) => void;
+  /** Every page the frame says it shows (`aronia:ready`): `own` for the first after the frame's own load. */
+  onShowing?: (path: string, own: boolean) => void;
+  /** The fields the page may edit in place (`aronia:fields`), or null for none. */
+  fields?: PageFields | null;
+  /** A region's text edited in place, for one of `fields` (the channel checked); `active` after a person's gesture there. */
+  onEdit?: (edit: PageEdit, active: boolean) => void;
+  /** The frame's page loaded again, or the frame went away: an edit open on the page ends there. */
+  onPageLoad?: () => void;
+  /** The region pointed at while pointing (`channel.point(true)`), or null when the overlay ended pointing itself. */
+  onPoint?: (focus: FocusRequest | null) => void;
+}
+
+/**
+ * The frame's state and wiring: the token, the link (`src`), the page it shows, whether its overlay is listening, the
+ * ref the iframe takes, Reload and the link for a new tab. A new token keeps the page the frame shows; a new `start`
+ * the frame already shows (the person went there, and the caller followed) keeps the frame as it is.
+ */
+export function usePreviewFrame({ channel, template, site, changeset, linkLocale, start, startPending = false, onFocus, onFollow, onShowing, fields = null, onEdit, onPageLoad, onPoint }: PreviewFrameOptions) {
+  const { resolvePreview } = useApp();
+  const token = usePreviewToken(site, changeset);
+  const [showing, setShowing] = useState<string | null>(null);
+  const [reloads, setReloads] = useState(0);
+  const [ready, setReady] = useState(false);
+  // A new token keeps the page the frame shows; the start page otherwise. A start the frame shows already, or one not
+  // known yet, keeps the frame as it is: the same link, so nothing loads again.
+  const linkPath = useRef<string | null>(null);
+  const opened = useRef<{ secret: string | null; reloads: number; start: string | null }>({ secret: null, reloads: -1, start: null });
+  // Back to the page the link names already, from one the person walked to in the frame: the same link, loaded again.
+  const returns = useRef(0);
+  const secret = token.data?.secret ?? null;
+  if (secret !== opened.current.secret || reloads !== opened.current.reloads || start !== opened.current.start) {
+    const fresh = start !== opened.current.start;
+    const sameFrame = secret === opened.current.secret && reloads === opened.current.reloads;
+    const keep = fresh && sameFrame && showing !== null && linkPath.current !== null && (start === null ? startPending : samePath(start, showing));
+    if (!keep) {
+      const before = linkPath.current;
+      linkPath.current = fresh || showing === null ? start : showing;
+      if (fresh && sameFrame && showing !== null && before !== null && before === linkPath.current) returns.current++;
+    }
+    opened.current = { secret, reloads, start };
+  }
+  // What the iframe is keyed by: each change of it loads the link anew.
+  const nonce = reloads + returns.current;
+  // The tab's slot: another admin tab holding it (a duplicated tab) makes this one take a new one. Null until its
+  // claim settled, so the first frame never loads with a slot a duplicated tab copied from a live one.
+  const slot = useSyncExternalStore(TAB_SLOT.subscribe, () => TAB_SLOT.settled);
+  const src = secret && linkPath.current && slot !== null ? previewLink(template, secret, linkPath.current, window.location.origin, slot, linkLocale) : null;
+
+  const onFocusRef = useRef(onFocus);
+  onFocusRef.current = onFocus;
+  const onFollowRef = useRef(onFollow);
+  onFollowRef.current = onFollow;
+  const onShowingRef = useRef(onShowing);
+  onShowingRef.current = onShowing;
+  const onEditRef = useRef(onEdit);
+  onEditRef.current = onEdit;
+  const onPageLoadRef = useRef(onPageLoad);
+  onPageLoadRef.current = onPageLoad;
+  const onPointRef = useRef(onPoint);
+  onPointRef.current = onPoint;
+
+  // A new link loads a new page: linked again once its overlay says it is listening. The first `ready` after it is the
+  // frame's own load (wherever the site took it), never a page to follow.
+  const ownLoad = useRef(true);
+  useEffect(() => {
+    ownLoad.current = true;
+    setReady(false);
+    onPageLoadRef.current?.();
+  }, [src, nonce]);
+
+  // The fields the page may edit: sent when they change (the channel sends only what changed, and again after a load).
+  useEffect(() => channel.fields(fields), [channel, fields]);
+  const where = useRef({ site, secret, linkLocale });
+  where.current = { site, secret, linkLocale };
+  const showingRef = useRef<string | null>(null);
+  const follows = useRef(0);
+  useEffect(() => {
+    // A page the person went to inside the frame: its entry in the token's stack, the latest navigation's only.
+    const follow = (path: string) => {
+      const { site: on, secret: bearer, linkLocale: inLocale } = where.current;
+      const asked = ++follows.current;
+      if (bearer === null || onFollowRef.current === undefined) return;
+      void resolvePreview(on, path, bearer, inLocale).then((place) => {
+        if (place !== null && asked === follows.current) onFollowRef.current?.(place);
+      });
+    };
+    // A focus waiting out the double-click time (for a field the page can edit).
+    let focusLater: number | undefined;
+    const onMessage = (event: MessageEvent) => {
+      if (!channel.owns(event)) return;
+      const message = readPreviewMessage(event.data);
+      if (message?.kind === "ready") {
+        const own = ownLoad.current;
+        ownLoad.current = false;
+        const before = showingRef.current;
+        showingRef.current = message.path;
+        setShowing(message.path);
+        setReady(true);
+        // Pointing that the new page's overlay can't take ends there, and the pointer hears it.
+        if (channel.ready(message.features)) onPointRef.current?.(null);
+        onPageLoadRef.current?.();
+        onShowingRef.current?.(message.path, own);
+        if (!own && before !== null && !samePath(before, message.path)) follow(message.path);
+      } else if (message?.kind === "point") {
+        if (!message.on && channel.pointing) {
+          channel.pointEnded();
+          onPointRef.current?.(null);
+        }
+      } else if (message?.kind === "focus" && channel.pointing && pointGesture()) {
+        // The region pointed at (M22-A): the pointing's, not a field to open. The overlay keeps the press before the click
+        // from the page while pointing (M22-A), which keeps the focus out of the frame too, so only an activation is
+        // asked for here. That is no safeguard (the press on Point is one): the region only becomes a chip the person
+        // sees and sends or removes, and the host reads its value as the person (M22-C).
+        window.clearTimeout(focusLater);
+        channel.takePoint();
+        onPointRef.current?.(message.focus);
+      } else if (message?.kind === "focus" && activated(channel.element)) {
+        window.clearTimeout(focusLater);
+        const focus = message.focus;
+        // A field the page can edit in place (the overlay edits, and the field was offered to it).
+        if (channel.allowsEdit({ ...focus, value: "", phase: "start" })) focusLater = window.setTimeout(() => onFocusRef.current(focus), DOUBLE_CLICK_MS);
+        else onFocusRef.current(focus);
+      } else if (message?.kind === "edit" && channel.allowsEdit(message.edit)) {
+        // A double-click started an edit in place: its first click's focus is dropped.
+        if (message.edit.phase === "start") window.clearTimeout(focusLater);
+        onEditRef.current?.(message.edit, activated(channel.element));
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => {
+      window.clearTimeout(focusLater);
+      window.removeEventListener("message", onMessage);
+    };
+  }, [channel, resolvePreview]);
+
+  const frameRef = useCallback(
+    (frame: HTMLIFrameElement | null) => {
+      channel.attach(frame);
+      // A new frame element loads its page anew; one going away takes its page with it.
+      if (frame !== null) ownLoad.current = true;
+      onPageLoadRef.current?.();
+    },
+    [channel],
+  );
+
+  /** The page the frame shows, else the one it was opened at. */
+  const current = showing ?? linkPath.current;
+  const openInTab = () => {
+    if (!secret) return;
+    const link = previewLink(template, secret, current ?? "/", null, null, linkLocale);
+    if (link) window.open(link, "_blank", "noopener,noreferrer");
+  };
+  const reload = () => setReloads((n) => n + 1);
+  return { token, secret, src, showing, current, ready, nonce, reload, openInTab, frameRef };
+}
+
+/**
+ * The site drawn at a device's width and scaled down to fit the stage's width, as tall as the stage (set through the
+ * DOM: the page's CSP allows no style attribute). The box around the frame takes the scaled size, so the focus ring it
+ * draws lines up. `width` null: the stage's own width, unscaled (the full-screen preview's Desktop). Measured again when
+ * `layoutKey` changes (the frame's link: the stage is drawn anew).
+ */
+export function useDeviceFit(width: number | null, layoutKey: string | null) {
+  const stage = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const sizer = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState<{ width: number; percent: number } | null>(null);
+  useEffect(() => {
+    const outer = stage.current;
+    const frameBox = box.current;
+    const inner = sizer.current;
+    if (!outer || !frameBox || !inner) return;
+    const fit = () => {
+      const style = getComputedStyle(outer);
+      const availWidth = outer.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+      const availHeight = outer.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
+      // Hidden (a closed sheet) or not laid out yet: measured again when it shows.
+      if (availWidth <= 0 || availHeight <= 0) return;
+      const drawn = width ?? Math.floor(availWidth);
+      const scale = Math.min(1, availWidth / drawn);
+      frameBox.style.setProperty("--preview-box-width", `${Math.floor(drawn * scale)}px`);
+      frameBox.style.setProperty("--preview-box-height", `${Math.floor(availHeight)}px`);
+      inner.style.setProperty("--preview-scale", String(scale));
+      inner.style.setProperty("--preview-width", `${drawn}px`);
+      inner.style.setProperty("--preview-height", `${Math.ceil(availHeight / scale)}px`);
+      const percent = Math.round(scale * 100);
+      setShown((before) => (before?.width === drawn && before.percent === percent ? before : { width: drawn, percent }));
+    };
+    fit();
+    if (typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(outer);
+    return () => observer.disconnect();
+    // `layoutKey`: what lays the stage out anew (the frame's link).
+  }, [width, layoutKey]);
+  return { stage, box, sizer, shown };
+}
+
+/** The pixels a device is drawn at. */
+export function devicePixels(device: DeviceWidth): number {
+  return DEVICE_PIXELS[device];
+}

@@ -132,7 +132,8 @@ public static class RateLimiting
         var audience = (string?)row.Details["audience"];
         var accepted = policy switch
         {
-            RateLimitPolicies.Authoring => TokenKinds.IsAuthoring(row.Kind) && (row.Kind != TokenKinds.OAuth || audience == TokenAudiences.Authoring),
+            // The assistant's turns are an Authoring API endpoint (session-bound tokens, which it checks itself).
+            RateLimitPolicies.Authoring or RateLimitPolicies.Assistant => TokenKinds.IsAuthoring(row.Kind) && (row.Kind != TokenKinds.OAuth || audience == TokenAudiences.Authoring),
             RateLimitPolicies.Mcp => row.Kind == TokenKinds.OAuth && audience == TokenAudiences.Mcp,
             RateLimitPolicies.Query or RateLimitPolicies.GraphQL => row.Kind is TokenKinds.Read or TokenKinds.Preview,
             _ => false,

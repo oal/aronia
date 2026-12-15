@@ -12,11 +12,13 @@
 // place (`aronia:fields`) and hands the edits that come back (`aronia:edit`, for those fields and following a person's
 // activation in the frame where it adds anything) to the editor (`onEdit`), and says when the page loads again or the
 // frame goes away (`onPageLoad`, M17-C2), which ends an edit whose end never came. A changeset that no longer takes
-// edits has no preview: the pane says so, with the way back to the shared draft. Holds no rule: what the token may show, and what the site renders, are the
+// edits has no preview: the pane says so, with the way back to the shared draft. Since M22-C the assistant's Point points at
+// the page the pane shows (`usePointing`, the form's values for its own entry). Holds no rule: what the token may show, and what the site renders, are the
 // core's and the site's.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { isAroniaError } from "@aronia-cms/client";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { ToggleButton, ToggleButtonGroup } from "react-aria-components";
 import { useApp, useSite, useWorkingIn } from "../../app.js";
 import { useWorkingState } from "../../components/WorkingIn.js";
@@ -28,49 +30,13 @@ import { typeLabel, type FormModel } from "../../model/form.js";
 import { usesByEntry } from "../../model/uses.js";
 import type { EditorTarget } from "../session.js";
 import type { PreviewPlace } from "../../api.js";
-import {
-  DEVICE_PIXELS,
-  TAB_SLOT,
-  previewLink,
-  readPreviewMessage,
-  samePath,
-  sitePath,
-  type DeviceWidth,
-  type FocusRequest,
-  type PageEdit,
-  type PageFields,
-  type PreviewChannel,
-} from "./link.js";
+import { DEVICE_PIXELS, samePath, sitePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel } from "./link.js";
+import { readDevice, useDeviceFit, usePreviewFrame, writeDevice } from "./frame.js";
+import { fullScreenSearch, hereInAdmin } from "./fullScreen.js";
+import { usePointing, type PointedSession } from "../../assistant/pointing.js";
+import type { JsonObject } from "../../model/diff.js";
 
-const DEVICE_KEY = "aronia:preview-device";
-
-function readDevice(): DeviceWidth {
-  try {
-    const stored = localStorage.getItem(DEVICE_KEY);
-    return stored === "tablet" || stored === "phone" ? stored : "desktop";
-  } catch {
-    return "desktop";
-  }
-}
-
-function writeDevice(device: DeviceWidth): void {
-  try {
-    localStorage.setItem(DEVICE_KEY, device);
-  } catch {
-    // Without storage the choice lasts as long as the page.
-  }
-}
-
-/** A token is made again this long before it expires, and never sooner than this after the last. */
-const RENEW_BEFORE_MS = 45_000;
-const RENEW_AT_LEAST_MS = 30_000;
-const MAX_TIMER_MS = 2_147_483_647 - 60_000;
-
-function renewIn(expiresAt: string | null | undefined): number | false {
-  if (!expiresAt) return false;
-  // A timer can't wait longer than about 24.8 days (a longer one fires at once).
-  return Math.min(MAX_TIMER_MS, Math.max(RENEW_AT_LEAST_MS, Date.parse(expiresAt) - Date.now() - RENEW_BEFORE_MS));
-}
+export { DOUBLE_CLICK_MS } from "./frame.js";
 
 export interface PreviewPaneProps {
   channel: PreviewChannel;
@@ -103,6 +69,10 @@ export interface PreviewPaneProps {
    * away: an edit open on the page ended without its end (M17-C2).
    */
   onPageLoad?: () => void;
+  /** The form's values when the person points at its entry for the assistant (M22-C): Point in the panel points here. */
+  pointValues?: (entry: string, locale: string | null) => PointedSession | null;
+  /** Whether the pane is on screen (the narrow arrangement's sheet hides it while closed): Point is offered only then. */
+  visible?: boolean;
   /** Extra controls at the toolbar's end (closing the preview sheet). */
   end?: ReactNode;
   /** The id of the pane's heading ("Preview"), for a sheet it sits in to be named by. */
@@ -141,66 +111,31 @@ export function usePreviewPages(target: EditorTarget, enabled: boolean) {
   return { uses, pages };
 }
 
-/**
- * Whether a message from the frame follows a person's click or key press there, so a script in the previewed site can't
- * move the form's focus by itself: the frame has the focus (a click or key press in it puts it there; a gesture
- * elsewhere in the admin takes it away), and the browser reports a user activation (a frame's reaches the page that
- * frames it) where it reports one.
- */
-/**
- * How long a focus from the page waits when its field can be edited on the page: a double-click there edits the
- * field in place, and the form taking the focus meanwhile would end that edit (M17-C3; Windows' default time).
- */
-export const DOUBLE_CLICK_MS = 500;
-
-function activated(frame: HTMLIFrameElement | null): boolean {
-  if (frame === null || document.activeElement !== frame) return false;
-  const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
-  return activation === undefined || activation.isActive;
-}
-
-export function PreviewPane({ channel, template, site, target, model, routed, url, title, onFocus, onFollow, fields = null, onEdit, onPageLoad, end, headingId }: PreviewPaneProps) {
+export function PreviewPane({ channel, template, site, target, model, routed, url, title, onFocus, onFollow, fields = null, onEdit, onPageLoad, pointValues, visible = true, end, headingId }: PreviewPaneProps) {
   const i18n = useI18n();
   const { t } = i18n;
-  const { api, resolvePreview } = useApp();
+  const { api } = useApp();
   const { sites } = useSite();
+  const navigate = useNavigate();
+  const here = useRouterState({ select: (s) => hereInAdmin(s.location.href) });
   // A site with a host per locale: its paths name no locale, so the link and the resolver carry the form's.
   const linkLocale = sites.find((s) => s.id === site)?.urlStrategy === "hostPerLocale" ? (target.locale ?? null) : null;
   const changeset = target.changeset;
   const [device, setDevice] = useState<DeviceWidth>(readDevice);
-  // The page the pane opens (the entry's, or one using it), and the page it shows now (the overlay says, after a load).
+  // The page the pane opens (the entry's, or one using it).
   const [chosen, setChosen] = useState<string | null>(null);
-  const [showing, setShowing] = useState<string | null>(null);
   // The page the frame showed when the editor switched to an entry without a page of its own (a region of it clicked
   // there): kept while the pages that use the entry load, then chosen when it is one of them.
   const [carried, setCarried] = useState<string | null>(null);
+  const [showingNow, setShowingNow] = useState<string | null>(null);
   // Another entry (or locale, or layer) in the editor: what was chosen for the last one goes; the frame stays.
   const targetKey = `${target.entry}|${target.locale ?? ""}|${changeset ?? ""}`;
   const [forTarget, setForTarget] = useState(targetKey);
   if (forTarget !== targetKey) {
     setForTarget(targetKey);
     setChosen(null);
-    setCarried(!routed && showing !== null ? showing : null);
+    setCarried(!routed && showingNow !== null ? showingNow : null);
   }
-  const [nonce, setNonce] = useState(0);
-  const [ready, setReady] = useState(false);
-
-  const token = useQuery({
-    queryKey: ["preview-token", site, changeset],
-    queryFn: async () => {
-      const created = await api.call("preview.createToken", changeset ? { site, changesets: [changeset] } : { site, shared: true });
-      return { secret: created.secret, expiresAt: created.token.expiresAt };
-    },
-    retry: false,
-    gcTime: 0,
-    staleTime: (query) => {
-      const ms = renewIn(query.state.data?.expiresAt);
-      return ms === false ? Number.POSITIVE_INFINITY : ms;
-    },
-    refetchInterval: (query) => renewIn(query.state.data?.expiresAt),
-    // Not while the admin's tab is in the background: renewed when it comes back (a stale token is fetched on focus).
-    refetchIntervalInBackground: false,
-  });
 
   // The entry's own page: its published address, else (a page not yet published) its place in the layer's tree.
   const treeUrl = useQuery({
@@ -228,147 +163,33 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
   const start = chosen ?? (own !== null ? sitePath(own) : null) ?? carried;
   // The entry's page isn't known yet (its place in the layer's tree is being read).
   const startPending = start === null && routed && url === null && treeUrl.isPending;
-  // A new token keeps the page the pane shows; the entry's page otherwise. Another entry whose page the frame shows
-  // already (the person navigated there, and the editor followed), or whose page isn't known yet, keeps the frame as it
-  // is: the same link, so nothing loads again.
-  const linkPath = useRef<string | null>(null);
-  const opened = useRef<{ secret: string | null; nonce: number; start: string | null }>({ secret: null, nonce: -1, start: null });
-  const secret = token.data?.secret ?? null;
-  if (secret !== opened.current.secret || nonce !== opened.current.nonce || start !== opened.current.start) {
-    const fresh = start !== opened.current.start;
-    const sameFrame = secret === opened.current.secret && nonce === opened.current.nonce;
-    const keep = fresh && sameFrame && showing !== null && linkPath.current !== null && (start === null ? startPending : samePath(start, showing));
-    if (!keep) linkPath.current = fresh || showing === null ? start : showing;
-    opened.current = { secret, nonce, start };
-  }
-  // The tab's slot: another admin tab holding it (a duplicated tab) makes this one take a new one. Null until its
-  // claim settled, so the first frame never loads with a slot a duplicated tab copied from a live one.
-  const slot = useSyncExternalStore(TAB_SLOT.subscribe, () => TAB_SLOT.settled);
-  const src = secret && linkPath.current && slot !== null ? previewLink(template, secret, linkPath.current, window.location.origin, slot, linkLocale) : null;
-  // A new link loads a new page: linked again once its overlay says it is listening. The first `ready` after it is the
-  // pane's own load (wherever the site took it), never a page to follow.
-  const ownLoad = useRef(true);
-  useEffect(() => {
-    ownLoad.current = true;
-    setReady(false);
-    onPageLoadRef.current?.();
-  }, [src, nonce]);
+  const pointRef = useRef<(focus: FocusRequest | null) => void>(() => undefined);
+  const frame = usePreviewFrame({
+    channel,
+    template,
+    site,
+    changeset,
+    linkLocale,
+    start,
+    startPending,
+    onFocus,
+    ...(onFollow ? { onFollow } : {}),
+    onShowing: (path) => setShowingNow(path),
+    fields,
+    ...(onEdit ? { onEdit } : {}),
+    ...(onPageLoad ? { onPageLoad } : {}),
+    onPoint: (focus) => pointRef.current(focus),
+  });
+  const { token, secret, src, showing, current, ready } = frame;
+  // Pointing for the assistant (M22-C): the panel's Point points at the page the pane shows.
+  pointRef.current = usePointing({ channel, ready, showing, changeset, visible, ...(pointValues ? { sessionOf: pointValues } : {}) });
+  const fit = useDeviceFit(DEVICE_PIXELS[device], src);
 
-  // Messages from the site in the pane only (its window, the preview route's origin).
-  const onFocusRef = useRef(onFocus);
-  onFocusRef.current = onFocus;
-  const onFollowRef = useRef(onFollow);
-  onFollowRef.current = onFollow;
-  const onEditRef = useRef(onEdit);
-  onEditRef.current = onEdit;
-  const onPageLoadRef = useRef(onPageLoad);
-  onPageLoadRef.current = onPageLoad;
-  // The fields the page may edit: sent when they change (the channel sends only what changed, and again after a load).
-  useEffect(() => channel.fields(fields), [channel, fields]);
-  const where = useRef({ site, secret, linkLocale });
-  where.current = { site, secret, linkLocale };
-  const showingRef = useRef<string | null>(null);
-  const follows = useRef(0);
-  useEffect(() => {
-    // A page the person went to inside the frame: its entry in the token's stack, the latest navigation's only.
-    const follow = (path: string) => {
-      const { site: on, secret: token, linkLocale: inLocale } = where.current;
-      const asked = ++follows.current;
-      if (token === null || onFollowRef.current === undefined) return;
-      void resolvePreview(on, path, token, inLocale).then((place) => {
-        if (place !== null && asked === follows.current) onFollowRef.current?.(place);
-      });
-    };
-    const onMessage = (event: MessageEvent) => {
-      if (!channel.owns(event)) return;
-      const message = readPreviewMessage(event.data);
-      if (message?.kind === "ready") {
-        const own = ownLoad.current;
-        ownLoad.current = false;
-        const before = showingRef.current;
-        showingRef.current = message.path;
-        setShowing(message.path);
-        setReady(true);
-        channel.ready(message.features);
-        onPageLoadRef.current?.();
-        if (!own && before !== null && !samePath(before, message.path)) follow(message.path);
-      } else if (message?.kind === "focus" && activated(channel.element)) {
-        window.clearTimeout(focusLater);
-        const focus = message.focus;
-        // A field the page can edit in place (the overlay edits, and the field was offered to it).
-        if (channel.allowsEdit({ ...focus, value: "", phase: "start" })) focusLater = window.setTimeout(() => onFocusRef.current(focus), DOUBLE_CLICK_MS);
-        else onFocusRef.current(focus);
-      } else if (message?.kind === "edit" && channel.allowsEdit(message.edit)) {
-        // A double-click started an edit in place: its first click's focus is dropped.
-        if (message.edit.phase === "start") window.clearTimeout(focusLater);
-        onEditRef.current?.(message.edit, activated(channel.element));
-      }
-    };
-    // A focus waiting out the double-click time (for a field the page can edit).
-    let focusLater: number | undefined;
-    window.addEventListener("message", onMessage);
-    return () => {
-      window.clearTimeout(focusLater);
-      window.removeEventListener("message", onMessage);
-    };
-  }, [channel, resolvePreview]);
-
-  const frameRef = useCallback(
-    (frame: HTMLIFrameElement | null) => {
-      channel.attach(frame);
-      // A new frame element loads its page anew; one going away takes its page with it.
-      if (frame !== null) ownLoad.current = true;
-      onPageLoadRef.current?.();
-    },
-    [channel],
-  );
-
-  // The device's width scaled down to fit the pane's width, as tall as the pane (set through the DOM: the page's CSP
-  // allows no style attribute). The box around the frame takes the scaled size, so the focus ring it draws lines up.
-  const stage = useRef<HTMLDivElement>(null);
-  const box = useRef<HTMLDivElement>(null);
-  const sizer = useRef<HTMLDivElement>(null);
-  const [shown, setShown] = useState<{ width: number; percent: number } | null>(null);
-  useEffect(() => {
-    const outer = stage.current;
-    const frameBox = box.current;
-    const inner = sizer.current;
-    if (!outer || !frameBox || !inner) return;
-    const fit = () => {
-      const style = getComputedStyle(outer);
-      const availWidth = outer.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
-      const availHeight = outer.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
-      // Hidden (a closed sheet) or not laid out yet: measured again when it shows.
-      if (availWidth <= 0 || availHeight <= 0) return;
-      const width = DEVICE_PIXELS[device];
-      const scale = Math.min(1, availWidth / width);
-      frameBox.style.setProperty("--preview-box-width", `${Math.floor(width * scale)}px`);
-      frameBox.style.setProperty("--preview-box-height", `${Math.floor(availHeight)}px`);
-      inner.style.setProperty("--preview-scale", String(scale));
-      inner.style.setProperty("--preview-width", `${width}px`);
-      inner.style.setProperty("--preview-height", `${Math.ceil(availHeight / scale)}px`);
-      const percent = Math.round(scale * 100);
-      setShown((before) => (before?.width === width && before.percent === percent ? before : { width, percent }));
-    };
-    fit();
-    if (typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(fit);
-    observer.observe(outer);
-    return () => observer.disconnect();
-  }, [device, src]);
-
-  const openInTab = () => {
-    if (!secret) return;
-    const link = previewLink(template, secret, showing ?? linkPath.current ?? "/", null, null, linkLocale);
-    if (link) window.open(link, "_blank", "noopener,noreferrer");
+  // The full-screen preview at the page the pane shows, in its layer and locale (M22-A); Exit comes back here.
+  const fullScreen = () => {
+    if (!current) return;
+    void navigate({ to: "/preview", search: fullScreenSearch({ site, changeset, path: current, locale: target.locale, from: here }) });
   };
-  const reload = () => setNonce((n) => n + 1);
-
-  const devices: { id: DeviceWidth; icon: IconName; label: string }[] = [
-    { id: "desktop", icon: "desktop", label: t("preview.device.desktop") },
-    { id: "tablet", icon: "tablet", label: t("preview.device.tablet") },
-    { id: "phone", icon: "phone", label: t("preview.device.phone") },
-  ];
 
   let body: ReactNode;
   if (token.isError && changeset !== null && isAroniaError(token.error) && token.error.reason === "changesetNotOpen") {
@@ -423,28 +244,10 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
   } else if (!src) {
     body = <p className="preview-state muted">{t("preview.loading")}</p>;
   } else {
-    body = (
-      <div className={`preview-stage preview-stage-${device}`} ref={stage}>
-        <div className="preview-viewport" ref={box} data-testid="preview-viewport" data-device={device}>
-          <div className="preview-sizer" ref={sizer}>
-            <iframe
-              key={nonce}
-              ref={frameRef}
-              className="preview-frame"
-              src={src}
-              title={t("preview.frameTitle", { title })}
-              data-testid="preview-frame"
-              data-ready={ready ? "true" : "false"}
-              data-showing={showing ?? undefined}
-              referrerPolicy="no-referrer"
-              sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
-            />
-          </div>
-        </div>
-      </div>
-    );
+    body = <PreviewStage className={`preview-stage preview-stage-${device}`} fit={fit} device={device} src={src} nonce={frame.nonce} frameRef={frame.frameRef} title={t("preview.frameTitle", { title })} ready={ready} showing={showing} />;
   }
 
+  const shown = fit.shown;
   const scaleText = shown === null ? null : shown.percent < 100 ? t("preview.scaled", { width: i18n.number(shown.width), percent: i18n.number(shown.percent) }) : t("preview.actual", { width: i18n.number(shown.width) });
   return (
     <section className="preview-pane" aria-labelledby={headingId ?? "preview-heading"} data-testid="preview-pane">
@@ -454,7 +257,7 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
             {t("preview.title")}
           </span>
           <PreviewLayer changeset={changeset} />
-          {showing ?? linkPath.current ? <span className="preview-path mono">{showing ?? linkPath.current}</span> : null}
+          {current ? <span className="preview-path mono">{current}</span> : null}
         </span>
         {!routed && chosen !== null && pages.length > 0 ? (
           <SelectField
@@ -467,36 +270,21 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
           />
         ) : null}
         <span className="preview-controls">
-          <ToggleButtonGroup
-            className="preview-devices"
-            aria-label={t("preview.device")}
-            selectionMode="single"
-            disallowEmptySelection
-            selectedKeys={[device]}
-            onSelectionChange={(keys) => {
-              const next = [...keys][0];
-              if (next === "desktop" || next === "tablet" || next === "phone") {
-                setDevice(next);
-                writeDevice(next);
-              }
+          <DeviceControl
+            device={device}
+            onChange={(next) => {
+              setDevice(next);
+              writeDevice(next);
             }}
-          >
-            {devices.map((d) => (
-              <ToggleButton key={d.id} id={d.id} className="preview-device" aria-label={d.label} data-testid={`preview-device-${d.id}`}>
-                <Icon name={d.icon} />
-                <span className="preview-device-label" aria-hidden="true">
-                  {d.label}
-                </span>
-              </ToggleButton>
-            ))}
-          </ToggleButtonGroup>
+          />
           {scaleText && src ? (
             <span className="preview-scale" data-testid="preview-scale">
               {scaleText}
             </span>
           ) : null}
-          <Button size="sm" variant="quiet" icon="reload" aria-label={t("preview.reload")} onPress={reload} isDisabled={!src} />
-          <Button size="sm" variant="quiet" icon="external" aria-label={t("preview.openTab")} onPress={openInTab} isDisabled={!secret || !src} />
+          <Button size="sm" variant="quiet" icon="reload" aria-label={t("preview.reload")} onPress={frame.reload} isDisabled={!src} />
+          <Button size="sm" variant="quiet" icon="external" aria-label={t("preview.openTab")} onPress={frame.openInTab} isDisabled={!secret || !src} />
+          <Button size="sm" variant="quiet" icon="fullScreen" aria-label={t("preview.fullScreen")} onPress={fullScreen} isDisabled={!src || !current} data-testid="preview-full-screen" />
           {!routed && chosen !== null ? (
             <Button size="sm" variant="quiet" onPress={() => setChosen(null)}>
               {t("preview.uses.back")}
@@ -507,6 +295,82 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
       </div>
       {body}
     </section>
+  );
+}
+
+/** The device control: Desktop, Tablet and Phone, a segmented group (the label shown beside the icon where it fits). */
+export function DeviceControl({ device, onChange }: { device: DeviceWidth; onChange: (device: DeviceWidth) => void }) {
+  const { t } = useI18n();
+  const devices: { id: DeviceWidth; icon: IconName; label: string }[] = [
+    { id: "desktop", icon: "desktop", label: t("preview.device.desktop") },
+    { id: "tablet", icon: "tablet", label: t("preview.device.tablet") },
+    { id: "phone", icon: "phone", label: t("preview.device.phone") },
+  ];
+  return (
+    <ToggleButtonGroup
+      className="preview-devices"
+      aria-label={t("preview.device")}
+      selectionMode="single"
+      disallowEmptySelection
+      selectedKeys={[device]}
+      onSelectionChange={(keys) => {
+        const next = [...keys][0];
+        if (next === "desktop" || next === "tablet" || next === "phone") onChange(next);
+      }}
+    >
+      {devices.map((d) => (
+        <ToggleButton key={d.id} id={d.id} className="preview-device" aria-label={d.label} data-testid={`preview-device-${d.id}`}>
+          <Icon name={d.icon} />
+          <span className="preview-device-label" aria-hidden="true">
+            {d.label}
+          </span>
+        </ToggleButton>
+      ))}
+    </ToggleButtonGroup>
+  );
+}
+
+/** The stage the frame is drawn on: the viewport box at the scaled size, the sizer at the device's, the sandboxed frame. */
+export function PreviewStage({
+  className,
+  fit,
+  device,
+  src,
+  nonce,
+  frameRef,
+  title,
+  ready,
+  showing,
+}: {
+  className: string;
+  fit: { stage: RefObject<HTMLDivElement | null>; box: RefObject<HTMLDivElement | null>; sizer: RefObject<HTMLDivElement | null> };
+  device: DeviceWidth;
+  src: string;
+  nonce: number;
+  frameRef: Ref<HTMLIFrameElement>;
+  title: string;
+  ready: boolean;
+  showing: string | null;
+}) {
+  return (
+    <div className={className} ref={fit.stage}>
+      <div className="preview-viewport" ref={fit.box} data-testid="preview-viewport" data-device={device}>
+        <div className="preview-sizer" ref={fit.sizer}>
+          <iframe
+            key={nonce}
+            ref={frameRef}
+            className="preview-frame"
+            src={src}
+            title={title}
+            data-testid="preview-frame"
+            data-ready={ready ? "true" : "false"}
+            data-showing={showing ?? undefined}
+            referrerPolicy="no-referrer"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
+          />
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -545,14 +409,17 @@ function PreviewClosed({ changeset }: { changeset: string }) {
   );
 }
 
-/** Which drafts the pane shows: the shared drafts (neutral) or the changeset's (its name, in the changeset colour). */
-function PreviewLayer({ changeset }: { changeset: string | null }) {
+/**
+ * Which drafts the preview shows: the shared drafts (neutral) or the changeset's (its name, in the changeset colour):
+ * `title` when the caller read it, else the working changeset's when it is that one.
+ */
+export function PreviewLayer({ changeset, title = null }: { changeset: string | null; title?: string | null }) {
   const { t } = useI18n();
   const working = useWorkingState();
   if (changeset === null) return <Badge className="preview-layer">{t("preview.layer.shared")}</Badge>;
   return (
     <Badge tone="changeset" className="preview-layer">
-      {working.changeset === changeset ? working.title : t("preview.layer.changeset")}
+      {title ?? (working.changeset === changeset ? working.title : t("preview.layer.changeset"))}
     </Badge>
   );
 }

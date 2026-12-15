@@ -32,7 +32,7 @@
     <PackageVersion Include="Azure.Storage.Blobs" Version="12.30.2" />
     <PackageVersion Include="Azure.Identity" Version="1.21.0" />
     <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.14" />
-    <!-- Vector search (Aronia.Search.Vector): Microsoft.Extensions.AI's embedding abstraction (no dependencies on net10), and BackgroundService for its indexer -->
+    <!-- Vector search (Aronia.Search.Vector) and the admin assistant (Aronia.Assistant, Aronia.Testing's ScriptedChatClient): Microsoft.Extensions.AI's embedding and chat abstractions (no dependencies on net10), and BackgroundService for its indexer -->
     <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.0" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.14" />
     <!-- Aspire (Aronia.Aspire.Hosting, and the AppHost dotnet new aronia writes) -->

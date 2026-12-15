@@ -132,7 +132,7 @@ The catalog today:
 | `drafts.resolveConflicts` | Write | `POST /entries/{entry}/conflicts` |
 | `changesets.create` | Write | `POST /changesets` (201, `Location`) |
 | `changesets.get` | Read | `GET /changesets/{changeset}` |
-| `changesets.list` | Read | `GET /changesets` (`state`, `kind`, `limit`, `after`: the `next` of the page before; M10-D. M11-A: `owner` and `author`, each `me` or an actor's id, and `awaitingMyReview`: in review, not written to by the caller (in any way, four-eyes or not), and the caller may approve, by the approve gate's rules: a person (a user, not an agent) whom the executor's policy lets run `changesets.approve`; empty for anyone else. `kind` must be a changeset kind. M11-C: `sort=publishAt`, the changesets with a publish time (scheduled ones), soonest first, paged the same way; the default stays the most recently updated first. Each changeset's `owner` and its review's authors carry the actor's display `name`, and an agent's changeset has an empty `title`: surfaces name it from its owner and client. `finished`: `false` for the changesets still under way (every state but `published` and `abandoned`; what `aronia cs ls` lists by default), `true` for those two; not with `state`, and `true` not with `awaitingMyReview`) |
+| `changesets.list` | Read | `GET /changesets` (`state`, `kind`, `limit`, `after`: the `next` of the page before; M10-D. M11-A: `owner` and `author`, each `me` or an actor's id, and `awaitingMyReview`: in review, not written to by the caller (in any way, four-eyes or not), and the caller may approve, by the approve gate's rules: a person (a user, not an agent) whom the executor's policy lets run `changesets.approve`; empty for anyone else. `kind` must be a changeset kind. M11-C: `sort=publishAt`, the changesets with a publish time (scheduled ones), soonest first, paged the same way; the default stays the most recently updated first. Each changeset's `owner` and its review's authors carry the actor's display `name`, and an agent's changeset has an empty `title`: surfaces name it from its owner and client. `finished`: `false` for the changesets still under way (every state but `published` and `abandoned`; what `aronia cs ls` lists by default), `true` for those two; not with `state`, and `true` not with `awaitingMyReview`. M22-B: `authorClient`, the changesets written to through a client (`aronia-assistant`: the admin assistant's), by `author` when one is named; writes recorded before M22-B have no client) |
 | `changesets.update` | Write | `PATCH /changesets/{changeset}` |
 | `changesets.addEntry` | Write | `POST /changesets/{changeset}/entries` |
 | `changesets.removeEntry` | Write | `POST /changesets/{changeset}/entries/{entry}/remove` |
@@ -430,9 +430,9 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 |---|---|---|---|
 | `usage` | 400 | 1 | `badInput`, `unknownField`, `unknownType`, `notFilterable`, `notSortable`, `badRef`, `badPath`, `badSelect`, `badCursor`, `notSupported`, `readOnlyField`, `badConfirmToken`, `methodNotAllowed` (HTTP 405, with `Allow`) |
 | `unauthenticated` | 401 | 8 | `missingToken`, `invalidToken`, `tokenExpired`, `tokenRevoked` |
-| `refused` | 403 | 3 | `missingPermission`, `missingScope`, `environmentPolicy`, `approvalRequired`, `personRequired`, `stepUpRequired`, `authorCannotApprove` (M8-B2), `serviceClient` (M8-B2), `publishingDisabled`, `destructiveNotAllowed`, `localIdentityNotAllowed`, `ownUser` (M8-A), `lastRoleManager` (M15-B2), `draftLeased` (only when leases are blocking) |
+| `refused` | 403 | 3 | `missingPermission`, `missingScope`, `environmentPolicy`, `approvalRequired`, `personRequired`, `stepUpRequired`, `authorCannotApprove` (M8-B2), `serviceClient` (M8-B2), `publishingDisabled`, `destructiveNotAllowed`, `localIdentityNotAllowed`, `ownUser` (M8-A), `lastRoleManager` (M15-B2), `draftLeased` (only when leases are blocking), `outsideChangeset` (M22-B: the admin assistant writing content outside its conversation's changeset, [08](08-agents.md#its-tools)) |
 | `not_found` | 404 | 2 | `entry`, `version`, `changeset`, `route`, `site`, `operation`, `gone`, `singleton`, `run`, `token`, `migration`, `component`, `user` (M8-A), `endpoint` (content the actor can't read is also `not_found`) |
-| `conflict` | 409 | 5 | `revisionMismatch`, `fieldConflict`, `routeTaken`, `entryExists`, `entryInAnotherChangeset` (a plan's create step), `variantExists`, `concurrentChange`, `changesetNotOpen`, `contentChanged`, `approvalStale`, `idempotencyKeyReused`, `singletonExists`, `runFinished`, `userExists` (M8-A), `noRoomBetween` |
+| `conflict` | 409 | 5 | `revisionMismatch`, `fieldConflict`, `routeTaken`, `entryExists`, `entryInAnotherChangeset` (a plan's create step), `variantExists`, `concurrentChange`, `changesetNotOpen`, `contentChanged`, `approvalStale`, `idempotencyKeyReused`, `singletonExists`, `runFinished`, `userExists` (M8-A), `noRoomBetween`, `turnRunning` (M22-B: the assistant is already answering the person, [08](08-agents.md#one-turn-at-a-time)) |
 | `validation` | 422 | 5 | `fieldInvalid`, `requiredMissing`, `invariantNotPublished`, `requiredRefNotLive`, `notAllowedChild`, `parentNotLive`, `referenced`, `liveChildren`, `notUnique`, `breaksScheduled`, `entryDeleted`, `crossSite`, `addressReserved` (M19-C, [03](03-content-model.md#reserved-addresses-m19)) |
 | `needs_confirmation` | 428 | 6 | `confirmTokenRequired`, `referencesWillBreak`, `destructiveSteps` |
 | `rate_limited` | 429 | 4 | `tooManyStreams`, `tooManyEmails` (M8-A), `tooManyRequests` (M10-A, [rate limits](#rate-limits)) |
@@ -609,8 +609,10 @@ authenticated, for MCP too):
   `graphql`: 3 000 per actor, 1 200 per network; `authoring`: 1 200 per actor, 12 000 per client, 300 per network;
   `identity` (every `/oauth/*` and `/auth/*` endpoint, the sign-in, consent, device and account pages, the metadata
   documents): 300 per network; `mcp`: 600 per actor, 6 000 per client, 120 per network; `cimd` (fetching a Client ID
-  Metadata Document): 30 per host fetched from. *M22, designed:* `assistant` (`Aronia:RateLimits:Assistant`, the admin
-  assistant's turns, [08](08-agents.md#the-admin-assistant-m22)): 20 per actor. The window is `Aronia:RateLimits:Window`
+  Metadata Document): 30 per host fetched from. *M22:* `assistant` (`Aronia:RateLimits:Assistant`, the admin
+  assistant's turns, [08](08-agents.md#the-admin-assistant-m22)): 20 per actor. *As built (M22-B):* and 20 per network
+  for requests without a token it accepts (so made-up tokens can't make the host read storage without limit); it accepts
+  what `authoring` accepts; the package's endpoint names it with `RequireRateLimit("assistant")`. The window is `Aronia:RateLimits:Window`
   (a minute; fixed windows).
 - **Keys.** A request with a valid Aronia token **that the policy's API accepts** counts against its **actor** (the
   user; a token without a user is its own actor) and its **client** (the client the token names: an OAuth client, the
@@ -1207,7 +1209,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   `access`, a restricted asset's signature: a read by a reader who sees the asset appends it to the asset's URL, and the
   file and its transforms are served only with it, `private` until it expires; without it, or with one that doesn't verify
   or has expired, the file is `refused`/`signatureRequired` (403) ([09](09-security.md#visibility-m20)).
-- `GET /media/policy` returns the transform policy: the unsigned set (`widths`, `formats` webp and jpeg, `dpr` 1–2,
+- `GET /media/policy` returns the transform policy: the unsigned set (`widths`, `formats` avif, webp and jpeg, `dpr` 1–2,
   `enlarge: false`, `presets` with name, width, height, fit and formats), `defaultQuality`, `maxDimension`, and
   `signed` (the parameters, formats, fits, quality range and `dpr` a signature allows, and how to sign). An unsigned
   transform is a preset or a `w` bucket and never enlarges the source.

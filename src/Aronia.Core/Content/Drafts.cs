@@ -356,6 +356,37 @@ public static partial class Drafts
         return type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(head)) is { } renamed ? renamed.Key + path[head.Length..] : path;
     }
 
+    /// <summary>Whether <paramref name="path"/> has a patch path's form (<c>heading</c>, <c>seo.title</c>, <c>sections[k:7Hq2].headline</c>).</summary>
+    public static bool IsPath(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        try
+        {
+            Parse(path);
+            return true;
+        }
+        catch (ProblemException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The field a path names in an entry's fields and the value it holds there, read by the same rules a patch path is
+    /// (a renamed field's earlier key, objects, components and list items by key): the admin assistant's pointed element
+    /// (M22-C, docs/spec/08-agents.md#context-from-the-admin). Refuses as a patch would (<c>badPath</c>, an unknown field).
+    /// <paramref name="top"/> is the entry type's own field the path starts in.
+    /// </summary>
+    public static (FieldSchema Field, FieldSchema Top, JsonNode? Value) ReadPath(ContentTypeSchema type, JsonObject fields, string path)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(fields);
+        ArgumentNullException.ThrowIfNull(path);
+        var canonical = CanonicalPath(type, path);
+        var (field, segments, _, value) = Resolve(type, fields, canonical, type.Schema);
+        return (field, type.FindField(segments[0].Field!)!, value);
+    }
+
     /// <summary>Parses a patch path into segments and finds the field it sets, with a JSON Pointer for errors and the value the path holds now.</summary>
     private static (FieldSchema Field, List<PathSegment> Segments, string Pointer, JsonNode? Current) Resolve(IFieldSet type, JsonObject snapshot, string path, ContentSchema? schema)
     {

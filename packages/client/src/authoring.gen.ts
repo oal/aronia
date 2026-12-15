@@ -522,6 +522,7 @@ export interface ChangesetsDiffResult {
         before: JsonValue;
         after: JsonValue;
         component?: string | null;
+        withheld?: boolean | null;
       })[];
       conflicts: JsonValue[];
     })[];
@@ -722,6 +723,7 @@ export interface ChangesetsListInput {
   kind?: string | null;
   owner?: string | null;
   author?: string | null;
+  authorClient?: string | null;
   awaitingMyReview?: boolean | null;
   sort?: string | null;
   limit?: number | null;
@@ -1736,6 +1738,7 @@ export interface ComponentsExtractResult {
         } | null;
       };
       fields: { [key: string]: JsonValue };
+      withheld?: string[] | null;
     };
     target?: {
       kind: string;
@@ -1761,12 +1764,14 @@ export interface ComponentsExtractResult {
       before: JsonValue;
       after: JsonValue;
       component?: string | null;
+      withheld?: boolean | null;
     })[];
     sideEffects?: ({
       path: string;
       before: JsonValue;
       after: JsonValue;
       component?: string | null;
+      withheld?: boolean | null;
     })[];
     warnings: ({
       code: string;
@@ -1783,6 +1788,7 @@ export interface ComponentsExtractResult {
     undo: {
       operation: string;
       input: { [key: string]: JsonValue };
+      withheld?: string[] | null;
     } | null;
     published?: {
       version: string;
@@ -1880,6 +1886,7 @@ export interface ComponentsInlineResult {
         } | null;
       };
       fields: { [key: string]: JsonValue };
+      withheld?: string[] | null;
     };
     target?: {
       kind: string;
@@ -1905,12 +1912,14 @@ export interface ComponentsInlineResult {
       before: JsonValue;
       after: JsonValue;
       component?: string | null;
+      withheld?: boolean | null;
     })[];
     sideEffects?: ({
       path: string;
       before: JsonValue;
       after: JsonValue;
       component?: string | null;
+      withheld?: boolean | null;
     })[];
     warnings: ({
       code: string;
@@ -1927,6 +1936,7 @@ export interface ComponentsInlineResult {
     undo: {
       operation: string;
       input: { [key: string]: JsonValue };
+      withheld?: string[] | null;
     } | null;
     published?: {
       version: string;
@@ -2250,6 +2260,7 @@ export interface DraftsResolveConflictsResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -2275,12 +2286,14 @@ export interface DraftsResolveConflictsResult {
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   sideEffects?: ({
     path: string;
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   warnings: ({
     code: string;
@@ -2297,6 +2310,7 @@ export interface DraftsResolveConflictsResult {
   undo: {
     operation: string;
     input: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   } | null;
   published?: {
     version: string;
@@ -2391,6 +2405,7 @@ export interface EntriesAddLocaleResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -2416,12 +2431,14 @@ export interface EntriesAddLocaleResult {
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   sideEffects?: ({
     path: string;
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   warnings: ({
     code: string;
@@ -2438,6 +2455,7 @@ export interface EntriesAddLocaleResult {
   undo: {
     operation: string;
     input: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   } | null;
   published?: {
     version: string;
@@ -2543,6 +2561,7 @@ export interface EntriesCreateResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -2568,12 +2587,14 @@ export interface EntriesCreateResult {
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   sideEffects?: ({
     path: string;
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   warnings: ({
     code: string;
@@ -2590,6 +2611,7 @@ export interface EntriesCreateResult {
   undo: {
     operation: string;
     input: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   } | null;
   published?: {
     version: string;
@@ -2681,6 +2703,7 @@ export interface EntriesDeleteResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -2706,12 +2729,14 @@ export interface EntriesDeleteResult {
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   sideEffects?: ({
     path: string;
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   warnings: ({
     code: string;
@@ -2728,6 +2753,7 @@ export interface EntriesDeleteResult {
   undo: {
     operation: string;
     input: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   } | null;
   published?: {
     version: string;
@@ -2793,6 +2819,7 @@ export interface EntriesDiffResult {
       before: JsonValue;
       after: JsonValue;
       component?: string | null;
+      withheld?: boolean | null;
     })[];
   })[];
 }
@@ -2847,6 +2874,7 @@ export interface EntriesDuplicateResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -2872,12 +2900,14 @@ export interface EntriesDuplicateResult {
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   sideEffects?: ({
     path: string;
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   warnings: ({
     code: string;
@@ -2894,6 +2924,7 @@ export interface EntriesDuplicateResult {
   undo: {
     operation: string;
     input: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   } | null;
   published?: {
     version: string;
@@ -3083,6 +3114,7 @@ export interface EntriesGetResult {
     } | null;
   };
   fields: { [key: string]: JsonValue };
+  withheld?: string[] | null;
 }
 
 export interface EntriesGetVersionInput {
@@ -3114,6 +3146,7 @@ export interface EntriesGetVersionResult {
   };
   parent: string | null;
   fields: { [key: string]: JsonValue };
+  withheld?: string[] | null;
 }
 
 export interface EntriesMoveInput {
@@ -3172,6 +3205,7 @@ export interface EntriesMoveResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -3197,12 +3231,14 @@ export interface EntriesMoveResult {
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   sideEffects?: ({
     path: string;
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   warnings: ({
     code: string;
@@ -3219,6 +3255,7 @@ export interface EntriesMoveResult {
   undo: {
     operation: string;
     input: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   } | null;
   published?: {
     version: string;
@@ -3310,6 +3347,7 @@ export interface EntriesPublishResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -3335,12 +3373,14 @@ export interface EntriesPublishResult {
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   sideEffects?: ({
     path: string;
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   warnings: ({
     code: string;
@@ -3357,6 +3397,7 @@ export interface EntriesPublishResult {
   undo: {
     operation: string;
     input: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   } | null;
   published?: {
     version: string;
@@ -3451,6 +3492,7 @@ export interface EntriesReplacePartResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -3476,12 +3518,14 @@ export interface EntriesReplacePartResult {
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   sideEffects?: ({
     path: string;
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   warnings: ({
     code: string;
@@ -3498,6 +3542,7 @@ export interface EntriesReplacePartResult {
   undo: {
     operation: string;
     input: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   } | null;
   published?: {
     version: string;
@@ -3589,6 +3634,7 @@ export interface EntriesRestoreResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -3614,12 +3660,14 @@ export interface EntriesRestoreResult {
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   sideEffects?: ({
     path: string;
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   warnings: ({
     code: string;
@@ -3636,6 +3684,7 @@ export interface EntriesRestoreResult {
   undo: {
     operation: string;
     input: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   } | null;
   published?: {
     version: string;
@@ -3730,6 +3779,7 @@ export interface EntriesRestoreVersionResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -3755,12 +3805,14 @@ export interface EntriesRestoreVersionResult {
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   sideEffects?: ({
     path: string;
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   warnings: ({
     code: string;
@@ -3777,6 +3829,7 @@ export interface EntriesRestoreVersionResult {
   undo: {
     operation: string;
     input: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   } | null;
   published?: {
     version: string;
@@ -3952,6 +4005,7 @@ export interface EntriesSetVisibilityResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -3977,12 +4031,14 @@ export interface EntriesSetVisibilityResult {
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   sideEffects?: ({
     path: string;
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   warnings: ({
     code: string;
@@ -3999,6 +4055,7 @@ export interface EntriesSetVisibilityResult {
   undo: {
     operation: string;
     input: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   } | null;
   published?: {
     version: string;
@@ -4090,6 +4147,7 @@ export interface EntriesSingletonResult {
     } | null;
   };
   fields: { [key: string]: JsonValue };
+  withheld?: string[] | null;
 }
 
 export interface EntriesUnpublishInput {
@@ -4142,6 +4200,7 @@ export interface EntriesUnpublishResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -4167,12 +4226,14 @@ export interface EntriesUnpublishResult {
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   sideEffects?: ({
     path: string;
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   warnings: ({
     code: string;
@@ -4189,6 +4250,7 @@ export interface EntriesUnpublishResult {
   undo: {
     operation: string;
     input: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   } | null;
   published?: {
     version: string;
@@ -4300,6 +4362,7 @@ export interface EntriesUpdateResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -4325,12 +4388,14 @@ export interface EntriesUpdateResult {
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   sideEffects?: ({
     path: string;
     before: JsonValue;
     after: JsonValue;
     component?: string | null;
+    withheld?: boolean | null;
   })[];
   warnings: ({
     code: string;
@@ -4347,6 +4412,7 @@ export interface EntriesUpdateResult {
   undo: {
     operation: string;
     input: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   } | null;
   published?: {
     version: string;
@@ -6352,7 +6418,7 @@ export interface AuthoringOperations {
   "changesets.diff": { input: ChangesetsDiffInput; result: ChangesetsDiffResult };
   /** Read a changeset: its state, row version, content hash, and every entry it changes (drafted parts with their changed fields and conflicts, and structural changes). */
   "changesets.get": { input: ChangesetsGetInput; result: ChangesetsGetResult };
-  /** List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author, or those awaiting your review. */
+  /** List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author (and the client an author wrote through), or those awaiting your review. */
   "changesets.list": { input: ChangesetsListInput; result: ChangesetsListResult };
   /** Publish a changeset atomically: validate its whole future published state, then publish every draft and structural change, or nothing. With contentHash, refused when the content changed since. */
   "changesets.publish": { input: ChangesetsPublishInput; result: ChangesetsPublishResult };
@@ -6520,7 +6586,7 @@ export interface AuthoringOperations {
   "tokens.revoke": { input: TokensRevokeInput; result: TokensRevokeResult };
   /** Upload a file as multipart/form-data (one part named 'file'), streamed, never buffered whole: returns its blob (SHA-256, size, the media type its bytes say, dimensions). The same bytes are stored once. An asset entry references the blob: { "blob": { "sha256": … } }. */
   "uploads.create": { input: UploadsCreateInput; result: UploadsCreateResult };
-  /** An uploaded blob's file, or a transform of an image within the unsigned policy (a preset, or a width bucket with webp or jpeg; GET /media/policy), by its SHA-256: what the admin shows for an asset that isn't published. The response is the file itself (nosniff, sandboxed, an attachment for active types), never JSON. */
+  /** An uploaded blob's file, or a transform of an image within the unsigned policy (a preset, or a width bucket with avif, webp or jpeg; GET /media/policy), by its SHA-256: what the admin shows for an asset that isn't published. The response is the file itself (nosniff, sandboxed, an attachment for active types), never JSON. */
   "uploads.file": { input: UploadsFileInput; result: Blob };
   /** Read an uploaded blob by its SHA-256 (lowercase hex), or by the SHA-256 of the file as it was uploaded when the stored bytes differ (an image's location stripped): whether the file is here already, so a client uploads only what is missing. The result names the stored blob's sha256. */
   "uploads.get": { input: UploadsGetInput; result: UploadsGetResult };

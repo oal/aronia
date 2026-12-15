@@ -368,11 +368,14 @@ export async function editorTour({ browser, host, storageState, out, article }) 
       await page.getByTestId("editor-preview-open").click();
       await page.getByRole("dialog", { name: "Preview" }).waitFor({ timeout: 5_000 });
       await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail(`${label}: the preview didn't load in the sheet`));
-      // M16-D: at 1024 px the sheet (min(1120px, 100vw)) and its scrim cover the sidebar too.
-      const covered = await page.evaluate(() => {
+      // M16-D: at 1024 px the sheet (min(1120px, 100vw)) and its scrim cover the sidebar too. Measured once the sheet's
+      // slide in (editor-sheet-in, 0.24 s from translateX(24px)) has ended: the frame can say it is ready before that.
+      const covered = await page.evaluate(async () => {
+        await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined)));
+        const moving = document.querySelector('[role="dialog"][aria-modal="true"]')?.getBoundingClientRect().left ?? null;
         const at = document.elementFromPoint(24, 300);
         const box = document.querySelector('[role="dialog"][aria-modal="true"]')?.getBoundingClientRect();
-        return { left: box?.left ?? null, nav: at?.closest("nav, .sidebar, .rail") !== null && at?.closest("nav, .sidebar, .rail") !== undefined };
+        return { left: box?.left ?? null, settled: moving, nav: at?.closest("nav, .sidebar, .rail") !== null && at?.closest("nav, .sidebar, .rail") !== undefined };
       });
       if (covered.left === null || covered.left > 1 || covered.nav) fail(`${label}: the sheet leaves the sidebar showing: ${JSON.stringify(covered)}`);
     }
@@ -2312,7 +2315,9 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
   // 4. Links in the pane (M17-C3): a plain click follows a link, as on the site, and the form follows the page; on a
   // link that holds a field a hint says how to reach it, and Alt-click opens its field without following the link.
   const framePath = () => a.page.locator('[data-testid="preview-pane"] .preview-path').textContent();
-  const crumb = a.site.locator("nav.breadcrumbs a").last();
+  // A link to another page of the site (the breadcrumbs' or the header's).
+  const articlePath = (await asDev("GET", `entries/${article}?locale=en`)).sys.url;
+  const crumb = a.site.locator(`nav.breadcrumbs a[href^="/"]:not([href="${articlePath}"]), header a[href^="/"]:not([href="${articlePath}"])`).first();
   const crumbHref = await crumb.getAttribute("href");
   // The breadcrumb is a plain link (a full-page navigation): the refreshes after the edits above finish first (#30).
   await a.refreshes.settled("the page after the edits on it");
@@ -4563,5 +4568,640 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir 
   await shoot(nb.page, "editor-outside-limits-en-dark-desktop");
   await nb.context.close();
   ok("the same in dark, axe and CSP clean");
+  return written;
+}
+
+/**
+ * M22-A in the browser: the full-screen preview. A changeset with the article in it is opened in full screen from its
+ * page (Preview): the site at the whole window with the bar along the bottom (the changeset's name, the page's title and
+ * path, focus on the bar), nothing else of the admin. The person walks the site in the frame (a link followed, the
+ * address's path following it, then Back to the article), edits the heading on the page (the bar names the field; the
+ * changeset's draft takes the edit, the shared draft doesn't), folds and unfolds the bar, edits over a change made
+ * elsewhere meanwhile, has an edit refused that is kept past its page, asked about
+ * by Exit and by closing the tab, and resolved in the editor, and Exit lands back on the
+ * changeset's page. Axe and CSP clean; Norwegian and dark at phone width (no device widths). Screenshots in m22-a.
+ */
+export async function m22aFlow({ browser, host, storageState, out, dev, article }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const MARK = /⁤[​‌‍⁠]*⁤?/g;
+  const clean = (text) => (text ?? "").replace(MARK, "").trim();
+  const until = async (what, test, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(typeof what === "function" ? await what() : what);
+  };
+  const shoot = async (page, name) => {
+    const file = join(out, `${name}.png`);
+    await page.screenshot({ path: file });
+    written.push(file);
+  };
+  const shared = (await asDev("GET", `entries/${article}?locale=en`)).fields;
+  const articlePath = (await asDev("GET", `entries/${article}?locale=en`)).sys.url;
+  const cs = (await asDev("POST", "changesets", { title: "Full-screen walk" })).id;
+  await asDev("POST", `changesets/${cs}/entries`, { entry: article });
+  const inChangeset = async () => (await asDev("GET", `entries/${article}?locale=en&changeset=${cs}`)).fields;
+  const before = await asDev("GET", `entries/${article}?locale=en&changeset=${cs}`);
+  const title = before.sys.title;
+  const heading = before.fields.heading;
+  const open = async ({ theme, lang, viewport }) => {
+    const context = await browser.newContext({ ...VIEWPORTS[viewport], colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", storageState });
+    await watch(context);
+    await context.addInitScript(() => {
+      window.__aroniaMessages = [];
+      window.addEventListener("message", (e) => {
+        if (typeof e.data === "object" && e.data !== null && String(e.data.type ?? "").startsWith("aronia:")) window.__aroniaMessages.push(JSON.stringify(e.data).slice(0, 300));
+      });
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    return { context, page, errors, site: page.frameLocator('[data-testid="preview-frame"]') };
+  };
+  const report = async (page, site) => {
+    const admin = await page.evaluate(() => window.__aroniaMessages.slice(-10));
+    const inFrame = await site.locator("body").evaluate(() => window.__aroniaMessages.slice(-10)).catch(() => []);
+    return `; the admin heard ${JSON.stringify(admin)}; the frame heard ${JSON.stringify(inFrame)}`;
+  };
+  const addressPath = (page) => new URL(page.url()).searchParams.get("path");
+  const barPath = (page) => page.getByTestId("fs-path").textContent();
+
+  // 1. From the changeset's page: Preview opens the full-screen preview at its first page, in the changeset.
+  const a = await open({ theme: "light", lang: "en", viewport: "desktop" });
+  await a.page.goto(`${host}/admin/changesets/${cs}`);
+  await a.page.getByTestId("changeset-preview").click();
+  await a.page.waitForURL(/\/admin\/preview\?/, { timeout: 15_000 });
+  const address = new URL(a.page.url());
+  if (address.searchParams.get("layer") !== cs || address.searchParams.get("site") === null) fail(`Preview opened ${a.page.url()}, not the changeset's layer`);
+  if (address.searchParams.get("path") !== articlePath) fail(`Preview opened at ${address.searchParams.get("path")}, not the changeset's page ${articlePath}`);
+  await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the full-screen preview's page didn't load"));
+  const bar = a.page.getByRole("toolbar", { name: "Preview" });
+  await bar.waitFor({ timeout: 10_000 });
+  if ((await a.page.locator(".app-rail, .app-top").count()) !== 0) fail("the full-screen preview draws the admin's frame");
+  await until("the bar doesn't name the changeset", async () => (await bar.getByText("Full-screen walk").count()) === 1, 40);
+  await until(async () => `the bar's title reads ${JSON.stringify(await a.page.getByTestId("fs-title").textContent().catch(() => null))}`, async () => clean(await a.page.getByTestId("fs-title").textContent().catch(() => "")) === title, 40);
+  if (!(await bar.evaluate((el) => el.contains(document.activeElement)))) fail("focus didn't start on the bar");
+  const lastButton = await bar.getByRole("button").last().textContent();
+  if (lastButton?.trim() !== "Exit") fail(`the bar's last control is ${JSON.stringify(lastButton)}, not Exit`);
+  // The site at the window's width: the frame as wide as the window.
+  const frameWidth = await a.page.getByTestId("preview-frame").evaluate((el) => el.getBoundingClientRect().width);
+  if (Math.abs(frameWidth - VIEWPORTS.desktop.viewport.width) > 2) fail(`the frame is ${frameWidth} px wide in a ${VIEWPORTS.desktop.viewport.width} px window`);
+  ok(`Preview on the changeset's page opens the full-screen preview at ${articlePath} in the changeset: the bar names it and has the focus, Exit last, nothing else of the admin`);
+  await shoot(a.page, "full-screen-changeset-en-light-desktop");
+  await axeCheck(a.page, "the full-screen preview (en, light)");
+
+  // 2. Walk the site: a link followed in the frame puts its page in the address (replaced), and Back returns.
+  // A link to another page of the site (the breadcrumbs' or the header's).
+  const crumb = a.site.locator(`nav.breadcrumbs a[href^="/"]:not([href="${articlePath}"]), header a[href^="/"]:not([href="${articlePath}"])`).first();
+  const crumbHref = await crumb.getAttribute("href");
+  await crumb.click();
+  await until(async () => `following ${crumbHref} in the frame didn't reach the address (it says ${addressPath(a.page)})${await report(a.page, a.site)}`, async () => addressPath(a.page) === crumbHref && (await barPath(a.page))?.trim() === crumbHref, 60);
+  ok(`a link followed in the frame (${crumbHref}) is in the address and on the bar`);
+  await shoot(a.page, "full-screen-walked-en-light-desktop");
+  await a.page.evaluate(() => history.back());
+  await until(async () => `Back didn't take the frame back to the article (the address says ${addressPath(a.page)})${await report(a.page, a.site)}`, async () => addressPath(a.page) === articlePath && (await barPath(a.page))?.trim() === articlePath, 60);
+  if (!a.page.url().includes("/admin/preview?")) fail(`Back left the full-screen preview (${a.page.url()})`);
+  ok("Back steps the frame back to the article, the address following, still in full screen");
+
+  // 3. The heading edited on the page: the bar names the field, the changeset's draft takes it, the shared draft doesn't.
+  await until(async () => `the page never heard which fields it may edit${await report(a.page, a.site)}`, async () => (await a.site.locator("body").evaluate((_, id) => window.__aroniaMessages.some((m) => m.includes('"aronia:fields"') && m.includes(id) && m.includes('"heading"')), article)), 60);
+  const h1 = a.site.locator("h1").first();
+  await h1.dblclick();
+  await until(async () => `double-clicking the heading didn't start an edit in place${await report(a.page, a.site)}`, async () => (await a.site.locator("[data-aronia-editing]").count()) === 1, 20);
+  await a.page.keyboard.press("Control+End");
+  const typed = " – in full screen";
+  await a.page.keyboard.type(typed, { delay: 35 });
+  await until(async () => `the bar doesn't name the field being edited (${JSON.stringify(await a.page.getByTestId("fs-editing").textContent().catch(() => null))})`, async () => (await a.page.getByTestId("fs-editing").textContent().catch(() => null)) === "Editing Heading", 20);
+  await a.page.waitForTimeout(150);
+  await shoot(a.page, "full-screen-editing-en-light-desktop");
+  await a.page.keyboard.press("Enter");
+  const wanted = heading + typed;
+  await until(async () => `the edit on the page never reached the changeset's draft (it has ${JSON.stringify((await inChangeset()).heading)})`, async () => (await inChangeset()).heading === wanted);
+  if ((await asDev("GET", `entries/${article}?locale=en`)).fields.heading !== shared.heading) fail("the edit on the page in a changeset changed the shared draft");
+  await until(async () => `after the commit the page's heading reads ${JSON.stringify(await h1.textContent())}`, async () => clean(await h1.textContent()) === wanted, 40);
+  // The title follows the fields as the editor's heading does (the article's title is its heading when they agree).
+  const titleNow = title === heading ? wanted : title;
+  await until(async () => `the bar's title reads ${JSON.stringify(await a.page.getByTestId("fs-title").textContent())}, not ${JSON.stringify(titleNow)}`, async () => clean(await a.page.getByTestId("fs-title").textContent()) === titleNow, 20);
+  ok("the heading edited on the page in full screen went into the changeset's draft through the formless session; the bar named the field");
+
+  // 4. Fold and unfold: remembered, the handle a button.
+  await a.page.getByTestId("fs-fold").click();
+  const handle = a.page.getByRole("button", { name: "Show the preview bar" });
+  await handle.waitFor({ timeout: 5_000 });
+  if (!(await handle.evaluate((el) => el === document.activeElement))) fail("folding didn't put the focus on the handle");
+  await shoot(a.page, "full-screen-folded-en-light-desktop");
+  await a.page.reload();
+  await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
+  if ((await a.page.getByRole("toolbar", { name: "Preview" }).count()) !== 0) fail("the bar's fold wasn't remembered across a reload");
+  if (addressPath(a.page) !== articlePath || new URL(a.page.url()).searchParams.get("layer") !== cs) fail(`a reload landed at ${a.page.url()}`);
+  await handle.click();
+  await bar.waitFor({ timeout: 5_000 });
+  ok("the bar folds to a handle, stays folded across a reload (which lands on the same page and layer), and unfolds");
+
+  // 4b. Someone else saves while the preview is open: the page follows, and an edit of what it shows is an ordinary one.
+  const listens = (what) =>
+    until(async () => `${what}: the page never heard which fields it may edit${await report(a.page, a.site)}`, async () => a.site.locator("body").evaluate((_, id) => window.__aroniaMessages.some((m) => m.includes('"aronia:fields"') && m.includes(id) && m.includes('"heading"')), article).catch(() => false), 60);
+  const typeOnHeading = async (text) => {
+    await h1.dblclick();
+    await until(async () => `double-clicking the heading didn't start an edit in place${await report(a.page, a.site)}`, async () => (await a.site.locator("[data-aronia-editing]").count()) === 1, 20);
+    await a.page.keyboard.press("Control+End");
+    await a.page.keyboard.type(text, { delay: 25 });
+    await a.page.keyboard.press("Enter");
+  };
+  await listens("after the reload");
+  const theirs = `${heading}, changed elsewhere`;
+  await asDev("PATCH", `entries/${article}`, { changeset: cs, locale: "en", set: { heading: theirs } });
+  await until(async () => `the page didn't follow the change made elsewhere (its heading reads ${JSON.stringify(await h1.textContent())})`, async () => clean(await h1.textContent()) === theirs, 60);
+  await typeOnHeading(", then here");
+  await until(async () => `an edit after a change made elsewhere never reached the draft (it has ${JSON.stringify((await inChangeset()).heading)}; the bar says ${JSON.stringify(await a.page.getByTestId("fs-saving").textContent().catch(() => null))})`, async () => (await inChangeset()).heading === `${theirs}, then here`, 40);
+  if ((await a.page.getByTestId("fs-resolve").count()) !== 0) fail("an edit of what the page showed was taken for a conflict");
+  ok("a heading changed elsewhere showed on the page, and an edit of it there was saved over it without a conflict");
+
+  // 4c. A refused edit (the refusal answered at the network, as the core words one): the bar says so and links to its field; the
+  // edit is kept past its page; Exit and closing the tab ask; back on the page its text is there; the editor takes it
+  // over, asking nothing, and Try again saves it once writes are taken again.
+  const writes = `**/api/authoring/v1/entries/${article}*`;
+  const refusal = { type: "urn:aronia:problem:validation", title: "Not valid", status: 422, code: "validation", reason: "fieldInvalid", detail: "The heading isn't valid.", errors: [{ pointer: "/set/heading", code: "fieldInvalid", message: "The heading isn't valid." }] };
+  await a.page.route(writes, (route) => (route.request().method() === "PATCH" ? route.fulfill({ status: 422, contentType: "application/problem+json", body: JSON.stringify(refusal) }) : route.continue()));
+  const refused = `${theirs}, then here, then refused`;
+  await typeOnHeading(", then refused");
+  const resolve = a.page.getByTestId("fs-resolve");
+  await resolve.waitFor({ timeout: 15_000 }).catch(() => fail("the bar doesn't say the refused edit needs attention"));
+  if ((await resolve.textContent())?.trim() !== "Resolve Heading in the editor") fail(`the bar's link to the field reads ${JSON.stringify(await resolve.textContent())}`);
+  if (!(await a.page.getByTestId("fs-status").textContent())?.includes("Needs your attention")) fail("the status region doesn't say the edit needs attention");
+  await shoot(a.page, "full-screen-attention-en-light-desktop");
+  await axeCheck(a.page, "the full-screen preview with a refused edit (en, light)");
+  await a.page.getByTestId("fs-fold").click();
+  await a.page.locator('[data-testid="fs-unfold"][data-waiting="true"]').waitFor({ timeout: 5_000 }).catch(() => fail("the folded handle doesn't show that something needs attention"));
+  await shoot(a.page, "full-screen-folded-attention-en-light-desktop");
+  await axeCheck(a.page, "the folded bar with a refused edit (en, light)");
+  await a.page.getByTestId("fs-unfold").click();
+  await crumb.click();
+  await until(async () => `following ${crumbHref} with a refused edit didn't reach the address (it says ${addressPath(a.page)})`, async () => addressPath(a.page) === crumbHref, 60);
+  const kept = a.page.getByTestId("fs-kept");
+  await kept.waitFor({ timeout: 15_000 }).catch(() => fail("the refused edit wasn't kept past its page"));
+  if (!clean(await kept.textContent()).startsWith("Unsaved edit on ")) fail(`the bar says ${JSON.stringify(await kept.textContent())} about the kept edit`);
+  await shoot(a.page, "full-screen-kept-en-light-desktop");
+  await axeCheck(a.page, "the full-screen preview with a kept edit (en, light)");
+  await a.page.getByTestId("fs-exit").click();
+  const leave = a.page.getByTestId("leave-dialog");
+  await leave.waitFor({ timeout: 10_000 }).catch(() => fail("Exit didn't ask about the kept edit"));
+  if (!clean(await leave.textContent()).includes("Heading")) fail("the leave check doesn't name the field that isn't saved");
+  await shoot(a.page, "full-screen-leave-en-light-desktop");
+  await axeCheck(a.page, "the full-screen preview's leave check (en, light)");
+  await leave.getByRole("button", { name: "Keep editing" }).click();
+  await leave.waitFor({ state: "detached", timeout: 5_000 });
+  const closing = a.page.waitForEvent("dialog", { timeout: 10_000 }).catch(() => fail("closing the tab with a kept edit didn't prompt"));
+  await a.page.close({ runBeforeUnload: true });
+  const prompt = await closing;
+  if (prompt.type() !== "beforeunload") fail(`closing the tab showed a ${prompt.type()} dialog`);
+  await prompt.dismiss();
+  await a.page.getByTestId("fs-kept-back").click();
+  await until(async () => `Go back didn't return to the kept edit's page (the address says ${addressPath(a.page)})`, async () => addressPath(a.page) === articlePath, 60);
+  await kept.waitFor({ state: "detached", timeout: 15_000 }).catch(() => fail("the edit still counts as kept on its own page"));
+  await until(async () => `back on the page its heading reads ${JSON.stringify(await h1.textContent())}, not what was typed`, async () => clean(await h1.textContent()) === refused, 60);
+  ok("a refused edit stood on the bar and the folded handle, was kept past its page, stopped Exit and closing the tab, and Go back showed its text again");
+  await a.page.unroute(writes);
+  // The browser logs the refused writes' 422 itself.
+  a.errors.splice(0, a.errors.length, ...a.errors.filter((e) => !/status of 422/.test(e)));
+  const previewUrl = a.page.url();
+  await resolve.click();
+  await a.page.waitForURL(new RegExp(`/admin/entries/${article}`), { timeout: 15_000 }).catch(() => fail("the bar's link didn't open the editor"));
+  if ((await leave.count()) !== 0) fail("handing the edit over to the editor asked about leaving");
+  const field = a.page.locator('[data-path="heading"] input');
+  await field.waitFor({ timeout: 15_000 });
+  if ((await field.inputValue()) !== refused) fail(`the editor opened with ${JSON.stringify(await field.inputValue())}, not what was typed on the page`);
+  const unsaved = a.page.getByTestId("unsaved-changes");
+  await unsaved.waitFor({ timeout: 10_000 }).catch(() => fail("the editor doesn't show the refused edit it took over"));
+  await shoot(a.page, "full-screen-handed-over-en-light-desktop");
+  await unsaved.getByRole("button", { name: "Try again" }).first().click();
+  await until(async () => `Try again in the editor didn't save the edit (the draft has ${JSON.stringify((await inChangeset()).heading)})`, async () => (await inChangeset()).heading === refused, 40);
+  await unsaved.waitFor({ state: "detached", timeout: 10_000 });
+  ok("the bar's link opened the field in the editor with the typed text, asking nothing, and Try again saved it there");
+  await a.page.goto(previewUrl);
+  await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
+  await cspCheck(a.page, "the full-screen preview (en, light)", a.errors);
+
+  // 5. Exit: back to the changeset's page.
+  await a.page.getByTestId("fs-exit").click();
+  await a.page.waitForURL(new RegExp(`/admin/changesets/${cs}$`), { timeout: 15_000 });
+  await a.page.getByTestId("changeset-preview").waitFor({ timeout: 15_000 });
+  ok("Exit lands back on the changeset's page");
+  await a.context.close();
+
+  // 6. Norwegian and dark at phone width: no device widths, the bar above the bottom edge, Exit last.
+  const b = await open({ theme: "dark", lang: "nb", viewport: "phone" });
+  await b.page.goto(`${host}/admin/preview?site=${encodeURIComponent(address.searchParams.get("site"))}&layer=${cs}&path=${encodeURIComponent(articlePath)}&locale=en`);
+  await b.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the full-screen preview didn't load at phone width"));
+  const nbBar = b.page.getByRole("toolbar", { name: "Forhåndsvisning" });
+  await nbBar.waitFor({ timeout: 10_000 });
+  if ((await nbBar.getByRole("radiogroup").count()) !== 0) fail("the device widths show on a phone");
+  if ((await nbBar.getByRole("button").last().textContent())?.trim() !== "Avslutt") fail("Exit isn't the bar's last control in Norwegian");
+  await shoot(b.page, "full-screen-nb-dark-phone");
+  await axeCheck(b.page, "the full-screen preview (nb, dark, phone)");
+  await cspCheck(b.page, "the full-screen preview (nb, dark, phone)", b.errors);
+  // Opened by its address alone: Exit goes Home.
+  await nbBar.getByRole("button", { name: "Avslutt" }).click();
+  await b.page.waitForURL(new RegExp(`${host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/admin/?$`), { timeout: 15_000 });
+  ok("in Norwegian and dark at phone width: no device widths, Avslutt last, axe and CSP clean; opened by its address, Exit goes Home");
+  await b.context.close();
+
+  await asDev("POST", `changesets/${cs}/abandon`, {});
+  return written;
+}
+
+/**
+ * M22-B: the admin assistant. On the scripted model (scripts/assistant-model.mjs, an OpenAI-compatible endpoint on
+ * loopback): the panel opened from the top line beside the editor, a request streamed with its tool rows, the changeset
+ * its first write made (its card, the offer to work in it, the form following), a delete confirmed with Apply, the
+ * conversation kept across a reload, the changeset's page from the card, Norwegian and dark, phone width, and New
+ * conversation abandoning the changeset. With `live` (a real model, E2E_ASSISTANT_LIVE=1) the requests are a person's
+ * and only what any model must do is checked. Screenshots in artifacts/admin-shots/m22-b/ (m22-b-live/).
+ */
+export async function m22bFlow({ browser, host, storageState, out, dev, article, live = false }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot } = flowKit({ browser, host, out, asDev, written });
+  const until = async (what, test, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(typeof what === "function" ? await what() : what);
+  };
+  // A real model takes its time; the scripted one answers at once.
+  const turnTries = live ? 1600 : 160;
+  // A published page for the assistant to delete (it asks first).
+  const slug = `old-winter-exhibition-${Date.now().toString(36)}`;
+  const home = (await asDev("GET", "entries?type=landingPage&limit=1")).items[0]?.id ?? fail("no front page");
+  const old = (await asDev("POST", "entries", { type: "landingPage", site: "main", parent: home, locale: "en", target: "shared", fields: { slug, heading: "Old winter exhibition" } })).entry.id;
+  await asDev("POST", `entries/${old}/publish`, {});
+  const sharedSummary = (await asDev("GET", `entries/${article}?locale=en`)).fields.summary;
+  const kept = (page) =>
+    page.evaluate(() => {
+      const out = [];
+      for (let i = 0; i < sessionStorage.length; i++) {
+        const key = sessionStorage.key(i);
+        if (key?.startsWith("aronia:assistant:") || key === "aronia:working-in") out.push([key, sessionStorage.getItem(key)]);
+      }
+      return out;
+    });
+  const conversation = async (page) => {
+    const entry = (await kept(page)).find(([key]) => key.startsWith("aronia:assistant:"));
+    return entry ? JSON.parse(entry[1]) : null;
+  };
+  const turnEnded = (panel) => async () => (await panel.getByRole("log").getAttribute("aria-busy")) === "false" && (await panel.getByTestId("assistant-stop").count()) === 0;
+  const describePanel = async (panel) => (await panel.innerText().catch(() => "")).slice(0, 1500);
+
+  // 1. The editor on the article; the assistant from the top line: docked beside the page, focus in the box.
+  const a = await open({ lang: "en", theme: "light", device: "desktop", storageState });
+  a.page.setDefaultTimeout(live ? 300_000 : 30_000);
+  await a.page.goto(live ? `${host}/admin/` : `${host}/admin/entries/${article}?locale=en`);
+  const button = a.page.getByTestId("assistant-button");
+  await button.waitFor({ timeout: 30_000 }).catch(() => fail("the top line has no Assistant button (is the assistant on, and does Ola hold assistant.use?)"));
+  await button.click();
+  const panel = a.page.getByTestId("assistant-panel");
+  await panel.waitFor();
+  const box = panel.getByTestId("assistant-box");
+  await until("opening the panel didn't put the focus in its box", () => box.evaluate((el) => el === document.activeElement), 20);
+  await check(a.page, a.errors, "the assistant's panel (en, light)");
+  await shoot(a.page, "empty-en-light-desktop");
+  ok("the Assistant button opens the panel docked beside the page, focus in its box; axe and CSP clean");
+
+  // 2. A request: streamed, its tool rows, then the answer; the first write made the conversation's changeset.
+  await box.fill(live ? "Make the intro of the newest article shorter." : "Make the summary of this article shorter");
+  await box.press("Enter");
+  await panel.getByTestId("assistant-tool").first().waitFor({ timeout: live ? 300_000 : 30_000 }).catch(async () => fail(`no tool row while the turn ran: ${await describePanel(panel)}`));
+  await shoot(a.page, "working-en-light-desktop");
+  await until(async () => `the turn didn't end: ${await describePanel(panel)}`, turnEnded(panel), turnTries);
+  if ((await panel.getByTestId("assistant-text").count()) === 0) fail(`the turn ended without an answer: ${await describePanel(panel)}`);
+  const first = await conversation(a.page);
+  const cs = first?.changeset?.id ?? null;
+  if (!live) {
+    if (cs === null) fail(`the first write made no changeset: ${await describePanel(panel)}`);
+    const inChangeset = (await asDev("GET", `entries/${article}?locale=en&changeset=${cs}`)).fields.summary;
+    if (inChangeset === sharedSummary) fail("the assistant's update didn't reach its changeset's draft");
+    if ((await asDev("GET", `entries/${article}?locale=en`)).fields.summary !== sharedSummary) fail("the assistant's update changed the shared draft");
+    const rows = await panel.getByTestId("assistant-tool").allInnerTexts();
+    if (!rows.some((r) => r.includes("Updated"))) fail(`no Updated row: ${rows.join(" | ")}`);
+    ok(`the request streamed (${rows.length} tool rows), the update went into the conversation's changeset ${cs}, the shared draft untouched`);
+  } else {
+    ok(`the model answered (${(await panel.getByTestId("assistant-tool").count())} tool rows; changeset ${cs ?? "none yet"})`);
+  }
+  if (cs !== null) {
+    await panel.getByTestId("assistant-changeset").waitFor();
+    await shoot(a.page, "answered-en-light-desktop");
+    await check(a.page, a.errors, "the assistant after a turn (en, light)");
+  }
+
+  // 3. Work in it: the tab's edits go to the changeset, and the form shows the assistant's change.
+  if (!live && cs !== null) {
+    await panel.getByTestId("assistant-switch-yes").click();
+    await until("the tab didn't switch to the assistant's changeset", async () => (await kept(a.page)).some(([key, value]) => key === "aronia:working-in" && value === cs), 40);
+    const wanted = (await asDev("GET", `entries/${article}?locale=en&changeset=${cs}`)).fields.summary;
+    const field = a.page.locator('[data-path="summary"] textarea, [data-path="summary"] input').first();
+    await until(async () => `the form's summary reads ${JSON.stringify(await field.inputValue().catch(() => null))}, not the assistant's ${JSON.stringify(wanted)}`, async () => (await field.inputValue().catch(() => null)) === wanted, 60);
+    ok("Work in it switched the tab to the assistant's changeset, and the form shows its change");
+  }
+
+  // 4. A delete: the host asks first; the card shows the dry run; Apply runs it in the changeset.
+  await box.fill(live ? "Delete the page “Old winter exhibition”; it is out of date." : `Delete the entry ${old}`);
+  await box.press("Enter");
+  const card = panel.getByTestId("assistant-confirm");
+  const asked = await Promise.race([
+    card.waitFor({ timeout: live ? 600_000 : 30_000 }).then(() => true),
+    (async () => {
+      for (let i = 0; i < turnTries; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        if ((await card.count()) > 0) return true;
+        if (i > 8 && (await turnEnded(panel)())) return false;
+      }
+      return false;
+    })(),
+  ]);
+  if (!asked) {
+    if (!live) fail(`the delete didn't ask for confirmation: ${await describePanel(panel)}`);
+    ok("the live model didn't call delete_entry (no confirmation to show)");
+  } else {
+    if (!(await panel.getByTestId("assistant-box").isDisabled())) fail("the box takes a message while a confirmation waits");
+    await shoot(a.page, "confirm-en-light-desktop");
+    await check(a.page, a.errors, "the confirmation card (en, light)");
+    await card.getByTestId("assistant-apply").click();
+    await until(async () => `the turn after Apply didn't end: ${await describePanel(panel)}`, turnEnded(panel), turnTries);
+    const now = (await conversation(a.page))?.changeset?.id ?? cs;
+    if (!live) {
+      const view = await asDev("GET", `changesets/${now}`);
+      if (!view.entries.some((e) => e.id === old && e.changes.some((c) => c.kind === "delete"))) fail(`the applied delete isn't in the changeset: ${JSON.stringify(view.entries.map((e) => [e.id, e.changes]))}`);
+    }
+    await shoot(a.page, "applied-en-light-desktop");
+    ok("the delete asked first (the card with the dry run), and Apply recorded it in the changeset");
+  }
+
+  // 5. Kept in the tab: a reload shows the same conversation.
+  const before = await panel.getByTestId("assistant-person").count();
+  await a.page.reload();
+  await button.click();
+  await panel.waitFor();
+  await until("the conversation wasn't kept across a reload", async () => (await panel.getByTestId("assistant-person").count()) === before, 40);
+  ok(`a reload keeps the conversation (${before} messages from the person)`);
+
+  // 6. The changeset's card opens its page; the panel stays open beside it.
+  const csNow = (await conversation(a.page))?.changeset?.id ?? null;
+  if (csNow !== null) {
+    await panel.getByTestId("assistant-changeset-open").click();
+    await a.page.waitForURL(new RegExp(`/admin/changesets/${csNow}`));
+    await panel.waitFor();
+    await a.page.waitForTimeout(400);
+    await shoot(a.page, "changeset-page-en-light-desktop");
+    await check(a.page, a.errors, "the changeset's page with the panel (en, light)");
+    ok("Open on the card goes to the changeset's page, the panel beside it");
+  }
+  const state = await kept(a.page);
+  await cspCheck(a.page, "the assistant (en, light)", a.errors);
+  await a.context.close();
+
+  // 7. The same conversation in Norwegian and dark, and at phone width.
+  for (const [lang, theme, device] of [
+    ["nb", "dark", "desktop"],
+    ["en", "light", "phone"],
+    ["nb", "dark", "phone"],
+  ]) {
+    const b = await open({ lang, theme, device, storageState });
+    await b.context.addInitScript((entries) => {
+      for (const [key, value] of entries) sessionStorage.setItem(key, value);
+    }, state);
+    await b.page.goto(live || csNow === null ? `${host}/admin/` : `${host}/admin/entries/${article}?locale=en`);
+    await b.page.getByTestId("assistant-button").click();
+    const p = b.page.getByTestId("assistant-panel");
+    await p.waitFor();
+    if (lang === "nb") await p.getByRole("log", { name: "Samtale" }).waitFor();
+    await b.page.waitForTimeout(600);
+    await shoot(b.page, `conversation-${lang}-${theme}-${device}`);
+    await check(b.page, b.errors, `the assistant (${lang}, ${theme}, ${device})`);
+    if (device === "phone") {
+      const width = await p.evaluate((el) => el.getBoundingClientRect().width);
+      if (Math.abs(width - VIEWPORTS.phone.viewport.width) > 2) fail(`the panel is ${width} px wide on a ${VIEWPORTS.phone.viewport.width} px phone, not a sheet`);
+      // Escape closes it, focus back on the button.
+      await p.getByTestId("assistant-box").focus().catch(() => {});
+      await b.page.keyboard.press("Escape");
+      await p.waitFor({ state: "detached" });
+    }
+    await b.context.close();
+  }
+  ok("the conversation in Norwegian and dark, and as a sheet at phone width (Escape closes it): axe and CSP clean");
+
+  // 8. New conversation: the changeset has changes, so it asks; Abandon abandons it after its dry run.
+  if (!live && csNow !== null) {
+    const c = await open({ lang: "en", theme: "light", device: "desktop", storageState });
+    await c.context.addInitScript((entries) => {
+      for (const [key, value] of entries) sessionStorage.setItem(key, value);
+    }, state);
+    await c.page.goto(`${host}/admin/`);
+    await c.page.getByTestId("assistant-button").click();
+    const p = c.page.getByTestId("assistant-panel");
+    await p.getByTestId("assistant-new").click();
+    const dialog = c.page.getByTestId("assistant-new-dialog");
+    await dialog.waitFor();
+    await shoot(c.page, "new-conversation-en-light-desktop");
+    await dialog.getByTestId("assistant-abandon").click();
+    await dialog.waitFor({ state: "detached" });
+    await until("New conversation's Abandon didn't abandon the changeset", async () => (await asDev("GET", `changesets/${csNow}`)).state === "abandoned", 40);
+    if ((await p.getByTestId("assistant-person").count()) !== 0) fail("the conversation wasn't cleared");
+    ok("New conversation asked Keep or Abandon, and Abandon abandoned the changeset after its dry run");
+    await c.context.close();
+  }
+  await asDev("POST", `entries/${old}/delete`, {}).catch(() => {});
+  return written;
+}
+
+/**
+ * M22-C: the assistant in the full-screen preview (08's and 12's proof). The editor opens the article in full screen
+ * (the shared drafts), opens the assistant from the bar (a window over the site's corner), points at the page's heading
+ * (Point, the overlay outlining what is under the pointer, the click), sees it as a chip, asks for it to be shorter and
+ * watches the page change: the first write makes the conversation's changeset and the preview switches to it on its own,
+ * the heading on the page shortened, the shared draft untouched. Then the same in Norwegian and dark, and at phone width
+ * (the window a sheet, shrunk while pointing). Axe and CSP clean. On the scripted model (scripts/assistant-model.mjs);
+ * with `live` (a real model) only what any model must do is checked. Screenshots in artifacts/admin-shots/m22-c/
+ * (m22-c-live/).
+ */
+export async function m22Flow({ browser, host, storageState, out, dev, article, live = false }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot } = flowKit({ browser, host, out, asDev, written });
+  const MARK = /⁤[​‌‍⁠]*⁤?/g;
+  const clean = (text) => (text ?? "").replace(MARK, "").trim();
+  const until = async (what, test, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(typeof what === "function" ? await what() : what);
+  };
+  const turnTries = live ? 1600 : 160;
+  // A changeset starts from what is published, not from the shared drafts: the article's English draft (changed by
+  // earlier flows) is published first, so the page in the shared drafts shows what the assistant's changeset starts from
+  // and a shorter heading is a change there, whatever the model makes of it.
+  await asDev("POST", `entries/${article}/publish`, { locales: ["en"] });
+  const shared = await asDev("GET", `entries/${article}?locale=en`);
+  const articlePath = shared.sys.url;
+  const site = shared.sys.site ?? "main";
+  const heading = shared.fields.heading;
+  const address = (layer) => `${host}/admin/preview?site=${encodeURIComponent(site)}&layer=${layer}&path=${encodeURIComponent(articlePath)}&locale=en`;
+  const describePanel = async (panel) => (await panel.innerText().catch(() => "")).slice(0, 1500);
+  const turnEnded = (panel) => async () => (await panel.getByRole("log").getAttribute("aria-busy")) === "false" && (await panel.getByTestId("assistant-stop").count()) === 0;
+  const frameReady = (page) => page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
+  const kept = (page) =>
+    page.evaluate(() => {
+      const out = [];
+      for (let i = 0; i < sessionStorage.length; i++) {
+        const key = sessionStorage.key(i);
+        if (key?.startsWith("aronia:assistant:")) out.push([key, sessionStorage.getItem(key)]);
+      }
+      return out;
+    });
+
+  // 1. The article in full screen, in the shared drafts; the assistant from the bar, a window over the site's corner.
+  const a = await open({ lang: "en", theme: "light", device: "desktop", storageState });
+  a.page.setDefaultTimeout(live ? 300_000 : 30_000);
+  await a.page.goto(address("shared"));
+  await frameReady(a.page).catch(() => fail("the full-screen preview's page didn't load"));
+  const bar = a.page.getByRole("toolbar", { name: "Preview" });
+  const button = bar.getByTestId("assistant-button");
+  await button.waitFor({ timeout: 30_000 }).catch(() => fail("the bar has no Assistant button (is the assistant on?)"));
+  if ((await bar.getByRole("button").last().textContent())?.trim() !== "Exit") fail("Exit isn't the bar's last control with the assistant's button there");
+  await button.click();
+  const panel = a.page.getByTestId("assistant-panel");
+  await panel.waitFor();
+  if ((await panel.getAttribute("data-variant")) !== "window") fail("the assistant isn't a window in full screen");
+  const box = panel.getByTestId("assistant-box");
+  await until("opening the window didn't put the focus in its box", () => box.evaluate((el) => el === document.activeElement), 20);
+  // The page stays visible: the window covers a corner, not the site.
+  const rect = await panel.evaluate((el) => el.getBoundingClientRect().toJSON());
+  if (rect.width > 420 || rect.height > 640) fail(`the window is ${rect.width}×${rect.height}, not a small window over the corner`);
+  await check(a.page, a.errors, "the assistant's window over the full screen (en, light)");
+  await shoot(a.page, "window-en-light-desktop");
+  ok("the bar's Assistant opens a window over the site's corner, focus in its box; axe and CSP clean");
+
+  // 2. Point: the overlay outlines what is under the pointer; the heading clicked becomes the chip.
+  const siteFrame = a.page.frameLocator('[data-testid="preview-frame"]');
+  const h1 = siteFrame.locator("h1").first();
+  await panel.getByTestId("assistant-point").click();
+  await panel.getByTestId("assistant-pointing").waitFor();
+  await until("the page isn't pointing (no data-aronia-pointing on its root)", async () => (await siteFrame.locator("html[data-aronia-pointing]").count()) === 1, 40);
+  await h1.hover();
+  await a.page.waitForTimeout(300);
+  await shoot(a.page, "pointing-en-light-desktop");
+  await h1.click();
+  const chip = panel.getByTestId("assistant-pointed");
+  await chip.waitFor({ timeout: 15_000 }).catch(async () => fail(`clicking the heading while pointing gave no chip: ${await describePanel(panel)}`));
+  const chipText = clean(await chip.innerText());
+  if (!/Heading/.test(chipText)) fail(`the chip reads ${JSON.stringify(chipText)}, not the heading`);
+  // The click went to the assistant, not to the page: no link followed, no edit started.
+  if (new URL(a.page.url()).searchParams.get("path") !== articlePath) fail("clicking while pointing followed a link");
+  if ((await siteFrame.locator("[data-aronia-editing]").count()) !== 0) fail("clicking while pointing started an edit on the page");
+  await until("the focus didn't come back to the box after pointing", () => box.evaluate((el) => el === document.activeElement), 20);
+  await check(a.page, a.errors, "the pointed chip (en, light)");
+  await shoot(a.page, "pointed-en-light-desktop");
+  ok(`Point outlined the page and the heading clicked became the chip ("${chipText}"), focus back in the box`);
+
+  // 3. Ask for it to be shorter, and watch the page change: the changeset made, the preview switched to it.
+  await box.fill(live ? "Make this heading shorter, please." : "Make this heading shorter");
+  await box.press("Enter");
+  if ((await panel.getByTestId("assistant-pointed").count()) !== 0) fail("the chip stayed after sending");
+  await panel.getByTestId("assistant-person-pointed").waitFor().catch(() => fail("the person's message doesn't say what it pointed at"));
+  await panel.getByTestId("assistant-tool").first().waitFor({ timeout: live ? 300_000 : 30_000 }).catch(async () => fail(`no tool row while the turn ran: ${await describePanel(panel)}`));
+  await shoot(a.page, "mid-turn-en-light-desktop");
+  await until(async () => `the turn didn't end: ${await describePanel(panel)}`, turnEnded(panel), turnTries);
+  const conversation = JSON.parse((await kept(a.page))[0]?.[1] ?? "null");
+  const cs = conversation?.changeset?.id ?? null;
+  if (!live && cs === null) fail(`the assistant's write made no changeset: ${await describePanel(panel)}`);
+  if (cs !== null) {
+    await until(async () => `the preview didn't follow the changeset (the address says ${a.page.url()})`, async () => new URL(a.page.url()).searchParams.get("layer") === cs, 60);
+    await frameReady(a.page);
+    const wanted = (await asDev("GET", `entries/${article}?locale=en&changeset=${cs}`)).fields.heading;
+    if (!live && wanted === heading) fail("the assistant's update didn't reach its changeset's draft");
+    const holds = (await asDev("GET", `changesets/${cs}`)).entries.length;
+    if (holds === 0 && wanted !== heading) fail("the changeset shows a changed heading but holds no entry");
+    if (holds === 0) ok("the live model's write changed nothing (the changeset holds no entry)");
+    if ((await asDev("GET", `entries/${article}?locale=en`)).fields.heading !== heading) fail("the assistant's update changed the shared draft");
+    await until(async () => `the page's heading reads ${JSON.stringify(clean(await h1.textContent()))}, not ${JSON.stringify(wanted)}`, async () => clean(await h1.textContent()) === clean(wanted), 80);
+    if (!(await panel.isVisible())) fail("the window went away when the preview switched to the changeset");
+    // The panel says what the changeset's preview shows (published content and the changeset, no unpublished shared drafts).
+    await panel.getByTestId("assistant-followed").waitFor({ timeout: 10_000 }).catch(() => fail("after following, the panel doesn't say what the changeset's preview shows"));
+    // What the host sent the model for the point: read there, not taken from the browser.
+    const sent = conversation?.messages?.[0]?.content?.[0]?.text ?? "";
+    if (!/"pointed":\{[^}]*"layer":"shared"[^}]*"value":/.test(sent)) fail(`the turn's context doesn't hold the pointed value the host read: ${sent.slice(0, 400)}`);
+    await panel.getByTestId("assistant-followed").scrollIntoViewIfNeeded();
+    await a.page.waitForTimeout(400);
+    await shoot(a.page, "after-en-light-desktop");
+    await check(a.page, a.errors, "the page after the change (en, light)");
+    ok(`the heading went from ${JSON.stringify(heading)} to ${JSON.stringify(clean(wanted))} in the conversation's changeset (the value read by the host); the preview switched to it on its own and shows the change with its notice, the shared draft untouched`);
+  } else {
+    ok("the live model answered without writing (no changeset to follow)");
+  }
+
+  // 4. Move and fold the window, remembered.
+  await panel.getByTestId("assistant-side").click();
+  if ((await panel.getAttribute("data-side")) !== "left") fail("the window didn't move to the left");
+  await shoot(a.page, "window-left-en-light-desktop");
+  await panel.getByTestId("assistant-side").click();
+  await cspCheck(a.page, "the assistant in full screen (en, light)", a.errors);
+  const state = await kept(a.page);
+  const layer = cs ?? "shared";
+  await a.context.close();
+
+  // 5. Norwegian and dark, and phone width: the conversation as the tab kept it; pointing on a phone shrinks the sheet.
+  for (const [lang, theme, device] of [
+    ["nb", "dark", "desktop"],
+    ["en", "light", "phone"],
+    ["nb", "dark", "phone"],
+    ["en", "dark", "desktop"],
+    ["nb", "light", "phone"],
+  ]) {
+    const b = await open({ lang, theme, device, storageState });
+    await b.context.addInitScript((entries) => {
+      for (const [key, value] of entries) sessionStorage.setItem(key, value);
+    }, state);
+    await b.page.goto(address(layer));
+    await frameReady(b.page).catch(() => fail(`the full screen didn't load (${lang}, ${theme}, ${device})`));
+    await b.page.getByTestId("assistant-button").click();
+    const p = b.page.getByTestId("assistant-panel");
+    await p.waitFor();
+    if (lang === "nb") await p.getByRole("log", { name: "Samtale" }).waitFor();
+    await b.page.waitForTimeout(500);
+    await shoot(b.page, `conversation-${lang}-${theme}-${device}`);
+    await check(b.page, b.errors, `the assistant in full screen (${lang}, ${theme}, ${device})`);
+    if (device === "phone") {
+      const width = await p.evaluate((el) => el.getBoundingClientRect().width);
+      if (Math.abs(width - VIEWPORTS.phone.viewport.width) > 2) fail(`the window is ${width} px wide on a ${VIEWPORTS.phone.viewport.width} px phone, not a sheet`);
+    }
+    // Pointing: on a phone the sheet shrinks to its head and the pointing line, so the page shows.
+    await p.getByTestId("assistant-point").click();
+    await p.getByTestId("assistant-pointing").waitFor();
+    if (device === "phone") {
+      const height = await p.evaluate((el) => el.getBoundingClientRect().height);
+      if (height > 220) fail(`the sheet is ${height} px tall while pointing on a phone`);
+    }
+    await shoot(b.page, `pointing-${lang}-${theme}-${device}`);
+    const h = b.page.frameLocator('[data-testid="preview-frame"]').locator("h1").first();
+    await h.click();
+    await p.getByTestId("assistant-pointed").waitFor({ timeout: 15_000 }).catch(() => fail(`pointing at the heading gave no chip (${lang}, ${theme}, ${device})`));
+    await b.page.waitForTimeout(300);
+    await shoot(b.page, `pointed-${lang}-${theme}-${device}`);
+    await check(b.page, b.errors, `the pointed chip (${lang}, ${theme}, ${device})`);
+    // Removed with its button: nothing pointed at.
+    await p.getByTestId("assistant-pointed-clear").click();
+    if ((await p.getByTestId("assistant-pointed").count()) !== 0) fail("the chip's remove button didn't remove it");
+    await b.context.close();
+  }
+  ok("in Norwegian and dark, and as a sheet at phone width (shrunk while pointing): the conversation, Point and the chip, axe and CSP clean");
+
+  if (cs !== null && !live) await asDev("POST", `changesets/${cs}/abandon`, {}).catch(() => {});
   return written;
 }

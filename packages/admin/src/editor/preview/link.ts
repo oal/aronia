@@ -4,8 +4,9 @@
 // pane's iframe: `aronia:ready` (with the overlay's features) and `aronia:focus` from it, `aronia:highlight` and, as a
 // plain text field changes, `aronia:patch` to it (M17-B, docs/spec/07-frontend.md#editing-on-the-page), and since M17-C
 // `aronia:fields` to it (the open form's fields it takes from the page) and `aronia:edit` from it (a region's text edited
-// in place), each with the protocol's version. Paths are the form's own (`sections[k:7Hq2].headline`), the addresses `editable()` emits. Holds
-// no rule.
+// in place), each with the protocol's version, and since M22-A `aronia:point` to it (the next region clicked comes back as
+// `aronia:focus`, for the assistant; the overlay says `aronia:point` with `on: false` when Escape ends it). Paths are the
+// form's own (`sections[k:7Hq2].headline`), the addresses `editable()` emits. Holds no rule.
 
 /** The preview protocol's version, on every message (2 since M17; a message with another version is ignored). */
 export const PROTOCOL_VERSION = 2;
@@ -260,10 +261,12 @@ const EDIT_PHASES: ReadonlySet<string> = new Set(["start", "input", "commit", "c
  */
 export function readPreviewMessage(
   data: unknown,
-): { kind: "ready"; path: string; features: string[] } | { kind: "focus"; focus: FocusRequest } | { kind: "edit"; edit: PageEdit } | null {
+): { kind: "ready"; path: string; features: string[] } | { kind: "focus"; focus: FocusRequest } | { kind: "edit"; edit: PageEdit } | { kind: "point"; on: boolean } | null {
   if (typeof data !== "object" || data === null) return null;
-  const m = data as { type?: unknown; version?: unknown; entry?: unknown; locale?: unknown; path?: unknown; features?: unknown; value?: unknown; phase?: unknown };
+  const m = data as { type?: unknown; version?: unknown; entry?: unknown; locale?: unknown; path?: unknown; features?: unknown; value?: unknown; phase?: unknown; on?: unknown };
   if (m.version !== PROTOCOL_VERSION) return null;
+  // The overlay ended pointing itself (Escape there): M22-A.
+  if (m.type === "aronia:point" && typeof m.on === "boolean") return { kind: "point", on: m.on };
   if (m.type === "aronia:ready") {
     const features = Array.isArray(m.features) ? m.features.filter((f): f is string => typeof f === "string") : [];
     return { kind: "ready", path: typeof m.path === "string" && m.path.startsWith("/") ? m.path : "/", features };
@@ -337,6 +340,7 @@ export class PreviewChannel {
   private readonly shown = new Map<string, string>();
   private fieldsSent: PageFields | null = null;
   private fieldsJson: string | null = null;
+  private isPointing = false;
 
   constructor(
     readonly origin: string,
@@ -348,7 +352,10 @@ export class PreviewChannel {
     return this.frame;
   }
 
-  /** The iframe the site loads in (null when it goes). A new frame's overlay says again what it does. */
+  /**
+   * The iframe the site loads in (null when it goes). A new frame's overlay says again what it does. Pointing outlives a
+   * frame that goes (a Reload, a remount): the next frame's `ready` asks again, if its overlay points.
+   */
   attach(frame: HTMLIFrameElement | null): void {
     if (frame !== this.frame) this.features = new Set();
     this.frame = frame;
@@ -367,14 +374,52 @@ export class PreviewChannel {
 
   /**
    * The overlay is listening (a page loaded) and does `features`: the last highlight goes again, and the fields the page
-   * may edit. The page was rendered by the server, so what earlier patches showed is forgotten.
+   * may edit. The page was rendered by the server, so what earlier patches showed is forgotten. Returns whether pointing
+   * ended here (it was on, and the new page's overlay doesn't point).
    */
-  ready(features: readonly string[] = []): void {
+  ready(features: readonly string[] = []): boolean {
     this.features = new Set(features);
     this.shown.clear();
     if (this.last !== null) this.post(this.highlightMessage(this.last));
     this.fieldsJson = null;
     if (this.fieldsSent !== null) this.fields(this.fieldsSent);
+    // A new page while pointing: it is asked again (an overlay that doesn't point ends it).
+    if (!this.isPointing) return false;
+    return !this.point(true);
+  }
+
+  /**
+   * Pointing (M22-A, for the assistant): with `on`, the overlay outlines regions under the pointer and sends the next one
+   * clicked (or chosen with Enter) as `aronia:focus`, without following a link or starting an edit; `off` ends it.
+   * Returns whether the overlay in the frame points (`features` has `point`); without it nothing is sent and pointing is
+   * off. While it is on, the next focus from the page is the region pointed at ({@link takePoint}).
+   */
+  point(on: boolean): boolean {
+    const can = this.has("point");
+    const was = this.isPointing;
+    this.isPointing = on && can;
+    if (can && (on || was)) this.post({ type: "aronia:point", version: PROTOCOL_VERSION, on });
+    return can;
+  }
+
+  /** Whether the admin asked the overlay to point and it hasn't picked a region yet. */
+  get pointing(): boolean {
+    return this.isPointing;
+  }
+
+  /**
+   * A focus came from the page: when pointing, it is the region pointed at, and pointing ends (the overlay ended it with
+   * the click). Returns whether it was taken as such.
+   */
+  takePoint(): boolean {
+    if (!this.isPointing) return false;
+    this.isPointing = false;
+    return true;
+  }
+
+  /** The overlay ended pointing itself (Escape there). */
+  pointEnded(): void {
+    this.isPointing = false;
   }
 
   /**

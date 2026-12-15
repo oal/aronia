@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.DependencyInjection;
 using Aronia.Operations;
 using Aronia.Problems;
 
@@ -45,6 +46,79 @@ internal sealed class EchoHandler : IOperationHandler<Echo, EchoResult>
     }
 }
 
+/// <summary>
+/// A module's tool for the admin assistant that takes no changeset (docs/spec/08-agents.md#its-tools): it keeps a word of
+/// its own, and, when told to, misbehaves as a module's could (writes content to the shared draft, or breaks).
+/// </summary>
+[Operation("testModule.remember", Effect = Effect.Write, Scope = Scopes.ContentWrite, Summary = "Remember a word (a module operation for the assistant's tests).")]
+[HttpEndpoint("POST", "test-module/remember")]
+[McpTool("remember_word", Assistant = true, Description = "Remember a word (a module tool, for tests).")]
+[OperationExample("Remember hello", """{ "word": "hello" }""")]
+[OperationReasons(UsageReason.BadInput)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record Remember : IOperation<RememberResult>
+{
+    public required string Word { get; init; }
+
+    /// <summary>Writes the word as this article's heading, where it has no business to: <c>shared</c> or a changeset's id.</summary>
+    public string? Into { get; init; }
+
+    public Guid? Entry { get; init; }
+
+    /// <summary>Breaks with something that isn't a problem.</summary>
+    public bool? Break { get; init; }
+}
+
+public sealed record RememberResult(string Word);
+
+internal sealed class RememberHandler(IServiceProvider services) : IOperationHandler<Remember, RememberResult>
+{
+    public async ValueTask<RememberResult> Handle(Remember op, OperationContext ctx, CancellationToken ct)
+    {
+        if (op.Break == true)
+        {
+            throw new InvalidOperationException("Broken, as asked.");
+        }
+        if (op.Entry is { } entry)
+        {
+            // As a module may: the core's own operation, as this one's actor.
+            await services.GetRequiredService<OperationExecutor>().ExecuteAsync(new Operations.Entries.UpdateEntry
+            {
+                Entry = new(entry), Locale = "en", Set = new() { ["heading"] = op.Word },
+                Target = op.Into == "shared" ? "shared" : null, Changeset = Guid.TryParse(op.Into, out var changeset) ? changeset : null,
+            }, new ExecutionOptions(ctx.Actor, ctx.DryRun), ct);
+        }
+        return new RememberResult(op.Word);
+    }
+}
+
+/// <summary>A module's tool that reaches outside the host, for the assistant: a person confirms it.</summary>
+[Operation("testModule.announce", Effect = Effect.External, Scope = Scopes.ContentWrite, Summary = "Announce a word outside (a module operation for the assistant's tests).")]
+[HttpEndpoint("POST", "test-module/announce")]
+[McpTool("announce_word", Assistant = true, Description = "Announce a word outside (a module tool, for tests).")]
+[OperationExample("Announce hello", """{ "word": "hello" }""")]
+[OperationReasons(UsageReason.BadInput)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record Announce : IOperation<RememberResult>
+{
+    public required string Word { get; init; }
+}
+
+internal sealed class AnnounceHandler : IOperationHandler<Announce, RememberResult>
+{
+    /// <summary>What was announced, for tests: words are unique per test.</summary>
+    public static System.Collections.Concurrent.ConcurrentQueue<string> Announced { get; } = new();
+
+    public ValueTask<RememberResult> Handle(Announce op, OperationContext ctx, CancellationToken ct)
+    {
+        if (!ctx.DryRun)
+        {
+            Announced.Enqueue(op.Word);
+        }
+        return ValueTask.FromResult(new RememberResult(op.Word));
+    }
+}
+
 /// <summary>The test module's catalog: the generator fills in Descriptors and AddHandlers.</summary>
 [OperationCatalog]
 public static partial class TestModuleOperations;
@@ -52,4 +126,7 @@ public static partial class TestModuleOperations;
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(Echo))]
 [JsonSerializable(typeof(EchoResult))]
+[JsonSerializable(typeof(Remember))]
+[JsonSerializable(typeof(RememberResult))]
+[JsonSerializable(typeof(Announce))]
 public sealed partial class TestModuleJsonContext : JsonSerializerContext;

@@ -370,6 +370,53 @@ describe("a changeset's page", () => {
   });
 });
 
+describe("Preview on a changeset's page", () => {
+  const PREVIEW = "https://www.example.com/__aronia/preview?path=/#token={token}";
+  const part = (id: string, title: string, kind?: string): Json => ({ id, type: "article", title, created: false, parts: [], changes: kind ? [{ kind, locale: null }] : [] });
+  const entry = (id: string, url: string): Json => ({
+    id,
+    type: "article",
+    locale: "en",
+    sys: { site: "main", version: null, revision: 1, status: "published", title: id, url, locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] },
+    fields: { slug: "x", heading: id, summary: null },
+  });
+  const deleted = (id: string): Json => ({ entry: id, type: "article", title: "Gone", parts: [], changes: [{ kind: "delete", locale: null }] });
+  const changed = (id: string): Json => ({ entry: id, type: "article", title: "Changed", parts: [], changes: [] });
+
+  /** A changeset of three: deleted in it, not this person's to read, and an article with an address. */
+  function previewHost(entries: string[]) {
+    return host(
+      "open",
+      (call) => {
+        const path = pathOf(call);
+        if (path === `${BASE}/changesets/${CS}` && call.method === "GET") return { status: 200, body: view("open", { entries: entries.map((id) => part(id, id, id === E1 ? "delete" : undefined)) }) };
+        if (path === `${BASE}/changesets/${CS}/diff`) return { status: 200, body: { changeset: CS, contentHash: "sha256:one", state: "open", review: review(), total: entries.length, next: null, entries: entries.map((id) => (id === E1 ? deleted(id) : changed(id))) } };
+        if (path === `${BASE}/entries/${E1}`) return { status: 200, body: entry(E1, "/deleted") };
+        if (path === `${BASE}/entries/${E2}`) return problem(404, "not_found", "entryNotFound", "Not found", "");
+        if (path === `${BASE}/entries/${E3}`) return { status: 200, body: entry(E3, "/news/bulbs") };
+        return undefined;
+      },
+      { operations: [...operations, "preview.createToken"] },
+    );
+  }
+
+  it("steps over an entry it deletes and one that can't be read, to the first with a page", async () => {
+    const fake = previewHost([E1, E2, E3]);
+    renderAt(`/admin/changesets/${CS}`, fake, { previewUrl: PREVIEW });
+    fireEvent.click(await screen.findByTestId("changeset-preview"));
+    expect((await screen.findByTestId("fs-path")).textContent).toBe("/news/bulbs");
+    expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${E1}`)).toBe(false);
+    expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${E2}`)).toBe(true);
+  });
+
+  it("says there is nothing to preview when all it does is delete", async () => {
+    renderAt(`/admin/changesets/${CS}`, previewHost([E1]), { previewUrl: PREVIEW });
+    fireEvent.click(await screen.findByTestId("changeset-preview"));
+    expect(await screen.findByText("There is nothing to preview.")).toBeTruthy();
+    expect(screen.queryByTestId("full-screen")).toBeNull();
+  });
+});
+
 describe("creating a changeset from the list", () => {
   it("creates it, works in it and opens its page", async () => {
     const fake = host("open", (call) => {

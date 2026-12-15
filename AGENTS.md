@@ -51,6 +51,35 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   plan steps carry an entry's own visibility. M20-C restricted files (done): signed, hour-stable `access=` URLs for restricted assets' files.
   M20-D the admin (done): `editor/VisibilityPanel.tsx` in the Details tab, the tree's locks (`sites.tree`'s
   `effectiveVisibility`), the media library's badge, the review's visibility row (`changesets.diff`'s `visibility`); M20 is done.
+- **The full-screen preview and the admin assistant (M22, [08](docs/spec/08-agents.md#the-admin-assistant-m22),
+  [13](docs/spec/13-admin.md#the-assistant-m22), ADRs 0034 and 0035, done).** The full screen is `/admin/preview`
+  (`pages/preview`), with the frame shared with the pane (`editor/preview/frame.ts`), editing on the page through
+  `usePageEdits` (`pageEdits.ts`), its sessions in `PageSessions.tsx` (one per entry, locale and layer, kept past their page
+  while something isn't saved, handed to the editor through `editor/handOver.ts`; no conflict UI of its own), and
+  `aronia:point` in the overlay. The core marks the assistant's tools with
+  `[McpTool(Assistant = true)]` (`GET /operations`' `mcpTool.assistant`; `list_tree` on `sites.tree` among them) and gives
+  it `assistant.use`, `Actor.AssistantClient` with `Actor.Assistant` (a flag only the assistant's own actor sets, never a
+  token's name; tests mark one with `TransformActors`; the person's own leases don't count against it, `EditLeases.Own`),
+  `Actor.WithholdsPersonalData` (`EntryLoader.Withhold`, also applied by the executor to write results' changes,
+  undo and conflict markers: a new result that carries field values joins it), `Actor.ConfinedTo` (the one changeset the
+  assistant's writes may touch; `ChangesetRules.EnsureWithin`, `outsideChangeset`), `changesets.list`'s `authorClient`, `AssistantRules` and the
+  `assistant` rate policy (`AssistantCoreTests`; the property suite's `assistantWriter`). The package is `Aronia.Assistant`
+  (`AddAssistant()`): `AssistantEndpoints` with the turn at `POST /api/authoring/v1/assistant/turns`, `AssistantTurn`'s loop,
+  the `anthropic` and `openai` clients (requests written byte for byte in `Render`), `PointedElement` (the host reads a
+  pointed field's value as the assistant's actor over the core's `Drafts.ReadPath`; the browser sends only where),
+  `assistant_usage` and budgets, one running turn per person in `assistant_turns` (`AssistantTurnLease`), the session and
+  rights read again before every step (`AssistantTurn.StepAsync`), and `PendingConfirmations` that answer a resent Apply from
+  what the first did; every way a turn ends answers its open tool calls. What both MCP servers' host side and the assistant
+  do to a tool's input and result is `AgentTools` (`Aronia.AspNetCore`). Its tests are `tests/Aronia.IntegrationTests/Assistant` on `ScriptedChatClient`
+  (`Aronia.Testing`), never a provider. The admin's side is `packages/admin/src/assistant`: `wire.ts` is the only module
+  that knows the endpoint, the conversation is kept as the host returned it and sent back unchanged, the panel docks in the
+  frame and is a window over the full screen (`variant="window"`), `pointing.ts`'s `usePointing` offers it a `Pointer` from
+  the full screen and the editor's pane, and **Work in** a chosen changeset is `Conversation.chosen`. Stories and tests
+  script turns with `testing/assistantScript.ts` and `assistantFixtures.ts` (`assistantHost()`; the full screen's in
+  `test/assistant-full-screen.test.tsx`). In `e2e-admin.sh`, `E2E_ONLY=m22a` runs the full screen's flow, `m22b` the panel's
+  and `m22` the full screen's assistant, on `scripts/assistant-model.mjs`, a scripted OpenAI-compatible model on loopback
+  port 3293 (`ARONIA_E2E_ADMIN_MODEL_PORT`); `ARONIA_E2E_ADMIN_ASSISTANT_{ENDPOINT,MODEL,KEY}` point it at a real model
+  instead (keep those in the environment, never in a file).
 
 ## Build and test
 
@@ -638,7 +667,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   55434, 5184 and 3291 (`ARONIA_E2E_ADMIN_*`); screenshots in `artifacts/e2e-admin/shots`. Since M14-A it restarts the
   host after the main pass with its preview site on `http://127.0.0.1` (another site) for `crossSiteFlow`;
   `E2E_ONLY=m14a` (or `m14b`, M14-B's media library, focal point, where used, palette and delete warning
-  into `artifacts/admin-shots/m14-b/`, `m15b`, or `m17a`/`m17b`/`m17c`: stega marks, the page following the form and editing on the page, into `artifacts/admin-shots/m17-*/`, or `m18c`: the System section into `artifacts/admin-shots/m18-c/`) skips the other milestones' flows while iterating (never as the gate).
+  into `artifacts/admin-shots/m14-b/`, `m15b`, or `m17a`/`m17b`/`m17c`: stega marks, the page following the form and editing on the page, into `artifacts/admin-shots/m17-*/`, `m18c`: the System section into `artifacts/admin-shots/m18-c/`, or `m22a`/`m22b`/`m22`: the full screen, the assistant's panel and the assistant in full screen on the scripted model on port 3293, into `artifacts/admin-shots/m22-*/`) skips the other milestones' flows while iterating (never as the gate).
   The host runs with the sample's demonstration reactions (`Example__Reactions__Enabled=true`: the `demo.published` handler,
   which fails while `Example:Reactions:FailWhile`'s file exists, and the `demo.report` job with input); `m18cFlow` starts
   its own webhook receiver on loopback.

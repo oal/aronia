@@ -346,6 +346,7 @@ public sealed partial class OperationExecutor(
             }
             var result = await operation.Invoke(services, call.Input, context, cancellationToken).ConfigureAwait(false);
             result = Entries.WarningResults.Attach(result, context.Warnings);
+            result = Entries.EntryLoader.Withhold(options.Actor, context.Schema, result);
             await Changesets.ChangesetReviews.FlushWritesAsync(context, cancellationToken).ConfigureAwait(false);
             if (context.ConfirmsPublishedChanges && operation.Metadata.Destructive && !context.ChangedPublishedState)
             {

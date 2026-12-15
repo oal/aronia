@@ -735,10 +735,11 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             "AND ($6::text IS NULL OR owner ->> 'id' = $6) " +
             "AND ($7::text IS NULL OR EXISTS (SELECT 1 FROM changeset_authors a WHERE a.changeset_id = c.id AND a.actor_id = $7)) " +
             "AND ($8::text IS NULL OR NOT EXISTS (SELECT 1 FROM changeset_authors a WHERE a.changeset_id = c.id AND a.actor_kind = $8 AND a.actor_id = $9)) " +
+            "AND ($10::text IS NULL OR EXISTS (SELECT 1 FROM changeset_authors a WHERE a.changeset_id = c.id AND ($7::text IS NULL OR a.actor_id = $7) AND $10 = ANY(a.clients))) " +
             (filter?.ByPublishAt == true ? "ORDER BY publish_at, id LIMIT $3" : "ORDER BY updated_at DESC, id DESC LIMIT $3"),
             MapChangeset, ct, states is null ? Sql.NullTextArray() : Sql.TextArray(states), Sql.Text(kind), Sql.Int(limit),
             Sql.Time(after?.UpdatedAt), Sql.Uuid(after?.Id), Sql.Text(filter?.OwnerId), Sql.Text(filter?.AuthorId),
-            Sql.Text(filter?.NotAuthor?.Kind.ToString().ToLowerInvariant()), Sql.Text(filter?.NotAuthor?.Id)).ConfigureAwait(false);
+            Sql.Text(filter?.NotAuthor?.Kind.ToString().ToLowerInvariant()), Sql.Text(filter?.NotAuthor?.Id), Sql.Text(filter?.AuthorClient)).ConfigureAwait(false);
 
     public async ValueTask LockAgentKeyAsync(string ownerKey, CancellationToken ct) =>
         await AdvisoryLockAsync("agent:" + ownerKey, exclusive: true, beforeWrites: true, ct).ConfigureAwait(false);
@@ -829,13 +830,20 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             // on each other); the flag is set only the first time an agent's write comes.
             var kind = author.Kind.ToString().ToLowerInvariant();
             await WriteAsync("""
-                INSERT INTO changeset_authors (changeset_id, actor_kind, actor_id, agent, first_at) VALUES ($1, $2, $3, $4, $5)
+                INSERT INTO changeset_authors (changeset_id, actor_kind, actor_id, agent, first_at, clients)
+                VALUES ($1, $2, $3, $4, $5, CASE WHEN $6::text IS NULL THEN '{}'::text[] ELSE ARRAY[$6::text] END)
                 ON CONFLICT (changeset_id, actor_kind, actor_id) DO NOTHING
-                """, ct, Sql.Uuid(author.ChangesetId), Sql.Text(kind), Sql.Text(author.Id), Sql.Bool(author.Agent), Sql.Time(author.FirstAt)).ConfigureAwait(false);
-            if (author.Agent)
+                """, ct, Sql.Uuid(author.ChangesetId), Sql.Text(kind), Sql.Text(author.Id), Sql.Bool(author.Agent), Sql.Time(author.FirstAt),
+                Sql.Text(author.Client)).ConfigureAwait(false);
+            if (author.Agent || author.Client is not null)
             {
-                await WriteAsync("UPDATE changeset_authors SET agent = true WHERE changeset_id = $1 AND actor_kind = $2 AND actor_id = $3 AND NOT agent", ct,
-                    Sql.Uuid(author.ChangesetId), Sql.Text(kind), Sql.Text(author.Id)).ConfigureAwait(false);
+                // Only when something is new (the first agent write, a client not seen yet): a known author's row isn't locked.
+                await WriteAsync("""
+                    UPDATE changeset_authors SET agent = agent OR $4,
+                        clients = CASE WHEN $5::text IS NULL OR $5::text = ANY(clients) THEN clients ELSE array_append(clients, $5::text) END
+                    WHERE changeset_id = $1 AND actor_kind = $2 AND actor_id = $3
+                      AND ((NOT agent AND $4) OR ($5::text IS NOT NULL AND NOT ($5::text = ANY(clients))))
+                    """, ct, Sql.Uuid(author.ChangesetId), Sql.Text(kind), Sql.Text(author.Id), Sql.Bool(author.Agent), Sql.Text(author.Client)).ConfigureAwait(false);
             }
         }
     }

@@ -274,6 +274,15 @@
           "Aronia.GraphQL": "[0.1.0, )"
         }
       },
+      "aronia.assistant": {
+        "type": "Project",
+        "dependencies": {
+          "Aronia.AspNetCore": "[0.1.0, )",
+          "Aronia.Postgres": "[0.1.0, )",
+          "Microsoft.Extensions.AI.Abstractions": "[10.11.0, )",
+          "Npgsql": "[10.0.4, )"
+        }
+      },
       "aronia.blobs.s3": {
         "type": "Project",
         "dependencies": {
