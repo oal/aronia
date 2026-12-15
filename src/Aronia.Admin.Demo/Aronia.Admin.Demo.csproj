@@ -2,8 +2,8 @@
   <PropertyGroup>
     <RootNamespace>Aronia.Admin.Demo</RootNamespace>
     <IsPackable>true</IsPackable>
-    <!-- Not for Aronia's users: the website's editor demo and docs figures. Published unlisted (nuget.yml). -->
-    <Description>The Aronia admin on a fake host with demonstration content, for getaronia.com: static files served at /admin-demo/ by MapStaticAssets. Not part of Aronia; nothing here runs on a real host.</Description>
+    <!-- Not for Aronia's users: the website's editor demo and docs figures. -->
+    <Description>The admin demonstration and docs screenshots on getaronia.com: static files served at /admin-demo/ by MapStaticAssets. Not needed by Aronia sites; nothing here runs on a real host.</Description>
     <StaticWebAssetBasePath>admin-demo</StaticWebAssetBasePath>
     <AddRazorSupportForMvc>false</AddRazorSupportForMvc>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
@@ -24,4 +24,22 @@
     <EmbeddedUiAs>StaticWebAssets</EmbeddedUiAs>
   </PropertyGroup>
   <Import Project="../EmbeddedUi.targets" />
+
+  <!--
+    The docs' screenshots, into the demonstration's shots/ (scripts/admin-demo-shots.sh): headless Chromium, so only
+    when asked, with -p:AdminDemoShots=true (nuget.yml does), and on Linux or macOS. A selector that finds nothing fails it.
+  -->
+  <Target Name="CaptureAdminDemoShots" AfterTargets="BuildEmbeddedUi" BeforeTargets="ShipUiAsStaticWebAssets"
+          Inputs="$(EmbeddedUiDist)index.html;$(RepoRoot)scripts/admin-demo-shots.mjs;$(RepoRoot)scripts/admin-demo-shots.sh"
+          Outputs="$(EmbeddedUiDist)shots/shots.json"
+          Condition="'$(AdminDemoShots)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(NoBuild)' != 'true'">
+    <Message Importance="high" Text="Capturing the admin demonstration's docs screenshots" />
+    <Exec Command="bash scripts/admin-demo-shots.sh" WorkingDirectory="$(RepoRoot)" StandardOutputImportance="low"
+          StandardErrorImportance="low" ConsoleToMSBuild="true" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ExitCode" PropertyName="AdminDemoShotsExitCode" />
+      <Output TaskParameter="ConsoleOutput" ItemName="AdminDemoShotsOutput" />
+    </Exec>
+    <Message Condition="'$(AdminDemoShotsExitCode)' != '0'" Importance="high" Text="@(AdminDemoShotsOutput, '%0A')" />
+    <Error Condition="'$(AdminDemoShotsExitCode)' != '0'" Text="Capturing the admin demonstration's screenshots failed: see the output above." />
+  </Target>
 </Project>

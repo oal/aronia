@@ -3,7 +3,8 @@
 // in memory. It opens on the entry editor with "A weekend in Bergen" in the changeset "Spring issue"; the changeset
 // Claude asked Ingrid to review is a click away (the admin's own Changesets, or the demo's switch). The preview pane
 // frames demo/public/preview, which asks this page for the draft it shows over a BroadcastChannel (demo/preview.ts).
-// Everything here is demonstration content. The app never imports demo/.
+// `?scene=<name>` opens it at one part of the admin instead, without the switch (demo/scenes.ts): the website's docs
+// frame those. Everything here is demonstration content. The app never imports demo/.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
@@ -11,16 +12,23 @@ import { createRoot } from "react-dom/client";
 import { AppProvider, AppRoot } from "../src/app.js";
 import { createAdminRouter } from "../src/router.js";
 import { fakeHost, servicesFor, type FakeHost } from "../testing/fakeHost.js";
+import { people } from "../testing/fixtures.js";
 import { ids, ingrid } from "./content.js";
 import { DemoSwitch, editorPath } from "./DemoSwitch.js";
 import { demoHost } from "./host.js";
 import { servePreview } from "./preview.js";
+import { libraryWorld, sceneOf } from "./scenes.js";
 import "../src/styles.css";
 import "./demo.css";
 
-// Every load starts the same: working in Spring issue, on the journal, without translation mode.
+const scene = sceneOf(window.location.search);
+const library = scene?.world === "library";
+
+// Every load starts the same: working in Spring issue on the journal (in the shared draft in the library), without
+// translation mode.
 try {
-  sessionStorage.setItem("aronia:working-in", ids.springIssue);
+  if (library) sessionStorage.removeItem("aronia:working-in");
+  else sessionStorage.setItem("aronia:working-in", ids.springIssue);
   sessionStorage.removeItem("aronia:site");
   sessionStorage.removeItem("aronia:translation");
 } catch {
@@ -28,11 +36,13 @@ try {
 }
 
 const { handler, store } = demoHost();
-const host = fakeHost(handler);
+const host = fakeHost(library ? libraryWorld() : handler);
+const user = library ? { id: people.ola.id, name: people.ola.name } : { id: ingrid.id, name: ingrid.name };
 
 /**
- * The session as the host's token endpoint would answer it for Ingrid, stepped up for the next hour (the fake host's
- * own answers are Ola's, never stepped up). The clock is the real one, so relative times read as now.
+ * The session as the host's token endpoint would answer it for Ingrid (Ola in the library), stepped up for the next
+ * hour (the fake host's own answers are Ola's, never stepped up). The clock is the real one, so relative times read as
+ * now.
  */
 const sessionFetch: typeof fetch = async (input, init) => {
   const url = new URL(String(input), window.location.href);
@@ -43,7 +53,7 @@ const sessionFetch: typeof fetch = async (input, init) => {
       access_token: "aro_demo",
       expires_in: 3600,
       csrf: "csrf-demo",
-      user: { id: ingrid.id, name: ingrid.name, email: ingrid.id },
+      user: { ...user, email: user.id },
       session: { method: "passkey", authenticatedAt: at, steppedUpAt: at, stepUpUntil: until },
     };
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
@@ -52,12 +62,13 @@ const sessionFetch: typeof fetch = async (input, init) => {
 };
 const demo: FakeHost = { ...host, fetch: sessionFetch, env: { ...host.env, fetch: sessionFetch, now: () => Date.now() } };
 
-// Each load of the demo has its own store, so its preview pages talk on a channel of their own (a second tab is another demo).
+// Each load of the demo has its own store, so its preview pages talk on a channel of their own (a second tab is another
+// demo). The preview page draws the journal's article: the library has none.
 const channelId = crypto.randomUUID();
-const previewUrl = new URL(`preview/index.html#channel=${channelId}&token={token}`, window.location.href).toString();
+const previewUrl = library ? null : new URL(`preview/index.html#channel=${channelId}&token={token}`, window.location.href).toString();
 const services = servicesFor(demo, { previewUrl, languages: ["en"], browserLanguages: ["en"] });
 const queries = new QueryClient({ defaultOptions: { queries: { staleTime: 0, retry: false, refetchOnWindowFocus: false } } });
-const router = createAdminRouter(createMemoryHistory({ initialEntries: [`/admin${editorPath}`] }));
+const router = createAdminRouter(createMemoryHistory({ initialEntries: [`/admin${scene?.path ?? editorPath}`] }));
 
 servePreview(store, channelId);
 
@@ -70,6 +81,6 @@ createRoot(document.getElementById("root")!).render(
         </AppRoot>
       </QueryClientProvider>
     </AppProvider>
-    <DemoSwitch router={router} />
+    {scene ? null : <DemoSwitch router={router} />}
   </StrictMode>,
 );
