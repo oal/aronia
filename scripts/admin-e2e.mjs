@@ -349,7 +349,8 @@ try {
   if (runs("m21b")) files.push(...(await m21bFlow({ browser, host, storageState: state, out: m21bOut, dev: devToken, mailDir: join(work, "mail") })));
   // 9r. M22-A: the full-screen preview (a changeset opened in full screen from its page, the site walked in the frame
   // with the address following and Back, the heading edited on the page into the changeset, the bar folded and kept
-  // across a reload, Exit back to the changeset; Norwegian and dark at phone width); m22-a.
+  // across a reload, an edit over a change made elsewhere, a refused edit kept past its page and resolved in the editor,
+  // Exit back to the changeset; Norwegian and dark at phone width); m22-a.
   if (runs("m22a")) files.push(...(await m22aFlow({ browser, host, storageState: state, out: m22aOut, dev: devToken, article: editor.article })));
   writeFileSync(join(work, "shots.txt"), files.join("\n"));
 

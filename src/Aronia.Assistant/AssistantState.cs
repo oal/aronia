@@ -95,43 +95,73 @@ public sealed class AssistantState : IAdminAssistantInfo, IDisposable
 }
 
 /// <summary>
-/// The confirm tokens of dry runs waiting for the person's Apply or Don't (docs/spec/08-agents.md#a-turn): kept in this
-/// process by session and tool call, for as long as the token lives (ten minutes), never sent to the model or the browser.
-/// Deploy the host as one replica (as for remote MCP): another replica doesn't have them, and the answer then says the
-/// confirmation expired.
+/// The confirmations waiting for the person's Apply or Don't, and what came of them (docs/spec/08-agents.md#a-turn): kept
+/// in this process, never sent to the model or the browser. Each is found by where it was asked (the session, the
+/// conversation's changeset, what the conversation said before the answer that made the call) and its tool call, so two
+/// conversations whose provider numbers its calls alike never meet. The dry run's token lives ten minutes; what an answer
+/// did is kept an hour longer, so an answer sent again (its response was lost) is told what happened and nothing is
+/// applied twice. Deploy the host as one replica (as for remote MCP): another replica doesn't have them.
 /// </summary>
 public sealed class PendingConfirmations(TimeProvider clock)
 {
+    /// <summary>How long past its token's life a confirmation is remembered.</summary>
+    internal static readonly TimeSpan Remembered = TimeSpan.FromHours(1);
+
+    /// <summary>Where a confirmation was asked.</summary>
+    internal readonly record struct Place(Guid Session, Guid? Changeset, string Conversation)
+    {
+        /// <summary>The place of a conversation's open calls: everything before the assistant message that made them.</summary>
+        public static Place Of(Guid session, Guid? changeset, JsonArray messages)
+        {
+            var made = messages.Count - 1;
+            while (made > 0 && Assistant.Conversation.Text(messages[made]?["role"]) != Assistant.Conversation.Assistant)
+            {
+                made--;
+            }
+            return new Place(session, changeset, Assistant.Conversation.Fingerprint(messages.Take(made)));
+        }
+    }
+
+    /// <summary>What an answer's calls came to, by tool call, with the changeset the conversation had after them.</summary>
+    internal sealed class Done
+    {
+        public ConcurrentDictionary<string, ToolOutcome> Outcomes { get; } = new(StringComparer.Ordinal);
+
+        public (Guid Id, string Title)? Made { get; set; }
+    }
+
     /// <summary>
     /// A dry run's token, with the call it answers and the calls the same answer made after it (<paramref name="Call"/>,
     /// <paramref name="Rest"/>): after the person's answer the loop runs only those, so a history that changed them is refused.
     /// </summary>
-    internal sealed record Entry(string Operation, JsonObject Input, string Token, DateTimeOffset Expires, JsonObject Call, IReadOnlyList<JsonObject> Rest)
+    internal sealed record Entry(string Operation, JsonObject Input, string Token, DateTimeOffset Expires, JsonObject Call, IReadOnlyList<JsonObject> Rest, Done Done)
     {
         /// <summary>Whether the conversation's open calls are the ones the host left waiting.</summary>
         public bool Matches(IReadOnlyList<JsonObject> open) =>
-            open.Count == Rest.Count + 1 && JsonNode.DeepEquals(open[0], Call) && Rest.Select((c, i) => JsonNode.DeepEquals(open[i + 1], c)).All(same => same);
+            open.Count == Rest.Count + 1 && Conversation.Same(open[0], Call) && Rest.Select((c, i) => Conversation.Same(open[i + 1], c)).All(same => same);
     }
 
-    private readonly ConcurrentDictionary<(Guid Session, string ToolCall), Entry> _entries = new();
+    private readonly ConcurrentDictionary<(Place Place, string ToolCall), Entry> _entries = new();
 
-    internal void Keep(Guid session, string toolCall, Entry entry)
+    internal void Keep(Place place, string toolCall, Entry entry)
     {
         var now = clock.GetUtcNow();
         foreach (var (key, kept) in _entries)
         {
-            if (kept.Expires <= now)
+            if (Forgotten(kept, now))
             {
                 _entries.TryRemove(key, out _);
             }
         }
-        _entries[(session, toolCall)] = entry;
+        _entries[(place, toolCall)] = entry;
     }
 
-    /// <summary>The live entry for a call, left in place.</summary>
-    internal Entry? Peek(Guid session, string toolCall) =>
-        _entries.TryGetValue((session, toolCall), out var entry) && entry.Expires > clock.GetUtcNow() ? entry : null;
+    /// <summary>The confirmation asked there for a call, answered or not, its token live or not; null when the host doesn't know it.</summary>
+    internal Entry? Find(Place place, string toolCall) =>
+        _entries.TryGetValue((place, toolCall), out var entry) && !Forgotten(entry, clock.GetUtcNow()) ? entry : null;
 
-    internal Entry? Take(Guid session, string toolCall) =>
-        _entries.TryRemove((session, toolCall), out var entry) && entry.Expires > clock.GetUtcNow() ? entry : null;
+    /// <summary>Whether a confirmation's token can still be used.</summary>
+    internal bool Live(Entry entry) => entry.Expires > clock.GetUtcNow();
+
+    private static bool Forgotten(Entry entry, DateTimeOffset now) => now - Remembered >= entry.Expires;
 }

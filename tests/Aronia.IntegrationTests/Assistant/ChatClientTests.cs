@@ -351,8 +351,118 @@ public sealed class ChatClientTests
 
             """;
         var calls = (await ReadAsync(OpenAI(new FakeHandler(stream.Replace("\r\n", "\n", StringComparison.Ordinal))))).SelectMany(u => u.Contents).OfType<FunctionCallContent>().ToList();
-        Assert.Equal(["call_0", "call_1"], calls.Select(c => c.CallId));
+        var again = (await ReadAsync(OpenAI(new FakeHandler(stream.Replace("\r\n", "\n", StringComparison.Ordinal))))).SelectMany(u => u.Contents).OfType<FunctionCallContent>();
+        // Unlike any other, in this answer or the next: results and confirmations are found by them.
+        Assert.Equal(4, calls.Concat(again).Select(c => c.CallId).Distinct(StringComparer.Ordinal).Count());
+        Assert.All(calls, c => Assert.StartsWith("call_", c.CallId, StringComparison.Ordinal));
         Assert.All(calls, c => Assert.Null(c.Exception));
+    }
+
+    [Fact]
+    public void A_call_without_an_id_or_with_one_its_answer_used_gets_its_own_so_the_conversation_stays_valid()
+    {
+        var made = Conversation.FromAnswer(
+        [
+            new FunctionCallContent("call_0", "search", new Dictionary<string, object?>()), new FunctionCallContent("call_0", "search", new Dictionary<string, object?>()),
+            new FunctionCallContent("", "", new Dictionary<string, object?>()),
+        ], "default")!;
+        Assert.Equal(3, made["content"]!.AsArray().Select(b => (string?)b!["id"]).Distinct().Count());
+        var messages = new JsonArray(
+            new JsonObject { ["role"] = "user", ["content"] = new JsonArray(Conversation.TextBlock("Hi")) }, made);
+        Assert.Equal(3, Conversation.Check(messages, "default").Calls.Count);
+    }
+
+    [Fact]
+    public void A_conversation_has_one_fingerprint_whatever_the_browsers_json_did_to_it()
+    {
+        static JsonNode? Json(string text) => JsonNode.Parse(text);
+        Assert.True(Conversation.Same(Json("""{"b":1.0,"a":["bl\u00e5",1e2]}"""), Json("""{"a":["blå",100],"b":1}""")));
+        Assert.False(Conversation.Same(Json("""{"a":"1"}"""), Json("""{"a":1}""")));
+        Assert.False(Conversation.Same(Json("""{"a":[1,2]}"""), Json("""{"a":[2,1]}""")));
+    }
+
+    private sealed class CountingStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public long Sent { get; private set; }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var read = await base.ReadAsync(buffer, cancellationToken);
+            Sent += read;
+            return read;
+        }
+    }
+
+    private sealed class FailingHandler(Stream body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StreamContent(body) });
+    }
+
+    [Fact]
+    public async Task An_errors_body_is_read_for_a_moment_and_only_its_start()
+    {
+        // One that never ends: the status is told all the same, after the idle timeout (ten seconds at most).
+        var stalled = new OpenAIChatClient(new HttpClient(new FailingHandler(new StallingStream("upstream busy"u8.ToArray()))), new Uri("https://models.example.com/v1/"), "model-a", null, 4000, null)
+        {
+            IdleTimeout = TimeSpan.FromMilliseconds(300),
+        };
+        var failure = await Assert.ThrowsAsync<ModelProviderException>(() => ReadAsync(stalled).WaitAsync(TimeSpan.FromSeconds(8), TestContext.Current.CancellationToken));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, failure.Status);
+        Assert.Contains("upstream busy", failure.Message, StringComparison.Ordinal);
+
+        // A huge one: only its start is read, and no character is split.
+        using var body = new CountingStream(Encoding.UTF8.GetBytes(new string('x', 299) + string.Concat(Enumerable.Repeat("🙂", 1_000_000))));
+        failure = await Assert.ThrowsAsync<ModelProviderException>(() => ReadAsync(new OpenAIChatClient(new HttpClient(new FailingHandler(body)), new Uri("https://models.example.com/v1/"), "model-a", null, 4000, null)));
+        Assert.True(body.Sent < 100_000, $"Read {body.Sent} bytes.");
+        Assert.EndsWith("x", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("anthropic")]
+    [InlineData("openai")]
+    public async Task An_error_in_a_stream_is_cut_and_holds_no_key(string protocol)
+    {
+        var error = "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"secret-key " + new string('x', 5000) + "\"}}\n\n";
+        var http = new HttpClient(new FakeHandler(error));
+        var endpoint = new Uri("https://models.example.com/v1/");
+        IChatClient client = protocol == "anthropic"
+            ? new AnthropicChatClient(http, endpoint, "model-a", "secret-key", 4000, null, "5m")
+            : new OpenAIChatClient(http, endpoint, "model-a", "secret-key", 4000, null);
+        var failure = await Assert.ThrowsAsync<ModelProviderException>(() => ReadAsync(client));
+        Assert.DoesNotContain("secret-key", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("[key]", failure.Message, StringComparison.Ordinal);
+        Assert.True(failure.Message.Length < 500);
+    }
+
+    private sealed class ResetStream : MemoryStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            throw new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
+    }
+
+    private sealed class ResetHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new ResetStream()) });
+    }
+
+    [Fact]
+    public async Task A_connection_that_breaks_off_is_the_providers_failure()
+    {
+        var failure = await Assert.ThrowsAsync<ModelProviderException>(() =>
+            ReadAsync(new OpenAIChatClient(new HttpClient(new ResetHandler()), new Uri("https://models.example.com/v1/"), "model-a", null, 4000, null)));
+        Assert.Equal(ModelProviderFailure.Overloaded, failure.Kind);
+        Assert.Contains("broke off", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Text_for_the_model_is_written_as_it_is()
+    {
+        var call = new FunctionCallContent("c1", "update_entry", new Dictionary<string, object?> { ["heading"] = "Blåbær \"på\" 日本" });
+        var body = Encoding.UTF8.GetString(((HttpChatClient)OpenAI(new FakeHandler(""))).Render([new ChatMessage(ChatRole.Assistant, [call])], null));
+        var arguments = (string)JsonNode.Parse(body)!["messages"]![0]!["tool_calls"]![0]!["function"]!["arguments"]!;
+        Assert.Equal("""{"heading":"Blåbær \"på\" 日本"}""", arguments);
     }
 
     /// <summary>A body that sends its first bytes and then nothing, until the request is cancelled.</summary>

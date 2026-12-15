@@ -166,6 +166,7 @@ export interface ProblemView {
 
 /** The page's own title for a refusal reason it explains; others keep the host's title. */
 const REASON_TITLES: { readonly [reason: string]: PlainKey } = {
+  turnRunning: "reason.turnRunning",
   authorCannotApprove: "reason.authorCannotApprove",
   stepUpRequired: "reason.stepUpRequired",
   personRequired: "reason.personRequired",
@@ -190,6 +191,7 @@ const REASON_TEXTS: { readonly [reason: string]: { message: PlainKey; hint: Plai
   ownUser: { message: "reason.ownUser.text", hint: "reason.ownUser.hint" },
   lastRoleManager: { message: "reason.lastRoleManager.text", hint: "reason.lastRoleManager.hint" },
   emailUnavailable: { message: "reason.emailUnavailable.text", hint: "reason.emailUnavailable.hint" },
+  turnRunning: { message: "reason.turnRunning.text", hint: "reason.turnRunning.hint" },
 };
 
 /**

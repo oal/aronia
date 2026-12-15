@@ -154,10 +154,110 @@ internal static class Conversation
         Fail.Usage(UsageReason.BadInput, $"The conversation isn't one the host returned: {message}", "Send the messages back as the host returned them.",
             [new ProblemError(pointer, "badInput", message)]);
 
-    public static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+    public static string? Text(JsonNode? node)
+    {
+        try
+        {
+            return node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+        }
+        catch (InvalidOperationException)
+        {
+            // JSON may carry half a surrogate pair (\ud83d), which is no text.
+            return null;
+        }
+    }
+
+    /// <summary>Whether every string in it can be read: JSON may carry half a surrogate pair, which nothing after the host takes.</summary>
+    public static bool IsReadable(JsonNode? node)
+    {
+        try
+        {
+            return node switch
+            {
+                JsonObject obj => obj.All(p => IsReadable(p.Value)),
+                JsonArray array => array.All(IsReadable),
+                JsonValue value when value.GetValueKind() == JsonValueKind.String => value.TryGetValue<string>(out _),
+                _ => true,
+            };
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// JSON for the model: text as it is (non-ASCII unescaped, so a word isn't six characters a letter). It is read by a
+    /// model and carried as a string inside other JSON, never embedded in HTML; quotes and control characters are escaped.
+    /// </summary>
+    public static readonly JsonSerializerOptions ModelJson = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, TypeInfoResolver = AssistantJsonContext.Default };
+
+    /// <summary>How many characters a token is taken for, where nobody counted.</summary>
+    public const int CharactersPerToken = 4;
 
     /// <summary>A rough token count (four characters a token) of what a conversation sends.</summary>
-    public static long EstimateTokens(JsonArray messages) => messages.ToJsonString().Length / 4;
+    public static long EstimateTokens(JsonArray messages) => messages.ToJsonString(ModelJson).Length / CharactersPerToken;
+
+    /// <summary>An id for a tool call the provider gave none (or one its answer used already): unlike any other, since answers are found by it.</summary>
+    public static string NewCallId() => "call_" + Guid.NewGuid().ToString("N");
+
+    /// <summary>
+    /// What a conversation says, hashed whatever the browser's JSON did to it (the order of keys, how a number is written):
+    /// the same for the conversation as the host returned it and as it comes back.
+    /// </summary>
+    public static string Fingerprint(IEnumerable<JsonNode?> messages)
+    {
+        var text = new System.Text.StringBuilder();
+        foreach (var message in messages)
+        {
+            Canonical(message, text);
+            text.Append('\n');
+        }
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString())));
+    }
+
+    /// <summary>Whether two blocks say the same (<see cref="Fingerprint"/>'s rule).</summary>
+    public static bool Same(JsonNode? one, JsonNode? other) => Fingerprint([one]) == Fingerprint([other]);
+
+    private static void Canonical(JsonNode? node, System.Text.StringBuilder text)
+    {
+        switch (node)
+        {
+            case null:
+                text.Append("null");
+                break;
+            case JsonObject obj:
+                text.Append('{');
+                foreach (var (key, value) in obj.OrderBy(p => p.Key, StringComparer.Ordinal))
+                {
+                    text.Append(JsonSerializer.Serialize(key, AssistantJsonContext.Default.String)).Append(':');
+                    Canonical(value, text);
+                    text.Append(',');
+                }
+                text.Append('}');
+                break;
+            case JsonArray array:
+                text.Append('[');
+                foreach (var item in array)
+                {
+                    Canonical(item, text);
+                    text.Append(',');
+                }
+                text.Append(']');
+                break;
+            case JsonValue value when value.GetValueKind() == JsonValueKind.Number:
+                // As a browser reads it: a double.
+                text.Append(double.Parse(value.ToJsonString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture)
+                    .ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+                break;
+            case JsonValue value when value.TryGetValue<string>(out var s):
+                text.Append(JsonSerializer.Serialize(s, AssistantJsonContext.Default.String));
+                break;
+            default:
+                text.Append(node.ToJsonString());
+                break;
+        }
+    }
 
     /// <summary>A text block.</summary>
     public static JsonObject TextBlock(string text) => new() { ["type"] = "text", ["text"] = text };
@@ -233,6 +333,7 @@ internal static class Conversation
     public static JsonObject? FromAnswer(IEnumerable<AIContent> contents, string model)
     {
         var blocks = new JsonArray();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
         System.Text.StringBuilder? text = null;
         void Flush()
         {
@@ -263,7 +364,10 @@ internal static class Conversation
                     break;
                 case FunctionCallContent call:
                     Flush();
-                    var made = new JsonObject { ["type"] = "toolCall", ["id"] = call.CallId, ["name"] = call.Name, ["input"] = Input(call.Arguments) };
+                    // A call without an id or a name, or with an id the answer used already, would make the conversation one
+                    // the host itself refuses next time.
+                    var id = call.CallId is { Length: > 0 } given && ids.Add(given) ? given : NewCallId();
+                    var made = new JsonObject { ["type"] = "toolCall", ["id"] = id, ["name"] = call.Name is { Length: > 0 } name ? name : "unknown", ["input"] = Input(call.Arguments) };
                     if (call.Exception is { } bad)
                     {
                         // The model's input didn't parse: the call is kept (the provider needs it answered) and answered with the error.

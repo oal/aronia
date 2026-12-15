@@ -11,7 +11,6 @@ import { SiteSwitcher } from "./SiteSwitcher.js";
 import { WorkingInClosed, WorkingInLeft, WorkingInSwitch, useWorkingState } from "./WorkingIn.js";
 import { GlobalSearch } from "./CommandPalette.js";
 import { Button } from "./ui.js";
-import { hereInAdmin } from "../editor/preview/fullScreen.js";
 import { AssistantButton, AssistantPanel } from "../assistant/AssistantPanel.js";
 import { useAssistant } from "../assistant/AssistantProvider.js";
 
@@ -33,7 +32,9 @@ function sectionOf(pathname: string) {
  */
 export function Shell() {
   // The full-screen preview (M22-A) draws nothing of the admin's frame: the site and its bar only.
-  const bare = useRouterState({ select: (s) => hereInAdmin(s.location.pathname) === "/preview" });
+  // By the route drawn, not the address: as the person leaves, the address is the next page's while the preview is still
+  // drawn, and putting the shell around it then would mount it a second time.
+  const bare = useRouterState({ select: (s) => s.matches.at(-1)?.routeId === "/preview" });
   if (bare) return <Outlet />;
   return (
     <Frame>

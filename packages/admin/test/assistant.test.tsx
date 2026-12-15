@@ -452,6 +452,36 @@ describe("a turn", () => {
     await waitFor(() => expect(screen.getByTestId("assistant-end").getAttribute("data-reason")).toBe("failed"));
     expect(screen.getByTestId("assistant-end").textContent).toContain("The model didn't answer in time.");
   });
+
+  it("says that an answer is already running, and keeps the message", async () => {
+    setup({ turn: () => problem(409, "conflict", "turnRunning", "The assistant is already answering you, in this tab or another.", "Wait until it is done.") });
+    await openPanel();
+    await type("One more thing");
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    const alert = await screen.findByRole("alert");
+    expect(alert.getAttribute("data-reason")).toBe("turnRunning");
+    expect(alert.textContent).toContain("It answers one message at a time");
+    expect((screen.getByTestId("assistant-box") as HTMLTextAreaElement).value).toBe("One more thing");
+  });
+
+  it("says that the turn lost its place or its permission, and that a step broken off may have made its change", async () => {
+    const call = { id: "c1", tool: "update_entry", input: { entry: ids.about }, outcome: "refused", reason: "outcomeUnknown" } as const;
+    const replaced = scriptTurn([], { person: "Fix the title", parts: [{ call }], stop: "failed", problem: "The assistant started another answer to you, so this one ended.", reason: "turnRunning" });
+    const refused = scriptTurn(replaced.messages, { person: "Go on", parts: [], stop: "notPermitted", problem: "You lack assistant.use.", reason: "missingPermission" });
+    let round = 0;
+    setup({ turn: () => turnAnswer(round++ === 0 ? replaced : refused) });
+    await openPanel();
+    await type("Fix the title");
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    expect((await screen.findByTestId("assistant-end")).textContent).toBe("Another answer took over, so this one ended. What it did stays in the changeset.");
+    const row = screen.getByTestId("assistant-tool");
+    expect(row.getAttribute("data-outcome")).toBe("unknown");
+    expect(row.textContent).toContain("it may have made its change");
+    await type("Go on");
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await waitFor(() => expect(screen.getByTestId("assistant-end").getAttribute("data-reason")).toBe("notPermitted"));
+    expect(screen.getByTestId("assistant-end").textContent).toContain("You can no longer use the assistant");
+  });
 });
 
 describe("a new conversation", () => {
@@ -616,7 +646,7 @@ describe("the wire", () => {
     await client.turn({ model: null, changeset: null, messages: [], message: "x" }, (e) => events.push(e));
     expect(events).toEqual([
       { type: "text", text: "Blåbær ✓" },
-      { type: "done", stop: "answered", problem: null },
+      { type: "done", stop: "answered", problem: null, reason: null },
     ]);
   });
 
@@ -671,8 +701,10 @@ describe("the wire", () => {
   it("types the host's events", () => {
     expect(parseEvent("tool", '{"toolCall":"c1","tool":"search","input":{"q":"x"}}')).toEqual({ type: "toolStart", toolCall: "c1", tool: "search", input: { q: "x" } });
     expect(parseEvent("tool", '{"toolCall":"c1","tool":"search","outcome":"refused","reason":"draftLeased"}')).toEqual({ type: "toolEnd", toolCall: "c1", tool: "search", outcome: "refused", reason: "draftLeased" });
-    expect(parseEvent("done", '{"stop":"failed","problem":{"message":"boom"}}')).toEqual({ type: "done", stop: "failed", problem: "boom" });
-    expect(parseEvent("done", '{"stop":"somethingNew"}')).toEqual({ type: "done", stop: "failed", problem: null });
+    expect(parseEvent("done", '{"stop":"failed","problem":{"message":"boom"}}')).toEqual({ type: "done", stop: "failed", problem: "boom", reason: null });
+    expect(parseEvent("done", '{"stop":"failed","problem":{"message":"boom","reason":"turnRunning"}}')).toMatchObject({ stop: "failed", reason: "turnRunning" });
+    expect(parseEvent("done", '{"stop":"notPermitted","problem":{"message":"no","reason":"missingPermission"}}')).toMatchObject({ stop: "notPermitted", reason: "missingPermission" });
+    expect(parseEvent("done", '{"stop":"somethingNew"}')).toEqual({ type: "done", stop: "failed", problem: null, reason: null });
     expect(parseEvent("unknown", "{}")).toBeNull();
     expect(parseEvent("text", "not json")).toBeNull();
   });

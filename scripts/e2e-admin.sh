@@ -107,8 +107,9 @@
 #      its page (Preview): the site at the window's width, the bar along the bottom naming the changeset and the page,
 #      focus on the bar, Exit last; a link followed in the frame puts its path in the address, Back returns; the heading
 #      edited on the page goes into the changeset's draft (the bar names the field); the bar folds to a handle that a
-#      reload keeps; Exit lands back on the changeset's page; Norwegian and dark at phone width. Screenshots in
-#      artifacts/admin-shots/m22-a/. E2E_ONLY=m22a.
+#      reload keeps; a heading changed elsewhere is edited on the page without a conflict; a refused edit is kept past its
+#      page, asked about by Exit and by closing the tab, and resolved in the editor; Exit lands back on the changeset's
+#      page; Norwegian and dark at phone width. Screenshots in artifacts/admin-shots/m22-a/. E2E_ONLY=m22a.
 #  19. Since M22-B (scripts/admin-shots.mjs m22bFlow): the admin assistant. The host again with a model: the scripted
 #      one (scripts/assistant-model.mjs, OpenAI's protocol on loopback). The panel opened from the top line beside the
 #      editor, a request streamed with its tool rows into the conversation's changeset (the shared draft untouched), the

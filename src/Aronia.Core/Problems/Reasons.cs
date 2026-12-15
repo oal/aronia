@@ -141,6 +141,9 @@ public enum RefusedReason
 
     /// <summary>The admin assistant's turns take only a token bound to a person's session on the host's pages (M22, ADR 0025).</summary>
     SessionRequired,
+
+    /// <summary>The admin assistant's write would go outside its conversation's changeset (M22).</summary>
+    OutsideChangeset,
 }
 
 public enum NotFoundReason
@@ -271,6 +274,9 @@ public enum ConflictReason
 
     /// <summary>The event handler isn't blocked on an event (nothing failing at its cursor), so there is nothing to skip (M18-A).</summary>
     HandlerNotBlocked,
+
+    /// <summary>The person already has a running turn of the admin assistant, in any tab, session or replica (M22).</summary>
+    TurnRunning,
 }
 
 public enum NeedsConfirmationReason

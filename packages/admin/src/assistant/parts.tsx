@@ -16,7 +16,7 @@ import { ProblemNotice } from "../components/Problem.js";
 import { Button, Notice, StateBadge } from "../components/ui.js";
 import { useI18n, type I18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
-import { changesetPreviewPage } from "../editor/preview/changesetPage.js";
+import { changesetPreviewPage, entriesWithPages } from "../editor/preview/changesetPage.js";
 import { fullScreenSearch } from "../editor/preview/fullScreen.js";
 import { entryOf, textOf, type Item, type PendingConfirm, type ToolOutcome, type TurnEnd } from "./conversation.js";
 import type { JsonObject } from "./wire.js";
@@ -114,6 +114,7 @@ const REFUSALS: { readonly [reason: string]: PlainKey } = {
   declined: "assistant.refused.declined",
   expired: "assistant.refused.expired",
   notRun: "assistant.refused.notRun",
+  outcomeUnknown: "assistant.refused.outcomeUnknown",
 };
 
 const OUTCOME_ICONS: { readonly [outcome in ToolOutcome]: IconName } = {
@@ -124,6 +125,7 @@ const OUTCOME_ICONS: { readonly [outcome in ToolOutcome]: IconName } = {
   declined: "close",
   expired: "clock",
   notRun: "close",
+  unknown: "alert",
 };
 
 /** The title of the entry a tool call is about: the result's, else read (in the conversation's changeset). */
@@ -153,7 +155,7 @@ export function ToolRow({ item, changeset }: { item: Extract<Item, { kind: "tool
   const words = toolWords(item.tool, item.input, title, i18n, item.outcome === "ok");
   const reasonKey = item.reason !== null ? REFUSALS[item.reason] : undefined;
   const why =
-    item.outcome === "refused" || item.outcome === "declined" || item.outcome === "expired" || item.outcome === "notRun"
+    item.outcome === "refused" || item.outcome === "declined" || item.outcome === "expired" || item.outcome === "notRun" || item.outcome === "unknown"
       ? reasonKey
         ? t(reasonKey)
         : (item.message ?? t("assistant.refused.other"))
@@ -285,7 +287,7 @@ export function ChangesetCard({ id, title, onNavigate }: { id: string; title: st
   const count = read.data?.entries.length ?? 0;
   const preview = useMutation({
     mutationFn: async () => {
-      const page = await changesetPreviewPage(api, id, (read.data?.entries ?? []).map((e) => e.id));
+      const page = await changesetPreviewPage(api, id, entriesWithPages((read.data?.entries ?? []).map((e) => ({ entry: e.id, changes: e.changes }))));
       if (page === "nothing") throw new Error(t("review.preview.nothing"));
       if (page === "noSite") throw new Error(t("review.preview.noSite"));
       return page;
@@ -332,11 +334,15 @@ export function TurnEndNotice({ end }: { end: TurnEnd }) {
           ? "assistant.end.outputLimit"
           : end.stop === "sessionEnded"
             ? "assistant.end.sessionEnded"
-            : "assistant.end.failed";
+            : end.stop === "notPermitted"
+              ? "assistant.end.notPermitted"
+              : end.reason === "turnRunning"
+                ? "assistant.end.turnRunning"
+                : "assistant.end.failed";
   return (
-    <Notice tone={end.stop === "failed" || end.stop === "sessionEnded" ? "danger" : "warning"} testId="assistant-end" reason={end.stop}>
+    <Notice tone={end.stop === "failed" || end.stop === "sessionEnded" || end.stop === "notPermitted" ? "danger" : "warning"} testId="assistant-end" reason={end.stop}>
       <p>{t(key)}</p>
-      {end.stop === "failed" && end.problem ? <p className="notice-hint">{end.problem}</p> : null}
+      {end.stop === "failed" && end.reason !== "turnRunning" && end.problem ? <p className="notice-hint">{end.problem}</p> : null}
     </Notice>
   );
 }

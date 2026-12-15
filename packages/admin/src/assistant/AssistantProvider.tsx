@@ -263,7 +263,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
                 if (event.changeset !== null && changeset?.id !== event.changeset) changeset = { id: event.changeset, title: changeset?.title ?? "" };
                 break;
               case "done":
-                end = { stop: event.stop, problem: event.problem };
+                end = { stop: event.stop, problem: event.problem, reason: event.reason };
                 break;
               case "usage":
                 break;
@@ -273,7 +273,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
         );
         if (!mine()) return;
         const said = messages as ConversationMessage[] | null;
-        const ended = (end as TurnEnd | null) ?? { stop: "failed", problem: null };
+        const ended = (end as TurnEnd | null) ?? { stop: "failed", problem: null, reason: null };
         const kept = changeset;
         const confirm = pending as PendingConfirm | null;
         setConversation((c) => ({

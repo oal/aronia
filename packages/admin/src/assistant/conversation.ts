@@ -18,6 +18,8 @@ export interface PendingConfirm {
 export interface TurnEnd {
   stop: StopReason;
   problem: string | null;
+  /** The problem's typed reason, where it has one (`turnRunning`: another answer took over). */
+  reason: string | null;
 }
 
 export interface Conversation {
@@ -60,7 +62,7 @@ export function readConversation(user: string | null): Conversation {
       changeset: isObject(cs) && typeof cs["id"] === "string" ? { id: cs["id"], title: str(cs["title"]) ?? "" } : null,
       messages: Array.isArray(o["messages"]) ? o["messages"].filter(isObject) : [],
       pending: readPending(o["pending"]),
-      end: isObject(end) && typeof end["stop"] === "string" ? { stop: end["stop"] as StopReason, problem: str(end["problem"]) } : null,
+      end: isObject(end) && typeof end["stop"] === "string" ? { stop: end["stop"] as StopReason, problem: str(end["problem"]), reason: str(end["reason"]) } : null,
     };
   } catch {
     return EMPTY;
@@ -102,7 +104,8 @@ export function forgetConversations(): void {
 }
 
 /** What became of a tool call, as the transcript says it. */
-export type ToolOutcome = "running" | "ok" | "refused" | "confirm" | "declined" | "expired" | "notRun";
+// `unknown`: the call started and nobody saw its end, so it may have made its change (the host's `outcomeUnknown`).
+export type ToolOutcome = "running" | "ok" | "refused" | "confirm" | "declined" | "expired" | "notRun" | "unknown";
 
 /** One line of the transcript. */
 export type Item =
@@ -120,7 +123,7 @@ export function readResult(content: string): { outcome: ToolOutcome; reason: str
   }
   if (!isObject(parsed)) return { outcome: "ok", reason: null, message: null, result: null };
   const error = parsed["error"];
-  if (isObject(error)) return { outcome: "refused", reason: str(error["reason"]) ?? str(error["code"]), message: str(error["message"]), result: null };
+  if (isObject(error)) return { outcome: error["reason"] === "outcomeUnknown" ? "unknown" : "refused", reason: str(error["reason"]) ?? str(error["code"]), message: str(error["message"]), result: null };
   if (parsed["declined"] === true) return { outcome: "declined", reason: "declined", message: null, result: null };
   if (parsed["expired"] === true) return { outcome: "expired", reason: "expired", message: null, result: null };
   if (parsed["notRun"] === true) return { outcome: "notRun", reason: "notRun", message: str(parsed["message"]), result: null };
@@ -211,7 +214,8 @@ export function liveAfter(live: LiveTurn, event: TurnEvent): LiveTurn {
         items: [...live.items, { kind: "tool", key: `live${live.items.length}`, toolCall: event.toolCall, tool: event.tool, input: event.input, outcome: "running", reason: null, message: null, result: null }],
       };
     case "toolEnd": {
-      const outcome: ToolOutcome = event.outcome === "refused" && (event.reason === "declined" || event.reason === "expired") ? event.reason : event.outcome;
+      const outcome: ToolOutcome =
+        event.outcome !== "refused" ? event.outcome : event.reason === "declined" || event.reason === "expired" ? event.reason : event.reason === "outcomeUnknown" ? "unknown" : "refused";
       const at = live.items.findIndex((item) => item.kind === "tool" && item.toolCall === event.toolCall);
       if (at < 0) return { ...live, answered: { ...live.answered, [event.toolCall]: { outcome, reason: event.reason } } };
       const item = live.items[at]!;

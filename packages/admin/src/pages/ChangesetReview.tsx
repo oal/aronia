@@ -21,7 +21,7 @@ import { namesLabel, whoLabel } from "../model/visibility.js";
 import { ChangesetManage } from "./changeset/ChangesetActions.js";
 import { ChangesetEntries } from "./changeset/ChangesetEntries.js";
 import { fullScreenSearch } from "../editor/preview/fullScreen.js";
-import { changesetPreviewPage } from "../editor/preview/changesetPage.js";
+import { changesetPreviewPage, entriesWithPages } from "../editor/preview/changesetPage.js";
 
 /** How often the page reads the changeset again. */
 const REFRESH_MS = 30_000;
@@ -270,7 +270,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
   const preview = useMutation({
     mutationFn: async () => {
       if (!config.previewUrl) throw new Error(t("review.preview.nothing"));
-      const page = await changesetPreviewPage(api, id, (loaded?.entries ?? []).map((item) => item.entry));
+      const page = await changesetPreviewPage(api, id, entriesWithPages(loaded?.entries ?? []));
       if (page === "nothing") throw new Error(t("review.preview.nothing"));
       if (page === "noSite") throw new Error(t("review.preview.noSite"));
       return page;

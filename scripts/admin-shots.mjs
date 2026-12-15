@@ -4576,7 +4576,9 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir 
  * page (Preview): the site at the whole window with the bar along the bottom (the changeset's name, the page's title and
  * path, focus on the bar), nothing else of the admin. The person walks the site in the frame (a link followed, the
  * address's path following it, then Back to the article), edits the heading on the page (the bar names the field; the
- * changeset's draft takes the edit, the shared draft doesn't), folds and unfolds the bar, and Exit lands back on the
+ * changeset's draft takes the edit, the shared draft doesn't), folds and unfolds the bar, edits over a change made
+ * elsewhere meanwhile, has an edit refused that is kept past its page, asked about
+ * by Exit and by closing the tab, and resolved in the editor, and Exit lands back on the
  * changeset's page. Axe and CSP clean; Norwegian and dark at phone width (no device widths). Screenshots in m22-a.
  */
 export async function m22aFlow({ browser, host, storageState, out, dev, article }) {
@@ -4699,6 +4701,89 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   await handle.click();
   await bar.waitFor({ timeout: 5_000 });
   ok("the bar folds to a handle, stays folded across a reload (which lands on the same page and layer), and unfolds");
+
+  // 4b. Someone else saves while the preview is open: the page follows, and an edit of what it shows is an ordinary one.
+  const listens = (what) =>
+    until(async () => `${what}: the page never heard which fields it may edit${await report(a.page, a.site)}`, async () => a.site.locator("body").evaluate((_, id) => window.__aroniaMessages.some((m) => m.includes('"aronia:fields"') && m.includes(id) && m.includes('"heading"')), article).catch(() => false), 60);
+  const typeOnHeading = async (text) => {
+    await h1.dblclick();
+    await until(async () => `double-clicking the heading didn't start an edit in place${await report(a.page, a.site)}`, async () => (await a.site.locator("[data-aronia-editing]").count()) === 1, 20);
+    await a.page.keyboard.press("Control+End");
+    await a.page.keyboard.type(text, { delay: 25 });
+    await a.page.keyboard.press("Enter");
+  };
+  await listens("after the reload");
+  const theirs = `${heading}, changed elsewhere`;
+  await asDev("PATCH", `entries/${article}`, { changeset: cs, locale: "en", set: { heading: theirs } });
+  await until(async () => `the page didn't follow the change made elsewhere (its heading reads ${JSON.stringify(await h1.textContent())})`, async () => clean(await h1.textContent()) === theirs, 60);
+  await typeOnHeading(", then here");
+  await until(async () => `an edit after a change made elsewhere never reached the draft (it has ${JSON.stringify((await inChangeset()).heading)}; the bar says ${JSON.stringify(await a.page.getByTestId("fs-saving").textContent().catch(() => null))})`, async () => (await inChangeset()).heading === `${theirs}, then here`, 40);
+  if ((await a.page.getByTestId("fs-resolve").count()) !== 0) fail("an edit of what the page showed was taken for a conflict");
+  ok("a heading changed elsewhere showed on the page, and an edit of it there was saved over it without a conflict");
+
+  // 4c. A refused edit (the refusal answered at the network, as the core words one): the bar says so and links to its field; the
+  // edit is kept past its page; Exit and closing the tab ask; back on the page its text is there; the editor takes it
+  // over, asking nothing, and Try again saves it once writes are taken again.
+  const writes = `**/api/authoring/v1/entries/${article}*`;
+  const refusal = { type: "urn:aronia:problem:validation", title: "Not valid", status: 422, code: "validation", reason: "fieldInvalid", detail: "The heading isn't valid.", errors: [{ pointer: "/set/heading", code: "fieldInvalid", message: "The heading isn't valid." }] };
+  await a.page.route(writes, (route) => (route.request().method() === "PATCH" ? route.fulfill({ status: 422, contentType: "application/problem+json", body: JSON.stringify(refusal) }) : route.continue()));
+  const refused = `${theirs}, then here, then refused`;
+  await typeOnHeading(", then refused");
+  const resolve = a.page.getByTestId("fs-resolve");
+  await resolve.waitFor({ timeout: 15_000 }).catch(() => fail("the bar doesn't say the refused edit needs attention"));
+  if ((await resolve.textContent())?.trim() !== "Resolve Heading in the editor") fail(`the bar's link to the field reads ${JSON.stringify(await resolve.textContent())}`);
+  if (!(await a.page.getByTestId("fs-status").textContent())?.includes("Needs your attention")) fail("the status region doesn't say the edit needs attention");
+  await shoot(a.page, "full-screen-attention-en-light-desktop");
+  await axeCheck(a.page, "the full-screen preview with a refused edit (en, light)");
+  await a.page.getByTestId("fs-fold").click();
+  await a.page.locator('[data-testid="fs-unfold"][data-waiting="true"]').waitFor({ timeout: 5_000 }).catch(() => fail("the folded handle doesn't show that something needs attention"));
+  await shoot(a.page, "full-screen-folded-attention-en-light-desktop");
+  await axeCheck(a.page, "the folded bar with a refused edit (en, light)");
+  await a.page.getByTestId("fs-unfold").click();
+  await crumb.click();
+  await until(async () => `following ${crumbHref} with a refused edit didn't reach the address (it says ${addressPath(a.page)})`, async () => addressPath(a.page) === crumbHref, 60);
+  const kept = a.page.getByTestId("fs-kept");
+  await kept.waitFor({ timeout: 15_000 }).catch(() => fail("the refused edit wasn't kept past its page"));
+  if (!clean(await kept.textContent()).startsWith("Unsaved edit on ")) fail(`the bar says ${JSON.stringify(await kept.textContent())} about the kept edit`);
+  await shoot(a.page, "full-screen-kept-en-light-desktop");
+  await axeCheck(a.page, "the full-screen preview with a kept edit (en, light)");
+  await a.page.getByTestId("fs-exit").click();
+  const leave = a.page.getByTestId("leave-dialog");
+  await leave.waitFor({ timeout: 10_000 }).catch(() => fail("Exit didn't ask about the kept edit"));
+  if (!clean(await leave.textContent()).includes("Heading")) fail("the leave check doesn't name the field that isn't saved");
+  await shoot(a.page, "full-screen-leave-en-light-desktop");
+  await axeCheck(a.page, "the full-screen preview's leave check (en, light)");
+  await leave.getByRole("button", { name: "Keep editing" }).click();
+  await leave.waitFor({ state: "detached", timeout: 5_000 });
+  const closing = a.page.waitForEvent("dialog", { timeout: 10_000 }).catch(() => fail("closing the tab with a kept edit didn't prompt"));
+  await a.page.close({ runBeforeUnload: true });
+  const prompt = await closing;
+  if (prompt.type() !== "beforeunload") fail(`closing the tab showed a ${prompt.type()} dialog`);
+  await prompt.dismiss();
+  await a.page.getByTestId("fs-kept-back").click();
+  await until(async () => `Go back didn't return to the kept edit's page (the address says ${addressPath(a.page)})`, async () => addressPath(a.page) === articlePath, 60);
+  await kept.waitFor({ state: "detached", timeout: 15_000 }).catch(() => fail("the edit still counts as kept on its own page"));
+  await until(async () => `back on the page its heading reads ${JSON.stringify(await h1.textContent())}, not what was typed`, async () => clean(await h1.textContent()) === refused, 60);
+  ok("a refused edit stood on the bar and the folded handle, was kept past its page, stopped Exit and closing the tab, and Go back showed its text again");
+  await a.page.unroute(writes);
+  // The browser logs the refused writes' 422 itself.
+  a.errors.splice(0, a.errors.length, ...a.errors.filter((e) => !/status of 422/.test(e)));
+  const previewUrl = a.page.url();
+  await resolve.click();
+  await a.page.waitForURL(new RegExp(`/admin/entries/${article}`), { timeout: 15_000 }).catch(() => fail("the bar's link didn't open the editor"));
+  if ((await leave.count()) !== 0) fail("handing the edit over to the editor asked about leaving");
+  const field = a.page.locator('[data-path="heading"] input');
+  await field.waitFor({ timeout: 15_000 });
+  if ((await field.inputValue()) !== refused) fail(`the editor opened with ${JSON.stringify(await field.inputValue())}, not what was typed on the page`);
+  const unsaved = a.page.getByTestId("unsaved-changes");
+  await unsaved.waitFor({ timeout: 10_000 }).catch(() => fail("the editor doesn't show the refused edit it took over"));
+  await shoot(a.page, "full-screen-handed-over-en-light-desktop");
+  await unsaved.getByRole("button", { name: "Try again" }).first().click();
+  await until(async () => `Try again in the editor didn't save the edit (the draft has ${JSON.stringify((await inChangeset()).heading)})`, async () => (await inChangeset()).heading === refused, 40);
+  await unsaved.waitFor({ state: "detached", timeout: 10_000 });
+  ok("the bar's link opened the field in the editor with the typed text, asking nothing, and Try again saved it there");
+  await a.page.goto(previewUrl);
+  await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
   await cspCheck(a.page, "the full-screen preview (en, light)", a.errors);
 
   // 5. Exit: back to the changeset's page.

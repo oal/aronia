@@ -49,6 +49,13 @@ internal static class PlanRuns
 
     public static async ValueTask<PlanApplyResult> StartAsync(OperationContext ctx, PlanDocument plan, string kind, string? migration, PlanOptions options, CancellationToken ct)
     {
+        if (ctx.Actor.ConfinedTo is not null)
+        {
+            // The worker applies a run as its stored actor, which carries no confinement.
+            throw Fail.Refused(RefusedReason.OutsideChangeset,
+                $"The plan has {plan.Steps.Count} steps, so it would apply as a background run, and {ctx.Actor.Client ?? "this client"} writes only in its conversation's changeset.",
+                $"Apply at most {options.DryRunStepLimit} steps at a time.");
+        }
         if (plan.Version != 1)
         {
             throw Fail.Usage(UsageReason.BadInput, $"The plan has version {plan.Version}; this version of Aronia applies version 1.", "Write the plan in format version 1.");

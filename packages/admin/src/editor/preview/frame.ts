@@ -117,20 +117,28 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
   const { resolvePreview } = useApp();
   const token = usePreviewToken(site, changeset);
   const [showing, setShowing] = useState<string | null>(null);
-  const [nonce, setNonce] = useState(0);
+  const [reloads, setReloads] = useState(0);
   const [ready, setReady] = useState(false);
   // A new token keeps the page the frame shows; the start page otherwise. A start the frame shows already, or one not
   // known yet, keeps the frame as it is: the same link, so nothing loads again.
   const linkPath = useRef<string | null>(null);
-  const opened = useRef<{ secret: string | null; nonce: number; start: string | null }>({ secret: null, nonce: -1, start: null });
+  const opened = useRef<{ secret: string | null; reloads: number; start: string | null }>({ secret: null, reloads: -1, start: null });
+  // Back to the page the link names already, from one the person walked to in the frame: the same link, loaded again.
+  const returns = useRef(0);
   const secret = token.data?.secret ?? null;
-  if (secret !== opened.current.secret || nonce !== opened.current.nonce || start !== opened.current.start) {
+  if (secret !== opened.current.secret || reloads !== opened.current.reloads || start !== opened.current.start) {
     const fresh = start !== opened.current.start;
-    const sameFrame = secret === opened.current.secret && nonce === opened.current.nonce;
+    const sameFrame = secret === opened.current.secret && reloads === opened.current.reloads;
     const keep = fresh && sameFrame && showing !== null && linkPath.current !== null && (start === null ? startPending : samePath(start, showing));
-    if (!keep) linkPath.current = fresh || showing === null ? start : showing;
-    opened.current = { secret, nonce, start };
+    if (!keep) {
+      const before = linkPath.current;
+      linkPath.current = fresh || showing === null ? start : showing;
+      if (fresh && sameFrame && showing !== null && before !== null && before === linkPath.current) returns.current++;
+    }
+    opened.current = { secret, reloads, start };
   }
+  // What the iframe is keyed by: each change of it loads the link anew.
+  const nonce = reloads + returns.current;
   // The tab's slot: another admin tab holding it (a duplicated tab) makes this one take a new one. Null until its
   // claim settled, so the first frame never loads with a slot a duplicated tab copied from a live one.
   const slot = useSyncExternalStore(TAB_SLOT.subscribe, () => TAB_SLOT.settled);
@@ -237,7 +245,7 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
     const link = previewLink(template, secret, current ?? "/", null, null, linkLocale);
     if (link) window.open(link, "_blank", "noopener,noreferrer");
   };
-  const reload = () => setNonce((n) => n + 1);
+  const reload = () => setReloads((n) => n + 1);
   return { token, secret, src, showing, current, ready, nonce, reload, openInTab, frameRef };
 }
 

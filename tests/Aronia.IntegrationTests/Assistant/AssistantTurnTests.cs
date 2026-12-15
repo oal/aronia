@@ -23,14 +23,14 @@ namespace Aronia.IntegrationTests.Assistant;
 /// the person's assistant, a changeset per conversation, refusals and confirmations as tool results, the limits and the
 /// budget, the session ending a turn, and the requests it refuses.
 /// </summary>
-public sealed class AssistantTurnTests
+public sealed partial class AssistantTurnTests
 {
     private const string Kari = "kari@example.com";
     private const string Ola = "ola@example.com";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static async Task<AroniaTestHost> StartAsync(ScriptedChatClient? model, IReadOnlyDictionary<string, string?>? extra = null, bool admin = false)
+    private static async Task<AroniaTestHost> StartAsync(ScriptedChatClient? model, IReadOnlyDictionary<string, string?>? extra = null, bool admin = false, bool module = false)
     {
         var configuration = new Dictionary<string, string?>
         {
@@ -51,6 +51,10 @@ public sealed class AssistantTurnTests
             if (admin)
             {
                 cms.AddAdmin();
+            }
+            if (module)
+            {
+                cms.AddOperations(TestModuleOperations.Descriptors, TestModuleOperations.AddHandlers, TestModuleJsonContext.Default);
             }
             if (model is not null)
             {
@@ -133,6 +137,10 @@ public sealed class AssistantTurnTests
         var events = new List<(string, JsonObject)>();
         foreach (var chunk in text.Split("\n\n", StringSplitOptions.RemoveEmptyEntries))
         {
+            if (chunk.StartsWith(':'))
+            {
+                continue; // A keep-alive comment.
+            }
             string? name = null;
             var data = new StringBuilder();
             foreach (var line in chunk.Split('\n'))
@@ -539,10 +547,13 @@ public sealed class AssistantTurnTests
         var (kari, _) = await SignInAsync(host, Kari);
         model.Enqueue(
             ScriptedReply.Call("u", "update_entry", new { entry = article, locale = "en", set = new { heading = "Kept" } }),
-            new ScriptedReply { Fail = new ModelProviderException("The model's provider answered 529: overloaded") });
+            new ScriptedReply { Fail = new ModelProviderException("The model provider (anthropic) answered 529: {\"error\":{\"type\":\"overloaded_error\",\"message\":\"secret-account-detail\"}}", (System.Net.HttpStatusCode)529) });
         var turn = await TurnAsync(kari, "Rename it");
         Assert.Equal("failed", turn.Stop);
-        Assert.Contains("529", (string)turn.Of("done").Single()["problem"]!["message"]!, StringComparison.Ordinal);
+        // The provider's own words stay in the host's log: the browser gets the kind of failure.
+        var message = (string)turn.Of("done").Single()["problem"]!["message"]!;
+        Assert.Equal("The model's provider is busy or not answering. Try again in a moment.", message);
+        Assert.DoesNotContain("secret-account-detail", string.Concat(turn.Events.Select(e => e.Data.ToJsonString())), StringComparison.Ordinal);
         Assert.Equal("Kept", await HeadingAsync(host, article, turn.Changeset));
         // The conversation ends with the tool's result: it can go on.
         Assert.Equal("tool", (string?)turn.Messages[^1]!["role"]);
@@ -585,13 +596,13 @@ public sealed class AssistantTurnTests
         await using var host = await StartAsync(model, new Dictionary<string, string?> { ["Aronia:Assistant:DailyBudget"] = "100000" });
         var (kari, _) = await SignInAsync(host, Kari);
 
-        // A stream that breaks off after the provider reported the input: the input is charged.
+        // A stream that breaks off after the provider reported the input: the input is charged, and the text that arrived.
         model.Enqueue(new ScriptedReply { Text = "Partly", Input = 400, Output = 10, FailAfterText = new ModelProviderException("The stream broke off.") });
         var cut = await TurnAsync(kari, "Hello");
         Assert.Equal("failed", cut.Stop);
-        Assert.Equal(400, await UsedAsync(kari));
+        Assert.Equal(400 + 5 * 2, await UsedAsync(kari));
 
-        // The person stops a turn while the model is still answering: what it reported so far is charged too.
+        // The person stops a turn while the model is still answering: what it reported so far is charged too, and what arrived before the stop.
         model.Enqueue(new ScriptedReply { Text = "Thinking it over", Input = 300, Hang = true });
         using (var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct))
         {
@@ -605,11 +616,11 @@ public sealed class AssistantTurnTests
             await stop.CancelAsync();
         }
         var deadline = DateTime.UtcNow.AddSeconds(15);
-        while (await UsedAsync(kari) < 700 && DateTime.UtcNow < deadline)
+        while (await UsedAsync(kari) <= 410 && DateTime.UtcNow < deadline)
         {
             await Task.Delay(50, Ct);
         }
-        Assert.Equal(700, await UsedAsync(kari));
+        Assert.InRange(await UsedAsync(kari), 710 + 5 * 2, 710 + 5 * 5);
         Assert.Equal(2, await Database.ScalarAsync(host, "SELECT turns FROM aronia.assistant_usage WHERE user_id = $1", Kari));
     }
 

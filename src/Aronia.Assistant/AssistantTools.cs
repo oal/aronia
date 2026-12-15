@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Aronia.AspNetCore;
 using Aronia.Operations;
 using Aronia.Problems;
 using Aronia.Schema;
@@ -19,6 +20,16 @@ internal abstract record ToolOutcome(string Content)
     /// <summary>A problem, which goes back to the model as the tool's result.</summary>
     public sealed record Refused(string Content, string Reason) : ToolOutcome(Content);
 
+    /// <summary>
+    /// A call that started and whose end nobody saw (it failed unexpectedly, or the turn broke off under it): it may have
+    /// changed something, and the model is told so. Never said of a call that didn't run.
+    /// </summary>
+    public sealed record Unknown() : ToolOutcome(UnknownContent);
+
+    private const string UnknownContent =
+        "{\"error\":{\"code\":\"internal\",\"reason\":\"outcomeUnknown\",\"message\":\"The tool failed unexpectedly while it ran, so its outcome is unknown: it may have made its change.\","
+        + "\"hint\":\"Read what it would have changed before trying again, and tell the person.\"}}";
+
     /// <summary>A write that needs the person's confirmation: its dry run and the token (kept by the host).</summary>
     public sealed record Confirm(string Operation, JsonObject Input, JsonObject DryRun, string Token, DateTimeOffset Expires) : ToolOutcome("");
 }
@@ -31,14 +42,11 @@ internal abstract record ToolOutcome(string Content)
 /// </summary>
 public sealed partial class AssistantTools
 {
-    private sealed record ToolEntry(AIFunctionDeclaration Declaration, OperationDescriptor Operation);
+    private sealed record ToolEntry(AIFunctionDeclaration Declaration, OperationDescriptor Operation, bool TakesChangeset);
 
     private readonly OperationExecutor _executor;
     private readonly ILogger<AssistantTools> _logger;
     private readonly SortedDictionary<string, ToolEntry> _tools = new(StringComparer.Ordinal);
-
-    /// <summary>The longest rich text <c>get_entry</c> returns whole without <c>full</c> (characters of its JSON).</summary>
-    private const int TruncateAbove = 2000;
 
     public AssistantTools(OperationExecutor executor, ILogger<AssistantTools> logger)
     {
@@ -57,7 +65,8 @@ public sealed partial class AssistantTools
             schema.Remove("$schema");
             var properties = schema["properties"] as JsonObject ?? [];
             schema["properties"] = properties;
-            if (IsWrite(operation))
+            var takesChangeset = properties.ContainsKey("changeset");
+            if (IsWrite(operation) && takesChangeset)
             {
                 properties.Remove("changeset");
                 properties.Remove("target");
@@ -66,26 +75,31 @@ public sealed partial class AssistantTools
                     schema["required"] = new JsonArray([.. required.Where(r => (string?)r is not ("changeset" or "target")).Select(r => r?.DeepClone())]);
                 }
             }
-            if (tool.Name == "get_entry")
-            {
-                properties["full"] = new JsonObject { ["type"] = "boolean", ["description"] = "Return long rich-text fields whole." };
-                properties["select"] = new JsonObject { ["type"] = "string", ["description"] = "Only these fields (comma-separated), returned whole." };
-            }
+            AgentTools.Describe(tool.Name, properties);
             var element = JsonSerializer.SerializeToElement(schema, AssistantJsonContext.Default.JsonObject);
-            _tools[tool.Name] = new ToolEntry(AIFunctionFactory.CreateDeclaration(tool.Name, Describe(tool.Description ?? operation.Metadata.Summary), element), operation);
+            _tools[tool.Name] = new ToolEntry(AIFunctionFactory.CreateDeclaration(tool.Name, Describe(tool.Description ?? operation.Metadata.Summary), element), operation, takesChangeset);
         }
+        DeclarationsLength = _tools.Values.Sum(t => t.Declaration.Name.Length + t.Declaration.Description.Length + t.Declaration.JsonSchema.GetRawText().Length);
     }
 
     /// <summary>
     /// A tool's description for the assistant: the MCP tools' text, where it tells an agent it chooses its changeset (its
-    /// per-client one, a named one or shared) said as the assistant's case, its conversation's changeset. The same text
-    /// every time, so the cached prefix stays stable.
+    /// per-client one, a named one or shared) said as the assistant's case, its conversation's changeset, and where it tells
+    /// the agent to ask the user and pass the <c>confirmToken</c>, what happens here: the host asks the person. The same
+    /// text every time, so the cached prefix stays stable.
     /// </summary>
     internal static string Describe(string description) =>
-        PerClient().Replace(description, "this conversation's changeset");
+        Confirming().Replace(PerClient().Replace(description, "this conversation's changeset"),
+            "The person is asked first: call it once, and they are shown what it would do and answer Apply or Don't.");
 
     [System.Text.RegularExpressions.GeneratedRegex(@"your per-client changeset unless you name a changeset or target shared(; the result's target says which)?")]
     private static partial System.Text.RegularExpressions.Regex PerClient();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"Needs the confirmToken from a dry run: call it, show the user the dry run it returns, and call it again with confirmToken only if they agree\.")]
+    private static partial System.Text.RegularExpressions.Regex Confirming();
+
+    /// <summary>The declarations' size in characters, for the estimate of a call whose provider reported no usage.</summary>
+    internal long DeclarationsLength { get; }
 
     /// <summary>The tool declarations, sorted by name.</summary>
     public IReadOnlyList<AITool> Declarations => [.. _tools.Values.Select(t => (AITool)t.Declaration)];
@@ -95,8 +109,17 @@ public sealed partial class AssistantTools
 
     private static bool IsWrite(OperationDescriptor operation) => operation.Metadata.Effect != Effect.Read;
 
-    /// <summary>Whether a tool writes (so its target is the conversation's changeset).</summary>
+    /// <summary>Whether a tool writes.</summary>
     internal bool Writes(string name) => _tools.TryGetValue(name, out var tool) && IsWrite(tool.Operation);
+
+    /// <summary>Whether a tool writes to the changeset it is given: the loop gives it the conversation's. A module's tool may write without one (to something of its own).</summary>
+    internal bool WritesToChangeset(string name) => _tools.TryGetValue(name, out var tool) && IsWrite(tool.Operation) && tool.TakesChangeset;
+
+    /// <summary>
+    /// The actor a tool runs as: confined to the conversation's changeset (the nil UUID while there is none), so the core
+    /// refuses content written anywhere else, whatever the tool's handler does with its input, or is marked as.
+    /// </summary>
+    private static Actor Confined(Actor actor, Guid? changeset) => actor with { ConfinedTo = changeset ?? Guid.Empty };
 
     /// <summary>
     /// Runs a tool as <paramref name="actor"/>, with <paramref name="changeset"/> as every write's target. A write that needs
@@ -110,70 +133,80 @@ public sealed partial class AssistantTools
             return Problem("not_found", "tool", $"There is no tool '{name}'.", "Use one of the tools you were given.");
         }
         var operation = tool.Operation;
+        var writes = IsWrite(operation);
         var input = (JsonObject)arguments.DeepClone();
-        var full = name == "get_entry" && Take(input, "full") is JsonValue f && f.TryGetValue<bool>(out var whole) && whole;
-        var select = name == "get_entry" ? Take(input, "select") is JsonValue s && s.TryGetValue<string>(out var text) ? text : null : null;
-        if (IsWrite(operation))
-        {
-            input.Remove("target");
-            input.Remove("dryRun");
-            input.Remove("confirmToken");
-            if (changeset is { } id)
-            {
-                input["changeset"] = id.ToString();
-            }
-            else
-            {
-                input.Remove("changeset");
-            }
-        }
+        actor = Confined(actor, changeset);
         try
         {
+            var extras = AgentTools.TakeExtras(name, input);
+            if (writes)
+            {
+                input.Remove("dryRun");
+                input.Remove("confirmToken");
+                if (tool.TakesChangeset)
+                {
+                    input.Remove("target");
+                    input["changeset"] = (changeset ?? throw new InvalidOperationException($"'{name}' writes to a changeset and was given none.")).ToString();
+                }
+            }
+            if (AgentTools.AsksFirst(operation) && await AskAsync(actor, operation, input, ct).ConfigureAwait(false) is { } ask)
+            {
+                return ask;
+            }
             OperationOutcome outcome;
             try
             {
                 outcome = await RunAsync(actor, operation, input, dryRun: false, null, ct).ConfigureAwait(false);
             }
-            catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.NeedsConfirmation)
+            catch (ProblemException ex) when (writes && ex.Problem.Code == ProblemCode.NeedsConfirmation)
             {
-                var dry = await RunAsync(actor, operation, input, dryRun: true, null, ct).ConfigureAwait(false);
-                if (dry.ConfirmToken is not { } token)
+                if (await AskAsync(actor, operation, input, ct).ConfigureAwait(false) is { } needed)
                 {
-                    throw;
+                    return needed;
                 }
-                return new ToolOutcome.Confirm(operation.Name, input, Trim(Serialize(operation, dry.Result)), token, dry.ConfirmTokenExpires ?? DateTimeOffset.MaxValue);
+                throw;
             }
-            return Shape(operation, outcome.Result, name, full, select);
+            return await ShapeAsync(actor, operation, outcome.Result, input, extras, ct).ConfigureAwait(false);
         }
         catch (ProblemException ex)
         {
             return Problem(ex.Problem);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
         {
             LogFailure(_logger, name, ex);
-            return Problem("internal", "unexpected", "The tool failed unexpectedly.", "Tell the person; trying again may help.");
+            return writes ? new ToolOutcome.Unknown() : Problem("internal", "unexpected", "The tool failed unexpectedly. It only reads, so nothing changed.", "Tell the person; trying again may help.");
         }
     }
 
-    /// <summary>Runs a confirmed write with the dry run's token.</summary>
+    /// <summary>The call's dry run and its confirm token, for the person to answer; null when there is nothing to confirm.</summary>
+    private async Task<ToolOutcome.Confirm?> AskAsync(Actor actor, OperationDescriptor operation, JsonObject input, CancellationToken ct)
+    {
+        var dry = await RunAsync(actor, operation, input, dryRun: true, null, ct).ConfigureAwait(false);
+        return dry.ConfirmToken is { } token
+            ? new ToolOutcome.Confirm(operation.Name, input, AgentTools.TrimWrite(AgentTools.Serialize(_executor, operation, dry.Result)), token, dry.ConfirmTokenExpires ?? DateTimeOffset.MaxValue)
+            : null;
+    }
+
+    /// <summary>Runs a confirmed write with the dry run's token. With a token that was used already, the executor answers with the first call's result.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "A tool's failure is its result, never a dead turn.")]
-    internal async Task<ToolOutcome> ConfirmAsync(Actor actor, string toolName, string operationName, JsonObject input, string token, CancellationToken ct)
+    internal async Task<ToolOutcome> ConfirmAsync(Actor actor, string toolName, string operationName, JsonObject input, Guid? changeset, string token, CancellationToken ct)
     {
         var operation = _executor.Catalog.Find(operationName)!;
+        actor = Confined(actor, changeset);
         try
         {
             var outcome = await RunAsync(actor, operation, input, dryRun: false, token, ct).ConfigureAwait(false);
-            return Shape(operation, outcome.Result, toolName, false, null);
+            return await ShapeAsync(actor, operation, outcome.Result, input, AgentTools.TakeExtras("", input), ct).ConfigureAwait(false);
         }
         catch (ProblemException ex)
         {
             return Problem(ex.Problem);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
         {
             LogFailure(_logger, toolName, ex);
-            return Problem("internal", "unexpected", "The tool failed unexpectedly.", "Tell the person; trying again may help.");
+            return new ToolOutcome.Unknown();
         }
     }
 
@@ -183,47 +216,11 @@ public sealed partial class AssistantTools
         return await _executor.RunAsync(operation, value, new ExecutionOptions(actor, dryRun) { ConfirmToken = confirmToken }, ct).ConfigureAwait(false);
     }
 
-    private ToolOutcome.Done Shape(OperationDescriptor operation, object? result, string name, bool full, string? select)
+    private async Task<ToolOutcome.Done> ShapeAsync(Actor actor, OperationDescriptor operation, object? result, JsonObject input, AgentTools.Extras extras, CancellationToken ct)
     {
-        var data = Serialize(operation, result);
-        if (select is not null && data["fields"] is JsonObject fields)
-        {
-            var wanted = select.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
-            data["fields"] = new JsonObject(fields.Where(f => wanted.Contains(f.Key)).Select(f => KeyValuePair.Create(f.Key, f.Value?.DeepClone())));
-        }
-        else if (name == "get_entry" && !full)
-        {
-            data = (JsonObject)Truncate(data)!;
-        }
-        var shaped = IsWrite(operation) ? Trim(data) : data;
-        return new ToolOutcome.Done(shaped.ToJsonString(), data);
-    }
-
-    private JsonObject Serialize(OperationDescriptor operation, object? result)
-    {
-        var node = result is null ? null : JsonSerializer.SerializeToNode(result, _executor.Catalog.ResultInfo(operation));
-        return node as JsonObject ?? new JsonObject { ["result"] = node };
-    }
-
-    /// <summary>A write's result names the entry it wrote instead of repeating its fields (its changes say what changed), as MCP's do.</summary>
-    private static JsonObject Trim(JsonObject data)
-    {
-        if (data["entry"] is not JsonObject entry || entry["fields"] is null)
-        {
-            return data;
-        }
-        var trimmed = new JsonObject();
-        foreach (var (key, value) in data)
-        {
-            trimmed[key] = key == "entry"
-                ? new JsonObject
-                {
-                    ["id"] = entry["id"]?.DeepClone(), ["type"] = entry["type"]?.DeepClone(), ["locale"] = entry["locale"]?.DeepClone(), ["sys"] = entry["sys"]?.DeepClone(),
-                    ["withheld"] = entry["withheld"]?.DeepClone(),
-                }
-                : value?.DeepClone();
-        }
-        return trimmed;
+        var data = AgentTools.ShapeEntry(AgentTools.Serialize(_executor, operation, result), extras);
+        await AgentTools.AddDiffAsync(_executor, actor, data, input["changeset"], extras, ct).ConfigureAwait(false);
+        return new ToolOutcome.Done((IsWrite(operation) ? AgentTools.TrimWrite(data) : data).ToJsonString(Conversation.ModelJson), data);
     }
 
     private static ToolOutcome.Refused Problem(Problem p)
@@ -233,59 +230,11 @@ public sealed partial class AssistantTools
         {
             error["errors"] = new JsonArray([.. p.Errors.Select(e => (JsonNode)new JsonObject { ["pointer"] = e.Pointer, ["code"] = e.Code, ["message"] = e.Message })]);
         }
-        return new ToolOutcome.Refused(new JsonObject { ["error"] = error }.ToJsonString(), p.Reason ?? p.Code.WireName());
+        return new ToolOutcome.Refused(new JsonObject { ["error"] = error }.ToJsonString(Conversation.ModelJson), p.Reason ?? p.Code.WireName());
     }
 
     private static ToolOutcome.Refused Problem(string code, string reason, string message, string hint) =>
-        new(new JsonObject { ["error"] = new JsonObject { ["code"] = code, ["reason"] = reason, ["message"] = message, ["hint"] = hint } }.ToJsonString(), reason);
-
-    private static JsonNode? Take(JsonObject input, string name)
-    {
-        var value = input[name];
-        input.Remove(name);
-        return value;
-    }
-
-    /// <summary>Long rich text shortened to a preview, unless <c>full</c>.</summary>
-    private static JsonNode? Truncate(JsonNode? node) => node switch
-    {
-        JsonObject doc when doc["type"] is JsonValue t && (string?)t == "doc" && doc["content"] is JsonArray && doc.ToJsonString().Length is var length && length > TruncateAbove => new JsonObject
-        {
-            ["$truncated"] = true,
-            ["length"] = length,
-            ["preview"] = Preview(doc),
-        },
-        JsonObject obj => new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Truncate(p.Value)))),
-        JsonArray array => new JsonArray([.. array.Select(Truncate)]),
-        _ => node?.DeepClone(),
-    };
-
-    private static string Preview(JsonObject doc)
-    {
-        var text = new StringBuilder();
-        void Walk(JsonNode? n)
-        {
-            if (n is not JsonObject obj || text.Length > 280)
-            {
-                return;
-            }
-            if (obj["type"] is JsonValue t && (string?)t == "text")
-            {
-                text.Append((string?)obj["text"]);
-            }
-            foreach (var child in obj["content"] as JsonArray ?? [])
-            {
-                Walk(child);
-            }
-            if (obj["type"] is JsonValue b && (string?)b is "paragraph" or "heading" or "listItem")
-            {
-                text.Append(' ');
-            }
-        }
-        Walk(doc);
-        var s = text.ToString().Trim();
-        return s.Length > 280 ? s[..280] + "…" : s;
-    }
+        new(new JsonObject { ["error"] = new JsonObject { ["code"] = code, ["reason"] = reason, ["message"] = message, ["hint"] = hint } }.ToJsonString(Conversation.ModelJson), reason);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The assistant's tool {Tool} failed")]
     private static partial void LogFailure(ILogger logger, string tool, Exception exception);
@@ -322,6 +271,9 @@ public sealed class AssistantPrompt
 
     /// <summary>The second system block: the content model.</summary>
     public string Schema { get; }
+
+    /// <summary>The system text's size in characters, for the estimate of a call whose provider reported no usage.</summary>
+    internal long Length => Rules.Length + Schema.Length;
 
     /// <summary>The system message the loop sends first.</summary>
     public ChatMessage Message => new(ChatRole.System, [new TextContent(Rules), new TextContent(Schema)]);

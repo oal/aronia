@@ -172,7 +172,7 @@ public sealed class OpenAIChatClient(HttpClient http, Uri endpoint, string model
             }
             if (chunk["error"] is JsonObject error)
             {
-                throw new ModelProviderException($"The model provider (openai) failed mid-answer: {(string?)error["message"]}");
+                throw new ModelProviderException($"The model provider (openai) failed mid-answer: {Said((string?)error["message"])}");
             }
             id ??= (string?)chunk["id"];
             if (chunk["usage"] is JsonObject counts)
@@ -201,6 +201,13 @@ public sealed class OpenAIChatClient(HttpClient http, Uri endpoint, string model
             {
                 yield return new ChatResponseUpdate(ChatRole.Assistant, [new TextContent(text)]) { ResponseId = id };
             }
+            // What the model wrote that the loop doesn't see as it comes (or at all): counted, for the estimate when no usage arrives.
+            long unseen = (((string?)delta["reasoning_content"] ?? (string?)delta["reasoning"])?.Length ?? 0)
+                + (delta["tool_calls"] as JsonArray ?? []).OfType<JsonObject>().Sum(c => (long)(((string?)c["function"]?["name"])?.Length ?? 0) + (((string?)c["function"]?["arguments"])?.Length ?? 0));
+            if (unseen > 0)
+            {
+                yield return new ChatResponseUpdate(ChatRole.Assistant, []) { ResponseId = id, AdditionalProperties = new() { [AssistantChatOptions.OutputCharacters] = unseen } };
+            }
             foreach (var part in delta["tool_calls"] as JsonArray ?? [])
             {
                 if (part is not JsonObject piece)
@@ -225,12 +232,10 @@ public sealed class OpenAIChatClient(HttpClient http, Uri endpoint, string model
         {
             throw new ModelProviderException("The model provider (openai) ended the answer without a finish reason or [DONE]: the connection was cut.");
         }
-        var n = 0;
         foreach (var call in calls.Values)
         {
-            // A server that sends no id gets one stable within the answer.
-            yield return new ChatResponseUpdate(ChatRole.Assistant, [Call(call.Id is { Length: > 0 } given ? given : $"call_{n}", call.Name ?? "", call.Arguments.ToString())]) { ResponseId = id };
-            n++;
+            // A server that sends no id gets one of the host's, unlike any other: results and confirmations are found by it.
+            yield return new ChatResponseUpdate(ChatRole.Assistant, [Call(call.Id is { Length: > 0 } given ? given : Conversation.NewCallId(), call.Name ?? "", call.Arguments.ToString())]) { ResponseId = id };
         }
         yield return new ChatResponseUpdate(ChatRole.Assistant, [])
         {

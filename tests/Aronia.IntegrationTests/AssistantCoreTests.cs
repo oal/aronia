@@ -138,6 +138,67 @@ public sealed class AssistantCoreTests
     }
 
     [Fact]
+    public async Task The_assistants_write_results_withhold_personal_data_in_changes_undo_and_conflicts()
+    {
+        await using var host = await StartAsync();
+        var author = (await host.ExecuteAsync(new CreateEntry
+        {
+            Type = "author", Target = "shared", Fields = new JsonObject { ["name"] = "Kari Nordmann", ["email"] = "kari.private@example.com", ["internalNote"] = "old note" },
+        })).Entry.Id;
+        await host.PublishAsync(author);
+        var assistant = Assistant(host, Kari);
+        var changeset = (await AsAsync(host, assistant, new CreateChangeset { Title = "Assistant: new address" })).Id;
+        var update = new UpdateEntry { Entry = new EntryRef(author), Set = new JsonObject { ["email"] = "kari.new@example.com", ["internalNote"] = "new note" }, Changeset = changeset };
+        static string Text(object result) => System.Text.Json.JsonSerializer.Serialize(result, Json.AroniaJsonContext.Default.EntryWriteResult);
+
+        // The dry run and the write: the change is named, its values aren't there, and the undo leaves the field out.
+        var dry = await host.Executor.ExecuteAsync(update, new ExecutionOptions(assistant, DryRun: true), TestContext.Current.CancellationToken);
+        var written = await AsAsync(host, assistant, update);
+        foreach (var result in new[] { dry, written })
+        {
+            Assert.DoesNotContain("@example.com", Text(result).Replace(Kari, "", StringComparison.Ordinal), StringComparison.Ordinal);
+            var email = result.Changes.Single(c => c.Path == "email");
+            Assert.True(email.Withheld);
+            Assert.Null(email.Before);
+            Assert.Null(email.After);
+            var note = result.Changes.Single(c => c.Path == "internalNote");
+            Assert.Null(note.Withheld);
+            Assert.Equal("old note", (string?)note.Before);
+            Assert.Equal(["email"], result.Undo!.Withheld);
+            Assert.Equal(["internalNote"], result.Undo.Input["set"]!.AsObject().Select(f => f.Key));
+        }
+        // A write of nothing else has no undo to offer: putting a null back would clear the field.
+        Assert.Null((await AsAsync(host, assistant, update with { Set = new JsonObject { ["email"] = "kari.third@example.com" } })).Undo);
+        // The person's own write shows what it did.
+        var person = await host.ExecuteAsync(update with { Set = new JsonObject { ["email"] = "kari.fourth@example.com" } });
+        Assert.Equal("kari.third@example.com", (string?)person.Changes.Single().Before);
+        Assert.Null(person.Changes.Single().Withheld);
+        Assert.NotNull(person.Undo);
+
+        // Restoring a version is a write as any other.
+        var version = (await AsAsync(host, assistant, new ListVersions { Entry = new EntryRef(author), Kind = "published" })).Items.First(v => v.Locale is null).Id;
+        var restored = await AsAsync(host, assistant, new RestoreVersion { Entry = new EntryRef(author), Version = version, Changeset = changeset });
+        Assert.Contains(restored.Changes, c => c.Path == "email" && c.Withheld == true);
+        Assert.DoesNotContain("@example.com", Text(restored).Replace(Kari, "", StringComparison.Ordinal), StringComparison.Ordinal);
+
+        // A conflict marker names the field, without the published value or the draft's, in a write's result and in a read.
+        await AsAsync(host, assistant, update with { Set = new JsonObject { ["email"] = "kari.mine@example.com" } });
+        await host.ExecuteAsync(new UpdateEntry { Entry = new EntryRef(author), Set = new JsonObject { ["email"] = "kari.theirs@example.com" }, Target = "shared" });
+        await host.PublishAsync(author);
+        var conflicted = await AsAsync(host, assistant, update with { Set = new JsonObject { ["internalNote"] = "another" } });
+        var read = await AsAsync(host, assistant, new GetEntry { Entry = new EntryRef(author), Changeset = changeset });
+        foreach (var marker in new[] { conflicted.Draft!.Conflicts, read.Sys.Conflicts! }.Select(m => Assert.Single(m)!))
+        {
+            Assert.Equal("email", (string?)marker["field"]);
+            Assert.True((bool)marker["withheld"]!);
+            Assert.Null(marker["theirs"]);
+            Assert.Null(marker["mine"]);
+        }
+        var own = await host.ExecuteAsync(new GetEntry { Entry = new EntryRef(author), Changeset = changeset });
+        Assert.Equal("kari.theirs@example.com", (string?)Assert.Single(own.Sys.Conflicts!)!["theirs"]);
+    }
+
+    [Fact]
     public async Task The_persons_own_leases_dont_count_against_the_assistant_and_others_still_do()
     {
         await using var host = await StartAsync();

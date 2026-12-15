@@ -84,16 +84,7 @@ public sealed partial class McpToolset
             var schema = JsonNode.Parse(_executor.Catalog.InputSchema(operation).GetRawText())!.AsObject();
             var properties = schema["properties"] as JsonObject ?? [];
             schema["properties"] = properties;
-            if (tool.Name == "get_entry")
-            {
-                properties["full"] = new JsonObject { ["type"] = "boolean", ["description"] = "Return long rich-text fields whole." };
-                properties["select"] = new JsonObject { ["type"] = "string", ["description"] = "Only these fields (comma-separated), returned whole." };
-            }
-            if (tool.Name == "get_changeset")
-            {
-                properties["diff"] = new JsonObject { ["type"] = "boolean", ["description"] = "Include the diff (changesets.diff): its first page of entries, with total and next." };
-                properties["diffCursor"] = new JsonObject { ["type"] = "string", ["description"] = "The diff's next from an earlier call: the diff's next page (implies diff)." };
-            }
+            AgentTools.Describe(tool.Name, properties);
             if (operation.Metadata.Effect != Effect.Read)
             {
                 properties["dryRun"] = new JsonObject { ["type"] = "boolean", ["description"] = "Run it and roll it back: see what would happen and get a confirmToken." };
@@ -284,45 +275,14 @@ public sealed partial class McpToolset
         IsError = isError,
     };
 
-    /// <summary>
-    /// A write's result names the entry it wrote (<c>{ id, type, locale, sys }</c>) instead of repeating its fields: its
-    /// <c>changes</c> say exactly what changed, and <c>get_entry</c> reads the rest (08, tools).
-    /// </summary>
-    private static JsonObject TrimWrite(JsonObject data)
-    {
-        if (data["entry"] is not JsonObject entry || entry["fields"] is null || data["changes"] is not JsonArray)
-        {
-            return data;
-        }
-        var trimmed = new JsonObject();
-        foreach (var (key, value) in data)
-        {
-            trimmed[key] = key == "entry"
-                ? new JsonObject { ["id"] = entry["id"]?.DeepClone(), ["type"] = entry["type"]?.DeepClone(), ["locale"] = entry["locale"]?.DeepClone(), ["sys"] = entry["sys"]?.DeepClone() }
-                : value?.DeepClone();
-        }
-        return trimmed;
-    }
-
-    /// <summary>A tool's flag (dryRun, full, diff): a JSON boolean or absent; anything else is a usage problem, as on HTTP.</summary>
-    private static bool Flag(JsonNode? value, string name) => value switch
-    {
-        null => false,
-        JsonValue v when v.TryGetValue<bool>(out var flag) => flag,
-        _ => throw Fail.Usage(UsageReason.BadInput, $"'{name}' is true or false.", $"Send {name} as a JSON boolean, or leave it out."),
-    };
-
     private async Task<JsonObject> RunMappedAsync(Actor actor, McpServer server, string toolName, OperationDescriptor operation, JsonObject args, CancellationToken ct)
     {
         var input = (JsonObject)args.DeepClone();
-        var dryRun = Flag(Take(input, "dryRun"), "dryRun");
-        var confirmToken = (string?)Take(input, "confirmToken");
-        var full = toolName == "get_entry" && Flag(Take(input, "full"), "full");
-        var select = toolName == "get_entry" ? (string?)Take(input, "select") : null;
-        var diff = toolName == "get_changeset" && Flag(Take(input, "diff"), "diff");
-        var diffCursor = toolName == "get_changeset" ? (string?)Take(input, "diffCursor") : null;
+        var dryRun = AgentTools.Flag(AgentTools.Take(input, "dryRun"), "dryRun");
+        var confirmToken = (string?)AgentTools.Take(input, "confirmToken");
+        var extras = AgentTools.TakeExtras(toolName, input);
         var isRead = operation.Metadata.Effect == Effect.Read;
-        var needsConfirmation = !isRead && (operation.Metadata.Destructive || operation.Metadata.Effect is Effect.Publish or Effect.Destructive or Effect.External);
+        var needsConfirmation = AgentTools.AsksFirst(operation);
         if (!isRead && !dryRun && confirmToken is null && needsConfirmation)
         {
             return await ConfirmAsync(actor, server, toolName, operation, input, ct).ConfigureAwait(false);
@@ -336,30 +296,12 @@ public sealed partial class McpToolset
         {
             return await ConfirmAsync(actor, server, toolName, operation, input, ct).ConfigureAwait(false);
         }
-        var data = Serialize(operation, outcome.Result);
-        if (select is not null && data["fields"] is JsonObject fields)
-        {
-            var wanted = select.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
-            data["fields"] = new JsonObject(fields.Where(f => wanted.Contains(f.Key)).Select(f => KeyValuePair.Create(f.Key, f.Value?.DeepClone())));
-        }
-        else if (toolName == "get_entry" && !full)
-        {
-            data = (JsonObject)Truncate(data)!;
-        }
+        var data = AgentTools.ShapeEntry(Serialize(operation, outcome.Result), extras);
         if (!isRead)
         {
-            data = TrimWrite(data);
+            data = AgentTools.TrimWrite(data);
         }
-        if ((diff || diffCursor is not null) && _executor.Catalog.Find("changesets.diff") is { } diffOperation)
-        {
-            var diffInput = new JsonObject { ["changeset"] = input["changeset"]?.DeepClone() };
-            if (diffCursor is not null)
-            {
-                diffInput["cursor"] = diffCursor;
-            }
-            var changes = await RunAsync(actor, diffOperation, diffInput, false, null, ct).ConfigureAwait(false);
-            data["diff"] = Serialize(diffOperation, changes.Result);
-        }
+        await AgentTools.AddDiffAsync(_executor, actor, data, input["changeset"], extras, ct).ConfigureAwait(false);
         return outcome.DryRun ? new JsonObject { ["dryRun"] = true, ["confirmToken"] = outcome.ConfirmToken, ["result"] = data } : data;
     }
 
@@ -414,18 +356,7 @@ public sealed partial class McpToolset
         return await _executor.RunAsync(operation, value, new ExecutionOptions(actor, dryRun) { ConfirmToken = confirmToken }, ct).ConfigureAwait(false);
     }
 
-    private JsonObject Serialize(OperationDescriptor operation, object? result)
-    {
-        var node = result is null ? null : JsonSerializer.SerializeToNode(result, _executor.Catalog.ResultInfo(operation));
-        return node as JsonObject ?? new JsonObject { ["result"] = node };
-    }
-
-    private static JsonNode? Take(JsonObject input, string name)
-    {
-        var value = input[name];
-        input.Remove(name);
-        return value;
-    }
+    private JsonObject Serialize(OperationDescriptor operation, object? result) => AgentTools.Serialize(_executor, operation, result);
 
     private JsonObject WhoAmI(Actor actor) => new()
     {
@@ -477,46 +408,5 @@ public sealed partial class McpToolset
             ["site"] = site,
         };
         return result;
-    }
-
-    /// <summary>Long rich text shortened to a preview (as <c>aronia mcp</c> does), unless <c>full</c>.</summary>
-    private static JsonNode? Truncate(JsonNode? node) => node switch
-    {
-        JsonObject doc when doc["type"] is JsonValue t && (string?)t == "doc" && doc["content"] is JsonArray && doc.ToJsonString().Length is var length && length > TruncateAbove => new JsonObject
-        {
-            ["$truncated"] = true,
-            ["length"] = length,
-            ["preview"] = Preview(doc),
-        },
-        JsonObject obj => new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Truncate(p.Value)))),
-        JsonArray array => new JsonArray([.. array.Select(Truncate)]),
-        _ => node?.DeepClone(),
-    };
-
-    private static string Preview(JsonObject doc)
-    {
-        var text = new StringBuilder();
-        void Walk(JsonNode? n)
-        {
-            if (n is not JsonObject obj || text.Length > 280)
-            {
-                return;
-            }
-            if (obj["type"] is JsonValue t && (string?)t == "text")
-            {
-                text.Append((string?)obj["text"]);
-            }
-            foreach (var child in obj["content"] as JsonArray ?? [])
-            {
-                Walk(child);
-            }
-            if (obj["type"] is JsonValue b && (string?)b is "paragraph" or "heading" or "listItem")
-            {
-                text.Append(' ');
-            }
-        }
-        Walk(doc);
-        var s = text.ToString().Trim();
-        return s.Length > 280 ? s[..280] + "…" : s;
     }
 }

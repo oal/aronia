@@ -75,6 +75,9 @@ export const Confirmation: Story = { args: { initial: { conversation: conversati
 /** A refusal reaches the model and shows as the row's reason in words. */
 export const Refusal: Story = { args: { initial: { conversation: conversations["refused"]! } } };
 
+/** A step whose end nobody saw may have made its change, and another answer took this turn's place. */
+export const OutcomeUnknown: Story = { args: { initial: { conversation: conversations["unknown"]! } } };
+
 /** The turn stopped at the step limit: what it did stays, and it says how to go on. */
 export const StepLimit: Story = { args: { initial: { conversation: conversations["steps"]! } } };
 
