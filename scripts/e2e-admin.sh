@@ -110,6 +110,14 @@
 #      reload keeps; a heading changed elsewhere is edited on the page without a conflict; a refused edit is kept past its
 #      page, asked about by Exit and by closing the tab, and resolved in the editor; Exit lands back on the changeset's
 #      page; Norwegian and dark at phone width. Screenshots in artifacts/admin-shots/m22-a/. E2E_ONLY=m22a.
+#  19. Since M22-B (scripts/admin-shots.mjs m22bFlow): the admin assistant. The host again with a model: the scripted
+#      one (scripts/assistant-model.mjs, OpenAI's protocol on loopback). The panel opened from the top line beside the
+#      editor, a request streamed with its tool rows into the conversation's changeset (the shared draft untouched), the
+#      offer to work in it and the form following, a delete asked first (the card with the dry run) and applied, the
+#      conversation kept across a reload, the changeset's page from its card, Norwegian and dark, a phone's sheet, and
+#      New conversation abandoning the changeset. Screenshots in artifacts/admin-shots/m22-b/. E2E_ONLY=m22b.
+#      A real model instead: ARONIA_E2E_ADMIN_ASSISTANT_{ENDPOINT,MODEL,KEY} (OpenAI's protocol; private networks allowed,
+#      for a model on loopback), screenshots in artifacts/admin-shots/m22-b-live/. Keep those values in the environment.
 #
 # Playwright (playwright-core) and its headless Chromium are installed once into ARONIA_E2E_ADMIN_PLAYWRIGHT (default
 # ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright), never into the repository or globally. Everything the script starts is
@@ -126,6 +134,7 @@ PG_PORT="${ARONIA_E2E_ADMIN_PG_PORT:-55434}"
 CMS_PORT="${ARONIA_E2E_ADMIN_CMS_PORT:-5184}"
 OIDC_PORT="${ARONIA_E2E_ADMIN_OIDC_PORT:-3291}"
 WEB_PORT="${ARONIA_E2E_ADMIN_WEB_PORT:-3292}"
+MODEL_PORT="${ARONIA_E2E_ADMIN_MODEL_PORT:-3293}"
 PLAYWRIGHT="${ARONIA_E2E_ADMIN_PLAYWRIGHT:-${XDG_CACHE_HOME:-$HOME/.cache}/aronia/playwright}"
 PLAYWRIGHT_VERSION="1.65.0"
 STEP_UP_SECONDS=20
@@ -142,6 +151,7 @@ export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_NOLOGO=1
 CMS_PID=""
 OIDC_PID=""
 WEB_PID=""
+MODEL_PID=""
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 fail() { printf '\033[31mFAIL: %s\033[0m\n' "$*" >&2; exit 1; }
 ok() { printf '  ok: %s\n' "$*"; }
@@ -155,6 +165,7 @@ cleanup() {
   [[ -n "$CMS_PID" ]] && kill "$CMS_PID" 2>/dev/null && wait "$CMS_PID" 2>/dev/null
   [[ -n "$OIDC_PID" ]] && kill "$OIDC_PID" 2>/dev/null && wait "$OIDC_PID" 2>/dev/null
   [[ -n "$WEB_PID" ]] && kill "$WEB_PID" 2>/dev/null && wait "$WEB_PID" 2>/dev/null
+  [[ -n "$MODEL_PID" ]] && kill "$MODEL_PID" 2>/dev/null && wait "$MODEL_PID" 2>/dev/null
   "$CONTAINER_CLI" rm -f -v "$CONTAINER" >/dev/null 2>&1
   [[ $status -ne 0 ]] && echo "Logs and screenshots are in $WORK (cms.log, oidc.log, web.log, browser.log, shots/)." >&2
   exit $status
@@ -274,7 +285,36 @@ E2E_PHASE=four-eyes E2E_HOST="$CMS" E2E_INVITATION="$INVITATION" E2E_APPROVAL="$
   E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser-four-eyes.log" >&2) || fail "the four-eyes run failed"
 fi
 
-printf '\n\033[32mThe admin E2E passed: a person signed in with a passkey and landed on Home, opened the approval URL an assistant got, saw the rendered diff, stepped up and approved; the changeset published; an edit after an approval showed it dropped; Settings and sign-out work; the entry editor autosaves, adds and moves components, uploads in place, shows conflicts and leases; it adds a locale, translates with Copy, restores from the history, discards, resolves a conflict marker, works in a changeset and creates an entry from a picker; it edits rich text; the preview pane shows the page beside the form, follows edits and links regions and fields both ways; the Content section tree moves pages by keyboard, drag and Move to…, makes child pages, lists types with filters, deletes and restores, works in a changeset; the preview shows an unpublished image, keeps two tabs on their own layers and works from another site; the media library uploads dropped files with their progress and refusals from the core, the focal point moves by keyboard, where used and the asset picker show, Ctrl-K searches and opens a pasted address, and a delete warns about the pages it hides; changesets are created, filled, scheduled in a time zone and published after a dry run, a changeset an agent wrote is reviewed, edited and published, Request review moves a shared draft that needs approval into a changeset, and shared-draft-only entries are added to a changeset from the library and the tree; People invites, sets roles (configuration'"'"'s read-only), shows the core'"'"'s refusals, disables and enables; a person invited in Norwegian goes the whole way in Norwegian and her changeset is approved and published; keyboard only, reflow at 320 and 640 px and reduced motion hold; four-eyes keeps an author from approving and another person approves; an author limited to one section from People sees the rest of the tree and its pages read-only; text the front end does not mark finds its field from its stega mark, the page follows the form and plain text is edited on the page; a changeset opens in full screen, the site is walked and edited there and Exit returns; every page is axe and CSP clean in English and Norwegian, light and dark (screenshots in artifacts/admin-shots/m16, m12-a, m12-b, m12-b2, m13-a, m13-b, m14-a, m14-b, m15-a, m15-b, m17-a, m17-b, m17-c and m22-a).\033[0m\n'
+if phase_runs m22b; then
+step "The assistant: the host again with a model"
+kill "$CMS_PID" 2>/dev/null; wait "$CMS_PID" 2>/dev/null || true
+CMS_PID=""
+if [[ -n "${ARONIA_E2E_ADMIN_ASSISTANT_ENDPOINT:-}" ]]; then
+  ASSISTANT_LIVE=1
+  MODEL_ENV=(
+    "Aronia__Assistant__Models__default__Endpoint=$ARONIA_E2E_ADMIN_ASSISTANT_ENDPOINT"
+    "Aronia__Assistant__Models__default__Model=${ARONIA_E2E_ADMIN_ASSISTANT_MODEL:?set the model name}"
+    "Aronia__Assistant__Models__default__ApiKey=${ARONIA_E2E_ADMIN_ASSISTANT_KEY:-none}"
+  )
+else
+  ASSISTANT_LIVE=0
+  node scripts/assistant-model.mjs "$MODEL_PORT" >"$WORK/model.log" 2>&1 &
+  MODEL_PID=$!
+  for _ in $(seq 1 40); do curl -fsS -o /dev/null "http://127.0.0.1:$MODEL_PORT/health" 2>/dev/null && break; sleep 0.25; done
+  MODEL_ENV=("Aronia__Assistant__Models__default__Endpoint=http://127.0.0.1:$MODEL_PORT/v1" Aronia__Assistant__Models__default__Model=scripted Aronia__Assistant__Models__default__ApiKey=scripted)
+fi
+(
+  cd samples/Example.Cms
+  exec env "${HOST_ENV[@]}" "${MODEL_ENV[@]}" Aronia__Assistant__Models__default__Protocol=openai Aronia__Assistant__Models__default__AllowPrivateNetwork=true \
+    Aronia__Assistant__DailyBudget=5000000 dotnet run --no-build --no-launch-profile
+) >"$WORK/cms-assistant.log" 2>&1 &
+CMS_PID=$!
+for _ in $(seq 1 120); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$CMS_PID" 2>/dev/null || { tail -30 "$WORK/cms-assistant.log" >&2; fail "the host exited"; }; sleep 0.5; done
+E2E_PHASE=assistant E2E_ASSISTANT_LIVE="$ASSISTANT_LIVE" E2E_HOST="$CMS" E2E_INVITATION="$INVITATION" E2E_APPROVAL="$APPROVAL" E2E_CHANGESET="$CHANGESET" E2E_DEV_TOKEN="$DEV_TOKEN" E2E_USER_TOKEN="$USER_TOKEN" \
+  E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser-assistant.log" >&2) || fail "the assistant run failed"
+fi
+
+printf '\n\033[32mThe admin E2E passed: a person signed in with a passkey and landed on Home, opened the approval URL an assistant got, saw the rendered diff, stepped up and approved; the changeset published; an edit after an approval showed it dropped; Settings and sign-out work; the entry editor autosaves, adds and moves components, uploads in place, shows conflicts and leases; it adds a locale, translates with Copy, restores from the history, discards, resolves a conflict marker, works in a changeset and creates an entry from a picker; it edits rich text; the preview pane shows the page beside the form, follows edits and links regions and fields both ways; the Content section tree moves pages by keyboard, drag and Move to…, makes child pages, lists types with filters, deletes and restores, works in a changeset; the preview shows an unpublished image, keeps two tabs on their own layers and works from another site; the media library uploads dropped files with their progress and refusals from the core, the focal point moves by keyboard, where used and the asset picker show, Ctrl-K searches and opens a pasted address, and a delete warns about the pages it hides; changesets are created, filled, scheduled in a time zone and published after a dry run, a changeset an agent wrote is reviewed, edited and published, Request review moves a shared draft that needs approval into a changeset, and shared-draft-only entries are added to a changeset from the library and the tree; People invites, sets roles (configuration'"'"'s read-only), shows the core'"'"'s refusals, disables and enables; a person invited in Norwegian goes the whole way in Norwegian and her changeset is approved and published; keyboard only, reflow at 320 and 640 px and reduced motion hold; four-eyes keeps an author from approving and another person approves; an author limited to one section from People sees the rest of the tree and its pages read-only; text the front end does not mark finds its field from its stega mark, the page follows the form and plain text is edited on the page; a changeset opens in full screen, the site is walked and edited there and Exit returns; the assistant streams a request into its changeset, asks before a delete, keeps its conversation and abandons its changeset on New conversation; every page is axe and CSP clean in English and Norwegian, light and dark (screenshots in artifacts/admin-shots/m16, m12-a, m12-b, m12-b2, m13-a, m13-b, m14-a, m14-b, m15-a, m15-b, m17-a, m17-b, m17-c, m22-a and m22-b).\033[0m\n'
 if [[ "${ARONIA_E2E_ADMIN_KEEP:-0}" == "1" ]]; then
   echo "The host stays at $CMS (Ctrl-C stops it). The tour again: E2E_HOST=$CMS node scripts/admin-shots.mjs $PLAYWRIGHT $WORK"
   wait "$CMS_PID"

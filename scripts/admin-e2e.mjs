@@ -18,7 +18,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { crossSiteFlow, editorFlow, fourEyesFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, pageEditFlow, pageFollowsFlow, seed, sessionToken, stegaFlow, tour, editorTour, sectionsTour } from "./admin-shots.mjs";
+import { crossSiteFlow, editorFlow, fourEyesFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, pageEditFlow, pageFollowsFlow, seed, sessionToken, stegaFlow, tour, editorTour, sectionsTour } from "./admin-shots.mjs";
 
 const [pwDir, work] = process.argv.slice(2);
 const env = (name) => process.env[name] ?? fail(`${name} isn't set`);
@@ -48,6 +48,10 @@ const m18cOut = join(repo, "artifacts/admin-shots/m18-c");
 const m20dOut = join(repo, "artifacts/admin-shots/m20-d");
 const m21bOut = join(repo, "artifacts/admin-shots/m21-b");
 const m22aOut = join(repo, "artifacts/admin-shots/m22-a");
+// E2E_PHASE=assistant: M22-B's assistant, after e2e-admin.sh restarts the host with a model (the scripted one, or a real
+// one with E2E_ASSISTANT_LIVE=1, whose shots go to m22-b-live).
+const assistantLive = process.env.E2E_ASSISTANT_LIVE === "1";
+const m22bOut = join(repo, assistantLive ? "artifacts/admin-shots/m22-b-live" : "artifacts/admin-shots/m22-b");
 // E2E_PHASE=cross-site: only the preview on another site, with the session and article a main pass saved (e2e-admin.sh
 // runs it after restarting the host with its preview site on 127.0.0.1). E2E_ONLY=m14a skips the earlier milestones'
 // tours and flows (the sign-in, approval, seed and entry editor still run): a quicker loop while working on M14-A
@@ -87,6 +91,19 @@ if (phase === "four-eyes") {
     const noraPasskeys = JSON.parse(readFileSync(join(work, "nora-passkeys.json"), "utf8"));
     const files = await fourEyesFlow({ browser, host, storageState: join(work, "state-cross-site.json"), out: m15bOut, dev: devToken, passkeys, noraPasskeys });
     writeFileSync(join(work, "shots-four-eyes.txt"), files.join("\n"));
+  } catch (error) {
+    failed = true;
+    console.error(`admin-e2e: FAIL: ${error?.stack ?? error}`);
+  } finally {
+    await browser.close();
+  }
+  process.exit(failed ? 1 : 0);
+}
+if (phase === "assistant") {
+  try {
+    const saved = JSON.parse(readFileSync(join(work, "tour.json"), "utf8"));
+    const files = await m22bFlow({ browser, host, storageState: join(work, "state-cross-site.json"), out: m22bOut, dev: devToken, article: saved.article, live: assistantLive });
+    writeFileSync(join(work, "shots-assistant.txt"), files.join("\n"));
   } catch (error) {
     failed = true;
     console.error(`admin-e2e: FAIL: ${error?.stack ?? error}`);

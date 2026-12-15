@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { authoringFor, previewResolverFor, uploaderFor } from "../src/api.js";
 import { AppProvider, AppRoot, type AppServices } from "../src/app.js";
+import { assistantClientFor, type AssistantConfig } from "../src/assistant/wire.js";
 import type { UiLanguage } from "../src/i18n/i18n.js";
 import { Session, type SessionEnvironment } from "../src/session.js";
 
@@ -24,8 +25,17 @@ export interface Call {
   confirmToken: string | null;
 }
 
-/** A response: its status, JSON body and any extra headers (a dry run's `aronia-confirm-token`). */
-export type Answer = { status: number; body: Json; headers?: { [name: string]: string } } | undefined;
+/**
+ * One step of a scripted assistant turn: an event the host streams (`event` and its JSON `data`), or a promise the stream
+ * waits on before going on (a test holds the turn there, as a model that is still thinking).
+ */
+export type TurnStep = { event: string; data: Json } | { wait: Promise<unknown> };
+
+/**
+ * A response: its status, JSON body and any extra headers (a dry run's `aronia-confirm-token`); or an assistant turn's
+ * event stream (`events`), sent as server-sent events step by step. A stream stops when the request is aborted.
+ */
+export type Answer = { status: number; body: Json; headers?: { [name: string]: string } } | { status: 200; events: readonly TurnStep[]; body?: never } | undefined;
 
 /** Answers a call, now or later (a promise lets a test hold a response back). */
 export type Handler = (call: Call) => Answer | Promise<Answer>;
@@ -60,6 +70,8 @@ function defaults(call: Call): Answer {
       return { status: 200, body: { items: [], next: null } };
     case `${BASE}/entries`:
       return { status: 200, body: { items: [], next: null } };
+    case `${BASE}/assistant`:
+      return { status: 200, body: { on: true, off: null, models: ["default"], defaultModel: "default", budget: null } };
     default:
       return undefined;
   }
@@ -95,6 +107,7 @@ export function fakeHost(handle: Handler) {
     }
     if (url.pathname === "/auth/signout") return new Response(null, { status: 204 });
     const answer = (await handle(call)) ?? defaults(call);
+    if (answer && "events" in answer) return stream(answer.events, init?.signal ?? null);
     return answer ? json(answer.status, answer.body, answer.headers) : json(404, { code: "not_found", title: "Not found", status: 404, reason: "operation" });
   };
   const env: SessionEnvironment = {
@@ -104,6 +117,36 @@ export function fakeHost(handle: Handler) {
     navigate: (url) => navigated.push(url),
   };
   return { calls, navigated, env, fetch: fetchImpl };
+}
+
+/** A scripted turn as server-sent events, written step by step; aborting the request ends it with an AbortError. */
+function stream(steps: readonly TurnStep[], signal: AbortSignal | null): Response {
+  const encoder = new TextEncoder();
+  const aborted = () => new DOMException("The turn was stopped.", "AbortError");
+  if (signal?.aborted) throw aborted();
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      let stopped = false;
+      const onAbort = () => {
+        stopped = true;
+        controller.error(aborted());
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      for (const step of steps) {
+        if (stopped) return;
+        if ("wait" in step) {
+          await Promise.race([step.wait, new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }))]);
+          continue;
+        }
+        controller.enqueue(encoder.encode(`event: ${step.event}\ndata: ${JSON.stringify(step.data)}\n\n`));
+        // A step at a time, as a model streams.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      signal?.removeEventListener("abort", onAbort);
+      if (!stopped) controller.close();
+    },
+  });
+  return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
 }
 
 /** A JSON response; a string body with its own content type (an image's SVG, say) goes as it is. */
@@ -118,6 +161,8 @@ export interface RenderOptions {
   browserLanguages?: readonly string[];
   /** The languages the host ships (default both). */
   languages?: readonly UiLanguage[];
+  /** `aronia-config`'s assistant (default none: the host doesn't have it on). */
+  assistant?: AssistantConfig | null;
 }
 
 export type FakeHost = ReturnType<typeof fakeHost>;
@@ -128,11 +173,12 @@ export function servicesFor(host: FakeHost, options: RenderOptions = {}): AppSer
   return {
     session,
     api: authoringFor(session, host.fetch),
-    config: { previewUrl: options.previewUrl ?? null, languages: options.languages ?? ["en", "nb"] },
+    config: { previewUrl: options.previewUrl ?? null, languages: options.languages ?? ["en", "nb"], assistant: options.assistant ?? null },
     navigate: host.env.navigate,
     browserLanguages: options.browserLanguages ?? ["en-US"],
     upload: uploaderFor(session, host.fetch),
     resolvePreview: previewResolverFor(host.fetch),
+    assistant: assistantClientFor(session, host.fetch),
   };
 }
 

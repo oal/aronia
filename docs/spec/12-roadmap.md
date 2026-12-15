@@ -216,7 +216,8 @@ watch its work in ([08](08-agents.md#the-admin-assistant-m22), [13](13-admin.md#
 done. M22-B's changes in the core are built (`[McpTool]`'s `Assistant` and `list_tree`, `assistant.use`, the person's own
 leases not counting, `[PersonalData]` withheld, `changesets.list`'s `authorClient`, `AssistantRules`, the `assistant` rate
 policy), and so is the package (`Aronia.Assistant`: the endpoint, the loop, both clients, usage and budgets,
-`ScriptedChatClient`); the panel and M22-C are next.
+`ScriptedChatClient`), and so is the panel in the admin (`packages/admin/src/assistant`, the `m22b` flow on a scripted
+model); M22-C is next.
 
 | # | Phase | Contents | Done when |
 |---|---|---|---|

@@ -11,6 +11,8 @@ import { SiteSwitcher } from "./SiteSwitcher.js";
 import { WorkingInClosed, WorkingInLeft, WorkingInSwitch, useWorkingState } from "./WorkingIn.js";
 import { GlobalSearch } from "./CommandPalette.js";
 import { Button } from "./ui.js";
+import { AssistantButton, AssistantPanel } from "../assistant/AssistantPanel.js";
+import { useAssistant } from "../assistant/AssistantProvider.js";
 
 export { initials } from "./PersonMenu.js";
 export { useBreadcrumbs, useFoldedRail, type Crumb } from "./frame.js";
@@ -25,7 +27,8 @@ function sectionOf(pathname: string) {
  * The frame of every page (docs/spec/13-admin.md#look-and-layout): a skip link; the blackberry sidebar with the mark, the site
  * switcher, the sections and the person at its foot (an icon rail when a page folds it; on a phone, the sections as a
  * tab bar at the bottom with More for the rest); the top line with the breadcrumbs, the working-in switch as the
- * changeset frame and global search; the page itself in `main`.
+ * changeset frame, global search and the assistant's button; the page itself in `main`; the assistant's panel docked on
+ * the right when it is open (docs/spec/13-admin.md#the-assistant-m22).
  */
 export function Shell() {
   // The full-screen preview (M22-A) draws nothing of the admin's frame: the site and its bar only.
@@ -46,6 +49,7 @@ export function Frame({ children }: { children: ReactNode }) {
   const access = useAccess();
   const { changeset } = useWorkingIn();
   const { writable } = useWorkingState();
+  const assistant = useAssistant();
   const [moreOpen, setMoreOpen] = useState(false);
   const [folds, setFolds] = useState(0);
   const [crumbs, setCrumbs] = useState<readonly Crumb[] | null>(null);
@@ -78,7 +82,7 @@ export function Frame({ children }: { children: ReactNode }) {
   const layer = changeset === null ? "shared" : writable ? "changeset" : "closed";
   return (
     <ShellContext.Provider value={controls}>
-      <div className="app" data-rail={folds > 0 ? "folded" : undefined} data-layer={layer}>
+      <div className="app" data-rail={folds > 0 ? "folded" : undefined} data-layer={layer} data-assistant={assistant.open ? "open" : undefined}>
         <a className="skip-link" href="#main">
           {t("shell.skip")}
         </a>
@@ -121,6 +125,7 @@ export function Frame({ children }: { children: ReactNode }) {
             <div className="header-end">
               <WorkingInSwitch />
               <GlobalSearch />
+              <AssistantButton />
             </div>
             <WorkingInClosed />
             <WorkingInLeft />
@@ -129,6 +134,7 @@ export function Frame({ children }: { children: ReactNode }) {
             {children}
           </main>
         </div>
+        <AssistantPanel />
         {moreOpen ? <MoreSheet ref={sheetRef} extra={sections.filter((s) => !s.phone)} /> : null}
       </div>
     </ShellContext.Provider>

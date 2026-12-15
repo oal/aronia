@@ -991,7 +991,7 @@ admin's own, useful without the assistant.
 
 ## The assistant (M22)
 
-*Designed, not built.* The admin's side of the assistant in [08](08-agents.md#the-admin-assistant-m22). Shown only when
+*M22-B's panel is built; full screen and pointing are M22-C.* The admin's side of the assistant in [08](08-agents.md#the-admin-assistant-m22). Shown only when
 the host has it on (`aronia-config`'s `assistant`: the models' names, the budget unit) and `access.mine` lists
 `assistant.use`. No rule lives here: the panel shows what the turns' events say.
 
@@ -1025,7 +1025,8 @@ the host has it on (`aronia-config`'s `assistant`: the models' names, the budget
   editor) starts pointing; the chosen element shows as a chip in the box ("*Hero heading* on *Spring sale*"), removable,
   sent with the next message.
 - **Kept** in `sessionStorage` per user (`aronia:assistant:{user id}`): the conversation, the model and the changeset.
-  Signing out forgets every user's in the browser, as for the recent entries. A duplicated tab starts with a copy (the
+  Signing out forgets every user's in the browser's open tabs, as for the recent entries; a tab another person signs in
+  to drops what it shows and the turn on its way. A duplicated tab starts with a copy (the
   browser copies `sessionStorage`) and goes on as a conversation of its own in the same changeset; the transcript is
   the tab's, the changeset shared.
 - **Budget.** The panel shows what is left today when the host has a budget, and says when it is spent.
@@ -1035,6 +1036,42 @@ the host has it on (`aronia-config`'s `assistant`: the models' names, the budget
 - **Tests.** Stories for the panel's states (empty, streaming, a tool row, a refusal, a confirmation, the changeset
   card, budget spent, pointing) on the fake host with a scripted event stream; Vitest for the conversation's storage,
   the events' handling and the refresh of an open form; the `m22` flow in `e2e-admin.sh` ([08](08-agents.md#tests)).
+
+*As built (M22-B, the panel):* `packages/admin/src/assistant`. `wire.ts` is the one module that knows the endpoint
+(`GET /assistant`, the turn's server-sent events read as they arrive, the session token as for every other call, one
+retry after a 401); `conversation.ts` keeps the conversation (as the host returned it, sent back unchanged: the
+`messages` event replaces it, never appends) and reads the transcript from it, a person's messages that joined after a
+turn that failed before answering shown one by one; `AssistantProvider.tsx` runs turns; `AssistantPanel.tsx` and
+`parts.tsx` draw them. Where it differs from the above:
+
+- **Starting** has no **Options**: the model is a choice on the empty conversation when the host names more than one,
+  and the changeset is always the conversation's own. Choosing an open changeset to work in is M22-C's, with full screen.
+- **Preview** on the changeset card opens the full-screen preview at the changeset's first page (as the changeset's own
+  page does, `changesetPreviewPage`), when the host has a preview site.
+- **The changeset's first write** shows **Work in it** / **Not now** at the top of the panel; Work in it sets the tab's
+  working-in. The open form reads its entry again on a `wrote` event for its entry, locale and layer
+  (`useAssistantLink` in `EntryEditor`).
+- **Context** is the route, the open entry, its type, locale and layer, the site, the admin's language, the person, the
+  date and the time zone, as structured values only; the full-screen page and what was pointed at come with M22-C.
+- A turn refused before its stream starts puts the message back in the box, before whatever was typed since. A turn cut
+  short (**Stop**, a connection that broke off, a page reloaded under it) sends no conversation back, so the model
+  doesn't remember it and reads the changeset again when asked. The panel names the changes the turn finished (from its
+  tool events), and a step that was still running as not known, since it may have made its change; they stay in the
+  changeset. The message goes back into the box only when no tool step had started. A confirmation stays (in the tab and
+  in `sessionStorage`) until a conversation from the host replaces it, so an answer that fails or is stopped can be sent
+  again. Focus moves to the confirmation's heading when it appears and back to the box after Apply or Don't, and to the
+  notice when the assistant turns out off or the budget spent. The log is `aria-live="off"`; a status line says the
+  answer once it is complete. A finished or empty changeset is left without asking on **New conversation**.
+- A message sent while another answer runs (in another tab, say: [08](08-agents.md#one-turn-at-a-time)) is refused in the
+  panel's words and goes back into the box; a turn another one took the place of, and one whose person lost
+  `assistant.use`, end with a line saying so. A step whose end nobody saw (`outcomeUnknown`) is shown as not known, never
+  as refused: it may have made its change. Calls the model made after the one that asks show as waiting, and run in
+  their own rows once it is answered.
+- The confirmation of a module's own tool shows what the tool was given and what its trial run answered, and says it may
+  change things outside the changeset.
+- A status line says how a turn ended when it wasn't an answer. On a phone the page behind the panel is inert.
+- The `m22b` flow in `e2e-admin.sh` runs the panel on the real host with a scripted model on loopback
+  (`scripts/assistant-model.mjs`, OpenAI's protocol); the `m22` flow above, with full screen, is M22-C's.
 
 ## Content
 

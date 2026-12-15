@@ -807,8 +807,8 @@ To use it from Claude Code, add a `.mcp.json` beside `aronia.json` (see AGENTS.m
 
 ## The admin assistant (M22)
 
-*M22-B's host side is built (`Aronia.Assistant`: the endpoint, the loop, the clients, usage and budgets); the admin's
-panel is next.* An agent built into the admin, for editors who don't bring an assistant of their own: they ask
+*M22-B is built (`Aronia.Assistant`: the endpoint, the loop, the clients, usage and budgets; the admin's panel,
+[13](13-admin.md#the-assistant-m22)); full screen and pointing are M22-C.* An agent built into the admin, for editors who don't bring an assistant of their own: they ask
 in words, it does the content work in a changeset, and they review and publish it. It is optional
 (`Aronia.Assistant`), runs in the host on a model the host configures, and keeps no conversations
 ([ADR 0034](../adr/0034-the-admin-assistant-runs-in-the-host.md)). It acts as the person, through a client of its own,

@@ -55,6 +55,7 @@ import { rightsFor, writes } from "../model/rights.js";
 import { PublishChangesetDialog } from "../pages/changeset/PublishChangeset.js";
 import { rememberRecent } from "../model/recent.js";
 import { builtInLabel } from "../components/fieldLabels.js";
+import { useAssistantLink } from "../assistant/AssistantProvider.js";
 
 /** The page: reads the model and the entry, then opens the form for its locale and layer. */
 export function EntryEditorPage({ id, search }: { id: string; search: EditorSearch }) {
@@ -526,6 +527,9 @@ function Editor({
     }, REFRESH_MS);
     return () => clearInterval(timer);
   }, [session, reread]);
+  // The assistant (M22): the form's entry goes into each turn's context, and its writes to this entry at this layer make
+  // the form read the draft again (what is typed is kept and rebased, as for a colleague's changes).
+  useAssistantLink({ entry: target.entry, type: type.key, locale: target.locale, changeset: target.changeset }, () => void reread());
   // Taking over (or back): the other person may have written meanwhile, so the form reads the draft again first.
   const takeOver = useCallback(() => lease.takeOver().then(reread), [lease, reread]);
 

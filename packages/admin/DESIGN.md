@@ -378,6 +378,22 @@ by the text, `spark` among them.
 - **A choice of how something reaches a person** (`DeliveryChoice`): compact radio cards (`.radio-card.radio-compact`)
   under a field label, each with its consequence as the description.
 
+### The assistant's panel (M22-B)
+- **The button** (`.assistant-button`): beside Search on the top line, a spark icon and "Assistant"; icon only at phone
+  width; `--accent-soft` while the panel is open (`aria-expanded`).
+- **The panel** (`.assistant`): a third column of the frame's grid, 400 px (`--assistant-width`), from 1200 px; fixed
+  over the page's right edge with `--shadow-lg` below that; a sheet over everything (inset 0) at phone width. Its head
+  holds the title, New conversation (quiet) and the close button.
+- **The changeset card** (`.assistant-changeset`): a 3 px edge in the changeset's colour (`--cs`, as the working-in
+  switch), its title in ink 600, the count in `--text-2`, Open and Preview as small buttons.
+- **The log** (`.assistant-log`, `role="log"`): the person's messages right-aligned on `--accent-soft`; the assistant's
+  text as rich text, flush left; tool rows (`.assistant-tool`) in `--text-sm` with an outcome icon, the entry as a link;
+  a refusal or an expired confirmation in `--attn`.
+- **The confirmation card** (`.assistant-confirm`): `--attn`'s edge, the dry run as a short list, Apply (primary) and
+  Don't.
+- **The box** (`.assistant-compose`): a textarea in a bordered box that takes the focus ring, the keys and the budget
+  left under it in `--text-3`, Send or Stop at its end.
+
 ## Do's and Don'ts
 
 ### Do:

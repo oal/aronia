@@ -178,3 +178,16 @@ body {
   align-items: center;
   gap: var(--space-3);
 }
+/* The assistant's panel on its own: as tall as it is docked, beside its button. */
+.story-assistant {
+  display: grid;
+  grid-template-columns: 1fr 400px;
+  gap: var(--space-4);
+  align-items: start;
+  height: 720px;
+}
+.story-assistant > .assistant {
+  position: relative;
+  height: 720px;
+  border: 1px solid var(--border);
+}

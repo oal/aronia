@@ -69,7 +69,13 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   the session and rights read again before every step (`AssistantTurn.StepAsync`), `PendingConfirmations` that answer a
   resent Apply from what the first did; every way a turn ends answers its open tool calls). What both MCP servers' host side
   and the assistant do to a tool's input and result is `AgentTools` (`Aronia.AspNetCore`). Its tests are `tests/Aronia.IntegrationTests/Assistant` on
-  `ScriptedChatClient` (`Aronia.Testing`), never a provider. The panel and M22-C are next.
+  `ScriptedChatClient` (`Aronia.Testing`), never a provider.
+  The panel is `packages/admin/src/assistant` (`wire.ts` is the
+  only module that knows the endpoint; the conversation is kept as the host returned it and sent back unchanged); its
+  stories and tests script turns with `testing/assistantScript.ts` and `assistantFixtures.ts` (`assistantHost()`), and
+  `E2E_ONLY=m22b` runs it on the real host with `scripts/assistant-model.mjs`, a scripted OpenAI-compatible model on
+  loopback (`ARONIA_E2E_ADMIN_ASSISTANT_{ENDPOINT,MODEL,KEY}` point it at a real one instead; keep those in the
+  environment, never in a file). M22-C is next.
 
 ## Build and test
 

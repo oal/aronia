@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import type { PreviewResolver, Uploader } from "./api.js";
+import type { AssistantClient } from "./assistant/wire.js";
+import { AssistantProvider } from "./assistant/AssistantProvider.js";
 import type { AdminConfig } from "./config.js";
 import { I18nProvider, isUiLanguage, type UiLanguage } from "./i18n/i18n.js";
 import { pickLanguage } from "./i18n/language.js";
@@ -21,6 +23,8 @@ export interface AppServices {
   upload: Uploader;
   /** Resolves a path the preview shows to its entry (the Query API with the pane's preview token); a test passes a fake. */
   resolvePreview: PreviewResolver;
+  /** The assistant's endpoints (M22); a test passes the fake host's. */
+  assistant: AssistantClient;
 }
 
 const AppContext = createContext<AppServices | null>(null);
@@ -279,13 +283,15 @@ export function useWorkingIn(): WorkingIn {
   return useContext(WorkingInContext);
 }
 
-/** Everything the pages share below the query client: the UI language, the chosen site and where edits go. */
+/** Everything the pages share below the query client: the UI language, the chosen site, where edits go and the assistant. */
 export function AppRoot({ children }: { children: ReactNode }) {
   const lang = useUiLanguage();
   return (
     <I18nProvider lang={lang}>
       <SiteProvider>
-        <WorkingInProvider>{children}</WorkingInProvider>
+        <WorkingInProvider>
+          <AssistantProvider>{children}</AssistantProvider>
+        </WorkingInProvider>
       </SiteProvider>
     </I18nProvider>
   );

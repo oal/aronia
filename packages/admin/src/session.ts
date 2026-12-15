@@ -1,6 +1,7 @@
 // The page's session (ADR 0025): the host's sign-in pages keep the session in an HttpOnly cookie; the page asks
 // POST /auth/session/token for a short-lived bearer token bound to it, refreshes it before it expires, and signs
 // out through POST /auth/signout with the session's CSRF value. Without a session it goes to /auth/signin?return=.
+import { forgetConversations } from "./assistant/conversation.js";
 import { forgetRecent } from "./model/recent.js";
 import { forgetWorkingIn } from "./model/workingIn.js";
 
@@ -147,11 +148,12 @@ export class Session {
 
   /**
    * Signs out: what this browser remembers for the person goes first (the palette's recent entries, the changeset the
-   * tab works in), then the host ends the session and expires its tokens, and the browser goes to the sign-in page.
+   * tab works in, the assistant's conversations), then the host ends the session and expires its tokens, and the browser goes to the sign-in page.
    */
   async signOut(): Promise<void> {
     forgetRecent();
     forgetWorkingIn();
+    forgetConversations();
     const csrf = this.current?.csrf ?? (await this.refresh()).csrf;
     const response = await this.env.fetch("/auth/signout", {
       method: "POST",
