@@ -795,8 +795,8 @@ instead of repeating its fields; `get_entry` reads them. The input schemas carry
 API reads whole entries. The v0 gap phase added `get_history`, `get_version` and `restore_version` (the catalog's
 `[McpTool]` on `entries.versions`, `entries.getVersion` and `entries.restoreVersion`; a restore goes to the agent's
 per-client changeset unless told otherwise). M11-C added `search` (`entries.search`: full text over the agent's
-view, drafts included) and `diff_versions` (`entries.diff`), through the catalog's `[McpTool]`, in both servers. Not
-yet: `list_tree`, `resolve_url`, `view_media`, resources and MCP tasks. `request_review` came with M8-B2 (above; `aronia mcp` opens the
+view, drafts included) and `diff_versions` (`entries.diff`), through the catalog's `[McpTool]`, in both servers. M22-B added `list_tree` (`sites.tree`). Not
+yet: `resolve_url`, `view_media`, resources and MCP tasks. `request_review` came with M8-B2 (above; `aronia mcp` opens the
 approval page through URL elicitation when its host declares `elicitation.url`, else returns the URL). M6-A added `upload_asset` (a file from the
 project folder, the file-reference rule applied: uploaded unless the host has it, then an asset entry created with its
 alt text in the agent's target, returned with its blob; upload from a URL is not built). Server instructions are the
@@ -841,8 +841,8 @@ builder.AddAronia(cms => cms
 }
 ```
 
-- **Models** are named; the first is the default, and the person picks one when starting a conversation (the panel
-  shows the names). Each has a `Protocol` (`anthropic`: the Messages API; `openai`: Chat Completions, also Azure
+- **Models** are named; the default is the one named `default`, else the first by name, and the person picks one when
+  starting a conversation (the panel shows the names). Each has a `Protocol` (`anthropic`: the Messages API; `openai`: Chat Completions, also Azure
   OpenAI, OpenRouter, Ollama and vLLM), an `Endpoint` (the protocol's public one when left out), a `Model`, an `ApiKey`
   and optional `Effort`, `MaxOutputTokens`, `Weights` ([Limits and cost](#limits-and-cost)) and
   `AllowPrivateNetwork`. Keys come from configuration (user secrets, environment variables, a vault provider), are
@@ -881,8 +881,8 @@ causes is an operation through the executor), and it is not in `authoring.v1.jso
   "context": {
     "route": "/admin/entries/01J…",
     "entry": "01J…", "locale": "nb", "layer": "01J…",
-    "page": { "site": "main", "path": "/nyheter/var" },
-    "pointed": { "entry": "01J…", "locale": "nb", "path": "title", "value": "Vårsalget er her" },
+    "page": { "site": "main", "path": "/nyheter/var", "locale": "nb", "entry": "01J…" },
+    "pointed": { "entry": "01J…", "locale": "nb", "path": "title", "changeset": "01J…" },
     "today": "2027-03-04", "timeZone": "Europe/Oslo"
   },
   "confirmation": { "toolCall": "toolu_…", "apply": true }
@@ -894,10 +894,13 @@ causes is an operation through the executor), and it is not in `authoring.v1.jso
   checks it on every write as any write's target is checked (`ChangesetRules.ForWriteAsync`), so a changeset the
   person may not write is refused, whatever the browser sent. `confirmation` answers the last turn's `confirm` and is
   sent without `message`.
+- `context` is what the admin knows of where the person is (the route, the open entry, the layer and locale, the
+  preview's page with its locale and entry). `pointed` is only a reference to the element pointed at (entry, locale,
+  field path and the changeset the page showed, null for the shared drafts): the host reads the field's label and value
+  itself, as the person's assistant ([below](#context-from-the-admin)).
 - **What the host checks** in `messages`: its shape (alternating turns, every tool call answered, only the roles and
   block kinds the protocol has), the body against `Aronia:Authoring:MaxRequestBytes`, and its size against
-  `MaxConversationTokens` (over it: `conversationTooLong`, and the panel offers to continue in a new conversation that
-  starts from a summary). The history comes from the browser and is not trusted beyond being the model's context: what
+  `MaxConversationTokens` (over it: `conversationTooLong`, and the panel offers to start a new conversation). The history comes from the browser and is not trusted beyond being the model's context: what
   the assistant may do is the actor's, never something the history says.
 - **Events:** `text` (a piece of the model's answer), `tool` (the tool, its input, then its outcome or the problem's
   `reason`), `wrote` (entry, locale and changeset, for the admin's refreshes), `changeset` (the conversation's, when the
@@ -944,7 +947,7 @@ where this section was silent or differs:
   returns a conversation that ends in the person's message. The next turn's message joins that message rather than
   following it, so the conversation still alternates and goes on.
 - **The stream.** The built-in clients fail a call whose stream sends nothing, not even a keep-alive, for
-  `Aronia:Assistant:StreamIdleTimeout` (90 s). `RequestTimeout` (120 s) covers only the wait for the response's headers.
+  `Aronia:Assistant:StreamIdleTimeout` (90 s). `RequestTimeout` (5 minutes) covers only the wait for the response's headers.
   A stream that ends without its end (Anthropic's `message_stop`, OpenAI's `[DONE]` or a `finish_reason`) is a provider
   failure, not a short answer. A tool call whose input isn't a JSON object keeps the call with `inputError`, and is
   answered to the model as a `badInput` tool error without running. An OpenAI tool call without an id gets `call_<n>`,
@@ -965,8 +968,11 @@ where this section was silent or differs:
   the answer. An Apply after that, or on another replica, answers the call "expired", answers the calls after it
   "not run", and nothing changes.
 - **The step limit** answers the calls past it "not run" (so the conversation stays complete) and stops with `steps`.
-- **`GET /api/authoring/v1/assistant`** answers `{ on, off, models, defaultModel, budget: { day, daily, used, remaining }
-  | null }` for any authoring token with `assistant.use`: the panel's remaining budget, and what `aronia doctor` reports.
+- **`GET /api/authoring/v1/assistant`** answers `{ on, off, offCause, offFix, models, defaultModel, budget: { day, daily,
+  used, remaining } | null }` for any authoring token with `assistant.use`: the panel's remaining budget, and what
+  `aronia doctor` reports. When it is off, `offCause` is `noModel`, `restored` or `siteOnly`, `off` says why and `offFix`
+  what to do (configure a model, `aronia env adopt`, use the CMS's host); a turn's `assistantOff` carries the same as
+  its detail and hint.
 
 ### Its tools
 
@@ -1063,12 +1069,16 @@ language (the assistant answers in it). No screenshots and no images of the page
 *As built (M22-C):* in the full-screen preview the context adds `page` (`site`, `path`, `locale`, `entry`) and the layer
 shown, and the page's entry is the open entry. The admin sends `pointed` as a reference only, `{ entry, locale, path,
 changeset }` (the layer the page showed, null for the shared drafts), after saving the page's own editor session for
-that entry (the full screen's, or the form's beside the editor's pane), so what was typed is in the draft. The host
+that entry (the full screen's, or the form's beside the editor's pane), so what was typed is in the draft; when that
+save fails or leaves changes refused or in conflict, nothing is sent and the panel says so. A field path follows the
+core's patch-path rules in both (`SEGMENT` in the admin's `model/patch.ts`, `Drafts.IsPath` on the host), so the admin
+never offers a pointer the host refuses. The host
 (`PointedElement` in `Aronia.Assistant`) refuses a malformed one before the model is called (`badInput`: an entry that
 isn't a uuid, a path that isn't a field path of at most 300 characters, a layer that isn't a uuid), then reads the entry
 with `entries.get` at that layer through the executor as the assistant's actor, so the person's rights and the
 withholding of personal data apply, and finds the path by the patch paths' rules (`Drafts.ReadPath` in the core). The
-model gets `{ entry, locale, path, layer, field, title, value }`: `field` is the manifest's label (else the key), and a
+model gets `{ entry, locale, path, layer, field, fieldId, title, value }`: `field` is the manifest's label (else the key),
+`fieldId` the field as `{owner}.{key}` (the admin shows the label in its own language from it in the transcript), and a
 value longer than 8 000 characters as JSON goes as `valueTooLong: true` with `valueLength` instead. A `[PersonalData]`
 field (or a path inside one) goes as `withheld: true` with no value unless the host sends personal data; the title goes
 only when no title field was withheld. `[PersonalData]` is an entry type's own fields only (ARN0028), so there is
@@ -1115,8 +1125,8 @@ are built so the provider's prompt cache hits:
   without every person on the host crowding one).
 - **Small results.** Tools read with `select` and without full rich text unless asked, and a result over
   `MaxToolResultTokens` is cut with a note saying so: what goes into the conversation is paid for on every later step.
-- **Long conversations** aren't compacted silently: past `MaxConversationTokens` the person continues in a new
-  conversation that starts from a summary the model writes.
+- **Long conversations** aren't compacted: past `MaxConversationTokens` the person starts a new conversation (nothing
+  carries over but the changeset, which they can choose to work in).
 - **Checked.** Tests render each protocol's requests for scripted conversations (confirmations included) and require
   that two people's first requests are byte-identical up to the system breakpoint and that each request starts with
   the previous one's bytes; usage records cache reads and writes, and `aronia.assistant.tokens` (by kind: input, cache
@@ -1135,7 +1145,9 @@ are built so the provider's prompt cache hits:
   job (destructive, daily) removes rows older than 90 days. No content, prompt or answer is stored or logged.
 
 *As built (M22-B):* the budget is checked before the turn (refused with `budgetSpent`) and before each model call
-(stopping with `budget`), so a turn may pass it by the one step that crossed it. Each model call's tokens are recorded
+(stopping with `budget`), so a turn may pass it by the one step that crossed it. Turns running at once for the same person (two tabs) each check
+it before their own calls, so together they can pass it by more, at most a step per turn running (the step limit and
+the `assistant` rate policy bound how many). Each model call's tokens are recorded
 when it ends, however it ends: a stopped, failed or stalled call is charged for what the provider reported so far
 (`assistant_usage`, upserted per user, UTC day and model; `turns` counts a turn once). Anthropic reports the input as the
 answer starts. OpenAI reports usage only at the end, so a broken OpenAI call is charged nothing. Each call's tokens also

@@ -112,7 +112,7 @@ internal sealed partial class AssistantTurn(
         if (Conversation.EstimateTokens(request.Messages) > Options.MaxConversationTokens)
         {
             throw Fail.Usage(UsageReason.ConversationTooLong, $"The conversation is longer than this host's {Options.MaxConversationTokens} tokens.",
-                "Continue in a new conversation that starts from a summary of this one.");
+                "Start a new conversation.");
         }
         if (!await budget.HasLeftAsync(actor.Id, ct).ConfigureAwait(false))
         {
@@ -208,9 +208,22 @@ internal sealed partial class AssistantTurn(
         }
         catch (Exception ex) when (ex is ModelProviderException or HttpRequestException or TaskCanceledException)
         {
-            // The provider failed or timed out: what was done so far stays, and the conversation can go on.
+            // The provider failed or timed out: what was done so far stays, and the conversation can go on. What it said
+            // goes to the host's log only (it may name the account or echo the request); the person gets its kind.
+            LogProviderFailed(logger, ex.Message);
             stop = "failed";
-            failure = new JsonObject { ["message"] = ex is TaskCanceledException ? "The model didn't answer in time." : ex.Message };
+            failure = new JsonObject
+            {
+                ["message"] = ex switch
+                {
+                    TaskCanceledException => "The model didn't answer in time.",
+                    HttpRequestException => "The host couldn't reach the model's provider.",
+                    ModelProviderException { Kind: ModelProviderFailure.Auth } => "The model's provider refused the host's key. An administrator needs to check it.",
+                    ModelProviderException { Kind: ModelProviderFailure.RateLimit } => "The model's provider is limiting this host's requests. Try again in a minute.",
+                    ModelProviderException { Kind: ModelProviderFailure.Overloaded } => "The model's provider is busy or not answering. Try again in a moment.",
+                    _ => "The model's provider failed to answer. The details are in the host's log.",
+                },
+            };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -435,6 +448,12 @@ internal sealed partial class AssistantTurn(
         }
         else
         {
+            if (ct.IsCancellationRequested)
+            {
+                // Stopped before the call ran: the confirmation goes back, so the person's answer can be sent again.
+                confirmations.Keep(run.Actor.SessionId!.Value, id, kept);
+                ct.ThrowIfCancellationRequested();
+            }
             run.Steps++;
             outcome = await tools.ConfirmAsync(run.Actor, name, kept.Operation, kept.Input, kept.Token, ct).ConfigureAwait(false);
         }
@@ -538,6 +557,9 @@ internal sealed partial class AssistantTurn(
 
     /// <summary>An opaque key for the person (no id leaves the host): a hash of their user id.</summary>
     private static string PersonKey(string userId) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("aronia-assistant:" + userId)))[..16];
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The assistant's model provider failed: {Detail}")]
+    private static partial void LogProviderFailed(ILogger logger, string detail);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "An assistant turn failed unexpectedly.")]
     private static partial void LogFailed(ILogger logger, Exception exception);

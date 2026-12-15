@@ -73,10 +73,45 @@ public static class ServerSentEvents
     }
 }
 
-/// <summary>A model provider's failure: its status and the start of its message, never the request (the key is in a header).</summary>
-public sealed class ModelProviderException(string message, HttpStatusCode? status = null) : Exception(message)
+/// <summary>What kind of failure a provider's was: what the person is told (the details go to the log only).</summary>
+public enum ModelProviderFailure
+{
+    /// <summary>The key or the account: 401, 403, an authentication or permission error.</summary>
+    Auth,
+
+    /// <summary>Too many requests or tokens for the key: 429, a rate limit error.</summary>
+    RateLimit,
+
+    /// <summary>The provider is busy or down, or stopped sending: 5xx, 529, an overloaded error, an idle stream.</summary>
+    Overloaded,
+
+    /// <summary>Anything else (a request it refused, a stream cut short).</summary>
+    Other,
+}
+
+/// <summary>
+/// A model provider's failure: its status and the start of its message, never the request (the key is in a header). The
+/// message is for the host's log; the browser gets a generic one by <see cref="Kind"/>.
+/// </summary>
+public sealed class ModelProviderException(string message, HttpStatusCode? status = null, ModelProviderFailure? kind = null) : Exception(message)
 {
     public HttpStatusCode? Status { get; } = status;
+
+    public ModelProviderFailure Kind { get; } = kind ?? Classify(status, message);
+
+    /// <summary>The kind a status says, else what the provider's error type in the message says.</summary>
+    public static ModelProviderFailure Classify(HttpStatusCode? status, string? message) => status switch
+    {
+        HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => ModelProviderFailure.Auth,
+        HttpStatusCode.TooManyRequests => ModelProviderFailure.RateLimit,
+        { } code when (int)code >= 500 => ModelProviderFailure.Overloaded,
+        { } => ModelProviderFailure.Other,
+        null when message is null => ModelProviderFailure.Other,
+        null when message.Contains("authentication", StringComparison.OrdinalIgnoreCase) || message.Contains("permission", StringComparison.OrdinalIgnoreCase) => ModelProviderFailure.Auth,
+        null when message.Contains("rate_limit", StringComparison.OrdinalIgnoreCase) || message.Contains("rate limit", StringComparison.OrdinalIgnoreCase) => ModelProviderFailure.RateLimit,
+        null when message.Contains("overloaded", StringComparison.OrdinalIgnoreCase) => ModelProviderFailure.Overloaded,
+        _ => ModelProviderFailure.Other,
+    };
 }
 
 /// <summary>
@@ -182,11 +217,11 @@ public abstract class HttpChatClient : IChatClient
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                throw new ModelProviderException($"The model provider ({Provider}) sent nothing for {IdleTimeout.TotalSeconds:0} seconds.");
+                throw new ModelProviderException($"The model provider ({Provider}) sent nothing for {IdleTimeout.TotalSeconds:0} seconds.", kind: ModelProviderFailure.Overloaded);
             }
             catch (IOException) when (idle.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
-                throw new ModelProviderException($"The model provider ({Provider}) sent nothing for {IdleTimeout.TotalSeconds:0} seconds.");
+                throw new ModelProviderException($"The model provider ({Provider}) sent nothing for {IdleTimeout.TotalSeconds:0} seconds.", kind: ModelProviderFailure.Overloaded);
             }
             finally
             {

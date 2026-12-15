@@ -85,6 +85,10 @@ export interface AssistantApi {
   /** What the person pointed at, sent with the next message (and cleared then), until removed. */
   pointed: Pointed | null;
   setPointed: (pointed: Pointed | null) => void;
+  /** The last send waited for the pointed entry's typing to save, and it didn't: nothing was sent. */
+  unsaved: boolean;
+  /** Counts the chips sent or cleared: a pointed element read before the count changed is too late to show (M22-C). */
+  pointedEpoch: () => number;
   /**
    * Works in a changeset the person chose (an open one they may write to) or, with null, a new one the first write makes:
    * only while nothing has been asked yet (M22-C).
@@ -182,9 +186,17 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   const [switchOffer, setSwitchOffer] = useState<string | null>(initial?.switchOffer ?? null);
   const [focus, setFocus] = useState<AssistantFocus | null>(null);
   const [pointer, setPointer] = useState<Pointer | null>(initial?.pointer ?? null);
-  const [pointed, setPointed] = useState<Pointed | null>(initial?.pointed ?? null);
+  const [pointed, setPointedState] = useState<Pointed | null>(initial?.pointed ?? null);
+  const epoch = useRef(0);
+  const pointedEpoch = useCallback(() => epoch.current, []);
+  // A chip sent or cleared ends what was asked before it: a read still under way doesn't bring a chip back.
+  const setPointed = useCallback((next: Pointed | null | ((now: Pointed | null) => Pointed | null)) => {
+    if (next === null) epoch.current++;
+    setPointedState(next);
+  }, []);
   const pointedNow = useRef(pointed);
   const saving = useRef(false);
+  const [unsaved, setUnsaved] = useState(false);
   pointedNow.current = pointed;
   const opener = useRef<HTMLButtonElement | null>(null);
   const current = useRef(conversation);
@@ -355,12 +367,18 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       const sentPointed = pointedNow.current;
       if (sentPointed?.flush) {
         saving.current = true;
+        let saved = false;
         try {
-          await sentPointed.flush().catch(() => undefined);
+          saved = await sentPointed.flush().catch(() => false);
         } finally {
           saving.current = false;
         }
+        // Typing that didn't save (refused, in conflict, or the write failed) isn't in what the host would read: the
+        // message stays in the box, with the chip, until it is.
+        setUnsaved(!saved);
+        if (!saved) return;
       }
+      setUnsaved(false);
       setDraft("");
       setPointed(null);
       const label = sentPointed ? { field: sentPointed.field, title: sentPointed.title } : null;
@@ -437,9 +455,11 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       setPointer,
       pointed,
       setPointed,
+      pointedEpoch,
+      unsaved,
       workIn,
     }),
-    [available, config.assistant, state.data, state.error, open, setOpen, takeOpened, conversation, live, running, problem, stopped, draft, send, answer, stop, reset, setModel, switchOffer, working.changeset, dismissSwitch, subscribeWrites, focus, pointer, pointed, workIn],
+    [available, config.assistant, state.data, state.error, open, setOpen, takeOpened, conversation, live, running, problem, stopped, draft, send, answer, stop, reset, setModel, switchOffer, working.changeset, dismissSwitch, subscribeWrites, focus, pointer, pointed, unsaved, workIn],
   );
   return <AssistantContext.Provider value={value}>{children}</AssistantContext.Provider>;
 }

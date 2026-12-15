@@ -204,8 +204,9 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
         }
       } else if (message?.kind === "focus" && channel.pointing && pointGesture()) {
         // The region pointed at (M22-A): the pointing's, not a field to open. The overlay keeps the press before the click
-        // from the page while pointing (M22-A), which keeps the focus out of the frame too, so only the person's
-        // activation is asked for here (M22-C: the region only becomes a chip the person sends, or removes).
+        // from the page while pointing (M22-A), which keeps the focus out of the frame too, so only an activation is
+        // asked for here. That is no safeguard (the press on Point is one): the region only becomes a chip the person
+        // sees and sends or removes, and the host reads its value as the person (M22-C).
         window.clearTimeout(focusLater);
         channel.takePoint();
         onPointRef.current?.(message.focus);

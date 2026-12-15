@@ -83,6 +83,12 @@ function changesetView(id: string, title: string): Json {
 
 interface Options {
   turn?: (call: Call) => { status: 200; events: never[] } | ReturnType<typeof turnAnswer>;
+  /** The schema's manifest (the test's own by default). */
+  manifest?: Json;
+  /** Held until it resolves: the author's read, as pointing at the author reads it. */
+  authorRead?: Promise<void>;
+  /** An answer to the article's PATCH in place of the saved one. */
+  patch?: () => { status: number; body: Json };
 }
 
 function host(options: Options = {}) {
@@ -90,19 +96,21 @@ function host(options: Options = {}) {
   const fake = fakeHost(async (call) => {
     const path = pathOf(call);
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations, permissions }) };
-    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
+    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: options.manifest ?? manifest } };
     if (path === `${BASE}/assistant`) return { status: 200, body: { on: true, off: null, models: ["default"], defaultModel: "default", budget: null } };
     if (path === `${BASE}/assistant/turns` && options.turn) return options.turn(call);
     if (path === "/api/query/v1/sites/main/resolve") {
       return { status: 200, body: { kind: "entry", entry: { id: ID, type: "article", locale: "en", sys: {}, fields: {} }, route: { site: "main", locale: "en", path: "/news/hello" }, breadcrumbs: [], meta: { cacheTags: [] } } };
     }
     if (path === `${BASE}/entries/${ID}` && call.method === "GET") return { status: 200, body: article("Hello") };
+    if (path === `${BASE}/entries/${ID}` && call.method === "PATCH" && options.patch) return options.patch();
     if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
       const page = article("Hello") as { [key: string]: Json };
       const set = (call.body as { set?: { [key: string]: Json } }).set ?? {};
       return { status: 200, body: { entry: { ...page, sys: { ...(page["sys"] as object), revision: 3 }, fields: { ...(page["fields"] as object), ...set } }, warnings: [] } };
     }
     if (path === `${BASE}/entries/${AUTHOR}` && call.method === "GET") {
+      await options.authorRead;
       return { status: 200, body: { id: AUTHOR, type: "author", locale: null, sys: { site: null, version: null, revision: 1, status: "published", title: "Ingrid", url: null, createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] }, fields: { name: "Ingrid", email: "ingrid@example.com" } } };
     }
     if (path === `${BASE}/changesets/${CS}` && call.method === "GET") return { status: 200, body: changesetView(CS, "Assistant: Make the heading shorter") };
@@ -444,6 +452,64 @@ describe("the assistant in full screen", () => {
     expect(localStorage.getItem(WINDOW_KEY)).toBe("left");
   });
 
+  it("drops a pointed element whose read comes back after the message went", async () => {
+    const read = gate();
+    const { fake, iframe, panel } = await openWindow("shared", undefined, {
+      authorRead: read.until,
+      turn: () => turnAnswer(scriptTurn([], { person: "Hi", parts: [{ say: "Hello." }] })),
+    });
+    fireEvent.click(within(panel).getByTestId("assistant-point"));
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: AUTHOR, locale: "", path: "name" }, false);
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Hi" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await within(panel).findByText("Hello.");
+    expect((turns(fake)[0]!.body as { context: { [key: string]: Json } }).context).not.toHaveProperty("pointed");
+    read.release();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(within(panel).queryByTestId("assistant-pointed")).toBeNull();
+  });
+
+  it("waits for an edit on the page to end before following the assistant's changeset", async () => {
+    const script = scriptTurn([], {
+      person: "Make the heading shorter",
+      changeset: { id: CS, title: "Assistant: Make the heading shorter", made: true },
+      parts: [{ call: { id: "c1", tool: "update_entry", input: { entry: ID, locale: "en", set: { summary: "Short." } }, result: { entry: { id: ID, sys: { title: "Hello" } } }, wrote: { entry: ID, locale: "en" } } }, { say: "Done." }],
+    });
+    const { router, iframe, panel } = await openWindow("shared", undefined, { turn: () => turnAnswer(script) });
+    const edit = (phase: string, value: string): Json => ({ type: "aronia:edit", version: 2, entry: ID, locale: "en", path: "heading", value, phase });
+    act(() => iframe.focus());
+    fromSite(iframe, edit("start", "Hello"));
+    expect(await screen.findByTestId("fs-editing")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Make the heading shorter" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await within(panel).findByText("Done.");
+    // The write came while the person was typing on the page: the layer stays until the edit ends.
+    expect((router.state.location.search as { layer?: string }).layer).toBe("shared");
+    act(() => iframe.focus());
+    fromSite(iframe, edit("commit", "Hello"));
+    await waitFor(() => expect((router.state.location.search as { layer?: string }).layer).toBe(CS));
+  });
+
+  it("names the pointed field in the transcript in the admin's language, and opens an answer's links in a new tab", async () => {
+    const translated = { ...(manifest as { [key: string]: Json }), labels: { nb: { "article.heading": "Overskrift" } } };
+    const context = { route: "/admin/preview", pointed: { entry: ID, locale: "en", path: "heading", layer: "shared", field: "Heading", fieldId: "article.heading", title: "Hello", value: "Hello" } };
+    const before = scriptTurn([], { person: "Shorter", context, parts: [{ say: "Ok, as [the guide](https://docs.example.org/guide) says." }] }).messages;
+    sessionStorage.setItem(storageKey(USER), JSON.stringify({ model: "default", changeset: null, messages: before, pending: null, end: null }));
+    const { fake } = host({ manifest: translated });
+    render(
+      <FakeAdmin services={servicesFor(fake, { previewUrl: PREVIEW, assistant: { models: ["default"], budget: false }, browserLanguages: ["nb-NO"] })} queries={testQueryClient()}>
+        <RouterProvider router={memoryRouter("/admin/")} />
+      </FakeAdmin>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Assistent" }));
+    const panel = await screen.findByTestId("assistant-panel");
+    await waitFor(() => expect(within(panel).getByTestId("assistant-person-pointed").textContent).toContain("Overskrift"));
+    // A link in an answer opens in a new tab, away from the admin.
+    const link = within(panel).getByRole("link", { name: "the guide" });
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+  });
+
   it("is in Norwegian with a Norwegian person", async () => {
     const { fake } = host();
     const router = memoryRouter(at("shared"));
@@ -495,6 +561,27 @@ describe("pointing beside the editor's pane", () => {
     expect((fake.calls[save]!.body as { set: { [key: string]: Json } }).set["heading"]).toBe("Hello there");
   });
 
+  it("sends nothing while what was typed isn't saved, and says so", async () => {
+    const { fake } = host({
+      turn: () => turnAnswer(scriptTurn([], { person: "Shorter", parts: [{ say: "Ok." }] })),
+      patch: () => ({ status: 409, body: { type: "about:blank", title: "Conflict", status: 409, code: "conflict", reason: "draftLeased", detail: "Kari is editing it." } }),
+    });
+    open(fake, `/admin/entries/${ID}?locale=en`);
+    await screen.findByTestId("entry-editor");
+    const iframe = await frame();
+    fromSite(iframe, { ...(ready() as { [key: string]: Json }) });
+    fireEvent.change(await screen.findByRole("textbox", { name: /Heading/ }), { target: { value: "Hello there" } });
+    fireEvent.click(await screen.findByTestId("assistant-button"));
+    const panel = await screen.findByTestId("assistant-panel");
+    await point(iframe);
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Shorter" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    expect((await within(panel).findByTestId("assistant-unsaved")).textContent).toContain("aren't all saved");
+    expect(turns(fake)).toHaveLength(0);
+    expect((screen.getByTestId("assistant-box") as HTMLTextAreaElement).value).toBe("Shorter");
+    expect(within(panel).getByTestId("assistant-pointed")).toBeTruthy();
+  });
+
   it("offers no pointer while the narrow arrangement's preview sheet is closed", async () => {
     (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width: 900, height: 900 });
     const { fake } = host();
@@ -529,7 +616,7 @@ describe("pointing's helpers", () => {
   });
 
   it("writes the context's pointed element as a reference, and takes only an entry's field paths", () => {
-    expect(pointedContext({ entry: ID, locale: "en", path: "heading", field: "Heading", title: "Hello", changeset: null, flush: () => Promise.resolve() })).toEqual({ entry: ID, locale: "en", path: "heading", changeset: null });
+    expect(pointedContext({ entry: ID, locale: "en", path: "heading", field: "Heading", title: "Hello", changeset: null, flush: () => Promise.resolve(true) })).toEqual({ entry: ID, locale: "en", path: "heading", changeset: null });
     expect(pointable({ entry: ID, locale: "en", path: "sections[k:7Hq2].headline" })).toBe(true);
     expect(pointable({ entry: ID, locale: "en", path: "seo.title" })).toBe(true);
     expect(pointable({ entry: "x", locale: "en", path: "heading" })).toBe(false);
@@ -537,10 +624,14 @@ describe("pointing's helpers", () => {
     expect(pointable({ entry: ID, locale: "en", path: "[k:a].b" })).toBe(false);
     expect(pointable({ entry: ID, locale: "en", path: "heading..x" })).toBe(false);
     expect(pointable({ entry: ID, locale: "en", path: "a".repeat(301) })).toBe(false);
+    // The core's field keys start with a lowercase letter: a path the host would refuse isn't pointable either.
+    expect(pointable({ entry: ID, locale: "en", path: "_internal" })).toBe(false);
+    expect(pointable({ entry: ID, locale: "en", path: "Heading" })).toBe(false);
+    expect(pointable({ entry: ID, locale: "en", path: "items[k:_a].b" })).toBe(false);
   });
 
   it("reads what a turn's context said was pointed at into the person's message", () => {
-    expect(pointedIn('<context>\n{"pointed":{"field":"Heading","title":"Hello"}}\n</context>')).toEqual({ field: "Heading", title: "Hello" });
+    expect(pointedIn('<context>\n{"pointed":{"field":"Heading","title":"Hello","fieldId":"article.heading"}}\n</context>')).toEqual({ field: "Heading", title: "Hello", fieldId: "article.heading" });
     expect(pointedIn('<context>\n{"route":"/admin/"}\n</context>')).toBeNull();
     expect(pointedIn("<context>not json</context>")).toBeNull();
     const messages = scriptTurn([], { person: "Shorter", context: { pointed: { field: "Heading", title: "Hello" } }, parts: [{ say: "Ok." }] }).messages;

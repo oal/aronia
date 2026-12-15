@@ -106,7 +106,7 @@ export const TooLong: Story = {
     initial: {
       conversation: conversations["edited"]!,
       problem: new AroniaError(
-        toProblem(400, (problem(400, "usage", "conversationTooLong", "The conversation is longer than this host's 200000 tokens.", "Continue in a new conversation that starts from a summary of this one.").body)),
+        toProblem(400, (problem(400, "usage", "conversationTooLong", "The conversation is longer than this host's 200000 tokens.", "Start a new conversation.").body)),
       ),
     },
   },

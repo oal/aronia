@@ -11,11 +11,14 @@ import type { JsonValue } from "@aronia-cms/client";
 import { describeProblem } from "../api.js";
 import { mayRun, useAccess, useApp } from "../app.js";
 import { reviewMarks } from "../components/FieldDiff.js";
+import { builtInLabel } from "../components/fieldLabels.js";
 import { Icon, type IconName } from "../components/icons.js";
 import { ProblemNotice } from "../components/Problem.js";
 import { Button, Notice, StateBadge } from "../components/ui.js";
 import { useI18n, type I18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
+import { fieldLabel } from "../model/form.js";
+import { useFormModel } from "../pages/changeset/PublishProblems.js";
 import { changesetPreviewPage } from "../editor/preview/changesetPage.js";
 import { fullScreenSearch } from "../editor/preview/fullScreen.js";
 import { entryOf, textOf, type Item, type PendingConfirm, type PointedLabel, type ToolOutcome, type TurnEnd } from "./conversation.js";
@@ -28,9 +31,28 @@ export function pointedWords(pointed: PointedLabel, t: I18n["t"]): string {
   return pointed.field ?? pointed.title ?? t("assistant.point.something");
 }
 
-/** The person's message, with what it was sent pointing at. */
-export function PersonMessage({ text, pointed = null }: { text: string; pointed?: PointedLabel | null }) {
+/**
+ * The pointed field's label in the admin's language, from the model's labels by the field the host named (`fieldId`);
+ * the host's label (the model's default language) where the admin's model doesn't know the field.
+ */
+function useFieldLabel(pointed: PointedLabel | null): PointedLabel | null {
+  const model = useFormModel();
   const { t } = useI18n();
+  const dot = pointed?.fieldId ? pointed.fieldId.lastIndexOf(".") : -1;
+  if (!pointed?.fieldId || dot < 0) return pointed;
+  const owner = pointed.fieldId.slice(0, dot);
+  const key = pointed.fieldId.slice(dot + 1);
+  const type = model.types.get(owner);
+  const object = type ? undefined : model.objects.get(owner);
+  const def = (type ?? object)?.fields.find((f) => f.key === key);
+  if (!def) return pointed;
+  return { ...pointed, field: fieldLabel(model, type ? { type: owner } : { object: owner, usedIn: null }, def, builtInLabel(t)) };
+}
+
+/** The person's message, with what it was sent pointing at. */
+export function PersonMessage({ text, pointed: sent = null }: { text: string; pointed?: PointedLabel | null }) {
+  const { t } = useI18n();
+  const pointed = useFieldLabel(sent);
   return (
     <div className="assistant-person" data-testid="assistant-person">
       <span className="visually-hidden">{t("assistant.you")} </span>

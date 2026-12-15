@@ -829,7 +829,7 @@ function Editor({
   const pointValues = useCallback(
     (entry: string, locale: string | null): PointedSession | null =>
       entry === target.entry && (locale === null || target.locale === null || locale === target.locale)
-        ? { type: type.key, values: session.values, title: titleOf(type, session.values) ?? sys.title ?? null, flush: () => session.flush() }
+        ? { type: type.key, values: session.values, title: titleOf(type, session.values) ?? sys.title ?? null, flush: () => session.saved() }
         : null,
     [session, target.entry, target.locale, type, sys.title],
   );

@@ -271,6 +271,15 @@ export class EditorSession {
     await this.running;
   }
 
+  /**
+   * Writes now what isn't written yet (as `flush`), and says whether everything typed is saved: false when something is
+   * held by a refusal, in conflict, or not written (the assistant's pointed turn waits on it, M22-C).
+   */
+  async saved(): Promise<boolean> {
+    await this.flush();
+    return !this.unsaved;
+  }
+
   /** After "Not saved": sends the batch again (with its idempotency key), then the rest. */
   async retry(): Promise<void> {
     while (this.running) await this.running;

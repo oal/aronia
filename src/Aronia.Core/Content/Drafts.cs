@@ -356,6 +356,21 @@ public static partial class Drafts
         return type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(head)) is { } renamed ? renamed.Key + path[head.Length..] : path;
     }
 
+    /// <summary>Whether <paramref name="path"/> has a patch path's form (<c>heading</c>, <c>seo.title</c>, <c>sections[k:7Hq2].headline</c>).</summary>
+    public static bool IsPath(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        try
+        {
+            Parse(path);
+            return true;
+        }
+        catch (ProblemException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// The field a path names in an entry's fields and the value it holds there, read by the same rules a patch path is
     /// (a renamed field's earlier key, objects, components and list items by key): the admin assistant's pointed element

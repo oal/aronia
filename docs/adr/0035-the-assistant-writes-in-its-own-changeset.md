@@ -11,7 +11,7 @@ hard to reverse; a fourth, about personal data, is deliberately modest.
    every step, so signing out or a revoked session ends it. It appears in no list of connections, since nothing was
    granted to an outside client.
 2. **Its writes go into a changeset per conversation.** The first write of a conversation creates a `named` changeset
-   owned by the person, titled from the request with its summary in the description. It is not the `agent` kind, which
+   owned by the person, titled from the request, with the request (cut at 500 characters) in the description. It is not the `agent` kind, which
    is one per person and client (the fallback target of an agent's untargeted writes; the database allows one open).
    Its writes are recorded with the assistant's actor, so the approval rules for agents' work and four-eyes treat them
    as an agent's. The person may instead choose an open changeset they may write to, which then has the assistant
@@ -25,8 +25,9 @@ hard to reverse; a fourth, about personal data, is deliberately modest.
    preview) neither warns nor refuses the assistant's writes; other people's leases do, as for any writer.
 
 **Personal data is withheld where it is simple, not everywhere.** Unless the host turns it off, entry reads through
-`EntryLoader` leave `[PersonalData]` fields out for the assistant's actor and say which were left out, and the admin
-leaves a pointed field's value out of a turn's context. Nothing stands in for a withheld value, so the model has nothing
+`EntryLoader` leave `[PersonalData]` fields out for the assistant's actor and say which were left out, and a pointed
+field's value is read by the host as the assistant's actor (the admin sends only where the person pointed), so it is
+withheld the same way. Nothing stands in for a withheld value, so the model has nothing
 to write back, and writes are patches, so a field it doesn't name keeps its value. Titles, search snippets, validation
 messages, conflicts and slugs are sent as they are. Whether the content may go to the configured provider at all (most
 offer zero data retention) is the operator's decision, and the docs say so.

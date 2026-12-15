@@ -65,51 +65,8 @@ internal static class PointedElement
         return new Reference(entry, locale, path, changeset);
     }
 
-    /// <summary>A path's shape (<c>heading</c>, <c>seo.title</c>, <c>sections[k:7Hq2].headline</c>); the schema decides the rest.</summary>
-    private static bool Parses(string path)
-    {
-        var i = 0;
-        var first = true;
-        while (i < path.Length)
-        {
-            if (path[i] == '[')
-            {
-                if (first || !path.AsSpan(i).StartsWith("[k:", StringComparison.Ordinal))
-                {
-                    return false;
-                }
-                var end = path.IndexOf(']', i);
-                if (end < 0 || end == i + 3 || path.AsSpan(i + 3, end - i - 3).ContainsAnyExcept(KeyChars))
-                {
-                    return false;
-                }
-                i = end + 1;
-                continue;
-            }
-            if (!first)
-            {
-                if (path[i] != '.')
-                {
-                    return false;
-                }
-                i++;
-            }
-            var start = i;
-            while (i < path.Length && (char.IsAsciiLetterOrDigit(path[i]) || path[i] == '_'))
-            {
-                i++;
-            }
-            if (i == start || !char.IsAsciiLetter(path[start]))
-            {
-                return false;
-            }
-            first = false;
-        }
-        return !first;
-    }
-
-    private static readonly System.Buffers.SearchValues<char> KeyChars =
-        System.Buffers.SearchValues.Create("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-");
+    /// <summary>A path's shape, by the core's patch-path rules (<see cref="Drafts.IsPath"/>); the schema decides the rest.</summary>
+    private static bool Parses(string path) => Drafts.IsPath(path);
 
     /// <summary>
     /// What the turn's context carries for <paramref name="pointer"/>: the reference with the field's label, the entry's
@@ -159,6 +116,8 @@ internal static class PointedElement
             return resolved;
         }
         resolved["field"] = Labels(schema).GetValueOrDefault((field.Owner, field.Key)) ?? field.Key;
+        // The field by its owner (a type or an object) and key, so the admin shows its label in the person's language.
+        resolved["fieldId"] = field.Owner + "." + field.Key;
         // The title, unless it comes from a field the assistant doesn't get.
         if (view.Sys.Title is { Length: > 0 } title && !type.TitleFields.Any(withheld.Contains))
         {

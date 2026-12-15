@@ -364,6 +364,11 @@ function PanelBody({ assistant, variant, context, banner }: { assistant: Assista
         </div>
       ) : null}
       {assistant.stateError ? <ProblemNotice error={assistant.stateError} /> : null}
+      {assistant.unsaved && pointed !== null ? (
+        <Notice tone="warning" role="alert" testId="assistant-unsaved">
+          <p>{t("assistant.point.unsaved", { title: pointed.title ?? t("assistant.point.something") })}</p>
+        </Notice>
+      ) : null}
       <form className="assistant-compose" onSubmit={submit}>
         {pointer !== null || pointed !== null ? <PointRow pointer={pointer} pointed={pointed} onClear={clearPointed} /> : null}
         <label className="visually-hidden" htmlFor={`${titleId}-box`}>

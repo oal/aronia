@@ -318,7 +318,7 @@ internal static class DoctorCommand
                 }
                 else
                 {
-                    add("assistant", "warning", $"The admin assistant is added but off: {(string?)assistant?["off"]}", "configure a model under Aronia:Assistant:Models", name);
+                    add("assistant", "warning", $"The admin assistant is added but off: {(string?)assistant?["off"]}", (string?)assistant?["offFix"] ?? "configure a model under Aronia:Assistant:Models", name);
                 }
             }
             catch (CliProblemException e) when (e.Problem.Code is "not_found" or "refused")

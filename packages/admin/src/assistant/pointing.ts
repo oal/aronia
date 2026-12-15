@@ -31,8 +31,8 @@ export interface Pointed {
   title: string | null;
   /** The layer the page showed (a changeset, or null for the shared drafts): where the host reads the value. */
   changeset: string | null;
-  /** Saves what is typed in the page's own session for that entry, before the turn (not sent). */
-  flush?: () => Promise<void>;
+  /** Saves what is typed in the page's own session for that entry, before the turn (not sent): false when it didn't all save. */
+  flush?: () => Promise<boolean>;
 }
 
 /** What a page with a preview offers the panel: whether its page can be pointed at, whether it points now, and the switch. */
@@ -106,7 +106,8 @@ export interface PointedSession {
   type: string;
   values: JsonObject;
   title: string | null;
-  flush: () => Promise<void>;
+  /** Saves what is typed; false when something stays unsaved (refused, in conflict, or not written). */
+  flush: () => Promise<boolean>;
 }
 
 export interface PointingOptions {
@@ -135,6 +136,7 @@ export function usePointing({ channel, ready, showing, changeset, sessionOf, vis
   const [pointing, setPointing] = useState(false);
   const setPointer = assistant?.setPointer;
   const setPointed = assistant?.setPointed;
+  const pointedEpoch = assistant?.pointedEpoch;
   const available = assistant?.available ?? false;
   const can = ready && channel.has("point");
   const start = useCallback(() => setPointing(channel.point(true)), [channel]);
@@ -167,6 +169,7 @@ export function usePointing({ channel, ready, showing, changeset, sessionOf, vis
       setPointing(false);
       if (focus === null || !setPointed || !pointable(focus)) return;
       const turn = ++asked.current;
+      const epoch = pointedEpoch?.() ?? 0;
       const { changeset: layer, sessionOf: own, lang } = latest.current;
       const locale = focus.locale.length > 0 ? focus.locale : null;
       void (async () => {
@@ -188,7 +191,8 @@ export function usePointing({ channel, ready, showing, changeset, sessionOf, vis
           const typed = typeDef ? titleOf(typeDef, values) : null;
           title = typed !== null && typed.trim().length > 0 ? typed : (read?.sys.title ?? null);
         }
-        if (turn !== asked.current) return;
+        // Pointed again meanwhile, or a chip sent or removed since: this read is too late to show.
+        if (turn !== asked.current || (pointedEpoch?.() ?? 0) !== epoch) return;
         const found = type ? fieldAtPath(model, type, values, focus.path) : null;
         const pointed: Pointed = {
           entry: focus.entry,
@@ -202,6 +206,6 @@ export function usePointing({ channel, ready, showing, changeset, sessionOf, vis
         setPointed(pointed);
       })().catch(() => undefined);
     },
-    [api, queries, setPointed, i18n.t],
+    [api, queries, setPointed, pointedEpoch, i18n.t],
   );
 }

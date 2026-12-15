@@ -61,7 +61,7 @@ internal sealed class AssistantEndpoints : IAroniaEndpoints
         }
         if (session && await assistant.OffBecauseAsync(context.RequestAborted).ConfigureAwait(false) is { } why)
         {
-            throw Fail.Unavailable(UnavailableReason.AssistantOff, $"The assistant is off: {why}", "Configure a model under Aronia:Assistant:Models.");
+            throw Fail.Unavailable(UnavailableReason.AssistantOff, $"The assistant is off: {why.Why}", why.Fix);
         }
         return actor;
     }
@@ -108,7 +108,9 @@ internal sealed class AssistantEndpoints : IAroniaEndpoints
         var answer = new JsonObject
         {
             ["on"] = off is null,
-            ["off"] = off,
+            ["off"] = off?.Why,
+            ["offCause"] = off?.Cause,
+            ["offFix"] = off?.Fix,
             ["models"] = new JsonArray([.. options.ModelNames.Select(n => (JsonNode)JsonValue.Create(n))]),
             ["defaultModel"] = options.DefaultModel,
             ["budget"] = null,

@@ -139,6 +139,8 @@ const blocks = (message: ConversationMessage): JsonObject[] => (Array.isArray(me
 export interface PointedLabel {
   field: string | null;
   title: string | null;
+  /** The field as `{owner}.{key}` (its type or object, and its key), for its label in the admin's language. */
+  fieldId?: string | null;
 }
 
 /** The pointed element a context block (`<context>{json}</context>`) names, or null. */
@@ -148,7 +150,7 @@ export function pointedIn(text: string): PointedLabel | null {
   try {
     const context: unknown = JSON.parse(match[1]!);
     const pointed = isObject(context) ? context["pointed"] : null;
-    return isObject(pointed) ? { field: str(pointed["field"]), title: str(pointed["title"]) } : null;
+    return isObject(pointed) ? { field: str(pointed["field"]), title: str(pointed["title"]), fieldId: str(pointed["fieldId"]) } : null;
   } catch {
     return null;
   }

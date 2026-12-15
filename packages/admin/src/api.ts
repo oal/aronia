@@ -180,6 +180,11 @@ const REASON_TITLES: { readonly [reason: string]: PlainKey } = {
   lastRoleManager: "reason.lastRoleManager",
   emailUnavailable: "reason.emailUnavailable",
   addressReserved: "reason.addressReserved",
+  sessionRequired: "reason.sessionRequired",
+  assistantOff: "reason.assistantOff",
+  budgetSpent: "reason.budgetSpent",
+  conversationTooLong: "reason.conversationTooLong",
+  modelChanged: "reason.modelChanged",
 };
 
 /**

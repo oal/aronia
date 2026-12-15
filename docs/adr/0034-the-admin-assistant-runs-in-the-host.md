@@ -23,8 +23,8 @@ are hard to reverse.
 3. **The conversation lives in the browser tab.** The admin keeps it in `sessionStorage` (it survives a reload and dies
    with the tab) and sends it with each turn. The host checks its shape and size but trusts it only as the model's
    context: what the assistant may do is the actor's. The host stores no conversation, prompt or answer: only token
-   counts per person and day, for budgets. What lasts is the changeset the assistant wrote, whose description carries a
-   short summary of the request.
+   counts per person and day, for budgets. What lasts is the changeset the assistant wrote, whose description carries the
+   conversation's first request (cut at 500 characters).
 4. **The model is the host's, through Microsoft.Extensions.AI's `IChatClient`.** Two protocols are built in, over plain
    HTTP as vector search's generators are ([ADR 0026](0026-vector-search-on-pgvector-with-microsoft-extensions-ai.md)):
    `anthropic` (the Messages API) and `openai` (Chat Completions, which covers Azure OpenAI, OpenRouter, Ollama and vLLM
@@ -65,7 +65,7 @@ are hard to reverse.
 - An endpoint under the Authoring API that is not an operation: it changes nothing itself (every change it causes is an
   operation through the executor), it streams, and only a session-bound token may call it, so an outside agent can't
   spend the host's model budget. - Reloading keeps a conversation; another tab or device doesn't have it. A long
-  conversation costs more per turn, so the panel offers to continue in a new one from a summary rather than rewriting
+  conversation costs more per turn, so past a limit the panel offers to start a new one rather than rewriting
   history (which would break the cache). - Restored mode turns the assistant off, as it does every outbound call. - The
   host's model usage is the site owner's cost; budgets, a rate-limit policy and a step limit per turn are part of the
   first cut, not an afterthought.
