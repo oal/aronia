@@ -1,7 +1,7 @@
 // The demonstration opened at one part of the admin, for the website's docs: `index.html?scene=media` and so on. A scene
 // is a world and a path. The journal is the start page's demonstration (demo/host.ts, with its working preview); the
 // library is the stories' content (testing/fixtures.ts), which covers every section, and has no preview pane. Opened
-// with a scene the demonstration hides its switch. demo/shots.ts captures the docs' screenshots from these.
+// with a scene the demonstration hides its switch. scripts/admin-demo-shots.mjs captures the docs' screenshots from these.
 import type { Answer, Call, Handler, Json } from "../testing/fakeHost.js";
 import { accessOf } from "../testing/fakeHost.js";
 import { assetHost, assetIds, changesetHost, changesets, editorHost, ids, libraryHost, peopleHost, systemHost } from "../testing/fixtures.js";
