@@ -457,7 +457,8 @@ async function refused() {
   await problems.waitFor({ timeout: 15_000 });
   expect(/This address belongs to the CMS or to the site itself/.test(await problems.textContent()), `the dialog says ${await problems.textContent()}`);
   await page.screenshot({ path: `${SHOTS}/address-reserved.png` });
-  const logged = errors.filter((e) => !/status of 422/.test(e));
+  // The pane asks for the page at /admin, which is the CMS's own there and never framed: the browser says so, sooner or later.
+  const logged = errors.filter((e) => !/status of 422/.test(e) && !/^Framing .*frame-ancestors 'none'/.test(e));
   expect(logged.length === 0, `the admin logged ${logged.join(' | ')}`);
   await context.close();
   ok('a page at /admin is refused where the site and the CMS share a host name, and the admin says why');

@@ -151,6 +151,10 @@ grep -q "Aronia.EntityFrameworkCore" "$PROJECT/Shop.Cms/Shop.Cms.csproj" || fail
 ok "Shop.Cms references Aronia and Aronia.EntityFrameworkCore $VERSION"
 
 step "Restoring the tools (aronia, dotnet-ef) and building"
+# The .NET CLI remembers where a tool's packages are, per user: kept here, so this run's folder isn't remembered after it is
+# gone (which breaks dotnet ef for the next run in another checkout).
+export DOTNET_CLI_HOME="$WORK/dotnet-home" DOTNET_NOLOGO=1
+mkdir -p "$DOTNET_CLI_HOME"
 (cd "$PROJECT" && dotnet tool restore && dotnet tool install dotnet-ef --version "$EF_VERSION") >"$WORK/tool.log" 2>&1 || { cat "$WORK/tool.log" >&2; fail "restoring the tools failed"; }
 build
 ok "the app builds with zero warnings"
