@@ -82,7 +82,7 @@ public sealed class ScriptedChatClient : IChatClient
             throw failure;
         }
         // The input first, as a provider reports it when the answer starts; the output with the end.
-        yield return new ChatResponseUpdate(ChatRole.Assistant, [new UsageContent(new UsageDetails
+        yield return new ChatResponseUpdate(ChatRole.Assistant, reply.NoUsage ? [] : [new UsageContent(new UsageDetails
         {
             InputTokenCount = reply.Input + reply.CacheRead + reply.CacheWrite,
             CachedInputTokenCount = reply.CacheRead,
@@ -112,7 +112,10 @@ public sealed class ScriptedChatClient : IChatClient
         {
             calls.Add(Parse(call));
         }
-        calls.Add(new UsageContent(new UsageDetails { InputTokenCount = 0, OutputTokenCount = reply.Output }));
+        if (!reply.NoUsage)
+        {
+            calls.Add(new UsageContent(new UsageDetails { InputTokenCount = 0, OutputTokenCount = reply.Output }));
+        }
         yield return new ChatResponseUpdate(ChatRole.Assistant, calls)
         {
             FinishReason = reply.Finish ?? (reply.ToolCalls.Count > 0 ? ChatFinishReason.ToolCalls : ChatFinishReason.Stop),
@@ -185,6 +188,9 @@ public sealed record ScriptedReply
     public long CacheRead { get; init; }
 
     public long Output { get; init; } = 20;
+
+    /// <summary>Reports no tokens at all, as some servers do (and every stream cut off before its usage): the host then charges an estimate.</summary>
+    public bool NoUsage { get; init; }
 
     public ChatFinishReason? Finish { get; init; }
 

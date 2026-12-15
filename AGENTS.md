@@ -59,11 +59,16 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   assistant's tools (`list_tree` on `sites.tree` among them, `GET /operations`' `mcpTool.assistant`), `assistant.use`,
   `Actor.AssistantClient` with `Actor.Assistant`, a flag only the assistant's own actor sets (never a token's name; tests
   mark one with `TransformActors`; the person's own leases don't count against it, `EditLeases.Own`; the property suite's
-  `assistantWriter` run), `Actor.WithholdsPersonalData` (`EntryLoader.Withhold`, `withheld` on entry and version reads),
+  `assistantWriter` run), `Actor.WithholdsPersonalData` (`EntryLoader.Withhold`, `withheld` on entry and version reads, and on write results' changes,
+  undo and conflict markers, applied by the executor: a new result that carries field values joins it), `Actor.ConfinedTo`
+  (the one changeset the assistant's writes may touch; `ChangesetRules.EnsureWithin`, `outsideChangeset`),
   `changesets.list`'s `authorClient` (`changeset_authors.clients`), `AssistantRules` and the `assistant` rate policy
   (`AssistantCoreTests`). The package is built too (`Aronia.Assistant`, `AddAssistant()`: `AssistantEndpoints` with the
   turn at `POST /api/authoring/v1/assistant/turns`, `AssistantTurn`'s loop, the `anthropic` and `openai` clients written byte
-  for byte in `Render`, `assistant_usage` and budgets); its tests are `tests/Aronia.IntegrationTests/Assistant` on
+  for byte in `Render`, `assistant_usage` and budgets, one running turn per person in `assistant_turns` (`AssistantTurnLease`),
+  the session and rights read again before every step (`AssistantTurn.StepAsync`), `PendingConfirmations` that answer a
+  resent Apply from what the first did; every way a turn ends answers its open tool calls). What both MCP servers' host side
+  and the assistant do to a tool's input and result is `AgentTools` (`Aronia.AspNetCore`). Its tests are `tests/Aronia.IntegrationTests/Assistant` on
   `ScriptedChatClient` (`Aronia.Testing`), never a provider. The panel and M22-C are next.
 
 ## Build and test

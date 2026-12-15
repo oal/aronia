@@ -335,6 +335,7 @@ public static class ChangesetReviews
 
     internal static async ValueTask EnsureApprovedAsync(OperationContext ctx, ChangesetRow changeset, string hash, CancellationToken ct)
     {
+        ChangesetRules.EnsureWithin(ctx.Actor, null);
         var subject = await SubjectAsync(ctx, changeset, ctx.Actor, ct).ConfigureAwait(false);
         if (ctx.Approvals.Requires(subject) is not { } why)
         {
@@ -380,6 +381,7 @@ public static class ChangesetReviews
     /// </summary>
     internal static void EnsureDirectAllowed(OperationContext ctx, IEnumerable<EntryRow> entries)
     {
+        ChangesetRules.EnsureWithin(ctx.Actor, null);
         var list = entries.ToList();
         var subject = new ApprovalSubject(ctx.Actor, [.. list.Select(e => e.Type).Distinct(StringComparer.Ordinal)], [.. list.Select(e => e.SiteId).Distinct()], false);
         if (ctx.Approvals.Requires(subject) is { } why)
