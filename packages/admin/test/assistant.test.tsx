@@ -66,8 +66,7 @@ describe("whether the assistant shows", () => {
   });
 
   it("reads aronia-config's assistant defensively", () => {
-    expect(readAssistantConfig({ models: ["default", 3, ""], budget: true })).toEqual({ models: ["default"], budget: true, personalData: false });
-    expect(readAssistantConfig({ models: ["default"], personalData: true })?.personalData).toBe(true);
+    expect(readAssistantConfig({ models: ["default", 3, ""], budget: true })).toEqual({ models: ["default"], budget: true });
     expect(readAssistantConfig({ models: [] })).toBeNull();
     expect(readAssistantConfig(null)).toBeNull();
   });
@@ -261,7 +260,7 @@ describe("a turn", () => {
     await screen.findByText("Deleted it.");
     expect((turns(host)[0]!.body as { [key: string]: Json })["confirmation"]).toEqual({ toolCall: "c4", apply: true });
     await waitFor(() => expect(screen.getByRole("log").getAttribute("aria-busy")).toBe("false"));
-    expect(readConversation(USER).pending).toBeNull();
+    await waitFor(() => expect(readConversation(USER).pending).toBeNull());
     const row = screen.getAllByTestId("assistant-tool").at(-1)!;
     expect(row.getAttribute("data-outcome")).toBe("ok");
     expect(row.textContent).toContain("Deleted Winter exhibition");

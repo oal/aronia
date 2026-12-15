@@ -55,6 +55,7 @@ import { PublishChangesetDialog } from "../pages/changeset/PublishChangeset.js";
 import { rememberRecent } from "../model/recent.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { useAssistantLink } from "../assistant/AssistantProvider.js";
+import type { PointedSession } from "../assistant/pointing.js";
 
 /** How often an open form reads the draft again (another editor's saved changes, status, leases). */
 const REFRESH_MS = 30_000;
@@ -181,7 +182,7 @@ interface PaneSpec {
   /** The pane's page loaded again, or its frame went away: an edit open on the page ends there. */
   onPageLoad: () => void;
   /** The form's values, for what the person points at for the assistant when it is this entry (M22-C). */
-  pointValues: (entry: string, locale: string | null) => { type: string; values: JsonObject; title: string | null } | null;
+  pointValues: (entry: string, locale: string | null) => PointedSession | null;
 }
 
 function samePane(a: PaneSpec | null, b: PaneSpec | null): boolean {
@@ -351,6 +352,7 @@ function EditorLayout({ pending, editorKey, children }: { pending: boolean; edit
                   onEdit={pane.onEdit}
                   onPageLoad={pane.onPageLoad}
                   pointValues={pane.pointValues}
+                  visible={!(sheet && !sheetOpen)}
                   headingId="editor-preview-heading"
                   end={sheet ? <Button size="sm" variant="quiet" icon="close" aria-label={t("preview.close")} onPress={() => closeSheet(true)} data-testid="preview-close" /> : null}
                 />
@@ -822,10 +824,13 @@ function Editor({
   }, [mayDiff, diff.data, target.locale, workingState.title]);
   const form = useMemo(() => ({ ...ctx, changed }), [ctx, changed]);
 
-  // What the person points at in the pane for the assistant (M22-C) is read from the form when it is this entry.
+  // What the person points at in the pane for the assistant (M22-C) is labelled from the form when it is this entry, and
+  // the form is saved before the turn, so the host reads what is typed.
   const pointValues = useCallback(
-    (entry: string, locale: string | null) =>
-      entry === target.entry && (locale === null || target.locale === null || locale === target.locale) ? { type: type.key, values: session.values, title: titleOf(type, session.values) ?? sys.title ?? null } : null,
+    (entry: string, locale: string | null): PointedSession | null =>
+      entry === target.entry && (locale === null || target.locale === null || locale === target.locale)
+        ? { type: type.key, values: session.values, title: titleOf(type, session.values) ?? sys.title ?? null, flush: () => session.flush() }
+        : null,
     [session, target.entry, target.locale, type, sys.title],
   );
   // What the frame around the form shows: the arrangement, translation mode and the preview of this entry.

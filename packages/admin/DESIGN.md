@@ -404,7 +404,7 @@ by the text, `spark` among them.
 - **Pointing** (`.assistant-pointing`): a dashed `--accent` line on `--accent-soft` with the `point` icon, the hint and
   Stop pointing; **Point** is a small quiet button with the `point` icon above the box.
 - **The pointed chip** (`.chip.assistant-pointed`): `--surface-2` with `--border-strong`, the `point` icon in `--agent`,
-  "*Field* on *Title*", a note in `--text-2` when its value is withheld, and a 28 px remove button. The person's message
+  "*Field* on *Title*" and a 28 px remove button. The person's message
   repeats it above its text (`.assistant-person-pointed`, `--text-xs`, `--text-2`).
 - **Work in** (`.assistant-work-in`): a select under the welcome, its consequence under it in `--text-xs`.
 

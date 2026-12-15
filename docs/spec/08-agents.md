@@ -1039,7 +1039,8 @@ safe:
   fields out for the assistant's actor and lists them as `withheld: [field, …]` beside the entry, so the model knows the
   field exists and has a value. Nothing stands in for the value, so there is nothing to write back: writes are patches,
   and a field the model doesn't name keeps its value. The model may still set such a field when the person asks it to.
-- **The turn's context.** The admin leaves out a pointed field's value when the manifest marks it `personalData`.
+- **The turn's context.** A pointed field's value is read by the host as the assistant's actor, so a `[PersonalData]`
+  field goes as `withheld: true` with no value (and the entry's title too when its title field is one).
 
 *As built (M22-B, the core):* the actor carries it (`Actor.WithholdsPersonalData`, never stored); `EntryLoader.Withhold`
 runs where every entry view is built (`BuildViewAsync`: `entries.get`, a version read as `id@version`, and every write
@@ -1055,18 +1056,28 @@ own material, which the person can read.
 
 Each turn carries what the person is looking at, as structured data in that turn's message (never in the system text):
 the section and route, the open entry (id, type, locale, the layer), the full-screen preview's page, what the person
-pointed at (the overlay's `aronia:focus` names the entry, locale and path; the admin adds the field's current value
-from its editor session or `entries.get`), the date and the person's time zone, the person's name and the admin's
+pointed at (the overlay's `aronia:focus` names the entry, locale and path; the host adds the field's value, read as the
+person's assistant), the date and the person's time zone, the person's name and the admin's
 language (the assistant answers in it). No screenshots and no images of the page in the first cut.
 
 *As built (M22-C):* in the full-screen preview the context adds `page` (`site`, `path`, `locale`, `entry`) and the layer
-shown, and the page's entry is the open entry. `pointed` is `{ entry, locale, path, field, title, value }`: `field` is the
-field's label in the admin's language and `title` the entry's, the value read from the editor session holding the entry
-(the full screen's, or the form's when pointing in the editor's pane) or from `entries.get` at the layer shown. A field
-the manifest marks `personalData` is sent with `withheld: true` and no value unless the host sends personal data, which
-the admin learns from `aronia-config`'s `assistant.personalData` (`Aronia:Assistant:SendPersonalData`; the only host
-change of M22-C, so the rule above has something to go by); a value over 8 000 characters as JSON is left out with
-`valueTooLong: true`, so the context stays within its 16 000.
+shown, and the page's entry is the open entry. The admin sends `pointed` as a reference only, `{ entry, locale, path,
+changeset }` (the layer the page showed, null for the shared drafts), after saving the page's own editor session for
+that entry (the full screen's, or the form's beside the editor's pane), so what was typed is in the draft. The host
+(`PointedElement` in `Aronia.Assistant`) refuses a malformed one before the model is called (`badInput`: an entry that
+isn't a uuid, a path that isn't a field path of at most 300 characters, a layer that isn't a uuid), then reads the entry
+with `entries.get` at that layer through the executor as the assistant's actor, so the person's rights and the
+withholding of personal data apply, and finds the path by the patch paths' rules (`Drafts.ReadPath` in the core). The
+model gets `{ entry, locale, path, layer, field, title, value }`: `field` is the manifest's label (else the key), and a
+value longer than 8 000 characters as JSON goes as `valueTooLong: true` with `valueLength` instead. A `[PersonalData]`
+field (or a path inside one) goes as `withheld: true` with no value unless the host sends personal data; the title goes
+only when no title field was withheld. `[PersonalData]` is an entry type's own fields only (ARN0028), so there is
+nothing nested to withhold. A read refused, an entry that isn't there or a path the type doesn't have goes as
+`unavailable` with the reason, and no value. Whatever the browser put beside the reference is dropped. The context is
+written for the model with non-ASCII text as it is. A chosen changeset is checked before the model is called as a
+write into it would be: readable, in a state writes take, and a no-op `changesets.update` dry run as the person (the
+executor's scope and permission checks), so a changeset that is published, abandoned or only readable for the person is
+refused before any model call.
 
 ### The assistant's rules
 

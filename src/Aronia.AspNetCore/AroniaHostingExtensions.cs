@@ -27,19 +27,12 @@ public interface IAroniaEndpoints
 /// </summary>
 public interface IAdminAssistantInfo
 {
-    /// <summary>
-    /// The models' names (the default first), whether a daily budget applies and whether the host sends personal data to
-    /// the model; null while the assistant is off.
-    /// </summary>
+    /// <summary>The models' names (the default first) and whether a daily budget applies; null while the assistant is off.</summary>
     AdminAssistantConfig? ForAdmin();
 }
 
-/// <summary>
-/// The assistant as the admin's <c>aronia-config</c> carries it (docs/spec/08-agents.md#the-admin-assistant-m22).
-/// <paramref name="PersonalData"/> is <c>Aronia:Assistant:SendPersonalData</c>: without it the admin leaves a pointed
-/// field's value out of the turn's context when the manifest marks the field <c>personalData</c> (M22-C).
-/// </summary>
-public sealed record AdminAssistantConfig(IReadOnlyList<string> Models, bool Budget, bool PersonalData = false);
+/// <summary>The assistant as the admin's <c>aronia-config</c> carries it (docs/spec/08-agents.md#the-admin-assistant-m22).</summary>
+public sealed record AdminAssistantConfig(IReadOnlyList<string> Models, bool Budget);
 
 /// <summary>The addresses of the site a host renders, as opposed to the CMS's: <c>Aronia.Razor</c> adds them.</summary>
 internal interface ISiteEndpoints : IAroniaEndpoints;

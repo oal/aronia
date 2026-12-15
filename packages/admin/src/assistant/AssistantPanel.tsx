@@ -9,7 +9,7 @@
 // an open changeset the person chooses instead of a new one.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Button as AriaButton, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { mayRun, useAccess, useApp, useSite, useWorkingIn, type ChangesetRecord } from "../app.js";
 import { dryRunOutdated } from "../api.js";
@@ -63,7 +63,7 @@ function today(): { today: string; timeZone: string } {
  * What the person is looking at, for each turn (08: context from the admin), as structured data: the route, the open
  * entry (id, type, locale and layer), the site, the layer the tab works in, the person's name and the admin's language,
  * the date and time zone. `extra` is what a host page adds (the full-screen preview's page and layer, M22-C), and what
- * was pointed at goes as `pointed` (its entry, locale, path, field label, the entry's title and the value).
+ * was pointed at goes as `pointed`: its entry, locale, path and layer only (the host reads the rest).
  */
 export function useTurnContext(extra?: JsonObject): () => JsonObject {
   const { lang } = useI18n();
@@ -100,13 +100,13 @@ function useItems(assistant: AssistantApi): { items: Item[]; person: string | nu
 }
 
 /** The panel, while it is open. `variant` is where it is drawn: docked in the frame (M22-B), a window over full screen (M22-C). */
-export function AssistantPanel({ variant = "docked", context }: { variant?: "docked" | "window"; context?: JsonObject }) {
+export function AssistantPanel({ variant = "docked", context, banner = null }: { variant?: "docked" | "window"; context?: JsonObject; banner?: ReactNode }) {
   const assistant = useAssistantIfAny();
   if (!assistant?.open) return null;
-  return <PanelBody assistant={assistant} variant={variant} context={context} />;
+  return <PanelBody assistant={assistant} variant={variant} context={context} banner={banner} />;
 }
 
-function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; variant: "docked" | "window"; context: JsonObject | undefined }) {
+function PanelBody({ assistant, variant, context, banner }: { assistant: AssistantApi; variant: "docked" | "window"; context: JsonObject | undefined; banner: ReactNode }) {
   const { t } = useI18n();
   const titleId = useId();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -287,6 +287,7 @@ function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; v
         <>
       {changeset ? <ChangesetCard id={changeset.id} title={changeset.title} /> : null}
       <SwitchOffer assistant={assistant} showing={typeof context?.["layer"] === "string" ? context["layer"] : null} />
+      {banner}
       <div
         ref={log}
         className="assistant-log"
@@ -449,9 +450,12 @@ function PointingHint({ pointer }: { pointer: Pointer }) {
     if (active === null || active === document.body || active.closest("#assistant-panel") !== null) stop.current?.focus();
   }, []);
   return (
-    <div className="assistant-pointing" role="status" data-testid="assistant-pointing">
+    <div className="assistant-pointing" data-testid="assistant-pointing">
       <Icon name="point" />
-      <span className="assistant-pointing-text">{t("assistant.point.hint")}</span>
+      {/* The live region holds the words only; the button beside it isn't read out as part of the status. */}
+      <span className="assistant-pointing-text" role="status">
+        {t("assistant.point.hint")}
+      </span>
       <Button ref={stop} size="sm" variant="quiet" onPress={pointer.stop} data-testid="assistant-point-stop">
         {t("assistant.point.stop")}
       </Button>
@@ -495,7 +499,9 @@ function WorkInChoice({ assistant }: { assistant: AssistantApi }) {
   const { t } = i18n;
   const { api } = useApp();
   const access = useAccess();
-  const may = mayRun(access.data, "changesets.list") && mayRun(access.data, "entries.update");
+  // Only what the person may write into, as the core says (access.mine, and changesets.list's state): the host checks
+  // the choice again before the turn, as a write into it would be.
+  const may = mayRun(access.data, "changesets.list") && mayRun(access.data, "entries.update") && mayRun(access.data, "changesets.update");
   const list = useQuery({ queryKey: ["changesets", "assistant-work-in"], queryFn: () => api.call("changesets.list", { state: "open", limit: 50 }), enabled: may, staleTime: 30_000 });
   const { conversation } = assistant;
   if (!may || conversation.messages.length > 0) return null;

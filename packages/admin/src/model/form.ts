@@ -50,8 +50,6 @@ export interface FieldDef {
   allow: RichTextAllow | null;
   /** Who reads the field on the Query API (`[Visibility]`, M20-B): `signedIn`, group keys or `nobody`; null for every reader. */
   visibility?: readonly string[] | null;
-  /** The manifest marks it `personalData` (`[PersonalData]`): left out of what the admin tells the assistant (M22-C). */
-  personalData?: boolean;
 }
 
 /** The nodes and marks a rich-text field allows: text, list items and table rows and cells come with their parents. */
@@ -175,7 +173,6 @@ export function readField(f: JsonObject, index: number, computed = false): Field
     requiresPermission: str(f["requiresPermission"]),
     allow: isObject(f["allow"]) ? { nodes: strings(f["allow"]["nodes"]), marks: strings(f["allow"]["marks"]) } : null,
     visibility: Array.isArray(f["visibility"]) && f["visibility"].length > 0 ? strings(f["visibility"]) : null,
-    personalData: f["personalData"] === true,
   };
 }
 

@@ -184,6 +184,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   const [pointer, setPointer] = useState<Pointer | null>(initial?.pointer ?? null);
   const [pointed, setPointed] = useState<Pointed | null>(initial?.pointed ?? null);
   const pointedNow = useRef(pointed);
+  const saving = useRef(false);
   pointedNow.current = pointed;
   const opener = useRef<HTMLButtonElement | null>(null);
   const current = useRef(conversation);
@@ -348,10 +349,19 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   const send = useCallback(
     async (message: string, context: JsonObject) => {
       const text = message.trim();
-      if (text.length === 0 || abort.current !== null) return;
-      setDraft("");
-      // What was pointed at goes with this message (the panel put it in the context): the chip goes with it.
+      if (text.length === 0 || abort.current !== null || saving.current) return;
+      // What was pointed at goes with this message (the panel put its reference in the context): the chip goes with it.
+      // The page's own session for that entry is saved first, so the host reads what was typed (as serverWrite does).
       const sentPointed = pointedNow.current;
+      if (sentPointed?.flush) {
+        saving.current = true;
+        try {
+          await sentPointed.flush().catch(() => undefined);
+        } finally {
+          saving.current = false;
+        }
+      }
+      setDraft("");
       setPointed(null);
       const label = sentPointed ? { field: sentPointed.field, title: sentPointed.title } : null;
       await run({ message: text, context }, startLive(text, null, label), sentPointed);

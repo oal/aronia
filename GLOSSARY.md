@@ -402,9 +402,9 @@ Its lasting record is the changeset it wrote.
 _Avoid_: Thread, session (a signed-in browser), chat history
 
 **Pointed element**:
-What a person picked on a previewed page for the admin assistant (Point, then a click on the page): an entry, its locale
-and a field's path, sent with the next turn's context with the field's label and its value as structured data, never an
-image. *M22-C*.
+What a person picked on a previewed page for the admin assistant (Point, then a click on the page): an entry, its locale,
+a field's path and the layer shown. The admin sends only that; the host reads the field's value as the person's
+assistant and puts it in the next turn's context as structured data, never an image. *M22-C*.
 _Avoid_: Selection, screenshot, target (a write's layer)
 
 **Role**:

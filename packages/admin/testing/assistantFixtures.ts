@@ -165,7 +165,7 @@ export const conversations: { [name: string]: Conversation } = {
 };
 
 /** What the person pointed at on the page (M22-C): the story's heading, read from its draft. */
-export const pointedHeading: Pointed = { entry: ids.springHours, locale: "en", path: "heading", field: "Heading", title: "Spring opening hours", value: "Spring opening hours at the main library", changeset: null };
+export const pointedHeading: Pointed = { entry: ids.springHours, locale: "en", path: "heading", field: "Heading", title: "Spring opening hours", changeset: null };
 
 /** A pointer as a page with a preview offers it (M22-C), for stories: pointing on or off, or a page that can't be pointed at. */
 export function storyPointer(options: { can?: boolean; pointing?: boolean } = {}): Pointer {
@@ -175,7 +175,7 @@ export function storyPointer(options: { can?: boolean; pointing?: boolean } = {}
 /** A turn asked pointing at the heading (M22-C): the person's message says what it was sent with. */
 export const pointedTurn: ScriptedTurn = {
   person: "Make this shorter",
-  context: { route: "/admin/preview", layer: "shared", page: { site: "main", path: "/spring-opening-hours" }, pointed: { entry: ids.springHours, locale: "en", path: "heading", field: "Heading", title: "Spring opening hours", value: "Spring opening hours at the main library" } },
+  context: { route: "/admin/preview", layer: "shared", page: { site: "main", path: "/spring-opening-hours" }, pointed: { entry: ids.springHours, locale: "en", path: "heading", layer: "shared", field: "Heading", title: "Spring opening hours", value: "Spring opening hours at the main library" } },
   changeset: { id: assistantChangeset, title: assistantTitle, made: true },
   parts: [
     {

@@ -57,7 +57,6 @@ export function PointedChip({ pointed, onClear }: { pointed: Pointed; onClear: (
         <span className="visually-hidden">{t("assistant.point.chip")} </span>
         {words}
       </span>
-      {pointed.withheld ? <span className="assistant-pointed-note">{t("assistant.point.withheld")}</span> : null}
       <button type="button" className="assistant-pointed-clear" aria-label={t("assistant.point.clear", { what: words })} onClick={onClear} data-testid="assistant-pointed-clear">
         <Icon name="close" />
       </button>

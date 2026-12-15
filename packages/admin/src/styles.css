@@ -7550,11 +7550,6 @@ table.list tbody tr:hover th {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.assistant-pointed-note {
-  color: var(--text-2);
-  font-size: var(--text-xs);
-  font-weight: 400;
-}
 .assistant-pointed-clear {
   display: grid;
   flex: none;

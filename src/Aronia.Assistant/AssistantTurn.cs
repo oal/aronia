@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Aronia.Operations;
 using Aronia.Operations.Changesets;
 using Aronia.Problems;
+using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Assistant;
@@ -73,7 +74,7 @@ internal delegate Task TurnEvents(string name, JsonObject data);
 /// </summary>
 internal sealed partial class AssistantTurn(
     AssistantState state, AssistantTools tools, AssistantPrompt prompt, AssistantBudget budget, PendingConfirmations confirmations,
-    OperationExecutor executor, IStorage storage, TimeProvider clock, ILogger<AssistantTurn> logger)
+    OperationExecutor executor, IStorage storage, SchemaRegistry schema, TimeProvider clock, ILogger<AssistantTurn> logger)
 {
     private AssistantOptions Options => state.Options;
 
@@ -117,15 +118,30 @@ internal sealed partial class AssistantTurn(
         {
             throw Fail.RateLimited(RateLimitedReason.BudgetSpent, "You have spent today's assistant budget.", "Wait for the next day (UTC), or ask an administrator to raise it.");
         }
+        var pointer = PointedElement.Parse(request.Context);
         if (request.Changeset is { } id)
         {
-            // The browser's changeset is checked as any write's target is: it must be one the person may read and write now.
+            // The browser's changeset (a new conversation's chosen one, M22-C, or the one its first write made) is checked
+            // before any model call as a write into it would be: the person reads it, it is in a state writes take
+            // (ChangesetStates.Writable, what ChangesetRules.EnsureWritable refuses on), and they may write into
+            // changesets (a dry run of a no-op changesets.update runs the executor's scope and permission checks and
+            // writes nothing). The core's write rules stay its own: each write is checked again when it runs.
             var changeset = await executor.ExecuteAsync(new GetChangeset { Changeset = id }, new ExecutionOptions(actor), ct).ConfigureAwait(false);
             if (!ChangesetStates.Writable.Contains(changeset.State))
             {
                 throw Fail.Conflict(ConflictReason.ChangesetNotOpen, $"The changeset \"{changeset.Title}\" is {changeset.State.Replace('_', ' ')}.",
                     "Start a new conversation: its first change makes a changeset of its own.");
             }
+            await executor.ExecuteAsync(new UpdateChangeset { Changeset = id }, new ExecutionOptions(actor, DryRun: true), ct).ConfigureAwait(false);
+        }
+        if (pointer is not null && request.Message is not null)
+        {
+            // The pointed element is read here, as the person's assistant: the browser sent only where.
+            request.Context!["pointed"] = await PointedElement.ResolveAsync(pointer, actor, executor, schema, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            request.Context?.Remove("pointed");
         }
         return pending;
     }
@@ -241,7 +257,7 @@ internal sealed partial class AssistantTurn(
             var content = new JsonArray();
             if (run.Request.Context is { Count: > 0 } context)
             {
-                content.Add(Conversation.TextBlock("<context>\n" + context.ToJsonString() + "\n</context>"));
+                content.Add(Conversation.TextBlock("<context>\n" + context.ToJsonString(PointedElement.ModelJson) + "\n</context>"));
             }
             content.Add(Conversation.TextBlock(run.Request.Message!));
             if (run.Messages.Count > 0 && run.Messages[^1] is JsonObject last && Conversation.Text(last["role"]) == Conversation.User)

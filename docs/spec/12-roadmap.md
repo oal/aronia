@@ -218,7 +218,7 @@ the person's own leases not counting, `[PersonalData]` withheld, `changesets.lis
 `assistant` rate policy; the package `Aronia.Assistant`: the endpoint, the loop, both clients, usage and budgets,
 `ScriptedChatClient`; and the panel in the admin, `packages/admin/src/assistant`, the `m22b` flow on a scripted model) and
 M22-C (the panel as a window over the full screen, pointing, the preview following the conversation's changeset, **Work in**
-a chosen changeset, `aronia-config`'s `assistant.personalData`; the `m22` flow).
+a chosen changeset checked before the turn, the pointed value read by the host; the `m22` flow).
 
 | # | Phase | Contents | Done when |
 |---|---|---|---|

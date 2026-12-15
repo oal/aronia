@@ -506,7 +506,7 @@ public sealed class AssistantTurnTests
     }
 
     [Fact]
-    public async Task Without_a_model_the_assistant_is_off_and_the_admin_isnt_told_about_it_and_with_one_it_is_told_about_personal_data()
+    public async Task Without_a_model_the_assistant_is_off_and_the_admin_isnt_told_about_it()
     {
         await using var off = await StartAsync(null, admin: true);
         var (kari, _) = await SignInAsync(off, Kari);
@@ -520,11 +520,6 @@ public sealed class AssistantTurnTests
         var config = JsonNode.Parse(await AdminConfigAsync(on))!;
         Assert.Equal("default", (string?)config["assistant"]!["models"]![0]);
         Assert.False((bool)config["assistant"]!["budget"]!);
-        // Personal data stays with the host by default: the admin leaves a pointed personalData field's value out (M22-C).
-        Assert.False((bool)config["assistant"]!["personalData"]!);
-
-        await using var sends = await StartAsync(new ScriptedChatClient(), new Dictionary<string, string?> { ["Aronia:Assistant:SendPersonalData"] = "true" }, admin: true);
-        Assert.True((bool)JsonNode.Parse(await AdminConfigAsync(sends))!["assistant"]!["personalData"]!);
     }
 
     private static async Task<string> AdminConfigAsync(AroniaTestHost host)
@@ -678,5 +673,186 @@ public sealed class AssistantTurnTests
         var descriptions = model.Requests[0].Options!.Tools!.Select(t => t.Description).ToList();
         Assert.DoesNotContain(descriptions, d => d.Contains("per-client", StringComparison.Ordinal));
         Assert.Contains(descriptions, d => d.Contains("this conversation's changeset", StringComparison.Ordinal));
+    }
+
+    /// <summary>The pointed element the model was sent in the turn's context (M22-C).</summary>
+    private static JsonObject? PointedSent(ScriptedChatClient model)
+    {
+        var text = model.Requests[0].LastUserText;
+        var start = text.IndexOf("<context>\n", StringComparison.Ordinal);
+        Assert.True(start >= 0, text);
+        start += "<context>\n".Length;
+        return JsonNode.Parse(text[start..text.IndexOf("\n</context>", start, StringComparison.Ordinal)])!["pointed"] as JsonObject;
+    }
+
+    private static JsonObject Pointing(string entry, string path, string? changeset = null, string? locale = "en") =>
+        new() { ["route"] = "/admin/preview", ["pointed"] = new JsonObject { ["entry"] = entry, ["locale"] = locale, ["path"] = path, ["changeset"] = changeset } };
+
+    [Fact]
+    public async Task The_host_reads_a_pointed_value_at_the_layer_shown_and_believes_nothing_the_browser_says_about_it()
+    {
+        var model = new ScriptedChatClient();
+        await using var host = await StartAsync(model);
+        var article = await ArticleAsync(host);
+        var changeset = (await host.ExecuteAsync(new CreateChangeset { Title = "Spring" })).Id;
+        await host.ExecuteAsync(new UpdateEntry { Entry = new EntryRef(Guid.Parse(article)), Locale = "en", Changeset = changeset, Set = new JsonObject { ["heading"] = "Harbour lights in spring" } });
+        var (kari, _) = await SignInAsync(host, Kari);
+
+        // The shared drafts: the value, the field's label and the entry's title; a value the browser sends is replaced.
+        model.Enqueue(ScriptedReply.Say("ok"));
+        var context = Pointing(article, "heading");
+        context["pointed"]!["value"] = "Something else";
+        context["pointed"]!["title"] = "Made up";
+        await TurnAsync(kari, "Shorter", context: context);
+        var pointed = PointedSent(model)!;
+        Assert.Equal("Harbour lights", (string?)pointed["value"]);
+        Assert.Equal("heading", (string?)pointed["field"]); // the manifest's label, else the key (the test model has none)
+        Assert.Equal("Harbour lights", (string?)pointed["title"]);
+        Assert.Equal("shared", (string?)pointed["layer"]);
+        Assert.Null(pointed["unavailable"]);
+
+        // The changeset shown: its value. A nested path reads into the object.
+        model.Enqueue(ScriptedReply.Say("ok"));
+        await TurnAsync(kari, "Shorter", context: Pointing(article, "heading", changeset.ToString()));
+        var text = model.Requests[1].LastUserText;
+        Assert.Contains("\"value\":\"Harbour lights in spring\"", text, StringComparison.Ordinal);
+        Assert.Contains($"\"layer\":\"{changeset}\"", text, StringComparison.Ordinal);
+
+        await host.ExecuteAsync(new UpdateEntry { Entry = new EntryRef(Guid.Parse(article)), Locale = "en", Target = "shared", Set = new JsonObject { ["seo"] = new JsonObject { ["title"] = "Lights by the harbour" } } });
+        model.Enqueue(ScriptedReply.Say("ok"));
+        await TurnAsync(kari, "Shorter", context: Pointing(article, "seo.title"));
+        Assert.Contains("\"value\":\"Lights by the harbour\"", model.Requests[2].LastUserText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_pointed_value_keeps_its_text_as_it_is_and_one_over_the_hosts_limit_goes_as_its_length()
+    {
+        var model = new ScriptedChatClient();
+        await using var host = await StartAsync(model);
+        var article = await ArticleAsync(host);
+        var id = new EntryRef(Guid.Parse(article));
+        await host.ExecuteAsync(new UpdateEntry { Entry = id, Locale = "en", Target = "shared", Set = new JsonObject { ["heading"] = "Blåbær og «høst» – 収穫" } });
+        await host.ExecuteAsync(new UpdateEntry { Entry = id, Locale = "en", Target = "shared", Set = new JsonObject { ["summary"] = new string('å', PointedElement.MaxValueLength + 10) } });
+        var (kari, _) = await SignInAsync(host, Kari);
+
+        model.Enqueue(ScriptedReply.Say("ok"), ScriptedReply.Say("ok"));
+        await TurnAsync(kari, "Shorter", context: Pointing(article, "heading"));
+        // Unescaped in what the model reads, and the same when parsed.
+        Assert.Contains("Blåbær og «høst» – 収穫", model.Requests[0].LastUserText, StringComparison.Ordinal);
+        Assert.Equal("Blåbær og «høst» – 収穫", (string?)PointedSent(model)!["value"]);
+
+        var long_ = await TurnAsync(kari, "Shorter", context: Pointing(article, "summary"));
+        Assert.Equal("answered", long_.Stop);
+        var text = model.Requests[1].LastUserText;
+        Assert.DoesNotContain("ååååå", text, StringComparison.Ordinal);
+        Assert.Contains("\"valueTooLong\":true", text, StringComparison.Ordinal);
+        Assert.Contains($"\"valueLength\":{PointedElement.MaxValueLength + 12}", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_pointed_field_holding_personal_data_is_withheld_unless_the_host_sends_it()
+    {
+        static async Task<string> AuthorAsync(AroniaTestHost host)
+        {
+            var author = (await host.ExecuteAsync(new CreateEntry
+            {
+                Type = "author", Target = "shared", Fields = new JsonObject { ["name"] = "Kari Nordmann", ["email"] = "kari.private@example.com", ["bio"] = "Writes" },
+            })).Entry.Id;
+            await host.PublishAsync(author);
+            return author.ToString();
+        }
+        var model = new ScriptedChatClient();
+        await using var host = await StartAsync(model);
+        var author = await AuthorAsync(host);
+        var (kari, _) = await SignInAsync(host, Kari);
+
+        // The field itself, and a path inside it: withheld, with the label and the title (whose field isn't personal data).
+        model.Enqueue(ScriptedReply.Say("ok"), ScriptedReply.Say("ok"));
+        await TurnAsync(kari, "Who?", context: Pointing(author, "email"));
+        var pointed = PointedSent(model)!;
+        Assert.True((bool)pointed["withheld"]!);
+        Assert.Null(pointed["value"]);
+        Assert.Equal("Kari Nordmann", (string?)pointed["title"]);
+        Assert.DoesNotContain("kari.private", model.Requests[0].LastUserText, StringComparison.Ordinal);
+        await TurnAsync(kari, "Who?", context: Pointing(author, "email.domain"));
+        Assert.Contains("\"withheld\":true", model.Requests[1].LastUserText, StringComparison.Ordinal);
+        Assert.DoesNotContain("kari.private", model.Requests[1].LastUserText, StringComparison.Ordinal);
+
+        // A host that sends personal data sends it.
+        var sends = new ScriptedChatClient(ScriptedReply.Say("ok"));
+        await using var open = await StartAsync(sends, new Dictionary<string, string?> { ["Aronia:Assistant:SendPersonalData"] = "true" });
+        var theirs = await AuthorAsync(open);
+        var (ola, _) = await SignInAsync(open, Ola);
+        await TurnAsync(ola, "Who?", context: Pointing(theirs, "email"));
+        Assert.Equal("kari.private@example.com", (string?)PointedSent(sends)!["value"]);
+    }
+
+    [Fact]
+    public async Task A_bogus_pointer_is_refused_before_the_model_and_one_that_reads_nothing_says_why()
+    {
+        var model = new ScriptedChatClient();
+        await using var host = await StartAsync(model, new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:talker:0"] = "assistant.use",
+            ["Aronia:Access:Grants:nora@example.com:Roles:0"] = "talker",
+        });
+        var article = await ArticleAsync(host);
+        var (kari, _) = await SignInAsync(host, Kari);
+
+        (await TurnAsync(kari, "Hi", context: Pointing("not-a-uuid", "heading"))).ExpectProblem(HttpStatusCode.BadRequest, "badInput");
+        (await TurnAsync(kari, "Hi", context: Pointing(article, "heading[0]"))).ExpectProblem(HttpStatusCode.BadRequest, "badInput");
+        (await TurnAsync(kari, "Hi", context: Pointing(article, "a." + string.Join('.', Enumerable.Repeat("b", 200))))).ExpectProblem(HttpStatusCode.BadRequest, "badInput");
+        (await TurnAsync(kari, "Hi", context: Pointing(article, "heading", changeset: "shared"))).ExpectProblem(HttpStatusCode.BadRequest, "badInput");
+        Assert.Empty(model.Requests);
+
+        // An entry that doesn't exist, a field the type hasn't: the reference with why, no value.
+        model.Enqueue(ScriptedReply.Say("ok"), ScriptedReply.Say("ok"), ScriptedReply.Say("ok"));
+        await TurnAsync(kari, "Hi", context: Pointing(Guid.NewGuid().ToString(), "heading"));
+        Assert.NotNull((string?)PointedSent(model)!["unavailable"]);
+        await TurnAsync(kari, "Hi", context: Pointing(article, "nonsense"));
+        Assert.Contains("\"unavailable\":\"noField\"", model.Requests[1].LastUserText, StringComparison.Ordinal);
+
+        // Someone who can't read entries gets the reference only: the value isn't read for them.
+        var (nora, _) = await SignInAsync(host, "nora@example.com");
+        await TurnAsync(nora, "Hi", context: Pointing(article, "heading"));
+        var text = model.Requests[2].LastUserText;
+        Assert.Contains("\"unavailable\":\"missingPermission\"", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Harbour lights", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_chosen_changeset_the_person_cant_write_into_is_refused_before_the_model()
+    {
+        var model = new ScriptedChatClient();
+        await using var host = await StartAsync(model, new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:reviewer:0"] = "content.read",
+            ["Aronia:Access:Roles:reviewer:1"] = "assistant.use",
+            ["Aronia:Access:Grants:nora@example.com:Roles:0"] = "reviewer",
+        });
+        var article = await ArticleAsync(host);
+        var (kari, _) = await SignInAsync(host, Kari);
+
+        var published = (await host.ExecuteAsync(new CreateChangeset { Title = "Done" })).Id;
+        await host.ExecuteAsync(new UpdateEntry { Entry = new EntryRef(Guid.Parse(article)), Locale = "en", Changeset = published, Set = new JsonObject { ["heading"] = "Published" } });
+        await host.ExecuteAsync(new PublishChangeset { Changeset = published });
+        (await TurnAsync(kari, "Hi", changeset: published.ToString())).ExpectProblem(HttpStatusCode.Conflict, "changesetNotOpen");
+
+        var abandoned = (await host.ExecuteAsync(new CreateChangeset { Title = "Gone" })).Id;
+        await host.ExecuteConfirmedAsync(new AbandonChangeset { Changeset = abandoned });
+        (await TurnAsync(kari, "Hi", changeset: abandoned.ToString())).ExpectProblem(HttpStatusCode.Conflict, "changesetNotOpen");
+
+        // Open, but the person may only read: refused as a write into it would be.
+        var open = (await host.ExecuteAsync(new CreateChangeset { Title = "Spring" })).Id;
+        var (nora, _) = await SignInAsync(host, "nora@example.com");
+        (await TurnAsync(nora, "Hi", changeset: open.ToString())).ExpectProblem(HttpStatusCode.Forbidden, "missingPermission");
+        Assert.Empty(model.Requests);
+
+        // The same open changeset is fine for someone who writes; checking it wrote nothing.
+        model.Enqueue(ScriptedReply.Say("ok"));
+        Assert.Equal("answered", (await TurnAsync(kari, "Hi", changeset: open.ToString())).Stop);
+        var view = await host.ExecuteAsync(new GetChangeset { Changeset = open });
+        Assert.Equal(1, view.Version);
+        Assert.Empty(view.Review.Authors);
     }
 }

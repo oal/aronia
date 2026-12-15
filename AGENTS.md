@@ -69,10 +69,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   loopback (`ARONIA_E2E_ADMIN_ASSISTANT_{ENDPOINT,MODEL,KEY}` point it at a real one instead; keep those in the
   environment, never in a file). M22-C is built (done): the panel as a window over the full screen (`variant="window"`, the
   bar's `AssistantButton inBar`), pointing (`assistant/pointing.ts`: `usePointing` offers the panel a `Pointer` from the full
-  screen and the editor's pane, and reads the pointed field's label and value, from the page's editor session when it
-  holds the entry; a `personalData` field's value goes only when `aronia-config`'s `assistant.personalData` says the host
-  sends it), the preview following the conversation's changeset (a `wrote` in another layer replaces the address's
-  `layer`), and **Work in** a chosen changeset (`Conversation.chosen`); tests in `test/assistant-full-screen.test.tsx`,
+  screen and the editor's pane; the turn's context carries the pointed element's reference only, and the host reads its
+  value as the assistant's actor, `PointedElement` in `Aronia.Assistant` over the core's `Drafts.ReadPath`), the preview
+  following the conversation's changeset (a `wrote` in another layer replaces the address's `layer` while the person
+  still looks at the layer the conversation last showed), and **Work in** a chosen changeset (`Conversation.chosen`); tests in `test/assistant-full-screen.test.tsx`,
   and `E2E_ONLY=m22` runs its flow (`m22Flow`, screenshots in `artifacts/admin-shots/m22-c/`). M22 is done.
 
 ## Build and test

@@ -5047,10 +5047,16 @@ export async function m22Flow({ browser, host, storageState, out, dev, article, 
     if ((await asDev("GET", `entries/${article}?locale=en`)).fields.heading !== heading) fail("the assistant's update changed the shared draft");
     await until(async () => `the page's heading reads ${JSON.stringify(clean(await h1.textContent()))}, not ${JSON.stringify(wanted)}`, async () => clean(await h1.textContent()) === clean(wanted), 80);
     if (!(await panel.isVisible())) fail("the window went away when the preview switched to the changeset");
+    // The panel says what the changeset's preview shows (published content and the changeset, no unpublished shared drafts).
+    await panel.getByTestId("assistant-followed").waitFor({ timeout: 10_000 }).catch(() => fail("after following, the panel doesn't say what the changeset's preview shows"));
+    // What the host sent the model for the point: read there, not taken from the browser.
+    const sent = conversation?.messages?.[0]?.content?.[0]?.text ?? "";
+    if (!/"pointed":\{[^}]*"layer":"shared"[^}]*"value":/.test(sent)) fail(`the turn's context doesn't hold the pointed value the host read: ${sent.slice(0, 400)}`);
+    await panel.getByTestId("assistant-followed").scrollIntoViewIfNeeded();
     await a.page.waitForTimeout(400);
     await shoot(a.page, "after-en-light-desktop");
     await check(a.page, a.errors, "the page after the change (en, light)");
-    ok(`the heading went from ${JSON.stringify(heading)} to ${JSON.stringify(clean(wanted))} in the conversation's changeset; the preview switched to it on its own and shows the change, the shared draft untouched`);
+    ok(`the heading went from ${JSON.stringify(heading)} to ${JSON.stringify(clean(wanted))} in the conversation's changeset (the value read by the host); the preview switched to it on its own and shows the change with its notice, the shared draft untouched`);
   } else {
     ok("the live model answered without writing (no changeset to follow)");
   }

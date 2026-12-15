@@ -8,15 +8,10 @@ import type { Session } from "../session.js";
 
 export type JsonObject = { [key: string]: JsonValue };
 
-/**
- * What `aronia-config` says about the assistant: present only when the host has it on (its models, whether a budget
- * applies, and whether the host sends personal data to the model: without it a pointed field the manifest marks
- * `personalData` goes without its value, 08: personal data).
- */
+/** What `aronia-config` says about the assistant: present only when the host has it on (its models, whether a budget applies). */
 export interface AssistantConfig {
   models: readonly string[];
   budget: boolean;
-  personalData?: boolean;
 }
 
 /** `GET /assistant`: whether it is on now (and why not), the models, and today's budget for the person. */
@@ -79,7 +74,7 @@ export function readAssistantConfig(value: unknown): AssistantConfig | null {
   if (typeof value !== "object" || value === null) return null;
   const o = value as Record<string, unknown>;
   const models = Array.isArray(o["models"]) ? o["models"].filter((m): m is string => typeof m === "string" && m.length > 0) : [];
-  return models.length > 0 ? { models, budget: o["budget"] === true, personalData: o["personalData"] === true } : null;
+  return models.length > 0 ? { models, budget: o["budget"] === true } : null;
 }
 
 const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);

@@ -61,7 +61,7 @@ public sealed class AssistantState : IAdminAssistantInfo, IDisposable
         : _environment is { OutboundAllowed: false } ? "the database was restored from another environment, so outbound calls are off until it is adopted (aronia env adopt)."
         : null;
 
-    public AdminAssistantConfig? ForAdmin() => OffBecause() is null ? new AdminAssistantConfig(Options.ModelNames, Options.DailyBudget is not null, Options.SendPersonalData) : null;
+    public AdminAssistantConfig? ForAdmin() => OffBecause() is null ? new AdminAssistantConfig(Options.ModelNames, Options.DailyBudget is not null) : null;
 
     /// <summary>The client for a configured model.</summary>
     public IChatClient Client(string name) => _clients.GetOrAdd(name, key =>

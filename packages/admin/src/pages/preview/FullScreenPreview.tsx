@@ -14,7 +14,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { mayRun, throughAgent, useAccess, useAdminClient, useApp, useSessionInfo, useSite } from "../../app.js";
-import { EmptyState } from "../../components/ui.js";
+import { Button, EmptyState, Notice } from "../../components/ui.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import { changesetTitle } from "../../model/review.js";
 import { readForm, type FormModel, type TypeDef } from "../../model/form.js";
@@ -34,7 +34,7 @@ import { ProblemNotice } from "../../components/Problem.js";
 import { PreviewBar } from "./PreviewBar.js";
 import { AssistantButton, AssistantPanel } from "../../assistant/AssistantPanel.js";
 import { useAssistantIfAny, useAssistantLink } from "../../assistant/AssistantProvider.js";
-import { usePointing } from "../../assistant/pointing.js";
+import { usePointing, type PointedSession } from "../../assistant/pointing.js";
 import type { JsonObject } from "../../assistant/wire.js";
 
 /** Where the bar's fold is remembered (per browser). */
@@ -90,10 +90,67 @@ export function FullScreenPreviewPage({ search }: { search: FullScreenSearch }) 
  */
 function WithAssistant({ search, site, template, channel }: { search: FullScreenSearch; site: string; template: string; channel: PreviewChannel }) {
   const [page, setPage] = useState<JsonObject | null>(null);
+  const { t } = useI18n();
+  const navigate = useNavigate();
+  const shown = layerOf(search);
+  const searchRef = useRef(search);
+  searchRef.current = search;
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
+  const showLayer = useCallback((layer: string | null) => void navigate({ to: "/preview", search: { ...searchRef.current, layer: layer ?? "shared" }, replace: true }), [navigate]);
+  // The preview follows the conversation's changeset: a write the assistant makes in another layer shows that layer, as
+  // long as the person still looks at the layer the conversation last showed (where its turn started, or what it followed
+  // to). A layer the person chose meanwhile stays: the panel offers the changeset instead.
+  const assistant = useAssistantIfAny();
+  const subscribeWrites = assistant?.subscribeWrites;
+  const running = assistant?.running ?? false;
+  const lastShown = useRef(shown);
+  const [followed, setFollowed] = useState<string | null>(null);
+  const [offer, setOffer] = useState<string | null>(null);
+  useEffect(() => {
+    if (!running) return;
+    lastShown.current = shownRef.current;
+    setOffer(null);
+  }, [running]);
+  useEffect(() => {
+    if (!subscribeWrites) return;
+    return subscribeWrites((write) => {
+      if (write.changeset === null || write.changeset === shownRef.current) return;
+      if (shownRef.current === lastShown.current) {
+        lastShown.current = write.changeset;
+        setFollowed(write.changeset);
+        setOffer(null);
+        showLayer(write.changeset);
+      } else setOffer(write.changeset);
+    });
+  }, [subscribeWrites, showLayer]);
+  const banner =
+    offer !== null && offer !== shown ? (
+      <Notice tone="info" title={t("fullScreen.assistant.offer.title")} testId="assistant-follow-offer">
+        <p>{t("fullScreen.assistant.offer.text")}</p>
+        <div className="assistant-switch-actions">
+          <Button size="sm" variant="primary" onPress={() => showLayer(offer)} data-testid="assistant-follow-yes">
+            {t("fullScreen.assistant.offer.show")}
+          </Button>
+          <Button size="sm" variant="quiet" onPress={() => setOffer(null)}>
+            {t("assistant.switch.no")}
+          </Button>
+        </div>
+      </Notice>
+    ) : followed !== null && followed === shown ? (
+      <Notice tone="info" testId="assistant-followed">
+        <p>{t("fullScreen.assistant.followed")}</p>
+        <div className="assistant-switch-actions">
+          <Button size="sm" variant="quiet" onPress={() => showLayer(null)} data-testid="assistant-followed-shared">
+            {t("fullScreen.assistant.showShared")}
+          </Button>
+        </div>
+      </Notice>
+    ) : null;
   return (
     <>
       <FullScreen key={`${site}|${search.layer ?? ""}`} search={search} site={site} template={template} channel={channel} onContext={setPage} />
-      <AssistantPanel variant="window" {...(page ? { context: page } : {})} />
+      <AssistantPanel variant="window" {...(page ? { context: page } : {})} banner={banner} />
     </>
   );
 }
@@ -107,8 +164,8 @@ interface PageEditing {
   title: string;
   editing: string | null;
   state: SaveState | null;
-  /** The entry's type and its values as the session holds them now (what the person pointed at is read from them). */
-  read: () => { type: string; values: JsonObject; title: string | null };
+  /** The entry's type, values and title as the session holds them now (the chip's label), and its save before a turn. */
+  read: () => PointedSession;
 }
 
 function FullScreen({ search, site, template, channel, onContext }: { search: FullScreenSearch; site: string; template: string; channel: PreviewChannel; onContext: (context: JsonObject | null) => void }) {
@@ -153,14 +210,15 @@ function FullScreen({ search, site, template, channel, onContext }: { search: Fu
     onPageLoad: () => pageRef.current?.endEdit(),
     onPoint: (focus) => pointRef.current(focus),
   });
-  // Pointing for the assistant (M22-C): the region pointed at, read from the page's session when it is the page's entry.
+  // Pointing for the assistant (M22-C): the chip labelled from the page's session when it is the page's entry, which is
+  // saved before the turn (the host reads the value).
   const pointRef = useRef<(focus: FocusRequest | null) => void>(() => undefined);
   pointRef.current = usePointing({
     channel,
     ready: frame.ready,
     showing: frame.showing,
     changeset,
-    valuesOf: (entry, at) => {
+    sessionOf: (entry, at) => {
       const now = pageRef.current;
       return now !== null && now.entry === entry && (at === null || placeLocaleRef.current === null || at === placeLocaleRef.current) ? now.read() : null;
     },
@@ -216,15 +274,6 @@ function FullScreen({ search, site, template, channel, onContext }: { search: Fu
     onContext(context);
   }, [onContext, changeset, site, shownPath, placeLocale, entryId]);
   useEffect(() => () => onContext(null), [onContext]);
-  // The preview follows the conversation's changeset: a write the assistant makes in another layer shows that layer.
-  const assistant = useAssistantIfAny();
-  const subscribeWrites = assistant?.subscribeWrites;
-  useEffect(() => {
-    if (!subscribeWrites) return;
-    return subscribeWrites((write) => {
-      if (write.changeset !== null && write.changeset !== changeset) replaceSearch({ layer: write.changeset });
-    });
-  }, [subscribeWrites, changeset, replaceSearch]);
   useDocumentTitle(title ? t("fullScreen.heading", { title }) : t("preview.title"));
   const editAt = (to: { entry: string; locale: string | null; field?: string }) =>
     void navigate({ to: "/entries/$id", params: { id: to.entry }, search: { ...(to.locale ? { locale: to.locale } : {}), ...(changeset ? { changeset } : {}), ...(to.field ? { field: to.field } : {}) } });
@@ -361,7 +410,10 @@ function PageSession({ initial, type, model, target, channel, onChange }: { init
   const title = typed !== null && typed.trim().length > 0 ? typed : (session.sys.title ?? t("entry.untitled"));
   const report = useLatest(onChange);
   const state = edited ? session.state : null;
-  const read = useCallback(() => ({ type: type.key, values: session.values, title: titleOf(type, session.values) ?? session.sys.title ?? null }), [session, type]);
+  const read = useCallback(
+    (): PointedSession => ({ type: type.key, values: session.values, title: titleOf(type, session.values) ?? session.sys.title ?? null, flush: () => session.flush() }),
+    [session, type],
+  );
   useEffect(() => {
     report({ entry: target.entry, fields, onEdit, endEdit, title, editing, state, read });
   }, [report, target.entry, fields, onEdit, endEdit, title, editing, state, read]);

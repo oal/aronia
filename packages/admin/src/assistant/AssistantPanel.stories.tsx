@@ -135,11 +135,6 @@ export const Pointing: Story = { args: { variant: "window", initial: { conversat
 /** What was pointed at, as a chip above the box, sent with the next message; removable. */
 export const PointedAt: Story = { args: { variant: "window", initial: { conversation: EMPTY, pointer: storyPointer(), pointed: pointedHeading } } };
 
-/** A field the manifest marks as personal data: pointed at, but its value stays with the host. */
-export const PointedAtPersonalData: Story = {
-  args: { variant: "window", initial: { conversation: EMPTY, pointer: storyPointer(), pointed: { ...pointedHeading, path: "email", field: "Email", title: "Ingrid Berg", withheld: true } } },
-};
-
 /** The page's overlay doesn't point (an older front end): the panel says so. */
 export const CantPoint: Story = { args: { variant: "window", initial: { conversation: EMPTY, pointer: storyPointer({ can: false }) } } };
 

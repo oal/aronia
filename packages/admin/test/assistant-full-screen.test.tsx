@@ -1,9 +1,11 @@
 // M22-C, the assistant in the full-screen preview against the fake host (docs/spec/13-admin.md#the-assistant-m22): the
 // bar's button opening the window over the site; Point turning pointing on through `aronia:point`, the region pointed at
-// becoming a chip with its field and entry, the value from the page's session (left out for personal data), sent with
-// the next message's context beside the page and layer, then cleared; Escape and Stop pointing; a page that can't be
-// pointed at; clearing the chip; the preview following the conversation's changeset as the assistant writes; working in
-// an open changeset the person chose; the window's side and fold; and the pointing helpers.
+// becoming a chip with its field and entry, its reference (never its value: the host reads it) sent with the next
+// message's context beside the page and layer, then cleared, after the page's own edits are saved; regions that aren't
+// an entry's field refused; Escape and Stop pointing; a page that can't be pointed at; clearing the chip; the preview
+// following the conversation's changeset as the assistant writes (with its notice), and offering it instead when the
+// person chose another layer meanwhile; working in an open changeset the person chose; the window's side and fold; the
+// editor's hidden sheet offering no pointer; and the pointing helpers.
 import { RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,7 +14,7 @@ import { accessOf, FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { gate, scriptTurn, turnAnswer } from "../testing/assistantScript.js";
 import { memoryRouter } from "../src/router.js";
 import { readForm } from "../src/model/form.js";
-import { fieldAtPath, MAX_POINTED_VALUE, pointedContext } from "../src/assistant/pointing.js";
+import { fieldAtPath, pointable, pointedContext } from "../src/assistant/pointing.js";
 import { pointedIn, storageKey, transcript } from "../src/assistant/conversation.js";
 import { WINDOW_KEY } from "../src/assistant/AssistantPanel.js";
 
@@ -62,7 +64,7 @@ const manifest: Json = {
   labels: {},
 };
 
-const operations = ["access.mine", "changesets.get", "changesets.list", "entries.find", "entries.get", "entries.update", "entries.whereUsed", "drafts.lease", "preview.createToken", "schema.get", "sites.list", "sites.tree"];
+const operations = ["access.mine", "changesets.get", "changesets.list", "changesets.update", "entries.find", "entries.get", "entries.update", "entries.whereUsed", "drafts.lease", "preview.createToken", "schema.get", "sites.list", "sites.tree"];
 const permissions = ["content.read", "content.write", "content.publish", "assistant.use"];
 
 function article(heading: string): Json {
@@ -95,6 +97,11 @@ function host(options: Options = {}) {
       return { status: 200, body: { kind: "entry", entry: { id: ID, type: "article", locale: "en", sys: {}, fields: {} }, route: { site: "main", locale: "en", path: "/news/hello" }, breadcrumbs: [], meta: { cacheTags: [] } } };
     }
     if (path === `${BASE}/entries/${ID}` && call.method === "GET") return { status: 200, body: article("Hello") };
+    if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
+      const page = article("Hello") as { [key: string]: Json };
+      const set = (call.body as { set?: { [key: string]: Json } }).set ?? {};
+      return { status: 200, body: { entry: { ...page, sys: { ...(page["sys"] as object), revision: 3 }, fields: { ...(page["fields"] as object), ...set } }, warnings: [] } };
+    }
     if (path === `${BASE}/entries/${AUTHOR}` && call.method === "GET") {
       return { status: 200, body: { id: AUTHOR, type: "author", locale: null, sys: { site: null, version: null, revision: 1, status: "published", title: "Ingrid", url: null, createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] }, fields: { name: "Ingrid", email: "ingrid@example.com" } } };
     }
@@ -114,9 +121,9 @@ function host(options: Options = {}) {
   return { fake, tokens };
 }
 
-function open(fake: ReturnType<typeof fakeHost>, path: string, config: { personalData?: boolean } = {}) {
+function open(fake: ReturnType<typeof fakeHost>, path: string) {
   const router = memoryRouter(path);
-  const services = servicesFor(fake, { previewUrl: PREVIEW, assistant: { models: ["default"], budget: false, personalData: config.personalData === true } });
+  const services = servicesFor(fake, { previewUrl: PREVIEW, assistant: { models: ["default"], budget: false } });
   render(
     <FakeAdmin services={services} queries={testQueryClient()}>
       <RouterProvider router={router} />
@@ -154,9 +161,9 @@ const at = (layer: string) => `/admin/preview?site=main&layer=${layer}&path=%2Fn
 const turns = (fake: { calls: Call[] }) => fake.calls.filter((c) => pathOf(c) === `${BASE}/assistant/turns`);
 
 /** The full screen at the article with its overlay listening, and the assistant's window opened from the bar. */
-async function openWindow(layer = "shared", features?: string[], config: { personalData?: boolean } = {}, options: Options = {}) {
+async function openWindow(layer = "shared", features?: string[], options: Options = {}) {
   const { fake, tokens } = host(options);
-  const router = open(fake, at(layer), config);
+  const router = open(fake, at(layer));
   const iframe = await frame();
   fromSite(iframe, ready(features));
   // The page's entry is read before pointing at it reads its values from the session.
@@ -213,7 +220,7 @@ describe("the assistant in full screen", () => {
   it("points at a region of the page: the chip names its field and entry, and the next message carries it with the page and the value", async () => {
     const hold = gate();
     const script = scriptTurn([], { person: "Make it shorter", parts: [{ say: "Shorter it is." }], hold: { after: 1, until: hold.until } });
-    const { fake, iframe, panel } = await openWindow("shared", undefined, {}, { turn: () => turnAnswer(script) });
+    const { fake, iframe, panel } = await openWindow("shared", undefined, { turn: () => turnAnswer(script) });
     const pointButton = within(panel).getByTestId("assistant-point");
     expect(pointButton.textContent).toBe("Point");
     fireEvent.click(pointButton);
@@ -238,7 +245,8 @@ describe("the assistant in full screen", () => {
     expect(context["layer"]).toBe("shared");
     expect(context["page"]).toEqual({ site: "main", path: "/news/hello", locale: "en", entry: ID });
     expect(context["entry"]).toBe(ID);
-    expect(context["pointed"]).toEqual({ entry: ID, locale: "en", path: "heading", field: "Heading", title: "Hello", value: "Hello" });
+    // Where, never what: the host reads the value as the person's assistant.
+    expect(context["pointed"]).toEqual({ entry: ID, locale: "en", path: "heading", changeset: null });
     // Sent: the chip goes with the message, which says what it pointed at.
     expect(within(panel).queryByTestId("assistant-pointed")).toBeNull();
     expect((await within(panel).findByTestId("assistant-person-pointed")).textContent).toContain("Heading on Hello");
@@ -252,31 +260,20 @@ describe("the assistant in full screen", () => {
     const chip = await point(iframe, "name", AUTHOR, "");
     await waitFor(() => expect(chip.textContent).toContain("Name on Ingrid"));
     expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${AUTHOR}` && url(c).searchParams.get("changeset") === CS)).toBe(true);
+    // The context names the layer the page showed, where the host reads it.
+    expect(pointedContext({ entry: AUTHOR, locale: null, path: "name", field: "Name", title: "Ingrid", changeset: CS })).toEqual({ entry: AUTHOR, locale: null, path: "name", changeset: CS });
     void panel;
   });
 
-  it("leaves a personal data field's value out unless the host sends personal data", async () => {
-    const turn = () => turnAnswer(scriptTurn([], { person: "Who is this?", parts: [{ say: "An author." }] }));
-    const first = await openWindow("shared", undefined, {}, { turn });
-    const chip = await point(first.iframe, "email", AUTHOR, "");
-    await waitFor(() => expect(chip.textContent).toContain("Email on Ingrid"));
-    expect(chip.textContent).toContain("Its value stays here");
-    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Who is this?" } });
-    fireEvent.click(screen.getByTestId("assistant-send"));
-    await waitFor(() => expect(turns(first.fake)).toHaveLength(1));
-    const pointed = (turns(first.fake)[0]!.body as { context: { pointed: { [key: string]: Json } } }).context.pointed;
-    expect(pointed["withheld"]).toBe(true);
-    expect(pointed).not.toHaveProperty("value");
-    expect(JSON.stringify(turns(first.fake)[0]!.body)).not.toContain("ingrid@example.com");
-    cleanup();
-    sessionStorage.clear();
-    const second = await openWindow("shared", undefined, { personalData: true }, { turn });
-    await point(second.iframe, "email", AUTHOR, "");
-    await waitFor(() => expect(screen.getByTestId("assistant-pointed").textContent).not.toContain("Its value stays here"));
-    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Who is this?" } });
-    fireEvent.click(screen.getByTestId("assistant-send"));
-    await waitFor(() => expect(turns(second.fake)).toHaveLength(1));
-    expect((turns(second.fake)[0]!.body as { context: { pointed: { value: Json } } }).context.pointed.value).toBe("ingrid@example.com");
+  it("makes no chip of a region that isn't an entry's field", async () => {
+    const { iframe, panel } = await openWindow();
+    fireEvent.click(within(panel).getByTestId("assistant-point"));
+    await within(panel).findByTestId("assistant-pointing");
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: "not-an-id", locale: "en", path: "heading" }, false);
+    fireEvent.click(within(panel).getByTestId("assistant-point"));
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "heading[0]" }, false);
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(within(panel).queryByTestId("assistant-pointed")).toBeNull();
   });
 
   it("ends pointing with Escape in the panel without closing it, and with Stop pointing; an end from the page too", async () => {
@@ -308,7 +305,7 @@ describe("the assistant in full screen", () => {
   });
 
   it("removes the chip, and then sends nothing pointed at", async () => {
-    const { fake, iframe, panel } = await openWindow("shared", undefined, {}, { turn: () => turnAnswer(scriptTurn([], { person: "Hi", parts: [{ say: "Hello." }] })) });
+    const { fake, iframe, panel } = await openWindow("shared", undefined, { turn: () => turnAnswer(scriptTurn([], { person: "Hi", parts: [{ say: "Hello." }] })) });
     await point(iframe);
     fireEvent.click(within(panel).getByRole("button", { name: "Remove Heading on Hello" }));
     expect(within(panel).queryByTestId("assistant-pointed")).toBeNull();
@@ -320,7 +317,7 @@ describe("the assistant in full screen", () => {
   });
 
   it("puts the chip back when the message is refused before its turn starts", async () => {
-    const { iframe, panel } = await openWindow("shared", undefined, {}, {
+    const { iframe, panel } = await openWindow("shared", undefined, {
       turn: () => ({ status: 429, body: { type: "about:blank", title: "Too many", status: 429, code: "rate_limited", reason: "budgetSpent", detail: "Spent." } }) as never,
     });
     await point(iframe);
@@ -336,7 +333,7 @@ describe("the assistant in full screen", () => {
       changeset: { id: CS, title: "Assistant: Make the heading shorter", made: true },
       parts: [{ call: { id: "c1", tool: "update_entry", input: { entry: ID, locale: "en", set: { heading: "Hi" } }, result: { entry: { id: ID, sys: { title: "Hi" } } }, wrote: { entry: ID, locale: "en" } } }, { say: "Done." }],
     });
-    const { fake, tokens, router, panel } = await openWindow("shared", undefined, {}, { turn: () => turnAnswer(script) });
+    const { fake, tokens, router, panel } = await openWindow("shared", undefined, { turn: () => turnAnswer(script) });
     expect(tokens).toEqual([{ site: "main", shared: true }]);
     fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Make the heading shorter" } });
     fireEvent.click(screen.getByTestId("assistant-send"));
@@ -345,7 +342,8 @@ describe("the assistant in full screen", () => {
     await waitFor(() => expect(tokens.at(-1)).toEqual({ site: "main", changesets: [CS] }));
     await waitFor(() => expect(within(screen.getByRole("toolbar", { name: "Preview" })).getByText("Assistant: Make the heading shorter")).toBeTruthy());
     expect((router.state.location.search as { path?: string }).path).toBe("/news/hello");
-    // The window stayed, with its conversation and the focus.
+    // The window stayed, with its conversation and the focus, and says what the changeset's preview shows.
+    expect((await within(panel).findByTestId("assistant-followed")).textContent).toContain("Drafts in the shared drafts that aren't published don't show here");
     expect(screen.getByTestId("assistant-panel")).toBe(panel);
     await within(panel).findByText("Done.");
     expect(panel.contains(document.activeElement)).toBe(true);
@@ -355,13 +353,55 @@ describe("the assistant in full screen", () => {
     void fake;
   });
 
+  it("doesn't take the person back to its changeset when they chose another layer mid-turn: the panel offers it", async () => {
+    const hold = gate();
+    const script = scriptTurn([], {
+      person: "Shorter",
+      changeset: { id: CS, title: "Assistant: Shorter", made: true },
+      parts: [{ call: { id: "c1", tool: "update_entry", input: { entry: ID }, result: { entry: { id: ID } }, wrote: { entry: ID, locale: "en" } } }, { say: "Done." }],
+      hold: { after: 0, until: hold.until },
+    });
+    const { router, panel } = await openWindow("shared", undefined, { turn: () => turnAnswer(script) });
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Shorter" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await waitFor(() => expect(screen.getByTestId("assistant-panel").querySelector('[aria-busy="true"]')).not.toBeNull());
+    // The person looks at another changeset meanwhile.
+    await act(() => router.navigate({ href: at(MINE) }));
+    hold.release();
+    await within(screen.getByTestId("assistant-panel")).findByText("Done.");
+    expect((router.state.location.search as { layer?: string }).layer).toBe(MINE);
+    const offer = await screen.findByTestId("assistant-follow-offer");
+    expect(offer.textContent).toContain("You are looking at another layer");
+    expect(screen.queryByTestId("assistant-followed")).toBeNull();
+    fireEvent.click(within(offer).getByTestId("assistant-follow-yes"));
+    await waitFor(() => expect((router.state.location.search as { layer?: string }).layer).toBe(CS));
+    expect(screen.queryByTestId("assistant-follow-offer")).toBeNull();
+    void panel;
+  });
+
+  it("goes back to the shared drafts from the notice after following", async () => {
+    const script = scriptTurn([], {
+      person: "Shorter",
+      changeset: { id: CS, title: "Assistant: Shorter", made: true },
+      parts: [{ call: { id: "c1", tool: "update_entry", input: { entry: ID }, result: { entry: { id: ID } }, wrote: { entry: ID, locale: "en" } } }, { say: "Done." }],
+    });
+    const { router } = await openWindow("shared", undefined, { turn: () => turnAnswer(script) });
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Shorter" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    const notice = await screen.findByTestId("assistant-followed");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(notice).getByTestId("assistant-followed-shared"));
+    await waitFor(() => expect((router.state.location.search as { layer?: string }).layer).toBe("shared"));
+    expect(screen.queryByTestId("assistant-followed")).toBeNull();
+  });
+
   it("re-reads the page's entry when the assistant writes it at the layer shown", async () => {
     const script = scriptTurn([], {
       person: "Shorter",
       changeset: { id: CS, title: "Assistant: Shorter" },
       parts: [{ call: { id: "c1", tool: "update_entry", input: { entry: ID }, result: {}, wrote: { entry: ID, locale: "en" } } }, { say: "Done." }],
     });
-    const { fake } = await openWindow(CS, undefined, {}, { turn: () => turnAnswer(script) });
+    const { fake } = await openWindow(CS, undefined, { turn: () => turnAnswer(script) });
     const reads = () => fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ID}` && c.method === "GET").length;
     const before = reads();
     fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Shorter" } });
@@ -372,7 +412,7 @@ describe("the assistant in full screen", () => {
 
   it("works in an open changeset the person chooses, sends it as the turn's, and leaves it on New conversation", async () => {
     const script = scriptTurn([], { person: "Hi", changeset: { id: MINE, title: "Spring campaign" }, parts: [{ say: "Hello." }] });
-    const { fake, panel } = await openWindow("shared", undefined, {}, { turn: () => turnAnswer(script) });
+    const { fake, panel } = await openWindow("shared", undefined, { turn: () => turnAnswer(script) });
     const choice = await within(panel).findByTestId("assistant-work-in");
     expect(choice.textContent).toContain("A new changeset");
     fireEvent.click(within(choice).getByRole("button"));
@@ -432,8 +472,8 @@ describe("a focus from the page while not pointing", () => {
 });
 
 describe("pointing beside the editor's pane", () => {
-  it("points at the page the pane shows, the value from the form as it is typed", async () => {
-    const { fake } = host();
+  it("points at the page the pane shows, labelled from the form, and saves what is typed before the turn", async () => {
+    const { fake } = host({ turn: () => turnAnswer(scriptTurn([], { person: "Shorter", parts: [{ say: "Ok." }] })) });
     open(fake, `/admin/entries/${ID}?locale=en`);
     await screen.findByTestId("entry-editor");
     const iframe = await frame();
@@ -445,6 +485,35 @@ describe("pointing beside the editor's pane", () => {
     expect(panel.getAttribute("data-variant")).toBe("docked");
     const chip = await point(iframe);
     expect(chip.textContent).toContain("Heading on Hello there");
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Shorter" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await waitFor(() => expect(turns(fake)).toHaveLength(1));
+    // The form's change went out before the turn, so the host reads "Hello there".
+    const save = fake.calls.findIndex((c) => c.method === "PATCH" && pathOf(c) === `${BASE}/entries/${ID}`);
+    expect(save).toBeGreaterThanOrEqual(0);
+    expect(save).toBeLessThan(fake.calls.indexOf(turns(fake)[0]!));
+    expect((fake.calls[save]!.body as { set: { [key: string]: Json } }).set["heading"]).toBe("Hello there");
+  });
+
+  it("offers no pointer while the narrow arrangement's preview sheet is closed", async () => {
+    (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width: 900, height: 900 });
+    const { fake } = host();
+    open(fake, `/admin/entries/${ID}?locale=en`);
+    await screen.findByTestId("entry-editor");
+    // Opened once, the sheet's pane offers Point; closed (kept, hidden), it doesn't.
+    fireEvent.click(await screen.findByTestId("editor-preview-open"));
+    const iframe = await frame();
+    fromSite(iframe, ready());
+    fireEvent.click(await screen.findByTestId("preview-close"));
+    await waitFor(() => expect(screen.getByTestId("preview-frame").closest("[hidden]")).not.toBeNull());
+    fireEvent.click(await screen.findByTestId("assistant-button"));
+    const panel = await screen.findByTestId("assistant-panel");
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(within(panel).queryByTestId("assistant-point")).toBeNull();
+    fireEvent.keyDown(screen.getByTestId("assistant-box"), { key: "Escape" });
+    fireEvent.click(await screen.findByTestId("editor-preview-open"));
+    fireEvent.click(await screen.findByTestId("assistant-button"));
+    expect(await within(await screen.findByTestId("assistant-panel")).findByTestId("assistant-point")).toBeTruthy();
   });
 });
 
@@ -459,11 +528,15 @@ describe("pointing's helpers", () => {
     expect(fieldAtPath(model, "unknown", fields, "heading")).toBeNull();
   });
 
-  it("writes the context's pointed element, leaving out a withheld or too long value", () => {
-    const base = { entry: ID, locale: "en", path: "heading", field: "Heading", title: "Hello", changeset: null };
-    expect(pointedContext({ ...base, value: "Hello" })).toEqual({ entry: ID, locale: "en", path: "heading", field: "Heading", title: "Hello", value: "Hello" });
-    expect(pointedContext({ ...base, withheld: true })).toEqual({ entry: ID, locale: "en", path: "heading", field: "Heading", title: "Hello", withheld: true });
-    expect(pointedContext({ ...base, value: "x".repeat(MAX_POINTED_VALUE + 1) })).toHaveProperty("valueTooLong", true);
+  it("writes the context's pointed element as a reference, and takes only an entry's field paths", () => {
+    expect(pointedContext({ entry: ID, locale: "en", path: "heading", field: "Heading", title: "Hello", changeset: null, flush: () => Promise.resolve() })).toEqual({ entry: ID, locale: "en", path: "heading", changeset: null });
+    expect(pointable({ entry: ID, locale: "en", path: "sections[k:7Hq2].headline" })).toBe(true);
+    expect(pointable({ entry: ID, locale: "en", path: "seo.title" })).toBe(true);
+    expect(pointable({ entry: "x", locale: "en", path: "heading" })).toBe(false);
+    expect(pointable({ entry: ID, locale: "en", path: "" })).toBe(false);
+    expect(pointable({ entry: ID, locale: "en", path: "[k:a].b" })).toBe(false);
+    expect(pointable({ entry: ID, locale: "en", path: "heading..x" })).toBe(false);
+    expect(pointable({ entry: ID, locale: "en", path: "a".repeat(301) })).toBe(false);
   });
 
   it("reads what a turn's context said was pointed at into the person's message", () => {

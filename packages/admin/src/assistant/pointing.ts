@@ -1,24 +1,25 @@
 // Pointing for the assistant (M22-C, docs/spec/13-admin.md#the-assistant-m22, 08-agents.md#context-from-the-admin): a
 // page with a preview (the full-screen preview, the editor's pane) offers the panel a pointer; the panel's Point turns
 // it on (`aronia:point` through the preview channel, M22-A), and the region the person then clicks on the page comes
-// back as the pointed element: its entry, locale and field path, with the field's label, the entry's title and the
-// field's current value (from the page's editor session when it is that entry, else `entries.get` at the layer). The
-// value goes with the next turn's context as structured data, never an image, and is left out for a field the manifest
-// marks `personalData` unless the host sends personal data. Holds no rule.
+// back as the pointed element. The next turn's context carries only where it is (its entry, locale, field path and the
+// layer shown): the host reads the value, as the person's assistant, and decides what of it the model gets. The chip
+// names the field (its label from the model) and the entry (its title, from the page's editor session when it is that
+// entry, else `entries.get`); a page's own session is saved before the turn, so what is typed is what the host reads.
+// Holds no rule.
 import type { JsonValue } from "@aronia-cms/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useApp } from "../app.js";
 import { isObject, type JsonObject } from "../model/diff.js";
 import { fieldLabel, readForm, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../model/form.js";
-import { parsePath } from "../model/patch.js";
+import { formatPath, parsePath } from "../model/patch.js";
 import { titleOf } from "../model/title.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { FocusRequest, PreviewChannel } from "../editor/preview/link.js";
 import { useAssistantIfAny } from "./AssistantProvider.js";
 
-/** What the person pointed at, as the panel shows it and the next turn's context carries it. */
+/** What the person pointed at, as the panel shows it; the next turn's context carries its reference only. */
 export interface Pointed {
   entry: string;
   locale: string | null;
@@ -26,14 +27,12 @@ export interface Pointed {
   path: string;
   /** The field's label in the admin's language (the last step's field), or null when the model doesn't know the path. */
   field: string | null;
-  /** The entry's title. */
+  /** The entry's title, for the chip. */
   title: string | null;
-  /** The field's value as structured data (undefined: none, or left out). */
-  value?: JsonValue;
-  /** The value was left out: the field holds personal data and the host doesn't send it. */
-  withheld?: boolean;
-  /** The layer it was read in (a changeset, or null for the shared drafts). */
+  /** The layer the page showed (a changeset, or null for the shared drafts): where the host reads the value. */
   changeset: string | null;
+  /** Saves what is typed in the page's own session for that entry, before the turn (not sent). */
+  flush?: () => Promise<void>;
 }
 
 /** What a page with a preview offers the panel: whether its page can be pointed at, whether it points now, and the switch. */
@@ -45,8 +44,14 @@ export interface Pointer {
   stop: () => void;
 }
 
-/** A value longer than this (as JSON) isn't sent: the context has a limit of its own (16 000 characters, 08). */
-export const MAX_POINTED_VALUE = 8_000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Whether the overlay's region is one the host can read: an entry's id and a field path in the patch paths' form. */
+export function pointable(focus: FocusRequest): boolean {
+  if (!UUID.test(focus.entry) || focus.path.length === 0 || focus.path.length > 300) return false;
+  const steps = parsePath(focus.path);
+  return steps.length > 0 && "field" in steps[0]! && formatPath(steps) === focus.path;
+}
 
 /** The field a path names in an entry of `type`, its owner (for its label) and its value; null where the model doesn't follow. */
 export function fieldAtPath(model: FormModel, type: string, fields: JsonObject, path: string): { field: FieldDef; owner: FieldOwner; value: JsonValue | undefined } | null {
@@ -91,17 +96,17 @@ export function fieldAtPath(model: FormModel, type: string, fields: JsonObject, 
   return last;
 }
 
-/** The pointed element as the turn's context carries it (08: `pointed`). */
+/** The pointed element as the turn's context carries it (08: `pointed`): where, never what. */
 export function pointedContext(pointed: Pointed): JsonObject {
-  const out: JsonObject = { entry: pointed.entry, locale: pointed.locale, path: pointed.path };
-  if (pointed.field) out["field"] = pointed.field;
-  if (pointed.title) out["title"] = pointed.title;
-  if (pointed.withheld) out["withheld"] = true;
-  else if (pointed.value !== undefined) {
-    if (JSON.stringify(pointed.value).length <= MAX_POINTED_VALUE) out["value"] = pointed.value;
-    else out["valueTooLong"] = true;
-  }
-  return out;
+  return { entry: pointed.entry, locale: pointed.locale, path: pointed.path, changeset: pointed.changeset };
+}
+
+/** What a page's own editor session gives a pointer at its entry. */
+export interface PointedSession {
+  type: string;
+  values: JsonObject;
+  title: string | null;
+  flush: () => Promise<void>;
 }
 
 export interface PointingOptions {
@@ -112,15 +117,17 @@ export interface PointingOptions {
   showing: string | null;
   /** The layer the page shows. */
   changeset: string | null;
-  /** The fields of an entry the page edits (its editor session's), to read a pointed value from first. */
-  valuesOf?: (entry: string, locale: string | null) => { type: string; values: JsonObject; title: string | null } | null;
+  /** Whether the frame is on screen (the editor's narrow sheet hides it while closed): nothing is offered while it isn't. */
+  visible?: boolean;
+  /** The entry the page edits (its editor session's): its type, values and title for the chip, and its save. */
+  sessionOf?: (entry: string, locale: string | null) => PointedSession | null;
 }
 
 /**
  * Offers the panel a pointer over the page's preview while the page is shown, and turns the region pointed at into the
  * assistant's pointed element. Returns what `usePreviewFrame` takes as `onPoint`.
  */
-export function usePointing({ channel, ready, showing, changeset, valuesOf }: PointingOptions): (focus: FocusRequest | null) => void {
+export function usePointing({ channel, ready, showing, changeset, sessionOf, visible = true }: PointingOptions): (focus: FocusRequest | null) => void {
   const assistant = useAssistantIfAny();
   const { api } = useApp();
   const queries = useQueryClient();
@@ -138,23 +145,29 @@ export function usePointing({ channel, ready, showing, changeset, valuesOf }: Po
   // The page's state: the overlay may say another set of features on the next page.
   useEffect(() => {
     if (!setPointer || !available) return;
+    if (!visible) {
+      channel.point(false);
+      setPointing(false);
+      setPointer(null);
+      return;
+    }
     setPointer({ can, pointing: pointing && can, start, stop });
-  }, [setPointer, available, can, pointing, start, stop, showing]);
+  }, [setPointer, available, can, pointing, start, stop, showing, visible, channel]);
   useEffect(() => {
     if (!setPointer) return;
     return () => setPointer(null);
   }, [setPointer]);
   // Pointing ends with the page that offered it.
   useEffect(() => () => void channel.point(false), [channel]);
-  const latest = useRef({ changeset, valuesOf, lang: i18n.lang, personal: assistant?.config?.personalData === true });
-  latest.current = { changeset, valuesOf, lang: i18n.lang, personal: assistant?.config?.personalData === true };
+  const latest = useRef({ changeset, sessionOf, lang: i18n.lang });
+  latest.current = { changeset, sessionOf, lang: i18n.lang };
   const asked = useRef(0);
   return useCallback(
     (focus: FocusRequest | null) => {
       setPointing(false);
-      if (focus === null || !setPointed) return;
+      if (focus === null || !setPointed || !pointable(focus)) return;
       const turn = ++asked.current;
-      const { changeset: layer, valuesOf: own, lang, personal } = latest.current;
+      const { changeset: layer, sessionOf: own, lang } = latest.current;
       const locale = focus.locale.length > 0 ? focus.locale : null;
       void (async () => {
         const schema = await queries.fetchQuery({ queryKey: ["schema"], queryFn: () => api.call("schema.get"), staleTime: 5 * 60_000 });
@@ -177,7 +190,6 @@ export function usePointing({ channel, ready, showing, changeset, valuesOf }: Po
         }
         if (turn !== asked.current) return;
         const found = type ? fieldAtPath(model, type, values, focus.path) : null;
-        const withheld = found?.field.personalData === true && !personal;
         const pointed: Pointed = {
           entry: focus.entry,
           locale,
@@ -185,7 +197,7 @@ export function usePointing({ channel, ready, showing, changeset, valuesOf }: Po
           field: found ? fieldLabel(model, found.owner, found.field, builtInLabel(i18n.t)) : null,
           title,
           changeset: layer,
-          ...(withheld ? { withheld: true } : found && found.value !== undefined ? { value: found.value } : {}),
+          ...(kept ? { flush: kept.flush } : {}),
         };
         setPointed(pointed);
       })().catch(() => undefined);

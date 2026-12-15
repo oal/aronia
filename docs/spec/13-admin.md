@@ -984,8 +984,8 @@ the host has it on (`aronia-config`'s `assistant`: the models' names, the budget
   that layer reloads through its stream's `change` event, as after any write. Nothing is patched in place from the
   model's output.
 - **Context** sent with each turn ([08](08-agents.md#context-from-the-admin)): the route, the open entry, locale and
-  layer, the full-screen preview's page, what was pointed at (its value from the editor session or `entries.get`, left
-  out for a field the manifest marks `personalData` unless the host sends personal data), the date and time zone. **Point** (in full screen, and beside the pane in the
+  layer, the full-screen preview's page, what was pointed at (its reference: the host reads the value, withholding
+  personal data), the date and time zone. **Point** (in full screen, and beside the pane in the
   editor) starts pointing; the chosen element shows as a chip in the box ("*Hero heading* on *Spring sale*"), removable,
   sent with the next message.
 - **Kept** in `sessionStorage` per user (`aronia:assistant:{user id}`): the conversation, the model and the changeset.
@@ -1039,42 +1039,51 @@ from the above or says more:
   the focus stay. Opening it there moves the focus to its box; a full screen opened while the panel was already open
   (from the editor) leaves the focus on the bar, as M22-A says.
 - **Point** is a button above the box wherever a page with a preview offers a pointer: the full screen, and the editor's
-  pane (whose page the panel can point at while the pane is shown; a hidden sheet's pane still offers it). It turns
+  pane (whose page the panel can point at while the pane is shown: the narrow arrangement's closed sheet offers none). It turns
   pointing on through the frame's channel (`PreviewChannel.point`); the panel says what to do and offers **Stop
   pointing**; Escape in the panel ends pointing before it closes the panel, and Escape on the page ends it there. An
   overlay that doesn't name `point` leaves the button disabled with "This page can't be pointed at." While pointing,
   **Stop pointing** has the focus, and the focus goes back to the box when pointing ends. The region clicked needs the
   person's activation (`navigator.userActivation`) but not the frame's focus, unlike every other `aronia:focus`: the
   overlay keeps the press before the click from the page while pointing, which keeps the focus out of the frame too.
-- **The pointed element** is read when it comes back: the field's label (walking objects, components and lists by key in
-  the model) and the entry's title, and the value from the page's editor session when it is the page's entry (the
-  full screen's formless session, the editor's form, so what is typed and not yet saved is what is sent), else from
-  `entries.get` at the layer shown. It shows as a chip above the box ("*Heading* on *Spring sale*", the remove button
-  named after it), and the focus comes back to the box. It goes with the next message (`pointed`: `entry`, `locale`,
-  `path`, `field`, `title` and `value`) and the chip goes with it; a message refused before its turn started gets the
-  chip back with its words. A field the manifest marks `personalData` goes with `withheld: true` and no value unless the
-  host sends personal data (`aronia-config`'s `assistant.personalData`, from `Aronia:Assistant:SendPersonalData`; the
-  chip says the value stays here); a value longer than 8 000 characters as JSON goes as `valueTooLong`. The person's
-  message in the log says what it was sent pointing at (read from the turn's context in the conversation).
+- **The pointed element**: a region whose entry isn't a uuid or whose path isn't a field path makes no chip. The chip
+  names the field (its label, walking objects, components and lists by key in the model) and the entry (its title), from
+  the page's editor session when it is the page's entry, else from `entries.get` at the layer shown ("*Heading* on
+  *Spring sale*", the remove button named after it), and the focus comes back to the box. The next message carries its
+  reference only (`pointed`: `entry`, `locale`, `path` and `changeset`, the layer shown); before it goes, the page's own
+  editor session for that entry is saved, so the host reads what was typed. The host reads the value and decides what
+  the model gets ([08](08-agents.md#context-from-the-admin)). The chip goes with the message; one refused before its
+  turn started gets the chip back with its words. The person's message in the log says what it was sent pointing at
+  (read from the turn's context, as the host wrote it, in the conversation). The pointing line's live region holds its
+  words only; **Stop pointing** sits beside it.
 - **Context** in full screen adds `page` (`site`, `path`, `locale`, `entry`) and the layer shown, and the page's entry as
   the open entry (its session links to the assistant as the form does: a `wrote` event for it at the layer shown reads
   it again).
-- **Following the changeset.** Any write the assistant makes in another layer than the one shown (the first write's new
-  changeset, or a chosen one) replaces the address's `layer` with it: the frame gets a token for that changeset and
-  shows the same page; writes in the layer shown reach the page through its stream's `change` event, as before. A new
-  changeset starts from what is published, not from the shared drafts: pointed at in the shared drafts, a value with an
-  unpublished change there is not what the changeset holds (a write of the published value changes nothing, and the
-  page then shows the changeset without the shared draft's change). The **Work in it** offer isn't made where the page
-  already shows the changeset.
-- **Work in** is offered on the empty conversation (no **Options** behind it): **A new changeset** (the default) or an
-  open changeset from `changesets.list`, with the note about authorship and approvals; the choice is the conversation's
-  `changeset` from the first turn on, checked by the host on every write. **New conversation** leaves a chosen changeset
+- **Following the changeset.** A write the assistant makes in another layer than the one shown (the first write's new
+  changeset, or a chosen one) replaces the address's `layer` with it while the person still looks at the layer the
+  conversation last showed (where the turn started, or what it followed to): the frame gets a token for that changeset
+  and shows the same page. A layer the person chose meanwhile stays, and the panel offers the changeset instead (**Show
+  its changeset**). Writes in the layer shown reach the page through its stream's `change` event, as before. After
+  following, the panel says that the page shows the changeset over what is published, so shared drafts that aren't
+  published don't show, with **Show the shared drafts**. That is the preview stack's rule (03, and the changeset preview
+  above): a changeset's stack is published content plus the changeset, so a reference to an entry that was never
+  published (an author, an uploaded hero image) doesn't resolve there, and a value with an unpublished change in the
+  shared drafts is not what the changeset starts from. The **Work in it** offer isn't made where the page already shows
+  the changeset.
+- **Work in** is offered on the empty conversation (no **Options** behind it), to someone `access.mine` says may run
+  `entries.update` and `changesets.update`: **A new changeset** (the default) or an open changeset from `changesets.list`, with the note about authorship and approvals; the choice is the conversation's
+  `changeset` from the first turn on, checked by the host before the first model call (as a write into it would be:
+  readable, in a state writes take, and the person may write into changesets) and on every write. **New conversation** leaves a chosen changeset
   as it is (it never offers to abandon it), and a chosen changeset never offers **Work in it** (no `changeset` event).
 - Tests: `test/assistant-full-screen.test.tsx` (the window, focus, Point on and off, Escape, a page that can't point,
-  the chip and its removal, the context sent with the value, a nested field and another entry, personal data both ways,
-  the refused message getting its chip back, following the changeset, re-reading the page's entry, Work in, the window's
-  side and fold, Norwegian, the editor's pane); stories for the window, pointing, the chip (with personal data), a page
-  that can't point and a chosen changeset, and the full screen with the assistant; the `m22` flow in `e2e-admin.sh`
+  regions that aren't an entry's field, the chip and its removal, the reference sent, a nested field and another entry,
+  the refused message getting its chip back, following the changeset with its notice and back to the shared drafts, the
+  offer when the person chose another layer mid-turn, re-reading the page's entry, Work in, the window's side and fold,
+  Norwegian, the editor's pane saving the form before the turn, and its closed sheet offering no pointer); the host's
+  side in `AssistantTurnTests` (a value read at the layer shown, personal data withheld, a path inside it, bogus
+  pointers, a value over the limit, non-ASCII text, a person who can't read, and chosen changesets that are published,
+  abandoned or only readable); stories for the window, pointing, the chip, a page that can't point and a chosen
+  changeset, and the full screen with the assistant; the `m22` flow in `e2e-admin.sh`
   (`E2E_ONLY=m22`), screenshots in `artifacts/admin-shots/m22-c/`.
 - **Fixes from verifying M22-B:** the context's `layer` is the open entry's own when there is one (its shared draft was
   sent as the tab's working changeset).

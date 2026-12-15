@@ -33,7 +33,7 @@ import type { PreviewPlace } from "../../api.js";
 import { DEVICE_PIXELS, samePath, sitePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel } from "./link.js";
 import { readDevice, useDeviceFit, usePreviewFrame, writeDevice } from "./frame.js";
 import { fullScreenSearch, hereInAdmin } from "./fullScreen.js";
-import { usePointing } from "../../assistant/pointing.js";
+import { usePointing, type PointedSession } from "../../assistant/pointing.js";
 import type { JsonObject } from "../../model/diff.js";
 
 export { DOUBLE_CLICK_MS } from "./frame.js";
@@ -70,7 +70,9 @@ export interface PreviewPaneProps {
    */
   onPageLoad?: () => void;
   /** The form's values when the person points at its entry for the assistant (M22-C): Point in the panel points here. */
-  pointValues?: (entry: string, locale: string | null) => { type: string; values: JsonObject; title: string | null } | null;
+  pointValues?: (entry: string, locale: string | null) => PointedSession | null;
+  /** Whether the pane is on screen (the narrow arrangement's sheet hides it while closed): Point is offered only then. */
+  visible?: boolean;
   /** Extra controls at the toolbar's end (closing the preview sheet). */
   end?: ReactNode;
   /** The id of the pane's heading ("Preview"), for a sheet it sits in to be named by. */
@@ -109,7 +111,7 @@ export function usePreviewPages(target: EditorTarget, enabled: boolean) {
   return { uses, pages };
 }
 
-export function PreviewPane({ channel, template, site, target, model, routed, url, title, onFocus, onFollow, fields = null, onEdit, onPageLoad, pointValues, end, headingId }: PreviewPaneProps) {
+export function PreviewPane({ channel, template, site, target, model, routed, url, title, onFocus, onFollow, fields = null, onEdit, onPageLoad, pointValues, visible = true, end, headingId }: PreviewPaneProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -180,7 +182,7 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
   });
   const { token, secret, src, showing, current, ready } = frame;
   // Pointing for the assistant (M22-C): the panel's Point points at the page the pane shows.
-  pointRef.current = usePointing({ channel, ready, showing, changeset, ...(pointValues ? { valuesOf: pointValues } : {}) });
+  pointRef.current = usePointing({ channel, ready, showing, changeset, visible, ...(pointValues ? { sessionOf: pointValues } : {}) });
   const fit = useDeviceFit(DEVICE_PIXELS[device], src);
 
   // The full-screen preview at the page the pane shows, in its layer and locale (M22-A); Exit comes back here.
