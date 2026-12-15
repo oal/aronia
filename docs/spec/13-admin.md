@@ -1080,7 +1080,7 @@ from the above or says more:
 
 - **The window.** The bar's **Assistant** button (before Exit, which stays last) opens the panel as a window over the
   site's top right corner (380 px wide, at most 620 px tall), moved to the top left and folded to its head from its own
-  head, both remembered per browser (`aronia:assistant-window`). On a phone (under 760 px) it is a sheet along the bottom
+  head, both remembered per browser (`aronia:assistant-window`). On a phone (under 760 px) it is a sheet above the bar
   (62% of the height) that shrinks to its head and the pointing line while the person points, so the page shows. It is
   drawn beside the full screen rather than in it, so when the preview switches layers the window, its conversation and
   the focus stay. Opening it there moves the focus to its box; a full screen opened while the panel was already open

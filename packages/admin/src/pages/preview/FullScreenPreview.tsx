@@ -125,7 +125,10 @@ function WithAssistant({ search, site, template, channel }: { search: FullScreen
     if (editingOnPage || deferred.current === null) return;
     const next = deferred.current;
     deferred.current = null;
-    if (next !== shownRef.current && shownRef.current === lastShown.current) follow(next);
+    if (next === shownRef.current) return;
+    // The person went to another layer meanwhile: theirs stays, and the changeset is offered.
+    if (shownRef.current === lastShown.current) follow(next);
+    else setOffer(next);
   }, [editingOnPage, follow]);
   useEffect(() => {
     if (!running) return;
@@ -141,6 +144,16 @@ function WithAssistant({ search, site, template, channel }: { search: FullScreen
       else follow(write.changeset);
     });
   }, [subscribeWrites, follow]);
+  // The conversation ended (New conversation, signing out): nothing of it is followed or offered any more.
+  const none = (assistant?.conversation.changeset ?? null) === null;
+  useEffect(() => {
+    if (!none) return;
+    deferred.current = null;
+    setFollowed(null);
+    setOffer(null);
+  }, [none]);
+  // Its changeset takes no more changes (abandoned): no preview of it opens, so the page goes to the shared drafts.
+  const onFinished = useCallback((changeset: string) => (shownRef.current === changeset ? showLayer(null) : undefined), [showLayer]);
   const banner =
     offer !== null && offer !== shown ? (
       <Notice tone="info" title={t("fullScreen.assistant.offer.title")} testId="assistant-follow-offer">
@@ -167,7 +180,7 @@ function WithAssistant({ search, site, template, channel }: { search: FullScreen
   return (
     <>
       <FullScreen key={`${site}|${search.layer ?? ""}`} search={search} site={site} template={template} channel={channel} onContext={setPage} onEditing={setEditingOnPage} />
-      <AssistantPanel variant="window" {...(page ? { context: page } : {})} banner={banner} />
+      <AssistantPanel variant="window" {...(page ? { context: page } : {})} banner={banner} onFinished={onFinished} />
     </>
   );
 }
@@ -242,7 +255,10 @@ function FullScreen({
     changeset,
     sessionOf: (entry, at) => {
       const now = pageRef.current;
-      return now !== null && now.entry === entry && (at === null || placeLocaleRef.current === null || at === placeLocaleRef.current) ? now.read() : null;
+      if (now !== null && now.entry === entry && (at === null || placeLocaleRef.current === null || at === placeLocaleRef.current)) return now.read();
+      // Another entry with an edit kept from its own page: that edit isn't saved, so the host would read the old value.
+      const left = kept.find((k) => k.entry === entry && k.target.changeset === changeset && (at === null || k.target.locale === null || at === k.target.locale));
+      return left?.read() ?? null;
     },
   });
   const fit = useDeviceFit(phone || device === "desktop" ? null : DEVICE_PIXELS[device], frame.src);

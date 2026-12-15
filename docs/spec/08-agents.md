@@ -932,7 +932,8 @@ where this section was silent or differs:
 - **The wire.** The conversation's messages are `{ role: user | assistant | tool, content: [blocks] }`, an assistant
   message with its `model`; blocks are `text`, `thinking` (`text`, `signature`), `redactedThinking` (`data`), `toolCall`
   (`id`, `name`, `input`) and `toolResult` (`toolCall`, `content` as text). The turn's context goes first in its user
-  message as `<context>{json}</context>`, the request after it. Requests without `model` use the default: the model
+  message as `<context>{json}</context>` (a `<` in the JSON written as `\u003c`, so no value in it can end the block), the
+  request after it. Requests without `model` use the default: the model
   named `default`, else the first by name (configuration doesn't keep the order models were written in).
 - **The body limit** is `Aronia:Assistant:MaxRequestBytes` (4 MiB): the Authoring API has no setting of its own. `message`
   is at most 20 000 characters and `context` 16 000.

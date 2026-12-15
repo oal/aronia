@@ -100,14 +100,22 @@ function useItems(assistant: AssistantApi): { items: Item[]; person: string | nu
   return { items, person: live?.person ?? null, personPointed: live?.pointed ?? null, liveItems: live?.items ?? [] };
 }
 
-/** The panel, while it is open. `variant` is where it is drawn: docked in the frame (M22-B), a window over full screen (M22-C). */
-export function AssistantPanel({ variant = "docked", context, banner = null }: { variant?: "docked" | "window"; context?: JsonObject; banner?: ReactNode }) {
-  const assistant = useAssistantIfAny();
-  if (!assistant?.open) return null;
-  return <PanelBody assistant={assistant} variant={variant} context={context} banner={banner} />;
+interface PanelPlace {
+  variant?: "docked" | "window";
+  context?: JsonObject;
+  banner?: ReactNode;
+  /** New conversation left a changeset that takes no more changes (abandoned there, or finished before). */
+  onFinished?: (changeset: string) => void;
 }
 
-function PanelBody({ assistant, variant, context, banner }: { assistant: AssistantApi; variant: "docked" | "window"; context: JsonObject | undefined; banner: ReactNode }) {
+/** The panel, while it is open. `variant` is where it is drawn: docked in the frame (M22-B), a window over full screen (M22-C). */
+export function AssistantPanel({ variant = "docked", context, banner = null, onFinished }: PanelPlace) {
+  const assistant = useAssistantIfAny();
+  if (!assistant?.open) return null;
+  return <PanelBody assistant={assistant} variant={variant} context={context} banner={banner} onFinished={onFinished} />;
+}
+
+function PanelBody({ assistant, variant, context, banner, onFinished }: { assistant: AssistantApi; variant: "docked" | "window"; context: JsonObject | undefined; banner: ReactNode; onFinished: ((changeset: string) => void) | undefined }) {
   const { t } = useI18n();
   const titleId = useId();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -179,6 +187,8 @@ function PanelBody({ assistant, variant, context, banner }: { assistant: Assista
       notice.current?.focus();
     }
   });
+  // What a folded window would hide: a question that waits, or a message that came to nothing.
+  const asksFor = !folded || running ? null : conversation.pending ? t("assistant.tool.waiting") : assistant.problem || assistant.stopped || assistant.unsaved || endWorthSaying(conversation.end) ? t("editor.save.attention") : null;
   // Said once when a turn ends, not word by word (the log itself isn't live): the answer's last text, or how the turn
   // ended instead. A refusal says itself (an alert), and so does a confirmation (its card takes the focus).
   const [said, setSaid] = useState("");
@@ -187,14 +197,14 @@ function PanelBody({ assistant, variant, context, banner }: { assistant: Assista
   useEffect(() => {
     if (wasRunning.current && !running) {
       // New conversation, or signing out, left nothing to say.
-      if (assistant.problem || (conversation.messages.length === 0 && !assistant.stopped && conversation.end === null) || (conversation.pending && !assistant.stopped)) setSaid("");
+      if (assistant.problem || assistant.unsaved || (conversation.messages.length === 0 && !assistant.stopped && conversation.end === null) || (conversation.pending && !assistant.stopped)) setSaid("");
       else if (assistant.stopped) setSaid(stoppedWords(assistant.stopped, t));
       else if (endWorthSaying(conversation.end)) setSaid(turnEndWords(conversation.end, t));
       else setSaid(lastText?.kind === "text" ? `${t("assistant.answered")} ${lastText.text}` : t("assistant.answered"));
     }
     else if (running) setSaid("");
     wasRunning.current = running;
-  }, [running, lastText, assistant.problem, assistant.stopped, conversation.pending, conversation.end, t]);
+  }, [running, lastText, assistant.problem, assistant.unsaved, assistant.stopped, conversation.pending, conversation.end, t]);
   // On a phone the panel covers the page: what is behind it is inert, so Tab and a screen reader stay in it.
   const panel = useRef<HTMLElement>(null);
   const covers = useMediaQuery("(max-width: 820px)") && variant === "docked";
@@ -204,6 +214,15 @@ function PanelBody({ assistant, variant, context, banner }: { assistant: Assista
     for (const el of behind) el.setAttribute("inert", "");
     return () => behind.forEach((el) => el.removeAttribute("inert"));
   }, [covers]);
+  // However the panel closes (its button, the bar's), pointing ends with it: the next click on the page is the page's.
+  const pointerNow = useRef(pointer);
+  pointerNow.current = pointer;
+  useEffect(
+    () => () => {
+      if (pointerNow.current?.pointing) pointerNow.current.stop();
+    },
+    [],
+  );
   // The log follows what comes in, unless the person scrolled up to read.
   const following = useRef(true);
   useLayoutEffect(() => {
@@ -211,10 +230,7 @@ function PanelBody({ assistant, variant, context, banner }: { assistant: Assista
     if (el && following.current) el.scrollTop = el.scrollHeight;
   });
 
-  const close = () => {
-    if (pointing) pointer?.stop();
-    assistant.setOpen(false);
-  };
+  const close = () => assistant.setOpen(false);
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape" && !event.defaultPrevented && !newOpen) {
       event.preventDefault();
@@ -299,6 +315,15 @@ function PanelBody({ assistant, variant, context, banner }: { assistant: Assista
           </AriaButton>
         </div>
       </header>
+      <div className="assistant-status visually-hidden" role="status" data-testid="assistant-status">
+        {said || asksFor}
+      </div>
+      {asksFor !== null ? (
+        <p className="assistant-folded-note" data-testid="assistant-folded-note" aria-hidden="true">
+          <Icon name="alert" />
+          {asksFor}
+        </p>
+      ) : null}
       {folded ? (
         pointing ? (
           <div className="assistant-compose">
@@ -368,9 +393,6 @@ function PanelBody({ assistant, variant, context, banner }: { assistant: Assista
         {assistant.stopped && !running ? <StoppedNotice stopped={assistant.stopped} changeset={changeset?.id ?? null} /> : null}
         {assistant.problem && !running ? <TurnProblem error={assistant.problem} onNewConversation={startNew} /> : null}
       </div>
-      <div className="assistant-status visually-hidden" role="status" data-testid="assistant-status">
-        {said}
-      </div>
       {off || spent ? (
         <div ref={notice} tabIndex={-1} className="assistant-notice-focus" data-testid="assistant-blocked">
           {off ? (
@@ -430,8 +452,9 @@ function PanelBody({ assistant, variant, context, banner }: { assistant: Assista
         <NewConversationDialog
           changeset={changeset.id}
           onClose={() => setNewOpen(false)}
-          onDone={() => {
+          onDone={(finished) => {
             setNewOpen(false);
+            if (finished) onFinished?.(changeset.id);
             assistant.reset();
             box.current?.focus();
           }}
@@ -606,7 +629,7 @@ function SwitchOffer({ assistant, showing }: { assistant: AssistantApi; showing:
  * New conversation with a changeset: one that is finished, or has no changes, is left as it is; one that has changes
  * asks Keep the changeset or Abandon it (`changesets.abandon`, after its dry run).
  */
-function NewConversationDialog({ changeset, onClose, onDone }: { changeset: string; onClose: () => void; onDone: () => void }) {
+function NewConversationDialog({ changeset, onClose, onDone }: { changeset: string; onClose: () => void; onDone: (finished: boolean) => void }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -622,7 +645,7 @@ function NewConversationDialog({ changeset, onClose, onDone }: { changeset: stri
       .then((read) => {
         if (!live) return;
         // Nothing to decide: finished, or nothing in it.
-        if (FINISHED_STATES.includes(read.state) || read.entries.length === 0) onDone();
+        if (FINISHED_STATES.includes(read.state) || read.entries.length === 0) onDone(FINISHED_STATES.includes(read.state));
         else setView(read);
       })
       .catch((err: unknown) => {
@@ -652,7 +675,7 @@ function NewConversationDialog({ changeset, onClose, onDone }: { changeset: stri
       }
       if (workingIn === changeset) await setChangeset(null);
       await refreshAfterChange(queries, changeset);
-      onDone();
+      onDone(true);
     } catch (err) {
       setError(err);
     } finally {
@@ -683,7 +706,7 @@ function NewConversationDialog({ changeset, onClose, onDone }: { changeset: stri
                 {t("assistant.newDialog.abandon")}
               </Button>
             ) : null}
-            <Button variant="primary" onPress={onDone} isDisabled={busy} data-testid="assistant-keep">
+            <Button variant="primary" onPress={() => onDone(false)} isDisabled={busy} data-testid="assistant-keep">
               {t("assistant.newDialog.keep")}
             </Button>
           </div>

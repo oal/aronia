@@ -7,7 +7,7 @@
 // said in a polite status region that folding leaves in place, and the folded handle is marked and named for them.
 // It comes first in the tab order (the frame after it) and takes the focus when it shows; it takes no shortcut from the
 // browser or the site. Holds no rule: the page around it says what each control does.
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Icon } from "../../components/icons.js";
 import { Button } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
@@ -89,6 +89,22 @@ export function PreviewBar({ changeset, changesetTitle = null, language, title, 
     if (at && document.activeElement?.closest("#assistant-panel")) return;
     placed.current = firstControl(bar.current);
     placed.current?.focus();
+  }, [folded]);
+  // How much of the window's bottom the bar (or its handle) takes: on a phone the assistant's sheet sits above it.
+  useLayoutEffect(() => {
+    const el = folded ? handle.current : bar.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const measure = () => root.style.setProperty("--fs-bar-height", `${Math.max(0, Math.ceil(window.innerHeight - el.getBoundingClientRect().top))}px`);
+    measure();
+    window.addEventListener("resize", measure);
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    observer?.observe(el);
+    return () => {
+      window.removeEventListener("resize", measure);
+      observer?.disconnect();
+      root.style.removeProperty("--fs-bar-height");
+    };
   }, [folded]);
   const enabled = [onReload, onEdit, onOpenTab, other, device].map((x) => x !== null).join();
   useEffect(() => {

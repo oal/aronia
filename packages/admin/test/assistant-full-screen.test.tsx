@@ -64,7 +64,7 @@ const manifest: Json = {
   labels: {},
 };
 
-const operations = ["access.mine", "changesets.get", "changesets.list", "changesets.update", "entries.find", "entries.get", "entries.update", "entries.whereUsed", "drafts.lease", "preview.createToken", "schema.get", "sites.list", "sites.tree"];
+const operations = ["access.mine", "changesets.get", "changesets.abandon", "changesets.list", "changesets.update", "entries.find", "entries.get", "entries.update", "entries.whereUsed", "drafts.lease", "preview.createToken", "schema.get", "sites.list", "sites.tree"];
 const permissions = ["content.read", "content.write", "content.publish", "assistant.use"];
 
 function article(heading: string): Json {
@@ -85,6 +85,8 @@ interface Options {
   turn?: (call: Call) => { status: 200; events: never[] } | ReturnType<typeof turnAnswer>;
   /** The schema's manifest (the test's own by default). */
   manifest?: Json;
+  /** Held until it resolves: the article's save. */
+  hold?: Promise<unknown>;
   /** Held until it resolves: the author's read, as pointing at the author reads it. */
   authorRead?: Promise<void>;
   /** An answer to the article's PATCH in place of the saved one. */
@@ -104,7 +106,9 @@ function host(options: Options = {}) {
     }
     if (path === `${BASE}/entries/${ID}` && call.method === "GET") return { status: 200, body: article("Hello") };
     if (path === `${BASE}/entries/${ID}` && call.method === "PATCH" && options.patch) return options.patch();
+    if (path.endsWith("/abandon")) return { status: 200, body: { ...(changesetView(CS, "x") as object), state: "abandoned" } };
     if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
+      await options.hold;
       const page = article("Hello") as { [key: string]: Json };
       const set = (call.body as { set?: { [key: string]: Json } }).set ?? {};
       return { status: 200, body: { entry: { ...page, sys: { ...(page["sys"] as object), revision: 3 }, fields: { ...(page["fields"] as object), ...set } }, warnings: [] } };
@@ -636,5 +640,116 @@ describe("pointing's helpers", () => {
     expect(pointedIn("<context>not json</context>")).toBeNull();
     const messages = scriptTurn([], { person: "Shorter", context: { pointed: { field: "Heading", title: "Hello" } }, parts: [{ say: "Ok." }] }).messages;
     expect(transcript(messages)[0]).toMatchObject({ kind: "person", text: "Shorter", pointed: { field: "Heading", title: "Hello" } });
+  });
+});
+
+const edit = (phase: string, value: string): Json => ({ type: "aronia:edit", version: 2, entry: ID, locale: "en", path: "heading", value, phase });
+const ok = () => turnAnswer(scriptTurn([], { person: "Shorter", parts: [{ say: "Ok." }] }));
+const made = (hold?: { after: number; until: Promise<unknown> }) => scriptTurn([], {
+  person: "Shorter", changeset: { id: CS, title: "Assistant: Shorter", made: true },
+  parts: [{ call: { id: "c1", tool: "update_entry", input: { entry: ID }, result: { entry: { id: ID } }, wrote: { entry: ID, locale: "en" } } }, { say: "Done." }],
+  ...(hold ? { hold } : {}),
+});
+const tick = (ms = 40) => act(() => new Promise((r) => setTimeout(r, ms)));
+describe("the window while something waits", () => {
+  it("typing while the page's edit saves is kept", async () => {
+    const g = gate();
+    const { iframe } = await openWindow("shared", undefined, { turn: ok, hold: g.until });
+    await point(iframe);
+    act(() => iframe.focus());
+    fromSite(iframe, edit("start", "Hello"));
+    fromSite(iframe, edit("input", "Hello there"));
+    fromSite(iframe, edit("commit", "Hello there"));
+    const box = screen.getByTestId("assistant-box") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Shorter" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await tick();
+    // Sent, and waiting: nothing has gone out yet, and the box is the next message's.
+    expect(box.value).toBe("");
+    fireEvent.change(box, { target: { value: "And keep the date" } });
+    g.release();
+    await screen.findByText("Ok.");
+    expect(box.value).toBe("And keep the date");
+  });
+  it("the unsaved notice is about the chip that failed only", async () => {
+    const { iframe, panel } = await openWindow("shared", undefined, { turn: ok, patch: () => ({ status: 409, body: { type: "about:blank", title: "Conflict", status: 409, code: "conflict", reason: "draftLeased", detail: "x" } }) });
+    await point(iframe);
+    act(() => iframe.focus());
+    fromSite(iframe, edit("start", "Hello"));
+    fromSite(iframe, edit("input", "Hello there"));
+    fromSite(iframe, edit("commit", "Hello there"));
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Shorter" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await within(panel).findByTestId("assistant-unsaved");
+    fireEvent.click(within(panel).getByTestId("assistant-pointed-clear"));
+    await point(iframe, "name", AUTHOR, "");
+    expect(within(panel).queryByTestId("assistant-unsaved")?.textContent ?? null).toBeNull();
+  });
+  it("closing the window from the bar ends pointing", async () => {
+    const { iframe, panel } = await openWindow("shared", undefined, { turn: ok });
+    fireEvent.click(within(panel).getByTestId("assistant-point"));
+    await within(panel).findByTestId("assistant-pointing");
+    fireEvent.click(screen.getByTestId("assistant-button"));
+    await tick();
+    expect(screen.queryByTestId("assistant-panel")).toBeNull();
+    expect(siteOf(iframe).postMessage).toHaveBeenLastCalledWith({ type: "aronia:point", version: 2, on: false }, SITE_ORIGIN);
+  });
+  it("abandoning the followed changeset leaves its layer", async () => {
+    const { router, panel } = await openWindow("shared", undefined, { turn: () => turnAnswer(made()) });
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Shorter" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await within(panel).findByTestId("assistant-followed");
+    await within(panel).findByText("Done.");
+    fireEvent.click(within(panel).getByTestId("assistant-new"));
+    fireEvent.click(await screen.findByTestId("assistant-abandon"));
+    await waitFor(() => expect(screen.queryByTestId("assistant-new-dialog")).toBeNull());
+    await tick(100);
+    expect((router.state.location.search as { layer?: string }).layer).toBe("shared");
+  });
+  it("a deferred follow whose layer the person left is offered", async () => {
+    const { router, iframe, panel } = await openWindow("shared", undefined, { turn: () => turnAnswer(made()) });
+    act(() => iframe.focus());
+    fromSite(iframe, edit("start", "Hello"));
+    await screen.findByTestId("fs-editing");
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Shorter" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await within(panel).findByText("Done.");
+    await act(() => router.navigate({ href: at(MINE) }));
+    await tick(100);
+    expect(screen.queryByTestId("assistant-follow-offer")).not.toBeNull();
+  });
+  it("a folded window says a confirmation waits", async () => {
+    const g = gate();
+    const script = scriptTurn([], { person: "Delete", changeset: { id: CS, title: "A", made: true }, parts: [{ say: "Deleting." }, { call: { id: "c9", tool: "delete_entry", input: { entry: ID }, outcome: "confirm", dryRun: {} } }], hold: { after: 1, until: g.until } });
+    const { panel } = await openWindow("shared", undefined, { turn: () => turnAnswer(script) });
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Delete" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await tick();
+    fireEvent.click(within(panel).getByTestId("assistant-fold"));
+    g.release();
+    expect((await within(panel).findByTestId("assistant-folded-note")).textContent).toContain("Waiting for your answer");
+    expect(within(panel).getByTestId("assistant-status").textContent).toBe("Waiting for your answer");
+    fireEvent.click(within(panel).getByTestId("assistant-fold"));
+    expect(within(panel).getByTestId("assistant-confirm")).toBeTruthy();
+  });
+  it("a value with the closing tag keeps the label", () => {
+    expect(pointedIn('<context>\n' + JSON.stringify({ pointed: { field: "Heading", title: "T", value: "a </context> b" } }).replaceAll("<", "\\u003c") + '\n</context>')).not.toBeNull();
+  });
+  it("takes the message back when it is stopped while the page's edit saves", async () => {
+    const g = gate();
+    const { fake, iframe } = await openWindow("shared", undefined, { turn: ok, hold: g.until });
+    await point(iframe);
+    act(() => iframe.focus());
+    fromSite(iframe, edit("start", "Hello"));
+    fromSite(iframe, edit("input", "Hello there"));
+    fromSite(iframe, edit("commit", "Hello there"));
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Shorter" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    fireEvent.click(await screen.findByTestId("assistant-stop"));
+    await waitFor(() => expect((screen.getByTestId("assistant-box") as HTMLTextAreaElement).value).toBe("Shorter"));
+    expect(screen.getByTestId("assistant-pointed")).toBeTruthy();
+    g.release();
+    await tick();
+    expect(turns(fake)).toHaveLength(0);
   });
 });

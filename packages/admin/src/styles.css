@@ -7525,7 +7525,7 @@ table.list tbody tr:hover th {
 }
 
 /* The assistant in the full-screen preview (M22-C): a small window over the site's corner (top right, or top left when
-   moved), above the bar, folded to its head on demand; a sheet along the bottom on a phone, which shrinks to its head
+   moved), above the bar, folded to its head on demand; a sheet above the bar on a phone, which shrinks to its head
    and the pointing line while the person points, so the page shows. Pointing: the Point button and the pointed
    element's chip above the box, the person's message saying what it was sent pointing at. */
 .assistant-button-bar {
@@ -7552,6 +7552,19 @@ table.list tbody tr:hover th {
 }
 .assistant[data-variant="window"][data-folded="true"] {
   height: auto;
+}
+.assistant-folded-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+.assistant-folded-note .icon {
+  flex: none;
+  color: var(--danger);
 }
 .assistant-point-row {
   display: flex;
@@ -7645,11 +7658,10 @@ table.list tbody tr:hover th {
   .assistant[data-variant="window"][data-side="left"] {
     top: auto;
     right: 0;
-    bottom: 0;
+    bottom: var(--fs-bar-height, 0px);
     left: 0;
     width: auto;
-    height: 62dvh;
-    padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+    height: min(56dvh, calc(100dvh - var(--fs-bar-height, 0px) - 48px));
     border-width: 1px 0 0;
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   }
@@ -7660,7 +7672,7 @@ table.list tbody tr:hover th {
   .assistant[data-variant="window"][data-pointing="true"] {
     height: auto;
   }
-  .assistant[data-variant="window"][data-pointing="true"] > :not(.assistant-head, .assistant-compose),
+  .assistant[data-variant="window"][data-pointing="true"] > :not(.assistant-head, .assistant-compose, .assistant-status),
   .assistant[data-variant="window"][data-pointing="true"] .assistant-compose > :not(.assistant-pointing) {
     display: none;
   }

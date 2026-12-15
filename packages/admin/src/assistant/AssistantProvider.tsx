@@ -189,8 +189,9 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
     setPointedState(next);
   }, []);
   const pointedNow = useRef(pointed);
-  const saving = useRef(false);
-  const [unsaved, setUnsaved] = useState(false);
+  // The chip whose page didn't save when its message was sent: the warning is about that one only.
+  const [unsavedFor, setUnsavedFor] = useState<Pointed | null>(null);
+  const unsaved = unsavedFor !== null && unsavedFor === pointed;
   pointedNow.current = pointed;
   const opener = useRef<HTMLButtonElement | null>(null);
   const current = useRef(conversation);
@@ -222,7 +223,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
     setStopped(null);
     setDraft("");
     setPointed(null);
-    setUnsaved(false);
+    setUnsavedFor(null);
     setSwitchOffer(null);
   }, [setPointed]);
 
@@ -444,33 +445,43 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   const send = useCallback(
     async (message: string, context: JsonObject) => {
       const text = message.trim();
-      if (text.length === 0 || abort.current !== null || saving.current) return;
+      if (text.length === 0 || abort.current !== null) return;
       // What was pointed at goes with this message (the panel put its reference in the context): the chip goes with it.
-      // The page's own session for that entry is saved first, so the host reads what was typed (as serverWrite does).
+      // Both leave the box at once, so what is typed or pointed at from here on is the next message's.
       const sentPointed = pointedNow.current;
-      if (sentPointed?.flush) {
-        saving.current = true;
-        const before = generation.current;
-        let saved = false;
-        try {
-          saved = await sentPointed.flush().catch(() => false);
-        } finally {
-          saving.current = false;
-        }
-        // A new conversation began, or another person signed in, while it saved: this message isn't theirs to send.
-        if (generation.current !== before) return;
-        // Typing that didn't save (refused, in conflict, or the write failed) isn't in what the host would read: the
-        // message stays in the box, with the chip, until it is.
-        setUnsaved(!saved);
-        if (!saved) return;
-      }
-      setUnsaved(false);
+      const start = startLive(text, null, [], sentPointed ? { field: sentPointed.field, title: sentPointed.title } : null);
       setDraft("");
       setPointed(null);
-      const label = sentPointed ? { field: sentPointed.field, title: sentPointed.title } : null;
-      await run({ message: text, context }, startLive(text, null, [], label), sentPointed);
+      setUnsavedFor(null);
+      if (sentPointed?.flush) {
+        // The page's own session for that entry is saved first, so the host reads what was typed (as serverWrite does).
+        const waiting = new AbortController();
+        const turn = ++generation.current;
+        abort.current = waiting;
+        setLive(start);
+        setRunning(true);
+        setProblem(null);
+        setStopped(null);
+        const stopping = new Promise<false>((resolve) => waiting.signal.addEventListener("abort", () => resolve(false)));
+        const saved = await Promise.race([sentPointed.flush().catch(() => false), stopping]);
+        // A new conversation began, or another person signed in, while it saved: this message isn't theirs to send.
+        if (generation.current !== turn) return;
+        abort.current = null;
+        if (!saved) {
+          // Typing that didn't save (refused, in conflict, or the write failed) isn't in what the host would read: the
+          // message goes back into the box, with the chip, until it is.
+          setLive(null);
+          setRunning(false);
+          putBack(text);
+          setPointed(sentPointed);
+          if (waiting.signal.aborted) setStopped({ how: "stopped", person: null, early: true, changes: [] });
+          else setUnsavedFor(sentPointed);
+          return;
+        }
+      }
+      await run({ message: text, context }, start, sentPointed);
     },
-    [run, setPointed],
+    [run, setPointed, putBack],
   );
 
   const answer = useCallback(

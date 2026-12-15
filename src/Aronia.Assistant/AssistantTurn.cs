@@ -361,7 +361,9 @@ internal sealed partial class AssistantTurn(
             var content = new JsonArray();
             if (run.Request.Context is { Count: > 0 } context)
             {
-                content.Add(Conversation.TextBlock("<context>\n" + context.ToJsonString(Conversation.ModelJson) + "\n</context>"));
+                // A value in it (what was pointed at) is somebody's content: without a "<" of its own it can't end the block.
+                var json = context.ToJsonString(Conversation.ModelJson).Replace("<", "\\u003c", StringComparison.Ordinal);
+                content.Add(Conversation.TextBlock("<context>\n" + json + "\n</context>"));
             }
             content.Add(Conversation.TextBlock(run.Request.Message!));
             if (run.Messages.Count > 0 && run.Messages[^1] is JsonObject last && Conversation.Text(last["role"]) == Conversation.User)
