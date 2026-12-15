@@ -1516,6 +1516,8 @@ export const en = {
   "assistant.cut.reloaded": "The page was reloaded before it was done.",
   "assistant.cut.early": "It hadn't begun. Your message is back in the box.",
   "assistant.cut.nothing": "It hadn't changed anything by then.",
+  "assistant.cut.unheardEarly": "No change had been seen here by then, but it may have gone on. Your message is back in the box.",
+  "assistant.cut.unheard": "No change had been seen here by then, but it may have gone on.",
   "assistant.cut.changes": "These changes were made and stay in the changeset:",
   "assistant.cut.unsure": "It made these changes, or may have. Check the ones marked as not known:",
   "assistant.stoppedForgets": "It won't remember this turn: ask again and it reads the changeset first.",

@@ -147,7 +147,8 @@ function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; v
   const lastText = [...items].reverse().find((item) => item.kind === "text");
   useEffect(() => {
     if (wasRunning.current && !running) {
-      if (assistant.problem || (conversation.pending && !assistant.stopped)) setSaid("");
+      // New conversation, or signing out, left nothing to say.
+      if (assistant.problem || (conversation.messages.length === 0 && !assistant.stopped && conversation.end === null) || (conversation.pending && !assistant.stopped)) setSaid("");
       else if (assistant.stopped) setSaid(stoppedWords(assistant.stopped, t));
       else if (endWorthSaying(conversation.end)) setSaid(turnEndWords(conversation.end, t));
       else setSaid(lastText?.kind === "text" ? `${t("assistant.answered")} ${lastText.text}` : t("assistant.answered"));

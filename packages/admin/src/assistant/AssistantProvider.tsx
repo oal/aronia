@@ -24,6 +24,7 @@ import {
   type StoppedTurn,
   type TurnEnd,
 } from "./conversation.js";
+import { SignInRequired } from "../session.js";
 import type { AssistantConfig, AssistantState, ConversationMessage, JsonObject, TurnRequest } from "./wire.js";
 
 /** An assistant's write, as its `wrote` event names it: for an open form at that layer to read its draft again. */
@@ -223,13 +224,21 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
     [session, clear],
   );
   useEffect(() => {
+    // Firefox ends the stream before `pagehide`, so `beforeunload` counts too. The page stayed after all when the person
+    // uses it again: then a turn that ended meanwhile leaves no note.
     const away = () => (leaving.current = true);
-    const back = () => (leaving.current = false);
-    window.addEventListener("pagehide", away);
-    window.addEventListener("pageshow", back);
+    const back = () => {
+      if (!leaving.current) return;
+      leaving.current = false;
+      if (abort.current === null) keepTurn(person.current, null);
+    };
+    const leaves = ["beforeunload", "pagehide"];
+    const stays = ["pageshow", "pointerdown", "keydown"];
+    for (const name of leaves) window.addEventListener(name, away);
+    for (const name of stays) window.addEventListener(name, back, true);
     return () => {
-      window.removeEventListener("pagehide", away);
-      window.removeEventListener("pageshow", back);
+      for (const name of leaves) window.removeEventListener(name, away);
+      for (const name of stays) window.removeEventListener(name, back, true);
     };
   }, []);
   // A turn still on its way when the page goes away is stopped (the host keeps what it wrote).
@@ -282,6 +291,8 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       setRunning(true);
       setProblem(null);
       setStopped(null);
+      setConversation((c) => (c.end === null ? c : { ...c, end: null }));
+      leaving.current = false;
       let changeset = base.changeset;
       let messages: ConversationMessage[] | null = null;
       let pending: PendingConfirm | null = null;
@@ -358,6 +369,8 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
           setProblem(error);
           // A message that didn't become part of the conversation goes back into the box.
           if (request.message !== undefined) putBack(request.message);
+          // On its way to the sign-in page: the message is back in the box after it.
+          if (error instanceof SignInRequired) leaving.current = request.message !== undefined;
         } else {
           cutShort("broke");
         }

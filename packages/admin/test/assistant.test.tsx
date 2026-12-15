@@ -410,6 +410,7 @@ describe("a turn", () => {
     expect(screen.queryByTestId("assistant-stopped")).toBeNull();
     expect(screen.queryByText("Hello there.")).toBeNull();
     expect((box as HTMLTextAreaElement).value).toBe("");
+    expect(screen.getByTestId("assistant-status").textContent).toBe("");
     expect(sessionStorage.getItem(storageKey(USER))).toBeNull();
   });
 
@@ -615,6 +616,37 @@ describe("a turn cut short", () => {
     await openPanel();
     expect(screen.queryByTestId("assistant-stopped")).toBeNull();
     hold.release();
+  });
+
+  it("says only what it saw when the connection breaks before a step, without the turn before's end", async () => {
+    sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["failed"]));
+    const script = scriptTurn([], { person: "Go on", parts: [{ say: "Sure, I will." }] });
+    setup({ turn: () => ({ status: 200, events: script.events.slice(0, 1) }) });
+    await openPanel();
+    await screen.findByTestId("assistant-end");
+    fireEvent.keyDown(await type("Go on"), { key: "Enter" });
+    expect((await screen.findByTestId("assistant-stopped")).textContent).toContain("it may have gone on. Your message is back in the box");
+    expect(screen.queryByTestId("assistant-end")).toBeNull();
+    expect(boxText()).toBe("Go on");
+  });
+
+  it("keeps the note when the stream ends between beforeunload and pagehide, and drops it when the page stays", async () => {
+    const turn = `${storageKey(USER)}:turn`;
+    for (const stays of [false, true]) {
+      const hold = gate();
+      setup({ turn: () => ({ status: 200, events: [{ wait: hold.until }] }) });
+      await openPanel();
+      fireEvent.keyDown(await type("Hello"), { key: "Enter" });
+      await screen.findByTestId("assistant-stop");
+      act(() => void window.dispatchEvent(new Event("beforeunload")));
+      hold.release();
+      await waitFor(() => expect(screen.queryByTestId("assistant-stop")).toBeNull());
+      expect(sessionStorage.getItem(turn)).toContain("Hello");
+      if (stays) fireEvent.pointerDown(document.body);
+      expect(sessionStorage.getItem(turn) === null).toBe(stays);
+      cleanup();
+      sessionStorage.clear();
+    }
   });
 
   it("drops everything when another person signs in, and sends none of it as them", async () => {

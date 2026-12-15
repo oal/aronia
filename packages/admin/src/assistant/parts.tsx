@@ -412,9 +412,13 @@ export function stoppedWords(stopped: StoppedTurn, t: I18n["t"]): string {
   const how = t(stopped.how === "stopped" ? "assistant.cut.stopped" : stopped.how === "broke" ? "assistant.cut.broke" : "assistant.cut.reloaded");
   const what = t(
     stopped.early
-      ? "assistant.cut.early"
+      ? stopped.how === "stopped"
+        ? "assistant.cut.early"
+        : "assistant.cut.unheardEarly"
       : stopped.changes.length === 0
-        ? "assistant.cut.nothing"
+        ? stopped.how === "stopped"
+          ? "assistant.cut.nothing"
+          : "assistant.cut.unheard"
         : stopped.changes.some((item) => item.outcome === "unknown")
           ? "assistant.cut.unsure"
           : "assistant.cut.changes",

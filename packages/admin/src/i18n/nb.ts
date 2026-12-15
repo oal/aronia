@@ -1503,6 +1503,8 @@ export const nb: Catalog = {
   "assistant.cut.reloaded": "Siden ble lastet på nytt før den var ferdig.",
   "assistant.cut.early": "Den hadde ikke begynt. Meldingen din er tilbake i feltet.",
   "assistant.cut.nothing": "Den hadde ikke endret noe ennå.",
+  "assistant.cut.unheardEarly": "Ingen endring var sett her da, men den kan ha fortsatt. Meldingen din er tilbake i feltet.",
+  "assistant.cut.unheard": "Ingen endring var sett her da, men den kan ha fortsatt.",
   "assistant.cut.changes": "Disse endringene ble gjort og blir liggende i endringssettet:",
   "assistant.cut.unsure": "Den gjorde disse endringene, eller kan ha gjort dem. Sjekk dem som er merket som ukjent:",
   "assistant.stoppedForgets": "Den husker ikke denne runden: spør igjen, så leser den endringssettet først.",
