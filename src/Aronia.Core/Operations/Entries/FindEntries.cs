@@ -318,9 +318,17 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
     internal static string? SummaryLocale(OperationContext ctx, LoadedEntry loaded)
     {
         var standard = EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, null);
-        return standard is null || loaded.VisibleVariant(standard) is not null
-            ? standard
-            : loaded.Variants.Values.Where(v => v.Exists).Select(v => v.Locale).Min(StringComparer.Ordinal) ?? standard;
+        if (standard is null || loaded.VisibleVariant(standard) is not null)
+        {
+            return standard;
+        }
+        if (loaded.Variants.Values.Where(v => v.Exists).Select(v => v.Locale).Min(StringComparer.Ordinal) is { } first)
+        {
+            return first;
+        }
+        // Nothing of it in this view (unpublished, in a changeset that doesn't draft it): where it was last published.
+        return loaded.Variant(standard)?.LastPublished is not null ? standard
+            : loaded.Variants.Values.Where(v => v.LastPublished is not null).Select(v => v.Locale).Min(StringComparer.Ordinal) ?? standard;
     }
 
     /// <summary>An entry's summary in a locale, from what was loaded: no reads (the title is a plain field, no references are expanded).</summary>

@@ -45,6 +45,14 @@ public sealed class SummaryLocaleTests
         Assert.Equal([english, live, draft], view.Select(i => (string)i!["id"]!).Where(id => id != root));
         AssertSummary(view, live, "nb", "Stengt", "changed");
 
+        // Unpublished, and not drafted in a changeset: still named there, by where it was last published.
+        var gone = await Entries.CreateAndPublishAsync(host, Norwegian("borte", "Borte", author, root));
+        (await host.Authoring.PostConfirmed($"entries/{gone}/unpublish")).Expect(HttpStatusCode.OK);
+        var empty = await Cs.CreateAsync(host, "Empty");
+        view = (await host.Authoring.GetJson($"entries?type=article&changeset={empty}")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        AssertSummary(view, gone, "nb", "Borte", "unpublished");
+        (await host.Authoring.PostJson($"entries/{gone}/delete")).Expect(HttpStatusCode.OK);
+
         // Given the default locale, it is summarised there again.
         (await host.Authoring.PostJson($"entries/{live}/locales", new JsonObject { ["locale"] = "en", ["fields"] = new JsonObject { ["heading"] = "Open", ["slug"] = "open" } })).Expect(HttpStatusCode.Created);
         found = (await host.Authoring.GetJson("entries?type=article&sort=title")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
