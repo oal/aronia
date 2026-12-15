@@ -18,7 +18,7 @@ import { useI18n, type I18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
 import { changesetPreviewPage, entriesWithPages } from "../editor/preview/changesetPage.js";
 import { fullScreenSearch } from "../editor/preview/fullScreen.js";
-import { entryOf, textOf, type Item, type PendingConfirm, type ToolOutcome, type TurnEnd } from "./conversation.js";
+import { entryOf, textOf, type Item, type PendingConfirm, type StoppedTurn, type ToolOutcome, type TurnEnd } from "./conversation.js";
 import type { JsonObject } from "./wire.js";
 
 /** The person's message. */
@@ -126,6 +126,7 @@ const OUTCOME_ICONS: { readonly [outcome in ToolOutcome]: IconName } = {
   expired: "clock",
   notRun: "close",
   unknown: "alert",
+  waiting: "clock",
 };
 
 /** The title of the entry a tool call is about: the result's, else read (in the conversation's changeset). */
@@ -161,7 +162,9 @@ export function ToolRow({ item, changeset }: { item: Extract<Item, { kind: "tool
         : (item.message ?? t("assistant.refused.other"))
       : item.outcome === "confirm"
         ? t("assistant.tool.waiting")
-        : null;
+        : item.outcome === "waiting"
+          ? t("assistant.tool.after")
+          : null;
   const status = t(`assistant.outcome.${item.outcome}` as PlainKey);
   const deleted = item.tool === "delete_entry" && item.outcome === "ok";
   return (
@@ -217,6 +220,17 @@ function dryRunLines(dryRun: JsonObject, i18n: Pick<I18n, "t">): string[] {
   return lines;
 }
 
+/** The built-in writes: they go into the conversation's changeset. A module's own tool may write anywhere. */
+const CHANGESET_TOOLS = new Set(["create_entry", "update_entry", "add_locale", "delete_entry", "move_entry", "restore_version", "request_review"]);
+
+/** An object's values as lines, for a tool the panel has no words for. */
+function valueLines(value: JsonObject): string[] {
+  return Object.entries(value).map(([key, v]) => {
+    const text = typeof v === "string" ? v : JSON.stringify(v);
+    return `${key}: ${text.length > 300 ? `${text.slice(0, 300)}…` : text}`;
+  });
+}
+
 /** The confirmation card: what the write is, what its dry run showed, and Apply / Don't. */
 export function ConfirmCard({
   pending,
@@ -244,19 +258,28 @@ export function ConfirmCard({
   const id = textOf(pending.input["entry"]);
   const title = useEntryTitle(known === null ? id : null, known, changeset);
   const name = title ?? t("assistant.tool.anEntry");
+  const inChangeset = CHANGESET_TOOLS.has(pending.tool);
   const heading =
     pending.tool === "delete_entry"
       ? t("assistant.confirm.delete", { title: name })
       : pending.tool === "move_entry"
         ? t("assistant.confirm.move", { title: name })
-        : t("assistant.confirm.other", { action: toolWords(pending.tool, pending.input, title, i18n) });
-  const lines = dryRunLines(pending.dryRun, i18n);
+        : inChangeset
+          ? t("assistant.confirm.other", { action: toolWords(pending.tool, pending.input, title, i18n) })
+          : t("assistant.confirm.tool", { tool: pending.tool });
+  const lines = inChangeset ? dryRunLines(pending.dryRun, i18n) : [];
   return (
     <section className="assistant-confirm" aria-labelledby={`confirm-${pending.toolCall}`} data-testid="assistant-confirm">
       <h3 id={`confirm-${pending.toolCall}`} ref={headingRef} tabIndex={-1} className="assistant-confirm-title">
         {heading}
       </h3>
-      <p className="assistant-confirm-text">{t("assistant.confirm.text")}</p>
+      <p className="assistant-confirm-text">{t(inChangeset ? "assistant.confirm.text" : "assistant.confirm.outside")}</p>
+      {inChangeset ? null : (
+        <>
+          <ValueList title={t("assistant.confirm.asks")} lines={valueLines(pending.input)} />
+          <ValueList title={t("assistant.confirm.would")} lines={valueLines(pending.dryRun)} />
+        </>
+      )}
       {lines.length > 0 ? (
         <ul className="assistant-confirm-list">
           {lines.map((line, i) => (
@@ -273,6 +296,20 @@ export function ConfirmCard({
         </Button>
       </div>
     </section>
+  );
+}
+
+function ValueList({ title, lines }: { title: string; lines: readonly string[] }) {
+  if (lines.length === 0) return null;
+  return (
+    <>
+      <p className="assistant-confirm-text">{title}</p>
+      <ul className="assistant-confirm-list">
+        {lines.map((line, i) => (
+          <li key={i}>{line}</li>
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -322,9 +359,8 @@ export function ChangesetCard({ id, title, onNavigate }: { id: string; title: st
   );
 }
 
-/** How a turn ended when it wasn't an answer or a question: the step limit, the budget, a failure… */
-export function TurnEndNotice({ end }: { end: TurnEnd }) {
-  const { t } = useI18n();
+/** How a turn ended, in words (a screen reader hears them as the panel shows them). */
+export function turnEndWords(end: TurnEnd, t: I18n["t"]): string {
   const key: PlainKey =
     end.stop === "steps"
       ? "assistant.end.steps"
@@ -338,10 +374,18 @@ export function TurnEndNotice({ end }: { end: TurnEnd }) {
               ? "assistant.end.notPermitted"
               : end.reason === "turnRunning"
                 ? "assistant.end.turnRunning"
-                : "assistant.end.failed";
+                : end.reason === "brokenOff"
+                  ? "assistant.end.brokenOff"
+                  : "assistant.end.failed";
+  return t(key);
+}
+
+/** How a turn ended when it wasn't an answer or a question: the step limit, the budget, a failure… */
+export function TurnEndNotice({ end }: { end: TurnEnd }) {
+  const { t } = useI18n();
   return (
     <Notice tone={end.stop === "failed" || end.stop === "sessionEnded" || end.stop === "notPermitted" ? "danger" : "warning"} testId="assistant-end" reason={end.stop}>
-      <p>{t(key)}</p>
+      <p>{turnEndWords(end, t)}</p>
       {end.stop === "failed" && end.reason !== "turnRunning" && end.problem ? <p className="notice-hint">{end.problem}</p> : null}
     </Notice>
   );
@@ -363,32 +407,42 @@ export function TurnProblem({ error, onNewConversation }: { error: unknown; onNe
   );
 }
 
+/** What became of a turn that was cut short, in words: how, and what it changed or may have. */
+export function stoppedWords(stopped: StoppedTurn, t: I18n["t"]): string {
+  const how = t(stopped.how === "stopped" ? "assistant.cut.stopped" : stopped.how === "broke" ? "assistant.cut.broke" : "assistant.cut.reloaded");
+  const what = t(
+    stopped.early
+      ? "assistant.cut.early"
+      : stopped.changes.length === 0
+        ? "assistant.cut.nothing"
+        : stopped.changes.some((item) => item.outcome === "unknown")
+          ? "assistant.cut.unsure"
+          : "assistant.cut.changes",
+  );
+  return `${how} ${what}`;
+}
+
 /**
- * A turn the person stopped. The host sends no conversation back then, so the model won't remember it: the changes it had
- * finished are named here and stay in the changeset. Stopped before any step, the message went back into the box.
+ * A turn that was cut short: stopped by the person, the connection broken off, or the page reloaded under it. The host's
+ * conversation didn't come back, so the model won't remember it: what it changed, or may have, is named here and stays
+ * in the changeset. When no step had started, the message went back into the box.
  */
-export function StoppedNotice({ stopped, changeset }: { stopped: { person: string | null; early: boolean; changes: readonly Extract<Item, { kind: "tool" }>[] }; changeset: string | null }) {
+export function StoppedNotice({ stopped, changeset }: { stopped: StoppedTurn; changeset: string | null }) {
   const { t } = useI18n();
   return (
     <>
       {stopped.person !== null ? <PersonMessage text={stopped.person} /> : null}
-      <Notice tone="info" testId="assistant-stopped">
-        {stopped.early ? (
-          <p>{t("assistant.stoppedEarly")}</p>
-        ) : stopped.changes.length === 0 ? (
-          <p>{t("assistant.stoppedNothing")}</p>
-        ) : (
-          <>
-            <p>{t("assistant.stopped")}</p>
-            <ul className="assistant-stopped-list">
-              {stopped.changes.map((item) => (
-                <li key={item.key}>
-                  <ToolRow item={item} changeset={changeset} />
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
+      <Notice tone={stopped.how === "stopped" ? "info" : "warning"} testId="assistant-stopped">
+        <p>{stoppedWords(stopped, t)}</p>
+        {stopped.changes.length > 0 ? (
+          <ul className="assistant-stopped-list">
+            {stopped.changes.map((item) => (
+              <li key={item.key}>
+                <ToolRow item={item} changeset={changeset} />
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {stopped.early ? null : <p className="notice-hint">{t("assistant.stoppedForgets")}</p>}
       </Notice>
     </>

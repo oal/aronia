@@ -17,10 +17,11 @@ import { Button, Notice, SelectField } from "../components/ui.js";
 import { usePersonName } from "../components/PersonMenu.js";
 import { hereInAdmin } from "../editor/preview/fullScreen.js";
 import { useI18n } from "../i18n/i18n.js";
+import { useMediaQuery } from "../editor/preview/layout.js";
 import { FINISHED_STATES } from "../model/workingIn.js";
 import { useAssistant, type AssistantApi } from "./AssistantProvider.js";
 import { endWorthSaying, transcript, withAnswered, type Item } from "./conversation.js";
-import { AssistantText, ChangesetCard, ConfirmCard, PersonMessage, StoppedNotice, ToolRow, TurnEndNotice, TurnProblem } from "./parts.js";
+import { AssistantText, ChangesetCard, ConfirmCard, PersonMessage, StoppedNotice, stoppedWords, ToolRow, turnEndWords, TurnEndNotice, TurnProblem } from "./parts.js";
 import type { JsonObject } from "./wire.js";
 
 /** The top line's Assistant button (beside Search), for whoever may use the assistant on a host that has it on. */
@@ -133,17 +134,36 @@ function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; v
     if (returnFocus.current && box.current && !box.current.disabled) {
       returnFocus.current = false;
       box.current.focus();
+    } else if (returnFocus.current && !waiting && stateBlocked) {
+      // Answered with the budget spent: the box stays closed, so the notice that says why takes it.
+      returnFocus.current = false;
+      notice.current?.focus();
     }
   });
-  // Said once when a turn ends, not word by word (the log itself isn't live): the answer's last text.
+  // Said once when a turn ends, not word by word (the log itself isn't live): the answer's last text, or how the turn
+  // ended instead. A refusal says itself (an alert), and so does a confirmation (its card takes the focus).
   const [said, setSaid] = useState("");
   const wasRunning = useRef(running);
   const lastText = [...items].reverse().find((item) => item.kind === "text");
   useEffect(() => {
-    if (wasRunning.current && !running) setSaid(lastText?.kind === "text" ? `${t("assistant.answered")} ${lastText.text}` : t("assistant.answered"));
+    if (wasRunning.current && !running) {
+      if (assistant.problem || (conversation.pending && !assistant.stopped)) setSaid("");
+      else if (assistant.stopped) setSaid(stoppedWords(assistant.stopped, t));
+      else if (endWorthSaying(conversation.end)) setSaid(turnEndWords(conversation.end, t));
+      else setSaid(lastText?.kind === "text" ? `${t("assistant.answered")} ${lastText.text}` : t("assistant.answered"));
+    }
     else if (running) setSaid("");
     wasRunning.current = running;
-  }, [running, lastText, t]);
+  }, [running, lastText, assistant.problem, assistant.stopped, conversation.pending, conversation.end, t]);
+  // On a phone the panel covers the page: what is behind it is inert, so Tab and a screen reader stay in it.
+  const panel = useRef<HTMLElement>(null);
+  const covers = useMediaQuery("(max-width: 820px)") && variant === "docked";
+  useEffect(() => {
+    if (!covers || !panel.current) return;
+    const behind = [...(panel.current.parentElement?.children ?? [])].filter((el) => el !== panel.current && !el.hasAttribute("inert"));
+    for (const el of behind) el.setAttribute("inert", "");
+    return () => behind.forEach((el) => el.removeAttribute("inert"));
+  }, [covers]);
   // The log follows what comes in, unless the person scrolled up to read.
   const following = useRef(true);
   useLayoutEffect(() => {
@@ -177,7 +197,7 @@ function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; v
   const models = state?.models ?? assistant.config?.models ?? [];
   const budget = state?.budget ?? null;
   return (
-    <aside id="assistant-panel" className="assistant" data-variant={variant} aria-labelledby={titleId} onKeyDown={onKeyDown} data-testid="assistant-panel">
+    <aside ref={panel} id="assistant-panel" className="assistant" data-variant={variant} aria-labelledby={titleId} onKeyDown={onKeyDown} data-testid="assistant-panel">
       <header className="assistant-head">
         <h2 id={titleId} className="assistant-title">
           <Icon name="spark" />
@@ -380,8 +400,8 @@ function NewConversationDialog({ changeset, onClose, onDone }: { changeset: stri
         if (FINISHED_STATES.includes(read.state) || read.entries.length === 0) onDone();
         else setView(read);
       })
-      .catch(() => {
-        if (live) onDone();
+      .catch((err: unknown) => {
+        if (live) setError(err);
       });
     return () => {
       live = false;
@@ -414,7 +434,7 @@ function NewConversationDialog({ changeset, onClose, onDone }: { changeset: stri
       setBusy(false);
     }
   };
-  if (view === null) {
+  if (view === null && error === null) {
     return null;
   }
   return (
@@ -425,7 +445,7 @@ function NewConversationDialog({ changeset, onClose, onDone }: { changeset: stri
             {t("assistant.newDialog.title")}
           </Heading>
           <div className="dialog-body">
-            <p>{t("assistant.newDialog.text", { title: view.title, count: view.entries.length })}</p>
+            {view ? <p>{t("assistant.newDialog.text", { title: view.title, count: view.entries.length })}</p> : null}
             {busy ? <Loading label={t("assistant.newDialog.abandoning")} /> : null}
             {error ? <ProblemNotice error={error} /> : null}
           </div>
@@ -433,9 +453,11 @@ function NewConversationDialog({ changeset, onClose, onDone }: { changeset: stri
             <Button onPress={onClose} isDisabled={busy}>
               {t("common.cancel")}
             </Button>
-            <Button variant="danger" onPress={() => void abandon()} isDisabled={busy} data-testid="assistant-abandon">
-              {t("assistant.newDialog.abandon")}
-            </Button>
+            {view ? (
+              <Button variant="danger" onPress={() => void abandon()} isDisabled={busy} data-testid="assistant-abandon">
+                {t("assistant.newDialog.abandon")}
+              </Button>
+            ) : null}
             <Button variant="primary" onPress={onDone} isDisabled={busy} data-testid="assistant-keep">
               {t("assistant.newDialog.keep")}
             </Button>

@@ -351,7 +351,8 @@ describe("a turn", () => {
     expect(readConversation(USER).pending?.toolCall).toBe("c4");
     fireEvent.click(screen.getByTestId("assistant-stop"));
     await screen.findByTestId("assistant-confirm");
-    expect(screen.getAllByTestId("assistant-tool").at(-1)!.getAttribute("data-outcome")).toBe("confirm");
+    // Its row asks again; the notice of the stopped turn says the change may have been made.
+    expect(screen.getAllByTestId("assistant-tool").map((row) => row.getAttribute("data-outcome")).slice(-2)).toEqual(["confirm", "unknown"]);
     hold.release();
     cleanup();
     setup();
@@ -481,6 +482,229 @@ describe("a turn", () => {
     fireEvent.click(screen.getByTestId("assistant-send"));
     await waitFor(() => expect(screen.getByTestId("assistant-end").getAttribute("data-reason")).toBe("notPermitted"));
     expect(screen.getByTestId("assistant-end").textContent).toContain("You can no longer use the assistant");
+  });
+});
+
+/** The model's one answer deletes two entries and changes a third: the host asks about the first, the others wait. */
+const openCalls = [
+  { role: "user", content: [{ type: "text", text: "Delete both and fix the title" }] },
+  {
+    role: "assistant",
+    model: "default",
+    content: [
+      { type: "toolCall", id: "a", name: "delete_entry", input: { entry: ids.oldExhibition } },
+      { type: "toolCall", id: "b", name: "delete_entry", input: { entry: ids.about } },
+      { type: "toolCall", id: "c", name: "update_entry", input: { entry: ids.springHours, locale: "en" } },
+    ],
+  },
+];
+const keepOpenCalls = () =>
+  sessionStorage.setItem(
+    storageKey(USER),
+    JSON.stringify({ model: "default", changeset: { id: assistantChangeset, title: "T" }, messages: openCalls, pending: { toolCall: "a", tool: "delete_entry", input: { entry: ids.oldExhibition }, dryRun: {} }, end: null }),
+  );
+const outcomes = () => screen.getAllByTestId("assistant-tool").map((row) => row.getAttribute("data-outcome"));
+const rest = () => act(() => new Promise((r) => setTimeout(r, 50)));
+const boxText = () => (screen.getByTestId("assistant-box") as HTMLTextAreaElement).value;
+
+describe("a turn cut short", () => {
+  it("shows the calls behind a confirmation as waiting, and runs them in their own rows", async () => {
+    keepOpenCalls();
+    const hold = gate();
+    setup({
+      turn: () => ({
+        status: 200,
+        events: [
+          { event: "tool", data: { toolCall: "a", tool: "delete_entry", outcome: "ok" } },
+          { event: "tool", data: { toolCall: "b", tool: "delete_entry", input: { entry: ids.about } } },
+          { event: "tool", data: { toolCall: "b", tool: "delete_entry", outcome: "ok" } },
+          { event: "tool", data: { toolCall: "c", tool: "update_entry", input: { entry: ids.springHours } } },
+          { wait: hold.until },
+        ],
+      }),
+    });
+    await openPanel();
+    await screen.findByTestId("assistant-confirm");
+    expect(outcomes()).toEqual(["confirm", "waiting", "waiting"]);
+    fireEvent.click(screen.getByTestId("assistant-apply"));
+    await waitFor(() => expect(outcomes()).toEqual(["ok", "ok", "running"]));
+    // Stopped now: the two deletes were made, and the update may have been.
+    fireEvent.click(screen.getByTestId("assistant-stop"));
+    const notice = await screen.findByTestId("assistant-stopped");
+    expect(within(notice).getAllByTestId("assistant-tool").map((row) => row.getAttribute("data-outcome"))).toEqual(["ok", "ok", "unknown"]);
+    hold.release();
+  });
+
+  it("says an Apply that was stopped may have made its change, and a Don't hasn't", async () => {
+    for (const [button, text] of [["assistant-apply", "or may have"], ["assistant-decline", "hadn't changed anything"]] as const) {
+      sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["asking"]));
+      const hold = gate();
+      setup({ turn: () => ({ status: 200, events: [{ wait: hold.until }] }) });
+      await openPanel();
+      fireEvent.click(await screen.findByTestId(button));
+      fireEvent.click(await screen.findByTestId("assistant-stop"));
+      expect((await screen.findByTestId("assistant-stopped")).textContent).toContain(text);
+      await waitFor(() => expect(screen.getByTestId("assistant-status").textContent).toContain(text));
+      hold.release();
+      cleanup();
+    }
+  });
+
+  it.each(["an error", "its end"])("names what was changed when the stream breaks off with %s", async (how) => {
+    const script = scriptTurn([], shortenTurn);
+    const broken = Promise.reject(new TypeError("network error"));
+    broken.catch(() => undefined);
+    setup({ turn: () => ({ status: 200, events: [...script.events.slice(0, 8), ...(how === "an error" ? [{ wait: broken }] : [])] }) });
+    await openPanel();
+    fireEvent.keyDown(await type(shortenTurn.person!), { key: "Enter" });
+    const notice = await screen.findByTestId("assistant-stopped");
+    expect(notice.textContent).toContain("The connection broke. These changes were made and stay in the changeset");
+    expect(within(notice).getAllByTestId("assistant-tool")).toHaveLength(1);
+    expect(screen.getByTestId("assistant-person").textContent).toContain(shortenTurn.person!);
+    expect(boxText()).toBe("");
+    expect(screen.getByTestId("assistant-status").textContent).not.toContain("The assistant answered");
+  });
+
+  it("keeps the host's question when the stream ends without its done", async () => {
+    const script = scriptTurn([], { person: "Delete it", parts: [{ call: { id: "c4", tool: "delete_entry", input: { entry: ids.oldExhibition }, outcome: "confirm", dryRun: {} } }] });
+    setup({ turn: () => ({ status: 200, events: script.events.slice(0, -1) }) });
+    await openPanel();
+    fireEvent.keyDown(await type("Delete it"), { key: "Enter" });
+    await screen.findByTestId("assistant-confirm");
+    expect(readConversation(USER).pending?.toolCall).toBe("c4");
+  });
+
+  it("puts the message back before what was typed since, refused or stopped", async () => {
+    for (const how of ["refused", "stopped"]) {
+      const hold = gate();
+      setup({
+        turn: async () => {
+          if (how === "stopped") return { status: 200, events: [{ wait: hold.until }] };
+          await hold.until;
+          return problem(409, "conflict", "turnRunning", "x", "y");
+        },
+      });
+      await openPanel();
+      fireEvent.keyDown(await type("My first message"), { key: "Enter" });
+      await screen.findByTestId("assistant-stop");
+      await type("and then");
+      if (how === "stopped") fireEvent.click(screen.getByTestId("assistant-stop"));
+      else hold.release();
+      await waitFor(() => expect(boxText()).toBe("My first message\n\nand then"));
+      hold.release();
+      cleanup();
+    }
+  });
+
+  it("says after a reload what the turn it broke off had done, once", async () => {
+    const hold = gate();
+    setup({ turn: () => turnAnswer(scriptTurn([], { ...shortenTurn, hold: { after: 8, until: hold.until } })) });
+    await openPanel();
+    fireEvent.keyDown(await type(shortenTurn.person!), { key: "Enter" });
+    await waitFor(() => expect(outcomes()).toEqual(["ok", "ok", "ok"]));
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    cleanup();
+    await new Promise((r) => setTimeout(r, 20));
+    setup();
+    await openPanel();
+    const notice = await screen.findByTestId("assistant-stopped");
+    expect(notice.textContent).toContain("The page was reloaded before it was done. These changes were made");
+    expect(screen.getByTestId("assistant-person").textContent).toContain(shortenTurn.person!);
+    cleanup();
+    setup();
+    await openPanel();
+    expect(screen.queryByTestId("assistant-stopped")).toBeNull();
+    hold.release();
+  });
+
+  it("drops everything when another person signs in, and sends none of it as them", async () => {
+    const hold = gate();
+    let who = USER;
+    const script = scriptTurn([], { person: "Ola's question", parts: [{ say: "Sure." }], hold: { after: 1, until: hold.until } });
+    const host = fakeHost(assistantHost({ turn: () => turnAnswer(script) }));
+    const inner = host.env.fetch;
+    host.env.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === "/auth/session/token"
+        ? Promise.resolve(new Response(JSON.stringify({ access_token: "t", expires_in: 900, csrf: "c", user: { id: who, name: who, email: who }, session: {} }), { status: 200, headers: { "content-type": "application/json" } }))
+        : inner(input, init)) as typeof fetch;
+    const { services } = renderAt("/", host, { assistant: assistantConfig });
+    await openPanel();
+    fireEvent.keyDown(await type("Ola's question"), { key: "Enter" });
+    await screen.findByTestId("assistant-stop");
+    await type("Ola's draft");
+    who = "nora@example.com";
+    await act(async () => void (await services.session.refresh()));
+    hold.release();
+    await rest();
+    expect(boxText()).toBe("");
+    expect(screen.queryByTestId("assistant-person")).toBeNull();
+    expect(screen.queryByTestId("assistant-stop")).toBeNull();
+    expect(sessionStorage.getItem(storageKey("nora@example.com"))).toBeNull();
+  });
+
+  it("works on after a sign-out that failed, and forgets when another tab signs out", async () => {
+    const hold = gate();
+    const { services } = setup({ turn: () => ({ status: 200, events: [{ wait: hold.until }] }) });
+    const env = (services.session as unknown as { env: { fetch: typeof fetch } }).env;
+    const inner = env.fetch;
+    env.fetch = ((input: RequestInfo | URL, init?: RequestInit) => (String(input) === "/auth/signout" ? Promise.resolve(new Response(null, { status: 503 })) : inner(input, init))) as typeof fetch;
+    await openPanel();
+    fireEvent.keyDown(await type("Hello"), { key: "Enter" });
+    await screen.findByTestId("assistant-stop");
+    await act(async () => services.session.signOut().catch(() => undefined));
+    await waitFor(() => expect(screen.queryByTestId("assistant-stop")).toBeNull());
+    await type("Typed after");
+    expect(screen.getByTestId("assistant-send").hasAttribute("disabled")).toBe(false);
+    sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["edited"]));
+    const other = new BroadcastChannel("aronia:assistant-signed-out");
+    other.postMessage("signed out");
+    await waitFor(() => expect(sessionStorage.getItem(storageKey(USER))).toBeNull());
+    await waitFor(() => expect(boxText()).toBe(""));
+    other.close();
+    hold.release();
+  });
+
+  it("moves focus to the notice when the last of the budget went on the answer", async () => {
+    sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["asking"]));
+    const script = scriptTurn(conversations["asking"]!.messages, { person: null, answer: { toolCall: "c4", apply: true, result: {} }, changeset: { id: assistantChangeset, title: "T" }, parts: [], stop: "budget" });
+    setup({ remaining: 0, turn: () => turnAnswer(script) });
+    await openPanel();
+    await screen.findByTestId("assistant-spent");
+    fireEvent.click(await screen.findByTestId("assistant-apply"));
+    await waitFor(() => expect(screen.getByTestId("assistant-end").getAttribute("data-reason")).toBe("budget"));
+    expect(document.activeElement).toBe(screen.getByTestId("assistant-blocked"));
+    await waitFor(() => expect(screen.getByTestId("assistant-status").textContent).toContain("budget ran out"));
+  });
+
+  it("shows a module's own tool as it is, without promising that it stays in the changeset", async () => {
+    sessionStorage.setItem(
+      storageKey(USER),
+      JSON.stringify({ model: "default", changeset: null, messages: openCalls.slice(0, 1), pending: { toolCall: "m", tool: "send_newsletter", input: { list: "everyone" }, dryRun: { recipients: 5120 } }, end: null }),
+    );
+    setup();
+    await openPanel();
+    const card = await screen.findByTestId("assistant-confirm");
+    expect(card.textContent).toContain("Run send_newsletter?");
+    expect(card.textContent).toContain("list: everyone");
+    expect(card.textContent).toContain("recipients: 5120");
+    expect(card.textContent).not.toContain("nothing is published");
+  });
+
+  it("keeps the conversation when its changeset can't be read, until the person says so", async () => {
+    sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["edited"]));
+    const base = assistantHost();
+    let broken = false;
+    const host = fakeHost((call) => (broken && call.path.includes(`/changesets/${assistantChangeset}`) ? problem(503, "unavailable", "unavailable", "Not now.", "") : base(call)));
+    renderAt("/", host, { assistant: assistantConfig });
+    await openPanel();
+    await screen.findByTestId("assistant-changeset");
+    broken = true;
+    fireEvent.click(screen.getByTestId("assistant-new"));
+    const dialog = await screen.findByTestId("assistant-new-dialog");
+    expect(within(dialog).queryByTestId("assistant-abandon")).toBeNull();
+    expect(sessionStorage.getItem(storageKey(USER))).not.toBeNull();
+    fireEvent.click(within(dialog).getByTestId("assistant-keep"));
+    await waitFor(() => expect(sessionStorage.getItem(storageKey(USER))).toBeNull());
   });
 });
 
@@ -771,6 +995,8 @@ describe("the panel's stories", () => {
       ["Off", "assistant-off"],
       ["StepLimit", "assistant-end"],
       ["Stopped", "assistant-stopped"],
+      ["BrokenOff", "assistant-stopped"],
+      ["ModuleToolAsks", "assistant-confirm"],
     ];
     for (const [name, testId] of expectations) {
       const Story = stories[name];

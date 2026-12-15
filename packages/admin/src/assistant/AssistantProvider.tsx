@@ -6,7 +6,24 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { isAroniaError } from "@aronia-cms/client";
 import { useAccess, useApp, useSessionInfo, useWorkingIn } from "../app.js";
-import { EMPTY, FORGOTTEN_EVENT, liveAfter, readConversation, startLive, writeConversation, type Conversation, type Item, type LiveTurn, type PendingConfirm, type TurnEnd } from "./conversation.js";
+import {
+  changesOf,
+  EMPTY,
+  FORGOTTEN_EVENT,
+  forgetWithOtherTabs,
+  keepTurn,
+  liveAfter,
+  readConversation,
+  startLive,
+  takeTurn,
+  transcript,
+  writeConversation,
+  type Conversation,
+  type LiveTurn,
+  type PendingConfirm,
+  type StoppedTurn,
+  type TurnEnd,
+} from "./conversation.js";
 import type { AssistantConfig, AssistantState, ConversationMessage, JsonObject, TurnRequest } from "./wire.js";
 
 /** An assistant's write, as its `wrote` event names it: for an open form at that layer to read its draft again. */
@@ -22,20 +39,6 @@ export interface AssistantFocus {
   type: string | null;
   locale: string | null;
   changeset: string | null;
-}
-
-/** The tools that change content: a stopped turn names those that finished. */
-const WRITE_TOOLS = new Set(["create_entry", "update_entry", "add_locale", "delete_entry", "move_entry", "restore_version", "request_review"]);
-
-/**
- * A turn the person stopped. The host sends no conversation back then, so the model won't remember it: what it had
- * finished changing stays in the changeset, and is named here. `early` is a turn stopped before any tool step started,
- * whose message went back into the box.
- */
-export interface StoppedTurn {
-  person: string | null;
-  early: boolean;
-  changes: Extract<Item, { kind: "tool" }>[];
 }
 
 export interface AssistantApi {
@@ -54,7 +57,7 @@ export interface AssistantApi {
   running: boolean;
   /** A refusal before the turn's stream started (the budget, the conversation's size, the assistant off…). */
   problem: unknown;
-  /** The last turn, when the person stopped it (what it wrote stays in the changeset). */
+  /** The last turn, when it was cut short: stopped, broken off or reloaded under (what it wrote stays in the changeset). */
   stopped: StoppedTurn | null;
   /** What is typed in the box, kept while the panel is closed and given back when a turn is refused or stopped. */
   draft: string;
@@ -122,16 +125,6 @@ function modelOf(messages: readonly ConversationMessage[]): string | null {
   return null;
 }
 
-/** The changes a stopped turn finished: its write tools that ended well, and the confirmed call when it had run. */
-function finished(live: LiveTurn, pending: PendingConfirm | null): Extract<Item, { kind: "tool" }>[] {
-  const out: Extract<Item, { kind: "tool" }>[] = [];
-  if (pending !== null && live.answered[pending.toolCall]?.outcome === "ok") {
-    out.push({ kind: "tool", key: `stopped-${pending.toolCall}`, toolCall: pending.toolCall, tool: pending.tool, input: pending.input, outcome: "ok", reason: null, message: null, result: null });
-  }
-  for (const item of live.items) if (item.kind === "tool" && item.outcome === "ok" && WRITE_TOOLS.has(item.tool)) out.push(item);
-  return out;
-}
-
 export interface AssistantInitial {
   conversation?: Conversation;
   live?: LiveTurn | null;
@@ -143,7 +136,7 @@ export interface AssistantInitial {
 
 /** Holds the tab's conversation and runs its turns. `initial` is a story's starting point (a conversation mid-turn, say). */
 export function AssistantProvider({ children, initial }: { children: ReactNode; initial?: AssistantInitial }) {
-  const { assistant: client, config } = useApp();
+  const { assistant: client, config, session } = useApp();
   const queries = useQueryClient();
   const access = useAccess();
   const userId = useSessionInfo()?.user.id ?? null;
@@ -169,7 +162,28 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   workingIn.current = working.changeset;
   // Each turn's number: a turn that `reset` or signing out left behind changes nothing when its answers come.
   const generation = useRef(0);
-  const signedOut = useRef(false);
+  // The page is going away: the turn's note stays for the page that comes after it.
+  const leaving = useRef(false);
+  const person = useRef(userId);
+  person.current = userId;
+
+  /** Puts a message that wasn't answered back into the box, before what was typed since. */
+  const putBack = useCallback((message: string) => setDraft((typed) => (typed.trim().length === 0 ? message : `${message}\n\n${typed}`)), []);
+
+  /** Drops everything a person sees here, the turn on its way with it: nobody after them in this tab sees or sends it. */
+  const clear = useCallback(() => {
+    generation.current++;
+    abort.current?.abort();
+    abort.current = null;
+    setOwner(null);
+    setConversation(EMPTY);
+    setLive(null);
+    setRunning(false);
+    setProblem(null);
+    setStopped(null);
+    setDraft("");
+    setSwitchOffer(null);
+  }, []);
 
   // The person is known once the session's token is read: their conversation in this tab is read then.
   useEffect(() => {
@@ -178,18 +192,45 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
     if (!initial?.conversation) setConversation(readConversation(userId));
   }, [userId, owner, initial?.conversation]);
   useEffect(() => {
-    if (userId !== null && owner === userId && !signedOut.current) writeConversation(userId, conversation);
+    if (userId !== null && owner === userId) writeConversation(userId, conversation);
   }, [userId, owner, conversation]);
-  // Signing out forgets every conversation in the tab: a turn on its way is dropped, and nothing is written back.
+  // A turn a reload broke off: what it had done is said, and its message goes back when it hadn't begun.
+  const scripted = initial !== undefined;
   useEffect(() => {
-    const forget = () => {
-      signedOut.current = true;
-      generation.current++;
-      abort.current?.abort();
-      abort.current = null;
+    if (owner === null || scripted) return;
+    const left = takeTurn(owner);
+    if (left === null) return;
+    setStopped(left.early ? { ...left, person: null } : left);
+    if (left.early && left.person !== null) putBack(left.person);
+  }, [owner, scripted, putBack]);
+  // Signing out, here or in another tab, forgets every conversation: a turn on its way is dropped.
+  useEffect(() => {
+    window.addEventListener(FORGOTTEN_EVENT, clear);
+    const stopListening = forgetWithOtherTabs();
+    return () => {
+      window.removeEventListener(FORGOTTEN_EVENT, clear);
+      stopListening();
     };
-    window.addEventListener(FORGOTTEN_EVENT, forget);
-    return () => window.removeEventListener(FORGOTTEN_EVENT, forget);
+  }, [clear]);
+  // Another person signed in (from another tab): heard as the session hears it, before a call goes out with their token.
+  useEffect(
+    () =>
+      session.subscribe(() => {
+        const now = session.info?.user.id ?? null;
+        if (now !== null && person.current !== null && now !== person.current) clear();
+        if (now !== null) person.current = now;
+      }),
+    [session, clear],
+  );
+  useEffect(() => {
+    const away = () => (leaving.current = true);
+    const back = () => (leaving.current = false);
+    window.addEventListener("pagehide", away);
+    window.addEventListener("pageshow", back);
+    return () => {
+      window.removeEventListener("pagehide", away);
+      window.removeEventListener("pageshow", back);
+    };
   }, []);
   // A turn still on its way when the page goes away is stopped (the host keeps what it wrote).
   useEffect(() => () => abort.current?.abort(), []);
@@ -222,6 +263,21 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       abort.current = controller;
       let liveNow = start;
       let toolStarted = false;
+      let heard = false;
+      const user = person.current;
+      const applied = request.confirmation?.apply === true;
+      const soFar = () => {
+        const early = !toolStarted && Object.keys(liveNow.answered).length === 0;
+        return { person: request.message ?? null, early, changes: changesOf(liveNow, base, applied) };
+      };
+      /** The turn ended without the host's conversation. Its message goes back only when nothing ran: else asking again would do it twice. */
+      const cutShort = (how: StoppedTurn["how"]) => {
+        const turnSoFar = soFar();
+        if (turnSoFar.early && request.message !== undefined) putBack(request.message);
+        setStopped({ how, ...turnSoFar, person: turnSoFar.early ? null : turnSoFar.person });
+        if (changeset !== null) void queries.invalidateQueries({ queryKey: ["changeset", changeset.id] });
+      };
+      keepTurn(user, soFar());
       setLive(start);
       setRunning(true);
       setProblem(null);
@@ -230,11 +286,29 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       let messages: ConversationMessage[] | null = null;
       let pending: PendingConfirm | null = null;
       let end: TurnEnd | null = null;
+      /** Takes the host's conversation as the turn left it; false when none came. */
+      const settle = (): boolean => {
+        const said = messages;
+        if (said === null) return false;
+        // Without its `done` the stream broke off at the very end: what it asks still waits for an answer.
+        const ended = end ?? { stop: pending !== null ? ("confirm" as const) : ("failed" as const), problem: null, reason: "brokenOff" };
+        const kept = changeset;
+        const asks = ended.stop === "confirm" ? pending : null;
+        setConversation((c) => ({
+          model: c.model ?? modelOf(said) ?? null,
+          changeset: kept,
+          messages: said,
+          pending: asks,
+          end: ended.stop === "answered" || ended.stop === "confirm" ? null : ended,
+        }));
+        return true;
+      };
       try {
         await client.turn(
           { model: base.model, changeset: base.changeset?.id ?? null, messages: base.messages, ...request },
           (event) => {
             if (!mine()) return;
+            heard = true;
             switch (event.type) {
               case "text":
               case "toolStart":
@@ -242,6 +316,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
                 if (event.type === "toolStart") toolStarted = true;
                 liveNow = liveAfter(liveNow, event);
                 setLive(liveNow);
+                if (event.type !== "text") keepTurn(user, soFar());
                 break;
               case "changeset": {
                 changeset = { id: event.id, title: event.title };
@@ -272,41 +347,32 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
           controller.signal,
         );
         if (!mine()) return;
-        const said = messages as ConversationMessage[] | null;
-        const ended = (end as TurnEnd | null) ?? { stop: "failed", problem: null, reason: null };
-        const kept = changeset;
-        const confirm = pending as PendingConfirm | null;
-        setConversation((c) => ({
-          model: c.model ?? modelOf(said ?? []) ?? null,
-          changeset: kept,
-          messages: said ?? c.messages,
-          // A confirmation waits until a conversation from the host replaces it: without one, its call is still open.
-          pending: said === null ? c.pending : ended.stop === "confirm" ? confirm : null,
-          end: ended.stop === "answered" || ended.stop === "confirm" ? null : ended,
-        }));
+        if (!settle()) cutShort("broke");
       } catch (error) {
         if (!mine()) return;
-        if (controller.signal.aborted) {
-          const early = !toolStarted && Object.keys(liveNow.answered).length === 0;
-          setStopped({ person: early ? null : request.message ?? null, early, changes: finished(liveNow, base.pending) });
-          // Refilled only when nothing ran: otherwise asking again would do it twice.
-          if (early && request.message !== undefined) setDraft((typed) => (typed.length === 0 ? request.message! : typed));
-        } else {
+        if (settle()) {
+          // The host's conversation had come: the turn was done, whatever became of its last event.
+        } else if (controller.signal.aborted) {
+          cutShort("stopped");
+        } else if (isAroniaError(error) || (!heard && !applied)) {
           setProblem(error);
           // A message that didn't become part of the conversation goes back into the box.
-          if (request.message !== undefined) setDraft((typed) => (typed.length === 0 ? request.message! : typed));
+          if (request.message !== undefined) putBack(request.message);
+        } else {
+          cutShort("broke");
         }
         if (isAroniaError(error) && (error.reason === "assistantOff" || error.reason === "budgetSpent")) void queries.invalidateQueries({ queryKey: ["assistant-state"] });
       } finally {
         if (abort.current === controller) abort.current = null;
         if (mine()) {
+          if (!leaving.current) keepTurn(user, null);
           setLive(null);
           setRunning(false);
         }
         void queries.invalidateQueries({ queryKey: ["assistant-state"] });
       }
     },
-    [client, queries],
+    [client, queries, putBack],
   );
 
   const send = useCallback(
@@ -323,8 +389,9 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
     async (apply: boolean) => {
       const pending = current.current.pending;
       if (pending === null || abort.current !== null) return;
+      const waiting = transcript(current.current.messages, pending).flatMap((item) => (item.kind === "tool" && item.outcome === "waiting" ? [item.toolCall] : []));
       // The confirmation stays until the host's conversation replaces it, so a turn that fails or is stopped can answer again.
-      await run({ confirmation: { toolCall: pending.toolCall, apply } }, startLive(null, pending.toolCall));
+      await run({ confirmation: { toolCall: pending.toolCall, apply } }, startLive(null, pending.toolCall, waiting));
     },
     [run],
   );
@@ -332,6 +399,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   const stop = useCallback(() => abort.current?.abort(), []);
 
   const reset = useCallback(() => {
+    keepTurn(person.current, null);
     generation.current++;
     abort.current?.abort();
     abort.current = null;
