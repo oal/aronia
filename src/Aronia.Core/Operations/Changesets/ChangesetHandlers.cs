@@ -71,7 +71,7 @@ internal static class ChangesetViews
             return null;
         }
         var loaded = EntryLoader.Load(ctx, input, layer);
-        return EntryLoader.Title(type, loaded.CurrentFields(EntryLoader.ResolveLocale(ctx, entry, type, null)));
+        return EntryLoader.Title(type, loaded.CurrentFields(Entries.FindEntriesHandler.SummaryLocale(ctx, loaded)));
     }
 
     public static ChangesetSummary Summary(ChangesetRow row, ActorNames names) =>
@@ -347,7 +347,7 @@ internal sealed class DiffChangesetHandler : IOperationHandler<DiffChangeset, Ch
                     var changes = FieldChanges.Between(p.Schema, p.Published is null ? null : p.BaseFields, p.CurrentFields, fields);
                     return new ChangesetPartDiff(p.IsInvariant ? null : p.Locale, changes, (JsonArray)p.Draft!.Conflicts.DeepClone());
                 }).ToList();
-                var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, null);
+                var locale = Entries.FindEntriesHandler.SummaryLocale(ctx, loaded);
                 // What publishing does to who reads its pages, against what readers have now (not when it was recorded): a
                 // visibility change, and a move of a published page under another parent, with the pages whose effective
                 // visibility they change (as the setVisibility and move dry runs count them). A widening shows as one.

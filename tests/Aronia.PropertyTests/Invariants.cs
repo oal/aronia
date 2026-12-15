@@ -214,7 +214,8 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
     /// of an entry not only in a changeset: as the shared drafts have it (shared) and as published (what a changeset's view
     /// reads of entries it doesn't touch). A row per part the entry has in the view (the invariant part; a variant
     /// published or, shared, with a shared draft); its status there; the title in its locale (the invariant part's, and
-    /// every row's default title: in the entry's default locale, the first site's for a shared entry), from the shared
+    /// every row's default title: in the entry's default locale, the first site's for a shared entry, or the first locale by code
+    /// the entry has in the view when it isn't written in that one), from the shared
     /// draft document (shared, or an entry never published) or the published one, lower case and at most 200 characters; the entry's newest shared
     /// draft (shared) or published version, else its creation; the part's last writer (its shared draft's, shared, else its
     /// published version's); and, on the shared invariant row of a tree page without a placement, the parent its shared
@@ -268,7 +269,13 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
             CROSS JOIN LATERAL (SELECT coalesce(s.default_locale, f.default_locale) AS locale
                                 FROM (SELECT 1) one
                                 LEFT JOIN aronia.sites s ON s.id = e.site_id
-                                LEFT JOIN (SELECT default_locale FROM aronia.sites WHERE ordinal = (SELECT min(ordinal) FROM aronia.sites)) f ON true) dl
+                                LEFT JOIN (SELECT default_locale FROM aronia.sites WHERE ordinal = (SELECT min(ordinal) FROM aronia.sites)) f ON true) std
+            CROSS JOIN LATERAL (SELECT CASE WHEN has.locales IS NULL OR std.locale = ANY(has.locales) THEN std.locale ELSE has.locales[1] END AS locale
+                                FROM (SELECT array_agg(h.locale ORDER BY h.locale COLLATE "C") AS locales FROM aronia.parts h
+                                      WHERE h.entry_id = e.id AND h.locale <> ''
+                                        AND (h.published_version_id IS NOT NULL
+                                             OR ((v.shared OR inv.first_published_at IS NULL)
+                                                 AND h.locale IN (SELECT d.locale FROM aronia.drafts d WHERE d.entry_id = e.id AND d.changeset_id IS NULL)))) has) dl
             WHERE e.id = ANY($1) AND e.created_in IS NULL
               AND (p.locale = '' OR p.published_version_id IS NOT NULL
                    OR (v.shared AND EXISTS (SELECT 1 FROM aronia.drafts d WHERE d.entry_id = e.id AND d.locale = p.locale AND d.changeset_id IS NULL)))

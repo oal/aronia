@@ -126,6 +126,19 @@ internal sealed partial class PostgresContentStore
         """;
 
     /// <summary>
+    /// The locale an entry of the walk is summarised in when none is asked for: its default (<c>dl.locale</c>) when it has a
+    /// variant there in the view, else the first it has (FindEntriesHandler.SummaryLocale, refresh_entry_find_keys).
+    /// </summary>
+    private static readonly string FindFirstLocale = $"""
+        SELECT p.locale FROM parts p
+        WHERE p.entry_id = e.id AND p.locale <> '' AND e.type = ANY ($8)
+          AND (p.published_version_id IS NOT NULL
+               OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = e.id AND d.locale = p.locale
+                          AND (d.changeset_id IS NOT DISTINCT FROM $5 OR (d.changeset_id IS NULL AND {FindReadsShared("e.id")}))))
+        ORDER BY p.locale = dl.locale DESC, p.locale COLLATE "C" LIMIT 1
+        """;
+
+    /// <summary>
     /// The title key as refresh_entry_find_keys writes it: lower case, at most 200 characters, null without a title. In a
     /// changeset's view an entry that reads from its shared draft takes that draft document's title (as the keys'
     /// published view does).
@@ -138,7 +151,8 @@ internal sealed partial class PostgresContentStore
             (SELECT dd.doc -> 'sys' ->> 'title' FROM draft_documents dd
              WHERE {FindReadsShared("e.id")} AND dd.layer_id = $21 AND dd.entry_id = e.id AND dd.locale = l.locale AND NOT dd.tombstone
              ORDER BY dd.site_id LIMIT 1))), ''), 200) AS key
-        FROM (SELECT coalesce($17, (SELECT s.d FROM unnest($18::text[], $19::text[]) AS s(id, d) WHERE s.id = e.site_id), $20) AS locale) l
+        FROM (SELECT coalesce((SELECT s.d FROM unnest($18::text[], $19::text[]) AS s(id, d) WHERE s.id = e.site_id), $20) AS locale) dl
+        CROSS JOIN LATERAL (SELECT coalesce($17, ({FindFirstLocale}), dl.locale) AS locale) l
         """;
 
     /// <summary>The filters on what an entry holds (its id is <paramref name="id"/>): a title text, who last edited it, an asset's media type.</summary>
