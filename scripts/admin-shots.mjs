@@ -368,11 +368,14 @@ export async function editorTour({ browser, host, storageState, out, article }) 
       await page.getByTestId("editor-preview-open").click();
       await page.getByRole("dialog", { name: "Preview" }).waitFor({ timeout: 5_000 });
       await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail(`${label}: the preview didn't load in the sheet`));
-      // M16-D: at 1024 px the sheet (min(1120px, 100vw)) and its scrim cover the sidebar too.
-      const covered = await page.evaluate(() => {
+      // M16-D: at 1024 px the sheet (min(1120px, 100vw)) and its scrim cover the sidebar too. Measured once the sheet's
+      // slide in (editor-sheet-in, 0.24 s from translateX(24px)) has ended: the frame can say it is ready before that.
+      const covered = await page.evaluate(async () => {
+        await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined)));
+        const moving = document.querySelector('[role="dialog"][aria-modal="true"]')?.getBoundingClientRect().left ?? null;
         const at = document.elementFromPoint(24, 300);
         const box = document.querySelector('[role="dialog"][aria-modal="true"]')?.getBoundingClientRect();
-        return { left: box?.left ?? null, nav: at?.closest("nav, .sidebar, .rail") !== null && at?.closest("nav, .sidebar, .rail") !== undefined };
+        return { left: box?.left ?? null, settled: moving, nav: at?.closest("nav, .sidebar, .rail") !== null && at?.closest("nav, .sidebar, .rail") !== undefined };
       });
       if (covered.left === null || covered.left > 1 || covered.nav) fail(`${label}: the sheet leaves the sidebar showing: ${JSON.stringify(covered)}`);
     }
