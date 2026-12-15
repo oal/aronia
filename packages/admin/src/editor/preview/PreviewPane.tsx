@@ -87,7 +87,7 @@ export interface PreviewPage {
   title: string;
   type: string;
   path: string;
-  /** The locale `path` is in, or null for a page without locales. */
+  /** The locale `path` is in, or null when it isn't known (the address its reference gives, which may be another locale's). */
   locale: string | null;
 }
 
@@ -112,7 +112,7 @@ export function usePreviewPages(target: EditorTarget, usesLocale: string | null,
     // locale's address opens that locale's page, so it is only the last resort).
     const urlOf = (item: NonNullable<typeof uses.data>["items"][number]) => item.summary?.url ?? item.from.sys.url ?? null;
     const chosen = usesByEntry(uses.data?.items ?? [], locale, (item) => !!urlOf(item));
-    return [...chosen.values()].map((item): PreviewPage => ({ id: item.from.id, title: item.summary?.title ?? item.from.sys.title ?? t("entry.untitled"), type: item.from.type, path: sitePath(urlOf(item)!), locale: item.summary?.locale ?? item.locale }));
+    return [...chosen.values()].map((item): PreviewPage => ({ id: item.from.id, title: item.summary?.title ?? item.from.sys.title ?? t("entry.untitled"), type: item.from.type, path: sitePath(urlOf(item)!), locale: item.summary?.url ? item.summary.locale : null }));
   }, [uses.data, locale, t]);
   return { uses, pages };
 }
@@ -133,7 +133,7 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
   const [carried, setCarried] = useState<string | null>(null);
   const [showingNow, setShowingNow] = useState<string | null>(null);
   // Another entry (or locale, or layer) in the editor: what was chosen for the last one goes; the frame stays.
-  const targetKey = `${target.entry}|${target.locale ?? ""}|${changeset ?? ""}`;
+  const targetKey = `${target.entry}|${target.locale ?? usesLocale ?? ""}|${changeset ?? ""}`;
   const [forTarget, setForTarget] = useState(targetKey);
   if (forTarget !== targetKey) {
     setForTarget(targetKey);
@@ -158,8 +158,9 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
   const own = routed ? (url ?? treeUrl.data ?? null) : null;
   const { uses, pages } = usePreviewPages(target, usesLocale, !routed);
   // A site with a host per locale: its paths name no locale, so the link and the resolver carry the chosen page's, else
-  // the form's.
-  const linkLocale = sites.find((s) => s.id === site)?.urlStrategy === "hostPerLocale" ? (pages.find((p) => p.path === chosen)?.locale ?? target.locale ?? usesLocale) : null;
+  // the form's. Before the pages are read, an entry without locales was opened from a page in `usesLocale`.
+  const page = pages.find((p) => p.path === chosen);
+  const linkLocale = sites.find((s) => s.id === site)?.urlStrategy === "hostPerLocale" ? (page ? (page.locale ?? target.locale) : (target.locale ?? usesLocale)) : null;
   useEffect(() => {
     if (carried === null || routed || uses.isPending) return;
     const page = pages.find((p) => samePath(p.path, carried));
