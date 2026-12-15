@@ -3,6 +3,7 @@ import { lazy, Suspense } from "react";
 import { Loading } from "./components/Problem.js";
 import { NotFound, Shell } from "./components/Shell.js";
 import { readEditorSearch, type EditorSearch } from "./editor/search.js";
+import { readFullScreenSearch, type FullScreenSearch } from "./editor/preview/fullScreen.js";
 import { useI18n } from "./i18n/i18n.js";
 import { ChangesetList, readFilters, type ChangesetFilters } from "./pages/ChangesetList.js";
 import { ChangesetReview } from "./pages/ChangesetReview.js";
@@ -114,6 +115,24 @@ const entry = createRoute({
     return (
       <Suspense fallback={<EditorLoading />}>
         <EntryEditorPage id={id} search={search} />
+      </Suspense>
+    );
+  },
+});
+
+/** The full-screen preview loads when first opened (its own chunk). */
+const FullScreenPreviewPage = lazy(() => import("./pages/preview/FullScreenPreview.js").then((m) => ({ default: m.FullScreenPreviewPage })));
+
+/** The full-screen preview (M22-A): `?site=&layer=&path=&locale=` its state, `from` where Exit goes. The shell leaves it bare. */
+const preview = createRoute({
+  getParentRoute: () => root,
+  path: "/preview",
+  validateSearch: (search: Record<string, unknown>): FullScreenSearch => readFullScreenSearch(search),
+  component: function PreviewRoute() {
+    const search = preview.useSearch();
+    return (
+      <Suspense fallback={<EditorLoading />}>
+        <FullScreenPreviewPage search={search} />
       </Suspense>
     );
   },
@@ -240,7 +259,7 @@ const connections = createRoute({ getParentRoute: () => settings, path: "/connec
 
 const siteSettings = createRoute({ getParentRoute: () => settings, path: "/sites", component: SiteSettings });
 
-const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, entry, people, system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
+const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, entry, preview, people, system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
 
 /** The admin's router under /admin (a test passes a memory history). */
 export function createAdminRouter(history?: RouterHistory) {

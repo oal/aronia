@@ -28,6 +28,11 @@ function sectionOf(pathname: string) {
  * changeset frame and global search; the page itself in `main`.
  */
 export function Shell() {
+  // The full-screen preview (M22-A) draws nothing of the admin's frame: the site and its bar only.
+  // By the route drawn, not the address: as the person leaves, the address is the next page's while the preview is still
+  // drawn, and putting the shell around it then would mount it a second time.
+  const bare = useRouterState({ select: (s) => s.matches.at(-1)?.routeId === "/preview" });
+  if (bare) return <Outlet />;
   return (
     <Frame>
       <Outlet />

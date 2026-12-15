@@ -9,7 +9,8 @@
 // form's steps. Random interleavings of typing, references chosen, list operations, sends, answers (lost requests, lost
 // responses, retries), Kari's writes, referenced entries published, stale and fresh refreshes, conflict choices,
 // refused changes and the form's own writes through other operations (restoring a version, resolving a conflict marker:
-// `serverWrite`) check:
+// `serverWrite`), and edits in place on the preview's page (which keeps the text it showed as the edit started, maybe a
+// newer state than the form has read) check:
 //
 // - no write of Kari's is ever overwritten unseen: every value (or item) the form's accepted patches change was what
 //   the form based the change on;
@@ -259,6 +260,8 @@ class Host {
   lastOwn: { refused: "bad" | "other" | null; bad: string[] } = { refused: null, bad: [] };
   /** Whether the form has shown this value at this path (in a field, or as theirs in a conflict). */
   seen: (path: string, value: JsonValue | undefined) => boolean = () => true;
+  /** For places last typed on the page: the values the page has shown there (it doesn't follow the draft while edited). */
+  onPage = new Map<string, Set<string>>();
 
   /** The draft as a read returns it: references as stubs, components with `sys`, shared ones with their entry's fields. */
   expand(fields: JsonObject): JsonObject {
@@ -445,6 +448,13 @@ class Host {
         this.violations.push({ kind: "overwrite", detail: `${change.path}: ${canonical(before)} written over with ${canonical(after)}, based on ${canonical(change.base)}` });
       }
     }
+    for (const path of Object.keys(patch.set ?? {})) {
+      const before = hostGet(this.fields, path).value;
+      const saw = this.onPage.get(path);
+      if (saw && !same(before, hostGet(fields, path).value) && !saw.has(canonical(before ?? null))) {
+        this.violations.push({ kind: "unseenOnPage", detail: `${path}: ${canonical(before ?? null)}, never shown on the page, written over from it` });
+      }
+    }
     this.commit(fields, changed);
     this.stored.set(key, { fields: clone(this.fields), revision: this.revision });
     return this.entry(this.fields, this.revision);
@@ -516,7 +526,10 @@ type Command =
   | { c: "discardHeld"; pick: number }
   | { c: "own"; pick: number; value: string }
   | { c: "ref"; pick: number }
-  | { c: "publish"; what: number; value: string };
+  | { c: "publish"; what: number; value: string }
+  | { c: "pageStart"; pick: number; fresh: boolean }
+  | { c: "pageType"; value: string }
+  | { c: "pageEnd"; cancel: boolean };
 
 const OLA = ["A", "B", "C", "", "BAD", "Kx"];
 const KARI = ["K1", "K2", "A"];
@@ -542,6 +555,9 @@ const command: fc.Arbitrary<Command> = fc.oneof(
   { weight: 2, arbitrary: fc.record({ c: fc.constant("own" as const), pick: fc.nat(40), value: fc.constantFrom(...KARI) }) },
   { weight: 1, arbitrary: fc.record({ c: fc.constant("ref" as const), pick: fc.nat(2) }) },
   { weight: 2, arbitrary: fc.record({ c: fc.constant("publish" as const), what: fc.nat(2), value: fc.constantFrom("P1", "P2", "P3") }) },
+  { weight: 2, arbitrary: fc.record({ c: fc.constant("pageStart" as const), pick: fc.nat(40), fresh: fc.boolean() }) },
+  { weight: 4, arbitrary: fc.record({ c: fc.constant("pageType" as const), value: fc.constantFrom(...OLA) }) },
+  { weight: 2, arbitrary: fc.record({ c: fc.constant("pageEnd" as const), cancel: fc.boolean() }) },
 );
 
 /** The text paths a form over these fields can write (the host's navigation, so the test doesn't trust the admin's): a shared component's are its entry's. */
@@ -626,6 +642,16 @@ async function run(commands: readonly Command[]): Promise<void> {
   host.seen = (path, value) => seen.get(path)?.has(canonical(value ?? null)) === true;
   look();
   let itemKeys = 0;
+  /** The edit open on the page (as `usePageEdits` runs it): its place, what it typed last, and what was typed there before. */
+  /** Every value the person typed, by path: theirs, whatever the page shows. */
+  const ours = new Map<string, Set<string>>();
+  const mine = (path: string, value: JsonValue) => ours.set(path, (ours.get(path) ?? new Set()).add(canonical(value)));
+  let onPage: { path: string; last: string | null; saw: Set<string>; before: { value: JsonValue; saved: boolean } | undefined } | null = null;
+  /** Anything but the page's own edit ends it: the person's focus is elsewhere. */
+  const offPage = () => {
+    onPage = null;
+    session.closePlace();
+  };
   /** Values typed, by path (the latest), and whether the host has held them since. */
   const typed = new Map<string, { value: JsonValue; saved: boolean }>();
   const forget = (path: string) => {
@@ -671,7 +697,50 @@ async function run(commands: readonly Command[]): Promise<void> {
 
   for (const cmd of commands) {
     const values = session.values;
+    if (["type", "unset", "ref", "insert", "remove", "move", "box", "keep", "theirs", "retryHeld", "discardHeld", "own"].includes(cmd.c)) {
+      offPage();
+      // What is sent from here on is (or may be) the form's own typing or choice, made over what the form shows.
+      host.onPage.clear();
+    }
     switch (cmd.c) {
+      case "pageStart": {
+        // The page shows the form's value, or (`fresh`) the draft as it is at the host, which the form may not have read.
+        offPage();
+        const path = pickOf(textPaths(values), cmd.pick);
+        if (!path) break;
+        const at = hostGet(cmd.fresh ? host.fields : values, path);
+        if (!at.found || typeof at.value !== "string") break;
+        see(path, at.value);
+        onPage = { path, last: null, saw: new Set([canonical(at.value), canonical(hostGet(session.buffer.server, path).value ?? null), ...(ours.get(path) ?? [])]), before: typed.get(path) };
+        session.openPlace(path, at.value);
+        break;
+      }
+      case "pageType": {
+        if (onPage === null || !textPaths(values).includes(onPage.path)) break;
+        if (session.placeMoved) session.collide(cmd.value);
+        else session.set(onPage.path, cmd.value);
+        onPage.last = cmd.value;
+        onPage.saw.add(canonical(cmd.value));
+        host.onPage.set(onPage.path, onPage.saw);
+        typed.set(onPage.path, { value: cmd.value, saved: !session.placeMoved && sameStored(hostGet(host.fields, onPage.path).value, cmd.value) });
+        break;
+      }
+      case "pageEnd": {
+        if (onPage !== null && cmd.cancel && onPage.last !== null && textPaths(values).includes(onPage.path)) {
+          if (session.placeMoved) {
+            session.uncollide();
+            // What it typed goes; a conflict that was there before is back.
+            if (onPage.before && session.conflictAt(onPage.path)) typed.set(onPage.path, onPage.before);
+            else typed.delete(onPage.path);
+          } else if (sameStored(session.valueAt(onPage.path), onPage.last)) {
+            const back = session.placeOrigin ?? null;
+            session.set(onPage.path, back);
+            typed.set(onPage.path, { value: back, saved: sameStored(hostGet(host.fields, onPage.path).value, back) });
+          }
+        }
+        offPage();
+        break;
+      }
       case "type": {
         const path = pickOf(textPaths(values), cmd.pick);
         if (!path) break;
@@ -831,6 +900,7 @@ async function run(commands: readonly Command[]): Promise<void> {
         break;
       }
     }
+    for (const [path, t] of typed) mine(path, t.value);
     await settle();
     look();
     check();
@@ -874,6 +944,22 @@ describe("saving under concurrent edits (property)", () => {
     },
     Math.max(120_000, iterations * 5),
   );
+
+  it("makes what is typed on the page a conflict once the form reads someone else's change there", async () => {
+    // The page keeps "Hello" while it is edited; Kari's heading is read by the form in between (nothing typed yet).
+    const kari: Command = { c: "kari", what: 0, pick: 0, value: "K1" };
+    const read: Command = { c: "refresh", back: 0 };
+    const type: Command = { c: "pageType", value: "B" };
+    await run([{ c: "pageStart", pick: 0, fresh: false }, kari, read, type, { c: "send" }, { c: "answer", how: "ok" }, { c: "pageEnd", cancel: false }]);
+    // Kari's heading met by a save while the edit goes on: what is typed next stays in the conflict.
+    const ok: Command = { c: "answer", how: "ok" };
+    await run([{ c: "pageStart", pick: 0, fresh: false }, { c: "pageType", value: "A" }, { ...kari, value: "K2" }, { c: "send" }, ok, ok, type, { c: "send" }, ok, { c: "pageEnd", cancel: false }]);
+    // And when the page showed Kari's before the form read it, typing over it is an ordinary edit.
+    await run([kari, { c: "pageStart", pick: 0, fresh: true }, type, read, { c: "send" }, { c: "answer", how: "ok" }, { c: "pageEnd", cancel: false }]);
+    await run([kari, { c: "pageStart", pick: 0, fresh: true }, type, read, { c: "pageEnd", cancel: true }]);
+    // Also when the edit ends before the form has read it: what was typed is still based on what the page showed.
+    await run([kari, { c: "pageStart", pick: 0, fresh: true }, type, { c: "pageEnd", cancel: false }, { c: "send" }, ok, read, ok]);
+  });
 
   it("takes a draft read while a batch was out when the batch's retry is answered from its idempotency record", async () => {
     // Kari writes, the batch lands but its answer is lost, the form's own write (a restore) lands and its read comes in

@@ -386,6 +386,13 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
 
   const handler = (call: Call): Answer => {
     const url = new URL(call.path, "https://journal.example.com");
+    // The Query API resolving a page the full-screen preview shows (M22-A): the journal's one article, in its locale.
+    if (url.pathname === `/api/query/v1/sites/${SITE}/resolve`) {
+      const at = url.searchParams.get("path") ?? "/";
+      const locale = at.startsWith("/nb/") ? "nb" : "en";
+      if (!at.includes("/journal/")) return { status: 404, body: { type: "about:blank", title: "Not found", status: 404, code: "not_found", reason: "route" } };
+      return ok({ kind: "entry", entry: { id: ids.article, type: "article", locale, sys: {}, fields: {} }, route: { site: SITE, locale, path: at }, breadcrumbs: [], meta: { cacheTags: [] } });
+    }
     const path = url.pathname.slice(BASE.length);
     const q = url.searchParams;
     const body = (call.body ?? {}) as { [key: string]: Json };

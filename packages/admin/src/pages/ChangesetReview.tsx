@@ -20,6 +20,8 @@ import { refreshAfterChange } from "../components/refresh.js";
 import { namesLabel, whoLabel } from "../model/visibility.js";
 import { ChangesetManage } from "./changeset/ChangesetActions.js";
 import { ChangesetEntries } from "./changeset/ChangesetEntries.js";
+import { fullScreenSearch } from "../editor/preview/fullScreen.js";
+import { changesetPreviewPage, entriesWithPages } from "../editor/preview/changesetPage.js";
 
 /** How often the page reads the changeset again. */
 const REFRESH_MS = 30_000;
@@ -262,17 +264,19 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
     }
   }, [resume, diff.data, diff.isFetching, id, navigate, approve, t]);
 
+  // Preview (M22-A): the full-screen preview at the changeset's first page (in the changeset's order, the first of its
+  // first 20 entries with an address there, its own or its place's in the changeset's tree), else the front page of the
+  // first entry's site; Exit comes back here. The entries are read a few at a time, not one after another.
   const preview = useMutation({
     mutationFn: async () => {
-      const first = loaded?.entries[0];
-      if (!first || !config.previewUrl) throw new Error(t("review.preview.nothing"));
-      const entry = await api.call("entries.get", { entry: first.entry, changeset: id });
-      if (!entry.sys.site) throw new Error(t("review.preview.noSite"));
-      const created = await api.call("preview.createToken", { site: entry.sys.site, changesets: [id] });
-      return config.previewUrl.replace("{token}", encodeURIComponent(created.secret));
+      if (!config.previewUrl) throw new Error(t("review.preview.nothing"));
+      const page = await changesetPreviewPage(api, id, entriesWithPages(loaded?.entries ?? []));
+      if (page === "nothing") throw new Error(t("review.preview.nothing"));
+      if (page === "noSite") throw new Error(t("review.preview.noSite"));
+      return page;
     },
-    onSuccess: (url) => {
-      window.open(url, "_blank", "noopener,noreferrer");
+    onSuccess: (page) => {
+      void navigate({ to: "/preview", search: fullScreenSearch({ site: page.site, changeset: id, path: page.path, locale: page.locale, from: `/changesets/${id}` }) });
     },
     onError: (error) => setProblem(describeProblem(error, i18n)),
   });
@@ -322,9 +326,9 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
           {changeset.data.description ? <p className="page-lede">{changeset.data.description}</p> : null}
           <HashDetails hash={view.contentHash} testId="content-hash" />
         </div>
-        {config.previewUrl && view.entries.length > 0 ? (
+        {config.previewUrl && view.entries.length > 0 && mayRun(access.data, "preview.createToken") ? (
           <div className="page-actions">
-            <Button onPress={() => preview.mutate()} isDisabled={preview.isPending}>
+            <Button icon="fullScreen" onPress={() => preview.mutate()} isDisabled={preview.isPending} data-testid="changeset-preview">
               {preview.isPending ? t("review.preview.opening") : t("review.preview.open")}
             </Button>
           </div>

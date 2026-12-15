@@ -5,9 +5,25 @@
 // until it is taken back. The core decides who holds it; this only asks and shows the answer.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
-import type { EditorTarget } from "./session.js";
+import { throughAgent } from "../app.js";
+import type { I18n } from "../i18n/i18n.js";
+import { actorName } from "../model/review.js";
+import type { EditorTarget, Sys } from "./session.js";
 
 export type Lease = AuthoringResult<"drafts.lease">["lease"];
+
+/** Who holds a lease, in words (a person, or the agent they work through). */
+export function holderName(lease: Pick<Lease, "name" | "actor">, t: I18n["t"], adminClient: string | null): string {
+  const who = actorName({ ...lease.actor, name: lease.name ?? null }, { t });
+  return throughAgent(lease.actor, adminClient) ? t("people.throughAgent", { who }) : who;
+}
+
+/** The leases others hold on the part a form writes, as the entry was read (the person's own in this admin aside). */
+export function othersLeases(leases: Sys["leases"], target: EditorTarget, user: string | null, adminClient: string | null): NonNullable<Sys["leases"]> {
+  return (leases ?? []).filter(
+    (l) => !(l.actor.id === user && !throughAgent(l.actor, adminClient)) && (l.locale === null || l.locale === target.locale) && (l.layer ?? null) === target.changeset,
+  );
+}
 
 export interface LeaseState {
   /** `mine`: held by this person; `other`: someone else holds it; `takenOver`: taken from this person; `pending` before the first answer. */

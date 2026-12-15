@@ -34,18 +34,19 @@ import { titleOf } from "../model/title.js";
 import { FormContext, type ChangedFields, type TranslationView } from "./context.js";
 import { EditorHeader, type HeaderAction } from "./EditorHeader.js";
 import { DiscardDialog } from "./Discard.js";
-import { UnsavedNotice, useLeaveCheck } from "./leave.js";
+import { UnsavedNotice, useLeaveCheck, WaitingNotice } from "./leave.js";
 import { FormSections, idFor } from "./Form.js";
 import { HistoryDrawer } from "./History.js";
-import { useLease, type Lease } from "./lease.js";
+import { holderName, othersLeases, useLease, type Lease } from "./lease.js";
 import { AddLocaleDialog, LocaleSwitcher, useLocaleStatuses, useSiteLocales, type LocaleStatus } from "./locales.js";
 import { MarkersNotice } from "./markers.js";
 import { REVEAL_EVENT } from "./lists.js";
 import { parentPath, PreviewChannel, previewOrigin, type FocusRequest, type PageEdit, type PageFields } from "./preview/link.js";
-import { onPageFields } from "./preview/pageFields.js";
+import { usePageEdits } from "./preview/pageEdits.js";
 import { CANVAS_QUERY, editorArrangement, tabIds, TabBar, useMediaQuery, type Arrangement, type TabItem } from "./preview/layout.js";
 import { PreviewPane, usePreviewPages } from "./preview/PreviewPane.js";
-import { EditorSession, type Entry, type EditorTarget, type SaveState } from "./session.js";
+import { handedOver, partKey, received, waitingFor } from "./handOver.js";
+import { EditorSession, REFRESH_MS, type Entry, type EditorTarget, type SaveState } from "./session.js";
 import { editorRegistry, sessionOptions, useFormValue, type PlacedProblem } from "./useFormValue.js";
 import { WhereUsedPanel } from "./WhereUsed.js";
 import { VisibilityPanel } from "./VisibilityPanel.js";
@@ -54,9 +55,6 @@ import { rightsFor, writes } from "../model/rights.js";
 import { PublishChangesetDialog } from "../pages/changeset/PublishChangeset.js";
 import { rememberRecent } from "../model/recent.js";
 import { builtInLabel } from "../components/fieldLabels.js";
-
-/** How often an open form reads the draft again (another editor's saved changes, status, leases). */
-const REFRESH_MS = 30_000;
 
 /** The page: reads the model and the entry, then opens the form for its locale and layer. */
 export function EntryEditorPage({ id, search }: { id: string; search: EditorSearch }) {
@@ -123,6 +121,9 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   if (entry.isError) {
     return (
       <div className="page-stack">
+        {waitingFor(id, null).map((form) => (
+          <WaitingNotice key={partKey(form.session.target)} form={form} />
+        ))}
         <ProblemNotice error={entry.error} />
         <p>
           <Link to="/">{t("notFound.home")}</Link>
@@ -141,9 +142,14 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   }
   if (shown === null) return <Loading label={t("common.loading")} />;
   return (
-    <EditorLayout pending={!loaded} editorKey={shown.key}>
-      <Editor key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} onReload={reload} />
-    </EditorLayout>
+    <>
+      {loaded
+        ? waitingFor(shown.target.entry, shown.target).map((form) => <WaitingNotice key={partKey(form.session.target)} form={form} />)
+        : null}
+      <EditorLayout pending={!loaded} editorKey={shown.key}>
+        <Editor key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} onReload={reload} />
+      </EditorLayout>
+    </>
   );
 }
 
@@ -404,11 +410,6 @@ export function SaveIndicator({ state, savedAt, onRetry }: { state: SaveState; s
   );
 }
 
-function holderName(lease: Pick<Lease, "name" | "actor">, t: ReturnType<typeof useI18n>["t"], adminClient: string | null): string {
-  const who = actorName({ ...lease.actor, name: lease.name ?? null }, { t });
-  return throughAgent(lease.actor, adminClient) ? t("people.throughAgent", { who }) : who;
-}
-
 const TRANSLATION_KEY = "aronia:translation";
 
 /** The inspector's tabs: the form, what the last check found, and the entry's details. */
@@ -468,8 +469,14 @@ function Editor({
   const working = useWorkingIn();
   const frame = useEditorFrame();
   const { channel, announce, sheetOpen, closeSheet, setChrome } = frame;
-  const [session] = useState(() => new EditorSession(api, target, initial, sessionOptions(model, type)));
+  // A session the full-screen preview handed over (an edit on the page that couldn't be saved) goes on here, with what
+  // was typed held or in conflict as it was, over the draft as it is now.
+  const [session] = useState(() => handedOver(target) ?? new EditorSession(api, target, initial, sessionOptions(model, type)));
   useSyncExternalStore(session.subscribe, session.getVersion, session.getVersion);
+  useEffect(() => {
+    if (received(session)) session.refreshed(initial);
+    // Once, as the form opens.
+  }, [session]);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
   // What the actor may do with this entry where the layer has it: the core's answer under grant limits, else access.mine's.
   const rights = rightsFor(access.data, session.sys.site, type.key, session.sys.rights);
@@ -511,14 +518,7 @@ function Editor({
   }, [session]);
 
   // Read again now and then: another editor's saved changes show (an answer older than what the form has is ignored).
-  const reread = useCallback(
-    () =>
-      api
-        .call("entries.get", { entry: target.entry, locale: target.locale, changeset: target.changeset })
-        .then((entry) => session.refreshed(entry))
-        .catch(() => undefined),
-    [api, session, target.entry, target.locale, target.changeset],
-  );
+  const reread = useCallback(() => session.reread(), [session]);
   useEffect(() => {
     const timer = setInterval(() => {
       if (document.visibilityState === "hidden" || session.dirty) return;
@@ -608,87 +608,24 @@ function Editor({
       : {}),
   });
 
-  // The form's fields the pane's page may edit in place (M17-C): plain text the person may write here, labelled in the
-  // admin's language, sent again only when they change (component items added or removed, permissions, a lease).
-  const pageList = onPageFields(model, type, values, editorRegistry(), {
+  // The form's fields the pane's page may edit in place (M17-C) and the one edit open there (M17-C2), in
+  // `usePageEdits`: an edit from the page sets the field through the form as typing in it does, and its row is marked
+  // (and shown, its list item opened, without taking the focus from the page) while the page has it.
+  const { fields: pageFields, onEdit: editFromPage, endEdit: endPageEdit } = usePageEdits({
+    session,
+    model,
+    type,
+    target,
     readOnly,
     readOnlyFields: ctx.readOnlyFields,
-    label: (owner, field) => fieldLabel(model, owner, field, builtInLabel(t)),
-  });
-  const pageListKey = JSON.stringify(pageList.map((f) => [f.path, f.label, f.multiLine]));
-  const pageFieldDefs = useRef(new Map<string, (typeof pageList)[number]>());
-  pageFieldDefs.current = new Map(pageList.map((f) => [f.path, f]));
-  const pageFields = useMemo(
-    (): PageFields => ({
-      entry: target.entry,
-      locale: pageLocale,
-      editable: (JSON.parse(pageListKey) as [string, string, boolean][]).map(([path, label, multiLine]) => ({ path, label, multiLine })),
-      messages: {
-        start: t("preview.edit.start", { label: "{label}" }),
-        startMultiLine: t("preview.edit.startMultiLine", { label: "{label}" }),
-        commit: t("preview.edit.commit", { label: "{label}" }),
-        cancel: t("preview.edit.cancel"),
-        linkHint: t("preview.edit.linkHint", { key: isMac() ? "Option" : "Alt" }),
-      },
-    }),
-    [target.entry, pageLocale, pageListKey, t],
-  );
-  // The one edit open on the page (M17-C2): its field, the value the field had when it started, and the last value it set.
-  const pageEdit = useRef<{ path: string; start: string; last: string | null } | null>(null);
-  // The edit on the page ended without its end arriving (the page loaded again, the frame went away): its state goes,
-  // and the row is no longer marked. What it set stays (a draft like any other, in the history).
-  const endPageEdit = useLatest(() => {
-    if (pageEdit.current === null) return;
-    pageEdit.current = null;
-    setOnPage(null);
-    void session.flush();
-  });
-  // An edit from the page (the pane checked it is for one of these fields): set through the session as typing in the
-  // field does (the slug following the title, autosave as patches, the core's warnings, leases and conflicts), the other
-  // places on the page showing the field following. Bound to one edit (M17-C2): only a `start` following the person's
-  // activation in the frame opens one (closing any other), new values need the activation too and are taken only for
-  // that edit's field, and its end needs none: a commit writes its last value and a cancel sets back the start, each
-  // only while the field still holds what the page last set (the person may have typed in the form since).
-  const editFromPage = useLatest((edit: PageEdit, active: boolean) => {
-    const def = pageFieldDefs.current.get(edit.path);
-    if (!def || readOnly) return;
-    const valueNow = session.valueAt(edit.path);
-    const current = typeof valueNow === "string" ? valueNow : "";
-    const setText = (value: string) => {
-      if (value === current) return;
-      channel?.patch({ entry: target.entry, locale: pageLocale, path: edit.path, previous: current, value });
-      // As the text editor does: an emptied nullable field is null.
-      ctx.set(edit.path, value.length === 0 && def.field.nullable ? null : value);
-    };
-    if (edit.phase === "start") {
-      if (!active) return;
-      endPageEdit();
-      pageEdit.current = { path: edit.path, start: current, last: null };
-      setOnPage(edit.path);
-      // The row shown (its list item opened), without taking the focus from the page.
-      document.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: edit.path }));
-      requestAnimationFrame(() => document.querySelector(`.form-field[data-path="${CSS.escape(edit.path)}"]`)?.scrollIntoView?.({ block: "nearest" }));
-      return;
-    }
-    const state = pageEdit.current;
-    if (state === null || state.path !== edit.path) return;
-    // The field as the page left it: what it set last, or the start before it set anything.
-    const untouched = current === (state.last ?? state.start);
-    switch (edit.phase) {
-      case "input":
-        if (!active) return;
-        setText(edit.value);
-        state.last = edit.value;
-        return;
-      case "commit":
-        if (untouched) setText(edit.value);
-        endPageEdit();
-        return;
-      case "cancel":
-        if (untouched) setText(state.start);
-        endPageEdit();
-        return;
-    }
+    set: (path, value) => ctx.set(path, value),
+    channel,
+    onStart: ({ path }) => {
+      setOnPage(path);
+      document.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: path }));
+      requestAnimationFrame(() => document.querySelector(`.form-field[data-path="${CSS.escape(path)}"]`)?.scrollIntoView?.({ block: "nearest" }));
+    },
+    onEnd: () => setOnPage(null),
   });
 
   // The preview: the main area of the Canvas layout on a wide screen, a sheet over the page otherwise; only with a
@@ -816,7 +753,7 @@ function Editor({
     }
   };
 
-  const otherLeases = (sys.leases ?? []).filter((l) => !(l.actor.id === me?.user.id && !throughAgent(l.actor, adminClient)) && (l.locale === null || l.locale === target.locale) && (l.layer ?? null) === target.changeset);
+  const otherLeases = othersLeases(sys.leases, target, me?.user.id ?? null, adminClient);
   const typeName = typeLabel(model, type.key);
   const leasedBy = session.warnings.filter((w) => w.code === "leasedBy");
   const canDiscard = mayRun(access.data, "drafts.discard") && !readOnly;
