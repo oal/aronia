@@ -136,13 +136,13 @@ export interface OverlayOptions {
  */
 export const PREVIEW_PROTOCOL_VERSION = 2;
 
+/** What a press and a release send before a click: swallowed while pointing (M22-A). */
+const PRESSES = ["pointerdown", "mousedown", "pointerup", "mouseup"] as const;
+
 /**
  * What this overlay does beyond focus and highlight, said in `aronia:ready`: reads stega marks, applies `aronia:patch`,
  * edits plain text in place (`aronia:fields`, `aronia:edit`), points (`aronia:point`, M22-A).
  */
-/** What a press and a release send before a click: swallowed while pointing (M22-A). */
-const PRESSES = ["pointerdown", "mousedown", "pointerup", "mouseup"] as const;
-
 export const PREVIEW_FEATURES: readonly string[] = ["stega", "patch", "edit", "point"];
 
 /** Preview to admin: a region was clicked; the admin focuses the field. */
