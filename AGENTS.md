@@ -155,8 +155,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   web assets under `/admin-demo/` (`MapStaticAssets` serves them), for the site to take at Aronia's version. The site's
   docs open it at one part of the admin with `?scene=<name>` (`demo/scenes.ts`; the library scenes run on the stories'
   fixtures) and show screenshots of those scenes: `scripts/admin-demo-shots.mjs` captures them, with named pins found by
-  selector, into `artifacts/admin-demo/shots` when packing with `-p:AdminDemoShots=true` (nuget.yml does). A change to
-  the admin that a pin's selector no longer finds fails that pack: move the pin (and tell the site if it is renamed).
+  selector, into `artifacts/admin-demo/shots` when packing with `-p:AdminDemoShots=true` (nuget.yml does). A pin's
+  selector must find exactly one visible element, or that pack (and CI, which captures them too) fails: move the pin (and
+  tell the site if it is renamed). The scenes' own actions work on content kept in memory (`test/demo-scenes.test.ts`).
   The app never imports `demo/`;
   `pnpm test` typechecks it. A change to an operation the editor or review page calls may need its answer there too.
 - The editor's saving (`packages/admin/src/model/patch.ts`'s `EditBuffer`, `src/editor/session.ts`) has a fast-check
@@ -187,7 +188,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   fails while it is stale).
 - CI (`.github/workflows/ci.yml`) runs exactly this with `ContinuousIntegrationBuild=true`: locked restore, build,
   test, `aronia codegen --check` in `samples/`, `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
-  `build-storybook`, and the
+  `build-storybook`, the admin demonstration's screenshots, and the
   E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`). Run the same locally before a large change.
   It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited), so the local run is the gate.
 - Restore uses nuget.org only (`DisableImplicitLibraryPacksFolder`): a source-built SDK (Fedora's, for one) carries `library-packs` copies of

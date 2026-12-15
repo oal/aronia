@@ -80,6 +80,13 @@ jobs:
       - name: Build the admin's Storybook (its stories are rendered with axe in pnpm test)
         run: pnpm --filter @aronia-cms/admin build-storybook
 
+      - name: Capture the admin demonstration's docs screenshots (a pin whose selector finds nothing fails here, not at release)
+        env:
+          ARONIA_ADMIN_DEMO_SHOTS_PLAYWRIGHT: ${{ runner.temp }}/playwright
+        run: |
+          pnpm --filter @aronia-cms/admin build:demo
+          scripts/admin-demo-shots.sh
+
       - name: M1 end to end
         run: scripts/e2e-m1.sh
 

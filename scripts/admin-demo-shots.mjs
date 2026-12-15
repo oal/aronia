@@ -2,7 +2,7 @@
 // The website's docs figures, captured from the built admin demonstration (packages/admin/demo, `build:demo`): each
 // shot opens a scene (demo/scenes.ts) in headless Chromium at a fixed time and size, saves a WebP, and finds its pins.
 // A pin is a named element on the picture (the docs number it and say what it is), found by a Playwright selector when
-// the shot is taken: a selector that finds nothing fails the run, so a change to the admin that leaves a docs figure
+// the shot is taken: a selector that doesn't find exactly one visible element fails the run, so a change to the admin that leaves a docs figure
 // wrong stops the package's build rather than the docs going stale.
 //
 //   node scripts/admin-demo-shots.mjs <playwright dir> <demo dir>
@@ -13,7 +13,7 @@
 //     "pins": { "<pin>": { "x", "y", "width", "height" } } } } }
 // width and height are CSS pixels (the picture has twice as many); a pin is its element's box as fractions of them, so
 // the docs choose where its number goes.
-import { createReadStream, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -58,7 +58,7 @@ const shots = {
   media: {
     scene: "media",
     alt: "The asset library as a grid of images and files, with filters by type, media and status.",
-    pins: { upload: "button:has-text('Upload files')", filters: "text=Asset type", view: 'button[aria-label="List"]', status: "ul[aria-label='Assets'] > li:first-child >> text=Published" },
+    pins: { upload: "button:has-text('Upload files')", filters: 'main >> text="Asset type"', view: 'button[aria-label="List"]', status: "ul[aria-label='Assets'] > li:first-child >> text=Published" },
   },
   "media-list": {
     scene: "media-list",
@@ -110,9 +110,12 @@ const server = createServer((req, res) => {
 await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
 const origin = `http://127.0.0.1:${server.address().port}`;
 
-const out = join(root, "shots");
-rmSync(out, { recursive: true, force: true });
-mkdirSync(out, { recursive: true });
+// Captured beside the demonstration and moved into it when every shot is done: the package ships whatever is in there,
+// so a run that fails leaves no pictures rather than some of them.
+const shotsDir = join(root, "shots");
+rmSync(shotsDir, { recursive: true, force: true });
+const out = mkdtempSync(`${root}-shots-`);
+process.on("exit", () => rmSync(out, { recursive: true, force: true }));
 
 const browser = await chromium.launch();
 const manifest = { version: 1, shots: {} };
@@ -151,7 +154,9 @@ try {
   server.close();
 }
 writeFileSync(join(out, "shots.json"), JSON.stringify(manifest, null, 2) + "\n");
-console.log(`${Object.keys(manifest.shots).length} shots in ${out}`);
+rmSync(shotsDir, { recursive: true, force: true });
+renameSync(out, shotsDir);
+console.log(`${Object.keys(manifest.shots).length} shots in ${shotsDir}`);
 
 /** Fonts loaded, images decoded, nothing fetching, and two frames drawn. */
 async function settle(page) {
@@ -163,11 +168,12 @@ async function settle(page) {
   });
 }
 
-/** The visible element's box, failing the run when the selector finds none: the docs would point at nothing. */
+/** The box of the one visible element, failing the run when the selector finds none, or more: the docs would point at nothing, or at a guess. */
 async function boxOf(page, what, selector) {
-  const element = page.locator(selector).first();
-  if ((await element.count()) === 0 || !(await element.isVisible())) fail(`${what}: nothing visible matches ${selector}`);
-  return (await element.boundingBox()) ?? fail(`${what}: ${selector} has no box`);
+  const elements = page.locator(selector).filter({ visible: true });
+  const count = await elements.count();
+  if (count !== 1) fail(`${what}: ${count === 0 ? "nothing visible matches" : `${count} visible elements match`} ${selector}`);
+  return (await elements.boundingBox()) ?? fail(`${what}: ${selector} has no box`);
 }
 
 /** The PNG as WebP, encoded by the browser's own canvas (no image library to install). */
