@@ -209,7 +209,7 @@ public sealed partial class AssistantStartup(AssistantState state, AssistantUsag
         await store.EnsureAsync(cancellationToken).ConfigureAwait(false);
         if (await state.OffBecauseAsync(cancellationToken).ConfigureAwait(false) is { } why)
         {
-            LogOff(logger, why);
+            LogOff(logger, why.Why);
         }
         else
         {
@@ -219,7 +219,7 @@ public sealed partial class AssistantStartup(AssistantState state, AssistantUsag
 
     public Task RunSiteOnlyAsync(CancellationToken cancellationToken)
     {
-        LogOff(logger, AssistantState.SiteOnlyReason);
+        LogOff(logger, AssistantState.SiteOnly.Why);
         return Task.CompletedTask;
     }
 

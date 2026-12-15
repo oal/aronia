@@ -1,6 +1,6 @@
 // Covers: AssistantProvider.tsx, parts.tsx
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { assistantChangeset, assistantConfig, assistantHost, assistantTitle, conversations, shortenTurn } from "../../testing/assistantFixtures.js";
+import { assistantChangeset, assistantConfig, assistantHost, assistantTitle, conversations, pointedHeading, shortenTurn, storyPointer } from "../../testing/assistantFixtures.js";
 import { problem } from "../../testing/fakeHost.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { ids } from "../../testing/fixtures.js";
@@ -9,16 +9,25 @@ import { AssistantButton, AssistantPanel } from "./AssistantPanel.js";
 import { AssistantProvider, type AssistantInitial } from "./AssistantProvider.js";
 import { EMPTY, transcript, type Item } from "./conversation.js";
 
-function Panel({ initial }: { initial: AssistantInitial }) {
+function Panel({ initial, variant = "docked" }: { initial: AssistantInitial; variant?: "docked" | "window" }) {
   return (
-    <StoryRouter path={`/entries/${ids.springHours}`}>
+    <StoryRouter path={variant === "window" ? "/preview" : `/entries/${ids.springHours}`}>
       <AssistantProvider initial={{ open: true, ...initial }}>
-        <div className="story-assistant">
-          <div>
-            <AssistantButton />
+        {variant === "window" ? (
+          <div className="story-site">
+            <p className="story-site-kicker">News</p>
+            <h1>Spring opening hours at the main library</h1>
+            <p>From April the main library stays open until eight on weekdays, and the branch libraries until six.</p>
+            <AssistantPanel variant="window" />
           </div>
-          <AssistantPanel />
-        </div>
+        ) : (
+          <div className="story-assistant">
+            <div>
+              <AssistantButton />
+            </div>
+            <AssistantPanel />
+          </div>
+        )}
       </AssistantProvider>
     </StoryRouter>
   );
@@ -39,7 +48,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** A new conversation: nothing asked yet, the budget left today under the box. */
+/** A new conversation: nothing asked yet, the budget left today under the box, and Work in (a new changeset, or an open one). */
 export const Empty: Story = {};
 
 /** With more than one model on the host, a new conversation offers the choice. */
@@ -110,7 +119,7 @@ export const TooLong: Story = {
     initial: {
       conversation: conversations["edited"]!,
       problem: new AroniaError(
-        toProblem(400, (problem(400, "usage", "conversationTooLong", "The conversation is longer than this host's 200000 tokens.", "Continue in a new conversation that starts from a summary of this one.").body)),
+        toProblem(400, (problem(400, "usage", "conversationTooLong", "The conversation is longer than this host's 200000 tokens.", "Start a new conversation.").body)),
       ),
     },
   },
@@ -128,4 +137,21 @@ export const Off: Story = {
 export const ChangesetInReview: Story = {
   args: { initial: { conversation: { ...conversations["edited"]!, changeset: { id: assistantChangeset, title: assistantTitle } } } },
   parameters: { fakeHost: assistantHost({ entries: 3, state: "in_review" }) },
+};
+
+/** M22-C: the window over the full-screen preview's site, after a request made pointing at the page's heading. */
+export const WindowOverThePage: Story = { args: { variant: "window", initial: { conversation: conversations["pointed"]!, pointer: storyPointer() } } };
+
+/** Pointing: the page outlines what is under the pointer, and the next click is what the person means. */
+export const Pointing: Story = { args: { variant: "window", initial: { conversation: EMPTY, pointer: storyPointer({ pointing: true }) } } };
+
+/** What was pointed at, as a chip above the box, sent with the next message; removable. */
+export const PointedAt: Story = { args: { variant: "window", initial: { conversation: EMPTY, pointer: storyPointer(), pointed: pointedHeading } } };
+
+/** The page's overlay doesn't point (an older front end): the panel says so. */
+export const CantPoint: Story = { args: { variant: "window", initial: { conversation: EMPTY, pointer: storyPointer({ can: false }) } } };
+
+/** An open changeset chosen: what that means for its approvals. */
+export const WorkingInAChosenChangeset: Story = {
+  args: { initial: { conversation: { ...EMPTY, changeset: { id: assistantChangeset, title: assistantTitle }, chosen: true } } },
 };

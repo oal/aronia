@@ -11,7 +11,9 @@ import { canonical, isObject, type JsonObject } from "./diff.js";
 /** One step of a path: a field (of an entry, an object, a component or an item) or a list item by its key. */
 export type Segment = { field: string } | { key: string };
 
-const SEGMENT = /([A-Za-z_][A-Za-z0-9_]*)|\[k:([A-Za-z0-9_-]+)\]|\./g;
+// The core's patch-path rules (`Drafts`' segment pattern): a field key `[a-z][A-Za-z0-9]*`, an item key of 1 to 16
+// characters from `[A-Za-z0-9_-]`, not starting with `_` or `-`.
+const SEGMENT = /([a-z][A-Za-z0-9]*)|\[k:([A-Za-z0-9][A-Za-z0-9_-]{0,15})\]|\./g;
 
 /** Reads a path (`sections[k:faq].items[k:q1].answer`) into its steps. */
 export function parsePath(path: string): Segment[] {

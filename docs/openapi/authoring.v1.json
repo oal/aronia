@@ -44672,7 +44672,7 @@
             "code": "usage",
             "reason": "conversationTooLong",
             "description": "The admin assistant's conversation is longer than Aronia:Assistant:MaxConversationTokens allows.",
-            "hint": "Continue in a new conversation that starts from a summary of this one."
+            "hint": "Start a new conversation."
           },
           {
             "code": "usage",

@@ -1,7 +1,7 @@
 // The pieces of the assistant's panel (docs/spec/13-admin.md#the-assistant-m22): the person's messages, the assistant's
 // text (Markdown through @aronia-cms/richtext's parser, rendered as the admin renders rich text, never as HTML), each
-// tool call as a compact row linking to its entry at the changeset, the confirmation card, the changeset card, and how a
-// turn ended when it wasn't an answer.
+// tool call as a compact row linking to its entry at the changeset, the confirmation card, the changeset card, how a
+// turn ended when it wasn't an answer, and (M22-C) the element the person pointed at, as a chip.
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef } from "react";
@@ -11,24 +11,78 @@ import type { JsonValue } from "@aronia-cms/client";
 import { describeProblem } from "../api.js";
 import { mayRun, useAccess, useApp } from "../app.js";
 import { reviewMarks } from "../components/FieldDiff.js";
+import { builtInLabel } from "../components/fieldLabels.js";
 import { Icon, type IconName } from "../components/icons.js";
 import { ProblemNotice } from "../components/Problem.js";
 import { Button, Notice, StateBadge } from "../components/ui.js";
 import { useI18n, type I18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
+import { fieldLabel } from "../model/form.js";
+import { useFormModel } from "../pages/changeset/PublishProblems.js";
 import { changesetPreviewPage, entriesWithPages } from "../editor/preview/changesetPage.js";
 import { fullScreenSearch } from "../editor/preview/fullScreen.js";
-import { entryOf, textOf, type Item, type PendingConfirm, type StoppedTurn, type ToolOutcome, type TurnEnd } from "./conversation.js";
+import { entryOf, textOf, type Item, type PendingConfirm, type PointedLabel, type StoppedTurn, type ToolOutcome, type TurnEnd } from "./conversation.js";
+import type { Pointed } from "./pointing.js";
 import type { JsonObject } from "./wire.js";
 
-/** The person's message. */
-export function PersonMessage({ text }: { text: string }) {
+/** What was pointed at, in words: "Heading on Spring sale", or the one that is known. */
+export function pointedWords(pointed: PointedLabel, t: I18n["t"]): string {
+  if (pointed.field && pointed.title) return t("assistant.point.on", { field: pointed.field, title: pointed.title });
+  return pointed.field ?? pointed.title ?? t("assistant.point.something");
+}
+
+/**
+ * The pointed field's label in the admin's language, from the model's labels by the field the host named (`fieldId`);
+ * the host's label (the model's default language) where the admin's model doesn't know the field.
+ */
+function useFieldLabel(pointed: PointedLabel | null): PointedLabel | null {
+  const model = useFormModel();
   const { t } = useI18n();
+  const dot = pointed?.fieldId ? pointed.fieldId.lastIndexOf(".") : -1;
+  if (!pointed?.fieldId || dot < 0) return pointed;
+  const owner = pointed.fieldId.slice(0, dot);
+  const key = pointed.fieldId.slice(dot + 1);
+  const type = model.types.get(owner);
+  const object = type ? undefined : model.objects.get(owner);
+  const def = (type ?? object)?.fields.find((f) => f.key === key);
+  if (!def) return pointed;
+  return { ...pointed, field: fieldLabel(model, type ? { type: owner } : { object: owner, usedIn: null }, def, builtInLabel(t)) };
+}
+
+/** The person's message, with what it was sent pointing at. */
+export function PersonMessage({ text, pointed: sent = null }: { text: string; pointed?: PointedLabel | null }) {
+  const { t } = useI18n();
+  const pointed = useFieldLabel(sent);
   return (
     <div className="assistant-person" data-testid="assistant-person">
       <span className="visually-hidden">{t("assistant.you")} </span>
+      {pointed ? (
+        <span className="assistant-person-pointed" data-testid="assistant-person-pointed">
+          <Icon name="point" />
+          <span className="visually-hidden">{t("assistant.point.sentWith")} </span>
+          {pointedWords(pointed, t)}
+        </span>
+      ) : null}
       <p className="assistant-person-text">{text}</p>
     </div>
+  );
+}
+
+/** The element pointed at, above the box until it goes with the next message: its field on its entry, removable. */
+export function PointedChip({ pointed, onClear }: { pointed: Pointed; onClear: () => void }) {
+  const { t } = useI18n();
+  const words = pointedWords(pointed, t);
+  return (
+    <span className="chip assistant-pointed" data-testid="assistant-pointed">
+      <Icon name="point" />
+      <span className="assistant-pointed-text">
+        <span className="visually-hidden">{t("assistant.point.chip")} </span>
+        {words}
+      </span>
+      <button type="button" className="assistant-pointed-clear" aria-label={t("assistant.point.clear", { what: words })} onClick={onClear} data-testid="assistant-pointed-clear">
+        <Icon name="close" />
+      </button>
+    </span>
   );
 }
 

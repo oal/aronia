@@ -4,6 +4,7 @@ import { accessOf, type Answer, type Call, type Handler, type Json } from "./fak
 import { ids, libraryHost } from "./fixtures.js";
 import { scriptTurn, type ScriptedTurn } from "./assistantScript.js";
 import type { Conversation } from "../src/assistant/conversation.js";
+import type { Pointed, Pointer } from "../src/assistant/pointing.js";
 
 const BASE = "/api/authoring/v1";
 
@@ -169,3 +170,32 @@ export const conversations: { [name: string]: Conversation } = {
     end: { stop: "failed", problem: "The assistant started another answer to you, so this one ended.", reason: "turnRunning" },
   },
 };
+
+/** What the person pointed at on the page (M22-C): the story's heading, read from its draft. */
+export const pointedHeading: Pointed = { entry: ids.springHours, locale: "en", path: "heading", field: "Heading", title: "Spring opening hours", changeset: null };
+
+/** A pointer as a page with a preview offers it (M22-C), for stories: pointing on or off, or a page that can't be pointed at. */
+export function storyPointer(options: { can?: boolean; pointing?: boolean } = {}): Pointer {
+  return { can: options.can ?? true, pointing: options.pointing ?? false, start: () => undefined, stop: () => undefined };
+}
+
+/** A turn asked pointing at the heading (M22-C): the person's message says what it was sent with. */
+export const pointedTurn: ScriptedTurn = {
+  person: "Make this shorter",
+  context: { route: "/admin/preview", layer: "shared", page: { site: "main", path: "/spring-opening-hours" }, pointed: { entry: ids.springHours, locale: "en", path: "heading", layer: "shared", field: "Heading", title: "Spring opening hours", value: "Spring opening hours at the main library" } },
+  changeset: { id: assistantChangeset, title: assistantTitle, made: true },
+  parts: [
+    {
+      call: {
+        id: "p1",
+        tool: "update_entry",
+        input: { entry: ids.springHours, locale: "en", set: { heading: "Spring opening hours" } },
+        result: { entry: { id: ids.springHours, locale: "en", sys: { title: "Spring opening hours" } }, changes: [{ path: "heading" }] },
+        wrote: { entry: ids.springHours, locale: "en" },
+      },
+    },
+    { say: "Shortened the heading to **Spring opening hours**. The preview shows the changeset now." },
+  ],
+};
+
+conversations["pointed"] = { model: "default", changeset: { id: assistantChangeset, title: assistantTitle }, messages: scriptTurn([], pointedTurn).messages, pending: null, end: null };

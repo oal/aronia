@@ -795,8 +795,8 @@ instead of repeating its fields; `get_entry` reads them. The input schemas carry
 API reads whole entries. The v0 gap phase added `get_history`, `get_version` and `restore_version` (the catalog's
 `[McpTool]` on `entries.versions`, `entries.getVersion` and `entries.restoreVersion`; a restore goes to the agent's
 per-client changeset unless told otherwise). M11-C added `search` (`entries.search`: full text over the agent's
-view, drafts included) and `diff_versions` (`entries.diff`), through the catalog's `[McpTool]`, in both servers. Not
-yet: `list_tree`, `resolve_url`, `view_media`, resources and MCP tasks. `request_review` came with M8-B2 (above; `aronia mcp` opens the
+view, drafts included) and `diff_versions` (`entries.diff`), through the catalog's `[McpTool]`, in both servers. M22-B added `list_tree` (`sites.tree`). Not
+yet: `resolve_url`, `view_media`, resources and MCP tasks. `request_review` came with M8-B2 (above; `aronia mcp` opens the
 approval page through URL elicitation when its host declares `elicitation.url`, else returns the URL). M6-A added `upload_asset` (a file from the
 project folder, the file-reference rule applied: uploaded unless the host has it, then an asset entry created with its
 alt text in the agent's target, returned with its blob; upload from a URL is not built). Server instructions are the
@@ -807,8 +807,9 @@ To use it from Claude Code, add a `.mcp.json` beside `aronia.json` (see AGENTS.m
 
 ## The admin assistant (M22)
 
-*M22-B is built (`Aronia.Assistant`: the endpoint, the loop, the clients, usage and budgets; the admin's panel,
-[13](13-admin.md#the-assistant-m22)); full screen and pointing are M22-C.* An agent built into the admin, for editors who don't bring an assistant of their own: they ask
+*Built: M22-B (`Aronia.Assistant`: the endpoint, the loop, the clients, usage and budgets; the admin's panel) and M22-C
+(the panel in the full-screen preview, pointing, the preview following the changeset, choosing a changeset;
+[13](13-admin.md#the-assistant-m22)).* An agent built into the admin, for editors who don't bring an assistant of their own: they ask
 in words, it does the content work in a changeset, and they review and publish it. It is optional
 (`Aronia.Assistant`), runs in the host on a model the host configures, and keeps no conversations
 ([ADR 0034](../adr/0034-the-admin-assistant-runs-in-the-host.md)). It acts as the person, through a client of its own,
@@ -840,8 +841,8 @@ builder.AddAronia(cms => cms
 }
 ```
 
-- **Models** are named; the first is the default, and the person picks one when starting a conversation (the panel
-  shows the names). Each has a `Protocol` (`anthropic`: the Messages API; `openai`: Chat Completions, also Azure
+- **Models** are named; the default is the one named `default`, else the first by name, and the person picks one when
+  starting a conversation (the panel shows the names). Each has a `Protocol` (`anthropic`: the Messages API; `openai`: Chat Completions, also Azure
   OpenAI, OpenRouter, Ollama and vLLM), an `Endpoint` (the protocol's public one when left out), a `Model`, an `ApiKey`
   and optional `Effort`, `MaxOutputTokens`, `Weights` ([Limits and cost](#limits-and-cost)) and
   `AllowPrivateNetwork`. Keys come from configuration (user secrets, environment variables, a vault provider), are
@@ -880,8 +881,8 @@ causes is an operation through the executor), and it is not in `authoring.v1.jso
   "context": {
     "route": "/admin/entries/01J…",
     "entry": "01J…", "locale": "nb", "layer": "01J…",
-    "page": { "site": "main", "path": "/nyheter/var" },
-    "pointed": { "entry": "01J…", "locale": "nb", "path": "title", "value": "Vårsalget er her" },
+    "page": { "site": "main", "path": "/nyheter/var", "locale": "nb", "entry": "01J…" },
+    "pointed": { "entry": "01J…", "locale": "nb", "path": "title", "changeset": "01J…" },
     "today": "2027-03-04", "timeZone": "Europe/Oslo"
   },
   "confirmation": { "toolCall": "toolu_…", "apply": true }
@@ -893,10 +894,13 @@ causes is an operation through the executor), and it is not in `authoring.v1.jso
   checks it on every write as any write's target is checked (`ChangesetRules.ForWriteAsync`), so a changeset the
   person may not write is refused, whatever the browser sent. `confirmation` answers the last turn's `confirm` and is
   sent without `message`.
+- `context` is what the admin knows of where the person is (the route, the open entry, the layer and locale, the
+  preview's page with its locale and entry). `pointed` is only a reference to the element pointed at (entry, locale,
+  field path and the changeset the page showed, null for the shared drafts): the host reads the field's label and value
+  itself, as the person's assistant ([below](#context-from-the-admin)).
 - **What the host checks** in `messages`: its shape (alternating turns, every tool call answered, only the roles and
   block kinds the protocol has), the body against `Aronia:Authoring:MaxRequestBytes`, and its size against
-  `MaxConversationTokens` (over it: `conversationTooLong`, and the panel offers to continue in a new conversation that
-  starts from a summary). The history comes from the browser and is not trusted beyond being the model's context: what
+  `MaxConversationTokens` (over it: `conversationTooLong`, and the panel offers to start a new conversation). The history comes from the browser and is not trusted beyond being the model's context: what
   the assistant may do is the actor's, never something the history says.
 - **Events:** `text` (a piece of the model's answer), `tool` (the tool, its input, then its outcome or the problem's
   `reason`), `wrote` (entry, locale and changeset, for the admin's refreshes), `changeset` (the conversation's, when the
@@ -928,7 +932,8 @@ where this section was silent or differs:
 - **The wire.** The conversation's messages are `{ role: user | assistant | tool, content: [blocks] }`, an assistant
   message with its `model`; blocks are `text`, `thinking` (`text`, `signature`), `redactedThinking` (`data`), `toolCall`
   (`id`, `name`, `input`) and `toolResult` (`toolCall`, `content` as text). The turn's context goes first in its user
-  message as `<context>{json}</context>`, the request after it. Requests without `model` use the default: the model
+  message as `<context>{json}</context>` (a `<` in the JSON written as `\u003c`, so no value in it can end the block), the
+  request after it. Requests without `model` use the default: the model
   named `default`, else the first by name (configuration doesn't keep the order models were written in).
 - **The body limit** is `Aronia:Assistant:MaxRequestBytes` (4 MiB): the Authoring API has no setting of its own. `message`
   is at most 20 000 characters and `context` 16 000.
@@ -984,8 +989,11 @@ where this section was silent or differs:
   applied write runs to its end even when the browser goes away. A host that has no record of the confirmation (it
   restarted, or the hour is over) changes nothing and says that an earlier answer may have.
 - **The step limit** answers the calls past it "not run" (so the conversation stays complete) and stops with `steps`.
-- **`GET /api/authoring/v1/assistant`** answers `{ on, off, models, defaultModel, budget: { day, daily, used, remaining }
-  | null }` for any authoring token with `assistant.use`: the panel's remaining budget, and what `aronia doctor` reports.
+- **`GET /api/authoring/v1/assistant`** answers `{ on, off, offCause, offFix, models, defaultModel, budget: { day, daily,
+  used, remaining } | null }` for any authoring token with `assistant.use`: the panel's remaining budget, and what
+  `aronia doctor` reports. When it is off, `offCause` is `noModel`, `restored` or `siteOnly`, `off` says why and `offFix`
+  what to do (configure a model, `aronia env adopt`, use the CMS's host); a turn's `assistantOff` carries the same as
+  its detail and hint.
 
 ### One turn at a time
 
@@ -1070,7 +1078,9 @@ The actor is the person's user, the client `aronia-assistant` (first party, an a
 
 *As built (M22-B, the host side):* the changeset's description is the person's first request (cut at 500 characters),
 not a summary the model writes, and isn't rewritten; the person's own changeset to choose is the panel's (M22-C), and the
-endpoint already takes any changeset the person may write.
+endpoint already takes any changeset the person may write. *As built (M22-C):* the panel offers **Work in** on a
+conversation that hasn't asked anything: a new changeset, or an open one from `changesets.list`; the turn request names
+it from the first turn, and the host checks it as before. Nothing changed on the host for it.
 
 ### Personal data
 
@@ -1083,7 +1093,8 @@ safe:
   fields out for the assistant's actor and lists them as `withheld: [field, …]` beside the entry, so the model knows the
   field exists and has a value. Nothing stands in for the value, so there is nothing to write back: writes are patches,
   and a field the model doesn't name keeps its value. The model may still set such a field when the person asks it to.
-- **The turn's context.** The admin leaves out a pointed field's value when the manifest marks it `personalData`.
+- **The turn's context.** A pointed field's value is read by the host as the assistant's actor, so a `[PersonalData]`
+  field goes as `withheld: true` with no value (and the entry's title too when its title field is one).
 
 *As built (M22-B, the core):* the actor carries it (`Actor.WithholdsPersonalData`, never stored); `EntryLoader.Withhold`
 runs where every entry view is built (`BuildViewAsync`: `entries.get`, a version read as `id@version`, and every write
@@ -1105,9 +1116,32 @@ own material, which the person can read.
 
 Each turn carries what the person is looking at, as structured data in that turn's message (never in the system text):
 the section and route, the open entry (id, type, locale, the layer), the full-screen preview's page, what the person
-pointed at (the overlay's `aronia:focus` names the entry, locale and path; the admin adds the field's current value
-from its editor session or `entries.get`), the date and the person's time zone, the person's name and the admin's
+pointed at (the overlay's `aronia:focus` names the entry, locale and path; the host adds the field's value, read as the
+person's assistant), the date and the person's time zone, the person's name and the admin's
 language (the assistant answers in it). No screenshots and no images of the page in the first cut.
+
+*As built (M22-C):* in the full-screen preview the context adds `page` (`site`, `path`, `locale`, `entry`) and the layer
+shown, and the page's entry is the open entry. The admin sends `pointed` as a reference only, `{ entry, locale, path,
+changeset }` (the layer the page showed, null for the shared drafts), after saving the page's own editor session for
+that entry (the full screen's, or the form's beside the editor's pane), so what was typed is in the draft; when that
+save fails or leaves changes refused or in conflict, nothing is sent and the panel says so. A field path follows the
+core's patch-path rules in both (`SEGMENT` in the admin's `model/patch.ts`, `Drafts.IsPath` on the host), so the admin
+never offers a pointer the host refuses. The host
+(`PointedElement` in `Aronia.Assistant`) refuses a malformed one before the model is called (`badInput`: an entry that
+isn't a uuid, a path that isn't a field path of at most 300 characters, a layer that isn't a uuid), then reads the entry
+with `entries.get` at that layer through the executor as the assistant's actor, so the person's rights and the
+withholding of personal data apply, and finds the path by the patch paths' rules (`Drafts.ReadPath` in the core). The
+model gets `{ entry, locale, path, layer, field, fieldId, title, value }`: `field` is the manifest's label (else the key),
+`fieldId` the field as `{owner}.{key}` (the admin shows the label in its own language from it in the transcript), and a
+value longer than 8 000 characters as JSON goes as `valueTooLong: true` with `valueLength` instead. A `[PersonalData]`
+field (or a path inside one) goes as `withheld: true` with no value unless the host sends personal data; the title goes
+only when no title field was withheld. `[PersonalData]` is an entry type's own fields only (ARN0028), so there is
+nothing nested to withhold. A read refused, an entry that isn't there or a path the type doesn't have goes as
+`unavailable` with the reason, and no value. Whatever the browser put beside the reference is dropped. The context is
+written for the model with non-ASCII text as it is. A chosen changeset is checked before the model is called as a
+write into it would be: readable, in a state writes take, and a no-op `changesets.update` dry run as the person (the
+executor's scope and permission checks), so a changeset that is published, abandoned or only readable for the person is
+refused before any model call.
 
 ### The assistant's rules
 
@@ -1145,8 +1179,8 @@ are built so the provider's prompt cache hits:
   without every person on the host crowding one).
 - **Small results.** Tools read with `select` and without full rich text unless asked, and a result over
   `MaxToolResultTokens` is cut with a note saying so: what goes into the conversation is paid for on every later step.
-- **Long conversations** aren't compacted silently: past `MaxConversationTokens` the person continues in a new
-  conversation that starts from a summary the model writes.
+- **Long conversations** aren't compacted: past `MaxConversationTokens` the person starts a new conversation (nothing
+  carries over but the changeset, which they can choose to work in).
 - **Checked.** Tests render each protocol's requests for scripted conversations (confirmations included) and require
   that two people's first requests are byte-identical up to the system breakpoint and that each request starts with
   the previous one's bytes; usage records cache reads and writes, and `aronia.assistant.tokens` (by kind: input, cache
@@ -1195,7 +1229,10 @@ through the assistant's client that its host marks as the assistant (`TransformA
 token is the assistant by its name.
 `e2e-admin.sh` gets an `m22` flow on the scripted model: a
 conversation in the editor, a change seen live in the full-screen preview, Apply on a confirmation, the changeset
-published by the person.
+published by the person. *As built:* the `m22b` flow holds the conversation in the editor, Apply and the changeset's
+page; the `m22` flow (M22-C, `E2E_ONLY=m22`) points at the article's heading in full screen, asks for it to be shorter
+and watches the preview switch to the conversation's changeset and the heading change (the scripted model halves a
+pointed field's words), in English and Norwegian, light and dark, desktop and phone.
 
 ## Skills and agent documentation
 

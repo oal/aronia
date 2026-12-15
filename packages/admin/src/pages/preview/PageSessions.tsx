@@ -7,6 +7,8 @@
 import { useBlocker } from "@tanstack/react-router";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { mayRun, useAccess, useAdminClient, useApp, useSessionInfo, useWorkingIn } from "../../app.js";
+import { useAssistantLink } from "../../assistant/AssistantProvider.js";
+import type { PointedSession } from "../../assistant/pointing.js";
 import { useI18n } from "../../i18n/i18n.js";
 import type { FormModel, TypeDef } from "../../model/form.js";
 import { getAt, pathOf, same } from "../../model/patch.js";
@@ -58,6 +60,8 @@ export interface PageEditing {
   /** The page was left, and what was typed there still isn't saved. */
   kept: boolean;
   retry: () => void;
+  /** The entry's type, values and title as the session holds them now (a pointed chip's label), and its save before a turn. */
+  read: () => PointedSession;
   /** The page's document loaded (it says it listens): the draft is read again, and what isn't saved is drawn on it. */
   loaded: () => void;
 }
@@ -346,6 +350,14 @@ function PageSession({
   }, [session, drawUnsaved]);
   const retry = useCallback(() => void session.retry(), [session]);
 
+  const read = useCallback(
+    (): PointedSession => ({ type: type.key, values: session.values, title: titleOf(type, session.values) ?? session.sys.title ?? null, flush: () => session.saved() }),
+    [session, type],
+  );
+  // The assistant (M22): the entry of the page shown goes into each turn's context, and its writes to it at this layer
+  // make the session read the draft again (what is being edited on the page is kept and rebased, as in the form).
+  useAssistantLink(current ? { entry: target.entry, type: type.key, locale: target.locale, changeset: target.changeset } : null, () => void session.reread());
+
   const typed = titleOf(type, session.values);
   const title = typed !== null && typed.trim().length > 0 ? typed : (session.sys.title ?? t("entry.untitled"));
   const held = session.heldAt()[0];
@@ -357,8 +369,8 @@ function PageSession({
   useLayoutEffect(() => register(id, { session, model, type, title, target }), [register, id, session, model, type, title, target]);
   useLayoutEffect(() => () => register(id, null), [register, id]);
   useEffect(() => {
-    onView(id, { key: id, entry: target.entry, target, place, fields, onEdit, endEdit, title, editing, state, heldBy, needs, kept, retry, loaded });
-  }, [onView, id, target, place, fields, onEdit, endEdit, title, editing, state, heldBy, needs, kept, retry, loaded]);
+    onView(id, { key: id, entry: target.entry, target, place, fields, onEdit, endEdit, title, editing, state, heldBy, needs, kept, retry, loaded, read });
+  }, [onView, id, target, place, fields, onEdit, endEdit, title, editing, state, heldBy, needs, kept, retry, loaded, read]);
   useEffect(() => () => onView(id, null), [onView, id]);
   return null;
 }

@@ -1,13 +1,13 @@
 // The full-screen preview's bar (docs/spec/13-admin.md#full-screen-m22-a): a labelled toolbar along the bottom edge with
 // the layer (Shared drafts, or the changeset in its colour), the locale, the page's title and path, the device control,
 // Reload, Edit (the page's entry in the editor), Edit {title} for a region of another entry the person clicked, Open in
-// a new tab and Exit, always last (an assistant's button will sit before it). It folds to a small handle at the corner.
+// a new tab, the assistant's button (M22-C) and Exit, always last. It folds to a small handle at the corner.
 // What waits for the person stands on it too: edits kept from pages they left (Go back, Discard), a save that didn't
 // arrive (Try again), a change that needs them (its field in the editor) and who else is editing the page. These are
 // said in a polite status region that folding leaves in place, and the folded handle is marked and named for them.
 // It comes first in the tab order (the frame after it) and takes the focus when it shows; it takes no shortcut from the
 // browser or the site. Holds no rule: the page around it says what each control does.
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Icon } from "../../components/icons.js";
 import { Button } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
@@ -85,8 +85,26 @@ export function PreviewBar({ changeset, changesetTitle = null, language, title, 
       if (!at) handle.current?.focus();
       return;
     }
+    // A bar drawn anew (the preview following the assistant's changeset) leaves the focus in the assistant's window.
+    if (at && document.activeElement?.closest("#assistant-panel")) return;
     placed.current = firstControl(bar.current);
     placed.current?.focus();
+  }, [folded]);
+  // How much of the window's bottom the bar (or its handle) takes: on a phone the assistant's sheet sits above it.
+  useLayoutEffect(() => {
+    const el = folded ? handle.current : bar.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const measure = () => root.style.setProperty("--fs-bar-height", `${Math.max(0, Math.ceil(window.innerHeight - el.getBoundingClientRect().top))}px`);
+    measure();
+    window.addEventListener("resize", measure);
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    observer?.observe(el);
+    return () => {
+      window.removeEventListener("resize", measure);
+      observer?.disconnect();
+      root.style.removeProperty("--fs-bar-height");
+    };
   }, [folded]);
   const enabled = [onReload, onEdit, onOpenTab, other, device].map((x) => x !== null).join();
   useEffect(() => {

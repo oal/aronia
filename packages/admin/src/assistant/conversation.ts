@@ -27,6 +27,11 @@ export interface Conversation {
   model: string | null;
   /** The conversation's changeset, once its first write made it (or the one it works in). */
   changeset: { id: string; title: string } | null;
+  /**
+   * The changeset is one the person chose to work in (M22-C), not one the conversation made: New conversation leaves it
+   * as it is, never offering to abandon it.
+   */
+  chosen?: boolean;
   messages: ConversationMessage[];
   pending: PendingConfirm | null;
   end: TurnEnd | null;
@@ -60,6 +65,7 @@ export function readConversation(user: string | null): Conversation {
     return {
       model: str(o["model"]),
       changeset: isObject(cs) && typeof cs["id"] === "string" ? { id: cs["id"], title: str(cs["title"]) ?? "" } : null,
+      ...(o["chosen"] === true ? { chosen: true } : {}),
       messages: Array.isArray(o["messages"]) ? o["messages"].filter(isObject) : [],
       pending: readPending(o["pending"]),
       end: isObject(end) && typeof end["stop"] === "string" ? { stop: end["stop"] as StopReason, problem: str(end["problem"]), reason: str(end["reason"]) } : null,
@@ -173,7 +179,7 @@ export type ToolItem = Extract<Item, { kind: "tool" }>;
 
 /** One line of the transcript. */
 export type Item =
-  | { kind: "person"; key: string; text: string }
+  | { kind: "person"; key: string; text: string; pointed?: PointedLabel | null }
   | { kind: "text"; key: string; text: string }
   | { kind: "tool"; key: string; toolCall: string; tool: string; input: JsonObject; outcome: ToolOutcome; reason: string | null; message: string | null; result: JsonObject | null };
 
@@ -196,15 +202,44 @@ export function readResult(content: string): { outcome: ToolOutcome; reason: str
 
 const blocks = (message: ConversationMessage): JsonObject[] => (Array.isArray(message["content"]) ? message["content"].filter(isObject) : []);
 
-/** The person's words in a user message: its text blocks but the turn's context (`<context>…</context>`). */
+/** What a turn's context says was pointed at (M22-C), for the person's message to show: the field and the entry's title. */
+export interface PointedLabel {
+  field: string | null;
+  title: string | null;
+  /** The field as `{owner}.{key}` (its type or object, and its key), for its label in the admin's language. */
+  fieldId?: string | null;
+}
+
+/** The pointed element a context block (`<context>{json}</context>`) names, or null. */
+export function pointedIn(text: string): PointedLabel | null {
+  const match = /^<context>\s*([\s\S]*?)\s*<\/context>/.exec(text);
+  if (!match) return null;
+  try {
+    const context: unknown = JSON.parse(match[1]!);
+    const pointed = isObject(context) ? context["pointed"] : null;
+    return isObject(pointed) ? { field: str(pointed["field"]), title: str(pointed["title"]), fieldId: str(pointed["fieldId"]) } : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * The person's messages in a user message, without the context the host put before each: more than one when a turn
- * ended before the model answered, since the next message joins that one (08's as-built notes).
+ * The person's messages in a user message, each with what its context said was pointed at, without the context the
+ * host put before each: more than one when a turn ended before the model answered, since the next message joins that
+ * one (08's as-built notes).
  */
-function personTexts(message: ConversationMessage): string[] {
-  return blocks(message)
-    .map((b) => str(b["text"]) ?? "")
-    .filter((text) => text.trim().length > 0 && !text.startsWith("<context>"));
+function personTexts(message: ConversationMessage): { text: string; pointed: PointedLabel | null }[] {
+  const out: { text: string; pointed: PointedLabel | null }[] = [];
+  let pointed: PointedLabel | null = null;
+  for (const block of blocks(message)) {
+    const text = str(block["text"]) ?? "";
+    if (text.startsWith("<context>")) pointed = pointedIn(text);
+    else if (text.trim().length > 0) {
+      out.push({ text, pointed });
+      pointed = null;
+    }
+  }
+  return out;
 }
 
 /** A call without a result: what the host asks about, one that waits behind it, or one that never ran. */
@@ -227,7 +262,7 @@ export function transcript(messages: readonly ConversationMessage[], pending: Pe
   const items: Item[] = [];
   messages.forEach((message, i) => {
     if (message["role"] === "user") {
-      personTexts(message).forEach((text, j) => items.push({ kind: "person", key: `m${i}p${j}`, text }));
+      personTexts(message).forEach(({ text, pointed }, j) => items.push({ kind: "person", key: `m${i}p${j}`, text, pointed }));
       return;
     }
     if (message["role"] !== "assistant") return;
@@ -251,6 +286,8 @@ export function transcript(messages: readonly ConversationMessage[], pending: Pe
 /** A turn on its way: the person's message (none for a confirmation's answer) and what its events said so far. */
 export interface LiveTurn {
   person: string | null;
+  /** What the person's message was sent with as pointed at (M22-C). */
+  pointed?: PointedLabel | null;
   items: Item[];
   /** Outcomes of calls made in an earlier turn (the confirmation this turn answers), by tool call. */
   answered: { readonly [toolCall: string]: { outcome: ToolOutcome; reason: string | null } };
@@ -259,8 +296,8 @@ export interface LiveTurn {
 }
 
 /** A turn just sent: the person's message, or the confirmation it answers (shown as running until its outcome comes). */
-export function startLive(person: string | null, answering: string | null = null, waiting: readonly string[] = []): LiveTurn {
-  return { person, items: [], waiting, answered: answering ? { [answering]: { outcome: "running", reason: null } } : {} };
+export function startLive(person: string | null, answering: string | null = null, waiting: readonly string[] = [], pointed: PointedLabel | null = null): LiveTurn {
+  return { person, ...(pointed ? { pointed } : {}), items: [], waiting, answered: answering ? { [answering]: { outcome: "running", reason: null } } : {} };
 }
 
 /** The transcript with a live turn's outcomes for earlier calls laid over it. */

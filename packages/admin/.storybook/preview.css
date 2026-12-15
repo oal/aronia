@@ -191,3 +191,22 @@ body {
   height: 720px;
   border: 1px solid var(--border);
 }
+/* A site's page under the assistant's window over the full-screen preview (M22-C). */
+.story-site {
+  min-height: 720px;
+  padding: 48px 64px;
+  background: #fbf8f1;
+  color: #1f1d1a;
+  font-family: Georgia, serif;
+}
+.story-site h1 {
+  max-width: 18ch;
+  font-size: 2.6rem;
+  line-height: 1.1;
+}
+.story-site-kicker {
+  color: #6a5d4b;
+  font-family: system-ui, sans-serif;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+}

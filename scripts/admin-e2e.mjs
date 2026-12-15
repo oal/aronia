@@ -18,7 +18,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { crossSiteFlow, editorFlow, fourEyesFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, pageEditFlow, pageFollowsFlow, seed, sessionToken, stegaFlow, tour, editorTour, sectionsTour } from "./admin-shots.mjs";
+import { crossSiteFlow, editorFlow, fourEyesFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, m22Flow, pageEditFlow, pageFollowsFlow, seed, sessionToken, stegaFlow, tour, editorTour, sectionsTour } from "./admin-shots.mjs";
 
 const [pwDir, work] = process.argv.slice(2);
 const env = (name) => process.env[name] ?? fail(`${name} isn't set`);
@@ -52,10 +52,12 @@ const m22aOut = join(repo, "artifacts/admin-shots/m22-a");
 // one with E2E_ASSISTANT_LIVE=1, whose shots go to m22-b-live).
 const assistantLive = process.env.E2E_ASSISTANT_LIVE === "1";
 const m22bOut = join(repo, assistantLive ? "artifacts/admin-shots/m22-b-live" : "artifacts/admin-shots/m22-b");
+// M22-C's flow (E2E_ONLY=m22): the assistant in the full-screen preview, in the same phase.
+const m22cOut = join(repo, assistantLive ? "artifacts/admin-shots/m22-c-live" : "artifacts/admin-shots/m22-c");
 // E2E_PHASE=cross-site: only the preview on another site, with the session and article a main pass saved (e2e-admin.sh
 // runs it after restarting the host with its preview site on 127.0.0.1). E2E_ONLY=m14a skips the earlier milestones'
 // tours and flows (the sign-in, approval, seed and entry editor still run): a quicker loop while working on M14-A
-// (E2E_ONLY=m14b, m15a, m15b, m17a, m17b, m17c, m18c, m20d, m21b and m22a likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
+// (E2E_ONLY=m14b, m15a, m15b, m17a, m17b, m17c, m18c, m20d, m21b, m22a, m22b and m22 likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
 // host with Aronia:Approvals:FourEyes, with the session and Ola's passkeys the main pass saved.
 const phase = process.env.E2E_PHASE ?? "main";
 const only = process.env.E2E_ONLY ?? null;
@@ -102,7 +104,9 @@ if (phase === "four-eyes") {
 if (phase === "assistant") {
   try {
     const saved = JSON.parse(readFileSync(join(work, "tour.json"), "utf8"));
-    const files = await m22bFlow({ browser, host, storageState: join(work, "state-cross-site.json"), out: m22bOut, dev: devToken, article: saved.article, live: assistantLive });
+    const files = [];
+    if (runs("m22b")) files.push(...(await m22bFlow({ browser, host, storageState: join(work, "state-cross-site.json"), out: m22bOut, dev: devToken, article: saved.article, live: assistantLive })));
+    if (runs("m22")) files.push(...(await m22Flow({ browser, host, storageState: join(work, "state-cross-site.json"), out: m22cOut, dev: devToken, article: saved.article, live: assistantLive })));
     writeFileSync(join(work, "shots-assistant.txt"), files.join("\n"));
   } catch (error) {
     failed = true;

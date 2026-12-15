@@ -8,12 +8,15 @@
 // couldn't be saved is kept past its page, and the bar leads back to it; one that needs the person is resolved in the
 // entry editor, which takes the session over. A region of another entry clicked there (a
 // link's with Alt-click) offers Edit {title}. Nothing else of the admin is drawn (the shell leaves this route bare).
-// Holds no rule.
+// With the assistant (M22-C) the bar has its button, and its panel is a window over the site's corner (a sheet on a
+// phone): its Point points at the page through the frame's channel, each turn says which page is shown and in which
+// layer, and the preview follows the conversation's changeset (a write the assistant makes in another layer than the
+// one shown switches the address's layer to it, so the page shows its changes as they land). Holds no rule.
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { mayRun, useAccess, useApp, useSite } from "../../app.js";
-import { EmptyState } from "../../components/ui.js";
+import { Button, EmptyState, Notice } from "../../components/ui.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import { changesetTitle } from "../../model/review.js";
 import { readForm } from "../../model/form.js";
@@ -25,6 +28,10 @@ import { PreviewStage } from "../../editor/preview/PreviewPane.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { PageSessions, usePageSessions, type ShownPage } from "./PageSessions.js";
 import { PreviewBar } from "./PreviewBar.js";
+import { AssistantButton, AssistantPanel } from "../../assistant/AssistantPanel.js";
+import { useAssistantIfAny } from "../../assistant/AssistantProvider.js";
+import { usePointing } from "../../assistant/pointing.js";
+import type { JsonObject } from "../../assistant/wire.js";
 
 /** Where the bar's fold is remembered (per browser). */
 export const FOLD_KEY = "aronia:preview-bar";
@@ -72,12 +79,128 @@ export function FullScreenPreviewPage({ search }: { search: FullScreenSearch }) 
   }
   return (
     <PageSessions channel={channel}>
-      <FullScreen key={`${search.site}|${search.layer ?? ""}`} search={search} site={search.site} template={template} channel={channel} />
+      <WithAssistant search={search} site={search.site} template={template} channel={channel} />
     </PageSessions>
   );
 }
 
-function FullScreen({ search, site, template, channel }: { search: FullScreenSearch; site: string; template: string; channel: PreviewChannel }) {
+/**
+ * The full screen and, beside it (outside the part drawn anew for each layer, so a switch to the assistant's changeset
+ * keeps the conversation's window as it is), the assistant's window with the page shown as its context.
+ */
+function WithAssistant({ search, site, template, channel }: { search: FullScreenSearch; site: string; template: string; channel: PreviewChannel }) {
+  const [page, setPage] = useState<JsonObject | null>(null);
+  const { t } = useI18n();
+  const navigate = useNavigate();
+  const shown = layerOf(search);
+  const searchRef = useRef(search);
+  searchRef.current = search;
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
+  const showLayer = useCallback((layer: string | null) => void navigate({ to: "/preview", search: { ...searchRef.current, layer: layer ?? "shared" }, replace: true }), [navigate]);
+  // The preview follows the conversation's changeset: a write the assistant makes in another layer shows that layer, as
+  // long as the person still looks at the layer the conversation last showed (where its turn started, or what it followed
+  // to). A layer the person chose meanwhile stays: the panel offers the changeset instead. While the person is editing on
+  // the page the switch waits (it would take the field from under their caret) and happens when the edit ends.
+  const assistant = useAssistantIfAny();
+  const subscribeWrites = assistant?.subscribeWrites;
+  const running = assistant?.running ?? false;
+  const lastShown = useRef(shown);
+  const [followed, setFollowed] = useState<string | null>(null);
+  const [offer, setOffer] = useState<string | null>(null);
+  const [editingOnPage, setEditingOnPage] = useState(false);
+  const editingRef = useRef(editingOnPage);
+  editingRef.current = editingOnPage;
+  const deferred = useRef<string | null>(null);
+  const follow = useCallback(
+    (changeset: string) => {
+      lastShown.current = changeset;
+      setFollowed(changeset);
+      setOffer(null);
+      showLayer(changeset);
+    },
+    [showLayer],
+  );
+  useEffect(() => {
+    if (editingOnPage || deferred.current === null) return;
+    const next = deferred.current;
+    deferred.current = null;
+    if (next === shownRef.current) return;
+    // The person went to another layer meanwhile: theirs stays, and the changeset is offered.
+    if (shownRef.current === lastShown.current) follow(next);
+    else setOffer(next);
+  }, [editingOnPage, follow]);
+  useEffect(() => {
+    if (!running) return;
+    lastShown.current = shownRef.current;
+    setOffer(null);
+  }, [running]);
+  useEffect(() => {
+    if (!subscribeWrites) return;
+    return subscribeWrites((write) => {
+      if (write.changeset === null || write.changeset === shownRef.current) return;
+      if (shownRef.current !== lastShown.current) setOffer(write.changeset);
+      else if (editingRef.current) deferred.current = write.changeset;
+      else follow(write.changeset);
+    });
+  }, [subscribeWrites, follow]);
+  // The conversation ended (New conversation, signing out): nothing of it is followed or offered any more.
+  const none = (assistant?.conversation.changeset ?? null) === null;
+  useEffect(() => {
+    if (!none) return;
+    deferred.current = null;
+    setFollowed(null);
+    setOffer(null);
+  }, [none]);
+  // Its changeset takes no more changes (abandoned): no preview of it opens, so the page goes to the shared drafts.
+  const onFinished = useCallback((changeset: string) => (shownRef.current === changeset ? showLayer(null) : undefined), [showLayer]);
+  const banner =
+    offer !== null && offer !== shown ? (
+      <Notice tone="info" title={t("fullScreen.assistant.offer.title")} testId="assistant-follow-offer">
+        <p>{t("fullScreen.assistant.offer.text")}</p>
+        <div className="assistant-switch-actions">
+          <Button size="sm" variant="primary" onPress={() => showLayer(offer)} data-testid="assistant-follow-yes">
+            {t("fullScreen.assistant.offer.show")}
+          </Button>
+          <Button size="sm" variant="quiet" onPress={() => setOffer(null)}>
+            {t("assistant.switch.no")}
+          </Button>
+        </div>
+      </Notice>
+    ) : followed !== null && followed === shown ? (
+      <Notice tone="info" testId="assistant-followed">
+        <p>{t("fullScreen.assistant.followed")}</p>
+        <div className="assistant-switch-actions">
+          <Button size="sm" variant="quiet" onPress={() => showLayer(null)} data-testid="assistant-followed-shared">
+            {t("fullScreen.assistant.showShared")}
+          </Button>
+        </div>
+      </Notice>
+    ) : null;
+  return (
+    <>
+      <FullScreen key={`${site}|${search.layer ?? ""}`} search={search} site={site} template={template} channel={channel} onContext={setPage} onEditing={setEditingOnPage} />
+      <AssistantPanel variant="window" {...(page ? { context: page } : {})} banner={banner} onFinished={onFinished} />
+    </>
+  );
+}
+
+function FullScreen({
+  search,
+  site,
+  template,
+  channel,
+  onContext,
+  onEditing,
+}: {
+  search: FullScreenSearch;
+  site: string;
+  template: string;
+  channel: PreviewChannel;
+  onContext: (context: JsonObject | null) => void;
+  /** Whether the person is editing on the page now (the assistant's following waits for it). */
+  onEditing: (editing: boolean) => void;
+}) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api, resolvePreview } = useApp();
@@ -120,6 +243,23 @@ function FullScreen({ search, site, template, channel }: { search: FullScreenSea
     fields: page?.fields ?? null,
     onEdit: (edit, active) => pageRef.current?.onEdit(edit, active),
     onPageLoad: () => pageRef.current?.endEdit(),
+    onPoint: (focus) => pointRef.current(focus),
+  });
+  // Pointing for the assistant (M22-C): the chip labelled from the page's session when it is the page's entry, which is
+  // saved before the turn (the host reads the value).
+  const pointRef = useRef<(focus: FocusRequest | null) => void>(() => undefined);
+  pointRef.current = usePointing({
+    channel,
+    ready: frame.ready,
+    showing: frame.showing,
+    changeset,
+    sessionOf: (entry, at) => {
+      const now = pageRef.current;
+      if (now !== null && now.entry === entry && (at === null || placeLocaleRef.current === null || at === placeLocaleRef.current)) return now.read();
+      // Another entry with an edit kept from its own page: that edit isn't saved, so the host would read the old value.
+      const left = kept.find((k) => k.entry === entry && k.target.changeset === changeset && (at === null || k.target.locale === null || at === k.target.locale));
+      return left?.read() ?? null;
+    },
   });
   const fit = useDeviceFit(phone || device === "desktop" ? null : DEVICE_PIXELS[device], frame.src);
 
@@ -131,6 +271,8 @@ function FullScreen({ search, site, template, channel }: { search: FullScreenSea
     queryFn: () => resolvePreview(site, path, frame.secret!, linkLocale),
   });
   const placeLocale = place.data?.locale ?? null;
+  const placeLocaleRef = useRef(placeLocale);
+  placeLocaleRef.current = placeLocale;
   useEffect(() => {
     if (placeLocale !== null && placeLocale !== locale) replaceSearch({ locale: placeLocale });
   }, [placeLocale, locale, replaceSearch]);
@@ -169,6 +311,17 @@ function FullScreen({ search, site, template, channel }: { search: FullScreenSea
   });
 
   const title = page?.title ?? shownEntry?.sys.title ?? null;
+
+  // The assistant's context: the page shown, in which layer (08: context from the admin).
+  const shownPath = frame.current ?? path;
+  useEffect(() => {
+    const context: JsonObject = { layer: changeset ?? "shared", page: { site, path: shownPath, ...(placeLocale ? { locale: placeLocale } : {}), ...(entryId ? { entry: entryId } : {}) } };
+    onContext(context);
+  }, [onContext, changeset, site, shownPath, placeLocale, entryId]);
+  useEffect(() => () => onContext(null), [onContext]);
+  const editingNow = (page?.editing ?? null) !== null;
+  useEffect(() => onEditing(editingNow), [onEditing, editingNow]);
+  useEffect(() => () => onEditing(false), [onEditing]);
   useDocumentTitle(title ? t("fullScreen.heading", { title }) : t("preview.title"));
   // Opens an entry's form in the layer shown: the sessions' leave check writes first, and hands over what isn't saved there.
   const editAt = (to: { entry: string; locale: string | null; field?: string }) => {
@@ -230,6 +383,7 @@ function FullScreen({ search, site, template, channel }: { search: FullScreenSea
         }))}
         onOpenTab={frame.secret && frame.src ? frame.openInTab : null}
         onExit={exit}
+        extra={<AssistantButton inBar />}
         folded={folded}
         onFold={(next) => {
           setFolded(next);

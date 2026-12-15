@@ -260,7 +260,7 @@ describe("a turn", () => {
     await screen.findByText("Deleted it.");
     expect((turns(host)[0]!.body as { [key: string]: Json })["confirmation"]).toEqual({ toolCall: "c4", apply: true });
     await waitFor(() => expect(screen.getByRole("log").getAttribute("aria-busy")).toBe("false"));
-    expect(readConversation(USER).pending).toBeNull();
+    await waitFor(() => expect(readConversation(USER).pending).toBeNull());
     const row = screen.getAllByTestId("assistant-tool").at(-1)!;
     expect(row.getAttribute("data-outcome")).toBe("ok");
     expect(row.textContent).toContain("Deleted Winter exhibition");

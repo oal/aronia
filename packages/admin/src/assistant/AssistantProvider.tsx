@@ -1,7 +1,9 @@
 // The tab's assistant (docs/spec/13-admin.md#the-assistant-m22): one conversation per tab, the same wherever the panel
-// is drawn (docked in the frame now; over the full-screen preview in M22-C). It holds the conversation and the turn on
-// its way, runs turns through the wire module, and tells whoever listens about the assistant's writes (an open form
-// reads its draft again). No rule lives here: what it shows is what the turns' events say.
+// is drawn (docked in the frame, or as a window over the full-screen preview, M22-C). It holds the conversation and the
+// turn on its way, runs turns through the wire module, and tells whoever listens about the assistant's writes (an open
+// form reads its draft again, the full-screen preview follows the changeset). Since M22-C it also holds the pointer a
+// page with a preview offers (pointing.ts) and what was pointed at, which goes with the next message. No rule lives
+// here: what it shows is what the turns' events say.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { isAroniaError } from "@aronia-cms/client";
@@ -26,6 +28,7 @@ import {
 } from "./conversation.js";
 import { SignInRequired } from "../session.js";
 import type { AssistantConfig, AssistantState, ConversationMessage, JsonObject, TurnRequest } from "./wire.js";
+import type { Pointed, Pointer } from "./pointing.js";
 
 /** An assistant's write, as its `wrote` event names it: for an open form at that layer to read its draft again. */
 export interface AssistantWrite {
@@ -53,6 +56,11 @@ export interface AssistantApi {
   setOpen: (open: boolean) => void;
   /** The button that opens the panel: focus goes back to it when the panel closes. */
   opener: RefObject<HTMLButtonElement | null>;
+  /**
+   * Whether the person opened the panel since this was last asked: a panel drawn anew while it was open (the full-screen
+   * preview opened with it open) leaves the focus where the page puts it.
+   */
+  takeOpened: () => boolean;
   conversation: Conversation;
   live: LiveTurn | null;
   running: boolean;
@@ -75,6 +83,21 @@ export interface AssistantApi {
   subscribeWrites: (listener: (write: AssistantWrite) => void) => () => void;
   focus: AssistantFocus | null;
   setFocus: (focus: AssistantFocus | null) => void;
+  /** The pointer a page with a preview offers (M22-C), or null where nothing can be pointed at. */
+  pointer: Pointer | null;
+  setPointer: (pointer: Pointer | null) => void;
+  /** What the person pointed at, sent with the next message (and cleared then), until removed. */
+  pointed: Pointed | null;
+  setPointed: (pointed: Pointed | null) => void;
+  /** The last send waited for the pointed entry's typing to save, and it didn't: nothing was sent. */
+  unsaved: boolean;
+  /** Counts the chips sent or cleared: a pointed element read before the count changed is too late to show (M22-C). */
+  pointedEpoch: () => number;
+  /**
+   * Works in a changeset the person chose (an open one they may write to) or, with null, a new one the first write makes:
+   * only while nothing has been asked yet (M22-C).
+   */
+  workIn: (changeset: { id: string; title: string } | null) => void;
 }
 
 const AssistantContext = createContext<AssistantApi | null>(null);
@@ -128,6 +151,8 @@ function modelOf(messages: readonly ConversationMessage[]): string | null {
 
 export interface AssistantInitial {
   conversation?: Conversation;
+  pointed?: Pointed | null;
+  pointer?: Pointer | null;
   live?: LiveTurn | null;
   open?: boolean;
   problem?: unknown;
@@ -154,6 +179,20 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   const [draft, setDraft] = useState("");
   const [switchOffer, setSwitchOffer] = useState<string | null>(initial?.switchOffer ?? null);
   const [focus, setFocus] = useState<AssistantFocus | null>(null);
+  const [pointer, setPointer] = useState<Pointer | null>(initial?.pointer ?? null);
+  const [pointed, setPointedState] = useState<Pointed | null>(initial?.pointed ?? null);
+  const epoch = useRef(0);
+  const pointedEpoch = useCallback(() => epoch.current, []);
+  // A chip sent or cleared ends what was asked before it: a read still under way doesn't bring a chip back.
+  const setPointed = useCallback((next: Pointed | null | ((now: Pointed | null) => Pointed | null)) => {
+    if (next === null) epoch.current++;
+    setPointedState(next);
+  }, []);
+  const pointedNow = useRef(pointed);
+  // The chip whose page didn't save when its message was sent: the warning is about that one only.
+  const [unsavedFor, setUnsavedFor] = useState<Pointed | null>(null);
+  const unsaved = unsavedFor !== null && unsavedFor === pointed;
+  pointedNow.current = pointed;
   const opener = useRef<HTMLButtonElement | null>(null);
   const current = useRef(conversation);
   current.current = conversation;
@@ -183,8 +222,10 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
     setProblem(null);
     setStopped(null);
     setDraft("");
+    setPointed(null);
+    setUnsavedFor(null);
     setSwitchOffer(null);
-  }, []);
+  }, [setPointed]);
 
   // The person is known once the session's token is read: their conversation in this tab is read then.
   useEffect(() => {
@@ -251,7 +292,14 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
     staleTime: 30_000,
   });
 
+  const opened = useRef(false);
+  const takeOpened = useCallback(() => {
+    const was = opened.current;
+    opened.current = false;
+    return was;
+  }, []);
   const setOpen = useCallback((next: boolean) => {
+    opened.current = next;
     setOpenState(next);
     if (!next) requestAnimationFrame(() => opener.current?.focus());
   }, []);
@@ -264,7 +312,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   }, []);
 
   const run = useCallback(
-    async (request: Pick<TurnRequest, "message" | "context" | "confirmation">, start: LiveTurn) => {
+    async (request: Pick<TurnRequest, "message" | "context" | "confirmation">, start: LiveTurn, sentPointed: Pointed | null = null) => {
       const base = current.current;
       const controller = new AbortController();
       const turn = ++generation.current;
@@ -279,10 +327,15 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
         const early = !toolStarted && Object.keys(liveNow.answered).length === 0;
         return { person: request.message ?? null, early, changes: changesOf(liveNow, base, applied) };
       };
+      /** A message that didn't become part of the conversation goes back into the box, with what it pointed at. */
+      const giveBack = () => {
+        if (request.message !== undefined) putBack(request.message);
+        if (sentPointed !== null) setPointed((now) => now ?? sentPointed);
+      };
       /** The turn ended without the host's conversation. Its message goes back only when nothing ran: else asking again would do it twice. */
       const cutShort = (how: StoppedTurn["how"]) => {
         const turnSoFar = soFar();
-        if (turnSoFar.early && request.message !== undefined) putBack(request.message);
+        if (turnSoFar.early) giveBack();
         setStopped({ how, ...turnSoFar, person: turnSoFar.early ? null : turnSoFar.person });
         if (changeset !== null) void queries.invalidateQueries({ queryKey: ["changeset", changeset.id] });
       };
@@ -308,6 +361,8 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
         setConversation((c) => ({
           model: c.model ?? modelOf(said) ?? null,
           changeset: kept,
+          // A changeset the person chose stays theirs (New conversation leaves it as it is).
+          ...(c.chosen && kept !== null && kept.id === c.changeset?.id ? { chosen: true } : {}),
           messages: said,
           pending: asks,
           end: ended.stop === "answered" || ended.stop === "confirm" ? null : ended,
@@ -332,7 +387,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
               case "changeset": {
                 changeset = { id: event.id, title: event.title };
                 const made = changeset;
-                setConversation((c) => ({ ...c, changeset: made }));
+                setConversation(({ chosen: _chosen, ...c }) => ({ ...c, changeset: made }));
                 if (workingIn.current !== event.id) setSwitchOffer(event.id);
                 void queries.invalidateQueries({ queryKey: ["changesets"] });
                 break;
@@ -367,8 +422,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
           cutShort("stopped");
         } else if (isAroniaError(error) || (!heard && !applied)) {
           setProblem(error);
-          // A message that didn't become part of the conversation goes back into the box.
-          if (request.message !== undefined) putBack(request.message);
+          giveBack();
           // On its way to the sign-in page: the message is back in the box after it.
           if (error instanceof SignInRequired) leaving.current = request.message !== undefined;
         } else {
@@ -385,17 +439,49 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
         void queries.invalidateQueries({ queryKey: ["assistant-state"] });
       }
     },
-    [client, queries, putBack],
+    [client, queries, putBack, setPointed],
   );
 
   const send = useCallback(
     async (message: string, context: JsonObject) => {
       const text = message.trim();
       if (text.length === 0 || abort.current !== null) return;
+      // What was pointed at goes with this message (the panel put its reference in the context): the chip goes with it.
+      // Both leave the box at once, so what is typed or pointed at from here on is the next message's.
+      const sentPointed = pointedNow.current;
+      const start = startLive(text, null, [], sentPointed ? { field: sentPointed.field, title: sentPointed.title } : null);
       setDraft("");
-      await run({ message: text, context }, startLive(text));
+      setPointed(null);
+      setUnsavedFor(null);
+      if (sentPointed?.flush) {
+        // The page's own session for that entry is saved first, so the host reads what was typed (as serverWrite does).
+        const waiting = new AbortController();
+        const turn = ++generation.current;
+        abort.current = waiting;
+        setLive(start);
+        setRunning(true);
+        setProblem(null);
+        setStopped(null);
+        const stopping = new Promise<false>((resolve) => waiting.signal.addEventListener("abort", () => resolve(false)));
+        const saved = await Promise.race([sentPointed.flush().catch(() => false), stopping]);
+        // A new conversation began, or another person signed in, while it saved: this message isn't theirs to send.
+        if (generation.current !== turn) return;
+        abort.current = null;
+        if (!saved) {
+          // Typing that didn't save (refused, in conflict, or the write failed) isn't in what the host would read: the
+          // message goes back into the box, with the chip, until it is.
+          setLive(null);
+          setRunning(false);
+          putBack(text);
+          setPointed(sentPointed);
+          if (waiting.signal.aborted) setStopped({ how: "stopped", person: null, early: true, changes: [] });
+          else setUnsavedFor(sentPointed);
+          return;
+        }
+      }
+      await run({ message: text, context }, start, sentPointed);
     },
-    [run],
+    [run, setPointed, putBack],
   );
 
   const answer = useCallback(
@@ -417,6 +503,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
     abort.current?.abort();
     abort.current = null;
     setConversation((c) => ({ ...EMPTY, model: c.messages.length === 0 ? c.model : null }));
+    setPointed(null);
     setLive(null);
     setRunning(false);
     setProblem(null);
@@ -425,6 +512,15 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   }, []);
 
   const setModel = useCallback((model: string | null) => setConversation((c) => (c.messages.length === 0 ? { ...c, model } : c)), []);
+  const workIn = useCallback(
+    (changeset: { id: string; title: string } | null) =>
+      setConversation((c) => {
+        if (c.messages.length > 0 || (c.changeset !== null && !c.chosen)) return c;
+        const { chosen: _chosen, ...rest } = c;
+        return changeset === null ? { ...rest, changeset: null } : { ...rest, changeset, chosen: true };
+      }),
+    [],
+  );
   const dismissSwitch = useCallback(() => setSwitchOffer(null), []);
 
   const value = useMemo<AssistantApi>(
@@ -436,6 +532,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       open: open && available,
       setOpen,
       opener,
+      takeOpened,
       conversation,
       live,
       running,
@@ -453,8 +550,15 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       subscribeWrites,
       focus,
       setFocus,
+      pointer,
+      setPointer,
+      pointed,
+      setPointed,
+      pointedEpoch,
+      unsaved,
+      workIn,
     }),
-    [available, config.assistant, state.data, state.error, open, setOpen, conversation, live, running, problem, stopped, draft, send, answer, stop, reset, setModel, switchOffer, working.changeset, dismissSwitch, subscribeWrites, focus],
+    [available, config.assistant, state.data, state.error, open, setOpen, takeOpened, conversation, live, running, problem, stopped, draft, send, answer, stop, reset, setModel, switchOffer, working.changeset, dismissSwitch, subscribeWrites, focus, pointer, pointed, unsaved, workIn],
   );
   return <AssistantContext.Provider value={value}>{children}</AssistantContext.Provider>;
 }
