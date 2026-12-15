@@ -4,7 +4,7 @@
 // turn ended when it wasn't an answer.
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { RichText } from "@aronia-cms/react";
 import { fromMarkdown, MarkdownTooLargeError, type RichText as RichTextValue } from "@aronia-cms/richtext";
 import type { JsonValue } from "@aronia-cms/client";
@@ -216,7 +216,24 @@ function dryRunLines(dryRun: JsonObject, i18n: Pick<I18n, "t">): string[] {
 }
 
 /** The confirmation card: what the write is, what its dry run showed, and Apply / Don't. */
-export function ConfirmCard({ pending, changeset, busy, onAnswer }: { pending: PendingConfirm; changeset: string | null; busy: boolean; onAnswer: (apply: boolean) => void }) {
+export function ConfirmCard({
+  pending,
+  changeset,
+  busy,
+  onAnswer,
+  autoFocus = false,
+}: {
+  pending: PendingConfirm;
+  changeset: string | null;
+  busy: boolean;
+  onAnswer: (apply: boolean) => void;
+  /** Moves focus to the card's heading when it appears (the panel's box can't take a message meanwhile). */
+  autoFocus?: boolean;
+}) {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (autoFocus) headingRef.current?.focus();
+  }, [autoFocus]);
   const i18n = useI18n();
   const { t } = i18n;
   const entryView = pending.dryRun["entry"];
@@ -234,7 +251,7 @@ export function ConfirmCard({ pending, changeset, busy, onAnswer }: { pending: P
   const lines = dryRunLines(pending.dryRun, i18n);
   return (
     <section className="assistant-confirm" aria-labelledby={`confirm-${pending.toolCall}`} data-testid="assistant-confirm">
-      <h3 id={`confirm-${pending.toolCall}`} className="assistant-confirm-title">
+      <h3 id={`confirm-${pending.toolCall}`} ref={headingRef} tabIndex={-1} className="assistant-confirm-title">
         {heading}
       </h3>
       <p className="assistant-confirm-text">{t("assistant.confirm.text")}</p>
@@ -337,5 +354,37 @@ export function TurnProblem({ error, onNewConversation }: { error: unknown; onNe
         </Button>
       ) : null}
     </ProblemNotice>
+  );
+}
+
+/**
+ * A turn the person stopped. The host sends no conversation back then, so the model won't remember it: the changes it had
+ * finished are named here and stay in the changeset. Stopped before any step, the message went back into the box.
+ */
+export function StoppedNotice({ stopped, changeset }: { stopped: { person: string | null; early: boolean; changes: readonly Extract<Item, { kind: "tool" }>[] }; changeset: string | null }) {
+  const { t } = useI18n();
+  return (
+    <>
+      {stopped.person !== null ? <PersonMessage text={stopped.person} /> : null}
+      <Notice tone="info" testId="assistant-stopped">
+        {stopped.early ? (
+          <p>{t("assistant.stoppedEarly")}</p>
+        ) : stopped.changes.length === 0 ? (
+          <p>{t("assistant.stoppedNothing")}</p>
+        ) : (
+          <>
+            <p>{t("assistant.stopped")}</p>
+            <ul className="assistant-stopped-list">
+              {stopped.changes.map((item) => (
+                <li key={item.key}>
+                  <ToolRow item={item} changeset={changeset} />
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {stopped.early ? null : <p className="notice-hint">{t("assistant.stoppedForgets")}</p>}
+      </Notice>
+    </>
   );
 }

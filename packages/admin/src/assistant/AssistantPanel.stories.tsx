@@ -7,7 +7,7 @@ import { ids } from "../../testing/fixtures.js";
 import { AroniaError, toProblem } from "@aronia-cms/client";
 import { AssistantButton, AssistantPanel } from "./AssistantPanel.js";
 import { AssistantProvider, type AssistantInitial } from "./AssistantProvider.js";
-import { EMPTY } from "./conversation.js";
+import { EMPTY, transcript, type Item } from "./conversation.js";
 
 function Panel({ initial }: { initial: AssistantInitial }) {
   return (
@@ -81,8 +81,15 @@ export const StepLimit: Story = { args: { initial: { conversation: conversations
 /** The model failed mid-turn: what was done stays, with the provider's message. */
 export const ModelFailed: Story = { args: { initial: { conversation: conversations["failed"]! } } };
 
-/** The person stopped a turn. */
-export const Stopped: Story = { args: { initial: { conversation: conversations["edited"]!, stopped: true } } };
+const writes = transcript(conversations["edited"]!.messages).filter((i): i is Extract<Item, { kind: "tool" }> => i.kind === "tool" && i.tool === "update_entry");
+
+/** The person stopped a turn after it changed something: the changes it finished stay in the changeset, named here. */
+export const Stopped: Story = {
+  args: { initial: { conversation: conversations["edited"]!, stopped: { person: "Shorten the other two stories' intros as well", early: false, changes: writes.map((w) => ({ ...w, key: `stopped-${w.key}` })) } } },
+};
+
+/** Stopped before any step: the message went back into the box. */
+export const StoppedEarly: Story = { args: { initial: { conversation: conversations["edited"]!, stopped: { person: null, early: true, changes: [] } } } };
 
 /** Refused before it started: the conversation is longer than the host takes, so it offers a new one. */
 export const TooLong: Story = {

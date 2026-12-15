@@ -20,7 +20,7 @@ import { useI18n } from "../i18n/i18n.js";
 import { FINISHED_STATES } from "../model/workingIn.js";
 import { useAssistant, type AssistantApi } from "./AssistantProvider.js";
 import { endWorthSaying, transcript, withAnswered, type Item } from "./conversation.js";
-import { AssistantText, ChangesetCard, ConfirmCard, PersonMessage, ToolRow, TurnEndNotice, TurnProblem } from "./parts.js";
+import { AssistantText, ChangesetCard, ConfirmCard, PersonMessage, StoppedNotice, ToolRow, TurnEndNotice, TurnProblem } from "./parts.js";
 import type { JsonObject } from "./wire.js";
 
 /** The top line's Assistant button (beside Search), for whoever may use the assistant on a host that has it on. */
@@ -107,12 +107,43 @@ function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; v
   const empty = items.length === 0 && person === null && liveItems.length === 0;
   const off = state !== undefined && !state.on;
   const spent = state?.budget !== null && state?.budget !== undefined && state.budget.remaining <= 0;
-  const blocked = off || spent || conversation.pending !== null;
+  // A confirmation waiting for its answer (not while the answer's turn runs: then the box takes typing, Send waits).
+  const waiting = conversation.pending !== null && !running;
+  const blocked = off || spent || waiting;
+  const notice = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef(false);
 
-  // Opening moves focus to the box.
+  // Opening moves focus to the box (to the card when a confirmation waits, which takes it itself; to the notice when the
+  // assistant is off or the budget spent).
   useEffect(() => {
-    box.current?.focus();
+    if (!box.current?.disabled) box.current?.focus();
   }, []);
+  // Off or spent while the box had the focus (or nothing had): the notice that says why takes it, so it isn't lost.
+  const stateBlocked = off || spent;
+  const wasStateBlocked = useRef(false);
+  useLayoutEffect(() => {
+    if (stateBlocked && !wasStateBlocked.current) {
+      const active = document.activeElement;
+      if (active === null || active === document.body || active === box.current) notice.current?.focus();
+    }
+    wasStateBlocked.current = stateBlocked;
+  }, [stateBlocked]);
+  // After Apply or Don't the card goes: focus back to the box once it takes it.
+  useLayoutEffect(() => {
+    if (returnFocus.current && box.current && !box.current.disabled) {
+      returnFocus.current = false;
+      box.current.focus();
+    }
+  });
+  // Said once when a turn ends, not word by word (the log itself isn't live): the answer's last text.
+  const [said, setSaid] = useState("");
+  const wasRunning = useRef(running);
+  const lastText = [...items].reverse().find((item) => item.kind === "text");
+  useEffect(() => {
+    if (wasRunning.current && !running) setSaid(lastText?.kind === "text" ? `${t("assistant.answered")} ${lastText.text}` : t("assistant.answered"));
+    else if (running) setSaid("");
+    wasRunning.current = running;
+  }, [running, lastText, t]);
   // The log follows what comes in, unless the person scrolled up to read.
   const following = useRef(true);
   useLayoutEffect(() => {
@@ -167,6 +198,7 @@ function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; v
         ref={log}
         className="assistant-log"
         role="log"
+        aria-live="off"
         aria-label={t("assistant.log")}
         aria-busy={running}
         tabIndex={0}
@@ -203,27 +235,38 @@ function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; v
             {t("assistant.thinking")}
           </p>
         ) : null}
-        {conversation.pending && !running ? <ConfirmCard pending={conversation.pending} changeset={changeset?.id ?? null} busy={running} onAnswer={(apply) => void assistant.answer(apply)} /> : null}
-        {endWorthSaying(conversation.end) && !running ? <TurnEndNotice end={conversation.end} /> : null}
-        {assistant.stopped && !running ? (
-          <Notice tone="info" testId="assistant-stopped">
-            <p>{t("assistant.stopped")}</p>
-          </Notice>
+        {conversation.pending && !running ? (
+          <ConfirmCard
+            pending={conversation.pending}
+            changeset={changeset?.id ?? null}
+            busy={running}
+            autoFocus
+            onAnswer={(apply) => {
+              returnFocus.current = true;
+              void assistant.answer(apply);
+            }}
+          />
         ) : null}
+        {endWorthSaying(conversation.end) && !running ? <TurnEndNotice end={conversation.end} /> : null}
+        {assistant.stopped && !running ? <StoppedNotice stopped={assistant.stopped} changeset={changeset?.id ?? null} /> : null}
         {assistant.problem && !running ? <TurnProblem error={assistant.problem} onNewConversation={startNew} /> : null}
       </div>
       <div className="assistant-status visually-hidden" role="status" data-testid="assistant-status">
-        {running ? "" : items.length > 0 ? t("assistant.answered") : ""}
+        {said}
       </div>
-      {off ? (
-        <Notice tone="warning" title={t("assistant.off.title")} testId="assistant-off">
-          <p>{t("assistant.off.text")}</p>
-          {state?.off ? <p className="notice-hint">{state.off}</p> : null}
-        </Notice>
-      ) : spent ? (
-        <Notice tone="warning" title={t("assistant.budget.spentTitle")} testId="assistant-spent">
-          <p>{t("assistant.budget.spent")}</p>
-        </Notice>
+      {off || spent ? (
+        <div ref={notice} tabIndex={-1} className="assistant-notice-focus" data-testid="assistant-blocked">
+          {off ? (
+            <Notice tone="warning" title={t("assistant.off.title")} testId="assistant-off">
+              <p>{t("assistant.off.text")}</p>
+              {state?.off ? <p className="notice-hint">{state.off}</p> : null}
+            </Notice>
+          ) : (
+            <Notice tone="warning" title={t("assistant.budget.spentTitle")} testId="assistant-spent">
+              <p>{t("assistant.budget.spent")}</p>
+            </Notice>
+          )}
+        </div>
       ) : null}
       {assistant.stateError ? <ProblemNotice error={assistant.stateError} /> : null}
       <form className="assistant-compose" onSubmit={submit}>
@@ -236,7 +279,7 @@ function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; v
           className="assistant-box"
           rows={3}
           value={assistant.draft}
-          placeholder={conversation.pending ? t("assistant.answerFirst") : t("assistant.placeholder")}
+          placeholder={waiting ? t("assistant.answerFirst") : t("assistant.placeholder")}
           onChange={(e) => assistant.setDraft(e.target.value)}
           onKeyDown={onBoxKey}
           disabled={blocked}

@@ -74,9 +74,17 @@ export function writeConversation(user: string | null, conversation: Conversatio
     if (conversation.messages.length === 0 && conversation.changeset === null) sessionStorage.removeItem(storageKey(user));
     else sessionStorage.setItem(storageKey(user), JSON.stringify(conversation));
   } catch {
-    // Kept in memory only.
+    // Kept in memory only, and nothing older left to restore on a reload.
+    try {
+      sessionStorage.removeItem(storageKey(user));
+    } catch {
+      // No storage at all.
+    }
   }
 }
+
+/** Sent on the window when signing out forgets the conversations, so a turn on its way writes nothing back. */
+export const FORGOTTEN_EVENT = "aronia:assistant-forgotten";
 
 /** Forgets every user's conversation in this tab (on sign-out). */
 export function forgetConversations(): void {
@@ -90,6 +98,7 @@ export function forgetConversations(): void {
   } catch {
     // Without storage there is nothing to forget.
   }
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(FORGOTTEN_EVENT));
 }
 
 /** What became of a tool call, as the transcript says it. */

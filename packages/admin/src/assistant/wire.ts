@@ -166,17 +166,23 @@ export function eventSplitter(emit: (name: string, data: string) => void): { pus
     if (field === "event") name = value;
     else if (field === "data") data.push(value);
   };
+  const drain = (final: boolean) => {
+    let at: number;
+    while ((at = buffer.search(/\r\n|\r|\n/)) >= 0) {
+      // A carriage return that ends the chunk may be the first half of a CRLF: held until the next chunk says.
+      if (!final && buffer[at] === "\r" && at === buffer.length - 1) return;
+      const end = buffer[at] === "\r" && buffer[at + 1] === "\n" ? at + 2 : at + 1;
+      line(buffer.slice(0, at));
+      buffer = buffer.slice(end);
+    }
+  };
   return {
     push(text) {
       buffer += text;
-      let at: number;
-      while ((at = buffer.search(/\r\n|\r|\n/)) >= 0) {
-        const end = buffer[at] === "\r" && buffer[at + 1] === "\n" ? at + 2 : at + 1;
-        line(buffer.slice(0, at));
-        buffer = buffer.slice(end);
-      }
+      drain(false);
     },
     end() {
+      drain(true);
       if (buffer.length > 0) line(buffer);
       buffer = "";
       line("");
@@ -193,7 +199,7 @@ function parseBody(text: string): unknown {
 }
 
 /** The assistant's client for the page: the session's token, refreshed once on a 401, as the Authoring API client does. */
-export function assistantClientFor(session: Session, fetchImpl?: typeof fetch): AssistantClient {
+export function assistantClientFor(session: Pick<Session, "token" | "refresh">, fetchImpl?: typeof fetch): AssistantClient {
   const doFetch = fetchImpl ?? globalThis.fetch.bind(globalThis);
   const send = async (path: string, init: RequestInit): Promise<Response> => {
     const go = async () =>

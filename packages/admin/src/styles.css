@@ -7391,6 +7391,20 @@ table.list tbody tr:hover th {
   margin: 0;
   font-size: var(--text-md);
 }
+/* Focus comes here when the card appears (it asks before the box takes another message). */
+.assistant-confirm-title:focus-visible,
+.assistant-notice-focus:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.assistant-stopped-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
 .assistant-confirm-text {
   margin: 0;
   color: var(--text-2);

@@ -1016,8 +1016,14 @@ turn that failed before answering shown one by one; `AssistantProvider.tsx` runs
   (`useAssistantLink` in `EntryEditor`).
 - **Context** is the route, the open entry, its type, locale and layer, the site, the admin's language, the person, the
   date and the time zone, as structured values only; the full-screen page and what was pointed at come with M22-C.
-- A turn refused before its stream starts puts the message back in the box; **Stop** keeps what was done and says the
-  turn was stopped. A finished or empty changeset is left without asking on **New conversation**.
+- A turn refused before its stream starts puts the message back in the box. **Stop** keeps what was done; the host sends
+  no conversation back for a stopped turn, so the model doesn't remember it and reads the changeset again when asked. The
+  panel names the changes the turn finished (from its tool events) and says they stay in the changeset; the message goes
+  back into the box only when the turn was stopped before any tool step started. A confirmation stays (in the tab and
+  in `sessionStorage`) until a conversation from the host replaces it, so an answer that fails or is stopped can be sent
+  again. Focus moves to the confirmation's heading when it appears and back to the box after Apply or Don't, and to the
+  notice when the assistant turns out off or the budget spent. The log is `aria-live="off"`; a status line says the
+  answer once it is complete. A finished or empty changeset is left without asking on **New conversation**.
 - The `m22b` flow in `e2e-admin.sh` runs the panel on the real host with a scripted model on loopback
   (`scripts/assistant-model.mjs`, OpenAI's protocol); the `m22` flow above, with full screen, is M22-C's.
 

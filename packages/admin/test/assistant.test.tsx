@@ -4,13 +4,13 @@
 // sign-out; the off, budget and refusal states; Stop; New conversation with Keep or Abandon; the keyboard; an open form
 // reading its draft again after the assistant's write; the wire's event parsing.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { conversations, assistantChangeset, assistantConfig, assistantHost, deleteTurn, shortenTurn, type AssistantHostOptions } from "../testing/assistantFixtures.js";
 import { gate, scriptTurn, turnAnswer } from "../testing/assistantScript.js";
 import { FakeAdmin, servicesFor, testQueryClient } from "../testing/fakeHost.js";
-import { forgetConversations, liveAfter, readConversation, startLive, storageKey, transcript } from "../src/assistant/conversation.js";
-import { eventSplitter, parseEvent, readAssistantConfig } from "../src/assistant/wire.js";
+import { forgetConversations, liveAfter, readConversation, startLive, storageKey, transcript, writeConversation } from "../src/assistant/conversation.js";
+import { assistantClientFor, eventSplitter, parseEvent, readAssistantConfig, type TurnEvent } from "../src/assistant/wire.js";
 import { useAssistantLink } from "../src/assistant/AssistantProvider.js";
 import { ids } from "../testing/fixtures.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
@@ -144,6 +144,9 @@ describe("a turn", () => {
     hold.release();
     await waitFor(() => expect(log.getAttribute("aria-busy")).toBe("false"));
     await waitFor(() => expect(within(log).getByTestId("assistant-text").textContent).toContain("Shortened. The summary is now one sentence."));
+    // The log isn't read out as it changes; the answer is said once, when it is complete.
+    expect(log.getAttribute("aria-live")).toBe("off");
+    await waitFor(() => expect(screen.getByTestId("assistant-status").textContent).toContain("Shortened. The **summary** is now one sentence."));
     expect(log.textContent).not.toContain("cut the summary");
     // The rows say what each did, linking to the entry at the changeset.
     const rows = within(log).getAllByTestId("assistant-tool");
@@ -263,17 +266,164 @@ describe("a turn", () => {
     expect(row.textContent).toContain("Deleted Winter exhibition");
   });
 
-  it("stops a turn: what it wrote stays, the message goes back into the box", async () => {
+  it("stops a turn after a write: names what it changed, and doesn't put the message back", async () => {
     const hold = gate();
-    const script = scriptTurn([], { ...shortenTurn, hold: { after: 3, until: hold.until } });
+    // Held after the update's end and its `wrote`.
+    const script = scriptTurn([], { ...shortenTurn, hold: { after: 8, until: hold.until } });
+    setup({ turn: () => turnAnswer(script) });
+    await openPanel();
+    const box = await type(shortenTurn.person!);
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(screen.getAllByTestId("assistant-tool")).toHaveLength(3));
+    fireEvent.click(await screen.findByTestId("assistant-stop"));
+    const notice = await screen.findByTestId("assistant-stopped");
+    expect(notice.textContent).toContain("These changes were made and stay in the changeset");
+    expect(notice.textContent).toContain("won't remember this turn");
+    // Only the write, not the search and the read.
+    const changed = within(notice).getAllByTestId("assistant-tool");
+    expect(changed.map((r) => r.textContent)).toEqual([expect.stringContaining("Updated")]);
+    expect(within(changed[0]!).getByRole("link").getAttribute("href")).toBe(`/admin/entries/${ids.springHours}?locale=en&changeset=${assistantChangeset}`);
+    // The person's message shows with it; the box stays empty, so asking again isn't a click away.
+    expect(screen.getByTestId("assistant-person").textContent).toContain(shortenTurn.person!);
+    expect((box as HTMLTextAreaElement).value).toBe("");
+    expect(readConversation(USER).messages).toEqual([]);
+    hold.release();
+  });
+
+  it("stops a turn before any step: the message goes back into the box", async () => {
+    const hold = gate();
+    const script = scriptTurn([], { ...shortenTurn, hold: { after: 0, until: hold.until } });
     setup({ turn: () => turnAnswer(script) });
     await openPanel();
     const box = await type(shortenTurn.person!);
     fireEvent.keyDown(box, { key: "Enter" });
     fireEvent.click(await screen.findByTestId("assistant-stop"));
-    await screen.findByTestId("assistant-stopped");
+    expect((await screen.findByTestId("assistant-stopped")).textContent).toContain("Your message is back in the box");
     expect((box as HTMLTextAreaElement).value).toBe(shortenTurn.person);
-    expect(readConversation(USER).messages).toEqual([]);
+    hold.release();
+  });
+
+  it("keeps a confirmation when its answer fails before the stream, and answers it again", async () => {
+    sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["asking"]));
+    let round = 0;
+    const { host } = setup({
+      turn: () => {
+        round++;
+        if (round === 1) return problem(429, "usage", "rateLimited", "Too many requests.", "Wait a moment.");
+        return turnAnswer(
+          scriptTurn(conversations["asking"]!.messages, {
+            person: null,
+            answer: { toolCall: "c4", apply: true, result: { entry: { id: ids.oldExhibition, sys: { title: "Winter exhibition" } } } },
+            changeset: { id: assistantChangeset, title: "" },
+            parts: [{ say: "Deleted it." }],
+          }),
+        );
+      },
+    });
+    await openPanel();
+    fireEvent.click(await screen.findByTestId("assistant-apply"));
+    await screen.findByRole("alert");
+    // Still asking: the card, the row waiting (not "not run"), and the confirmation kept for a reload.
+    const card = await screen.findByTestId("assistant-confirm");
+    const row = screen.getAllByTestId("assistant-tool").at(-1)!;
+    expect(row.getAttribute("data-outcome")).toBe("confirm");
+    expect(row.textContent).toContain("Delete ");
+    expect(row.textContent).not.toContain("Deleted");
+    expect(readConversation(USER).pending?.toolCall).toBe("c4");
+    fireEvent.click(within(card).getByTestId("assistant-apply"));
+    await screen.findByText("Deleted it.");
+    expect(turns(host).map((c) => (c.body as { [key: string]: Json })["confirmation"])).toEqual([
+      { toolCall: "c4", apply: true },
+      { toolCall: "c4", apply: true },
+    ]);
+    await waitFor(() => expect(readConversation(USER).pending).toBeNull());
+  });
+
+  it("keeps a confirmation through a Stop and a reload while its answer runs", async () => {
+    sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["asking"]));
+    const hold = gate();
+    setup({ turn: () => ({ status: 200, events: [{ wait: hold.until }] }) });
+    await openPanel();
+    fireEvent.click(await screen.findByTestId("assistant-apply"));
+    await screen.findByTestId("assistant-stop");
+    // While the answer runs the card is gone, but the tab still keeps the confirmation (a reload brings it back).
+    expect(screen.queryByTestId("assistant-confirm")).toBeNull();
+    expect(readConversation(USER).pending?.toolCall).toBe("c4");
+    fireEvent.click(screen.getByTestId("assistant-stop"));
+    await screen.findByTestId("assistant-confirm");
+    expect(screen.getAllByTestId("assistant-tool").at(-1)!.getAttribute("data-outcome")).toBe("confirm");
+    hold.release();
+    cleanup();
+    setup();
+    await openPanel();
+    expect(await screen.findByTestId("assistant-confirm")).toBeTruthy();
+  });
+
+  it("moves focus to the card when it asks, and back to the box after the answer", async () => {
+    sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["edited"]));
+    const asked = scriptTurn(conversations["edited"]!.messages, deleteTurn);
+    const hold = gate();
+    let round = 0;
+    setup({
+      turn: () => {
+        round++;
+        if (round === 1) return turnAnswer(asked);
+        const answered = scriptTurn(asked.messages, { person: null, answer: { toolCall: "c4", apply: false }, changeset: { id: assistantChangeset, title: "" }, parts: [{ say: "Kept it." }], hold: { after: 0, until: hold.until } });
+        return turnAnswer(answered);
+      },
+    });
+    await openPanel();
+    const box = await type(deleteTurn.person!);
+    expect(document.activeElement).toBe(box);
+    fireEvent.keyDown(box, { key: "Enter" });
+    const card = await screen.findByTestId("assistant-confirm");
+    await waitFor(() => expect(document.activeElement).toBe(within(card).getByRole("heading")));
+    fireEvent.click(within(card).getByTestId("assistant-decline"));
+    // At once, while the answer's turn runs: the box takes the focus (Send waits for the turn).
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("assistant-box")));
+    hold.release();
+    await screen.findByText("Kept it.");
+    expect(document.activeElement).toBe(screen.getByTestId("assistant-box"));
+  });
+
+  it("moves focus to the notice when the budget turns out spent", async () => {
+    setup({ remaining: 0 });
+    await openPanel();
+    const notice = await screen.findByTestId("assistant-blocked");
+    await waitFor(() => expect(document.activeElement).toBe(notice));
+  });
+
+  it("drops a turn New conversation left behind", async () => {
+    const hold = gate();
+    const script = scriptTurn([], { person: "Hi", parts: [{ say: "Hello there." }], hold: { after: 1, until: hold.until } });
+    setup({ turn: () => turnAnswer(script) });
+    await openPanel();
+    const box = await type("Hi");
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByTestId("assistant-stop");
+    fireEvent.click(screen.getByTestId("assistant-new"));
+    await waitFor(() => expect(screen.queryByTestId("assistant-stop")).toBeNull());
+    hold.release();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId("assistant-person")).toBeNull();
+    expect(screen.queryByTestId("assistant-stopped")).toBeNull();
+    expect(screen.queryByText("Hello there.")).toBeNull();
+    expect((box as HTMLTextAreaElement).value).toBe("");
+    expect(sessionStorage.getItem(storageKey(USER))).toBeNull();
+  });
+
+  it("writes nothing back after signing out forgot the conversation", async () => {
+    sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["edited"]));
+    const hold = gate();
+    const script = scriptTurn(conversations["edited"]!.messages, { person: "More", changeset: { id: assistantChangeset, title: "" }, parts: [{ say: "Sure." }], hold: { after: 1, until: hold.until } });
+    setup({ turn: () => turnAnswer(script) });
+    await openPanel();
+    fireEvent.keyDown(await type("More"), { key: "Enter" });
+    await screen.findByTestId("assistant-stop");
+    act(() => forgetConversations());
+    hold.release();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sessionStorage.getItem(storageKey(USER))).toBeNull();
   });
 
   it("says why a turn was refused before it started, and offers a new conversation where that helps", async () => {
@@ -336,6 +486,33 @@ describe("a new conversation", () => {
 });
 
 describe("the conversation kept in the tab", () => {
+  it("isn't removed from storage while the person's id is still being read", async () => {
+    sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["edited"]));
+    const remove = vi.spyOn(sessionStorage, "removeItem");
+    try {
+      setup();
+      await openPanel();
+      await screen.findByTestId("assistant-changeset");
+      expect(remove.mock.calls.map(([key]) => key)).not.toContain(storageKey(USER));
+    } finally {
+      remove.mockRestore();
+    }
+    expect(readConversation(USER).messages).toEqual(conversations["edited"]!.messages);
+  });
+
+  it("leaves nothing older to restore when a write fails", () => {
+    sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["edited"]));
+    const full = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    try {
+      writeConversation(USER, conversations["asking"]!);
+    } finally {
+      full.mockRestore();
+    }
+    expect(sessionStorage.getItem(storageKey(USER))).toBeNull();
+  });
+
   it("is per user, and signing out forgets every user's", () => {
     sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["edited"]));
     sessionStorage.setItem(storageKey("kari@example.com"), JSON.stringify(conversations["asking"]));
@@ -380,7 +557,105 @@ describe("the conversation kept in the tab", () => {
   });
 });
 
+/** A session's token and its refresh, counted. */
+function stubSession() {
+  let n = 1;
+  const user = { id: USER, name: "Ola Nordmann", email: USER };
+  const stub = {
+    refreshed: 0,
+    token: async () => `tok-${n}`,
+    refresh: async () => {
+      stub.refreshed++;
+      n++;
+      return { accessToken: `tok-${n}`, expiresAt: Date.now() + 60_000, csrf: "c", user, session: { method: "passkey", authenticatedAt: "2026-12-14T10:00:00Z", steppedUpAt: null, stepUpUntil: null } };
+    },
+  };
+  return stub;
+}
+
 describe("the wire", () => {
+  const collect = (chunks: string[]) => {
+    const seen: [string, string][] = [];
+    const split = eventSplitter((name, data) => seen.push([name, data]));
+    for (const chunk of chunks) split.push(chunk);
+    split.end();
+    return seen;
+  };
+
+  it("holds a carriage return at a chunk's end until the next chunk says whether a line feed follows", () => {
+    const whole = 'event: text\r\ndata: {"text":"a"}\r\n\r\nevent: done\r\ndata: {"stop":"answered"}\r\n\r\n';
+    const expected = [
+      ["text", '{"text":"a"}'],
+      ["done", '{"stop":"answered"}'],
+    ];
+    // Split at every place, CRLF pairs included.
+    for (let at = 1; at < whole.length; at++) expect(collect([whole.slice(0, at), whole.slice(at)])).toEqual(expected);
+    // One character at a time.
+    expect(collect([...whole])).toEqual(expected);
+    // A lone CR ends a line too, and one at the very end is a line end.
+    expect(collect(["event: text\rdata: {}\r", "\r"])).toEqual([["text", "{}"]]);
+  });
+
+  it("reads UTF-8 split across chunks", async () => {
+    const bytes = new TextEncoder().encode('event: text\ndata: {"text":"Blåbær ✓"}\n\nevent: done\ndata: {"stop":"answered"}\n\n');
+    const cut = bytes.indexOf(0xc3) + 1; // inside "å"
+    const tick = bytes.indexOf(0xe2) + 2; // inside "✓"
+    const parts = [bytes.slice(0, cut), bytes.slice(cut, tick), bytes.slice(tick)];
+    const fetchStub: typeof fetch = async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const part of parts) controller.enqueue(part);
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      );
+    const client = assistantClientFor(stubSession(), fetchStub);
+    const events: TurnEvent[] = [];
+    await client.turn({ model: null, changeset: null, messages: [], message: "x" }, (e) => events.push(e));
+    expect(events).toEqual([
+      { type: "text", text: "Blåbær ✓" },
+      { type: "done", stop: "answered", problem: null },
+    ]);
+  });
+
+  it("asks for a new token once after a 401, with the new one", async () => {
+    const session = stubSession();
+    const seen: string[] = [];
+    let calls = 0;
+    const fetchStub: typeof fetch = async (_input, init) => {
+      calls++;
+      seen.push(new Headers(init?.headers).get("authorization") ?? "");
+      return calls === 1 ? new Response("{}", { status: 401 }) : new Response('{"on":true,"off":null,"models":["default"],"defaultModel":"default","budget":null}', { status: 200 });
+    };
+    const state = await assistantClientFor(session, fetchStub).state();
+    expect(state.on).toBe(true);
+    expect(seen).toEqual(["Bearer tok-1", "Bearer tok-2"]);
+    expect(session.refreshed).toBe(1);
+  });
+
+  it("stops reading when the turn is aborted mid-stream", async () => {
+    const controller = new AbortController();
+    const fetchStub: typeof fetch = async (_input, init) =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(stream) {
+            stream.enqueue(new TextEncoder().encode('event: text\ndata: {"text":"Hel"}\n\n'));
+            init?.signal?.addEventListener("abort", () => stream.error(new DOMException("Aborted", "AbortError")));
+          },
+        }),
+        { status: 200 },
+      );
+    const events: TurnEvent[] = [];
+    const turn = assistantClientFor(stubSession(), fetchStub).turn({ model: null, changeset: null, messages: [], message: "x" }, (e) => {
+      events.push(e);
+      controller.abort();
+    }, controller.signal);
+    await expect(turn).rejects.toThrow();
+    expect(events).toEqual([{ type: "text", text: "Hel" }]);
+  });
+
   it("splits server-sent events as their bytes arrive", () => {
     const seen: [string, string][] = [];
     const split = eventSplitter((name, data) => seen.push([name, data]));
