@@ -29,6 +29,7 @@ public sealed class QueryFieldAnalyzerTests
             [Filterable] public IReadOnlyList<string> Labels { get; init; } = [];
             [Filterable, Sortable] public DateOnly? PublishedOn { get; init; }
             [Filterable] public Tone Tone { get; init; }
+            [Filterable, Sortable] public string SKU { get; init; } = "";
         }
         [Page("note"), AllowedIn<DocsSite>] public sealed partial record Note : IPage<Note>, IListed
         {
@@ -101,6 +102,7 @@ public sealed class QueryFieldAnalyzerTests
                 .WhereExists(a => a.Labels).OrderBy(a => a.PublishedOn).OrderByDescending(a => a.Heading)
                 .Where("publishedAt", Is.AtLeast, DateTimeOffset.UnixEpoch).OrderBy("heading").OrderByDescending("publishedAt").OrderBy("title")
                 .Where("parent", Guid.Empty).Where("ancestor", Guid.Empty).Where("id", Is.NotEqualTo, Guid.Empty).Where("locale", comparison, "nb")
+                .OrderBy("-publishedAt").OrderBy("heading, -title").OrderBy("sku").Where("sku", "x").OrderBy(a => a.SKU)
                 .WhereIn("id", Guid.Empty).WhereIn("locale", "nb", "nn").Where(comparison.ToString(), "x").OrderBy(comparison.ToString());
             site.Query<IListed>().Where(l => l.Heading, "x");
             // The model reads a base type's declaration of a field, and its attributes, as the engine does.
@@ -165,6 +167,7 @@ public sealed class QueryFieldAnalyzerTests
         Assert.Equal([
             $"ARN0038 Error OrderByDescending on 'publishAt' fails whenever the query is read: {sorts} [\"publishAt\"]",
             $"ARN0038 Error OrderBy on 'parent' fails whenever the query is read: {sorts} [\"parent\"]",
+            $"ARN0038 Error OrderBy on 'publishAt' fails whenever the query is read: {sorts} [\"title,-publishAt\"]",
             $"ARN0038 Error Where on 'PublishedAt' fails whenever the query is read: {filters} [\"PublishedAt\"]",
             "ARN0038 Error Where on 'ancestor' fails whenever the query is read: it doesn't take 'ne'; its operators: eq [\"ancestor\"]",
             "ARN0038 Error Where on 'publishedAt' fails whenever the query is read: it doesn't take 'startsWith'; its operators: eq, ne, gt, gte, lt, lte [\"publishedAt\"]",
@@ -173,6 +176,7 @@ public sealed class QueryFieldAnalyzerTests
         ], await RunAsync("""
             site.Query<Article>().OrderByDescending("publishAt");
             site.Query<IListed>().OrderBy("parent");
+            site.Query<Article>().OrderBy("title,-publishAt");
             site.Query<Article>().Where("PublishedAt", DateTimeOffset.UnixEpoch);
             site.Query<Article>().Where("ancestor", Is.NotEqualTo, Guid.Empty);
             site.Query<Article>().Where("publishedAt", Is.StartingWith, "2027");

@@ -201,8 +201,7 @@ public static class PlanValues
         {
             throw new ArgumentException("Select a field of the entry, such as a => a.Name.", nameof(field));
         }
-        var name = member.Member.Name;
-        return char.ToLowerInvariant(name[0]) + name[1..];
+        return JsonNamingPolicy.CamelCase.ConvertName(member.Member.Name);
     }
 
     /// <summary>A value in its wire form: primitives, dates and times, enums, slugs, rich text, references, links, components and lists of them.</summary>

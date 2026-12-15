@@ -102,14 +102,14 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
         }
         if (named)
         {
-            // The engine reads a key as a content field first, if any of the types has one: that is the model's to say.
-            if (field == "slug" || types.Any(t => ModelParser.FieldProperties(t).Any(p => Key(p.Name) == field)))
+            // A sort takes what the API's does: several keys, each with a sign.
+            foreach (var key in sorting ? field.Split(',').Select(k => k.Trim().TrimStart('-', '+')).Where(k => k.Length > 0) : new[] { field })
             {
-                return;
-            }
-            if (SystemProblem(field, sorting, op, method) is { } system)
-            {
-                context.ReportDiagnostic(Diagnostic.Create(FieldRefused, lambda.Syntax.GetLocation(), method.Name, field, system));
+                // The engine reads a key as a content field first, if any of the types has one: that is the model's to say.
+                if (key != "slug" && !types.Any(t => ModelParser.FieldProperties(t).Any(p => Key(p.Name) == key)) && SystemProblem(key, sorting, op, method) is { } system)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(FieldRefused, lambda.Syntax.GetLocation(), method.Name, key, system));
+                }
             }
             return;
         }
@@ -246,7 +246,7 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
     private static IPropertySymbol? FieldProperty(INamedTypeSymbol type, string name) =>
         ModelParser.FieldProperties(type).FirstOrDefault(p => p.Name == name);
 
-    private static string Key(string name) => char.ToLowerInvariant(name[0]) + name.Substring(1);
+    private static string Key(string name) => ModelParser.CamelCase(name);
 
     private static bool Has(ISymbol symbol, string attribute) => symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == attribute);
 
