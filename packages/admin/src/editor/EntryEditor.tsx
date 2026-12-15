@@ -34,7 +34,7 @@ import { titleOf } from "../model/title.js";
 import { FormContext, type ChangedFields, type TranslationView } from "./context.js";
 import { EditorHeader, type HeaderAction } from "./EditorHeader.js";
 import { DiscardDialog } from "./Discard.js";
-import { UnsavedNotice, useLeaveCheck } from "./leave.js";
+import { UnsavedNotice, useLeaveCheck, WaitingNotice } from "./leave.js";
 import { FormSections, idFor } from "./Form.js";
 import { HistoryDrawer } from "./History.js";
 import { holderName, othersLeases, useLease, type Lease } from "./lease.js";
@@ -45,7 +45,7 @@ import { parentPath, PreviewChannel, previewOrigin, type FocusRequest, type Page
 import { usePageEdits } from "./preview/pageEdits.js";
 import { CANVAS_QUERY, editorArrangement, tabIds, TabBar, useMediaQuery, type Arrangement, type TabItem } from "./preview/layout.js";
 import { PreviewPane, usePreviewPages } from "./preview/PreviewPane.js";
-import { handedOver, received } from "./handOver.js";
+import { handedOver, partKey, received, waitingFor } from "./handOver.js";
 import { EditorSession, REFRESH_MS, type Entry, type EditorTarget, type SaveState } from "./session.js";
 import { editorRegistry, sessionOptions, useFormValue, type PlacedProblem } from "./useFormValue.js";
 import { WhereUsedPanel } from "./WhereUsed.js";
@@ -121,6 +121,9 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   if (entry.isError) {
     return (
       <div className="page-stack">
+        {waitingFor(id, null).map((form) => (
+          <WaitingNotice key={partKey(form.session.target)} form={form} />
+        ))}
         <ProblemNotice error={entry.error} />
         <p>
           <Link to="/">{t("notFound.home")}</Link>
@@ -139,9 +142,14 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   }
   if (shown === null) return <Loading label={t("common.loading")} />;
   return (
-    <EditorLayout pending={!loaded} editorKey={shown.key}>
-      <Editor key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} onReload={reload} />
-    </EditorLayout>
+    <>
+      {loaded
+        ? waitingFor(shown.target.entry, shown.target).map((form) => <WaitingNotice key={partKey(form.session.target)} form={form} />)
+        : null}
+      <EditorLayout pending={!loaded} editorKey={shown.key}>
+        <Editor key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} onReload={reload} />
+      </EditorLayout>
+    </>
   );
 }
 

@@ -436,6 +436,8 @@ export const en = {
   "editor.leave.copied": "Copied what isn't saved.",
   "editor.leave.copyHere": "What isn't saved, to copy",
   "editor.leave.what": "Not saved",
+  "editor.waiting.title": "Your edit on {title} isn't saved",
+  "editor.waiting.text": "It couldn't be opened in this form. Copy it to keep it, or discard it.",
   "editor.empty": "Empty",
   "editor.yes": "Yes",
   "editor.no": "No",

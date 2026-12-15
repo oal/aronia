@@ -937,7 +937,7 @@ admin's own, useful without the assistant.
   page reached again by any way finds the one it had. A page the person leaves is written at once. If something there
   still isn't saved, its session is **kept**, with its lease, and the bar says "Unsaved edit on {title}" with **Go back**
   (to its page and layer; the frame loads it again even when its link named that page all along) and **Discard**; there
-  can be several. Back on the page, the text the core refused is drawn on it
+  can be several. Back on the page, the text that isn't saved (refused, or not arrived) is drawn on it
   again. A kept save that didn't arrive is tried again on the interval and when the browser is online again; once it is
   saved, the session closes and its lease is released, as it is by Discard.
 - **Leaving.** Exit, Edit, Edit {title} and the browser's Back out of the preview go through the editor's leave check
@@ -948,7 +948,9 @@ admin's own, useful without the assistant.
   too, shows as "Needs your attention" with a link, **Resolve {field} in the editor**. Opening the entry's own form
   (with the link, or Edit) hands its session over in memory (`editor/handOver.ts`), held changes and conflicts
   included, so the form's own Try again, Keep yours and Discard work on it. Nothing is lost by that, so it isn't asked about; edits kept on other
-  entries are. From the shared drafts, Edit also moves the tab's working-in switch to the shared drafts.
+  entries are. It is asked about when its form wouldn't take it: the changeset was finished meanwhile, the entry can't
+  be read, or the tab works in another changeset. Should the form fail to take it even so, the editor's page shows what
+  it holds with Copy and Discard (`WaitingNotice`), and leaving asks about it. From the shared drafts, Edit also moves the tab's working-in switch to the shared drafts.
 - **An edit cut short.** An edit open on the page ends in the admin when its field is taken away while it is open (in
   `usePageEdits`, for the editor too): a lease that turns out to be someone else's (the full screen asks for it only once
   the edit started), a permission gone, the field no longer offered. The field goes back to its value at the start, as

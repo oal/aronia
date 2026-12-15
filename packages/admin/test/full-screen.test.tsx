@@ -15,6 +15,7 @@ import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { createAdminRouter, memoryRouter } from "../src/router.js";
 import { PreviewChannel, readPreviewMessage, type FocusRequest } from "../src/editor/preview/link.js";
 import { usePreviewFrame } from "../src/editor/preview/frame.js";
+import { writeWorkingIn } from "../src/model/workingIn.js";
 import { REFRESH_MS } from "../src/editor/session.js";
 import { FOLD_KEY } from "../src/pages/preview/FullScreenPreview.js";
 import { adminReturnPath, readFullScreenSearch } from "../src/editor/preview/fullScreen.js";
@@ -95,6 +96,9 @@ class Cms {
   onWrite: ((id: string, heading: string | undefined) => Answer | undefined | Promise<Answer | undefined>) | null = null;
   /** The answer to a request for a lease, instead of the person's own. */
   lease: Json | null = null;
+  /** The changeset's state, and whether the entries can be read, as another person leaves them. */
+  state: () => string = () => "open";
+  readable: () => boolean = () => true;
 
   constructor(leases: Json[] = []) {
     this.drafts.get(ID)!.leases = leases;
@@ -147,7 +151,7 @@ function host(options: { leases?: Json[]; operations?: string[]; leaseAnswer?: P
     }
     for (const id of [ID, ARTICLE2]) {
       if (path === `${BASE}/entries/${id}` && call.method === "PATCH") return cms.write(id, call.body as { set?: { heading?: string }; baseRevision: number });
-      if (path === `${BASE}/entries/${id}` && call.method === "GET") return { status: 200, body: cms.read(id) };
+      if (path === `${BASE}/entries/${id}` && call.method === "GET") return cms.readable() ? { status: 200, body: cms.read(id) } : { status: 404, body: { type: "about:blank", title: "Not found", status: 404, code: "not_found", reason: "entry" } };
     }
     if (path === `${BASE}/entries/${AUTHOR}` && call.method === "GET") return { status: 200, body: author() };
     if (path.endsWith("/leases") && options.leaseAnswer) return { status: 200, body: await options.leaseAnswer };
@@ -157,7 +161,7 @@ function host(options: { leases?: Json[]; operations?: string[]; leaseAnswer?: P
     if (path.endsWith("/events")) return { status: 200, body: { items: [], next: null } };
     if (path.endsWith("/references")) return { status: 200, body: { items: [], next: null } };
     if (path === `${BASE}/changesets/${CS}` && call.method === "GET") {
-      return { status: 200, body: { id: CS, title: "Spring campaign", description: null, state: "open", kind: "named", owner: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, createdAt: "2026-11-29T08:00:00Z", updatedAt: "2026-11-29T08:00:00Z", entries: [], changes: 1, conflicts: 0, contentHash: "sha256:one", version: 1, publishAt: null, publishedAt: null, review: { state: "none", required: 0, approvals: [], rejected: null, approved: false, approvalStale: false, approvalPath: `/admin/changesets/${CS}`, history: [], authors: [] } } };
+      return { status: 200, body: { id: CS, title: "Spring campaign", description: null, state: cms.state(), kind: "named", owner: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, createdAt: "2026-11-29T08:00:00Z", updatedAt: "2026-11-29T08:00:00Z", entries: [], changes: 1, conflicts: 0, contentHash: "sha256:one", version: 1, publishAt: null, publishedAt: null, review: { state: "none", required: 0, approvals: [], rejected: null, approved: false, approvalStale: false, approvalPath: `/admin/changesets/${CS}`, history: [], authors: [] } } };
     }
     if (path === `${BASE}/preview-tokens`) {
       await options.tokenWait;
@@ -654,6 +658,87 @@ describe("an edit on the page that isn't saved, or not yet", () => {
     fireEvent.click(within(notice).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(cms.heading(ID)).toBe("Hello, far too long"));
     await waitFor(() => expect(screen.queryByTestId("unsaved-changes")).toBeNull());
+  });
+
+  it("asks before the form opens when its changeset was finished meanwhile: the typed text can't go with it", async () => {
+    const cms = new Cms();
+    const { router, iframe } = await start(cms);
+    cms.state = () => "published";
+    cms.onWrite = () => ({ status: 409, body: { type: "about:blank", title: "Refused", status: 409, code: "conflict", reason: "changesetNotOpen", detail: "The changeset is published." } });
+    type(iframe, "Hello", "Hello there");
+    fireEvent.click(await screen.findByRole("button", { name: "Resolve Heading in the editor" }));
+    const asked = await dialog();
+    expect(asked.textContent).toContain("The changeset is published.");
+    expect(location(router).pathname).toBe("/preview");
+    fireEvent.click(within(asked).getByRole("button", { name: "Discard and leave" }));
+    await waitFor(() => expect(location(router).pathname).toBe(`/entries/${ID}`));
+    await screen.findByTestId("entry-editor");
+    // Let go of: nothing of it turns up in a form opened later.
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: /Heading/ }).value).toBe("Hello");
+    expect(screen.queryByTestId("waiting-edit")).toBeNull();
+  });
+
+  it("asks on Exit to the entry's shared form while the tab works in a changeset: that form opens there instead", async () => {
+    const cms = new Cms();
+    cms.onWrite = tooLong;
+    writeWorkingIn(CS);
+    await start(cms, `/admin/preview?site=main&path=%2Fnews%2Fhello&locale=en&from=${encodeURIComponent(`/entries/${ID}?locale=en`)}`).then(({ iframe }) => type(iframe, "Hello", "Hello, far too long"));
+    await waitFor(() => expect(screen.getByTestId("fs-saving").textContent).toBe("Needs your attention"));
+    press("Exit");
+    expect((await dialog()).textContent).toContain("At most 20 characters.");
+  });
+
+  it.each([
+    ["its changeset is finished as the form opens", (cms: Cms, left: () => boolean) => (cms.state = () => (left() ? "published" : "open"))],
+    ["the entry can't be read as the form opens", (cms: Cms, left: () => boolean) => (cms.readable = () => !left())],
+  ])("shows an edit no form took, to copy or discard, when %s", async (_, change) => {
+    const cms = new Cms();
+    cms.onWrite = tooLong;
+    const { router, iframe, fake } = await start(cms);
+    change(cms, () => location(router).pathname.startsWith("/entries"));
+    type(iframe, "Hello", "Hello, far too long");
+    fireEvent.click(await screen.findByRole("button", { name: "Resolve Heading in the editor" }));
+    const notice = await screen.findByTestId("waiting-edit");
+    expect(location(router).pathname).toBe(`/entries/${ID}`);
+    expect(notice.textContent).toContain("Your edit on Hello, far too long isn't saved");
+    expect(notice.textContent).toContain("At most 20 characters.");
+    expect(await axeViolations()).toEqual([]);
+    const copied = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    fireEvent.click(within(notice).getByRole("button", { name: "Copy what isn't saved" }));
+    await waitFor(() => expect(copied).toHaveBeenCalledWith("Hello, far too long\n\nHeading: Hello, far too long"));
+    // Leaving asks; staying keeps it.
+    act(() => void router.navigate({ to: "/" }));
+    fireEvent.click(within(await dialog()).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByTestId("leave-dialog")).toBeNull());
+    fireEvent.click(within(screen.getByTestId("waiting-edit")).getByRole("button", { name: "Discard these changes" }));
+    await waitFor(() => expect(screen.queryByTestId("waiting-edit")).toBeNull());
+    act(() => void router.navigate({ to: "/" }));
+    await waitFor(() => expect(location(router).pathname).toBe("/"));
+    expect(writesOf(fake)).toHaveLength(1);
+  });
+
+  it("draws a save that didn't arrive on its page again, and copies it when leaving", async () => {
+    const cms = new Cms();
+    cms.onWrite = (id) => (id === ID ? offline() : undefined);
+    const { iframe } = await start(cms);
+    type(iframe, "Hello", "Hello there");
+    await waitFor(() => expect(status()).toContain("Not saved"));
+    await follow(iframe, "/news/elsewhere", ARTICLE2);
+    fireEvent.click(await screen.findByRole("button", { name: "Go back to Hello there" }));
+    await waitFor(() => expect(screen.getByTestId("preview-frame")).not.toBe(iframe));
+    const back = await frame();
+    await follow(back, "/news/hello", ID);
+    await waitFor(() => expect(patches(back).at(-1)).toMatchObject({ entry: ID, previous: "Hello", value: "Hello there" }));
+    press("Exit");
+    const asked = await dialog();
+    expect(within(asked).getByTestId("leave-unsaved").textContent).toBe("Heading: Not saved");
+    const copied = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    fireEvent.click(within(asked).getByRole("button", { name: "Copy what isn't saved" }));
+    await waitFor(() => expect(copied).toHaveBeenCalledWith("Hello there\n\nHeading: Hello there"));
+    fireEvent.click(within(asked).getByRole("button", { name: "Keep editing" }));
+    cms.onWrite = null;
+    type(back, "Hello there", "Hello there!");
+    await waitFor(() => expect(cms.heading(ID)).toBe("Hello there!"));
   });
 
   it("opens a conflict in the editor, with theirs and yours, where Keep yours saves what was typed", async () => {

@@ -5,7 +5,7 @@
 // something still isn't saved, the person chooses to keep editing, copy it, or discard it and go. Shared by the entry
 // editor and the picker's Create new form. Holds no rule.
 import { useBlocker } from "@tanstack/react-router";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import type { JsonValue } from "@aronia-cms/client";
 import { toMarkdown, toPlainText, type RichText } from "@aronia-cms/richtext";
@@ -17,6 +17,7 @@ import { fieldLabel, typeLabel, type FieldDef, type FieldOwner, type FormModel, 
 import { childPath, getAt, parsePath, pathOf, type Shape } from "../model/patch.js";
 import { ValuePreview } from "./fields.js";
 import { actorName } from "../model/review.js";
+import { letGo } from "./handOver.js";
 import type { ConflictView, EditorSession, EditorTarget } from "./session.js";
 
 /** An open form, as the leave check names what isn't saved in it. */
@@ -110,16 +111,106 @@ export function valueAsText(value: JsonValue | undefined): string {
   return typeof value === "string" ? value : isRichText(value) ? richTextAsMarkdown(value) : JSON.stringify(value ?? null, null, 2);
 }
 
+/** The places whose changes didn't arrive (waiting, or sent without an answer), each once. */
+function unsentPaths(session: EditorSession): string[] {
+  const { inflight, pending } = session.buffer;
+  return [...new Set([...(inflight?.changes ?? []), ...pending].map(pathOf))];
+}
+
+/** Such a place in words (an item removed here is named as it was saved). */
+function unsentLabel(session: EditorSession, model: FormModel, type: TypeDef, path: string): string {
+  const shape = session.buffer.shape;
+  return pathLabel(model, type, session.values, shape, path) || pathLabel(model, type, session.buffer.server, shape, path);
+}
+
 /** What isn't saved, as text to paste elsewhere: each place in words and the value typed there (rich text as Markdown). */
 export function unsavedText(session: EditorSession, model: FormModel, type: TypeDef): string {
   const values = session.values;
   const shape = session.buffer.shape;
   const lines = session.heldAt().map((h) => `${pathLabel(model, type, values, shape, pathOf(h.change))}: ${valueAsText(h.change.kind === "op" ? (h.change.op.op === "insert" ? h.change.op.value : null) : h.change.value)}`);
+  for (const path of unsentPaths(session)) lines.push(`${unsentLabel(session, model, type, path)}: ${valueAsText(session.valueAt(path))}`);
   for (const c of session.conflictList()) {
     const where = pathLabel(model, type, values, shape, c.path) || pathLabel(model, type, session.buffer.server, shape, c.path);
     lines.push(`${where}: ${valueAsText(c.mine)}`);
   }
   return lines.join("\n\n");
+}
+
+const noForms: readonly OpenForm[] = [];
+
+/** Copies what forms hold that isn't saved, and says so; without the clipboard it shows the text to copy by hand. */
+function useCopyUnsaved(forms: readonly OpenForm[]): { copy: () => Promise<void>; feedback: ReactNode } {
+  const { t } = useI18n();
+  const id = useId();
+  const [copied, setCopied] = useState<"no" | "yes" | "manual">("no");
+  const none = forms.length === 0;
+  useEffect(() => {
+    if (none) setCopied("no");
+  }, [none]);
+  const text = forms.map((f) => [f.title, unsavedText(f.session, f.model, f.type)].filter(Boolean).join("\n\n")).join("\n\n");
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied("yes");
+    } catch {
+      // Without the clipboard (permissions, an older browser): the text, selected, to copy by hand.
+      setCopied("manual");
+    }
+  };
+  const feedback =
+    copied === "yes" ? (
+      <p role="status" className="muted">
+        {t("editor.leave.copied")}
+      </p>
+    ) : copied === "manual" ? (
+      <div className="field">
+        <label className="field-label" htmlFor={id}>
+          {t("editor.leave.copyHere")}
+        </label>
+        <textarea id={id} className="input textarea leave-copy" readOnly value={text} rows={6} onFocus={(e) => e.currentTarget.select()} autoFocus />
+      </div>
+    ) : null;
+  return { copy, feedback };
+}
+
+/**
+ * An edit handed over from the full-screen preview that no form could take (the entry couldn't be read, or its form
+ * opened in another layer): what it holds, to copy or discard. Leaving asks about it first, and then it is gone.
+ */
+export function WaitingNotice({ form }: { form: OpenForm }) {
+  const { t } = useI18n();
+  const { session } = form;
+  useSyncExternalStore(session.subscribe, session.getVersion, session.getVersion);
+  const forms = useMemo(() => [form], [form]);
+  const { copy, feedback } = useCopyUnsaved(forms);
+  const leaving = useLeaveQuestion("leave");
+  useBlocker({
+    shouldBlockFn: async () => {
+      if (session.unsaved && !(await leaving.ask(forms))) return true;
+      letGo(session);
+      return false;
+    },
+    enableBeforeUnload: () => session.unsaved,
+  });
+  if (!session.unsaved) return leaving.dialog;
+  return (
+    <>
+      <Notice tone="danger" role="alert" testId="waiting-edit" title={form.title ? t("editor.waiting.title", { title: form.title }) : t("editor.leave.what")}>
+        <p>{t("editor.waiting.text")}</p>
+        <UnsavedList form={form} />
+        {feedback}
+        <div className="buttons">
+          <Button size="sm" icon="copy" onPress={() => void copy()}>
+            {t("editor.leave.copy")}
+          </Button>
+          <Button size="sm" variant="quiet" onPress={() => letGo(session)}>
+            {t("refused.discardAll")}
+          </Button>
+        </div>
+      </Notice>
+      {leaving.dialog}
+    </>
+  );
 }
 
 /**
@@ -142,20 +233,7 @@ export function LeaveDialog({
   onDiscard: () => void;
 }) {
   const { t } = useI18n();
-  const [copied, setCopied] = useState<"no" | "yes" | "manual">("no");
-  useEffect(() => {
-    if (!isOpen) setCopied("no");
-  }, [isOpen]);
-  const text = isOpen ? forms.map((f) => [f.title, unsavedText(f.session, f.model, f.type)].filter(Boolean).join("\n\n")).join("\n\n") : "";
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied("yes");
-    } catch {
-      // Without the clipboard (permissions, an older browser): the text, selected, to copy by hand.
-      setCopied("manual");
-    }
-  };
+  const { copy, feedback } = useCopyUnsaved(isOpen ? forms : noForms);
   return (
     <ModalOverlay
       className="modal-overlay"
@@ -181,19 +259,7 @@ export function LeaveDialog({
                 <UnsavedList form={form} />
               </Fragment>
             ))}
-            {copied === "yes" ? (
-              <p role="status" className="muted">
-                {t("editor.leave.copied")}
-              </p>
-            ) : null}
-            {copied === "manual" ? (
-              <div className="field">
-                <label className="field-label" htmlFor="leave-copy">
-                  {t("editor.leave.copyHere")}
-                </label>
-                <textarea id="leave-copy" className="input textarea leave-copy" readOnly value={text} rows={6} onFocus={(e) => e.currentTarget.select()} autoFocus />
-              </div>
-            ) : null}
+            {feedback}
           </div>
           <div className="dialog-actions">
             <Button variant="primary" onPress={onKeep} autoFocus>
@@ -217,7 +283,8 @@ function UnsavedList({ form: { session, model, type, title } }: { form: OpenForm
   const { t } = useI18n();
   const held = session.heldAt();
   const conflicts = session.conflictList();
-  if (held.length === 0 && conflicts.length === 0) return null;
+  const unsent = unsentPaths(session);
+  if (held.length === 0 && conflicts.length === 0 && unsent.length === 0) return null;
   const values = session.values;
   const shape = session.buffer.shape;
   return (
@@ -225,6 +292,11 @@ function UnsavedList({ form: { session, model, type, title } }: { form: OpenForm
       {held.map((h, i) => (
         <li key={`h${i}`}>
           <strong>{pathLabel(model, type, values, shape, pathOf(h.change))}</strong>: {h.refusal.message}
+        </li>
+      ))}
+      {unsent.map((path) => (
+        <li key={`u${path}`}>
+          <strong>{unsentLabel(session, model, type, path)}</strong>: {t("editor.save.unsaved")}
         </li>
       ))}
       {conflicts.map((c) => (

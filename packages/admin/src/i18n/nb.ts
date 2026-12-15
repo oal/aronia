@@ -424,6 +424,8 @@ export const nb: Catalog = {
   "editor.leave.copied": "Kopierte det som ikke er lagret.",
   "editor.leave.copyHere": "Det som ikke er lagret, til kopiering",
   "editor.leave.what": "Ikke lagret",
+  "editor.waiting.title": "Endringen din i {title} er ikke lagret",
+  "editor.waiting.text": "Den kunne ikke åpnes i dette skjemaet. Kopier den for å ta vare på den, eller forkast den.",
   "editor.empty": "Tom",
   "editor.yes": "Ja",
   "editor.no": "Nei",

@@ -9,9 +9,10 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { mayRun, useAccess, useAdminClient, useApp, useSessionInfo, useWorkingIn } from "../../app.js";
 import { useI18n } from "../../i18n/i18n.js";
 import type { FormModel, TypeDef } from "../../model/form.js";
-import { getAt, pathOf } from "../../model/patch.js";
+import { getAt, pathOf, same } from "../../model/patch.js";
 import { rightsFor, writes } from "../../model/rights.js";
 import { titleOf } from "../../model/title.js";
+import { FINISHED_STATES } from "../../model/workingIn.js";
 import { releaseLeaseOnExit } from "../../api.js";
 import { handedOver, handOver, isWaiting, partKey, received } from "../../editor/handOver.js";
 import { pathLabel, useLeaveQuestion, type OpenForm } from "../../editor/leave.js";
@@ -122,6 +123,7 @@ export function PageSessions({ channel, children }: { channel: PreviewChannel; c
 
   // Leaving the preview: every page's typing is written first. The entry whose form opens takes its own session along
   // (nothing of it is lost, so it isn't asked about); for the rest the person chooses, as in the editor.
+  const { api } = useApp();
   const { changeset: workingIn, follow } = useWorkingIn();
   const shared = useRef(false);
   const leaving = useLeaveQuestion("leave");
@@ -132,17 +134,23 @@ export function PageSessions({ channel, children }: { channel: PreviewChannel; c
       shared.current = false;
       const all = [...forms.current.values()];
       const search = next.search as { locale?: string; changeset?: string };
-      const opened = (form: { target: EditorTarget }) =>
+      const named = (form: { target: EditorTarget }) =>
         next.routeId === "/entries/$id" &&
         (next.params as { id?: string }).id === form.target.entry &&
         (search.changeset ?? null) === form.target.changeset &&
         (form.target.locale === null || search.locale === form.target.locale);
-      const rest = all.filter((form) => !opened(form));
       await Promise.all(all.map((form) => form.session.flush()));
+      // Its own form takes what isn't saved, if it opens there. Otherwise (the changeset was finished meanwhile, the
+      // entry can't be read, the tab works in another changeset) it is asked about like the rest.
+      const taking = all.find(named);
+      const takes =
+        taking === undefined || !taking.session.unsaved || ((taking.target.changeset !== null || toShared || workingIn === null) && (await formOpens(api, taking.target)));
+      const opened = (form: { target: EditorTarget }) => takes && form === taking;
+      const rest = all.filter((form) => !opened(form));
       if (!(await leaving.ask(rest))) return true;
       for (const form of all) {
         if (!form.session.unsaved) continue;
-        if (opened(form)) handOver(form.session);
+        if (opened(form)) handOver(form);
         else form.session.abandon();
       }
       if (toShared && workingIn !== null) follow(null);
@@ -171,6 +179,19 @@ export function PageSessions({ channel, children }: { channel: PreviewChannel; c
       {leaving.dialog}
     </PageSessionsContext.Provider>
   );
+}
+
+/** Whether the editor can open an entry's form in this layer now: the entry is read there, and its changeset isn't finished. */
+async function formOpens(api: ReturnType<typeof useApp>["api"], target: EditorTarget): Promise<boolean> {
+  try {
+    const [changeset] = await Promise.all([
+      target.changeset === null ? null : api.call("changesets.get", { changeset: target.changeset }),
+      api.call("entries.get", { entry: target.entry, locale: target.locale, changeset: target.changeset }),
+    ]);
+    return changeset === null || !FINISHED_STATES.includes(changeset.state);
+  } catch {
+    return false;
+  }
 }
 
 /** A stable callback that always runs the latest `fn`. */
@@ -306,22 +327,23 @@ function PageSession({
     onEnd: () => setEditing(null),
   });
 
-  // Text the core refused is still the page's draft here, but the site renders what is saved: a page come back to (or
-  // loaded again) is patched to it, so the person sees, and edits on, what they typed.
-  const drawHeld = useLatest(() => {
-    for (const { change } of session.heldAt()) {
-      if (change.kind !== "set" || typeof change.value !== "string" || !fields.editable.some((f) => f.path === change.path)) continue;
-      const saved = getAt(session.buffer.server, change.path, session.buffer.shape);
-      channel.patch({ entry: target.entry, locale: pageLocale, path: change.path, previous: typeof saved === "string" ? saved : "", value: change.value });
+  // Text that isn't saved (refused, on its way, or not arrived) is still the page's draft here, but the site renders what
+  // is saved: a page come back to (or loaded again) is patched to it, so the person sees, and edits on, what they typed.
+  const drawUnsaved = useLatest(() => {
+    for (const { path } of fields.editable) {
+      const saved = getAt(session.buffer.server, path, session.buffer.shape);
+      const typed = session.valueAt(path);
+      if (same(typed, saved)) continue;
+      channel.patch({ entry: target.entry, locale: pageLocale, path, previous: typeof saved === "string" ? saved : "", value: typeof typed === "string" ? typed : "" });
     }
   });
   useEffect(() => {
-    if (current) drawHeld();
-  }, [current, drawHeld]);
+    if (current) drawUnsaved();
+  }, [current, drawUnsaved]);
   const loaded = useCallback(() => {
-    drawHeld();
+    drawUnsaved();
     if (!session.dirty) void session.reread();
-  }, [session, drawHeld]);
+  }, [session, drawUnsaved]);
   const retry = useCallback(() => void session.retry(), [session]);
 
   const typed = titleOf(type, session.values);
