@@ -126,9 +126,11 @@ AGENT=1 aronia whoami --env "$CMS" --json >"$WORK/agent.json" || { cat "$WORK/ag
 [[ "$(json '[$.data.actor.client, $.data.actor.agent].join(" ")' <"$WORK/agent.json")" == "aronia-agent true" ]] || fail "an agent running the CLI isn't an agent: $(cat "$WORK/agent.json")"
 ok "an agent running the CLI acts with the agent token minted from the sign-in"
 aronia logout --env "$CMS" --json >"$WORK/logout.json" || fail "aronia logout failed"
+[[ "$(json '$.data.removed.some(r => !r.agent && r.revoked)' <"$WORK/logout.json")" == "true" ]] || fail "logout didn't revoke the sign-in: $(cat "$WORK/logout.json")"
 # On a development host the next command signs in by itself, as the local developer: never as the person who signed out.
-aronia whoami --env "$CMS" --json >"$WORK/signed-out.json" 2>/dev/null || true
-if grep -q "kari@example.com" "$WORK/signed-out.json"; then fail "the CLI is still signed in as the person after logout: $(cat "$WORK/signed-out.json")"; fi
+aronia whoami --env "$CMS" --json >"$WORK/signed-out.json" || { cat "$WORK/signed-out.json" >&2; fail "whoami after logout didn't sign in as the local developer"; }
+[[ "$(json '[$.data.actor.id, $.data.actor.client, $.data.actor.agent].join(" ")' <"$WORK/signed-out.json")" == "local-developer aronia-cli false" ]] \
+  || fail "the CLI isn't the local developer after logout: $(cat "$WORK/signed-out.json")"
 ok "aronia logout revoked the sign-in"
 
 step "The CLI signs in with a code entered on another device"
