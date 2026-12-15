@@ -382,25 +382,16 @@ internal static class DoctorCommand
                 config?.PreviewUrl is null ? $"No preview URL for the front end (preview.url in aronia.json): {Invocation.Prefix} cs preview gives a token only." : $"Preview links go to {config.PreviewUrl}.",
                 config?.PreviewUrl is null ? "add \"preview\": { \"url\": \"https://…/preview?token={token}\" } to aronia.json" : null, name);
 
-            foreach (var repo in new[] { true, false })
+            foreach (var user in new[] { false, true })
             {
-                string folder;
-                try
-                {
-                    folder = SkillCommands.Folder(context, connection, repo);
-                }
-                catch (CliProblemException)
-                {
-                    continue;
-                }
-                if (!File.Exists(Path.Combine(folder, "SKILL.md")))
+                if ((user ? SkillCommands.UserFolder(context) : SkillCommands.ProjectFolder(connection)) is not { } folder || !File.Exists(Path.Combine(folder, "SKILL.md")))
                 {
                     continue;
                 }
                 var skill = await SkillCommands.GenerateAsync(connection, root(), ct).ConfigureAwait(false);
                 var state = SkillCommands.State(folder, skill);
                 add("skill", state == "current" ? "ok" : "warning", $"The skill in {context.Display(folder)} is {state}.",
-                    state == "current" ? null : Invocation.Command($"skill install{(repo ? " --repo" : "")}{(state == "edited" ? " --force" : "")}"), name);
+                    state == "current" ? null : Invocation.Command($"skill install{(user ? " --user" : "")}{(state == "edited" ? " --force" : "")}"), name);
             }
         }
     }

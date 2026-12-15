@@ -297,7 +297,7 @@ internal static class DevCommand
         }
         else if (state == "edited")
         {
-            log.Note($"Skill: {context.Display(folder)} has local edits, so it may describe an old model. Overwrite it with {Invocation.Prefix} skill install --repo --force.");
+            log.Note($"Skill: {context.Display(folder)} has local edits, so it may describe an old model. Overwrite it with {Invocation.Prefix} skill install --force.");
         }
         return state;
     }
