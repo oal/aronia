@@ -942,12 +942,12 @@ admin's own, useful without the assistant.
   folded handle sits at the bottom left (away from the site's own badge), its state in `localStorage`
   (`aronia:preview-bar`; a browser that refuses storage keeps the bar unfolded). On a phone (under 760 px) the device
   control is gone and the site is drawn at the window's width. The bar leaves a place (`extra`) before Exit for the
-  assistant's button, empty until M22-C.
+  assistant's button, which M22-C fills (a bar drawn anew while the assistant's window has the focus leaves it there).
 - **Pointing** in the admin: `PreviewChannel.point(on)` (posted only to an overlay that names `point`, and posted
   again after the frame reloads), `pointing`, and the frame hook's `onPoint`, which gets the region pointed at (an
   `aronia:focus`, not handled as a focus) or `null` when pointing ends without one: Escape on the page (the overlay posts
   `aronia:point` with `on: false` to the admin), or a new page whose overlay doesn't point. Pointing outlives a Reload
-  or a new frame: the next page's `aronia:ready` is asked again. Nothing in M22-A turns it on; M22-C's panel will.
+  or a new frame: the next page's `aronia:ready` is asked again. Nothing in M22-A turns it on; M22-C's panel does (its **Point**, [below](#the-assistant-m22)).
 - Tests: `test/full-screen.test.tsx` (route, bar, focus, folding, Exit, following, the formless session taking an
   edit, leases, Norwegian, phones, the editor's entry point, pointing), `@aronia-cms/preview`'s `test/point.test.ts`;
   stories for the bar and the page; `m22aFlow` in `scripts/admin-shots.mjs` (`E2E_ONLY=m22a`), screenshots in
@@ -955,7 +955,7 @@ admin's own, useful without the assistant.
 
 ## The assistant (M22)
 
-*M22-B's panel is built; full screen and pointing are M22-C.* The admin's side of the assistant in [08](08-agents.md#the-admin-assistant-m22). Shown only when
+*Built (M22-B's panel, M22-C's full screen and pointing).* The admin's side of the assistant in [08](08-agents.md#the-admin-assistant-m22). Shown only when
 the host has it on (`aronia-config`'s `assistant`: the models' names, the budget unit) and `access.mine` lists
 `assistant.use`. No rule lives here: the panel shows what the turns' events say.
 
@@ -1026,6 +1026,58 @@ turn that failed before answering shown one by one; `AssistantProvider.tsx` runs
   answer once it is complete. A finished or empty changeset is left without asking on **New conversation**.
 - The `m22b` flow in `e2e-admin.sh` runs the panel on the real host with a scripted model on loopback
   (`scripts/assistant-model.mjs`, OpenAI's protocol); the `m22` flow above, with full screen, is M22-C's.
+
+*As built (M22-C, full screen and pointing):* `assistant/pointing.ts` (`usePointing`, the pointed element and what the
+turn's context carries of it), the panel's `variant="window"`, and `pages/preview/FullScreenPreview.tsx`. Where it differs
+from the above or says more:
+
+- **The window.** The bar's **Assistant** button (before Exit, which stays last) opens the panel as a window over the
+  site's top right corner (380 px wide, at most 620 px tall), moved to the top left and folded to its head from its own
+  head, both remembered per browser (`aronia:assistant-window`). On a phone (under 760 px) it is a sheet along the bottom
+  (62% of the height) that shrinks to its head and the pointing line while the person points, so the page shows. It is
+  drawn beside the full screen rather than in it, so when the preview switches layers the window, its conversation and
+  the focus stay. Opening it there moves the focus to its box; a full screen opened while the panel was already open
+  (from the editor) leaves the focus on the bar, as M22-A says.
+- **Point** is a button above the box wherever a page with a preview offers a pointer: the full screen, and the editor's
+  pane (whose page the panel can point at while the pane is shown; a hidden sheet's pane still offers it). It turns
+  pointing on through the frame's channel (`PreviewChannel.point`); the panel says what to do and offers **Stop
+  pointing**; Escape in the panel ends pointing before it closes the panel, and Escape on the page ends it there. An
+  overlay that doesn't name `point` leaves the button disabled with "This page can't be pointed at." While pointing,
+  **Stop pointing** has the focus, and the focus goes back to the box when pointing ends. The region clicked needs the
+  person's activation (`navigator.userActivation`) but not the frame's focus, unlike every other `aronia:focus`: the
+  overlay keeps the press before the click from the page while pointing, which keeps the focus out of the frame too.
+- **The pointed element** is read when it comes back: the field's label (walking objects, components and lists by key in
+  the model) and the entry's title, and the value from the page's editor session when it is the page's entry (the
+  full screen's formless session, the editor's form, so what is typed and not yet saved is what is sent), else from
+  `entries.get` at the layer shown. It shows as a chip above the box ("*Heading* on *Spring sale*", the remove button
+  named after it), and the focus comes back to the box. It goes with the next message (`pointed`: `entry`, `locale`,
+  `path`, `field`, `title` and `value`) and the chip goes with it; a message refused before its turn started gets the
+  chip back with its words. A field the manifest marks `personalData` goes with `withheld: true` and no value unless the
+  host sends personal data (`aronia-config`'s `assistant.personalData`, from `Aronia:Assistant:SendPersonalData`; the
+  chip says the value stays here); a value longer than 8 000 characters as JSON goes as `valueTooLong`. The person's
+  message in the log says what it was sent pointing at (read from the turn's context in the conversation).
+- **Context** in full screen adds `page` (`site`, `path`, `locale`, `entry`) and the layer shown, and the page's entry as
+  the open entry (its session links to the assistant as the form does: a `wrote` event for it at the layer shown reads
+  it again).
+- **Following the changeset.** Any write the assistant makes in another layer than the one shown (the first write's new
+  changeset, or a chosen one) replaces the address's `layer` with it: the frame gets a token for that changeset and
+  shows the same page; writes in the layer shown reach the page through its stream's `change` event, as before. A new
+  changeset starts from what is published, not from the shared drafts: pointed at in the shared drafts, a value with an
+  unpublished change there is not what the changeset holds (a write of the published value changes nothing, and the
+  page then shows the changeset without the shared draft's change). The **Work in it** offer isn't made where the page
+  already shows the changeset.
+- **Work in** is offered on the empty conversation (no **Options** behind it): **A new changeset** (the default) or an
+  open changeset from `changesets.list`, with the note about authorship and approvals; the choice is the conversation's
+  `changeset` from the first turn on, checked by the host on every write. **New conversation** leaves a chosen changeset
+  as it is (it never offers to abandon it), and a chosen changeset never offers **Work in it** (no `changeset` event).
+- Tests: `test/assistant-full-screen.test.tsx` (the window, focus, Point on and off, Escape, a page that can't point,
+  the chip and its removal, the context sent with the value, a nested field and another entry, personal data both ways,
+  the refused message getting its chip back, following the changeset, re-reading the page's entry, Work in, the window's
+  side and fold, Norwegian, the editor's pane); stories for the window, pointing, the chip (with personal data), a page
+  that can't point and a chosen changeset, and the full screen with the assistant; the `m22` flow in `e2e-admin.sh`
+  (`E2E_ONLY=m22`), screenshots in `artifacts/admin-shots/m22-c/`.
+- **Fixes from verifying M22-B:** the context's `layer` is the open entry's own when there is one (its shared draft was
+  sent as the tab's working changeset).
 
 ## Content
 

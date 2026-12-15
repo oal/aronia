@@ -6,7 +6,10 @@
 // the page as the editor's form does (`usePageEdits`: `set`, autosave as patches, the core's leases, history and
 // conflicts); its lease is taken when the person first edits on the page. A region of another entry clicked there (a
 // link's with Alt-click) offers Edit {title}. Nothing else of the admin is drawn (the shell leaves this route bare).
-// Holds no rule.
+// With the assistant (M22-C) the bar has its button, and its panel is a window over the site's corner (a sheet on a
+// phone): its Point points at the page through the frame's channel, each turn says which page is shown and in which
+// layer, and the preview follows the conversation's changeset (a write the assistant makes in another layer than the
+// one shown switches the address's layer to it, so the page shows its changes as they land). Holds no rule.
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -29,6 +32,10 @@ import { usePageEdits } from "../../editor/preview/pageEdits.js";
 import { PreviewStage } from "../../editor/preview/PreviewPane.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { PreviewBar } from "./PreviewBar.js";
+import { AssistantButton, AssistantPanel } from "../../assistant/AssistantPanel.js";
+import { useAssistantIfAny, useAssistantLink } from "../../assistant/AssistantProvider.js";
+import { usePointing } from "../../assistant/pointing.js";
+import type { JsonObject } from "../../assistant/wire.js";
 
 /** Where the bar's fold is remembered (per browser). */
 export const FOLD_KEY = "aronia:preview-bar";
@@ -74,7 +81,21 @@ export function FullScreenPreviewPage({ search }: { search: FullScreenSearch }) 
       </main>
     );
   }
-  return <FullScreen key={`${search.site}|${search.layer ?? ""}`} search={search} site={search.site} template={template} channel={channel} />;
+  return <WithAssistant search={search} site={search.site} template={template} channel={channel} />;
+}
+
+/**
+ * The full screen and, beside it (outside the part drawn anew for each layer, so a switch to the assistant's changeset
+ * keeps the conversation's window as it is), the assistant's window with the page shown as its context.
+ */
+function WithAssistant({ search, site, template, channel }: { search: FullScreenSearch; site: string; template: string; channel: PreviewChannel }) {
+  const [page, setPage] = useState<JsonObject | null>(null);
+  return (
+    <>
+      <FullScreen key={`${site}|${search.layer ?? ""}`} search={search} site={site} template={template} channel={channel} onContext={setPage} />
+      <AssistantPanel variant="window" {...(page ? { context: page } : {})} />
+    </>
+  );
 }
 
 /** What the page's editor session tells the view: the fields the page may edit, its edits, and what to show. */
@@ -86,9 +107,11 @@ interface PageEditing {
   title: string;
   editing: string | null;
   state: SaveState | null;
+  /** The entry's type and its values as the session holds them now (what the person pointed at is read from them). */
+  read: () => { type: string; values: JsonObject; title: string | null };
 }
 
-function FullScreen({ search, site, template, channel }: { search: FullScreenSearch; site: string; template: string; channel: PreviewChannel }) {
+function FullScreen({ search, site, template, channel, onContext }: { search: FullScreenSearch; site: string; template: string; channel: PreviewChannel; onContext: (context: JsonObject | null) => void }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api, resolvePreview } = useApp();
@@ -128,6 +151,19 @@ function FullScreen({ search, site, template, channel }: { search: FullScreenSea
     fields: page?.fields ?? null,
     onEdit: (edit, active) => pageRef.current?.onEdit(edit, active),
     onPageLoad: () => pageRef.current?.endEdit(),
+    onPoint: (focus) => pointRef.current(focus),
+  });
+  // Pointing for the assistant (M22-C): the region pointed at, read from the page's session when it is the page's entry.
+  const pointRef = useRef<(focus: FocusRequest | null) => void>(() => undefined);
+  pointRef.current = usePointing({
+    channel,
+    ready: frame.ready,
+    showing: frame.showing,
+    changeset,
+    valuesOf: (entry, at) => {
+      const now = pageRef.current;
+      return now !== null && now.entry === entry && (at === null || placeLocaleRef.current === null || at === placeLocaleRef.current) ? now.read() : null;
+    },
   });
   const fit = useDeviceFit(phone || device === "desktop" ? null : DEVICE_PIXELS[device], frame.src);
 
@@ -139,6 +175,8 @@ function FullScreen({ search, site, template, channel }: { search: FullScreenSea
     queryFn: () => resolvePreview(site, path, frame.secret!, linkLocale),
   });
   const placeLocale = place.data?.locale ?? null;
+  const placeLocaleRef = useRef(placeLocale);
+  placeLocaleRef.current = placeLocale;
   useEffect(() => {
     if (placeLocale !== null && placeLocale !== locale) replaceSearch({ locale: placeLocale });
   }, [placeLocale, locale, replaceSearch]);
@@ -170,6 +208,23 @@ function FullScreen({ search, site, template, channel }: { search: FullScreenSea
   });
 
   const title = page?.title ?? shownEntry?.sys.title ?? null;
+
+  // The assistant's context: the page shown, in which layer (08: context from the admin).
+  const shownPath = frame.current ?? path;
+  useEffect(() => {
+    const context: JsonObject = { layer: changeset ?? "shared", page: { site, path: shownPath, ...(placeLocale ? { locale: placeLocale } : {}), ...(entryId ? { entry: entryId } : {}) } };
+    onContext(context);
+  }, [onContext, changeset, site, shownPath, placeLocale, entryId]);
+  useEffect(() => () => onContext(null), [onContext]);
+  // The preview follows the conversation's changeset: a write the assistant makes in another layer shows that layer.
+  const assistant = useAssistantIfAny();
+  const subscribeWrites = assistant?.subscribeWrites;
+  useEffect(() => {
+    if (!subscribeWrites) return;
+    return subscribeWrites((write) => {
+      if (write.changeset !== null && write.changeset !== changeset) replaceSearch({ layer: write.changeset });
+    });
+  }, [subscribeWrites, changeset, replaceSearch]);
   useDocumentTitle(title ? t("fullScreen.heading", { title }) : t("preview.title"));
   const editAt = (to: { entry: string; locale: string | null; field?: string }) =>
     void navigate({ to: "/entries/$id", params: { id: to.entry }, search: { ...(to.locale ? { locale: to.locale } : {}), ...(changeset ? { changeset } : {}), ...(to.field ? { field: to.field } : {}) } });
@@ -217,6 +272,7 @@ function FullScreen({ search, site, template, channel }: { search: FullScreenSea
         saving={saving}
         onOpenTab={frame.secret && frame.src ? frame.openInTab : null}
         onExit={exit}
+        extra={<AssistantButton inBar />}
         folded={folded}
         onFold={(next) => {
           setFolded(next);
@@ -305,9 +361,21 @@ function PageSession({ initial, type, model, target, channel, onChange }: { init
   const title = typed !== null && typed.trim().length > 0 ? typed : (session.sys.title ?? t("entry.untitled"));
   const report = useLatest(onChange);
   const state = edited ? session.state : null;
+  const read = useCallback(() => ({ type: type.key, values: session.values, title: titleOf(type, session.values) ?? session.sys.title ?? null }), [session, type]);
   useEffect(() => {
-    report({ entry: target.entry, fields, onEdit, endEdit, title, editing, state });
-  }, [report, target.entry, fields, onEdit, endEdit, title, editing, state]);
+    report({ entry: target.entry, fields, onEdit, endEdit, title, editing, state, read });
+  }, [report, target.entry, fields, onEdit, endEdit, title, editing, state, read]);
+  // The assistant (M22): the page's entry goes into each turn's context, and its writes to it at this layer make the
+  // session read the draft again (what is being edited on the page is kept and rebased, as in the form).
+  const reread = useCallback(
+    () =>
+      api
+        .call("entries.get", { entry: target.entry, locale: target.locale, changeset: target.changeset })
+        .then((entry) => session.refreshed(entry))
+        .catch(() => undefined),
+    [api, session, target.entry, target.locale, target.changeset],
+  );
+  useAssistantLink({ entry: target.entry, type: type.key, locale: target.locale, changeset: target.changeset }, () => void reread());
   useEffect(() => () => report(null), [report]);
   return null;
 }

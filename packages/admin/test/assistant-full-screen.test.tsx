@@ -1,0 +1,476 @@
+// M22-C, the assistant in the full-screen preview against the fake host (docs/spec/13-admin.md#the-assistant-m22): the
+// bar's button opening the window over the site; Point turning pointing on through `aronia:point`, the region pointed at
+// becoming a chip with its field and entry, the value from the page's session (left out for personal data), sent with
+// the next message's context beside the page and layer, then cleared; Escape and Stop pointing; a page that can't be
+// pointed at; clearing the chip; the preview following the conversation's changeset as the assistant writes; working in
+// an open changeset the person chose; the window's side and fold; and the pointing helpers.
+import { RouterProvider } from "@tanstack/react-router";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { axeViolations, fakeHost, servicesFor, type Call, type Json } from "./harness.js";
+import { accessOf, FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
+import { gate, scriptTurn, turnAnswer } from "../testing/assistantScript.js";
+import { memoryRouter } from "../src/router.js";
+import { readForm } from "../src/model/form.js";
+import { fieldAtPath, MAX_POINTED_VALUE, pointedContext } from "../src/assistant/pointing.js";
+import { pointedIn, storageKey, transcript } from "../src/assistant/conversation.js";
+import { WINDOW_KEY } from "../src/assistant/AssistantPanel.js";
+
+const BASE = "/api/authoring/v1";
+const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
+const AUTHOR = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e99";
+const CS = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9c01";
+const MINE = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9c02";
+const PREVIEW = "https://www.example.com/__aronia/preview?path=/#token={token}";
+const SITE_ORIGIN = "https://www.example.com";
+const USER = "ola@example.com";
+const url = (call: Call) => new URL(call.path, "https://cms.example.com");
+const pathOf = (call: Call) => url(call).pathname;
+
+const manifest: Json = {
+  types: [
+    {
+      key: "article",
+      name: "Article",
+      label: "Article",
+      kind: "page",
+      localized: true,
+      titleField: "heading",
+      route: { pattern: "/news/{slug}" },
+      fields: [
+        { key: "slug", kind: "slug", builtIn: true, required: true, localized: true, nullable: false },
+        { key: "heading", kind: "text", label: "Heading", required: true, localized: true },
+        { key: "summary", kind: "text", label: "Summary", localized: true, nullable: true },
+        { key: "hero", kind: "component", label: "Hero", components: ["hero"], nullable: true },
+      ],
+    },
+    { key: "hero", kind: "component", name: "Hero", label: "Hero", fields: [{ key: "headline", kind: "text", label: "Hero headline" }] },
+    {
+      key: "author",
+      kind: "entry",
+      name: "Author",
+      label: "Author",
+      titleField: "name",
+      fields: [
+        { key: "name", kind: "text", label: "Name", required: true },
+        { key: "email", kind: "text", label: "Email", personalData: true },
+      ],
+    },
+  ],
+  objects: [],
+  enums: [],
+  labels: {},
+};
+
+const operations = ["access.mine", "changesets.get", "changesets.list", "entries.find", "entries.get", "entries.update", "entries.whereUsed", "drafts.lease", "preview.createToken", "schema.get", "sites.list", "sites.tree"];
+const permissions = ["content.read", "content.write", "content.publish", "assistant.use"];
+
+function article(heading: string): Json {
+  return {
+    id: ID,
+    type: "article",
+    locale: "en",
+    sys: { site: "main", version: null, revision: 2, status: "published", title: heading, url: "/news/hello", locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: [] },
+    fields: { slug: "hello", heading, summary: "A long summary.", hero: { key: "h1", type: "hero", fields: { headline: "Spring is here" } } },
+  };
+}
+
+function changesetView(id: string, title: string): Json {
+  return { id, title, description: null, state: "open", kind: "named", owner: { kind: "user", id: USER, client: null, name: "Ola Nordmann" }, createdAt: "2026-11-29T08:00:00Z", updatedAt: "2026-11-29T08:00:00Z", entries: [{ id: ID, type: "article", title: "Hello", created: false, parts: [], changes: [{ kind: "update", locale: "en" }] }], changes: 1, conflicts: 0, contentHash: "sha256:one", version: 1, publishAt: null, publishedAt: null, review: { state: "none", required: 0, approvals: [], rejected: null, approved: false, approvalStale: false, approvalPath: null, history: [], authors: [] } };
+}
+
+interface Options {
+  turn?: (call: Call) => { status: 200; events: never[] } | ReturnType<typeof turnAnswer>;
+}
+
+function host(options: Options = {}) {
+  const tokens: Json[] = [];
+  const fake = fakeHost(async (call) => {
+    const path = pathOf(call);
+    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations, permissions }) };
+    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
+    if (path === `${BASE}/assistant`) return { status: 200, body: { on: true, off: null, models: ["default"], defaultModel: "default", budget: null } };
+    if (path === `${BASE}/assistant/turns` && options.turn) return options.turn(call);
+    if (path === "/api/query/v1/sites/main/resolve") {
+      return { status: 200, body: { kind: "entry", entry: { id: ID, type: "article", locale: "en", sys: {}, fields: {} }, route: { site: "main", locale: "en", path: "/news/hello" }, breadcrumbs: [], meta: { cacheTags: [] } } };
+    }
+    if (path === `${BASE}/entries/${ID}` && call.method === "GET") return { status: 200, body: article("Hello") };
+    if (path === `${BASE}/entries/${AUTHOR}` && call.method === "GET") {
+      return { status: 200, body: { id: AUTHOR, type: "author", locale: null, sys: { site: null, version: null, revision: 1, status: "published", title: "Ingrid", url: null, createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] }, fields: { name: "Ingrid", email: "ingrid@example.com" } } };
+    }
+    if (path === `${BASE}/changesets/${CS}` && call.method === "GET") return { status: 200, body: changesetView(CS, "Assistant: Make the heading shorter") };
+    if (path === `${BASE}/changesets/${MINE}` && call.method === "GET") return { status: 200, body: changesetView(MINE, "Spring campaign") };
+    if (path === `${BASE}/changesets` && call.method === "GET") return { status: 200, body: { items: [changesetView(MINE, "Spring campaign")], next: null } };
+    if (path.endsWith("/events")) return { status: 200, body: { items: [], next: null } };
+    if (path.endsWith("/references")) return { status: 200, body: { items: [], next: null } };
+    if (path.endsWith("/leases")) return { status: 200, body: { entry: ID, locale: "en", changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
+    if (path.endsWith("/leases/release")) return { status: 200, body: { released: true } };
+    if (path === `${BASE}/preview-tokens`) {
+      tokens.push(call.body);
+      return { status: 201, body: { token: { id: "t1", kind: "preview", name: "Preview", display: "arp_abc…", user: null, client: null, agent: false, scopes: [], roles: [], site: "main", createdAt: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:15:00Z", lastUsedAt: null, revokedAt: null }, secret: `arp_${tokens.length}abcdefghijklmnop` } };
+    }
+    return undefined;
+  });
+  return { fake, tokens };
+}
+
+function open(fake: ReturnType<typeof fakeHost>, path: string, config: { personalData?: boolean } = {}) {
+  const router = memoryRouter(path);
+  const services = servicesFor(fake, { previewUrl: PREVIEW, assistant: { models: ["default"], budget: false, personalData: config.personalData === true } });
+  render(
+    <FakeAdmin services={services} queries={testQueryClient()}>
+      <RouterProvider router={router} />
+    </FakeAdmin>,
+  );
+  return router;
+}
+
+interface SiteWindow {
+  postMessage: ReturnType<typeof vi.fn>;
+}
+const windows = new WeakMap<HTMLIFrameElement, SiteWindow>();
+
+async function frame(): Promise<HTMLIFrameElement> {
+  const iframe = await screen.findByTestId<HTMLIFrameElement>("preview-frame");
+  if (!windows.has(iframe)) {
+    const site: SiteWindow = { postMessage: vi.fn() };
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, get: () => site });
+    windows.set(iframe, site);
+  }
+  return iframe;
+}
+const siteOf = (iframe: HTMLIFrameElement) => windows.get(iframe)!;
+
+/** A message from the site; a focus follows a click in the frame unless `inFrame` is false (pointing keeps the press, and so the focus, from the page). */
+function fromSite(iframe: HTMLIFrameElement, data: Json, inFrame = true) {
+  act(() => {
+    if (inFrame && (data as { type?: unknown }).type === "aronia:focus") iframe.focus();
+    window.dispatchEvent(new MessageEvent("message", { data, origin: SITE_ORIGIN, source: siteOf(iframe) as unknown as Window }));
+  });
+}
+
+const ready = (features = ["stega", "patch", "edit", "point"]): Json => ({ type: "aronia:ready", version: 2, path: "/news/hello", features });
+const at = (layer: string) => `/admin/preview?site=main&layer=${layer}&path=%2Fnews%2Fhello&locale=en`;
+const turns = (fake: { calls: Call[] }) => fake.calls.filter((c) => pathOf(c) === `${BASE}/assistant/turns`);
+
+/** The full screen at the article with its overlay listening, and the assistant's window opened from the bar. */
+async function openWindow(layer = "shared", features?: string[], config: { personalData?: boolean } = {}, options: Options = {}) {
+  const { fake, tokens } = host(options);
+  const router = open(fake, at(layer), config);
+  const iframe = await frame();
+  fromSite(iframe, ready(features));
+  // The page's entry is read before pointing at it reads its values from the session.
+  await waitFor(() => expect(screen.getByTestId("fs-title").textContent).toBe("Hello"));
+  fireEvent.click(await screen.findByTestId("assistant-button"));
+  const panel = await screen.findByTestId("assistant-panel");
+  return { fake, tokens, router, iframe, panel };
+}
+
+async function point(iframe: HTMLIFrameElement, path = "heading", entry = ID, locale = "en") {
+  fireEvent.click(await screen.findByTestId("assistant-point"));
+  await waitFor(() => expect(siteOf(iframe).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: 2, on: true }, SITE_ORIGIN));
+  fromSite(iframe, { type: "aronia:focus", version: 2, entry, locale, path }, false);
+  return screen.findByTestId("assistant-pointed");
+}
+
+beforeEach(() => (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width: 1440, height: 900 }));
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+  localStorage.clear();
+});
+
+describe("the assistant in full screen", () => {
+  it("opens from the bar as a window over the site, focus in its box; Escape closes it with focus back on the button", async () => {
+    const { panel } = await openWindow();
+    const bar = screen.getByRole("toolbar", { name: "Preview" });
+    const button = within(bar).getByTestId("assistant-button");
+    // The assistant's button sits before Exit, which stays last.
+    expect(within(bar).getAllByRole("button").at(-1)!.textContent).toBe("Exit");
+    expect(within(bar).getAllByRole("button").at(-2)).toBe(button);
+    expect(panel.getAttribute("data-variant")).toBe("window");
+    expect(panel.getAttribute("data-side")).toBe("right");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("assistant-box")));
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.keyDown(screen.getByTestId("assistant-box"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("assistant-panel")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("assistant-button")));
+  });
+
+  it("leaves the focus on the bar when the full screen opens with the window already open", async () => {
+    // The panel opened on Home, then the full screen opened in the same page: the window is open there too.
+    const { fake } = host();
+    const router = open(fake, "/admin/");
+    fireEvent.click(await screen.findByTestId("assistant-button"));
+    await screen.findByTestId("assistant-panel");
+    await act(() => router.navigate({ href: at("shared") }));
+    await frame();
+    const bar = await screen.findByRole("toolbar", { name: "Preview" });
+    expect((await screen.findByTestId("assistant-panel")).getAttribute("data-variant")).toBe("window");
+    expect(bar.contains(document.activeElement)).toBe(true);
+  });
+
+  it("points at a region of the page: the chip names its field and entry, and the next message carries it with the page and the value", async () => {
+    const hold = gate();
+    const script = scriptTurn([], { person: "Make it shorter", parts: [{ say: "Shorter it is." }], hold: { after: 1, until: hold.until } });
+    const { fake, iframe, panel } = await openWindow("shared", undefined, {}, { turn: () => turnAnswer(script) });
+    const pointButton = within(panel).getByTestId("assistant-point");
+    expect(pointButton.textContent).toBe("Point");
+    fireEvent.click(pointButton);
+    // Pointing is on: the overlay was asked, and the panel says what to do.
+    expect(siteOf(iframe).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: 2, on: true }, SITE_ORIGIN);
+    expect((await within(panel).findByTestId("assistant-pointing")).textContent).toContain("Click something on the page");
+    expect(panel.getAttribute("data-pointing")).toBe("true");
+    // Stop pointing takes the focus from the Point button it replaced.
+    expect(document.activeElement).toBe(within(panel).getByTestId("assistant-point-stop"));
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "heading" });
+    const chip = await within(panel).findByTestId("assistant-pointed");
+    expect(chip.textContent).toContain("Heading on Hello");
+    expect(panel.getAttribute("data-pointing")).toBeNull();
+    // The focus comes back to the box to ask about it.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("assistant-box")));
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Make it shorter" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await waitFor(() => expect(turns(fake)).toHaveLength(1));
+    const context = (turns(fake)[0]!.body as { context: { [key: string]: Json } }).context;
+    expect(context["route"]).toBe("/admin/preview");
+    expect(context["layer"]).toBe("shared");
+    expect(context["page"]).toEqual({ site: "main", path: "/news/hello", locale: "en", entry: ID });
+    expect(context["entry"]).toBe(ID);
+    expect(context["pointed"]).toEqual({ entry: ID, locale: "en", path: "heading", field: "Heading", title: "Hello", value: "Hello" });
+    // Sent: the chip goes with the message, which says what it pointed at.
+    expect(within(panel).queryByTestId("assistant-pointed")).toBeNull();
+    expect((await within(panel).findByTestId("assistant-person-pointed")).textContent).toContain("Heading on Hello");
+    hold.release();
+    await within(panel).findByText("Shorter it is.");
+  });
+
+  it("reads a nested field's label and value, and another entry's from entries.get at the layer", async () => {
+    const { fake, iframe, panel } = await openWindow(CS);
+    expect((await point(iframe, "hero.headline")).textContent).toContain("Hero headline on Hello");
+    const chip = await point(iframe, "name", AUTHOR, "");
+    await waitFor(() => expect(chip.textContent).toContain("Name on Ingrid"));
+    expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${AUTHOR}` && url(c).searchParams.get("changeset") === CS)).toBe(true);
+    void panel;
+  });
+
+  it("leaves a personal data field's value out unless the host sends personal data", async () => {
+    const turn = () => turnAnswer(scriptTurn([], { person: "Who is this?", parts: [{ say: "An author." }] }));
+    const first = await openWindow("shared", undefined, {}, { turn });
+    const chip = await point(first.iframe, "email", AUTHOR, "");
+    await waitFor(() => expect(chip.textContent).toContain("Email on Ingrid"));
+    expect(chip.textContent).toContain("Its value stays here");
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Who is this?" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await waitFor(() => expect(turns(first.fake)).toHaveLength(1));
+    const pointed = (turns(first.fake)[0]!.body as { context: { pointed: { [key: string]: Json } } }).context.pointed;
+    expect(pointed["withheld"]).toBe(true);
+    expect(pointed).not.toHaveProperty("value");
+    expect(JSON.stringify(turns(first.fake)[0]!.body)).not.toContain("ingrid@example.com");
+    cleanup();
+    sessionStorage.clear();
+    const second = await openWindow("shared", undefined, { personalData: true }, { turn });
+    await point(second.iframe, "email", AUTHOR, "");
+    await waitFor(() => expect(screen.getByTestId("assistant-pointed").textContent).not.toContain("Its value stays here"));
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Who is this?" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await waitFor(() => expect(turns(second.fake)).toHaveLength(1));
+    expect((turns(second.fake)[0]!.body as { context: { pointed: { value: Json } } }).context.pointed.value).toBe("ingrid@example.com");
+  });
+
+  it("ends pointing with Escape in the panel without closing it, and with Stop pointing; an end from the page too", async () => {
+    const { iframe, panel } = await openWindow();
+    fireEvent.click(within(panel).getByTestId("assistant-point"));
+    await within(panel).findByTestId("assistant-pointing");
+    fireEvent.keyDown(screen.getByTestId("assistant-box"), { key: "Escape" });
+    await waitFor(() => expect(within(panel).queryByTestId("assistant-pointing")).toBeNull());
+    expect(siteOf(iframe).postMessage).toHaveBeenLastCalledWith({ type: "aronia:point", version: 2, on: false }, SITE_ORIGIN);
+    expect(screen.getByTestId("assistant-panel")).toBe(panel);
+    fireEvent.click(within(panel).getByTestId("assistant-point"));
+    fireEvent.click(await within(panel).findByTestId("assistant-point-stop"));
+    await waitFor(() => expect(within(panel).queryByTestId("assistant-pointing")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId("assistant-box"));
+    // Escape on the page: the overlay says so.
+    fireEvent.click(within(panel).getByTestId("assistant-point"));
+    await within(panel).findByTestId("assistant-pointing");
+    fromSite(iframe, { type: "aronia:point", version: 2, on: false });
+    await waitFor(() => expect(within(panel).queryByTestId("assistant-pointing")).toBeNull());
+    // Nothing pointed at: no chip.
+    expect(within(panel).queryByTestId("assistant-pointed")).toBeNull();
+  });
+
+  it("says when the page can't be pointed at", async () => {
+    const { panel } = await openWindow("shared", ["stega", "patch", "edit"]);
+    const button = within(panel).getByTestId("assistant-point");
+    expect(button.hasAttribute("disabled") || button.getAttribute("aria-disabled") === "true" || button.hasAttribute("data-disabled")).toBe(true);
+    expect(within(panel).getByTestId("assistant-point-cant").textContent).toBe("This page can't be pointed at.");
+  });
+
+  it("removes the chip, and then sends nothing pointed at", async () => {
+    const { fake, iframe, panel } = await openWindow("shared", undefined, {}, { turn: () => turnAnswer(scriptTurn([], { person: "Hi", parts: [{ say: "Hello." }] })) });
+    await point(iframe);
+    fireEvent.click(within(panel).getByRole("button", { name: "Remove Heading on Hello" }));
+    expect(within(panel).queryByTestId("assistant-pointed")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("assistant-box"));
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Hi" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await waitFor(() => expect(turns(fake)).toHaveLength(1));
+    expect((turns(fake)[0]!.body as { context: { [key: string]: Json } }).context).not.toHaveProperty("pointed");
+  });
+
+  it("puts the chip back when the message is refused before its turn starts", async () => {
+    const { iframe, panel } = await openWindow("shared", undefined, {}, {
+      turn: () => ({ status: 429, body: { type: "about:blank", title: "Too many", status: 429, code: "rate_limited", reason: "budgetSpent", detail: "Spent." } }) as never,
+    });
+    await point(iframe);
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Shorter" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await waitFor(() => expect((screen.getByTestId("assistant-box") as HTMLTextAreaElement).value).toBe("Shorter"));
+    expect((await within(panel).findByTestId("assistant-pointed")).textContent).toContain("Heading on Hello");
+  });
+
+  it("follows the conversation's changeset: the assistant's first write switches the preview to its layer, keeping the window", async () => {
+    const script = scriptTurn([], {
+      person: "Make the heading shorter",
+      changeset: { id: CS, title: "Assistant: Make the heading shorter", made: true },
+      parts: [{ call: { id: "c1", tool: "update_entry", input: { entry: ID, locale: "en", set: { heading: "Hi" } }, result: { entry: { id: ID, sys: { title: "Hi" } } }, wrote: { entry: ID, locale: "en" } } }, { say: "Done." }],
+    });
+    const { fake, tokens, router, panel } = await openWindow("shared", undefined, {}, { turn: () => turnAnswer(script) });
+    expect(tokens).toEqual([{ site: "main", shared: true }]);
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Make the heading shorter" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await waitFor(() => expect((router.state.location.search as { layer?: string }).layer).toBe(CS));
+    // A token for the changeset's stack, the frame at the same page, the bar naming the changeset.
+    await waitFor(() => expect(tokens.at(-1)).toEqual({ site: "main", changesets: [CS] }));
+    await waitFor(() => expect(within(screen.getByRole("toolbar", { name: "Preview" })).getByText("Assistant: Make the heading shorter")).toBeTruthy());
+    expect((router.state.location.search as { path?: string }).path).toBe("/news/hello");
+    // The window stayed, with its conversation and the focus.
+    expect(screen.getByTestId("assistant-panel")).toBe(panel);
+    await within(panel).findByText("Done.");
+    expect(panel.contains(document.activeElement)).toBe(true);
+    // The page already shows the changeset, so the editor's offer to work in it isn't made here.
+    expect(within(panel).queryByTestId("assistant-switch")).toBeNull();
+    expect(JSON.parse(sessionStorage.getItem(storageKey(USER))!).changeset.id).toBe(CS);
+    void fake;
+  });
+
+  it("re-reads the page's entry when the assistant writes it at the layer shown", async () => {
+    const script = scriptTurn([], {
+      person: "Shorter",
+      changeset: { id: CS, title: "Assistant: Shorter" },
+      parts: [{ call: { id: "c1", tool: "update_entry", input: { entry: ID }, result: {}, wrote: { entry: ID, locale: "en" } } }, { say: "Done." }],
+    });
+    const { fake } = await openWindow(CS, undefined, {}, { turn: () => turnAnswer(script) });
+    const reads = () => fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ID}` && c.method === "GET").length;
+    const before = reads();
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Shorter" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await screen.findByText("Done.");
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  });
+
+  it("works in an open changeset the person chooses, sends it as the turn's, and leaves it on New conversation", async () => {
+    const script = scriptTurn([], { person: "Hi", changeset: { id: MINE, title: "Spring campaign" }, parts: [{ say: "Hello." }] });
+    const { fake, panel } = await openWindow("shared", undefined, {}, { turn: () => turnAnswer(script) });
+    const choice = await within(panel).findByTestId("assistant-work-in");
+    expect(choice.textContent).toContain("A new changeset");
+    fireEvent.click(within(choice).getByRole("button"));
+    fireEvent.click(await screen.findByRole("option", { name: "Spring campaign" }));
+    await waitFor(() => expect(within(panel).getByTestId("assistant-work-in").textContent).toContain("becomes one of this changeset's authors"));
+    fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Hi" } });
+    fireEvent.click(screen.getByTestId("assistant-send"));
+    await within(panel).findByText("Hello.");
+    expect((turns(fake)[0]!.body as { changeset: string }).changeset).toBe(MINE);
+    // Once asked, the choice is gone; New conversation leaves a chosen changeset as it is, asking nothing.
+    expect(within(panel).queryByTestId("assistant-work-in")).toBeNull();
+    fireEvent.click(within(panel).getByTestId("assistant-new"));
+    expect(screen.queryByTestId("assistant-new-dialog")).toBeNull();
+    await waitFor(() => expect(within(panel).queryByText("Hello.")).toBeNull());
+    expect(fake.calls.some((c) => pathOf(c).endsWith("/abandon"))).toBe(false);
+  });
+
+  it("moves to the other side and folds, remembered per browser", async () => {
+    const { panel } = await openWindow();
+    fireEvent.click(within(panel).getByRole("button", { name: "Move the assistant to the left" }));
+    expect(panel.getAttribute("data-side")).toBe("left");
+    fireEvent.click(within(panel).getByRole("button", { name: "Fold the assistant" }));
+    expect(panel.getAttribute("data-folded")).toBe("true");
+    expect(within(panel).queryByTestId("assistant-box")).toBeNull();
+    expect(localStorage.getItem(WINDOW_KEY)).toBe("left folded");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(panel).getByRole("button", { name: "Unfold the assistant" }));
+    expect(within(panel).getByTestId("assistant-box")).toBeTruthy();
+    expect(localStorage.getItem(WINDOW_KEY)).toBe("left");
+  });
+
+  it("is in Norwegian with a Norwegian person", async () => {
+    const { fake } = host();
+    const router = memoryRouter(at("shared"));
+    render(
+      <FakeAdmin services={servicesFor(fake, { previewUrl: PREVIEW, assistant: { models: ["default"], budget: false }, browserLanguages: ["nb-NO"] })} queries={testQueryClient()}>
+        <RouterProvider router={router} />
+      </FakeAdmin>,
+    );
+    const iframe = await frame();
+    fromSite(iframe, ready());
+    fireEvent.click(await screen.findByRole("button", { name: "Assistent" }));
+    const panel = await screen.findByTestId("assistant-panel");
+    expect(within(panel).getByTestId("assistant-point").textContent).toBe("Pek");
+    expect(await axeViolations()).toEqual([]);
+  });
+});
+
+describe("a focus from the page while not pointing", () => {
+  it("still needs the frame to have the focus (only the pointed region does without it)", async () => {
+    const { iframe, panel } = await openWindow();
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: AUTHOR, locale: "en", path: "name" }, false);
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(within(panel).queryByTestId("assistant-pointed")).toBeNull();
+    expect(screen.queryByTestId("fs-edit-other")).toBeNull();
+  });
+});
+
+describe("pointing beside the editor's pane", () => {
+  it("points at the page the pane shows, the value from the form as it is typed", async () => {
+    const { fake } = host();
+    open(fake, `/admin/entries/${ID}?locale=en`);
+    await screen.findByTestId("entry-editor");
+    const iframe = await frame();
+    fromSite(iframe, { ...(ready() as { [key: string]: Json }) });
+    const heading = await screen.findByRole("textbox", { name: /Heading/ });
+    fireEvent.change(heading, { target: { value: "Hello there" } });
+    fireEvent.click(await screen.findByTestId("assistant-button"));
+    const panel = await screen.findByTestId("assistant-panel");
+    expect(panel.getAttribute("data-variant")).toBe("docked");
+    const chip = await point(iframe);
+    expect(chip.textContent).toContain("Heading on Hello there");
+  });
+});
+
+describe("pointing's helpers", () => {
+  const model = readForm(manifest, "en");
+  it("finds a field by its path, into components and lists by key", () => {
+    const fields = { heading: "Hello", hero: { key: "h1", type: "hero", fields: { headline: "Spring" } } };
+    expect(fieldAtPath(model, "article", fields, "heading")?.value).toBe("Hello");
+    expect(fieldAtPath(model, "article", fields, "hero.headline")?.field.label).toBe("Hero headline");
+    expect(fieldAtPath(model, "article", fields, "hero.headline")?.value).toBe("Spring");
+    expect(fieldAtPath(model, "article", fields, "nothing")).toBeNull();
+    expect(fieldAtPath(model, "unknown", fields, "heading")).toBeNull();
+  });
+
+  it("writes the context's pointed element, leaving out a withheld or too long value", () => {
+    const base = { entry: ID, locale: "en", path: "heading", field: "Heading", title: "Hello", changeset: null };
+    expect(pointedContext({ ...base, value: "Hello" })).toEqual({ entry: ID, locale: "en", path: "heading", field: "Heading", title: "Hello", value: "Hello" });
+    expect(pointedContext({ ...base, withheld: true })).toEqual({ entry: ID, locale: "en", path: "heading", field: "Heading", title: "Hello", withheld: true });
+    expect(pointedContext({ ...base, value: "x".repeat(MAX_POINTED_VALUE + 1) })).toHaveProperty("valueTooLong", true);
+  });
+
+  it("reads what a turn's context said was pointed at into the person's message", () => {
+    expect(pointedIn('<context>\n{"pointed":{"field":"Heading","title":"Hello"}}\n</context>')).toEqual({ field: "Heading", title: "Hello" });
+    expect(pointedIn('<context>\n{"route":"/admin/"}\n</context>')).toBeNull();
+    expect(pointedIn("<context>not json</context>")).toBeNull();
+    const messages = scriptTurn([], { person: "Shorter", context: { pointed: { field: "Heading", title: "Hello" } }, parts: [{ say: "Ok." }] }).messages;
+    expect(transcript(messages)[0]).toMatchObject({ kind: "person", text: "Shorter", pointed: { field: "Heading", title: "Hello" } });
+  });
+});

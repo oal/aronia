@@ -66,7 +66,8 @@ describe("whether the assistant shows", () => {
   });
 
   it("reads aronia-config's assistant defensively", () => {
-    expect(readAssistantConfig({ models: ["default", 3, ""], budget: true })).toEqual({ models: ["default"], budget: true });
+    expect(readAssistantConfig({ models: ["default", 3, ""], budget: true })).toEqual({ models: ["default"], budget: true, personalData: false });
+    expect(readAssistantConfig({ models: ["default"], personalData: true })?.personalData).toBe(true);
     expect(readAssistantConfig({ models: [] })).toBeNull();
     expect(readAssistantConfig(null)).toBeNull();
   });

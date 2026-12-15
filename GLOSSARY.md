@@ -401,6 +401,12 @@ The messages between a person and the admin assistant in one browser tab, sent w
 Its lasting record is the changeset it wrote.
 _Avoid_: Thread, session (a signed-in browser), chat history
 
+**Pointed element**:
+What a person picked on a previewed page for the admin assistant (Point, then a click on the page): an entry, its locale
+and a field's path, sent with the next turn's context with the field's label and its value as structured data, never an
+image. *M22-C*.
+_Avoid_: Selection, screenshot, target (a write's layer)
+
 **Role**:
 A named set of permissions that is granted to users.
 _Avoid_: Group (fine for identity-provider groups that map to roles)

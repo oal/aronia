@@ -506,7 +506,7 @@ public sealed class AssistantTurnTests
     }
 
     [Fact]
-    public async Task Without_a_model_the_assistant_is_off_and_the_admin_isnt_told_about_it()
+    public async Task Without_a_model_the_assistant_is_off_and_the_admin_isnt_told_about_it_and_with_one_it_is_told_about_personal_data()
     {
         await using var off = await StartAsync(null, admin: true);
         var (kari, _) = await SignInAsync(off, Kari);
@@ -520,6 +520,11 @@ public sealed class AssistantTurnTests
         var config = JsonNode.Parse(await AdminConfigAsync(on))!;
         Assert.Equal("default", (string?)config["assistant"]!["models"]![0]);
         Assert.False((bool)config["assistant"]!["budget"]!);
+        // Personal data stays with the host by default: the admin leaves a pointed personalData field's value out (M22-C).
+        Assert.False((bool)config["assistant"]!["personalData"]!);
+
+        await using var sends = await StartAsync(new ScriptedChatClient(), new Dictionary<string, string?> { ["Aronia:Assistant:SendPersonalData"] = "true" }, admin: true);
+        Assert.True((bool)JsonNode.Parse(await AdminConfigAsync(sends))!["assistant"]!["personalData"]!);
     }
 
     private static async Task<string> AdminConfigAsync(AroniaTestHost host)

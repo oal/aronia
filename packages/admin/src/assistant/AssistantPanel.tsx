@@ -3,12 +3,15 @@
 // of the person's messages, the assistant's text as it streams, its tool calls as rows, a confirmation as a card; the
 // changeset shows as a card at the top once there is one. The box takes Enter to send and Shift+Enter for a new line,
 // and Stop while a turn runs. The panel is drawn from the tab's assistant (AssistantProvider), so the full-screen preview
-// can draw it too (M22-C, `variant="window"`).
-import { useQueryClient } from "@tanstack/react-query";
+// draws it too (M22-C, `variant="window"`: a small window over the site's corner, moved to the other side and folded
+// from its head, a sheet at the bottom on a phone). Since M22-C: **Point** (where a page with a preview offers a pointer)
+// and the pointed element as a chip above the box, sent with the next message; and, on a new conversation, **Work in**
+// an open changeset the person chooses instead of a new one.
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Button as AriaButton, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
-import { useApp, useSite, useWorkingIn, type ChangesetRecord } from "../app.js";
+import { mayRun, useAccess, useApp, useSite, useWorkingIn, type ChangesetRecord } from "../app.js";
 import { dryRunOutdated } from "../api.js";
 import { Icon } from "../components/icons.js";
 import { ProblemNotice, Loading } from "../components/Problem.js";
@@ -18,21 +21,26 @@ import { usePersonName } from "../components/PersonMenu.js";
 import { hereInAdmin } from "../editor/preview/fullScreen.js";
 import { useI18n } from "../i18n/i18n.js";
 import { FINISHED_STATES } from "../model/workingIn.js";
-import { useAssistant, type AssistantApi } from "./AssistantProvider.js";
-import { endWorthSaying, transcript, withAnswered, type Item } from "./conversation.js";
-import { AssistantText, ChangesetCard, ConfirmCard, PersonMessage, StoppedNotice, ToolRow, TurnEndNotice, TurnProblem } from "./parts.js";
+import { changesetTitle } from "../model/review.js";
+import { useAssistant, useAssistantIfAny, type AssistantApi } from "./AssistantProvider.js";
+import { pointedContext, type Pointed, type Pointer } from "./pointing.js";
+import { endWorthSaying, transcript, withAnswered, type Item, type PointedLabel } from "./conversation.js";
+import { AssistantText, ChangesetCard, ConfirmCard, PersonMessage, PointedChip, StoppedNotice, ToolRow, TurnEndNotice, TurnProblem } from "./parts.js";
 import type { JsonObject } from "./wire.js";
 
-/** The top line's Assistant button (beside Search), for whoever may use the assistant on a host that has it on. */
-export function AssistantButton() {
+/**
+ * The top line's Assistant button (beside Search), for whoever may use the assistant on a host that has it on; `inBar`:
+ * the full-screen preview's bar's (M22-C), sized as the bar's buttons.
+ */
+export function AssistantButton({ inBar = false }: { inBar?: boolean }) {
   const { t } = useI18n();
-  const assistant = useAssistant();
-  if (!assistant.available) return null;
+  const assistant = useAssistantIfAny();
+  if (!assistant?.available) return null;
   return (
     <button
       ref={assistant.opener}
       type="button"
-      className="assistant-button"
+      className={inBar ? "assistant-button assistant-button-bar" : "assistant-button"}
       aria-expanded={assistant.open}
       aria-controls={assistant.open ? "assistant-panel" : undefined}
       onClick={() => assistant.setOpen(!assistant.open)}
@@ -54,14 +62,15 @@ function today(): { today: string; timeZone: string } {
 /**
  * What the person is looking at, for each turn (08: context from the admin), as structured data: the route, the open
  * entry (id, type, locale and layer), the site, the layer the tab works in, the person's name and the admin's language,
- * the date and time zone. `extra` is what a host page adds (the full-screen preview's page, M22-C).
+ * the date and time zone. `extra` is what a host page adds (the full-screen preview's page and layer, M22-C), and what
+ * was pointed at goes as `pointed` (its entry, locale, path, field label, the entry's title and the value).
  */
 export function useTurnContext(extra?: JsonObject): () => JsonObject {
   const { lang } = useI18n();
   const { name } = usePersonName();
   const { site } = useSite();
   const { changeset } = useWorkingIn();
-  const { focus } = useAssistant();
+  const { focus, pointed } = useAssistant();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const latest = useRef<() => JsonObject>(() => ({}));
   latest.current = () => {
@@ -69,28 +78,31 @@ export function useTurnContext(extra?: JsonObject): () => JsonObject {
     const context: JsonObject = { route: `/admin${here === "/" ? "/" : here}`, language: lang, ...today() };
     if (name) context["person"] = name;
     if (site) context["site"] = site;
-    context["layer"] = focus?.changeset ?? changeset ?? "shared";
+    // The open entry's layer when there is one (its shared draft is "shared" even while the tab works in a changeset).
+    context["layer"] = focus ? (focus.changeset ?? "shared") : (changeset ?? "shared");
     if (focus) {
       context["entry"] = focus.entry;
       if (focus.type) context["type"] = focus.type;
       if (focus.locale) context["locale"] = focus.locale;
     }
-    return { ...context, ...(extra ?? {}) };
+    const out: JsonObject = { ...context, ...(extra ?? {}) };
+    if (pointed) out["pointed"] = pointedContext(pointed);
+    return out;
   };
   return () => latest.current();
 }
 
 /** The log's items, the kept transcript then the live turn's. */
-function useItems(assistant: AssistantApi): { items: Item[]; person: string | null; liveItems: Item[] } {
+function useItems(assistant: AssistantApi): { items: Item[]; person: string | null; personPointed: PointedLabel | null; liveItems: Item[] } {
   const { conversation, live } = assistant;
   const items = withAnswered(transcript(conversation.messages, conversation.pending), live);
-  return { items, person: live?.person ?? null, liveItems: live?.items ?? [] };
+  return { items, person: live?.person ?? null, personPointed: live?.pointed ?? null, liveItems: live?.items ?? [] };
 }
 
 /** The panel, while it is open. `variant` is where it is drawn: docked in the frame (M22-B), a window over full screen (M22-C). */
 export function AssistantPanel({ variant = "docked", context }: { variant?: "docked" | "window"; context?: JsonObject }) {
-  const assistant = useAssistant();
-  if (!assistant.open) return null;
+  const assistant = useAssistantIfAny();
+  if (!assistant?.open) return null;
   return <PanelBody assistant={assistant} variant={variant} context={context} />;
 }
 
@@ -102,7 +114,7 @@ function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; v
   const [newOpen, setNewOpen] = useState(false);
   const contextOf = useTurnContext(context);
   const { conversation, running, state } = assistant;
-  const { items, person, liveItems } = useItems(assistant);
+  const { items, person, personPointed, liveItems } = useItems(assistant);
   const changeset = conversation.changeset;
   const empty = items.length === 0 && person === null && liveItems.length === 0;
   const off = state !== undefined && !state.on;
@@ -112,12 +124,39 @@ function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; v
   const blocked = off || spent || waiting;
   const notice = useRef<HTMLDivElement>(null);
   const returnFocus = useRef(false);
+  const { pointer, pointed } = assistant;
+  const pointing = pointer?.pointing === true;
+  // The window over the full screen (M22-C): its side and whether it is folded, remembered per browser.
+  const [place, setPlace] = useState(readWindowPlace);
+  const folded = variant === "window" && place.folded;
+  const placeWindow = (next: WindowPlace) => {
+    setPlace(next);
+    writeWindowPlace(next);
+  };
 
   // Opening moves focus to the box (to the card when a confirmation waits, which takes it itself; to the notice when the
   // assistant is off or the budget spent).
+  // The window over the full screen takes it only when the person opened it there (the bar has it first otherwise).
   useEffect(() => {
+    const opened = assistant.takeOpened();
+    if (variant === "window" && !opened) return;
     if (!box.current?.disabled) box.current?.focus();
+    // On opening only.
   }, []);
+  // Something pointed at on the page: the chip shows above the box, and the focus comes back to the box to ask about it.
+  // Pointing ended without one (Stop pointing, Escape): back to the box too, unless the person went elsewhere.
+  const pointedKey = pointed ? `${pointed.entry}|${pointed.locale ?? ""}|${pointed.path}` : null;
+  useEffect(() => {
+    if (pointedKey !== null && box.current && !box.current.disabled) box.current.focus();
+  }, [pointedKey]);
+  const wasPointing = useRef(pointing);
+  useEffect(() => {
+    const ended = wasPointing.current && !pointing;
+    wasPointing.current = pointing;
+    if (!ended) return;
+    const active = document.activeElement;
+    if ((active === null || active === document.body || active instanceof HTMLIFrameElement) && box.current && !box.current.disabled) box.current.focus();
+  }, [pointing]);
   // Off or spent while the box had the focus (or nothing had): the notice that says why takes it, so it isn't lost.
   const stateBlocked = off || spent;
   const wasStateBlocked = useRef(false);
@@ -151,11 +190,16 @@ function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; v
     if (el && following.current) el.scrollTop = el.scrollHeight;
   });
 
-  const close = () => assistant.setOpen(false);
+  const close = () => {
+    if (pointing) pointer?.stop();
+    assistant.setOpen(false);
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape" && !event.defaultPrevented && !newOpen) {
       event.preventDefault();
-      close();
+      // Escape ends pointing first, then closes the panel.
+      if (pointing) pointer?.stop();
+      else close();
     }
   };
   const submit = (event?: FormEvent) => {
@@ -170,30 +214,79 @@ function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; v
       submit();
     }
   };
+  const clearPointed = () => {
+    assistant.setPointed(null);
+    box.current?.focus();
+  };
   const startNew = () => {
-    if (changeset !== null) setNewOpen(true);
+    // A changeset the person chose to work in is theirs: it is left as it is.
+    if (changeset !== null && !conversation.chosen) setNewOpen(true);
     else assistant.reset();
   };
   const models = state?.models ?? assistant.config?.models ?? [];
   const budget = state?.budget ?? null;
   return (
-    <aside id="assistant-panel" className="assistant" data-variant={variant} aria-labelledby={titleId} onKeyDown={onKeyDown} data-testid="assistant-panel">
+    <aside
+      id="assistant-panel"
+      className="assistant"
+      data-variant={variant}
+      data-side={variant === "window" ? place.side : undefined}
+      data-folded={folded ? "true" : undefined}
+      data-pointing={pointing ? "true" : undefined}
+      aria-labelledby={titleId}
+      onKeyDown={onKeyDown}
+      data-testid="assistant-panel"
+    >
       <header className="assistant-head">
         <h2 id={titleId} className="assistant-title">
           <Icon name="spark" />
           {t("assistant.title")}
         </h2>
         <div className="assistant-head-actions">
-          <Button variant="quiet" size="sm" icon="plus" onPress={startNew} isDisabled={empty && changeset === null} data-testid="assistant-new">
-            {t("assistant.new")}
-          </Button>
+          {folded ? null : variant === "window" ? (
+            // The window is narrow: New conversation by its icon, named.
+            <Button variant="quiet" size="sm" icon="plus" aria-label={t("assistant.new")} onPress={startNew} isDisabled={empty && (changeset === null || conversation.chosen === true)} data-testid="assistant-new" />
+          ) : (
+            <Button variant="quiet" size="sm" icon="plus" onPress={startNew} isDisabled={empty && (changeset === null || conversation.chosen === true)} data-testid="assistant-new">
+              {t("assistant.new")}
+            </Button>
+          )}
+          {variant === "window" ? (
+            <>
+              <AriaButton
+                className="icon-button assistant-window-side"
+                aria-label={place.side === "right" ? t("assistant.window.left") : t("assistant.window.right")}
+                onPress={() => placeWindow({ ...place, side: place.side === "right" ? "left" : "right" })}
+                data-testid="assistant-side"
+              >
+                <Icon name="swap" />
+              </AriaButton>
+              <AriaButton
+                className="icon-button"
+                aria-label={folded ? t("assistant.window.unfold") : t("assistant.window.fold")}
+                aria-expanded={!folded}
+                onPress={() => placeWindow({ ...place, folded: !folded })}
+                data-testid="assistant-fold"
+              >
+                <Icon name={folded ? "chevronUp" : "chevronDown"} />
+              </AriaButton>
+            </>
+          ) : null}
           <AriaButton className="icon-button" aria-label={t("assistant.close")} onPress={close} data-testid="assistant-close">
             <Icon name="close" />
           </AriaButton>
         </div>
       </header>
+      {folded ? (
+        pointing ? (
+          <div className="assistant-compose">
+            <PointingHint pointer={pointer!} />
+          </div>
+        ) : null
+      ) : (
+        <>
       {changeset ? <ChangesetCard id={changeset.id} title={changeset.title} /> : null}
-      <SwitchOffer assistant={assistant} />
+      <SwitchOffer assistant={assistant} showing={typeof context?.["layer"] === "string" ? context["layer"] : null} />
       <div
         ref={log}
         className="assistant-log"
@@ -220,12 +313,13 @@ function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; v
                 options={models.map((m) => ({ id: m, label: m }))}
               />
             ) : null}
+            <WorkInChoice assistant={assistant} />
           </div>
         ) : null}
         {items.map((item) => (
           <LogItem key={item.key} item={item} changeset={changeset?.id ?? null} />
         ))}
-        {person !== null ? <PersonMessage text={person} /> : null}
+        {person !== null ? <PersonMessage text={person} pointed={personPointed} /> : null}
         {liveItems.map((item, i) => (
           <LogItem key={item.key} item={item} changeset={changeset?.id ?? null} streaming={running && i === liveItems.length - 1} />
         ))}
@@ -270,6 +364,7 @@ function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; v
       ) : null}
       {assistant.stateError ? <ProblemNotice error={assistant.stateError} /> : null}
       <form className="assistant-compose" onSubmit={submit}>
+        {pointer !== null || pointed !== null ? <PointRow pointer={pointer} pointed={pointed} onClear={clearPointed} /> : null}
         <label className="visually-hidden" htmlFor={`${titleId}-box`}>
           {t("assistant.message")}
         </label>
@@ -301,6 +396,8 @@ function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; v
           )}
         </div>
       </form>
+        </>
+      )}
       {newOpen && changeset ? (
         <NewConversationDialog
           changeset={changeset.id}
@@ -316,10 +413,122 @@ function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; v
   );
 }
 
+/** Where the window over the full-screen preview sits (M22-C), remembered per browser. */
+export interface WindowPlace {
+  side: "right" | "left";
+  folded: boolean;
+}
+
+export const WINDOW_KEY = "aronia:assistant-window";
+
+function readWindowPlace(): WindowPlace {
+  try {
+    const kept = localStorage.getItem(WINDOW_KEY) ?? "";
+    return { side: kept.includes("left") ? "left" : "right", folded: kept.includes("folded") };
+  } catch {
+    return { side: "right", folded: false };
+  }
+}
+
+function writeWindowPlace(place: WindowPlace): void {
+  try {
+    if (place.side === "right" && !place.folded) localStorage.removeItem(WINDOW_KEY);
+    else localStorage.setItem(WINDOW_KEY, [place.side, ...(place.folded ? ["folded"] : [])].join(" "));
+  } catch {
+    // Without storage the place lasts as long as the page.
+  }
+}
+
+/** While pointing: what to do on the page, and the way to stop. */
+function PointingHint({ pointer }: { pointer: Pointer }) {
+  const { t } = useI18n();
+  const stop = useRef<HTMLButtonElement>(null);
+  // The Point button it replaces had the focus: Stop pointing takes it (Escape there stops too).
+  useEffect(() => {
+    const active = document.activeElement;
+    if (active === null || active === document.body || active.closest("#assistant-panel") !== null) stop.current?.focus();
+  }, []);
+  return (
+    <div className="assistant-pointing" role="status" data-testid="assistant-pointing">
+      <Icon name="point" />
+      <span className="assistant-pointing-text">{t("assistant.point.hint")}</span>
+      <Button ref={stop} size="sm" variant="quiet" onPress={pointer.stop} data-testid="assistant-point-stop">
+        {t("assistant.point.stop")}
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * Point (M22-C): starts pointing on the page a preview shows (the overlay outlines regions, the next click is the
+ * element), says how while it is on, and says when the page can't be pointed at; then the element as a chip, removable.
+ */
+function PointRow({ pointer, pointed, onClear }: { pointer: Pointer | null; pointed: Pointed | null; onClear: () => void }) {
+  const { t } = useI18n();
+  const hintId = useId();
+  if (pointer?.pointing) return <PointingHint pointer={pointer} />;
+  return (
+    <div className="assistant-point-row">
+      {pointed ? <PointedChip pointed={pointed} onClear={onClear} /> : null}
+      {pointer ? (
+        <>
+          <Button size="sm" variant="quiet" icon="point" onPress={pointer.start} isDisabled={!pointer.can} {...(pointer.can ? {} : { "aria-describedby": hintId })} data-testid="assistant-point">
+            {pointed ? t("assistant.point.again") : t("assistant.point.start")}
+          </Button>
+          {pointer.can ? null : (
+            <span id={hintId} className="assistant-point-cant" data-testid="assistant-point-cant">
+              {t("assistant.point.cant")}
+            </span>
+          )}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Work in (M22-C), on a conversation that hasn't asked anything yet: a new changeset (the default) or an open one the
+ * person may write to (`changesets.list`), with what choosing one does. The host checks the choice on every write.
+ */
+function WorkInChoice({ assistant }: { assistant: AssistantApi }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const { api } = useApp();
+  const access = useAccess();
+  const may = mayRun(access.data, "changesets.list") && mayRun(access.data, "entries.update");
+  const list = useQuery({ queryKey: ["changesets", "assistant-work-in"], queryFn: () => api.call("changesets.list", { state: "open", limit: 50 }), enabled: may, staleTime: 30_000 });
+  const { conversation } = assistant;
+  if (!may || conversation.messages.length > 0) return null;
+  const chosen = conversation.chosen ? conversation.changeset : null;
+  const items = (list.data?.items ?? []).filter((c) => c.id !== chosen?.id);
+  if (items.length === 0 && chosen === null) return null;
+  const options = [
+    { id: NEW_CHANGESET, label: t("assistant.workIn.new") },
+    ...(chosen ? [{ id: chosen.id, label: chosen.title }] : []),
+    ...items.map((c) => ({ id: c.id, label: changesetTitle(c, i18n) })),
+  ];
+  return (
+    <div className="assistant-work-in" data-testid="assistant-work-in">
+      <SelectField
+        label={t("assistant.workIn.label")}
+        value={chosen?.id ?? NEW_CHANGESET}
+        onChange={(id) => {
+          if (id === NEW_CHANGESET) assistant.workIn(null);
+          else assistant.workIn({ id, title: options.find((o) => o.id === id)?.label ?? "" });
+        }}
+        options={options}
+      />
+      <p className="assistant-work-in-note">{chosen ? t("assistant.workIn.chosen") : t("assistant.workIn.newNote")}</p>
+    </div>
+  );
+}
+
+const NEW_CHANGESET = "new";
+
 function LogItem({ item, changeset, streaming = false }: { item: Item; changeset: string | null; streaming?: boolean }) {
   switch (item.kind) {
     case "person":
-      return <PersonMessage text={item.text} />;
+      return <PersonMessage text={item.text} pointed={item.pointed ?? null} />;
     case "text":
       return <AssistantText text={item.text} streaming={streaming} />;
     case "tool":
@@ -327,12 +536,15 @@ function LogItem({ item, changeset, streaming = false }: { item: Item; changeset
   }
 }
 
-/** When the conversation's first write made its changeset: offers to work in it, so the form and the preview show its changes. */
-function SwitchOffer({ assistant }: { assistant: AssistantApi }) {
+/**
+ * When the conversation's first write made its changeset: offers to work in it, so the form and the preview show its
+ * changes. Not where the page in view already shows it (full screen follows the conversation's changeset, M22-C).
+ */
+function SwitchOffer({ assistant, showing }: { assistant: AssistantApi; showing: string | null }) {
   const { t } = useI18n();
   const { setChangeset } = useWorkingIn();
   const offer = assistant.switchOffer;
-  if (offer === null) return null;
+  if (offer === null || offer === showing) return null;
   return (
     <Notice tone="info" title={t("assistant.switch.title")} testId="assistant-switch">
       <p>{t("assistant.switch.text")}</p>

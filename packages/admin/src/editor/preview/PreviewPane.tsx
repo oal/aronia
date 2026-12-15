@@ -12,12 +12,13 @@
 // place (`aronia:fields`) and hands the edits that come back (`aronia:edit`, for those fields and following a person's
 // activation in the frame where it adds anything) to the editor (`onEdit`), and says when the page loads again or the
 // frame goes away (`onPageLoad`, M17-C2), which ends an edit whose end never came. A changeset that no longer takes
-// edits has no preview: the pane says so, with the way back to the shared draft. Holds no rule: what the token may show, and what the site renders, are the
+// edits has no preview: the pane says so, with the way back to the shared draft. Since M22-C the assistant's Point points at
+// the page the pane shows (`usePointing`, the form's values for its own entry). Holds no rule: what the token may show, and what the site renders, are the
 // core's and the site's.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { isAroniaError } from "@aronia-cms/client";
-import { useEffect, useMemo, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { ToggleButton, ToggleButtonGroup } from "react-aria-components";
 import { useApp, useSite, useWorkingIn } from "../../app.js";
 import { useWorkingState } from "../../components/WorkingIn.js";
@@ -32,6 +33,8 @@ import type { PreviewPlace } from "../../api.js";
 import { DEVICE_PIXELS, samePath, sitePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel } from "./link.js";
 import { readDevice, useDeviceFit, usePreviewFrame, writeDevice } from "./frame.js";
 import { fullScreenSearch, hereInAdmin } from "./fullScreen.js";
+import { usePointing } from "../../assistant/pointing.js";
+import type { JsonObject } from "../../model/diff.js";
 
 export { DOUBLE_CLICK_MS } from "./frame.js";
 
@@ -66,6 +69,8 @@ export interface PreviewPaneProps {
    * away: an edit open on the page ended without its end (M17-C2).
    */
   onPageLoad?: () => void;
+  /** The form's values when the person points at its entry for the assistant (M22-C): Point in the panel points here. */
+  pointValues?: (entry: string, locale: string | null) => { type: string; values: JsonObject; title: string | null } | null;
   /** Extra controls at the toolbar's end (closing the preview sheet). */
   end?: ReactNode;
   /** The id of the pane's heading ("Preview"), for a sheet it sits in to be named by. */
@@ -104,7 +109,7 @@ export function usePreviewPages(target: EditorTarget, enabled: boolean) {
   return { uses, pages };
 }
 
-export function PreviewPane({ channel, template, site, target, model, routed, url, title, onFocus, onFollow, fields = null, onEdit, onPageLoad, end, headingId }: PreviewPaneProps) {
+export function PreviewPane({ channel, template, site, target, model, routed, url, title, onFocus, onFollow, fields = null, onEdit, onPageLoad, pointValues, end, headingId }: PreviewPaneProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -156,8 +161,26 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
   const start = chosen ?? (own !== null ? sitePath(own) : null) ?? carried;
   // The entry's page isn't known yet (its place in the layer's tree is being read).
   const startPending = start === null && routed && url === null && treeUrl.isPending;
-  const frame = usePreviewFrame({ channel, template, site, changeset, linkLocale, start, startPending, onFocus, ...(onFollow ? { onFollow } : {}), onShowing: (path) => setShowingNow(path), fields, ...(onEdit ? { onEdit } : {}), ...(onPageLoad ? { onPageLoad } : {}) });
+  const pointRef = useRef<(focus: FocusRequest | null) => void>(() => undefined);
+  const frame = usePreviewFrame({
+    channel,
+    template,
+    site,
+    changeset,
+    linkLocale,
+    start,
+    startPending,
+    onFocus,
+    ...(onFollow ? { onFollow } : {}),
+    onShowing: (path) => setShowingNow(path),
+    fields,
+    ...(onEdit ? { onEdit } : {}),
+    ...(onPageLoad ? { onPageLoad } : {}),
+    onPoint: (focus) => pointRef.current(focus),
+  });
   const { token, secret, src, showing, current, ready } = frame;
+  // Pointing for the assistant (M22-C): the panel's Point points at the page the pane shows.
+  pointRef.current = usePointing({ channel, ready, showing, changeset, ...(pointValues ? { valuesOf: pointValues } : {}) });
   const fit = useDeviceFit(DEVICE_PIXELS[device], src);
 
   // The full-screen preview at the page the pane shows, in its layer and locale (M22-A); Exit comes back here.

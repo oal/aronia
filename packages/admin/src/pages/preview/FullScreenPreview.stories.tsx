@@ -3,6 +3,8 @@ import type { Handler } from "../../../testing/fakeHost.js";
 import { changesetHost, changesets, editorHost, ids } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { FullScreenPreviewPage } from "./FullScreenPreview.js";
+import { AssistantProvider } from "../../assistant/AssistantProvider.js";
+import { assistantConfig, assistantHost, conversations } from "../../../testing/assistantFixtures.js";
 import type { FullScreenSearch } from "../../editor/preview/fullScreen.js";
 
 /** The library's host, with the Query API resolving the event's page in the preview token's stack. */
@@ -17,12 +19,28 @@ function fullScreenHost(changeset: string | null): Handler {
   };
 }
 
-function Page({ search }: { search: FullScreenSearch }) {
+function Page({ search, assistant = false }: { search: FullScreenSearch; assistant?: boolean }) {
   return (
     <StoryRouter path="/preview">
-      <FullScreenPreviewPage search={search} />
+      {assistant ? (
+        <AssistantProvider initial={{ open: true, conversation: conversations["pointed"]! }}>
+          <FullScreenPreviewPage search={search} />
+        </AssistantProvider>
+      ) : (
+        <FullScreenPreviewPage search={search} />
+      )}
     </StoryRouter>
   );
+}
+
+/** The full screen's host with the assistant on for Ola (M22-C). */
+function withAssistant(host: Handler): Handler {
+  const assistant = assistantHost();
+  return (call) => {
+    const path = new URL(call.path, "https://cms.example.com").pathname;
+    if (path === "/api/authoring/v1/assistant" || path === "/api/authoring/v1/access") return assistant(call);
+    return host(call);
+  };
 }
 
 /**
@@ -50,3 +68,9 @@ export const InAChangeset: Story = {
 
 /** An address without a site: nothing to preview, with the way home. */
 export const NoSite: Story = { args: { search: {} } };
+
+/** With the assistant (M22-C): its window over the site's corner, its button on the bar before Exit. */
+export const WithTheAssistant: Story = {
+  args: { assistant: true, search: { site: "main", layer: changesets.april, path: "/garden-talk-in-april", locale: "en" } },
+  parameters: { fakeHost: withAssistant(fullScreenHost(changesets.april)), assistant: assistantConfig },
+};

@@ -2,6 +2,9 @@
 // Chat Completions endpoint on loopback (`POST /v1/chat/completions`, streamed) that the sample host's `openai` client
 // talks to as it would to a real provider. It decides from the conversation alone, so the run needs no key and no network:
 //
+// - "… shorter" with something pointed at in the turn's context (M22-C, the full-screen preview): get_entry on the pointed
+//   entry, then (after a pause, so a run can watch the turn mid-way) update_entry setting the pointed field to its first
+//   half (by words), then says what it did;
 // - "… shorter" with an entry in the turn's context: get_entry on it, then update_entry with its summary cut to its first
 //   sentence (or first words), then says what it did;
 // - "Delete … {uuid}": delete_entry on that id, which the host turns into a confirmation; after the person's answer it
@@ -37,6 +40,19 @@ function shorten(text) {
   return words.length > 8 ? `${words.slice(0, 8).join(" ")}.` : `${plain.replace(/[.!?]*$/, "")} – in short.`;
 }
 
+/** What a pointed heading becomes: its first half, by words (at least one word fewer). */
+function halve(text) {
+  const words = String(text ?? "").trim().split(/\s+/).filter(Boolean);
+  if (words.length <= 1) return words.join(" ");
+  return words.slice(0, Math.max(1, Math.min(words.length - 1, Math.ceil(words.length / 2)))).join(" ").replace(/[,:;–-]+$/, "");
+}
+
+/** The turn's context: the last user message's, the one the person's request came with. */
+function lastContext(messages) {
+  const user = [...messages].reverse().find((m) => m.role === "user");
+  return user ? readUser(user.content).context : {};
+}
+
 /** What the model does next: say something, or call a tool. */
 function decide(messages) {
   const last = messages[messages.length - 1];
@@ -44,6 +60,10 @@ function decide(messages) {
     const { context, request } = readUser(last.content);
     const id = request.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0];
     if (/delete|slett/i.test(request) && id) return { say: "I'll delete it in the changeset; you'll be asked first.", call: { name: "delete_entry", arguments: { entry: id } } };
+    const pointed = context.pointed;
+    if (/shorter|shorten|kortere/i.test(request) && pointed && typeof pointed.entry === "string") {
+      return { say: `Looking at the ${pointed.field ?? "field"} you pointed at.`, call: { name: "get_entry", arguments: { entry: pointed.entry, ...(pointed.locale ? { locale: pointed.locale } : {}), select: pointed.path.split(/[.[]/)[0] } } };
+    }
     if (/shorter|shorten|kortere/i.test(request) && typeof context.entry === "string") {
       return { call: { name: "get_entry", arguments: { entry: context.entry, ...(context.locale ? { locale: context.locale } : {}), select: "summary" } } };
     }
@@ -61,6 +81,14 @@ function decide(messages) {
       result = {};
     }
     if (result.error) return { say: `That was refused: ${result.error.message ?? result.error.reason}.` };
+    const pointed = lastContext(messages).pointed;
+    if (name === "get_entry" && pointed && typeof pointed.path === "string") {
+      const now = typeof pointed.value === "string" ? pointed.value : (result.fields?.[pointed.path] ?? "");
+      return { delay: 1500, call: { name: "update_entry", arguments: { entry: args.entry, ...(args.locale ? { locale: args.locale } : {}), set: { [pointed.path]: halve(now) } } } };
+    }
+    if (name === "update_entry" && pointed && typeof pointed.path === "string") {
+      return { say: `I made the ${String(pointed.field ?? "field").toLowerCase()} shorter:\n\n> ${args.set?.[pointed.path] ?? ""}\n\nThe preview now shows the assistant's changeset; publish it from the changeset's page when it looks right.` };
+    }
     if (name === "get_entry") {
       const summary = shorten(result.fields?.summary ?? result.sys?.title ?? "");
       return { call: { name: "update_entry", arguments: { entry: args.entry, ...(args.locale ? { locale: args.locale } : {}), set: { summary } } } };
@@ -80,6 +108,13 @@ function decide(messages) {
 
 async function stream(res, decision, model) {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+  if (decision.delay) {
+    // Keep-alives while it "thinks", as a provider sends them.
+    for (let waited = 0; waited < decision.delay; waited += 250) {
+      res.write(": thinking\n\n");
+      await sleep(250);
+    }
+  }
   const id = `chatcmpl-${++calls}`;
   const send = (chunk) => res.write(`data: ${JSON.stringify({ id, object: "chat.completion.chunk", model, ...chunk })}\n\n`);
   send({ choices: [{ index: 0, delta: { role: "assistant", content: "" } }] });

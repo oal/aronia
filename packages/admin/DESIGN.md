@@ -394,6 +394,20 @@ by the text, `spark` among them.
 - **The box** (`.assistant-compose`): a textarea in a bordered box that takes the focus ring, the keys and the budget
   left under it in `--text-3`, Send or Stop at its end.
 
+### The assistant in full screen (M22-C)
+- **The bar's button** (`.assistant-button.assistant-button-bar`): the top line's button at the bar's 32 px, before Exit.
+- **The window** (`.assistant[data-variant="window"]`): fixed over the site's top right corner (`data-side="left"` the
+  top left), 380 px wide and at most 620 px tall, `--border-strong`, `--radius-lg` and `--shadow-lg`; New conversation by
+  its icon, then the side (`swap`) and fold (chevron) buttons before close; folded (`data-folded`) it is its head. Under
+  760 px a sheet along the bottom (62% of the height, rounded top corners) that, while pointing (`data-pointing`), keeps
+  only its head and the pointing line.
+- **Pointing** (`.assistant-pointing`): a dashed `--accent` line on `--accent-soft` with the `point` icon, the hint and
+  Stop pointing; **Point** is a small quiet button with the `point` icon above the box.
+- **The pointed chip** (`.chip.assistant-pointed`): `--surface-2` with `--border-strong`, the `point` icon in `--agent`,
+  "*Field* on *Title*", a note in `--text-2` when its value is withheld, and a 28 px remove button. The person's message
+  repeats it above its text (`.assistant-person-pointed`, `--text-xs`, `--text-2`).
+- **Work in** (`.assistant-work-in`): a select under the welcome, its consequence under it in `--text-xs`.
+
 ## Do's and Don'ts
 
 ### Do:

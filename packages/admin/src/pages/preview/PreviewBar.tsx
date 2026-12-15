@@ -1,7 +1,7 @@
 // The full-screen preview's bar (docs/spec/13-admin.md#full-screen-m22-a): a labelled toolbar along the bottom edge with
 // the layer (Shared drafts, or the changeset in its colour), the locale, the page's title and path, the device control,
 // Reload, Edit (the page's entry in the editor), Edit {title} for a region of another entry the person clicked, Open in
-// a new tab and Exit, always last (an assistant's button will sit before it). It folds to a small handle at the corner.
+// a new tab, the assistant's button (M22-C) and Exit, always last. It folds to a small handle at the corner.
 // It comes first in the tab order (the frame after it) and takes the focus when it shows; it takes no shortcut from the
 // browser or the site. Holds no rule: the page around it says what each control does.
 import { useEffect, useRef, type ReactNode } from "react";
@@ -61,6 +61,8 @@ export function PreviewBar({ changeset, changesetTitle = null, language, title, 
       if (!at) handle.current?.focus();
       return;
     }
+    // A bar drawn anew (the preview following the assistant's changeset) leaves the focus in the assistant's window.
+    if (at && document.activeElement?.closest("#assistant-panel")) return;
     placed.current = firstControl(bar.current);
     placed.current?.focus();
   }, [folded]);

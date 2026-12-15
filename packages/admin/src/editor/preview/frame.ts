@@ -79,6 +79,12 @@ export function activated(frame: HTMLIFrameElement | null): boolean {
   return activation === undefined || activation.isActive;
 }
 
+/** Whether the browser reports the person's activation now (a frame's reaches the page that frames it), where it reports one. */
+export function pointGesture(): boolean {
+  const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+  return activation === undefined || activation.isActive;
+}
+
 export interface PreviewFrameOptions {
   channel: PreviewChannel;
   /** The preview route with `{token}` (Aronia:Admin:PreviewUrl). */
@@ -196,14 +202,16 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
           channel.pointEnded();
           onPointRef.current?.(null);
         }
+      } else if (message?.kind === "focus" && channel.pointing && pointGesture()) {
+        // The region pointed at (M22-A): the pointing's, not a field to open. The overlay keeps the press before the click
+        // from the page while pointing (M22-A), which keeps the focus out of the frame too, so only the person's
+        // activation is asked for here (M22-C: the region only becomes a chip the person sends, or removes).
+        window.clearTimeout(focusLater);
+        channel.takePoint();
+        onPointRef.current?.(message.focus);
       } else if (message?.kind === "focus" && activated(channel.element)) {
         window.clearTimeout(focusLater);
         const focus = message.focus;
-        // The region pointed at (M22-A): the pointing's, not a field to open.
-        if (channel.takePoint()) {
-          onPointRef.current?.(focus);
-          return;
-        }
         // A field the page can edit in place (the overlay edits, and the field was offered to it).
         if (channel.allowsEdit({ ...focus, value: "", phase: "start" })) focusLater = window.setTimeout(() => onFocusRef.current(focus), DOUBLE_CLICK_MS);
         else onFocusRef.current(focus);

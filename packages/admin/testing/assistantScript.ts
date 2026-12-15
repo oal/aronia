@@ -36,6 +36,8 @@ export interface ScriptedTurn {
   /** Holds the stream here (after this many events) until the promise settles. */
   hold?: { after: number; until: Promise<unknown> };
   model?: string;
+  /** The turn's context as the host put it before the person's message (default: the route only). */
+  context?: JsonObj;
 }
 
 const ev = (event: string, data: JsonObj): TurnStep => ({ event, data });
@@ -54,7 +56,7 @@ export function scriptTurn(before: readonly JsonObj[], turn: ScriptedTurn): { ev
   const messages: JsonObj[] = before.map((m) => structuredClone(m));
   const events: TurnStep[] = [];
   if (turn.person !== null) {
-    const content: Json[] = [{ type: "text", text: '<context>\n{"route":"/admin/"}\n</context>' }, { type: "text", text: turn.person }];
+    const content: Json[] = [{ type: "text", text: `<context>\n${JSON.stringify(turn.context ?? { route: "/admin/" })}\n</context>` }, { type: "text", text: turn.person }];
     const last = messages[messages.length - 1];
     // A turn that ended before the model answered left the person's message last: this one joins it, as the host does.
     if (last && last["role"] === "user" && Array.isArray(last["content"])) last["content"].push(...content);

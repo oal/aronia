@@ -807,8 +807,9 @@ To use it from Claude Code, add a `.mcp.json` beside `aronia.json` (see AGENTS.m
 
 ## The admin assistant (M22)
 
-*M22-B is built (`Aronia.Assistant`: the endpoint, the loop, the clients, usage and budgets; the admin's panel,
-[13](13-admin.md#the-assistant-m22)); full screen and pointing are M22-C.* An agent built into the admin, for editors who don't bring an assistant of their own: they ask
+*Built: M22-B (`Aronia.Assistant`: the endpoint, the loop, the clients, usage and budgets; the admin's panel) and M22-C
+(the panel in the full-screen preview, pointing, the preview following the changeset, choosing a changeset;
+[13](13-admin.md#the-assistant-m22)).* An agent built into the admin, for editors who don't bring an assistant of their own: they ask
 in words, it does the content work in a changeset, and they review and publish it. It is optional
 (`Aronia.Assistant`), runs in the host on a model the host configures, and keeps no conversations
 ([ADR 0034](../adr/0034-the-admin-assistant-runs-in-the-host.md)). It acts as the person, through a client of its own,
@@ -1023,7 +1024,9 @@ The actor is the person's user, the client `aronia-assistant` (first party, an a
 
 *As built (M22-B, the host side):* the changeset's description is the person's first request (cut at 500 characters),
 not a summary the model writes, and isn't rewritten; the person's own changeset to choose is the panel's (M22-C), and the
-endpoint already takes any changeset the person may write.
+endpoint already takes any changeset the person may write. *As built (M22-C):* the panel offers **Work in** on a
+conversation that hasn't asked anything: a new changeset, or an open one from `changesets.list`; the turn request names
+it from the first turn, and the host checks it as before. Nothing changed on the host for it.
 
 ### Personal data
 
@@ -1055,6 +1058,15 @@ the section and route, the open entry (id, type, locale, the layer), the full-sc
 pointed at (the overlay's `aronia:focus` names the entry, locale and path; the admin adds the field's current value
 from its editor session or `entries.get`), the date and the person's time zone, the person's name and the admin's
 language (the assistant answers in it). No screenshots and no images of the page in the first cut.
+
+*As built (M22-C):* in the full-screen preview the context adds `page` (`site`, `path`, `locale`, `entry`) and the layer
+shown, and the page's entry is the open entry. `pointed` is `{ entry, locale, path, field, title, value }`: `field` is the
+field's label in the admin's language and `title` the entry's, the value read from the editor session holding the entry
+(the full screen's, or the form's when pointing in the editor's pane) or from `entries.get` at the layer shown. A field
+the manifest marks `personalData` is sent with `withheld: true` and no value unless the host sends personal data, which
+the admin learns from `aronia-config`'s `assistant.personalData` (`Aronia:Assistant:SendPersonalData`; the only host
+change of M22-C, so the rule above has something to go by); a value over 8 000 characters as JSON is left out with
+`valueTooLong: true`, so the context stays within its 16 000.
 
 ### The assistant's rules
 
@@ -1135,7 +1147,10 @@ through the assistant's client that its host marks as the assistant (`TransformA
 token is the assistant by its name.
 `e2e-admin.sh` gets an `m22` flow on the scripted model: a
 conversation in the editor, a change seen live in the full-screen preview, Apply on a confirmation, the changeset
-published by the person.
+published by the person. *As built:* the `m22b` flow holds the conversation in the editor, Apply and the changeset's
+page; the `m22` flow (M22-C, `E2E_ONLY=m22`) points at the article's heading in full screen, asks for it to be shorter
+and watches the preview switch to the conversation's changeset and the heading change (the scripted model halves a
+pointed field's words), in English and Norwegian, light and dark, desktop and phone.
 
 ## Skills and agent documentation
 

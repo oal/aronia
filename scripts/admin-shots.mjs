@@ -4933,3 +4933,184 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
   await asDev("POST", `entries/${old}/delete`, {}).catch(() => {});
   return written;
 }
+
+/**
+ * M22-C: the assistant in the full-screen preview (08's and 12's proof). The editor opens the article in full screen
+ * (the shared drafts), opens the assistant from the bar (a window over the site's corner), points at the page's heading
+ * (Point, the overlay outlining what is under the pointer, the click), sees it as a chip, asks for it to be shorter and
+ * watches the page change: the first write makes the conversation's changeset and the preview switches to it on its own,
+ * the heading on the page shortened, the shared draft untouched. Then the same in Norwegian and dark, and at phone width
+ * (the window a sheet, shrunk while pointing). Axe and CSP clean. On the scripted model (scripts/assistant-model.mjs);
+ * with `live` (a real model) only what any model must do is checked. Screenshots in artifacts/admin-shots/m22-c/
+ * (m22-c-live/).
+ */
+export async function m22Flow({ browser, host, storageState, out, dev, article, live = false }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot } = flowKit({ browser, host, out, asDev, written });
+  const MARK = /⁤[​‌‍⁠]*⁤?/g;
+  const clean = (text) => (text ?? "").replace(MARK, "").trim();
+  const until = async (what, test, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(typeof what === "function" ? await what() : what);
+  };
+  const turnTries = live ? 1600 : 160;
+  // A changeset starts from what is published, not from the shared drafts: the article's English draft (changed by
+  // earlier flows) is published first, so the page in the shared drafts shows what the assistant's changeset starts from
+  // and a shorter heading is a change there, whatever the model makes of it.
+  await asDev("POST", `entries/${article}/publish`, { locales: ["en"] });
+  const shared = await asDev("GET", `entries/${article}?locale=en`);
+  const articlePath = shared.sys.url;
+  const site = shared.sys.site ?? "main";
+  const heading = shared.fields.heading;
+  const address = (layer) => `${host}/admin/preview?site=${encodeURIComponent(site)}&layer=${layer}&path=${encodeURIComponent(articlePath)}&locale=en`;
+  const describePanel = async (panel) => (await panel.innerText().catch(() => "")).slice(0, 1500);
+  const turnEnded = (panel) => async () => (await panel.getByRole("log").getAttribute("aria-busy")) === "false" && (await panel.getByTestId("assistant-stop").count()) === 0;
+  const frameReady = (page) => page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
+  const kept = (page) =>
+    page.evaluate(() => {
+      const out = [];
+      for (let i = 0; i < sessionStorage.length; i++) {
+        const key = sessionStorage.key(i);
+        if (key?.startsWith("aronia:assistant:")) out.push([key, sessionStorage.getItem(key)]);
+      }
+      return out;
+    });
+
+  // 1. The article in full screen, in the shared drafts; the assistant from the bar, a window over the site's corner.
+  const a = await open({ lang: "en", theme: "light", device: "desktop", storageState });
+  a.page.setDefaultTimeout(live ? 300_000 : 30_000);
+  await a.page.goto(address("shared"));
+  await frameReady(a.page).catch(() => fail("the full-screen preview's page didn't load"));
+  const bar = a.page.getByRole("toolbar", { name: "Preview" });
+  const button = bar.getByTestId("assistant-button");
+  await button.waitFor({ timeout: 30_000 }).catch(() => fail("the bar has no Assistant button (is the assistant on?)"));
+  if ((await bar.getByRole("button").last().textContent())?.trim() !== "Exit") fail("Exit isn't the bar's last control with the assistant's button there");
+  await button.click();
+  const panel = a.page.getByTestId("assistant-panel");
+  await panel.waitFor();
+  if ((await panel.getAttribute("data-variant")) !== "window") fail("the assistant isn't a window in full screen");
+  const box = panel.getByTestId("assistant-box");
+  await until("opening the window didn't put the focus in its box", () => box.evaluate((el) => el === document.activeElement), 20);
+  // The page stays visible: the window covers a corner, not the site.
+  const rect = await panel.evaluate((el) => el.getBoundingClientRect().toJSON());
+  if (rect.width > 420 || rect.height > 640) fail(`the window is ${rect.width}×${rect.height}, not a small window over the corner`);
+  await check(a.page, a.errors, "the assistant's window over the full screen (en, light)");
+  await shoot(a.page, "window-en-light-desktop");
+  ok("the bar's Assistant opens a window over the site's corner, focus in its box; axe and CSP clean");
+
+  // 2. Point: the overlay outlines what is under the pointer; the heading clicked becomes the chip.
+  const siteFrame = a.page.frameLocator('[data-testid="preview-frame"]');
+  const h1 = siteFrame.locator("h1").first();
+  await panel.getByTestId("assistant-point").click();
+  await panel.getByTestId("assistant-pointing").waitFor();
+  await until("the page isn't pointing (no data-aronia-pointing on its root)", async () => (await siteFrame.locator("html[data-aronia-pointing]").count()) === 1, 40);
+  await h1.hover();
+  await a.page.waitForTimeout(300);
+  await shoot(a.page, "pointing-en-light-desktop");
+  await h1.click();
+  const chip = panel.getByTestId("assistant-pointed");
+  await chip.waitFor({ timeout: 15_000 }).catch(async () => fail(`clicking the heading while pointing gave no chip: ${await describePanel(panel)}`));
+  const chipText = clean(await chip.innerText());
+  if (!/Heading/.test(chipText)) fail(`the chip reads ${JSON.stringify(chipText)}, not the heading`);
+  // The click went to the assistant, not to the page: no link followed, no edit started.
+  if (new URL(a.page.url()).searchParams.get("path") !== articlePath) fail("clicking while pointing followed a link");
+  if ((await siteFrame.locator("[data-aronia-editing]").count()) !== 0) fail("clicking while pointing started an edit on the page");
+  await until("the focus didn't come back to the box after pointing", () => box.evaluate((el) => el === document.activeElement), 20);
+  await check(a.page, a.errors, "the pointed chip (en, light)");
+  await shoot(a.page, "pointed-en-light-desktop");
+  ok(`Point outlined the page and the heading clicked became the chip ("${chipText}"), focus back in the box`);
+
+  // 3. Ask for it to be shorter, and watch the page change: the changeset made, the preview switched to it.
+  await box.fill(live ? "Make this heading shorter, please." : "Make this heading shorter");
+  await box.press("Enter");
+  if ((await panel.getByTestId("assistant-pointed").count()) !== 0) fail("the chip stayed after sending");
+  await panel.getByTestId("assistant-person-pointed").waitFor().catch(() => fail("the person's message doesn't say what it pointed at"));
+  await panel.getByTestId("assistant-tool").first().waitFor({ timeout: live ? 300_000 : 30_000 }).catch(async () => fail(`no tool row while the turn ran: ${await describePanel(panel)}`));
+  await shoot(a.page, "mid-turn-en-light-desktop");
+  await until(async () => `the turn didn't end: ${await describePanel(panel)}`, turnEnded(panel), turnTries);
+  const conversation = JSON.parse((await kept(a.page))[0]?.[1] ?? "null");
+  const cs = conversation?.changeset?.id ?? null;
+  if (!live && cs === null) fail(`the assistant's write made no changeset: ${await describePanel(panel)}`);
+  if (cs !== null) {
+    await until(async () => `the preview didn't follow the changeset (the address says ${a.page.url()})`, async () => new URL(a.page.url()).searchParams.get("layer") === cs, 60);
+    await frameReady(a.page);
+    const wanted = (await asDev("GET", `entries/${article}?locale=en&changeset=${cs}`)).fields.heading;
+    if (!live && wanted === heading) fail("the assistant's update didn't reach its changeset's draft");
+    const holds = (await asDev("GET", `changesets/${cs}`)).entries.length;
+    if (holds === 0 && wanted !== heading) fail("the changeset shows a changed heading but holds no entry");
+    if (holds === 0) ok("the live model's write changed nothing (the changeset holds no entry)");
+    if ((await asDev("GET", `entries/${article}?locale=en`)).fields.heading !== heading) fail("the assistant's update changed the shared draft");
+    await until(async () => `the page's heading reads ${JSON.stringify(clean(await h1.textContent()))}, not ${JSON.stringify(wanted)}`, async () => clean(await h1.textContent()) === clean(wanted), 80);
+    if (!(await panel.isVisible())) fail("the window went away when the preview switched to the changeset");
+    await a.page.waitForTimeout(400);
+    await shoot(a.page, "after-en-light-desktop");
+    await check(a.page, a.errors, "the page after the change (en, light)");
+    ok(`the heading went from ${JSON.stringify(heading)} to ${JSON.stringify(clean(wanted))} in the conversation's changeset; the preview switched to it on its own and shows the change, the shared draft untouched`);
+  } else {
+    ok("the live model answered without writing (no changeset to follow)");
+  }
+
+  // 4. Move and fold the window, remembered.
+  await panel.getByTestId("assistant-side").click();
+  if ((await panel.getAttribute("data-side")) !== "left") fail("the window didn't move to the left");
+  await shoot(a.page, "window-left-en-light-desktop");
+  await panel.getByTestId("assistant-side").click();
+  await cspCheck(a.page, "the assistant in full screen (en, light)", a.errors);
+  const state = await kept(a.page);
+  const layer = cs ?? "shared";
+  await a.context.close();
+
+  // 5. Norwegian and dark, and phone width: the conversation as the tab kept it; pointing on a phone shrinks the sheet.
+  for (const [lang, theme, device] of [
+    ["nb", "dark", "desktop"],
+    ["en", "light", "phone"],
+    ["nb", "dark", "phone"],
+    ["en", "dark", "desktop"],
+    ["nb", "light", "phone"],
+  ]) {
+    const b = await open({ lang, theme, device, storageState });
+    await b.context.addInitScript((entries) => {
+      for (const [key, value] of entries) sessionStorage.setItem(key, value);
+    }, state);
+    await b.page.goto(address(layer));
+    await frameReady(b.page).catch(() => fail(`the full screen didn't load (${lang}, ${theme}, ${device})`));
+    await b.page.getByTestId("assistant-button").click();
+    const p = b.page.getByTestId("assistant-panel");
+    await p.waitFor();
+    if (lang === "nb") await p.getByRole("log", { name: "Samtale" }).waitFor();
+    await b.page.waitForTimeout(500);
+    await shoot(b.page, `conversation-${lang}-${theme}-${device}`);
+    await check(b.page, b.errors, `the assistant in full screen (${lang}, ${theme}, ${device})`);
+    if (device === "phone") {
+      const width = await p.evaluate((el) => el.getBoundingClientRect().width);
+      if (Math.abs(width - VIEWPORTS.phone.viewport.width) > 2) fail(`the window is ${width} px wide on a ${VIEWPORTS.phone.viewport.width} px phone, not a sheet`);
+    }
+    // Pointing: on a phone the sheet shrinks to its head and the pointing line, so the page shows.
+    await p.getByTestId("assistant-point").click();
+    await p.getByTestId("assistant-pointing").waitFor();
+    if (device === "phone") {
+      const height = await p.evaluate((el) => el.getBoundingClientRect().height);
+      if (height > 220) fail(`the sheet is ${height} px tall while pointing on a phone`);
+    }
+    await shoot(b.page, `pointing-${lang}-${theme}-${device}`);
+    const h = b.page.frameLocator('[data-testid="preview-frame"]').locator("h1").first();
+    await h.click();
+    await p.getByTestId("assistant-pointed").waitFor({ timeout: 15_000 }).catch(() => fail(`pointing at the heading gave no chip (${lang}, ${theme}, ${device})`));
+    await b.page.waitForTimeout(300);
+    await shoot(b.page, `pointed-${lang}-${theme}-${device}`);
+    await check(b.page, b.errors, `the pointed chip (${lang}, ${theme}, ${device})`);
+    // Removed with its button: nothing pointed at.
+    await p.getByTestId("assistant-pointed-clear").click();
+    if ((await p.getByTestId("assistant-pointed").count()) !== 0) fail("the chip's remove button didn't remove it");
+    await b.context.close();
+  }
+  ok("in Norwegian and dark, and as a sheet at phone width (shrunk while pointing): the conversation, Point and the chip, axe and CSP clean");
+
+  if (cs !== null && !live) await asDev("POST", `changesets/${cs}/abandon`, {}).catch(() => {});
+  return written;
+}
