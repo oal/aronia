@@ -43,7 +43,7 @@ export interface TurnRequest {
 }
 
 /** Why a turn ended (`done`'s stop), as the host names it. */
-export type StopReason = "answered" | "confirm" | "steps" | "outputLimit" | "budget" | "cancelled" | "sessionEnded" | "failed";
+export type StopReason = "answered" | "confirm" | "steps" | "outputLimit" | "budget" | "cancelled" | "sessionEnded" | "notPermitted" | "failed";
 
 /** A turn's events, typed (08: events). */
 export type TurnEvent =
@@ -55,7 +55,7 @@ export type TurnEvent =
   | { type: "confirm"; toolCall: string; tool: string; input: JsonObject; dryRun: JsonObject }
   | { type: "messages"; messages: ConversationMessage[]; changeset: string | null }
   | { type: "usage"; input: number; cacheWrite: number; cacheRead: number; output: number }
-  | { type: "done"; stop: StopReason; problem: string | null };
+  | { type: "done"; stop: StopReason; problem: string | null; reason: string | null };
 
 /** The assistant's endpoints as the panel calls them. */
 export interface AssistantClient {
@@ -93,7 +93,7 @@ function parseState(body: unknown): AssistantState {
   };
 }
 
-const STOPS: readonly StopReason[] = ["answered", "confirm", "steps", "outputLimit", "budget", "cancelled", "sessionEnded", "failed"];
+const STOPS: readonly StopReason[] = ["answered", "confirm", "steps", "outputLimit", "budget", "cancelled", "sessionEnded", "notPermitted", "failed"];
 
 /** One server-sent event's name and data as the host writes them, typed; null for anything this admin doesn't know. */
 export function parseEvent(name: string, data: string): TurnEvent | null {
@@ -135,8 +135,8 @@ export function parseEvent(name: string, data: string): TurnEvent | null {
       return { type: "usage", input: num(o["input"]), cacheWrite: num(o["cacheWrite"]), cacheRead: num(o["cacheRead"]), output: num(o["output"]) };
     case "done": {
       const stop = STOPS.find((s) => s === o["stop"]) ?? "failed";
-      const problem = isObject(o["problem"]) ? str(o["problem"]["message"]) : null;
-      return { type: "done", stop, problem };
+      const problem = isObject(o["problem"]) ? o["problem"] : {};
+      return { type: "done", stop, problem: str(problem["message"]), reason: str(problem["reason"]) };
     }
     default:
       return null;

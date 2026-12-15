@@ -4945,6 +4945,7 @@ a.editor-layer:hover {
 }
 .fs-where {
   display: flex;
+  flex-wrap: wrap;
   flex: 1 1 260px;
   align-items: center;
   gap: var(--space-2) var(--space-3);
@@ -4985,6 +4986,33 @@ a.editor-layer:hover {
   flex-shrink: 0;
   font-size: var(--text-sm);
 }
+.fs-trouble {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--danger);
+  font-weight: var(--weight-medium);
+}
+.fs-kept {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+.fs-kept .icon {
+  flex-shrink: 0;
+  color: var(--danger);
+}
+.fs-kept-text {
+  overflow: hidden;
+  min-width: 0;
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .fs-controls {
   display: flex;
   flex-wrap: wrap;
@@ -5013,6 +5041,10 @@ a.editor-layer:hover {
 .fs-handle:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+.fs-handle[data-waiting] {
+  border-color: var(--danger);
+  color: var(--danger);
 }
 .fs-handle-mark {
   width: 18px;
@@ -7354,11 +7386,13 @@ table.list tbody tr:hover th {
   color: var(--success);
 }
 .assistant-tool[data-outcome="refused"],
+.assistant-tool[data-outcome="unknown"],
 .assistant-tool[data-outcome="expired"] {
   border-color: var(--attn-line);
   background: var(--attn-soft);
 }
 .assistant-tool[data-outcome="refused"] .assistant-tool-icon,
+.assistant-tool[data-outcome="unknown"] .assistant-tool-icon,
 .assistant-tool[data-outcome="expired"] .assistant-tool-icon {
   color: var(--attn);
 }

@@ -18,6 +18,8 @@ export interface PendingConfirm {
 export interface TurnEnd {
   stop: StopReason;
   problem: string | null;
+  /** The problem's typed reason, where it has one (`turnRunning`: another answer took over). */
+  reason: string | null;
 }
 
 export interface Conversation {
@@ -66,7 +68,7 @@ export function readConversation(user: string | null): Conversation {
       ...(o["chosen"] === true ? { chosen: true } : {}),
       messages: Array.isArray(o["messages"]) ? o["messages"].filter(isObject) : [],
       pending: readPending(o["pending"]),
-      end: isObject(end) && typeof end["stop"] === "string" ? { stop: end["stop"] as StopReason, problem: str(end["problem"]) } : null,
+      end: isObject(end) && typeof end["stop"] === "string" ? { stop: end["stop"] as StopReason, problem: str(end["problem"]), reason: str(end["reason"]) } : null,
     };
   } catch {
     return EMPTY;
@@ -89,11 +91,70 @@ export function writeConversation(user: string | null, conversation: Conversatio
   }
 }
 
+/**
+ * A turn that ended without the host's conversation: stopped by the person, the connection broken off, or the page
+ * reloaded under it. The model won't remember it: what it changed stays in the changeset, and is named here, with what
+ * it may have changed (`unknown`: the step was still running). `early` is a turn no tool step had started in, whose
+ * message went back into the box.
+ */
+export interface StoppedTurn {
+  how: "stopped" | "broke" | "reloaded";
+  person: string | null;
+  early: boolean;
+  changes: ToolItem[];
+}
+
+const turnKey = (user: string): string => `${storageKey(user)}:turn`;
+
+/** Keeps what the turn on its way has done so far, for a page that is reloaded under it; null when it ended. */
+export function keepTurn(user: string | null, turn: Omit<StoppedTurn, "how"> | null): void {
+  if (user === null) return;
+  try {
+    if (turn === null) sessionStorage.removeItem(turnKey(user));
+    else sessionStorage.setItem(turnKey(user), JSON.stringify(turn));
+  } catch {
+    // Without storage a reload says nothing of it.
+  }
+}
+
+/** The turn a reload broke off in this tab, once. */
+export function takeTurn(user: string): StoppedTurn | null {
+  try {
+    const raw = sessionStorage.getItem(turnKey(user));
+    const o: unknown = raw ? JSON.parse(raw) : null;
+    sessionStorage.removeItem(turnKey(user));
+    if (!isObject(o)) return null;
+    const changes = Array.isArray(o["changes"]) ? o["changes"].filter(isObject).filter((c) => typeof c["tool"] === "string" && isObject(c["input"])) : [];
+    return { how: "reloaded", person: str(o["person"]), early: o["early"] === true, changes: changes as unknown as ToolItem[] };
+  } catch {
+    return null;
+  }
+}
+
 /** Sent on the window when signing out forgets the conversations, so a turn on its way writes nothing back. */
 export const FORGOTTEN_EVENT = "aronia:assistant-forgotten";
 
-/** Forgets every user's conversation in this tab (on sign-out). */
+/** Tells the browser's other tabs that someone signed out: `sessionStorage` is each tab's own. */
+const SIGNED_OUT_CHANNEL = "aronia:assistant-signed-out";
+
+const openChannel = (): BroadcastChannel | null => (typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(SIGNED_OUT_CHANNEL));
+
+/** Forgets this tab's conversations when another tab signs out; returns the end of listening. */
+export function forgetWithOtherTabs(): () => void {
+  const channel = openChannel();
+  if (channel) channel.onmessage = () => forgetInThisTab();
+  return () => channel?.close();
+}
+
+/** Forgets every user's conversation (on sign-out), in this tab and in the browser's other open ones. */
 export function forgetConversations(): void {
+  forgetInThisTab();
+  const channel = openChannel();
+  channel?.postMessage("signed out");
+  channel?.close();
+}
+
+function forgetInThisTab(): void {
   try {
     const keys: string[] = [];
     for (let i = 0; i < sessionStorage.length; i++) {
@@ -107,8 +168,14 @@ export function forgetConversations(): void {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(FORGOTTEN_EVENT));
 }
 
-/** What became of a tool call, as the transcript says it. */
-export type ToolOutcome = "running" | "ok" | "refused" | "confirm" | "declined" | "expired" | "notRun";
+/**
+ * What became of a tool call, as the transcript says it. `unknown`: the call started and nobody saw its end, so it may
+ * have made its change (the host's `outcomeUnknown`). `waiting`: it runs once the confirmation before it is answered.
+ */
+export type ToolOutcome = "running" | "ok" | "refused" | "confirm" | "declined" | "expired" | "notRun" | "unknown" | "waiting";
+
+/** A tool call in the transcript. */
+export type ToolItem = Extract<Item, { kind: "tool" }>;
 
 /** One line of the transcript. */
 export type Item =
@@ -126,7 +193,7 @@ export function readResult(content: string): { outcome: ToolOutcome; reason: str
   }
   if (!isObject(parsed)) return { outcome: "ok", reason: null, message: null, result: null };
   const error = parsed["error"];
-  if (isObject(error)) return { outcome: "refused", reason: str(error["reason"]) ?? str(error["code"]), message: str(error["message"]), result: null };
+  if (isObject(error)) return { outcome: error["reason"] === "outcomeUnknown" ? "unknown" : "refused", reason: str(error["reason"]) ?? str(error["code"]), message: str(error["message"]), result: null };
   if (parsed["declined"] === true) return { outcome: "declined", reason: "declined", message: null, result: null };
   if (parsed["expired"] === true) return { outcome: "expired", reason: "expired", message: null, result: null };
   if (parsed["notRun"] === true) return { outcome: "notRun", reason: "notRun", message: str(parsed["message"]), result: null };
@@ -175,6 +242,12 @@ function personTexts(message: ConversationMessage): { text: string; pointed: Poi
   return out;
 }
 
+/** A call without a result: what the host asks about, one that waits behind it, or one that never ran. */
+function unanswered(toolCall: string, pending: PendingConfirm | null): { outcome: ToolOutcome; reason: string | null } {
+  if (pending === null) return { outcome: "notRun", reason: "notRun" };
+  return { outcome: pending.toolCall === toolCall ? "confirm" : "waiting", reason: null };
+}
+
 /** The transcript of a conversation: the person's messages, the assistant's text and its tool calls with their outcomes. */
 export function transcript(messages: readonly ConversationMessage[], pending: PendingConfirm | null = null): Item[] {
   const results = new Map<string, string>();
@@ -202,7 +275,7 @@ export function transcript(messages: readonly ConversationMessage[], pending: Pe
         const toolCall = str(block["id"]) ?? key;
         const input = isObject(block["input"]) ? block["input"] : {};
         const content = results.get(toolCall);
-        const read = content !== undefined ? readResult(content) : { outcome: (pending?.toolCall === toolCall ? "confirm" : "notRun") as ToolOutcome, reason: null, message: null, result: null };
+        const read = content !== undefined ? readResult(content) : { ...unanswered(toolCall, pending), message: null, result: null };
         items.push({ kind: "tool", key, toolCall, tool: str(block["name"]) ?? "", input, ...read });
       }
     });
@@ -218,11 +291,13 @@ export interface LiveTurn {
   items: Item[];
   /** Outcomes of calls made in an earlier turn (the confirmation this turn answers), by tool call. */
   answered: { readonly [toolCall: string]: { outcome: ToolOutcome; reason: string | null } };
+  /** Calls the conversation already shows, which wait behind the confirmation: they run in their own rows. */
+  waiting: readonly string[];
 }
 
 /** A turn just sent: the person's message, or the confirmation it answers (shown as running until its outcome comes). */
-export function startLive(person: string | null, answering: string | null = null, pointed: PointedLabel | null = null): LiveTurn {
-  return { person, ...(pointed ? { pointed } : {}), items: [], answered: answering ? { [answering]: { outcome: "running", reason: null } } : {} };
+export function startLive(person: string | null, answering: string | null = null, waiting: readonly string[] = [], pointed: PointedLabel | null = null): LiveTurn {
+  return { person, ...(pointed ? { pointed } : {}), items: [], waiting, answered: answering ? { [answering]: { outcome: "running", reason: null } } : {} };
 }
 
 /** The transcript with a live turn's outcomes for earlier calls laid over it. */
@@ -243,12 +318,14 @@ export function liveAfter(live: LiveTurn, event: TurnEvent): LiveTurn {
       return { ...live, items: [...live.items, { kind: "text", key: `live${live.items.length}`, text: event.text }] };
     }
     case "toolStart":
+      if (live.waiting.includes(event.toolCall)) return { ...live, answered: { ...live.answered, [event.toolCall]: { outcome: "running", reason: null } } };
       return {
         ...live,
         items: [...live.items, { kind: "tool", key: `live${live.items.length}`, toolCall: event.toolCall, tool: event.tool, input: event.input, outcome: "running", reason: null, message: null, result: null }],
       };
     case "toolEnd": {
-      const outcome: ToolOutcome = event.outcome === "refused" && (event.reason === "declined" || event.reason === "expired") ? event.reason : event.outcome;
+      const outcome: ToolOutcome =
+        event.outcome !== "refused" ? event.outcome : event.reason === "declined" || event.reason === "expired" ? event.reason : event.reason === "outcomeUnknown" ? "unknown" : "refused";
       const at = live.items.findIndex((item) => item.kind === "tool" && item.toolCall === event.toolCall);
       if (at < 0) return { ...live, answered: { ...live.answered, [event.toolCall]: { outcome, reason: event.reason } } };
       const item = live.items[at]!;
@@ -260,6 +337,25 @@ export function liveAfter(live: LiveTurn, event: TurnEvent): LiveTurn {
     default:
       return live;
   }
+}
+
+/** The tools that only read: any other may change something (a module's own included). */
+const READ_TOOLS = new Set(["get_entry", "find_entries", "search", "list_tree", "where_used", "get_history", "get_version", "diff_versions", "get_changeset", "validate_changeset"]);
+
+/**
+ * What a turn cut short changed, or may have: its write steps that ended well, and those nobody saw the end of.
+ * `before` is the conversation it ran on (a confirmation's answer runs calls that are in it already).
+ */
+export function changesOf(live: LiveTurn, before: Pick<Conversation, "messages" | "pending">, applied: boolean): ToolItem[] {
+  const earlier = withAnswered(transcript(before.messages, before.pending), live).filter((item) => item.kind === "tool" && live.answered[item.toolCall] !== undefined);
+  const out: ToolItem[] = [];
+  for (const item of [...earlier, ...live.items]) {
+    if (item.kind !== "tool" || READ_TOOLS.has(item.tool)) continue;
+    if (item.outcome === "running" && item.toolCall === before.pending?.toolCall && !applied) continue;
+    if (item.outcome === "ok" || item.outcome === "unknown") out.push({ ...item, key: `cut-${item.key}` });
+    else if (item.outcome === "running") out.push({ ...item, key: `cut-${item.key}`, outcome: "unknown", reason: "outcomeUnknown" });
+  }
+  return out;
 }
 
 /** Whether a turn's end is worth a line of its own (an answer and a confirmation say themselves). */

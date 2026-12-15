@@ -169,7 +169,8 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
     /// Authoring reads leave out the values of <c>[PersonalData]</c> fields for this actor and name them in
     /// <c>withheld</c> instead (docs/spec/08-agents.md#personal-data): the admin assistant's actor, unless
     /// <c>Aronia:Assistant:SendPersonalData</c>. Best effort, not a boundary: it shapes the entry reads that go through
-    /// <see cref="Entries.EntryLoader"/> (<c>entries.get</c>, write results, <c>entries.getVersion</c>), and refuses no write.
+    /// <see cref="Entries.EntryLoader"/> (<c>entries.get</c>, write results with their changes, undo and conflict markers,
+    /// <c>entries.getVersion</c>), and refuses no write.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool WithholdsPersonalData { get; init; }
@@ -190,6 +191,15 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
     /// <summary>Whether this actor is the admin assistant acting for its user (<see cref="Assistant"/>).</summary>
     [JsonIgnore]
     public bool IsAssistant => Assistant && Kind == ActorKind.User;
+
+    /// <summary>
+    /// The one changeset this actor's content writes may go to (the nil UUID for none yet): set by <c>Aronia.Assistant</c> on
+    /// the actor its write tools run as, whatever the tool (a module's included), and never stored. The core refuses every
+    /// other target with <c>outsideChangeset</c>: the shared drafts, another changeset, the per-client one, and publishing,
+    /// directly or through a changeset (docs/spec/08-agents.md#where-its-writes-go).
+    /// </summary>
+    [JsonIgnore]
+    public Guid? ConfinedTo { get; init; }
 
     /// <summary>
     /// The actor's client came from a registration (an OAuth client's token, first party or not), not from a name a token was

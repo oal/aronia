@@ -1,4 +1,3 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
@@ -23,9 +22,6 @@ internal static class PointedElement
 
     /// <summary>A value longer than this as JSON goes as <c>valueTooLong</c> with its length, never cut.</summary>
     public const int MaxValueLength = 8_000;
-
-    /// <summary>JSON for the model: text as it is (non-ASCII unescaped), since it is read, not embedded in HTML.</summary>
-    public static readonly JsonSerializerOptions ModelJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, TypeInfoResolver = AssistantJsonContext.Default };
 
     /// <summary>A pointer, checked: the entry, the locale, the path and the layer.</summary>
     public sealed record Reference(Guid Entry, string? Locale, string Path, Guid? Changeset);
@@ -133,7 +129,7 @@ internal static class PointedElement
             resolved["value"] = null;
             return resolved;
         }
-        var length = value.ToJsonString(ModelJson).Length;
+        var length = value.ToJsonString(Conversation.ModelJson).Length;
         if (length > MaxValueLength)
         {
             resolved["valueTooLong"] = true;

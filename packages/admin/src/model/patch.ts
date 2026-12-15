@@ -715,4 +715,33 @@ export class EditBuffer {
   takeTheirs(path: string): void {
     this.conflicts.delete(path);
   }
+
+  /**
+   * A value typed over a place someone else changed since the person saw it: a conflict at once (yours and theirs),
+   * never a change to send. What was waiting or held at the place is what was typed there before: it goes with it.
+   */
+  collide(path: string, mine: JsonValue): FieldConflict {
+    const at = (c: Change) => c.kind !== "op" && c.path === path;
+    this.pending = this.pending.filter((c) => !at(c));
+    this.held = this.held.filter((h) => !at(h.change));
+    const conflict: FieldConflict = { path, mine, theirs: getAt(this.server, path, this.shape), ...(reachable(this.server, path, this.shape) ? {} : { gone: true }) };
+    this.conflicts.set(path, conflict);
+    return conflict;
+  }
+
+  /** Changes of a value at a path that were based on `from` are based on `to`: what the person saw there as they typed. */
+  basedOn(path: string, from: JsonValue | undefined, to: JsonValue | undefined): void {
+    const move = (c: Change): Change => (c.kind !== "op" && c.path === path && same(c.base, from) ? { ...c, base: to } : c);
+    this.pending = this.pending.map(move);
+    if (this.inflight) this.inflight = { ...this.inflight, changes: this.inflight.changes.map(move) };
+  }
+
+  /** Drops everything that isn't saved: the form shows the draft as it was last read. */
+  clear(): void {
+    this.pending = [];
+    this.inflight = null;
+    this.held = [];
+    this.conflicts = new Map();
+    this.later = null;
+  }
 }

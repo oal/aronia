@@ -54,16 +54,23 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - **The full-screen preview and the admin assistant (M22, [08](docs/spec/08-agents.md#the-admin-assistant-m22),
   [13](docs/spec/13-admin.md#the-assistant-m22), ADRs 0034 and 0035, done).** The full screen is `/admin/preview`
   (`pages/preview`), with the frame shared with the pane (`editor/preview/frame.ts`), editing on the page through
-  `usePageEdits` (`pageEdits.ts`) and `aronia:point` in the overlay. The core marks the assistant's tools with
+  `usePageEdits` (`pageEdits.ts`), its sessions in `PageSessions.tsx` (one per entry, locale and layer, kept past their page
+  while something isn't saved, handed to the editor through `editor/handOver.ts`; no conflict UI of its own), and
+  `aronia:point` in the overlay. The core marks the assistant's tools with
   `[McpTool(Assistant = true)]` (`GET /operations`' `mcpTool.assistant`; `list_tree` on `sites.tree` among them) and gives
   it `assistant.use`, `Actor.AssistantClient` with `Actor.Assistant` (a flag only the assistant's own actor sets, never a
   token's name; tests mark one with `TransformActors`; the person's own leases don't count against it, `EditLeases.Own`),
-  `Actor.WithholdsPersonalData` (`EntryLoader.Withhold`), `changesets.list`'s `authorClient`, `AssistantRules` and the
+  `Actor.WithholdsPersonalData` (`EntryLoader.Withhold`, also applied by the executor to write results' changes,
+  undo and conflict markers: a new result that carries field values joins it), `Actor.ConfinedTo` (the one changeset the
+  assistant's writes may touch; `ChangesetRules.EnsureWithin`, `outsideChangeset`), `changesets.list`'s `authorClient`, `AssistantRules` and the
   `assistant` rate policy (`AssistantCoreTests`; the property suite's `assistantWriter`). The package is `Aronia.Assistant`
   (`AddAssistant()`): `AssistantEndpoints` with the turn at `POST /api/authoring/v1/assistant/turns`, `AssistantTurn`'s loop,
   the `anthropic` and `openai` clients (requests written byte for byte in `Render`), `PointedElement` (the host reads a
   pointed field's value as the assistant's actor over the core's `Drafts.ReadPath`; the browser sends only where),
-  `assistant_usage` and budgets. Its tests are `tests/Aronia.IntegrationTests/Assistant` on `ScriptedChatClient`
+  `assistant_usage` and budgets, one running turn per person in `assistant_turns` (`AssistantTurnLease`), the session and
+  rights read again before every step (`AssistantTurn.StepAsync`), and `PendingConfirmations` that answer a resent Apply from
+  what the first did; every way a turn ends answers its open tool calls. What both MCP servers' host side and the assistant
+  do to a tool's input and result is `AgentTools` (`Aronia.AspNetCore`). Its tests are `tests/Aronia.IntegrationTests/Assistant` on `ScriptedChatClient`
   (`Aronia.Testing`), never a provider. The admin's side is `packages/admin/src/assistant`: `wire.ts` is the only module
   that knows the endpoint, the conversation is kept as the host returned it and sent back unchanged, the panel docks in the
   frame and is a window over the full screen (`variant="window"`), `pointing.ts`'s `usePointing` offers it a `Pointer` from

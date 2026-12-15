@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.AI;
+using Aronia.AspNetCore;
 using Aronia.Webhooks;
 
 namespace Aronia.Assistant;
@@ -186,9 +187,11 @@ public abstract class HttpChatClient : IChatClient
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            throw new ModelProviderException($"The model provider ({Provider}) answered {(int)response.StatusCode}: {(text.Length > 300 ? text[..300] : text)}", response.StatusCode);
+            var text = await ErrorTextAsync(response, cancellationToken).ConfigureAwait(false);
+            throw new ModelProviderException($"The model provider ({Provider}) answered {(int)response.StatusCode}: {text}", response.StatusCode);
         }
+        // The provider took the request: from here the call may be charged, whether or not its usage arrives.
+        yield return new ChatResponseUpdate(ChatRole.Assistant, []);
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         await foreach (var update in ReadAsync(Watched(ServerSentEvents.ReadAsync(stream, idle.Token), idle, cancellationToken), cancellationToken).ConfigureAwait(false))
@@ -196,6 +199,39 @@ public abstract class HttpChatClient : IChatClient
             yield return update;
         }
     }
+
+    /// <summary>The most of an error's body that is read (bytes), and kept for the log (characters).</summary>
+    private const int MaxErrorBytes = 4096, MaxErrorText = 300;
+
+    /// <summary>The longest an error's body may take: its status is known, and is what matters.</summary>
+    private static readonly TimeSpan ErrorTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>The start of an error's body, or what came of it in time: <c>HttpClient.Timeout</c> covers only the headers.</summary>
+    private async Task<string> ErrorTextAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(IdleTimeout < ErrorTimeout ? IdleTimeout : ErrorTimeout);
+        var buffer = new byte[MaxErrorBytes];
+        var length = 0;
+        try
+        {
+            await using var stream = await response.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
+            int read;
+            while (length < buffer.Length && (read = await stream.ReadAsync(buffer.AsMemory(length), limit.Token).ConfigureAwait(false)) > 0)
+            {
+                length += read;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            // Cut short: what arrived is enough beside the status.
+        }
+        return Said(Encoding.UTF8.GetString(buffer, 0, length));
+    }
+
+    /// <summary>What a provider said about a failure, as the host's log may hold it: its start only, and never the key, should it be echoed.</summary>
+    protected string Said(string? text) =>
+        AgentTools.Cut(ApiKey is { Length: > 0 } key ? (text ?? "").Replace(key, "[key]", StringComparison.Ordinal) : text ?? "", MaxErrorText);
 
     /// <summary>
     /// How long the stream may send nothing (not even a keep-alive) before the answer counts as failed:
@@ -222,6 +258,10 @@ public abstract class HttpChatClient : IChatClient
             catch (IOException) when (idle.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
                 throw new ModelProviderException($"The model provider ({Provider}) sent nothing for {IdleTimeout.TotalSeconds:0} seconds.", kind: ModelProviderFailure.Overloaded);
+            }
+            catch (IOException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new ModelProviderException($"The connection to the model provider ({Provider}) broke off mid-answer: {ex.Message}", kind: ModelProviderFailure.Overloaded);
             }
             finally
             {
@@ -283,7 +323,7 @@ public abstract class HttpChatClient : IChatClient
     protected static void WriteArguments(Utf8JsonWriter writer, IDictionary<string, object?>? arguments) =>
         Conversation.Input(arguments).WriteTo(writer);
 
-    protected static string ArgumentsText(IDictionary<string, object?>? arguments) => Conversation.Input(arguments).ToJsonString();
+    protected static string ArgumentsText(IDictionary<string, object?>? arguments) => Conversation.Input(arguments).ToJsonString(Conversation.ModelJson);
 
     /// <summary>An option the loop passes to the built-in clients (<see cref="ChatOptions.AdditionalProperties"/>).</summary>
     protected static string? Extra(ChatOptions? options, string key) => options?.AdditionalProperties?.TryGetValue(key, out var value) == true ? value?.ToString() : null;
@@ -323,7 +363,7 @@ public abstract class HttpChatClient : IChatClient
         }
         return new FunctionCallContent(id, name, new Dictionary<string, object?>())
         {
-            Exception = new InvalidDataException($"The input wasn't a JSON object: {(input.Length > 200 ? input[..200] + "…" : input)}"),
+            Exception = new InvalidDataException($"The input wasn't a JSON object: {(input.Length > 200 ? AgentTools.Cut(input, 200) + "…" : input)}"),
         };
     }
 
@@ -335,4 +375,11 @@ public static class AssistantChatOptions
 {
     /// <summary>Who the conversation is for (an opaque hash of the person): <c>openai</c>'s <c>prompt_cache_key</c> includes it.</summary>
     public const string Person = "aronia.person";
+
+    /// <summary>
+    /// On an update (<see cref="ChatResponseUpdate.AdditionalProperties"/>): characters the model wrote that aren't in the
+    /// updates' contents yet (a tool call's input as it streams) or ever (reasoning), for the estimate when a call ends
+    /// without the provider's usage.
+    /// </summary>
+    internal const string OutputCharacters = "aronia.outputCharacters";
 }

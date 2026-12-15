@@ -9,7 +9,7 @@ entry, layer and the element clicked in the full-screen preview, and the preview
 are hard to reverse.
 
 1. **An optional package, with its UI in the admin.** `Aronia.Assistant` (`cms.AddAssistant()`) holds the server side:
-   the loop, the model clients, its endpoint, its options and its one table. The admin's own bundle holds the panel and
+   the loop, the model clients, its endpoint, its options and its two tables. The admin's own bundle holds the panel and
    the full-screen preview's bar, shown only when the host's `aronia-config` says the assistant is on; pointing at the
    page is a feature of the preview overlay (`@aronia-cms/preview`), so a front end gets it by updating that package. A
    host without the package makes no model calls, has no key to configure and shows nothing. The UI does not wait for a
@@ -19,11 +19,14 @@ are hard to reverse.
    context to `POST /api/authoring/v1/assistant/turns` with its session-bound token
    ([ADR 0025](0025-the-admin-calls-the-authoring-api-with-session-bound-tokens.md)) and reads server-sent events back. The
    host calls the model, runs the tools in process through the executor, and repeats until the model answers, a step
-   needs the person's confirmation, or a limit is reached. Nothing of the turn outlives the request.
+   needs the person's confirmation, or a limit is reached. Nothing of the turn outlives the request but what a
+   confirmation's answer did, kept in memory for a while so one sent again is answered truthfully. A person has one
+   running turn at a time, held by a short renewed lease in a table rather than a lock on a connection, which would have
+   to stay open through the model's answer ([08](../spec/08-agents.md#one-turn-at-a-time)).
 3. **The conversation lives in the browser tab.** The admin keeps it in `sessionStorage` (it survives a reload and dies
    with the tab) and sends it with each turn. The host checks its shape and size but trusts it only as the model's
    context: what the assistant may do is the actor's. The host stores no conversation, prompt or answer: only token
-   counts per person and day, for budgets. What lasts is the changeset the assistant wrote, whose description carries the
+   counts per person and day, for budgets, and who has a turn running. What lasts is the changeset the assistant wrote, whose description carries the
    conversation's first request (cut at 500 characters).
 4. **The model is the host's, through Microsoft.Extensions.AI's `IChatClient`.** Two protocols are built in, over plain
    HTTP as vector search's generators are ([ADR 0026](0026-vector-search-on-pgvector-with-microsoft-extensions-ai.md)):

@@ -3,7 +3,9 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
+using Aronia.AspNetCore;
 using Aronia.Operations;
+using Aronia.Operations.Access;
 using Aronia.Operations.Changesets;
 using Aronia.Problems;
 using Aronia.Schema;
@@ -19,6 +21,10 @@ internal sealed record TurnRequest(string Model, Guid? Changeset, JsonArray Mess
 
     public static TurnRequest Parse(JsonObject body, AssistantOptions options)
     {
+        if (!Conversation.IsReadable(body))
+        {
+            throw Fail.Usage(UsageReason.BadInput, "The request holds text that isn't valid Unicode (half of a surrogate pair).", "Send whole characters.");
+        }
         var model = Conversation.Text(body["model"]) ?? options.DefaultModel!;
         if (!options.Models.ContainsKey(model))
         {
@@ -42,6 +48,10 @@ internal sealed record TurnRequest(string Model, Guid? Changeset, JsonArray Mess
         if (message is { Length: > MaxMessageLength })
         {
             throw Fail.Usage(UsageReason.BadInput, $"'message' is longer than {MaxMessageLength} characters.", "Ask in fewer words.", [new ProblemError("/message", "badInput", "too long")]);
+        }
+        if (message?.Contains('\0', StringComparison.Ordinal) == true)
+        {
+            throw Fail.Usage(UsageReason.BadInput, "'message' holds a NUL character, which no text has.", "Send the message without it.", [new ProblemError("/message", "badInput", "holds a NUL character")]);
         }
         var context = body["context"] switch
         {
@@ -69,12 +79,14 @@ internal delegate Task TurnEvents(string name, JsonObject data);
 /// <summary>
 /// The loop (docs/spec/08-agents.md#a-turn, ADR 0034): the model streams, its tool calls run through the executor as the
 /// assistant's actor with the conversation's changeset as every write's target, a write that needs confirming ends the
-/// turn with <c>confirm</c>, and the turn ends when the model answers or a limit is reached. The session is checked before
-/// every model call and tool step. Nothing outlives the request but the changeset and the usage counts.
+/// turn with <c>confirm</c>, and the turn ends when the model answers or a limit is reached. The session, the person's
+/// rights and the turn's lease are checked before every model call and tool step. However a turn ends, every tool call in
+/// the conversation it returns is answered (but those of a <c>confirm</c>), so the conversation can go on. Nothing outlives
+/// the request but the changeset, the usage counts and, for a while, what an answered confirmation did.
 /// </summary>
 internal sealed partial class AssistantTurn(
     AssistantState state, AssistantTools tools, AssistantPrompt prompt, AssistantBudget budget, PendingConfirmations confirmations,
-    OperationExecutor executor, IStorage storage, SchemaRegistry schema, TimeProvider clock, ILogger<AssistantTurn> logger)
+    OperationExecutor executor, IStorage storage, SchemaRegistry schema, AccessOptions access, AssistantUsageStore store, TimeProvider clock, ILogger<AssistantTurn> logger)
 {
     private AssistantOptions Options => state.Options;
 
@@ -86,6 +98,9 @@ internal sealed partial class AssistantTurn(
         Agent = true,
         WithholdsPersonalData = !Options.SendPersonalData,
     };
+
+    /// <summary>Takes the person's one running turn (docs/spec/08-agents.md#one-turn-at-a-time), refused with <c>turnRunning</c> while another runs.</summary>
+    public Task<AssistantTurnLease> TakeAsync(Actor actor, CancellationToken ct) => AssistantTurnLease.TakeAsync(store, Options, logger, actor.Id, ct);
 
     /// <summary>Checks what can be refused before the stream starts: the conversation, its size, the budget and the changeset.</summary>
     public async Task<Conversation.Pending> CheckAsync(TurnRequest request, Actor actor, CancellationToken ct)
@@ -99,7 +114,7 @@ internal sealed partial class AssistantTurn(
                     "Send confirmation { toolCall, apply } for its first unanswered tool call, without message.", [new ProblemError("/confirmation", "badInput", "expected")]);
             }
             // Only the calls the host left waiting run after the answer: a history whose open calls differ isn't the host's.
-            if (confirmations.Peek(actor.SessionId!.Value, request.ConfirmCall!) is { } kept && !kept.Matches(pending.Calls))
+            if (confirmations.Find(PendingConfirmations.Place.Of(actor.SessionId!.Value, request.Changeset, request.Messages), request.ConfirmCall!) is { } kept && !kept.Matches(pending.Calls))
             {
                 throw Fail.Usage(UsageReason.BadInput, "The conversation's open tool calls aren't the ones this host left waiting for the confirmation.",
                     "Send the messages back as the host returned them.", [new ProblemError("/messages", "badInput", "open tool calls changed")]);
@@ -114,7 +129,8 @@ internal sealed partial class AssistantTurn(
             throw Fail.Usage(UsageReason.ConversationTooLong, $"The conversation is longer than this host's {Options.MaxConversationTokens} tokens.",
                 "Start a new conversation.");
         }
-        if (!await budget.HasLeftAsync(actor.Id, ct).ConfigureAwait(false))
+        // An answer to a confirmation asks no model itself: it is taken, and the turn ends (`budget`) before the next model call.
+        if (pending.Calls.Count == 0 && !await budget.HasLeftAsync(actor.Id, ct).ConfigureAwait(false))
         {
             throw Fail.RateLimited(RateLimitedReason.BudgetSpent, "You have spent today's assistant budget.", "Wait for the next day (UTC), or ask an administrator to raise it.");
         }
@@ -154,6 +170,11 @@ internal sealed partial class AssistantTurn(
             return false;
         }
         await using var read = await storage.BeginReadAsync(ct).ConfigureAwait(false);
+        return await SessionLiveAsync(read, id, actor, ct).ConfigureAwait(false);
+    }
+
+    private async Task<bool> SessionLiveAsync(IStorageSession read, Guid id, Actor actor, CancellationToken ct)
+    {
         var session = await read.Identity.GetSessionAsync(id, ct).ConfigureAwait(false);
         if (session is null || session.UserId != actor.Id || session.RevokedAt is not null || session.ExpiresAt <= clock.GetUtcNow())
         {
@@ -162,11 +183,75 @@ internal sealed partial class AssistantTurn(
         return await read.Identity.GetUserAsync(actor.Id, ct).ConfigureAwait(false) is not { DisabledAt: not null };
     }
 
-    private sealed class Run(TurnRequest request, Actor actor, TurnEvents emit)
+    /// <summary>
+    /// Before every model call and tool step: the turn is still the person's running one, their session is live, and the
+    /// actor holds what they may do now (read again as stored work's actor is, <see cref="StoredActors.RecheckAsync"/>: a
+    /// removed role, a narrowed grant or a disabled user counts from the next step). A stop reason when the turn ends here.
+    /// </summary>
+    private async Task<string?> StepAsync(Run run, CancellationToken ct)
+    {
+        if (!await run.Lease.HoldAsync(ct).ConfigureAwait(false))
+        {
+            // The database was out of reach for longer than the lease, and the person started another turn meanwhile.
+            run.Ending = "Another turn took over, so this call didn't run.";
+            run.Problem = new JsonObject { ["reason"] = "turnRunning", ["message"] = "The assistant started another answer to you, so this one ended." };
+            return "failed";
+        }
+        run.Ending = "The person's session ended, so this call didn't run.";
+        if (run.Actor.SessionId is not { } id)
+        {
+            return "sessionEnded";
+        }
+        await using var read = await storage.BeginReadAsync(ct).ConfigureAwait(false);
+        if (!await SessionLiveAsync(read, id, run.Actor, ct).ConfigureAwait(false))
+        {
+            return "sessionEnded";
+        }
+        try
+        {
+            // Without the access lock: nothing is written here, and the executor takes it for each write.
+            run.Actor = await StoredActors.RecheckAsync(read, access, run.Actor, ct, lockAccess: false).ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.Unauthenticated)
+        {
+            return "sessionEnded";
+        }
+        if (!run.Actor.HasPermission(Permissions.AssistantUse))
+        {
+            run.Ending = "The person may not use the assistant any more, so this call didn't run.";
+            run.Problem = new JsonObject
+            {
+                ["reason"] = "missingPermission",
+                ["message"] = "You may not use the assistant any more. What it changed is in the changeset; ask an administrator if you should have access.",
+            };
+            return "notPermitted";
+        }
+        return null;
+    }
+
+    private sealed class Run(TurnRequest request, Actor actor, AssistantTurnLease lease, TurnEvents emit)
     {
         public TurnRequest Request { get; } = request;
 
-        public Actor Actor { get; } = actor;
+        /// <summary>The person's assistant with the rights read at the last step.</summary>
+        public Actor Actor { get; set; } = actor;
+
+        public AssistantTurnLease Lease { get; } = lease;
+
+        /// <summary>The call running now: when the turn breaks off under it, its outcome is unknown.</summary>
+        public string? Running { get; set; }
+
+        /// <summary>Whether the model is being asked: a failure then is the provider's.</summary>
+        public bool Asking { get; set; }
+
+        /// <summary>The confirmation the person answers, with what became of it and the calls after it so far.</summary>
+        public PendingConfirmations.Entry? Kept { get; set; }
+
+        /// <summary>Why the calls left don't run, when a step check ended the turn.</summary>
+        public string Ending { get; set; } = "";
+
+        /// <summary>What <c>done</c> says went wrong.</summary>
+        public JsonObject? Problem { get; set; }
 
         public TurnEvents Emit { get; } = emit;
 
@@ -177,6 +262,9 @@ internal sealed partial class AssistantTurn(
         public int Steps { get; set; }
 
         public bool Counted { get; set; }
+
+        /// <summary>The changeset this turn made, if it did.</summary>
+        public (Guid Id, string Title)? Made { get; set; }
 
         /// <summary>The tool message being filled: the conversation's last message when it answers the last assistant message's calls.</summary>
         public JsonArray Results()
@@ -193,11 +281,10 @@ internal sealed partial class AssistantTurn(
 
     /// <summary>Runs the turn to its end, emitting its events; the last is <c>done</c>.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Once the stream started, a failure ends the turn with done.")]
-    public async Task RunAsync(TurnRequest request, Actor actor, Conversation.Pending pending, TurnEvents emit, CancellationToken ct)
+    public async Task RunAsync(TurnRequest request, Actor actor, Conversation.Pending pending, AssistantTurnLease lease, TurnEvents emit, CancellationToken ct)
     {
-        var run = new Run(request, actor, emit);
+        var run = new Run(request, actor, lease, emit);
         string stop;
-        JsonObject? failure = null;
         try
         {
             stop = await LoopAsync(run, pending, ct).ConfigureAwait(false);
@@ -206,13 +293,13 @@ internal sealed partial class AssistantTurn(
         {
             stop = "cancelled";
         }
-        catch (Exception ex) when (ex is ModelProviderException or HttpRequestException or TaskCanceledException)
+        catch (Exception ex) when (run.Asking && ex is (ModelProviderException or HttpRequestException or TaskCanceledException))
         {
             // The provider failed or timed out: what was done so far stays, and the conversation can go on. What it said
             // goes to the host's log only (it may name the account or echo the request); the person gets its kind.
             LogProviderFailed(logger, ex.Message);
             stop = "failed";
-            failure = new JsonObject
+            run.Problem = new JsonObject
             {
                 ["message"] = ex switch
                 {
@@ -225,21 +312,25 @@ internal sealed partial class AssistantTurn(
                 },
             };
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             LogFailed(logger, ex);
             stop = "failed";
-            failure = new JsonObject { ["message"] = "The turn failed unexpectedly. It has been logged." };
+            run.Problem = new JsonObject { ["message"] = "The turn failed unexpectedly. It has been logged." };
         }
         if (stop == "cancelled")
         {
             return;
         }
+        if (stop == "failed")
+        {
+            AnswerOpen(run);
+        }
         await emit("messages", new JsonObject { ["messages"] = run.Messages.DeepClone(), ["changeset"] = run.Changeset?.ToString() }).ConfigureAwait(false);
         var done = new JsonObject { ["stop"] = stop };
-        if (failure is not null)
+        if (run.Problem is { } problem)
         {
-            done["problem"] = failure;
+            done["problem"] = problem;
         }
         await emit("done", done).ConfigureAwait(false);
     }
@@ -248,19 +339,19 @@ internal sealed partial class AssistantTurn(
     {
         if (pending.Calls.Count > 0)
         {
-            if (!await SessionLiveAsync(run.Actor, ct).ConfigureAwait(false))
+            // Found first: however the turn ends, an answer sent again is told what the first one did.
+            run.Kept = confirmations.Find(PendingConfirmations.Place.Of(run.Actor.SessionId!.Value, run.Changeset, run.Messages), Conversation.Text(pending.Calls[0]["id"])!);
+            if (run.Kept?.Done.Made is { } made && run.Changeset is null)
             {
-                return Ended(run, pending.Calls);
+                run.Changeset = made.Id;
+                run.Made = made;
+                await run.Emit("changeset", new JsonObject { ["id"] = made.Id.ToString(), ["title"] = made.Title }).ConfigureAwait(false);
             }
-            var kept = confirmations.Take(run.Actor.SessionId!.Value, Conversation.Text(pending.Calls[0]["id"])!);
-            await AnswerConfirmationAsync(run, pending.Calls[0], kept, ct).ConfigureAwait(false);
-            var rest = pending.Calls.Skip(1).ToList();
-            if (kept is null)
+            if (await StepAsync(run, ct).ConfigureAwait(false) is { } over)
             {
-                // Without the host's record of them (expired, or another replica), the calls after it aren't run.
-                NotRun(run, rest, "The confirmation before this call expired, so it didn't run.");
+                return Ended(run, pending.Calls, over);
             }
-            else if (await RunCallsAsync(run, rest, ct).ConfigureAwait(false) is { } stopped)
+            if (await AnswerConfirmationAsync(run, pending.Calls, ct).ConfigureAwait(false) is { } stopped)
             {
                 return stopped;
             }
@@ -270,7 +361,7 @@ internal sealed partial class AssistantTurn(
             var content = new JsonArray();
             if (run.Request.Context is { Count: > 0 } context)
             {
-                content.Add(Conversation.TextBlock("<context>\n" + context.ToJsonString(PointedElement.ModelJson) + "\n</context>"));
+                content.Add(Conversation.TextBlock("<context>\n" + context.ToJsonString(Conversation.ModelJson) + "\n</context>"));
             }
             content.Add(Conversation.TextBlock(run.Request.Message!));
             if (run.Messages.Count > 0 && run.Messages[^1] is JsonObject last && Conversation.Text(last["role"]) == Conversation.User)
@@ -292,9 +383,9 @@ internal sealed partial class AssistantTurn(
         var model = Options.Models[run.Request.Model];
         while (true)
         {
-            if (!await SessionLiveAsync(run.Actor, ct).ConfigureAwait(false))
+            if (await StepAsync(run, ct).ConfigureAwait(false) is { } over)
             {
-                return "sessionEnded";
+                return over;
             }
             if (!await budget.HasLeftAsync(run.Actor.Id, ct).ConfigureAwait(false))
             {
@@ -311,11 +402,20 @@ internal sealed partial class AssistantTurn(
             List<AIContent> answer = [];
             var usage = new UsageDetails();
             ChatFinishReason? finish = null;
+            // What the model wrote (characters), for the estimate when the provider reports no usage, and whether it began.
+            var written = new Written();
+            var begun = false;
+            var ended = false;
+            AssistantTokens tokens;
+            bool estimated;
+            run.Asking = true;
             try
             {
                 await foreach (var update in client.GetStreamingResponseAsync(messages, options, ct).ConfigureAwait(false))
                 {
+                    begun = true;
                     finish = update.FinishReason ?? finish;
+                    written.Add(update);
                     foreach (var content in update.Contents)
                     {
                         switch (content)
@@ -336,18 +436,36 @@ internal sealed partial class AssistantTurn(
                         }
                     }
                 }
+                ended = true;
             }
             finally
             {
-                // Charged whatever ends the call (the person stopping, a failure, a stall): what the provider reported so far.
-                await budget.RecordAsync(run.Actor.Id, run.Request.Model, Tokens(usage), turn: !run.Counted, CancellationToken.None).ConfigureAwait(false);
+                // Charged whatever ends the call (the person stopping, a failure, a stall): what the provider reported so far,
+                // or, when it reported nothing, an estimate. A call the provider refused, or that never reached it, is free.
+                tokens = Tokens(usage);
+                estimated = tokens == default && (begun || ct.IsCancellationRequested);
+                if (estimated)
+                {
+                    tokens = Estimate(run.Messages, written.Characters);
+                }
+                else if (!ended && OutputTokens(written.Characters) is var arrived && arrived > tokens.Output)
+                {
+                    // Broken off before its output was reported (Anthropic reports the input first): what arrived counts.
+                    tokens = tokens with { Output = arrived };
+                }
+                await budget.RecordAsync(run.Actor.Id, run.Request.Model, tokens, turn: !run.Counted, CancellationToken.None).ConfigureAwait(false);
                 run.Counted = true;
             }
-            var tokens = Tokens(usage);
-            await run.Emit("usage", new JsonObject
+            run.Asking = false;
+            var counted = new JsonObject
             {
                 ["input"] = tokens.Input, ["cacheWrite"] = tokens.CacheWrite, ["cacheRead"] = tokens.CacheRead, ["output"] = tokens.Output,
-            }).ConfigureAwait(false);
+            };
+            if (estimated)
+            {
+                counted["estimated"] = true;
+            }
+            await run.Emit("usage", counted).ConfigureAwait(false);
             var said = Conversation.FromAnswer(answer, run.Request.Model);
             if (said is null)
             {
@@ -366,13 +484,21 @@ internal sealed partial class AssistantTurn(
         }
     }
 
-    /// <summary>Runs tool calls in order; a stop reason when the turn ends among them, else null.</summary>
-    private async Task<string?> RunCallsAsync(Run run, IReadOnlyList<JsonObject> calls, CancellationToken ct)
+    /// <summary>
+    /// Runs tool calls in order; a stop reason when the turn ends among them, else null. After a confirmation,
+    /// <paramref name="done"/> keeps what each write came to, and a call it knows is answered from it, not run again.
+    /// </summary>
+    private async Task<string?> RunCallsAsync(Run run, IReadOnlyList<JsonObject> calls, CancellationToken ct, PendingConfirmations.Done? done = null)
     {
         for (var i = 0; i < calls.Count; i++)
         {
             var call = calls[i];
             var id = Conversation.Text(call["id"])!;
+            if (done?.Outcomes.TryGetValue(id, out var known) == true)
+            {
+                await AnswerAsync(run, id, Conversation.Text(call["name"])!, known).ConfigureAwait(false);
+                continue;
+            }
             if (run.Steps >= Options.MaxStepsPerTurn)
             {
                 foreach (var left in calls.Skip(i))
@@ -382,9 +508,9 @@ internal sealed partial class AssistantTurn(
                 }
                 return "steps";
             }
-            if (!await SessionLiveAsync(run.Actor, ct).ConfigureAwait(false))
+            if (await StepAsync(run, ct).ConfigureAwait(false) is { } over)
             {
-                return Ended(run, calls.Skip(i));
+                return Ended(run, calls.Skip(i), over);
             }
             run.Steps++;
             var name = Conversation.Text(call["name"])!;
@@ -400,7 +526,7 @@ internal sealed partial class AssistantTurn(
                         ["code"] = "usage", ["reason"] = "badInput",
                         ["message"] = "This call's input wasn't valid JSON, so it didn't run. Call the tool again with a JSON object. " + bad,
                     },
-                }.ToJsonString(), "badInput")).ConfigureAwait(false);
+                }.ToJsonString(Conversation.ModelJson), "badInput")).ConfigureAwait(false);
                 continue;
             }
             if (tools.Writes(name) && run.Changeset is null && name == "request_review")
@@ -409,20 +535,42 @@ internal sealed partial class AssistantTurn(
             }
             else
             {
-                if (tools.Writes(name) && run.Changeset is null)
+                run.Running = id;
+                if (tools.WritesToChangeset(name) && run.Changeset is null)
                 {
                     if (await CreateChangesetAsync(run, ct).ConfigureAwait(false) is { } refused)
                     {
                         await AnswerAsync(run, id, name, refused).ConfigureAwait(false);
                         continue;
                     }
+                    if (done is not null)
+                    {
+                        done.Made = run.Made;
+                    }
+                }
+                if (done is not null && tools.Writes(name))
+                {
+                    done.Outcomes[id] = new ToolOutcome.Unknown();
                 }
                 outcome = await tools.RunAsync(run.Actor, name, input, run.Changeset, ct).ConfigureAwait(false);
+                if (done is not null && tools.Writes(name))
+                {
+                    if (outcome is ToolOutcome.Confirm)
+                    {
+                        done.Outcomes.TryRemove(id, out _);
+                    }
+                    else
+                    {
+                        done.Outcomes[id] = outcome;
+                    }
+                }
             }
             if (outcome is ToolOutcome.Confirm confirm)
             {
-                confirmations.Keep(run.Actor.SessionId!.Value, id, new PendingConfirmations.Entry(confirm.Operation, confirm.Input, confirm.Token, confirm.Expires,
-                    (JsonObject)call.DeepClone(), [.. calls.Skip(i + 1).Select(c => (JsonObject)c.DeepClone())]));
+                run.Running = null;
+                confirmations.Keep(PendingConfirmations.Place.Of(run.Actor.SessionId!.Value, run.Changeset, run.Messages), id,
+                    new PendingConfirmations.Entry(confirm.Operation, confirm.Input, confirm.Token, confirm.Expires,
+                        (JsonObject)call.DeepClone(), [.. calls.Skip(i + 1).Select(c => (JsonObject)c.DeepClone())], done ?? new PendingConfirmations.Done()));
                 await run.Emit("tool", new JsonObject { ["toolCall"] = id, ["tool"] = name, ["outcome"] = "confirm" }).ConfigureAwait(false);
                 await run.Emit("confirm", new JsonObject { ["toolCall"] = id, ["tool"] = name, ["input"] = input.DeepClone(), ["dryRun"] = confirm.DryRun }).ConfigureAwait(false);
                 return "confirm";
@@ -432,41 +580,79 @@ internal sealed partial class AssistantTurn(
         return null;
     }
 
-    /// <summary>The person's answer to the confirmation the last turn ended with, as the pending call's result.</summary>
-    private async Task AnswerConfirmationAsync(Run run, JsonObject call, PendingConfirmations.Entry? kept, CancellationToken ct)
+    /// <summary>
+    /// The person's answer to the confirmation the last turn ended with, as the pending call's result, then the calls made
+    /// after it. An answer sent again (its response was lost) gets what the first one did: the write runs once.
+    /// </summary>
+    private async Task<string?> AnswerConfirmationAsync(Run run, IReadOnlyList<JsonObject> calls, CancellationToken ct)
     {
-        var id = Conversation.Text(call["id"])!;
-        var name = Conversation.Text(call["name"])!;
+        var id = Conversation.Text(calls[0]["id"])!;
+        var name = Conversation.Text(calls[0]["name"])!;
+        var kept = run.Kept;
+        var live = kept is not null && confirmations.Live(kept);
         ToolOutcome outcome;
-        if (!run.Request.Apply)
+        if (kept?.Done.Outcomes.TryGetValue(id, out var known) == true && !(known is ToolOutcome.Unknown && run.Request.Apply && live))
+        {
+            // Answered before: what that did stands, whatever this answer says.
+            outcome = known;
+        }
+        else if (!run.Request.Apply)
         {
             outcome = new ToolOutcome.Refused("{\"declined\":true,\"message\":\"The person declined, so nothing changed. Don't try it again unless they ask.\"}", "declined");
         }
         else if (kept is null)
         {
+            outcome = new ToolOutcome.Refused("{\"expired\":true,\"message\":\"The host doesn't have this confirmation any more (it expired, or the host restarted), so this answer changed nothing. "
+                + "An earlier answer to it may have: check whether the change is there before asking to try again.\"}", "expired");
+        }
+        else if (!live)
+        {
             outcome = new ToolOutcome.Refused("{\"expired\":true,\"message\":\"The confirmation expired before the person answered, so nothing changed. Ask whether to try again.\"}", "expired");
         }
         else
         {
-            if (ct.IsCancellationRequested)
-            {
-                // Stopped before the call ran: the confirmation goes back, so the person's answer can be sent again.
-                confirmations.Keep(run.Actor.SessionId!.Value, id, kept);
-                ct.ThrowIfCancellationRequested();
-            }
+            // Stopped before it ran: the confirmation stays, so the answer can be sent again. Once it runs, it runs to its
+            // end whether or not the browser waits, and what it did is kept. (With an outcome nobody saw, the same token
+            // answers with the first call's result, or makes the change that wasn't.)
+            ct.ThrowIfCancellationRequested();
             run.Steps++;
-            outcome = await tools.ConfirmAsync(run.Actor, name, kept.Operation, kept.Input, kept.Token, ct).ConfigureAwait(false);
+            run.Running = id;
+            kept.Done.Outcomes[id] = new ToolOutcome.Unknown();
+            outcome = await tools.ConfirmAsync(run.Actor, name, kept.Operation, kept.Input, run.Changeset, kept.Token, CancellationToken.None).ConfigureAwait(false);
+            kept.Done.Outcomes[id] = outcome;
         }
         await AnswerAsync(run, id, name, outcome).ConfigureAwait(false);
+        if (live)
+        {
+            return await RunCallsAsync(run, [.. calls.Skip(1)], ct, kept!.Done).ConfigureAwait(false);
+        }
+        // Without the host's live record of them (expired, or another replica), the calls after it aren't run.
+        foreach (var call in calls.Skip(1))
+        {
+            if (kept?.Done.Outcomes.TryGetValue(Conversation.Text(call["id"])!, out var done) == true)
+            {
+                await AnswerAsync(run, Conversation.Text(call["id"])!, Conversation.Text(call["name"])!, done).ConfigureAwait(false);
+            }
+            else
+            {
+                NotRun(run, [call], "The confirmation before this call expired, so it didn't run.");
+            }
+        }
+        return null;
     }
 
     private async Task AnswerAsync(Run run, string id, string name, ToolOutcome outcome)
     {
         run.Results().Add(Conversation.ResultBlock(id, Cut(outcome.Content)));
+        run.Running = null;
         var done = new JsonObject { ["toolCall"] = id, ["tool"] = name, ["outcome"] = outcome is ToolOutcome.Done ? "ok" : "refused" };
         if (outcome is ToolOutcome.Refused refused)
         {
             done["reason"] = refused.Reason;
+        }
+        else if (outcome is ToolOutcome.Unknown)
+        {
+            done["reason"] = "outcomeUnknown";
         }
         await run.Emit("tool", done).ConfigureAwait(false);
         if (outcome is ToolOutcome.Done { Data: var data } && tools.Writes(name) && data["entry"] is JsonObject entry)
@@ -483,36 +669,75 @@ internal sealed partial class AssistantTurn(
     {
         var max = Options.MaxToolResultTokens * 4;
         return content.Length <= max ? content
-            : content[..max] + $"\n[Cut: the result was about {content.Length / 4} tokens, over the limit of {Options.MaxToolResultTokens}. Read less: use select, a smaller page or a narrower query.]";
+            : AgentTools.Cut(content, max) + $"\n[Cut: the result was about {content.Length / 4} tokens, over the limit of {Options.MaxToolResultTokens}. Read less: use select, a smaller page or a narrower query.]";
     }
 
-    /// <summary>Answers calls the turn won't run because the session ended.</summary>
-    private static string Ended(Run run, IEnumerable<JsonObject> calls)
+    /// <summary>Answers calls the turn won't run because a step check ended it (<see cref="Run.Ending"/> says why).</summary>
+    private string Ended(Run run, IEnumerable<JsonObject> calls, string stop)
     {
-        NotRun(run, calls, "The person's session ended, so this call didn't run.");
-        return "sessionEnded";
+        NotRun(run, calls, run.Ending);
+        return stop;
     }
 
-    private static void NotRun(Run run, IEnumerable<JsonObject> calls, string why)
+    /// <summary>
+    /// After a failure, answers the calls the conversation leaves open: the one that was running may have done its work, the
+    /// others didn't run. Without this every later message would be refused, since a call waits for its answer.
+    /// </summary>
+    private void AnswerOpen(Run run)
+    {
+        var last = run.Messages.Count - 1;
+        while (last >= 0 && Conversation.Text(run.Messages[last]?["role"]) == Conversation.Tool)
+        {
+            last--;
+        }
+        if (last < 0 || Conversation.Text(run.Messages[last]?["role"]) != Conversation.Assistant)
+        {
+            return;
+        }
+        var calls = run.Messages[last]!["content"]!.AsArray().OfType<JsonObject>().Where(b => Conversation.Text(b["type"]) == "toolCall").ToList();
+        var answered = last + 1 < run.Messages.Count ? run.Messages[last + 1]!["content"]!.AsArray().Count : 0;
+        foreach (var call in calls.Skip(answered))
+        {
+            if (Conversation.Text(call["id"]) is { } id && id == run.Running)
+            {
+                run.Results().Add(Conversation.ResultBlock(id, new ToolOutcome.Unknown().Content));
+            }
+            else
+            {
+                NotRun(run, [call], "The turn failed before this call, so it didn't run.");
+            }
+        }
+    }
+
+    private void NotRun(Run run, IEnumerable<JsonObject> calls, string why)
     {
         foreach (var call in calls)
         {
-            run.Results().Add(Conversation.ResultBlock(Conversation.Text(call["id"])!, new JsonObject { ["notRun"] = true, ["message"] = why }.ToJsonString()));
+            var id = Conversation.Text(call["id"])!;
+            // An earlier answer to the same confirmation may have run it: what it did then stands.
+            run.Results().Add(Conversation.ResultBlock(id, run.Kept?.Done.Outcomes.TryGetValue(id, out var known) == true
+                ? Cut(known.Content)
+                : new JsonObject { ["notRun"] = true, ["message"] = why }.ToJsonString(Conversation.ModelJson)));
         }
     }
+
+    /// <summary>The longest changeset description taken from the person's request.</summary>
+    private const int MaxDescription = 500;
 
     /// <summary>The conversation's changeset, made on its first write: <c>named</c>, the person's, titled from their request.</summary>
     private async Task<ToolOutcome?> CreateChangesetAsync(Run run, CancellationToken ct)
     {
-        var request = FirstRequest(run.Messages) ?? run.Request.Message ?? "";
+        // The first request comes back from the browser: a NUL in it (TurnRequest refuses one in a message) is no text to store.
+        var request = (FirstRequest(run.Messages) ?? run.Request.Message ?? "").Replace("\0", "", StringComparison.Ordinal);
         try
         {
             var created = await executor.ExecuteAsync(new CreateChangeset
             {
                 Title = Title(request),
-                Description = request.Length > 500 ? request[..500] + "…" : request,
+                Description = request.Length > MaxDescription ? AgentTools.Cut(request, MaxDescription) + "…" : request,
             }, new ExecutionOptions(run.Actor), ct).ConfigureAwait(false);
             run.Changeset = created.Id;
+            run.Made = (created.Id, created.Title);
             await run.Emit("changeset", new JsonObject { ["id"] = created.Id.ToString(), ["title"] = created.Title }).ConfigureAwait(false);
             return null;
         }
@@ -521,7 +746,7 @@ internal sealed partial class AssistantTurn(
             return new ToolOutcome.Refused(new JsonObject
             {
                 ["error"] = new JsonObject { ["code"] = ex.Problem.Code.WireName(), ["reason"] = ex.Problem.Reason, ["message"] = ex.Problem.Detail ?? ex.Problem.Title },
-            }.ToJsonString(), ex.Problem.Reason ?? ex.Problem.Code.WireName());
+            }.ToJsonString(Conversation.ModelJson), ex.Problem.Reason ?? ex.Problem.Code.WireName());
         }
     }
 
@@ -553,6 +778,48 @@ internal sealed partial class AssistantTurn(
         var read = usage.CachedInputTokenCount ?? 0;
         var write = usage.AdditionalCounts?.TryGetValue(Conversation.CacheWriteCount, out var w) == true ? w : 0;
         return new AssistantTokens(Math.Max(0, input - read - write), write, read, usage.OutputTokenCount ?? 0);
+    }
+
+    /// <summary>
+    /// What a call is charged when its provider reported nothing (docs/spec/08-agents.md#limits-and-cost): everything sent
+    /// (the system text, the tools, the conversation) as uncached input and everything that arrived as output, at four
+    /// characters a token. It errs on the high side, since a cached prefix can't be known.
+    /// </summary>
+    private AssistantTokens Estimate(JsonArray messages, long written) => new(
+        (prompt.Length + tools.DeclarationsLength) / Conversation.CharactersPerToken + Conversation.EstimateTokens(messages), 0, 0,
+        OutputTokens(written));
+
+    private static long OutputTokens(long written) => (written + Conversation.CharactersPerToken - 1) / Conversation.CharactersPerToken;
+
+    /// <summary>Counts what a model wrote as it arrives: text, and tool inputs and reasoning by their pieces or, when a client doesn't report those, whole.</summary>
+    private sealed class Written
+    {
+        private long _text, _pieces, _whole;
+
+        public long Characters => _text + Math.Max(_pieces, _whole);
+
+        public void Add(ChatResponseUpdate update)
+        {
+            if (update.AdditionalProperties?.TryGetValue(AssistantChatOptions.OutputCharacters, out var pieces) == true && pieces is long more)
+            {
+                _pieces += more;
+            }
+            foreach (var content in update.Contents)
+            {
+                switch (content)
+                {
+                    case TextContent text:
+                        _text += text.Text?.Length ?? 0;
+                        break;
+                    case TextReasoningContent reasoning:
+                        _whole += reasoning.Text?.Length ?? 0;
+                        break;
+                    case FunctionCallContent call:
+                        _whole += (call.Name?.Length ?? 0) + Conversation.Input(call.Arguments).ToJsonString(Conversation.ModelJson).Length;
+                        break;
+                }
+            }
+        }
     }
 
     /// <summary>An opaque key for the person (no id leaves the host): a hash of their user id.</summary>

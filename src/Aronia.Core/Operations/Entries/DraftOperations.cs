@@ -177,6 +177,7 @@ internal static class DraftDiscards
     /// <summary>Discards a part's shared draft: its authoring view goes back to the published version.</summary>
     public static async ValueTask DiscardSharedAsync(OperationContext ctx, PartState part, DraftRow shared, long revision, CancellationToken ct)
     {
+        ChangesetRules.EnsureWithin(ctx.Actor, null);
         await EntryLimits.RequireAsync(ctx, part.Part.EntryId, null, EntryLimits.Of(part), ct).ConfigureAwait(false);
         await EditLeases.CheckWriteAsync(ctx, part.Part.EntryId, part.Locale, null, ct).ConfigureAwait(false);
         var sharedView = part.Schema.Upgrade(Drafts.Overlay((JsonObject?)part.Base?.Data.DeepClone() ?? part.Schema.CreateDefaults(), shared.Data, shared.ChangedFields));

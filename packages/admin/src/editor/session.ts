@@ -14,6 +14,7 @@ import {
   getAt,
   isWithin,
   pathOf,
+  same,
   toPatch,
   topOf,
   type Change,
@@ -72,6 +73,37 @@ export interface EditorTarget {
 /** How long after the last change the form writes. */
 export const AUTOSAVE_DELAY_MS = 1000;
 
+/** How often an open form (or the full-screen preview's page) reads the draft again: another editor's saved changes, status, leases. */
+export const REFRESH_MS = 30_000;
+
+/** How many earlier states of the draft a session remembers, to tell a page that still shows one. */
+const KEPT_STATES = 10;
+
+/** A text value as a page shows it: what the template's whitespace and the browser's no-break spaces don't tell apart. */
+function asShown(value: JsonValue | undefined): string {
+  return typeof value === "string" ? value.replace(/\u00a0/g, " ").trim() : "";
+}
+
+/**
+ * The place being edited on the page (docs/spec/13-admin.md#on-the-page). The page keeps the text the edit started from
+ * until it ends, whatever is saved meanwhile, so the session remembers what the person sees there.
+ */
+interface PlaceEdit {
+  path: string;
+  /** The text the page showed as the edit started, until something typed there is saved. */
+  seen: string | null;
+  /** The draft's value the edit is based on. */
+  start: JsonValue | undefined;
+  /** What the form showed there before the edit (a cancel goes back to it). */
+  origin: JsonValue | undefined;
+  /** Someone else changed the place since: what is typed there is a conflict, never sent over theirs. */
+  moved: boolean;
+  /** The conflict the place had before the edit, which a cancel puts back. */
+  before: FieldConflict | undefined;
+  /** The edit ended: what it typed is still based on what the page showed, until the place is edited again. */
+  closed: boolean;
+}
+
 export interface SessionOptions {
   delay?: number;
   /** The model's shape (which fields are single components), for paths into them. */
@@ -123,6 +155,9 @@ export class EditorSession {
   private readonly locate: SessionOptions["locate"];
   /** Who last changed a conflicting path's field, by path. */
   private readonly changedBy = new Map<string, ActorLike>();
+  private place: PlaceEdit | null = null;
+  /** The draft as it was before the last reads that changed it. */
+  private earlier: JsonObject[] = [];
 
   constructor(
     private readonly api: AuthoringClient,
@@ -196,6 +231,7 @@ export class EditorSession {
   /** Sets a value at a path; written about a second later (or on blur). */
   set(path: string, value: JsonValue, unset = false): void {
     if (this.readOnly) return;
+    if (this.place?.closed && this.place.path === path) this.place = null;
     this.buffer.set(path, value, unset);
     this.schedule();
     this.changed();
@@ -241,6 +277,84 @@ export class EditorSession {
     this.changed();
   }
 
+  /**
+   * An edit in place opened on the page, which showed `seen` there. A page that still shows an earlier state of the
+   * draft, or a place with a conflict, makes what is typed a conflict from the start.
+   */
+  openPlace(path: string, seen: string): void {
+    const start = getAt(this.buffer.server, path, this.buffer.shape);
+    const before = this.buffer.conflicts.get(path);
+    const shown = asShown(seen);
+    const stale = shown !== asShown(start) && shown !== asShown(this.valueAt(path)) && this.earlier.some((fields) => asShown(getAt(fields, path, this.buffer.shape)) === shown);
+    this.place = { path, seen, start, origin: this.valueAt(path), moved: before !== undefined || stale, before, closed: false };
+  }
+
+  /** Whether someone else changed the place being edited on the page since the person saw it. */
+  get placeMoved(): boolean {
+    return this.place !== null && !this.place.closed && this.place.moved;
+  }
+
+  /** What the place being edited on the page goes back to when the edit is cancelled. */
+  get placeOrigin(): JsonValue | undefined {
+    return this.place?.origin;
+  }
+
+  /** What was typed on the page over another person's change there: a conflict (yours the latest typed), not a write. */
+  collide(value: JsonValue): void {
+    if (this.place === null || this.readOnly) return;
+    const { path } = this.place;
+    const conflict = this.buffer.collide(path, value);
+    if (!this.changedBy.has(path)) this.noteConflicts([conflict]);
+    this.updateState();
+    this.changed();
+  }
+
+  /** The edit on the page was cancelled over another person's change: what it typed goes, an earlier conflict comes back. */
+  uncollide(): void {
+    if (this.place === null) return;
+    const { path, before } = this.place;
+    if (before) this.buffer.conflicts.set(path, before);
+    else this.takeTheirs(path);
+    this.updateState();
+    this.changed();
+  }
+
+  /** The edit on the page ended. What it typed may not be written yet, so the place still says what it was based on. */
+  closePlace(): void {
+    if (this.place?.moved || !this.dirty) this.place = null;
+    else if (this.place) this.place.closed = true;
+  }
+
+  /**
+   * Takes a newer state of the draft while a place may be open on the page: typing there is based on what the page
+   * showed as the edit started when that is the state read now (the session was behind the page); a place someone else
+   * changed otherwise is marked, so what is typed next doesn't go over theirs unseen. `own`: the answer to the batch.
+   */
+  private take(fields: JsonObject, own: boolean, update: () => FieldConflict[]): FieldConflict[] {
+    const place = this.place;
+    if (place === null || place.moved) return update();
+    const { path } = place;
+    const at = (f: JsonObject) => getAt(f, path, this.buffer.shape);
+    const was = at(this.buffer.server);
+    const read = at(fields);
+    const sent = this.buffer.inflight?.changes.find((c) => c.kind !== "op" && c.path === path);
+    if (place.seen !== null && same(was, place.start) && !same(read, was) && asShown(read) === asShown(place.seen)) {
+      this.buffer.basedOn(path, was, read);
+      if (same(place.origin, was)) place.origin = read;
+      place.start = read;
+    }
+    const conflicts = update();
+    const now = at(this.buffer.server);
+    if (conflicts.some((c) => isWithin(path, c.path))) place.moved = true;
+    else if (!same(now, was) && !same(now, place.start)) {
+      if (sent && sent.kind !== "op" && (own || same(now, sent.value))) {
+        place.start = now;
+        place.seen = null;
+      } else place.moved = true;
+    }
+    return conflicts;
+  }
+
   setReadOnly(readOnly: boolean): void {
     if (this.readOnly === readOnly) return;
     this.readOnly = readOnly;
@@ -248,7 +362,8 @@ export class EditorSession {
   }
 
   private updateState(): void {
-    if (this.state === "saving" || this.state === "unsaved") return;
+    // Still saving, unless what waited became a conflict meanwhile.
+    if ((this.state === "saving" || this.state === "unsaved") && (this.buffer.dirty || this.running !== null)) return;
     this.state = this.buffer.held.length > 0 || this.buffer.conflicts.size > 0 ? "attention" : "saved";
   }
 
@@ -309,7 +424,7 @@ export class EditorSession {
           },
           { idempotencyKey: batch.idempotencyKey },
         );
-        this.noteConflicts(this.buffer.succeeded(fieldsOf(result.entry.fields), result.entry.sys.revision));
+        this.noteConflicts(this.take(fieldsOf(result.entry.fields), true, () => this.buffer.succeeded(fieldsOf(result.entry.fields), result.entry.sys.revision)));
         this.sys = result.entry.sys;
         this.markers = readMarkers(result.draft?.conflicts);
         this.warnings = result.warnings;
@@ -336,7 +451,7 @@ export class EditorSession {
         }
         if (now !== null && now.sys.revision > batch.baseRevision) {
           this.sys = now.sys;
-          this.noteConflicts(this.buffer.conflicted(fieldsOf(now.fields), now.sys.revision));
+          this.noteConflicts(this.rebasedOn(now));
           continue;
         }
         this.refused(error, batch.changes);
@@ -403,9 +518,14 @@ export class EditorSession {
       this.failed();
       return false;
     }
-    this.noteConflicts(this.buffer.conflicted(fieldsOf(now.fields), now.sys.revision));
+    this.noteConflicts(this.rebasedOn(now));
     this.sys = now.sys;
     return true;
+  }
+
+  private rebasedOn(now: Entry): FieldConflict[] {
+    const fields = fieldsOf(now.fields);
+    return this.take(fields, false, () => this.buffer.conflicted(fields, now.sys.revision));
   }
 
   private noteConflicts(conflicts: readonly FieldConflict[]): void {
@@ -455,9 +575,21 @@ export class EditorSession {
     if (entry.sys.revision < this.buffer.revision) return;
     this.sys = entry.sys;
     if (entry.sys.conflicts !== undefined) this.markers = readMarkers(entry.sys.conflicts);
-    this.noteConflicts(this.buffer.refresh(fieldsOf(entry.fields), entry.sys.revision));
+    const before = this.buffer.server;
+    const fields = fieldsOf(entry.fields);
+    this.noteConflicts(this.take(fields, false, () => this.buffer.refresh(fields, entry.sys.revision)));
+    if (this.buffer.server !== before) this.earlier = [...this.earlier, before].slice(-KEPT_STATES);
     this.updateState();
     this.changed();
+  }
+
+  /** Reads the draft again now (as `refreshed`); one that can't be read is left to the next time. */
+  async reread(): Promise<void> {
+    try {
+      this.refreshed(await this.read());
+    } catch {
+      // Read again later.
+    }
   }
 
   /**
@@ -487,6 +619,15 @@ export class EditorSession {
       if (this.buffer.pending.length > 0 && !this.disposed) this.schedule();
       this.changed();
     }
+  }
+
+  /** The person discarded what isn't saved: it goes, and nothing more is sent. */
+  abandon(): void {
+    this.buffer.clear();
+    this.changedBy.clear();
+    this.state = "saved";
+    this.dispose();
+    this.changed();
   }
 
   dispose(): void {

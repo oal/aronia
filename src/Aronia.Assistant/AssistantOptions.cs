@@ -54,6 +54,15 @@ public sealed class AssistantOptions
     /// </summary>
     public TimeSpan StreamIdleTimeout { get; set; } = TimeSpan.FromSeconds(90);
 
+    /// <summary>How long the browser's stream may be silent before a keep-alive comment goes out (as the preview stream's).</summary>
+    internal TimeSpan KeepAlive { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>How long a running turn counts without being renewed: what a host that died leaves behind (docs/spec/08-agents.md#one-turn-at-a-time).</summary>
+    internal TimeSpan TurnLease { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long a new turn waits for a running one to end before it is refused: a stopped turn needs a moment.</summary>
+    internal TimeSpan TurnWait { get; set; } = TimeSpan.FromSeconds(2);
+
     /// <summary>The default model's name: <c>default</c> when there is one, else the first by name.</summary>
     public string? DefaultModel =>
         Models.ContainsKey(DefaultModelName) ? DefaultModelName : Models.Keys.Order(StringComparer.Ordinal).FirstOrDefault();

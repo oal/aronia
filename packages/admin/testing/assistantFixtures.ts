@@ -160,8 +160,15 @@ export const conversations: { [name: string]: Conversation } = {
     end: null,
   },
   refused: { model: "default", changeset: { id: assistantChangeset, title: assistantTitle }, messages: scriptTurn(first.messages, refusedTurn).messages, pending: null, end: null },
-  steps: { model: "default", changeset: { id: assistantChangeset, title: assistantTitle }, messages: first.messages, pending: null, end: { stop: "steps", problem: null } },
-  failed: { model: "default", changeset: { id: assistantChangeset, title: assistantTitle }, messages: first.messages, pending: null, end: { stop: "failed", problem: "The model provider (openai) failed mid-answer: overloaded" } },
+  steps: { model: "default", changeset: { id: assistantChangeset, title: assistantTitle }, messages: first.messages, pending: null, end: { stop: "steps", problem: null, reason: null } },
+  failed: { model: "default", changeset: { id: assistantChangeset, title: assistantTitle }, messages: first.messages, pending: null, end: { stop: "failed", problem: "The model provider (openai) failed mid-answer: overloaded", reason: null } },
+  unknown: {
+    model: "default",
+    changeset: { id: assistantChangeset, title: assistantTitle },
+    messages: scriptTurn(first.messages, { ...refusedTurn, parts: [{ call: { id: "c5", tool: "update_entry", input: { entry: ids.about, locale: "en", fields: { title: "About the library" } }, outcome: "refused", reason: "outcomeUnknown" } }] }).messages,
+    pending: null,
+    end: { stop: "failed", problem: "The assistant started another answer to you, so this one ended.", reason: "turnRunning" },
+  },
 };
 
 /** What the person pointed at on the page (M22-C): the story's heading, read from its draft. */

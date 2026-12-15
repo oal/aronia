@@ -10,9 +10,10 @@ using Aronia.Webhooks;
 namespace Aronia.Assistant;
 
 /// <summary>
-/// The package's one table (docs/spec/08-agents.md#limits-and-cost), in the host's database and system schema, made by
+/// The package's two tables (docs/spec/08-agents.md#limits-and-cost), in the host's database and system schema, made by
 /// <see cref="AssistantStartup"/> in plain SQL (never by the system migrations): <c>assistant_usage</c>, the tokens each
-/// person spent per day (UTC) and model, by kind, and their turns. No content, prompt or answer is stored.
+/// person spent per day (UTC) and model, by kind, and their turns; and <c>assistant_turns</c>, the turn each person has
+/// running (<see cref="AssistantTurnLease"/>). No content, prompt or answer is stored.
 /// </summary>
 public sealed class AssistantUsageStore : IAsyncDisposable
 {
@@ -30,10 +31,17 @@ public sealed class AssistantUsageStore : IAsyncDisposable
         _dataSource = builder.Build();
     }
 
-    /// <summary>Makes the table if it isn't there.</summary>
+    /// <summary>Makes the tables if they aren't there.</summary>
     public async Task EnsureAsync(CancellationToken ct)
     {
-        await using var command = _dataSource.CreateCommand("""
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        // Replicas start together, and CREATE TABLE IF NOT EXISTS fails when two make the same table at once.
+        await using (var taken = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtext('aronia.assistant'))", connection, transaction))
+        {
+            await taken.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        await using (var command = new NpgsqlCommand("""
             CREATE TABLE IF NOT EXISTS assistant_usage (
                 user_id      text   NOT NULL,
                 day          date   NOT NULL,
@@ -44,8 +52,43 @@ public sealed class AssistantUsageStore : IAsyncDisposable
                 output       bigint NOT NULL DEFAULT 0,
                 turns        int    NOT NULL DEFAULT 0,
                 PRIMARY KEY (user_id, day, model)
+            );
+            CREATE TABLE IF NOT EXISTS assistant_turns (
+                user_id     text        PRIMARY KEY,
+                turn        uuid        NOT NULL,
+                expires_at  timestamptz NOT NULL
             )
+            """, connection, transaction))
+        {
+            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Takes the person's running turn for <paramref name="turn"/>, or keeps it for <paramref name="lease"/> longer: false
+    /// when another turn holds it. One statement on the row, in the database's time, so every replica agrees.
+    /// </summary>
+    public async Task<bool> HoldTurnAsync(string userId, Guid turn, TimeSpan lease, CancellationToken ct)
+    {
+        await using var command = _dataSource.CreateCommand("""
+            INSERT INTO assistant_turns AS t (user_id, turn, expires_at) VALUES ($1, $2, clock_timestamp() + $3)
+            ON CONFLICT (user_id) DO UPDATE SET turn = EXCLUDED.turn, expires_at = EXCLUDED.expires_at
+                WHERE t.turn = EXCLUDED.turn OR t.expires_at <= clock_timestamp()
+            RETURNING true
             """);
+        command.Parameters.Add(new NpgsqlParameter { Value = userId });
+        command.Parameters.Add(new NpgsqlParameter { Value = turn });
+        command.Parameters.Add(new NpgsqlParameter { Value = lease, NpgsqlDbType = NpgsqlDbType.Interval });
+        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is true;
+    }
+
+    /// <summary>Ends the person's running turn, if it is still <paramref name="turn"/>.</summary>
+    public async Task ReleaseTurnAsync(string userId, Guid turn, CancellationToken ct)
+    {
+        await using var command = _dataSource.CreateCommand("DELETE FROM assistant_turns WHERE user_id = $1 AND turn = $2");
+        command.Parameters.Add(new NpgsqlParameter { Value = userId });
+        command.Parameters.Add(new NpgsqlParameter { Value = turn });
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 

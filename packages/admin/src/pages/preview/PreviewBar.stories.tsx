@@ -47,6 +47,30 @@ export const EditingInAChangeset: Story = {
 /** After an edit on the page, saved; a region of another entry was clicked, so its editor is offered. */
 export const AnotherEntryOffered: Story = { args: { saving: "Saved", other: { title: "Ingrid Berg", onPress: noop } } };
 
+/** A save that didn't arrive (the connection): it is tried again by itself, or with Try again. */
+export const NotSaved: Story = { args: { saving: "Not saved", state: "unsaved", onRetry: noop } };
+
+/** An edit the CMS refused, or someone else changed too: its field in the entry editor, where it is resolved. */
+export const NeedsAttention: Story = { args: { saving: "Needs your attention", state: "attention", resolve: { label: "Title", onPress: noop } } };
+
+/** Pages left with an edit that isn't saved: back to each, or discard it. */
+export const KeptEdits: Story = {
+  args: {
+    title: "About the library",
+    path: "/about",
+    kept: [
+      { key: "a", title: "Garden talk in April", onBack: noop, onDiscard: noop },
+      { key: "b", title: "Opening hours over Easter and the weeks after it", onBack: noop, onDiscard: noop },
+    ],
+  },
+};
+
+/** Someone else is editing the page: it takes no edits until they are done. */
+export const SomeoneElseEditing: Story = { args: { heldBy: "Nora Hagen" } };
+
+/** Folded while something waits for the person: the handle is marked, and named for it. */
+export const FoldedWaiting: Story = { args: { folded: true, saving: "Needs your attention", state: "attention", resolve: { label: "Title", onPress: noop } } };
+
 /** On a phone: no device widths (the phone is the device). */
 export const Phone: Story = { args: { device: null }, parameters: { viewport: { defaultViewport: "mobile1" } } };
 

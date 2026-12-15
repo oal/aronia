@@ -29,8 +29,10 @@ export interface ScriptedTurn {
   /** For a confirmation's answer: the call answered, whether applied, and the result its real run gives. */
   answer?: { toolCall: string; apply: boolean; result?: JsonObj };
   parts: readonly ScriptPart[];
-  stop?: "answered" | "confirm" | "steps" | "outputLimit" | "budget" | "sessionEnded" | "failed";
+  stop?: "answered" | "confirm" | "steps" | "outputLimit" | "budget" | "sessionEnded" | "notPermitted" | "failed";
   problem?: string;
+  /** The problem's typed reason. */
+  reason?: string;
   /** The changeset the conversation has (made by this turn's first write when `made` is set). */
   changeset?: { id: string; title: string; made?: boolean };
   /** Holds the stream here (after this many events) until the promise settles. */
@@ -114,7 +116,7 @@ export function scriptTurn(before: readonly JsonObj[], turn: ScriptedTurn): { ev
   }
   events.push(ev("usage", { input: 1200, cacheWrite: 0, cacheRead: 3400, output: 80 }));
   events.push(ev("messages", { messages, changeset: turn.changeset?.id ?? null }));
-  events.push(ev("done", { stop, ...(turn.problem ? { problem: { message: turn.problem } } : {}) }));
+  events.push(ev("done", { stop, ...(turn.problem ? { problem: { message: turn.problem, ...(turn.reason ? { reason: turn.reason } : {}) } } : {}) }));
   if (turn.hold) events.splice(turn.hold.after, 0, { wait: turn.hold.until });
   return { events, messages };
 }

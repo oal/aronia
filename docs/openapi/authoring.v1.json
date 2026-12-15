@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:9223d444ce9fc50fa827b732fe27096a48eb04431b1b4f720fa06455976fdb1e"
+    "x-aronia-catalog-hash": "sha256:9b6364f448a58085f7043941ca22e818377071229dafd82b641ff29418c3381f"
   },
   "servers": [
     {
@@ -13938,6 +13938,12 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "withheld": {
+                              "type": [
+                                "boolean",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -20244,6 +20250,12 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "withheld": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -20339,6 +20351,15 @@
                   },
                   "input": {
                     "type": "object"
+                  },
+                  "withheld": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 },
                 "required": [
@@ -21006,6 +21027,12 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "withheld": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -21101,6 +21128,15 @@
                   },
                   "input": {
                     "type": "object"
+                  },
+                  "withheld": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 },
                 "required": [
@@ -23011,6 +23047,12 @@
                     "string",
                     "null"
                   ]
+                },
+                "withheld": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -23106,6 +23148,15 @@
               },
               "input": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -23786,6 +23837,12 @@
                     "string",
                     "null"
                   ]
+                },
+                "withheld": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -23881,6 +23938,15 @@
               },
               "input": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -24611,6 +24677,12 @@
                     "string",
                     "null"
                   ]
+                },
+                "withheld": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -24706,6 +24778,15 @@
               },
               "input": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -25321,6 +25402,12 @@
                     "string",
                     "null"
                   ]
+                },
+                "withheld": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -25416,6 +25503,15 @@
               },
               "input": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -25737,6 +25833,12 @@
                       "component": {
                         "type": [
                           "string",
+                          "null"
+                        ]
+                      },
+                      "withheld": {
+                        "type": [
+                          "boolean",
                           "null"
                         ]
                       }
@@ -26177,6 +26279,12 @@
                     "string",
                     "null"
                   ]
+                },
+                "withheld": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -26272,6 +26380,15 @@
               },
               "input": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -27960,6 +28077,12 @@
                     "string",
                     "null"
                   ]
+                },
+                "withheld": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -28055,6 +28178,15 @@
               },
               "input": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -28739,6 +28871,12 @@
                     "string",
                     "null"
                   ]
+                },
+                "withheld": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -28834,6 +28972,15 @@
               },
               "input": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -29482,6 +29629,12 @@
                     "string",
                     "null"
                   ]
+                },
+                "withheld": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -29577,6 +29730,15 @@
               },
               "input": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -30221,6 +30383,12 @@
                     "string",
                     "null"
                   ]
+                },
+                "withheld": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -30316,6 +30484,15 @@
               },
               "input": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -30970,6 +31147,12 @@
                     "string",
                     "null"
                   ]
+                },
+                "withheld": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -31065,6 +31248,15 @@
               },
               "input": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -32173,6 +32365,12 @@
                     "string",
                     "null"
                   ]
+                },
+                "withheld": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -32268,6 +32466,15 @@
               },
               "input": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -33215,6 +33422,12 @@
                     "string",
                     "null"
                   ]
+                },
+                "withheld": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -33310,6 +33523,15 @@
               },
               "input": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -34038,6 +34260,12 @@
                     "string",
                     "null"
                   ]
+                },
+                "withheld": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -34133,6 +34361,15 @@
               },
               "input": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -44258,6 +44495,7 @@
               "notSupported",
               "notUnique",
               "operation",
+              "outsideChangeset",
               "ownUser",
               "parentNotLive",
               "passkey",
@@ -44299,6 +44537,7 @@
               "tooManyStreams",
               "treeCycle",
               "trustedDocument",
+              "turnRunning",
               "unknownField",
               "unknownType",
               "unsafeUrl",
@@ -44659,6 +44898,12 @@
           },
           {
             "code": "refused",
+            "reason": "outsideChangeset",
+            "description": "The admin assistant writes only in its conversation's changeset, and the tool would have written elsewhere (the shared drafts, another changeset) or published.",
+            "hint": "Make the change in the conversation's changeset; a person makes the others, and publishes."
+          },
+          {
+            "code": "refused",
             "reason": "draftLeased",
             "description": "Someone else holds the edit lease on the part (an open form), and this environment makes edit leases blocking (Aronia:Leases:Blocking): only the holder writes to it.",
             "hint": "Wait until they close it (a lease lapses two minutes after its last renewal), or take it over with drafts.lease and takeOver: true."
@@ -44956,6 +45201,12 @@
             "reason": "handlerNotBlocked",
             "description": "The event handler isn't waiting on a failing event, so there is nothing to skip.",
             "hint": "See handlers.list for where it is; parked events are replayed with handlers.replay."
+          },
+          {
+            "code": "conflict",
+            "reason": "turnRunning",
+            "description": "The admin assistant is already answering the person, in this tab or another: one turn runs at a time.",
+            "hint": "Wait until it ends or stop it, then send again. A turn whose host died stops counting after half a minute."
           },
           {
             "code": "conflict",

@@ -261,7 +261,7 @@ public sealed class AnthropicChatClient(HttpClient http, Uri endpoint, string mo
                     complete = true;
                     break;
                 case "error":
-                    throw new ModelProviderException($"The model provider (anthropic) failed mid-answer: {(string?)data["error"]?["type"]}: {(string?)data["error"]?["message"]}");
+                    throw new ModelProviderException($"The model provider (anthropic) failed mid-answer: {Said((string?)data["error"]?["type"])}: {Said((string?)data["error"]?["message"])}");
             }
         }
         yield return new ChatResponseUpdate(ChatRole.Assistant,

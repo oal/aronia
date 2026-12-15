@@ -4,7 +4,9 @@
 // in the frame replaces `path` (and `locale`), so a reload, Back and a shared link land on the same page and layer. The
 // page's entry (the path resolved in the token's stack) gets an editor session without a form, which takes edits from
 // the page as the editor's form does (`usePageEdits`: `set`, autosave as patches, the core's leases, history and
-// conflicts); its lease is taken when the person first edits on the page. A region of another entry clicked there (a
+// conflicts; `PageSessions`, around all this); its lease is taken when the person first edits on the page. An edit that
+// couldn't be saved is kept past its page, and the bar leads back to it; one that needs the person is resolved in the
+// entry editor, which takes the session over. A region of another entry clicked there (a
 // link's with Alt-click) offers Edit {title}. Nothing else of the admin is drawn (the shell leaves this route bare).
 // With the assistant (M22-C) the bar has its button, and its panel is a window over the site's corner (a sheet on a
 // phone): its Point points at the page through the frame's channel, each turn says which page is shown and in which
@@ -12,29 +14,23 @@
 // one shown switches the address's layer to it, so the page shows its changes as they land). Holds no rule.
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { mayRun, throughAgent, useAccess, useAdminClient, useApp, useSessionInfo, useSite } from "../../app.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { mayRun, useAccess, useApp, useSite } from "../../app.js";
 import { Button, EmptyState, Notice } from "../../components/ui.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import { changesetTitle } from "../../model/review.js";
-import { readForm, type FormModel, type TypeDef } from "../../model/form.js";
-import { rightsFor, writes } from "../../model/rights.js";
-import { titleOf } from "../../model/title.js";
-import { releaseLeaseOnExit } from "../../api.js";
-import { useLease } from "../../editor/lease.js";
-import { EditorSession, type Entry, type EditorTarget, type SaveState } from "../../editor/session.js";
-import { sessionOptions, useFormValue } from "../../editor/useFormValue.js";
+import { readForm } from "../../model/form.js";
 import { useMediaQuery } from "../../editor/preview/layout.js";
-import { DEVICE_PIXELS, PreviewChannel, previewOrigin, samePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields } from "../../editor/preview/link.js";
+import { DEVICE_PIXELS, PreviewChannel, previewOrigin, samePath, type DeviceWidth, type FocusRequest } from "../../editor/preview/link.js";
 import { readDevice, useDeviceFit, usePreviewFrame, writeDevice } from "../../editor/preview/frame.js";
 import { layerOf, type FullScreenSearch } from "../../editor/preview/fullScreen.js";
-import { usePageEdits } from "../../editor/preview/pageEdits.js";
 import { PreviewStage } from "../../editor/preview/PreviewPane.js";
 import { ProblemNotice } from "../../components/Problem.js";
+import { PageSessions, usePageSessions, type ShownPage } from "./PageSessions.js";
 import { PreviewBar } from "./PreviewBar.js";
 import { AssistantButton, AssistantPanel } from "../../assistant/AssistantPanel.js";
-import { useAssistantIfAny, useAssistantLink } from "../../assistant/AssistantProvider.js";
-import { usePointing, type PointedSession } from "../../assistant/pointing.js";
+import { useAssistantIfAny } from "../../assistant/AssistantProvider.js";
+import { usePointing } from "../../assistant/pointing.js";
 import type { JsonObject } from "../../assistant/wire.js";
 
 /** Where the bar's fold is remembered (per browser). */
@@ -81,7 +77,11 @@ export function FullScreenPreviewPage({ search }: { search: FullScreenSearch }) 
       </main>
     );
   }
-  return <WithAssistant search={search} site={search.site} template={template} channel={channel} />;
+  return (
+    <PageSessions channel={channel}>
+      <WithAssistant search={search} site={search.site} template={template} channel={channel} />
+    </PageSessions>
+  );
 }
 
 /**
@@ -172,19 +172,6 @@ function WithAssistant({ search, site, template, channel }: { search: FullScreen
   );
 }
 
-/** What the page's editor session tells the view: the fields the page may edit, its edits, and what to show. */
-interface PageEditing {
-  entry: string;
-  fields: PageFields;
-  onEdit: (edit: PageEdit, active: boolean) => void;
-  endEdit: () => void;
-  title: string;
-  editing: string | null;
-  state: SaveState | null;
-  /** The entry's type, values and title as the session holds them now (the chip's label), and its save before a turn. */
-  read: () => PointedSession;
-}
-
 function FullScreen({
   search,
   site,
@@ -213,9 +200,7 @@ function FullScreen({
   const [device, setDevice] = useState<DeviceWidth>(readDevice);
   const phone = useMediaQuery(PHONE_QUERY);
   const [folded, setFolded] = useState(readFolded);
-  const [page, setPage] = useState<PageEditing | null>(null);
-  const pageRef = useRef(page);
-  pageRef.current = page;
+  const { page: open, kept, show, discard, toShared } = usePageSessions();
   // A region clicked in the frame: offered as Edit {title} (it opens the editor at that field).
   const [offer, setOffer] = useState<FocusRequest | null>(null);
 
@@ -225,6 +210,10 @@ function FullScreen({
   const replaceSearch = useCallback((patch: FullScreenSearch) => void navigate({ to: "/preview", search: { ...searchRef.current, ...patch }, replace: true }), [navigate]);
   const pathRef = useRef(path);
   pathRef.current = path;
+  // The session open for another layer's page (this view was just drawn for a new one) isn't this page's.
+  const page = open !== null && open.target.changeset === changeset ? open : null;
+  const pageRef = useRef(page);
+  pageRef.current = page;
   const frame = usePreviewFrame({
     channel,
     template,
@@ -236,6 +225,7 @@ function FullScreen({
     onShowing: (shown) => {
       setOffer(null);
       if (!samePath(shown, pathRef.current)) replaceSearch({ path: shown });
+      else pageRef.current?.loaded();
     },
     fields: page?.fields ?? null,
     onEdit: (edit, active) => pageRef.current?.onEdit(edit, active),
@@ -284,7 +274,14 @@ function FullScreen({
   const model = useMemo(() => readForm(schema.data?.manifest, i18n.lang), [schema.data, i18n.lang]);
   const type = entry.data ? model.types.get(entry.data.type) : undefined;
   const shownEntry = entryId !== null && entry.data?.id === entryId ? entry.data : null;
-  const target: EditorTarget | null = shownEntry && type ? { entry: shownEntry.id, locale: type.localized ? (shownEntry.locale ?? placeLocale) : null, changeset } : null;
+  const shown = useMemo((): ShownPage | null => {
+    if (!shownEntry || !type) return null;
+    const at = type.localized ? (shownEntry.locale ?? placeLocale) : null;
+    return { initial: shownEntry, type, model, target: { entry: shownEntry.id, locale: at, changeset }, place: { site, path, locale: placeLocale } };
+  }, [shownEntry, type, model, changeset, site, path, placeLocale]);
+  useEffect(() => show(shown), [show, shown]);
+  useEffect(() => () => show(null), [show]);
+  const target = shown?.target ?? null;
 
   // The changeset's title for the layer's badge.
   const layer = useQuery({ queryKey: ["changeset", changeset], enabled: changeset !== null, retry: false, queryFn: () => api.call("changesets.get", { changeset: changeset! }) });
@@ -310,13 +307,17 @@ function FullScreen({
   useEffect(() => onEditing(editingNow), [onEditing, editingNow]);
   useEffect(() => () => onEditing(false), [onEditing]);
   useDocumentTitle(title ? t("fullScreen.heading", { title }) : t("preview.title"));
-  const editAt = (to: { entry: string; locale: string | null; field?: string }) =>
+  // Opens an entry's form in the layer shown: the sessions' leave check writes first, and hands over what isn't saved there.
+  const editAt = (to: { entry: string; locale: string | null; field?: string }) => {
+    if (changeset === null) toShared();
     void navigate({ to: "/entries/$id", params: { id: to.entry }, search: { ...(to.locale ? { locale: to.locale } : {}), ...(changeset ? { changeset } : {}), ...(to.field ? { field: to.field } : {}) } });
+  };
   const offerTitle = offer === null ? null : offer.entry === entryId ? title : (other.data?.sys.title ?? null);
   const exit = () => {
     if (search.from) void navigate({ href: search.from });
     else void navigate({ to: "/" });
   };
+  const needs = page?.state === "attention" ? page.needs : null;
   const saving = page?.state === "saving" ? t("editor.save.saving") : page?.state === "unsaved" ? t("editor.save.unsaved") : page?.state === "attention" ? t("editor.save.attention") : page?.state === "saved" ? t("editor.save.saved") : null;
   const frameTitle = t("preview.frameTitle", { title: title ?? path });
 
@@ -354,6 +355,16 @@ function FullScreen({
         other={offer !== null && offerTitle !== null ? { title: offerTitle, onPress: () => editAt({ entry: offer.entry, locale: offer.locale, field: offer.path }) } : null}
         editing={page?.editing ?? null}
         saving={saving}
+        state={page?.state ?? null}
+        onRetry={page?.retry ?? null}
+        resolve={page && needs ? { label: needs.label, onPress: () => editAt({ entry: page.entry, locale: page.target.locale, field: needs.path }) } : null}
+        heldBy={page?.heldBy ?? null}
+        kept={kept.map((left) => ({
+          key: left.key,
+          title: left.title,
+          onBack: () => replaceSearch({ site: left.place.site, layer: left.target.changeset ?? "shared", path: left.place.path, ...(left.place.locale ? { locale: left.place.locale } : {}) }),
+          onDiscard: () => discard(left.key),
+        }))}
         onOpenTab={frame.secret && frame.src ? frame.openInTab : null}
         onExit={exit}
         extra={<AssistantButton inBar />}
@@ -364,105 +375,6 @@ function FullScreen({
         }}
       />
       {body}
-      {target && type && shownEntry ? <PageSession key={`${target.entry}|${target.locale ?? ""}|${changeset ?? ""}`} initial={shownEntry} type={type} model={model} target={target} channel={channel} onChange={setPage} /> : null}
     </main>
   );
-}
-
-/** A stable callback that always runs the latest `fn`. */
-function useLatest<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void {
-  const ref = useRef(fn);
-  useLayoutEffect(() => {
-    ref.current = fn;
-  });
-  return useCallback((...args: A) => ref.current(...args), []);
-}
-
-/**
- * The page's entry in an editor session without a form: it takes edits from the page through `set` and autosaves them
- * as patches, as the editor does (leases, history and conflicts the core's), and says what the bar shows. The lease is
- * taken once the person edits on the page (walking the site leases nothing); someone else's lease, no permission or
- * grant limits leave the page with nothing to edit. Draws nothing.
- */
-function PageSession({ initial, type, model, target, channel, onChange }: { initial: Entry; type: TypeDef; model: FormModel; target: EditorTarget; channel: PreviewChannel; onChange: (page: PageEditing | null) => void }) {
-  const { t } = useI18n();
-  const { api, session: auth } = useApp();
-  const access = useAccess();
-  const me = useSessionInfo();
-  const adminClient = useAdminClient();
-  const [session] = useState(() => new EditorSession(api, target, initial, sessionOptions(model, type)));
-  useSyncExternalStore(session.subscribe, session.getVersion, session.getVersion);
-  const rights = rightsFor(access.data, session.sys.site, type.key, session.sys.rights);
-  const canWrite = mayRun(access.data, "entries.update") && writes(rights);
-  const [edited, setEdited] = useState(false);
-  const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
-  const lease = useLease(api, canWrite && edited ? target : null, release);
-  // Someone else editing this part (their lease, as the entry was read): the page takes no edits, as the form would be read-only.
-  const othersHold = (session.sys.leases ?? []).some((l) => !(l.actor.id === me?.user.id && !throughAgent(l.actor, adminClient)) && (l.locale === null || l.locale === target.locale) && (l.layer ?? null) === target.changeset);
-  const readOnly = !canWrite || (edited ? lease.status === "other" || lease.status === "takenOver" : othersHold);
-  useEffect(() => session.setReadOnly(readOnly), [session, readOnly]);
-  useEffect(
-    () => () => {
-      void session.flush().finally(() => session.dispose());
-    },
-    [session],
-  );
-  useEffect(() => {
-    const onHide = () => {
-      if (document.visibilityState === "hidden") void session.flush();
-    };
-    document.addEventListener("visibilitychange", onHide);
-    return () => document.removeEventListener("visibilitychange", onHide);
-  }, [session]);
-  const pageLocale = type.localized ? target.locale : null;
-  const ctx = useFormValue({
-    session,
-    model,
-    type,
-    target,
-    readOnly,
-    announce: () => undefined,
-    patchPage: (path, previous, value) => channel.patch({ entry: target.entry, locale: pageLocale, path, previous, value }),
-    syncPage: (path, value) => channel.sync({ entry: target.entry, locale: pageLocale, path, value }),
-  });
-  const [editing, setEditing] = useState<string | null>(null);
-  const { fields, onEdit, endEdit } = usePageEdits({
-    session,
-    model,
-    type,
-    target,
-    readOnly,
-    readOnlyFields: ctx.readOnlyFields,
-    set: (path, value) => ctx.set(path, value),
-    channel,
-    onStart: (field) => {
-      setEdited(true);
-      setEditing(field.label);
-    },
-    onEnd: () => setEditing(null),
-  });
-  const typed = titleOf(type, session.values);
-  const title = typed !== null && typed.trim().length > 0 ? typed : (session.sys.title ?? t("entry.untitled"));
-  const report = useLatest(onChange);
-  const state = edited ? session.state : null;
-  const read = useCallback(
-    (): PointedSession => ({ type: type.key, values: session.values, title: titleOf(type, session.values) ?? session.sys.title ?? null, flush: () => session.saved() }),
-    [session, type],
-  );
-  useEffect(() => {
-    report({ entry: target.entry, fields, onEdit, endEdit, title, editing, state, read });
-  }, [report, target.entry, fields, onEdit, endEdit, title, editing, state, read]);
-  // The assistant (M22): the page's entry goes into each turn's context, and its writes to it at this layer make the
-  // session read the draft again (what is being edited on the page is kept and rebased, as in the form).
-  const reread = useCallback(
-    () =>
-      api
-        .call("entries.get", { entry: target.entry, locale: target.locale, changeset: target.changeset })
-        .then((entry) => session.refreshed(entry))
-        .catch(() => undefined),
-    [api, session, target.entry, target.locale, target.changeset],
-  );
-  useAssistantLink({ entry: target.entry, type: type.key, locale: target.locale, changeset: target.changeset }, () => void reread());
-  useEffect(() => () => report(null), [report]);
-  return null;
 }

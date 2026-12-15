@@ -3,7 +3,9 @@
 // the page (M17-C2: only a `start` after the person's activation in the frame opens it; its inputs need the activation
 // and its field; its commit or cancel needs neither and writes only while the field holds what the page last set). The
 // entry editor uses it beside its form, and the full-screen preview (M22-A) with a session that has no form. Values go
-// through `set`, exactly as typing in the field does (an emptied nullable field is null; the slug follows the title).
+// through `set`, exactly as typing in the field does (an emptied nullable field is null; the slug follows the title),
+// unless someone else changed the field since the page showed it: the page keeps its text while it is edited, so what
+// is typed there then is a conflict (`EditorSession.collide`), as it would be in the form. An edit reads the draft again as it starts.
 // Holds no rule: what is written is still the core's to accept.
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import type { JsonValue } from "@aronia-cms/client";
@@ -42,6 +44,10 @@ function useLatest<A extends unknown[]>(fn: (...args: A) => void): (...args: A) 
   return useCallback((...args: A) => ref.current(...args), []);
 }
 
+function textOf(value: JsonValue | undefined): string {
+  return typeof value === "string" ? value : "";
+}
+
 /**
  * The fields to offer the page (`fields`, the same object while nothing about them changes), what an edit from the page
  * does (`onEdit`), and `endEdit` for a page that loaded again or a frame that went away (the open edit ends there).
@@ -72,50 +78,62 @@ export function usePageEdits({ session, model, type, target, readOnly, readOnlyF
     }),
     [target.entry, pageLocale, listKey, t],
   );
-  // The one edit open on the page: its field, the value the field had when it started, and the last value it set.
-  const open = useRef<{ path: string; start: string; last: string | null; nullable: boolean } | null>(null);
+  // The one edit open on the page: its field, the text the page showed as it started, and the last value it
+  // set. What the field held then is the session's (`placeOrigin`): it may have been behind the page.
+  const open = useRef<{ path: string; seen: string; last: string | null; nullable: boolean } | null>(null);
   // The edit on the page ended (or its end never arrived: the page loaded again, the frame went away): its state goes.
   // What it set stays (a draft like any other, in the history), written at once.
   const endEdit = useLatest(() => {
     if (open.current === null) return;
     open.current = null;
+    session.closePlace();
     onEnd?.();
     void session.flush();
   });
   const onEdit = useLatest((edit: PageEdit, active: boolean) => {
     const def = defs.current.get(edit.path);
     if (!def || readOnly) return;
-    const valueNow = session.valueAt(edit.path);
-    const current = typeof valueNow === "string" ? valueNow : "";
+    const current = textOf(session.valueAt(edit.path));
     const setText = (value: string) => {
-      if (value === current) return;
-      channel?.patch({ entry: target.entry, locale: pageLocale, path: edit.path, previous: current, value });
       // As the text editor does: an emptied nullable field is null.
-      set(edit.path, value.length === 0 && def.field.nullable ? null : value);
+      const next = value.length === 0 && def.field.nullable ? null : value;
+      if (session.placeMoved) {
+        session.collide(next);
+        return;
+      }
+      channel?.patch({ entry: target.entry, locale: pageLocale, path: edit.path, previous: current, value });
+      set(edit.path, next);
     };
     if (edit.phase === "start") {
       if (!active) return;
       endEdit();
-      open.current = { path: edit.path, start: current, last: null, nullable: def.field.nullable };
+      open.current = { path: edit.path, seen: edit.value, last: null, nullable: def.field.nullable };
+      session.openPlace(edit.path, edit.value);
+      // Someone else may have saved since the session last read the draft (the page follows at once).
+      void session.reread();
       onStart?.(def);
       return;
     }
     const state = open.current;
     if (state === null || state.path !== edit.path) return;
-    // The field as the page left it: what it set last, or the start before it set anything.
-    const untouched = current === (state.last ?? state.start);
+    const typed = edit.value !== (state.last ?? state.seen);
+    const start = textOf(session.placeOrigin);
     switch (edit.phase) {
       case "input":
         if (!active) return;
-        setText(edit.value);
+        if (typed) setText(edit.value);
         state.last = edit.value;
         return;
       case "commit":
-        if (untouched) setText(edit.value);
+        // Written only while the field is as the page left it, or (changed by someone else) as a conflict.
+        if (typed && (session.placeMoved || current === (state.last ?? start))) setText(edit.value);
         endEdit();
         return;
       case "cancel":
-        if (untouched) setText(state.start);
+        if (state.last !== null) {
+          if (session.placeMoved) session.uncollide();
+          else if (current === state.last) setText(start);
+        }
         endEdit();
         return;
     }
@@ -128,11 +146,11 @@ export function usePageEdits({ session, model, type, target, readOnly, readOnlyF
   useLayoutEffect(() => {
     const state = open.current;
     if (state === null || (!readOnly && listPaths.has(state.path))) return;
-    const valueNow = session.valueAt(state.path);
-    const current = typeof valueNow === "string" ? valueNow : "";
-    if (state.last !== null && current === state.last && current !== state.start) {
-      channel?.patch({ entry: target.entry, locale: pageLocale, path: state.path, previous: current, value: state.start });
-      set(state.path, state.start.length === 0 && state.nullable ? null : state.start);
+    const current = textOf(session.valueAt(state.path));
+    const start = textOf(session.placeOrigin);
+    if (state.last !== null && !session.placeMoved && current === state.last && current !== start) {
+      channel?.patch({ entry: target.entry, locale: pageLocale, path: state.path, previous: current, value: start });
+      set(state.path, start.length === 0 && state.nullable ? null : start);
     }
     endEdit();
   }, [readOnly, listPaths, session, channel, target.entry, pageLocale, set, endEdit]);

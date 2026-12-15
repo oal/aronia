@@ -572,6 +572,71 @@ internal static class EntryLoader
     }
 
     /// <summary>
+    /// The same for what an operation returns beside an entry's fields, wherever it was built: an entry write's
+    /// <c>changes</c>, <c>sideEffects</c>, <c>undo</c> and <c>draft.conflicts</c>, and an entry read's <c>sys.conflicts</c>.
+    /// A change or a marker of a personal-data field stays, without its values and with <c>withheld: true</c>; the undo
+    /// leaves the field out (a null there would clear it) and names it in <c>undo.withheld</c>. Run by the executor on
+    /// every result, so dry runs and what a confirm token or an idempotency key replays are covered too.
+    /// </summary>
+    internal static object? Withhold(Actor actor, ContentSchema schema, object? result)
+    {
+        if (!actor.WithholdsPersonalData)
+        {
+            return result;
+        }
+        if (result is EntryView view)
+        {
+            return schema.FindType(view.Type) is { } read && view.Sys.Conflicts is { } markers
+                ? view with { Sys = view.Sys with { Conflicts = WithholdMarkers(read, markers) } }
+                : result;
+        }
+        if (result is not EntryWriteResult write || schema.FindType(write.Entry.Type) is not { } type || !type.Fields.Any(f => f.Manifest.PersonalData))
+        {
+            return result;
+        }
+        IReadOnlyList<FieldChange> Changes(IReadOnlyList<FieldChange> changes) =>
+            [.. changes.Select(c => IsPersonal(type, c.Path) ? c with { Before = null, After = null, Withheld = true } : c)];
+        return write with
+        {
+            Changes = Changes(write.Changes),
+            SideEffects = Changes(write.SideEffects),
+            Draft = write.Draft is { } draft ? draft with { Conflicts = WithholdMarkers(type, draft.Conflicts) } : null,
+            Undo = write.Undo is { } undo ? WithholdUndo(type, undo) : null,
+        };
+    }
+
+    private static UndoCall? WithholdUndo(ContentTypeSchema type, UndoCall undo)
+    {
+        var personal = undo.Input["set"] is JsonObject set ? set.Select(f => f.Key).Where(key => IsPersonal(type, key)).ToList() : [];
+        if (personal.Count == 0)
+        {
+            return undo;
+        }
+        var input = (JsonObject)undo.Input.DeepClone();
+        foreach (var key in personal)
+        {
+            input["set"]!.AsObject().Remove(key);
+        }
+        // Nothing left to put back: there is no undo to offer.
+        return input["set"]!.AsObject().Count == 0 ? null : undo with { Input = input, Withheld = personal };
+    }
+
+    private static JsonArray WithholdMarkers(ContentTypeSchema type, JsonArray markers)
+    {
+        var shown = (JsonArray)markers.DeepClone();
+        foreach (var marker in shown.OfType<JsonObject>().Where(m => (string?)m["field"] is { } field && IsPersonal(type, field)))
+        {
+            marker["theirs"] = null;
+            marker["mine"] = null;
+            marker["withheld"] = true;
+        }
+        return shown;
+    }
+
+    /// <summary>Whether a path (a list's <c>#order</c> included) is of a personal-data field.</summary>
+    private static bool IsPersonal(ContentTypeSchema type, string path) => type.FindField(EntryWrites.TopField(path.Split('#')[0]))?.Manifest.PersonalData == true;
+
+    /// <summary>
     /// An entry's title (<c>sys.title</c>, and every summary's): its title field's text, or for a type without a
     /// <c>[Title]</c> its first text field that isn't blank and that every reader gets. An asset whose title field is
     /// empty (an upload nobody has described yet) goes by its file's name, so every surface names it alike; the name is

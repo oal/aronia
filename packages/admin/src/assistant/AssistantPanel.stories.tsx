@@ -61,7 +61,7 @@ export const Streaming: Story = {
       conversation: EMPTY,
       live: {
         person: shortenTurn.person,
-        answered: {},
+        waiting: [], answered: {},
         items: [
           { kind: "tool", key: "l0", toolCall: "c1", tool: "search", input: { q: "spring hours" }, outcome: "ok", reason: null, message: null, result: null },
           { kind: "tool", key: "l1", toolCall: "c2", tool: "get_entry", input: { entry: ids.springHours }, outcome: "running", reason: null, message: null, result: null },
@@ -84,6 +84,9 @@ export const Confirmation: Story = { args: { initial: { conversation: conversati
 /** A refusal reaches the model and shows as the row's reason in words. */
 export const Refusal: Story = { args: { initial: { conversation: conversations["refused"]! } } };
 
+/** A step whose end nobody saw may have made its change, and another answer took this turn's place. */
+export const OutcomeUnknown: Story = { args: { initial: { conversation: conversations["unknown"]! } } };
+
 /** The turn stopped at the step limit: what it did stays, and it says how to go on. */
 export const StepLimit: Story = { args: { initial: { conversation: conversations["steps"]! } } };
 
@@ -94,11 +97,21 @@ const writes = transcript(conversations["edited"]!.messages).filter((i): i is Ex
 
 /** The person stopped a turn after it changed something: the changes it finished stay in the changeset, named here. */
 export const Stopped: Story = {
-  args: { initial: { conversation: conversations["edited"]!, stopped: { person: "Shorten the other two stories' intros as well", early: false, changes: writes.map((w) => ({ ...w, key: `stopped-${w.key}` })) } } },
+  args: { initial: { conversation: conversations["edited"]!, stopped: { how: "stopped", person: "Shorten the other two stories' intros as well", early: false, changes: writes.map((w) => ({ ...w, key: `stopped-${w.key}` })) } } },
 };
 
 /** Stopped before any step: the message went back into the box. */
-export const StoppedEarly: Story = { args: { initial: { conversation: conversations["edited"]!, stopped: { person: null, early: true, changes: [] } } } };
+export const StoppedEarly: Story = { args: { initial: { conversation: conversations["edited"]!, stopped: { how: "stopped", person: null, early: true, changes: [] } } } };
+
+/** The connection broke while a change was on its way: it may have been made, so it isn't said to be refused or undone. */
+export const BrokenOff: Story = {
+  args: { initial: { conversation: conversations["edited"]!, stopped: { how: "broke", person: "Shorten the other two stories' intros as well", early: false, changes: writes.slice(0, 1).map((w) => ({ ...w, key: `cut-${w.key}`, outcome: "unknown", reason: "outcomeUnknown" })) } } },
+};
+
+/** A module's own tool asks: what it was given and what its trial run showed, with no promise about the changeset. */
+export const ModuleToolAsks: Story = {
+  args: { initial: { conversation: { ...conversations["edited"]!, pending: { toolCall: "m1", tool: "send_newsletter", input: { list: "everyone", subject: "Spring hours" }, dryRun: { recipients: 5120 } } } } },
+};
 
 /** Refused before it started: the conversation is longer than the host takes, so it offers a new one. */
 export const TooLong: Story = {
