@@ -721,7 +721,8 @@ layer's draft route, M15-B). A page
   without either says so and offers the front page. An entry without a route lists the pages that use it in the
   form's locale (`entries.whereUsed`, the shared draft's or the working changeset's, each page once, only pages with an
   address; of the rows the core gives per referring locale, the form's locale's, else the invariant one, else the
-  first), and the pane opens the one chosen, with **Other pages** back to the list. The list is empty-stated when no
+  first; an entry without locales of its own has no form locale, so the locale in its address counts, which a region
+  clicked in the preview puts there, else the site's default), and the pane opens the one chosen, with **Other pages** back to the list. The list is empty-stated when no
   page uses it. An entry outside any site (an author, a tag) previews on the site chosen in the header.
 - **The device widths** are full width, tablet (768 px) and phone (390 px), a toggle group remembered per browser; a
   narrower device is drawn at its width and scaled down to fit the pane when the pane is narrower (CSS variables set
@@ -1264,7 +1265,7 @@ opened; the bundle's own files moved to `/admin/static/` so the address is the l
 - **Where used** (`editor/WhereUsed.tsx`) is a panel beside an asset's form (the side column, or the Details tab with a
   preview): `entries.whereUsed` with the form's changeset, 20 references a page with "Show more", each referring entry
   once (its title, type, status, address and the fields it uses the asset in, by their labels; its row in the form's
-  locale, else the invariant one, else the first, the fields from every row), linked to its form in the same layer.
+  locale, chosen as for the preview's pages, else the invariant one, else the first, the fields from every row), linked to its form in the same layer.
   An entry's rows can span pages, so the row shown for it can change when "Show more" loads its row in the form's
   locale. The core decides what the layer sees ([06](06-api.md#where-used)); since M14-B2 it finds an asset
   made in the changeset the form works in.

@@ -612,6 +612,35 @@ describe("the preview pane", () => {
     expect(pages()).toEqual(["HelloArticle/news/hello", "ElsewhereArticle/news/elsewhere", "Only hereArticle/news/only-here"]);
   });
 
+  it("offers the pages that use an entry without locales in the locale it was opened from, else the site's default", async () => {
+    const use = (title: string, path: string, locale: string): Json => ({
+      from: { id: ID, type: "article", sys: { title, url: path } },
+      to: { id: AUTHOR, type: "author", sys: { title: "Ingrid", url: null } },
+      locale,
+      path: "author",
+      kind: "ref",
+      required: false,
+      published: true,
+      draft: false,
+      changeset: null,
+    });
+    const pages = () => within(screen.getByTestId("preview-uses")).getAllByRole("button").map((b) => b.textContent);
+    // Opened from a region clicked on the Norwegian page: its address carries that page's locale, and the form has none.
+    let fake = host({ uses: [use("Hello", "/news/hello", "en"), use("Hei", "/nb/news/hei", "nb")] });
+    await open(fake, `/admin/entries/${AUTHOR}?locale=nb`);
+    await screen.findByTestId("preview-uses");
+    expect(pages()).toEqual(["HeiArticle/nb/news/hei"]);
+    const references = fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${AUTHOR}/references`);
+    expect(references.length).toBeGreaterThan(0);
+    expect(references.every((c) => url(c).searchParams.get("locale") === "nb")).toBe(true);
+    cleanup();
+    // Opened on its own: the site's default locale (en), wherever its row comes.
+    fake = host({ uses: [use("Hei", "/nb/news/hei", "nb"), use("Hello", "/news/hello", "en")] });
+    await open(fake, `/admin/entries/${AUTHOR}`);
+    await screen.findByTestId("preview-uses");
+    expect(pages()).toEqual(["HelloArticle/news/hello"]);
+  });
+
   it("is a sheet in the narrow arrangement: a modal dialog Preview opens, closed by Escape, the frame kept while closed", async () => {
     viewport(1000);
     const fake = host();

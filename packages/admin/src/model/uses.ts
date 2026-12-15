@@ -1,6 +1,7 @@
 // Where an entry is used, each referring entry once (docs/spec/13-admin.md#preview): `entries.whereUsed` answers a row
 // per reference and per referring part's locale (an entry's invariant row first, then its locales in order), so a page
-// that uses the entry in two locales comes twice. The row the admin shows for it is the one in the form's locale, else
+// that uses the entry in two locales comes twice. The row the admin shows for it is the one in the form's locale (for an
+// entry without locales of its own, the one it was opened from, else the site's default), else
 // an invariant one (no locale), else the first the core gave.
 
 /** The part of a where-used row the choice reads. */

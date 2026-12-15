@@ -44,6 +44,8 @@ export interface PreviewPaneProps {
   template: string;
   site: string;
   target: EditorTarget;
+  /** The locale the pages that use an entry without locales of its own are shown in, when they have it (`usesLocale`). */
+  usesLocale?: string | null;
   model: FormModel;
   /** The entry's type has a page of its own. */
   routed: boolean;
@@ -85,41 +87,43 @@ export interface PreviewPage {
   title: string;
   type: string;
   path: string;
+  /** The locale `path` is in, or null for a page without locales. */
+  locale: string | null;
 }
 
 /**
  * The pages an entry without a page of its own previews on (`entries.whereUsed` in the form's layer and locale, each
- * page with an address once). The editor reads it too, to know whether there is anything to preview (the same query).
+ * page with an address once). An entry without locales of its own has no form locale: `usesLocale` is then the one
+ * wanted. The editor reads it too, to know whether there is anything to preview (the same query).
  */
-export function usePreviewPages(target: EditorTarget, enabled: boolean) {
+export function usePreviewPages(target: EditorTarget, usesLocale: string | null, enabled: boolean) {
   const { t } = useI18n();
   const { api } = useApp();
   const changeset = target.changeset;
+  const locale = target.locale ?? usesLocale;
   const uses = useQuery({
-    queryKey: ["preview-uses", target.entry, target.locale, changeset],
+    queryKey: ["preview-uses", target.entry, locale, changeset],
     enabled,
-    queryFn: () => api.call("entries.whereUsed", { entry: target.entry, limit: 200, ...(changeset ? { changeset } : {}), ...(target.locale ? { locale: target.locale } : {}) }),
+    queryFn: () => api.call("entries.whereUsed", { entry: target.entry, limit: 200, ...(changeset ? { changeset } : {}), ...(locale ? { locale } : {}) }),
   });
   const pages = useMemo(() => {
     // The layer's references (the core leaves out other changesets'); a page with an address in it, once: its row in
     // the form's locale, else its invariant row, else its first (a row comes back per referring locale, and another
     // locale's address opens that locale's page, so it is only the last resort).
     const urlOf = (item: NonNullable<typeof uses.data>["items"][number]) => item.summary?.url ?? item.from.sys.url ?? null;
-    const chosen = usesByEntry(uses.data?.items ?? [], target.locale, (item) => !!urlOf(item));
-    return [...chosen.values()].map((item): PreviewPage => ({ id: item.from.id, title: item.summary?.title ?? item.from.sys.title ?? t("entry.untitled"), type: item.from.type, path: sitePath(urlOf(item)!) }));
-  }, [uses.data, target.locale, t]);
+    const chosen = usesByEntry(uses.data?.items ?? [], locale, (item) => !!urlOf(item));
+    return [...chosen.values()].map((item): PreviewPage => ({ id: item.from.id, title: item.summary?.title ?? item.from.sys.title ?? t("entry.untitled"), type: item.from.type, path: sitePath(urlOf(item)!), locale: item.summary?.locale ?? item.locale }));
+  }, [uses.data, locale, t]);
   return { uses, pages };
 }
 
-export function PreviewPane({ channel, template, site, target, model, routed, url, title, onFocus, onFollow, fields = null, onEdit, onPageLoad, pointValues, visible = true, end, headingId }: PreviewPaneProps) {
+export function PreviewPane({ channel, template, site, target, usesLocale = null, model, routed, url, title, onFocus, onFollow, fields = null, onEdit, onPageLoad, pointValues, visible = true, end, headingId }: PreviewPaneProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
   const { sites } = useSite();
   const navigate = useNavigate();
   const here = useRouterState({ select: (s) => hereInAdmin(s.location.href) });
-  // A site with a host per locale: its paths name no locale, so the link and the resolver carry the form's.
-  const linkLocale = sites.find((s) => s.id === site)?.urlStrategy === "hostPerLocale" ? (target.locale ?? null) : null;
   const changeset = target.changeset;
   const [device, setDevice] = useState<DeviceWidth>(readDevice);
   // The page the pane opens (the entry's, or one using it).
@@ -152,7 +156,10 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
     },
   });
   const own = routed ? (url ?? treeUrl.data ?? null) : null;
-  const { uses, pages } = usePreviewPages(target, !routed);
+  const { uses, pages } = usePreviewPages(target, usesLocale, !routed);
+  // A site with a host per locale: its paths name no locale, so the link and the resolver carry the chosen page's, else
+  // the form's.
+  const linkLocale = sites.find((s) => s.id === site)?.urlStrategy === "hostPerLocale" ? (pages.find((p) => p.path === chosen)?.locale ?? target.locale ?? usesLocale) : null;
   useEffect(() => {
     if (carried === null || routed || uses.isPending) return;
     const page = pages.find((p) => samePath(p.path, carried));
