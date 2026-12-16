@@ -42,11 +42,55 @@ internal static class Sql
 
     public static SqliteParameter Time(DateTimeOffset? value) => Of(value is { } v ? TimeText(v) : null);
 
-    public static SqliteParameter Jsonb(string json) => Of(json);
+    /// <summary>
+    /// JSON with its keys in the order Postgres's <c>jsonb</c> keeps them (shorter first, then by their bytes): readers see
+    /// one order on both, and equal content has one text, so one ETag.
+    /// </summary>
+    public static SqliteParameter Jsonb(string json) => Of(Ordered(JsonNode.Parse(json)));
 
-    public static SqliteParameter Jsonb(JsonNode node) => Of(node.ToJsonString());
+    public static SqliteParameter Jsonb(JsonNode node) => Of(Ordered(node));
 
-    public static SqliteParameter NullableJsonb(JsonNode? node) => Of(node?.ToJsonString());
+    public static SqliteParameter NullableJsonb(JsonNode? node) => Of(node is null ? null : Ordered(node));
+
+    private static string Ordered(JsonNode? node)
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            Write(writer, node);
+        }
+        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    private static void Write(Utf8JsonWriter writer, JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject o:
+                writer.WriteStartObject();
+                foreach (var (key, value) in o.OrderBy(p => System.Text.Encoding.UTF8.GetByteCount(p.Key)).ThenBy(p => p.Key, StringComparer.Ordinal))
+                {
+                    writer.WritePropertyName(key);
+                    Write(writer, value);
+                }
+                writer.WriteEndObject();
+                break;
+            case JsonArray a:
+                writer.WriteStartArray();
+                foreach (var item in a)
+                {
+                    Write(writer, item);
+                }
+                writer.WriteEndArray();
+                break;
+            case null:
+                writer.WriteNullValue();
+                break;
+            default:
+                node.WriteTo(writer);
+                break;
+        }
+    }
 
     public static SqliteParameter Actor(ActorRef actor) => Of(JsonSerializer.Serialize(actor, AroniaJson.Context.ActorRef));
 
@@ -103,7 +147,9 @@ internal abstract class SqliteStoreBase(SqliteSession session)
     protected async ValueTask<int> ExecuteAsync(string sql, CancellationToken ct, params SqliteParameter[] parameters)
     {
         await session.BecomeWriterAsync(ct).ConfigureAwait(false);
-        return session.Db.Execute(sql, parameters);
+        var changed = session.Db.Execute(sql, parameters);
+        session.Wrote |= changed > 0;
+        return changed;
     }
 
     protected async ValueTask WriteAsync(string sql, CancellationToken ct, params SqliteParameter[] parameters) =>
@@ -113,7 +159,9 @@ internal abstract class SqliteStoreBase(SqliteSession session)
     protected async ValueTask<List<T>> WriteListAsync<T>(string sql, Func<SqliteDataReader, T> map, CancellationToken ct, params SqliteParameter[] parameters)
     {
         await session.BecomeWriterAsync(ct).ConfigureAwait(false);
-        return session.Db.List(sql, map, parameters);
+        var rows = session.Db.List(sql, map, parameters);
+        session.Wrote |= rows.Count > 0;
+        return rows;
     }
 
     protected static NotSupportedException Unsupported([CallerMemberName] string method = "") => Sql.Unsupported(method);

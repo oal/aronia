@@ -43,6 +43,13 @@ public sealed partial class TestDb : IAsyncDisposable
             SqliteDb.Register(sqlite);
             sqlite.CreateFunction("md5", (string? text) => text is null ? null : Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(text))), isDeterministic: true);
             sqlite.CreateFunction("canonical", (string? json) => json is null ? null : Sorted(JsonNode.Parse(json))?.ToJsonString() ?? "null", isDeterministic: true);
+            sqlite.CreateFunction("repeat", (string text, int times) => string.Concat(Enumerable.Repeat(text, times)), isDeterministic: true);
+            sqlite.CreateFunction("to_jsonb", (string? text) => text is null ? null : JsonValue.Create(text).ToJsonString(), isDeterministic: true);
+            sqlite.CreateFunction("jsonb_concat", (string? a, string? b) => a is null || b is null ? null
+                : new JsonObject(JsonNode.Parse(a)!.AsObject().Where(p => !JsonNode.Parse(b)!.AsObject().ContainsKey(p.Key)).Concat(JsonNode.Parse(b)!.AsObject())
+                    .Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone()))).ToJsonString(), isDeterministic: true);
+            sqlite.CreateFunction("jsonb_set", (string? json, string path, string? value) => value is null ? null : WithPath(json, path, JsonNode.Parse(value), remove: false), isDeterministic: true);
+            sqlite.CreateFunction("jsonb_delete_path", (string? json, string path) => WithPath(json, path, null, remove: true), isDeterministic: true);
             return new TestDb(sqlite);
         }
         var postgres = new NpgsqlConnection(connectionString);
@@ -98,6 +105,42 @@ public sealed partial class TestDb : IAsyncDisposable
 
     public ValueTask DisposeAsync() => _connection.DisposeAsync();
 
+    /// <summary>Postgres's <c>jsonb_set</c> and <c>#-</c>: a path (<c>{a,0,b}</c>) that leads nowhere changes nothing.</summary>
+    private static string? WithPath(string? json, string path, JsonNode? value, bool remove)
+    {
+        if (json is null)
+        {
+            return null;
+        }
+        var root = JsonNode.Parse(json);
+        var steps = path.Trim('{', '}').Split(',');
+        var at = root;
+        foreach (var step in steps[..^1])
+        {
+            at = at switch { JsonObject o => o[step], JsonArray a when int.Parse(step, CultureInfo.InvariantCulture) is var i && i < a.Count => a[i], _ => null };
+        }
+        switch (at)
+        {
+            case JsonObject o when remove:
+                o.Remove(steps[^1]);
+                break;
+            case JsonObject o:
+                o[steps[^1]] = value;
+                break;
+            case JsonArray a when int.Parse(steps[^1], CultureInfo.InvariantCulture) is var i && i < a.Count:
+                if (remove)
+                {
+                    a.RemoveAt(i);
+                }
+                else
+                {
+                    a[i] = value;
+                }
+                break;
+        }
+        return root?.ToJsonString();
+    }
+
     private static JsonNode? Sorted(JsonNode? node) => node switch
     {
         JsonObject o => new JsonObject(o.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => KeyValuePair.Create(p.Key, Sorted(p.Value)))),
@@ -110,11 +153,13 @@ public sealed partial class TestDb : IAsyncDisposable
     {
         sql = sql.Replace("SET search_path = aronia, public; ", "", StringComparison.Ordinal).Replace("SET search_path = aronia; ", "", StringComparison.Ordinal);
         sql = Schema().Replace(sql, "");
-        sql = Path().Replace(sql, m => "'$" + string.Concat(m.Groups[1].Value.Split(',').Select(p => int.TryParse(p, out _) ? $"[{p}]" : $".\"{p.Trim('"')}\"")) + "'");
         sql = Cast().Replace(sql, "");
         sql = Any().Replace(sql, "IN (SELECT value FROM json_each($1))");
         sql = Now().Replace(sql, "strftime('%Y-%m-%dT%H:%M:%f000Z', 'now')");
-        sql = JsonbSet().Replace(sql, "json_set(");
+        sql = Merge().Replace(sql, "jsonb_concat($1, $2)");
+        sql = sql.Replace("changed_fields = '{}'", "changed_fields = '[]'", StringComparison.Ordinal);
+        sql = HasKey().Replace(sql, "($1 -> $2) IS NOT NULL");
+        sql = WithoutPath().Replace(sql, "jsonb_delete_path($1, $2)");
         sql = sql.Replace("jsonb_build_object(", "json_object(", StringComparison.Ordinal).Replace("jsonb_array_length(", "json_array_length(", StringComparison.Ordinal)
             .Replace("gen_random_uuid()", "uuidv7()", StringComparison.Ordinal);
         return sql;
@@ -122,9 +167,6 @@ public sealed partial class TestDb : IAsyncDisposable
 
     [GeneratedRegex(@"\baronia\.(?=[a-z_]+\b)")]
     private static partial Regex Schema();
-
-    [GeneratedRegex(@"'\{([^{}':]+)\}'(?=\s*,)")]
-    private static partial Regex Path();
 
     [GeneratedRegex(@"::(uuid|text|jsonb|json|int|integer|bigint|boolean|timestamptz)(\[\])?")]
     private static partial Regex Cast();
@@ -135,8 +177,14 @@ public sealed partial class TestDb : IAsyncDisposable
     [GeneratedRegex(@"\bnow\(\)")]
     private static partial Regex Now();
 
-    [GeneratedRegex(@"\bjsonb_set\(")]
-    private static partial Regex JsonbSet();
+    [GeneratedRegex(@"\b(data|doc|payload) \|\| ('\{[^']*\}'|\$\d+|jsonb_build_object\([^()]*\))")]
+    private static partial Regex Merge();
+
+    [GeneratedRegex(@"\b([a-z_.]+) \? ('[^']+')")]
+    private static partial Regex HasKey();
+
+    [GeneratedRegex(@"\b([a-z_.]+) #- ('\{[^']+\}')")]
+    private static partial Regex WithoutPath();
 }
 
 public static class TestCommands

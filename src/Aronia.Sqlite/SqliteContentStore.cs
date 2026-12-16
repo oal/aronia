@@ -180,18 +180,33 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     // rule that they come before a transaction's first write (ADR 0022) has nothing left to protect.
     public async ValueTask<EntryRow?> LockEntryAsync(Guid id, CancellationToken ct)
     {
-        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
-        _heldEntries.Add(id);
+        await LockEntriesAsync([id], ct).ConfigureAwait(false);
         return await GetEntryAsync(id, ct).ConfigureAwait(false);
     }
 
     public async ValueTask LockEntriesAsync(IReadOnlyList<Guid> sortedIds, CancellationToken ct)
     {
         await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        if (Session.Wrote && sortedIds.Any(id => !_heldEntries.Contains(id)))
+        {
+            throw TooLate("Entry locks");
+        }
         _heldEntries.UnionWith(sortedIds);
     }
 
-    public ValueTask LockPlacementAsync(string siteId, Guid? layer, Guid? parentId, bool beforeWrites, CancellationToken ct) => Session.BecomeWriterAsync(ct);
+    /// <summary>One writer can't get this wrong here, but the same code on Postgres can: the rule holds on both (ADR 0022).</summary>
+    private static InvalidOperationException TooLate(string locks) => new($"{locks} were taken after the transaction's first write; take them before any write (ADR 0022).");
+
+    private readonly HashSet<(string, Guid?, Guid?)> _heldPlacements = [];
+
+    public ValueTask LockPlacementAsync(string siteId, Guid? layer, Guid? parentId, bool beforeWrites, CancellationToken ct)
+    {
+        if (_heldPlacements.Add((siteId, layer, parentId)) && beforeWrites && Session.Wrote)
+        {
+            throw TooLate("Placement locks");
+        }
+        return Session.BecomeWriterAsync(ct);
+    }
 
     public async ValueTask<long> NextRevisionAsync(Guid id, CancellationToken ct) =>
         (await WriteListAsync("UPDATE entries SET revision = revision + 1 WHERE id = $1 RETURNING revision", r => r.GetInt64(0), ct, Sql.Uuid(id)).ConfigureAwait(false))[0];

@@ -10,7 +10,9 @@ namespace Aronia.Sqlite;
 /// <para>
 /// A session begun inside another one's work (an event handler that runs an operation) that comes to write while the outer
 /// one is the writer can't wait for it: the outer one is waiting for this one. It joins the outer transaction as a
-/// savepoint instead, and is committed with it.
+/// savepoint instead, and is committed with it. Savepoints nest, so sessions that joined must end innermost first, before
+/// the outer one commits: work started in a session and not awaited, or sessions side by side in one, are refused rather
+/// than left to write outside a transaction.
 /// </para>
 /// </summary>
 internal sealed class SqliteSession : IStorageSession
@@ -24,6 +26,7 @@ internal sealed class SqliteSession : IStorageSession
     private SqliteDb? _own;
     private SemaphoreSlim? _limit;
     private SqliteSession? _joined;
+    private readonly List<SqliteSession> _inner = [];
     private string? _savepoint;
     private int _savepoints;
     private bool _writing;
@@ -64,6 +67,12 @@ internal sealed class SqliteSession : IStorageSession
 
     public SqliteDb Db => _joined?.Db ?? _own ?? throw new ObjectDisposedException(nameof(SqliteSession));
 
+    /// <summary>Whether this session changed a row. Entry locks come before that (ADR 0022).</summary>
+    public bool Wrote { get; set; }
+
+    /// <summary>The session whose transaction this one is in.</summary>
+    private SqliteSession Root => _joined?.Root ?? this;
+
     private bool HoldsWriter => _writing && !_completed;
 
     public async ValueTask OpenAsync(CancellationToken ct)
@@ -83,6 +92,7 @@ internal sealed class SqliteSession : IStorageSession
         ObjectDisposedException.ThrowIf(_completed, this);
         if (_writing)
         {
+            EnsureJoined();
             return;
         }
         if (_readOnly)
@@ -96,6 +106,7 @@ internal sealed class SqliteSession : IStorageSession
                 _savepoint = $"nested_{outer.NextSavepoint()}";
                 outer.Db.Run("SAVEPOINT " + _savepoint);
                 _joined = outer;
+                Root._inner.Add(this);
                 _writing = true;
                 return;
             }
@@ -115,6 +126,15 @@ internal sealed class SqliteSession : IStorageSession
 
     private int NextSavepoint() => _joined?.NextSavepoint() ?? ++_savepoints;
 
+    /// <summary>Refuses a session whose outer transaction went on without it: its savepoint is gone.</summary>
+    private void EnsureJoined()
+    {
+        if (_joined is not null && !Root._inner.Contains(this))
+        {
+            throw new InvalidOperationException("The session this one was begun inside has ended, or rolled back to before it. Await the work a session starts before ending it.");
+        }
+    }
+
     /// <summary>Claims a name until the session ends.</summary>
     public bool TryClaim(string name) => _claims.Contains(name) || (_connections.TryClaim(name) && _claims.Add(name));
 
@@ -125,6 +145,12 @@ internal sealed class SqliteSession : IStorageSession
     {
         if (_writing)
         {
+            EnsureJoined();
+            var root = Root;
+            if (root._inner.Count > 0 && root._inner[^1] != this)
+            {
+                throw new InvalidOperationException("A session begun inside this one is still open. Await the work a session starts, one piece at a time, before ending it.");
+            }
             if (_content.IsValueCreated)
             {
                 await _content.Value.RefreshFindKeysAsync(cancellationToken).ConfigureAwait(false);
@@ -134,6 +160,7 @@ internal sealed class SqliteSession : IStorageSession
             {
                 outer.Db.Run("RELEASE " + _savepoint);
                 outer._signals.UnionWith(_signals);
+                root._inner.Remove(this);
                 _completed = true;
                 return;
             }
@@ -198,10 +225,14 @@ internal sealed class SqliteSession : IStorageSession
             return;
         }
         _completed = true;
+        _inner.Clear();
         if (_joined is { } outer)
         {
-            if (!outer._completed)
+            // Going back to this savepoint undoes the ones after it too.
+            var inner = Root._inner;
+            if (inner.IndexOf(this) is >= 0 and var at)
             {
+                inner.RemoveRange(at, inner.Count - at);
                 outer.Db.Run("ROLLBACK TO " + _savepoint);
                 outer.Db.Run("RELEASE " + _savepoint);
             }

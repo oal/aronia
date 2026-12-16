@@ -99,12 +99,21 @@ public sealed class M6AFixTests : IDisposable
         await using var first = await storage.BeginAsync(Ct);
         Assert.NotNull(await first.Platform.ClaimJobRunAsync(now, now.AddMinutes(1), Ct));
         // The first claim hasn't committed; a second worker claims meanwhile.
-        await using var second = await storage.BeginAsync(Ct);
-        var claiming = second.Platform.ClaimJobRunAsync(now, now.AddMinutes(1), Ct).AsTask();
+        // It runs in a flow of its own, as a worker does: begun in this one it would be inside the first (SQLite).
+        Task<bool> claiming;
+        using (ExecutionContext.SuppressFlow())
+        {
+            claiming = Task.Run(async () =>
+            {
+                await using var second = await storage.BeginAsync(Ct);
+                var claimed = await second.Platform.ClaimJobRunAsync(now, now.AddMinutes(1), Ct);
+                await second.CommitAsync(Ct);
+                return claimed is not null;
+            }, Ct);
+        }
         await Task.Delay(300, Ct);
         await first.CommitAsync(Ct);
-        Assert.Null(await claiming);
-        await second.CommitAsync(Ct);
+        Assert.False(await claiming);
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.job_runs WHERE job = 'test.beating' AND state = 'running'"));
     }
 

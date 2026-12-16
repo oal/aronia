@@ -262,6 +262,44 @@ public sealed class TransactionTests
     }
 
     [Fact]
+    public async Task A_session_with_one_inside_it_still_open_is_not_committed()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var page = await host.PageAsync("one");
+        await using (var outer = await host.Storage.BeginAsync(Ct))
+        {
+            await outer.Content.LockEntryAsync(page, Ct);
+            await using var first = await host.Storage.BeginAsync(Ct);
+            await first.Content.LockEntryAsync(page, Ct);
+            await using var second = await host.Storage.BeginAsync(Ct);
+            await second.Content.LockEntryAsync(page, Ct);
+            ((SqliteSession)second).Db.Execute("DELETE FROM published_documents");
+
+            await Assert.ThrowsAsync<InvalidOperationException>(async () => await outer.CommitAsync(Ct));
+            await Assert.ThrowsAsync<InvalidOperationException>(async () => await first.CommitAsync(Ct));
+            // Rolling back the first undoes the second, which then can neither write nor commit.
+            await first.RollbackAsync(Ct);
+            await Assert.ThrowsAsync<InvalidOperationException>(async () => await second.Content.LockEntryAsync(page, Ct));
+            await Assert.ThrowsAsync<InvalidOperationException>(async () => await second.CommitAsync(Ct));
+            await outer.CommitAsync(Ct);
+        }
+        Assert.Equal("one", await host.HeadingAsync("/one"));
+        await host.RunAsync(new PublishEntry { Entry = page }).WaitAsync(TimeSpan.FromSeconds(5), Ct);
+    }
+
+    [Fact]
+    public async Task An_entry_lock_after_the_first_write_is_refused()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var (one, two) = (await host.PageAsync("one"), await host.PageAsync("two"));
+        await using var session = await host.Storage.BeginAsync(Ct);
+        await session.Content.LockEntryAsync(one, Ct);
+        await session.Content.NextRevisionAsync(one, Ct);
+        await session.Content.LockEntryAsync(one, Ct);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await session.Content.LockEntryAsync(two, Ct));
+    }
+
+    [Fact]
     public async Task A_session_that_is_not_committed_leaves_nothing_and_lets_the_next_writer_in()
     {
         await using var host = await SqliteHost.StartAsync();

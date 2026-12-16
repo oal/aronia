@@ -87,9 +87,14 @@ public sealed partial class RemoteMcpTests
                 form = f;
                 return gate.Task;
             });
-            while (form is null)
+            while (form is null && !started.IsCompleted)
             {
                 await Task.Delay(5, Ct);
+            }
+            if (form is null)
+            {
+                await started;
+                Assert.Fail("The authorization ended without a consent page.");
             }
             gate.SetResult(new HttpResponseMessage(HttpStatusCode.SeeOther) { Headers = { Location = new Uri(setup.RedirectUri) } });
             await started;

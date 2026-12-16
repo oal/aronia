@@ -1,6 +1,6 @@
 # SQLite storage: plan and spike results
 
-Status: **spike done on the branch `spike/sqlite-storage`**, not merged. Nothing here is a promise to users, and the
+Status: **spike and phase 1 done on the branch `spike/sqlite-storage`**, not merged. Nothing here is a promise to users, and the
 [spec](../spec/01-vision-scope.md) still says Postgres is the platform. If the full provider is wanted, the decision needs an
 ADR (it changes principle 10 of [01 Vision and scope](../spec/01-vision-scope.md)).
 
@@ -14,9 +14,12 @@ Can a small site run Aronia without a Postgres server, on a machine with little 
 SQLite file with the same answers as on Postgres, no second process, about 40 % less memory than with a tuned Postgres,
 and faster requests. None of the risks that could have stopped it did.
 
+**Phase 1 says go on** ([results](#phase-1-both-storages-under-one-test-suite)): the suites test the storage contract, not
+Postgres, and SQLite keeps that contract under the property suite's random and concurrent programs.
+
 The cost isn't in SQLite's limits. It is that every storage change from then on is written twice and tested twice. So
-the recommendation has a condition: **do phase 1 (the existing test suites run on either storage) first, and stop there
-if it turns out too expensive.** Without those suites a second provider would drift from the first unnoticed.
+the recommendation had a condition: **phase 1 (the existing test suites run on either storage) first.** Without those
+suites a second provider would drift from the first unnoticed.
 
 | Criterion | Result |
 | --- | --- |
@@ -92,6 +95,44 @@ What went wrong on the way, and stays worth knowing:
 - **Method lists from one run miss things.** Tracing a Postgres host listed what the slice needs, but a second start, event
   handler failures and idempotency keys weren't in it. The missing methods said so by name, which is why they do.
 
+## Phase 1: both storages under one test suite
+
+`ARONIA_TEST_STORAGE=sqlite` runs every `AroniaTestHost` on a SQLite file of its own, copied from a template
+(`tests/Aronia.TestStorage`). Tests keep writing Postgres SQL: `TestDb` respells it for SQLite, and `TestDb.Of` takes both
+where they differ in more than spelling.
+
+| Suite | On Postgres | On SQLite |
+| --- | --- | --- |
+| Property | 15 of 15, 38 s | 10 of 15, 28 s; the other five read preview stacks, which aren't written |
+| Integration | 1 105 of 1 105 (13 skipped), 102 s | 539 pass, 566 fail, 78 s |
+| Razor | 87 of 87 | 67 of 87 |
+| CLI | 53 of 53 | 23 of 46; the seven browser sign-in tests wait for sign-in methods that aren't written |
+
+**Why the 566 fail.** 401 stop at a storage method that isn't written and says its name. Most of the rest do too, less directly (the
+assistant's 50 tests need its usage table, the image tests the file methods). Read one by one at an earlier run, 31 of the
+suite's tests were about Postgres itself (3 %), 24 needed their own SQL translated, and 3 showed a real difference. More
+of each can appear as methods are written and tests get further; the 211 unwritten methods still hide what is behind them.
+
+**The contract holds where it is written.** The property suite's draft, changeset, scheduling, lease, route and move
+programs pass at 300 iterations, and the concurrent ones passed ten runs at 300 (seven before the last fixes, three after): every round of simultaneous writes
+was one the model can explain in some order.
+
+Differences found and fixed in the provider:
+
+- Connections could run out while every session holding one waited for the writer, which then couldn't go on.
+- A session could go on writing after the transaction it had joined ended.
+- Entry locks after a first write weren't refused (harmless with one writer, but the same code would be wrong on Postgres).
+- JSON keys came back in the order they were written, not in `jsonb`'s, so responses and ETags differed.
+
+Known and left for the phase that meets them:
+
+- About ten Postgres-only tests check something SQLite needs a test of its own for, among them transient failures and
+  retries, a timed-out handler giving up the writer, a blob referenced by an uncommitted write, and field indexes.
+- A broken foreign key is refused at commit, where Postgres can refuse the statement. Leases check for themselves; other
+  places weren't audited.
+- One bug isn't SQLite's. With `ARONIA_PROPERTY_SEED=1eS0rgbKzxn1` and `ARONIA_PROPERTY_ITERATIONS=1`,
+  `Routes_hold_on_a_site_with_a_host_per_locale` fails on Postgres as well: two pages get the same fallback route.
+
 ## What a SQLite site gives up
 
 | | |
@@ -121,7 +162,12 @@ An event handler that has queued a job and then runs an operation would wait for
 outer one (an `AsyncLocal`) and joins its transaction as a savepoint. **This differs from Postgres:** the operation is
 committed with the handler, not before it. If the handler fails afterwards, the operation is undone and done again on the
 retry. That is arguably better, but code must not rely on either. Work started inside a session and not awaited would
-join a transaction that may already have ended; a search of the core found none, and phase 1 should add a guard.
+join a transaction that may already have ended. Joined sessions therefore end innermost first: a session that commits
+while one inside it is open, or goes on after the outer one ended, throws. Sessions begun one after the other in the same
+flow count as nested, so a test of two workers gives each a flow of its own.
+
+The writer must never wait for a connection, because those who have one may be waiting for the writer. Sessions have
+their own limit, a nested session doesn't count, and reads outside a session have another limit.
 
 Event consumers are claimed in the process and hold no transaction, and a worker's polling looks before it takes the right
 to write, so an idle worker doesn't hold up editors.
@@ -129,7 +175,8 @@ to write, so an idle worker doesn't hold up editors.
 ### Schema
 
 `Schema.sql` was made from the Postgres schema: ids as lowercase text, times as UTC text of one width (so text order is
-time order), JSON and arrays as JSON text, `STRICT` tables. Foreign keys are deferred to commit as in Postgres. SQLite
+time order), JSON and arrays as JSON text with the keys in `jsonb`'s order (so reads and ETags are the same on both),
+`STRICT` tables. Foreign keys are deferred to commit as in Postgres. SQLite
 can't defer unique constraints, so triggers note the routes and placements written, and the session checks those rows
 before it commits. Both mechanisms were
 taken out once to see the tests notice: without the check two fail, and without joining sessions the handler tests hang.
@@ -142,17 +189,19 @@ a C# loop here: the 280-line tree statement became a 130-line class (published t
 
 ## Plan
 
-Each phase ends with its part of the existing suites green on SQLite. Sizes are in storage methods still to write.
+Each phase ends with its part of the existing suites green on SQLite. 211 of about 425 storage methods are still to write,
+over half of them in platform and identity.
 
-1. **Both storages under one test suite.** `AroniaTestHost` takes a storage, chosen with an environment variable; helpers
+1. **Both storages under one test suite. Done.** `AroniaTestHost` takes a storage, chosen with an environment variable; helpers
    that run Postgres SQL get a counterpart or mark their test Postgres only. Run the integration and property suites on
    SQLite and record what fails. *Go on only if most tests need no change of their own.* The property suite is the
    important one: it checks invariants after random programs, in order and concurrently.
-2. **Content, complete** (78 content, 9 schema, 6 event and 11 operation methods, 9 query methods): preview stacks and their overlay, history,
+2. **Content, complete** (the rest of the content, schema, event, operation and query methods): preview stacks and their overlay, history,
    where-used, runs, chunked plans, schema plans with expand and contract, all of `entries.find`.
-3. **Platform** (58): webhooks, jobs, uploads and assets, retention, rate and throttle counters, sync, and search on FTS5
-   for published and draft documents.
-4. **Identity** (83): users, passkeys, the OAuth server, connections, approvals. Mostly plain statements; those in the spike
+3. **Platform**: webhooks, jobs, uploads and assets, retention, rate and throttle counters, sync, and search on FTS5
+   for published and draft documents. A sync pull holds its source's lock while it reads the source over HTTP: here that lock
+   must be a claim in the process that waits, never the right to write, or every editor waits for another site's network.
+4. **Identity**: users, passkeys, the OAuth server, connections, approvals. Mostly plain statements; those in the spike
    moved over with few changes.
 5. **Ready to offer:** a lock that refuses a second process, versioned migrations, `aronia backup`, a guard for settings
    that need Postgres (roles, vector search), `doctor`, `dotnet new aronia --storage sqlite`, the E2E, stress and upgrade
