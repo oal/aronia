@@ -45,6 +45,9 @@ A host references `Aronia` and the optional packages it uses; a content-model pr
 | `Aronia.Cli` | The `aronia` CLI |
 | `Aronia.Templates` | `dotnet new aronia` |
 
+A host without `Aronia.Razor` and `Aronia.EntityFrameworkCore` can be published as native AOT: set `<PublishAot>true</PublishAot>`
+in its project ([what is supported](https://github.com/oal/aronia/blob/main/docs/spec/02-architecture.md#native-aot)).
+
 Documentation is at [getaronia.com](https://getaronia.com); the specification and the source are at
 [github.com/oal/aronia](https://github.com/oal/aronia).
 Licensed under MPL-2.0.
