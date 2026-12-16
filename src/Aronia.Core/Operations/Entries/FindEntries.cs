@@ -225,6 +225,7 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
             Sort = sort,
             Descending = descending,
             TitleLocale = op.Locale,
+            TitleFields = op.Changeset is null ? [] : [.. ctx.Schema.Types.Where(t => types is null || types.Contains(t.Key)).SelectMany(t => t.TitleFields.Select(f => (t.Key, f)))],
             DefaultLocales = ctx.Schema.Sites.ToDictionary(s => s.Id, s => s.DefaultLocale, StringComparer.Ordinal),
             SharedDefaultLocale = EntryLoader.DefaultLocale(ctx.Schema, null),
             After = DecodeCursor(op.Cursor, sort, descending),

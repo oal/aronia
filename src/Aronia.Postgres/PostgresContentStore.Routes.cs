@@ -139,6 +139,20 @@ internal sealed partial class PostgresContentStore
         """;
 
     /// <summary>
+    /// The title of a changeset's draft that has no draft document: one part of an entry whose other part is neither
+    /// published nor drafted there (a variant of an entry never published, without its shared fields). It is the first of
+    /// the type's title fields with a value, as EntryLoader.Title reads them from the same drafts for the row.
+    /// </summary>
+    private static string FindUnprojectedTitle(string locales) => $"""
+        SELECT d.data ->> tf.field FROM drafts d
+        JOIN unnest($24::text[], $25::text[]) WITH ORDINALITY AS tf(type, field, n) ON tf.type = e.type
+        WHERE d.entry_id = e.id AND d.changeset_id = $5 AND {locales}
+          AND jsonb_typeof(d.data -> tf.field) = 'string' AND btrim(d.data ->> tf.field, E' \t\n\r') <> ''
+          AND NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = $5 AND dd.entry_id = e.id AND (d.locale = '' OR dd.locale = d.locale))
+        ORDER BY tf.n LIMIT 1
+        """;
+
+    /// <summary>
     /// The title key as refresh_entry_find_keys writes it: lower case, at most 200 characters, null without a title. In a
     /// changeset's view an entry that reads from its shared draft takes that draft document's title (as the keys'
     /// published view does).
@@ -150,16 +164,18 @@ internal sealed partial class PostgresContentStore
             (SELECT pd.doc -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = l.locale ORDER BY pd.site_id LIMIT 1),
             (SELECT dd.doc -> 'sys' ->> 'title' FROM draft_documents dd
              WHERE {FindReadsShared("e.id")} AND dd.layer_id = $21 AND dd.entry_id = e.id AND dd.locale = l.locale AND NOT dd.tombstone
-             ORDER BY dd.site_id LIMIT 1))), ''), 200) AS key
+             ORDER BY dd.site_id LIMIT 1),
+            ({FindUnprojectedTitle("d.locale IN (l.locale, '')")}))), ''), 200) AS key
         FROM (SELECT coalesce((SELECT s.d FROM unnest($18::text[], $19::text[]) AS s(id, d) WHERE s.id = e.site_id), $20) AS locale) dl
         CROSS JOIN LATERAL (SELECT coalesce($17, ({FindFirstLocale}), dl.locale) AS locale) l
         """;
 
     /// <summary>The filters on what an entry holds (its id is <paramref name="id"/>): a title text, who last edited it, an asset's media type.</summary>
-    private static string FindContentFilters(string id, bool editedBy = true) => $"""
+    private static string FindContentFilters(string id, bool editedBy = true, string unprojected = "NULL") => $"""
         AND ($4::text IS NULL
              OR EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = {id} AND d.doc -> 'sys' ->> 'title' ILIKE $4)
-             OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.entry_id = {id} AND d.layer_id IN ($21, coalesce($5, $21)) AND d.doc -> 'sys' ->> 'title' ILIKE $4))
+             OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.entry_id = {id} AND d.layer_id IN ($21, coalesce($5, $21)) AND d.doc -> 'sys' ->> 'title' ILIKE $4)
+             OR ({unprojected}) ILIKE $4)
         AND ({(editedBy ? "" : "true OR ")}$10::text IS NULL
              OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = {id} AND d.changeset_id IS NOT DISTINCT FROM $5 AND d.updated_by ->> 'id' = $10)
              OR EXISTS (SELECT 1 FROM parts p JOIN versions v ON v.id = p.published_version_id
@@ -229,6 +245,7 @@ internal sealed partial class PostgresContentStore
             Sql.Uuid(Guid.Empty) /* the shared layer's id (ChangesetRules.SharedLayer) */,
             Sql.Text(query.Types is { Count: 1 } one ? one.First() : null),
             query.ReadableSites is null ? Sql.NullTextArray() : Sql.TextArray(query.ReadableSites),
+            Sql.TextArray([.. query.TitleFields.Select(f => f.Type)]), Sql.TextArray([.. query.TitleFields.Select(f => f.Field)]),
         ];
     }
 
@@ -292,7 +309,7 @@ internal sealed partial class PostgresContentStore
                               WHERE d.entry_id = e.id AND c.state = 'scheduled' AND ($7::text IS NULL OR d.locale IN ($7, '')))
                    OR EXISTS (SELECT 1 FROM changes ch JOIN changesets c ON c.id = ch.changeset_id
                               WHERE ch.entry_id = e.id AND c.state = 'scheduled' AND ($7::text IS NULL OR ch.locale IS NULL OR ch.locale = $7)))
-              {FindContentFilters("e.id")}
+              {FindContentFilters("e.id", unprojected: FindUnprojectedTitle("true"))}
               AND {position}
             ORDER BY {key} {direction}{nulls}, e.id {direction}
             LIMIT $16

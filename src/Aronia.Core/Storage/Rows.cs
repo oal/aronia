@@ -415,6 +415,9 @@ public sealed record EntryFindQuery(Guid? Changeset, int Limit)
     /// <summary>For the title sort: the locale whose title counts (null: each entry's default locale).</summary>
     public string? TitleLocale { get; init; }
 
+    /// <summary>The fields each type takes its title from, in order, for a changeset's drafts that have no draft document.</summary>
+    public IReadOnlyCollection<(string Type, string Field)> TitleFields { get; init; } = [];
+
     /// <summary>For the title sort: each site's default locale, and the one of entries without a site.</summary>
     public IReadOnlyDictionary<string, string> DefaultLocales { get; init; } = new Dictionary<string, string>();
 
