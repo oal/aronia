@@ -13,6 +13,6 @@ dev` in the project folder starts it with the host, on `aronia.json`'s `dev.webP
 
 ## Telemetry
 
-Astro collects anonymous usage data unless told not to. `aspire run` and `dotnet aronia dev` start the front end with
-`ASTRO_TELEMETRY_DISABLED=1`, so it's off there. For `astro` commands you run yourself, turn it off on this machine
-with `npx astro telemetry disable`, or set `ASTRO_TELEMETRY_DISABLED=1` in your shell or CI.
+Astro collects anonymous usage data unless told not to. `astro.config.mjs` sets `ASTRO_TELEMETRY_DISABLED`, so it's off
+for every `astro` command in this folder; remove that line to leave it on. Astro may still print its notice about
+telemetry once on a new machine, since it does so before it reads the configuration.
