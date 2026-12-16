@@ -1,0 +1,270 @@
+using Microsoft.Data.Sqlite;
+using Aronia.Storage;
+
+namespace Aronia.Sqlite;
+
+/// <summary>
+/// One unit of work. Until it locks or writes something it has no transaction: its reads see what is committed, statement
+/// by statement, as Postgres's READ COMMITTED does. Its first lock or write makes it the process's one writer (and begins
+/// the transaction), so every lock the core takes is that one lock, and what is read after it can't change underneath.
+/// <para>
+/// A session begun inside another one's work (an event handler that runs an operation) that comes to write while the outer
+/// one is the writer can't wait for it: the outer one is waiting for this one. It joins the outer transaction as a
+/// savepoint instead, and is committed with it.
+/// </para>
+/// </summary>
+internal sealed class SqliteSession : IStorageSession
+{
+    private readonly SqliteConnections _connections;
+    private readonly AsyncLocal<SqliteSession?> _ambient;
+    private readonly SqliteSession? _outer;
+    private readonly bool _readOnly;
+    private readonly HashSet<string> _claims = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _signals = new(StringComparer.Ordinal);
+    private SqliteDb? _own;
+    private SqliteSession? _joined;
+    private string? _savepoint;
+    private int _savepoints;
+    private bool _writing;
+    private bool _completed;
+    private bool _broken;
+
+    public SqliteSession(SqliteConnections connections, AsyncLocal<SqliteSession?> ambient, bool readOnly)
+    {
+        (_connections, _ambient, _readOnly) = (connections, ambient, readOnly);
+        _outer = ambient.Value;
+        ambient.Value = this;
+        _content = new(() => new SqliteContentStore(this));
+        _schema = new(() => new SqliteSchemaStore(this, _content.Value));
+        _events = new(() => new SqliteEventStore(this));
+        _operations = new(() => new SqliteOperationStore(this));
+        _platform = new(() => new SqlitePlatformStore(this));
+        _identity = new(() => new SqliteIdentityStore(this));
+    }
+
+    private readonly Lazy<SqliteContentStore> _content;
+    private readonly Lazy<SqliteSchemaStore> _schema;
+    private readonly Lazy<SqliteEventStore> _events;
+    private readonly Lazy<SqliteOperationStore> _operations;
+    private readonly Lazy<SqlitePlatformStore> _platform;
+    private readonly Lazy<SqliteIdentityStore> _identity;
+
+    public IContentStore Content => _content.Value;
+
+    public ISchemaStore Schema => _schema.Value;
+
+    public IEventStore Events => _events.Value;
+
+    public IOperationStore Operations => _operations.Value;
+
+    public IPlatformStore Platform => _platform.Value;
+
+    public IIdentityStore Identity => _identity.Value;
+
+    public SqliteDb Db => _joined?.Db ?? _own ?? throw new ObjectDisposedException(nameof(SqliteSession));
+
+    private bool HoldsWriter => _writing && !_completed;
+
+    public async ValueTask OpenAsync(CancellationToken ct)
+    {
+        _own = await _connections.RentAsync(ct).ConfigureAwait(false);
+        if (_readOnly)
+        {
+            // The first read fixes the snapshot; a writer's commits go to the log and leave it alone.
+            _own.Run("BEGIN");
+        }
+    }
+
+    /// <summary>Takes the right to write (waiting for whoever has it) and begins the transaction, unless this session has it.</summary>
+    public async ValueTask BecomeWriterAsync(CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_completed, this);
+        if (_writing)
+        {
+            return;
+        }
+        if (_readOnly)
+        {
+            throw new InvalidOperationException("A read session can't lock or write.");
+        }
+        for (var outer = _outer; outer is not null; outer = outer._outer)
+        {
+            if (outer.HoldsWriter)
+            {
+                _savepoint = $"nested_{outer.NextSavepoint()}";
+                outer.Db.Run("SAVEPOINT " + _savepoint);
+                _joined = outer;
+                _writing = true;
+                return;
+            }
+        }
+        await _connections.Writer.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            _own!.Run("BEGIN IMMEDIATE");
+            _writing = true;
+        }
+        catch
+        {
+            _connections.Writer.Release();
+            throw;
+        }
+    }
+
+    private int NextSavepoint() => _joined?.NextSavepoint() ?? ++_savepoints;
+
+    /// <summary>Claims a name until the session ends.</summary>
+    public bool TryClaim(string name) => _claims.Contains(name) || (_connections.TryClaim(name) && _claims.Add(name));
+
+    /// <summary>Wakes the loops of a channel once what the session wrote is committed.</summary>
+    public void Signal(string channel) => _signals.Add(channel);
+
+    public async ValueTask CommitAsync(CancellationToken cancellationToken)
+    {
+        if (_writing)
+        {
+            if (_content.IsValueCreated)
+            {
+                await _content.Value.RefreshFindKeysAsync(cancellationToken).ConfigureAwait(false);
+            }
+            CheckDeferred();
+            if (_joined is { } outer)
+            {
+                outer.Db.Run("RELEASE " + _savepoint);
+                outer._signals.UnionWith(_signals);
+                _completed = true;
+                return;
+            }
+            // A foreign key broken at this point fails the commit and leaves the transaction open: the dispose rolls it back.
+            _own!.Run("COMMIT");
+        }
+        _completed = true;
+        EndTransaction();
+        foreach (var channel in _signals)
+        {
+            _connections.Signals.Signal(channel);
+        }
+    }
+
+    /// <summary>The unique rules Postgres checks at commit, for the rows written since the transaction began (Schema.sql).</summary>
+    private void CheckDeferred()
+    {
+        if (Db.List("SELECT 1 FROM deferred_checks LIMIT 1", r => r.GetInt32(0)).Count == 0)
+        {
+            return;
+        }
+        var routes = Db.List(
+            """
+            SELECT 1 FROM deferred_checks c JOIN routes r ON r.id = c.id
+            WHERE c.kind = 'route' AND (
+                (r.kind = 'canonical' AND r.anchor_route_id IS NULL AND EXISTS (
+                    SELECT 1 FROM routes o WHERE o.site_id = r.site_id AND o.locale = r.locale AND o.path = r.path AND o.kind = 'canonical' AND o.anchor_route_id IS NULL AND o.id <> r.id))
+                OR (r.kind = 'canonical' AND r.anchor_route_id IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM routes o WHERE o.anchor_route_id = r.anchor_route_id AND o.path = r.path AND o.kind = 'canonical' AND o.id <> r.id))
+                OR (r.kind = 'anchor' AND EXISTS (
+                    SELECT 1 FROM routes o WHERE o.site_id = r.site_id AND o.locale = r.locale AND o.anchor_key = r.anchor_key AND o.path = r.path AND o.kind = 'anchor' AND o.id <> r.id)))
+            LIMIT 1
+            """, r => r.GetInt32(0));
+        if (routes.Count > 0)
+        {
+            throw UniqueViolations.RouteTaken();
+        }
+        var siblings = Db.List(
+            """
+            SELECT 1 FROM deferred_checks c JOIN placements p ON p.entry_id = c.id
+            WHERE c.kind = 'sibling' AND EXISTS (
+                SELECT 1 FROM placements o WHERE o.site_id = p.site_id AND o.parent_id IS p.parent_id AND o.sort_key = p.sort_key AND o.entry_id <> p.entry_id)
+            LIMIT 1
+            """, r => r.GetInt32(0));
+        if (siblings.Count > 0)
+        {
+            throw UniqueViolations.ConcurrentChange("placements_sibling_key");
+        }
+        Db.Execute("DELETE FROM deferred_checks");
+    }
+
+    public ValueTask RollbackAsync(CancellationToken cancellationToken)
+    {
+        Rollback();
+        return ValueTask.CompletedTask;
+    }
+
+    private void Rollback()
+    {
+        if (_completed)
+        {
+            return;
+        }
+        _completed = true;
+        if (_joined is { } outer)
+        {
+            if (!outer._completed)
+            {
+                outer.Db.Run("ROLLBACK TO " + _savepoint);
+                outer.Db.Run("RELEASE " + _savepoint);
+            }
+            return;
+        }
+        if (_writing)
+        {
+            try
+            {
+                _own!.Run("ROLLBACK");
+            }
+            catch (SqliteException)
+            {
+                // Closing the connection rolls back what is left.
+                _broken = true;
+            }
+        }
+        EndTransaction();
+    }
+
+    /// <summary>Ends a read session's transaction and gives up the right to write.</summary>
+    private void EndTransaction()
+    {
+        if (_readOnly && _own is not null)
+        {
+            _own.Run("COMMIT");
+        }
+        else if (_writing)
+        {
+            _writing = false;
+            _connections.Writer.Release();
+        }
+    }
+
+    public ValueTask AbortAsync()
+    {
+        Db.Interrupt();
+        Rollback();
+        return ValueTask.CompletedTask;
+    }
+
+    // Not async, so that the caller's ambient session is the outer one again when this returns.
+    public ValueTask DisposeAsync()
+    {
+        if (_own is { } own)
+        {
+            try
+            {
+                Rollback();
+            }
+            finally
+            {
+                _own = null;
+                _connections.Return(own, _broken);
+                foreach (var claim in _claims)
+                {
+                    _connections.Release(claim);
+                }
+                _claims.Clear();
+            }
+        }
+        if (_ambient.Value == this)
+        {
+            _ambient.Value = _outer;
+        }
+        return ValueTask.CompletedTask;
+    }
+}

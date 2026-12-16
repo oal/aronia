@@ -1,0 +1,197 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+
+namespace Aronia.Sqlite;
+
+/// <summary>
+/// One open connection and the statements prepared on it. Everything here is synchronous: SQLite runs in the process, and
+/// its driver's async methods do too.
+/// </summary>
+internal sealed class SqliteDb : IDisposable
+{
+    private const int MaxStatements = 200;
+    private readonly SqliteConnection _connection;
+    private readonly Dictionary<string, SqliteCommand> _statements = new(StringComparer.Ordinal);
+
+    public SqliteDb(string connectionString)
+    {
+        _connection = new SqliteConnection(connectionString);
+        _connection.Open();
+        _connection.CreateFunction("uuidv7", () => Sql.Id(Guid.CreateVersion7()));
+        _connection.CreateFunction("visibility_admits", (string? v, string? seen) => Admits(v, seen), isDeterministic: true);
+        _connection.CreateFunction("etag", (string doc) => "\"" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(doc)))[..32] + "\"", isDeterministic: true);
+        // SQLite's own lower() knows ASCII only.
+        _connection.CreateFunction("fold", (string? text) => text?.ToLowerInvariant(), isDeterministic: true);
+        _connection.CreateFunction("time_text", (string? text) => text is null ? null : Sql.TimeText(Sql.ReadTime(text)), isDeterministic: true);
+        Run("PRAGMA foreign_keys = ON");
+        Run("PRAGMA synchronous = FULL");
+    }
+
+    /// <summary>The rule of the Postgres function of the same name: one of the names, or every requirement joined by &amp; met by one of its names.</summary>
+    private static bool? Admits(string? visibility, string? seen)
+    {
+        if (visibility is null || seen is null)
+        {
+            return null;
+        }
+        var names = JsonNode.Parse(seen)!.AsArray().Select(n => (string)n!).ToHashSet(StringComparer.Ordinal);
+        return names.Contains(visibility) || visibility.Split('&').All(requirement => requirement.Split('|').Any(names.Contains));
+    }
+
+    /// <summary>Runs a statement without keeping it prepared (transaction control, DDL).</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Statements are the provider's own; values are parameters.")]
+    public void Run(string sql)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    public int Execute(string sql, params SqliteParameter[] parameters)
+    {
+        var command = Take(sql, parameters);
+        try
+        {
+            return command.ExecuteNonQuery();
+        }
+        catch (SqliteException ex) when (UniqueViolations.Is(ex))
+        {
+            throw UniqueViolations.ToProblem(ex);
+        }
+        finally
+        {
+            Keep(sql, command);
+        }
+    }
+
+    public List<T> List<T>(string sql, Func<SqliteDataReader, T> map, params SqliteParameter[] parameters)
+    {
+        var command = Take(sql, parameters);
+        try
+        {
+            using var reader = command.ExecuteReader();
+            var rows = new List<T>();
+            while (reader.Read())
+            {
+                rows.Add(map(reader));
+            }
+            return rows;
+        }
+        catch (SqliteException ex) when (UniqueViolations.Is(ex))
+        {
+            throw UniqueViolations.ToProblem(ex);
+        }
+        finally
+        {
+            Keep(sql, command);
+        }
+    }
+
+    /// <summary>Stops the statement running on another thread, if any.</summary>
+    public void Interrupt() => SQLitePCL.raw.sqlite3_interrupt(_connection.Handle);
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Statements are the provider's own; values are parameters.")]
+    private SqliteCommand Take(string sql, SqliteParameter[] parameters)
+    {
+        if (!_statements.Remove(sql, out var command))
+        {
+            command = _connection.CreateCommand();
+            command.CommandText = sql;
+        }
+        for (var i = 0; i < parameters.Length; i++)
+        {
+            parameters[i].ParameterName = "$" + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            command.Parameters.Add(parameters[i]);
+        }
+        return command;
+    }
+
+    private void Keep(string sql, SqliteCommand command)
+    {
+        command.Parameters.Clear();
+        if (_statements.Count >= MaxStatements)
+        {
+            foreach (var old in _statements.Values)
+            {
+                old.Dispose();
+            }
+            _statements.Clear();
+        }
+        if (!_statements.TryAdd(sql, command))
+        {
+            command.Dispose();
+        }
+    }
+
+    public void Dispose()
+    {
+        foreach (var command in _statements.Values)
+        {
+            command.Dispose();
+        }
+        _connection.Dispose();
+    }
+}
+
+/// <summary>
+/// The process's connections to the database file, and the one right to write to it. SQLite has one writer at a time:
+/// instead of letting writers meet in the file's lock (where the loser polls and then fails), they queue here.
+/// </summary>
+internal sealed class SqliteConnections(string connectionString, int maxConnections) : IDisposable
+{
+    private readonly ConcurrentBag<SqliteDb> _free = [];
+    private readonly SemaphoreSlim _slots = new(maxConnections, maxConnections);
+    private readonly ConcurrentDictionary<string, byte> _claims = new(StringComparer.Ordinal);
+
+    public SemaphoreSlim Writer { get; } = new(1, 1);
+
+    public SqliteWakeSignals Signals { get; } = new();
+
+    public async ValueTask<SqliteDb> RentAsync(CancellationToken ct)
+    {
+        await _slots.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return _free.TryTake(out var db) ? db : new SqliteDb(connectionString);
+        }
+        catch
+        {
+            _slots.Release();
+            throw;
+        }
+    }
+
+    public void Return(SqliteDb db, bool broken = false)
+    {
+        if (broken)
+        {
+            db.Dispose();
+        }
+        else
+        {
+            _free.Add(db);
+        }
+        _slots.Release();
+    }
+
+    /// <summary>
+    /// Claims a name in this process (an event consumer), without holding a transaction open. Postgres uses advisory locks,
+    /// which hold across processes; a SQLite site has one.
+    /// </summary>
+    public bool TryClaim(string name) => _claims.TryAdd(name, 0);
+
+    public void Release(string name) => _claims.TryRemove(name, out _);
+
+    public void Dispose()
+    {
+        while (_free.TryTake(out var db))
+        {
+            db.Dispose();
+        }
+        Writer.Dispose();
+        _slots.Dispose();
+    }
+}

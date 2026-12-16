@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Aronia.Sqlite</RootNamespace>
+    <!-- A spike (docs/plans/sqlite.md): not packed, and most of the stores isn't written. -->
+    <IsPackable>false</IsPackable>
+    <Description>SQLite storage for Aronia, as a spike: the path from a seed to a published, listed page.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.Core/Aronia.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The native library is referenced by itself: the version Microsoft.Data.Sqlite brings has a published advisory. -->
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.Sqlite.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Schema.sql" LogicalName="Aronia.Sqlite.Schema.sql" />
+  </ItemGroup>
+</Project>

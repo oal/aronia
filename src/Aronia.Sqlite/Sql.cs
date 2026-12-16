@@ -1,0 +1,145 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using Aronia.Json;
+using Aronia.Operations;
+using Aronia.Problems;
+
+namespace Aronia.Sqlite;
+
+/// <summary>
+/// Parameter and column helpers. Parameters are positional (<c>$1</c> is the first): <see cref="SqliteDb"/> names them.
+/// Ids are lowercase text, times UTC text of one width, JSON and arrays JSON text (Schema.sql says why).
+/// </summary>
+internal static class Sql
+{
+    private const string TimeFormat = "yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'";
+
+    private static SqliteParameter Of(object? value) => new() { Value = value ?? DBNull.Value };
+
+    public static string Id(Guid value) => value.ToString("D", CultureInfo.InvariantCulture);
+
+    public static string TimeText(DateTimeOffset value) => value.UtcDateTime.ToString(TimeFormat, CultureInfo.InvariantCulture);
+
+    public static DateTimeOffset ReadTime(string value) =>
+        DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+
+    public static SqliteParameter Uuid(Guid? value) => Of(value is { } v ? Id(v) : null);
+
+    public static SqliteParameter Text(string? value) => Of(value);
+
+    public static SqliteParameter Int(int? value) => Of(value);
+
+    public static SqliteParameter Long(long value) => Of(value);
+
+    public static SqliteParameter Double(double? value) => Of(value);
+
+    public static SqliteParameter Bool(bool value) => Of(value ? 1L : 0L);
+
+    public static SqliteParameter Bytes(byte[]? value) => Of(value);
+
+    public static SqliteParameter Time(DateTimeOffset? value) => Of(value is { } v ? TimeText(v) : null);
+
+    public static SqliteParameter Jsonb(string json) => Of(json);
+
+    public static SqliteParameter Jsonb(JsonNode node) => Of(node.ToJsonString());
+
+    public static SqliteParameter NullableJsonb(JsonNode? node) => Of(node?.ToJsonString());
+
+    public static SqliteParameter Actor(ActorRef actor) => Of(JsonSerializer.Serialize(actor, AroniaJson.Context.ActorRef));
+
+    public static SqliteParameter NullableFullActor(Actor? actor) => Of(actor is null ? null : JsonSerializer.Serialize(actor, AroniaJson.Context.Actor));
+
+    public static SqliteParameter TextArray(IEnumerable<string?> values) => Of(new JsonArray([.. values.Select(v => (JsonNode?)v)]).ToJsonString());
+
+    public static SqliteParameter NullableTextArray(IEnumerable<string?> values) => TextArray(values);
+
+    public static SqliteParameter NullTextArray() => Of(null);
+
+    public static SqliteParameter UuidArray(IEnumerable<Guid> values) => TextArray(values.Select(Id));
+
+    public static Guid? GetUuid(this SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetGuid(ordinal);
+
+    public static string? GetText(this SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+
+    public static DateTimeOffset GetTime(this SqliteDataReader reader, int ordinal) => ReadTime(reader.GetString(ordinal));
+
+    public static DateTimeOffset? GetTimeOrNull(this SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetTime(ordinal);
+
+    public static JsonObject GetObject(this SqliteDataReader reader, int ordinal) => JsonNode.Parse(reader.GetString(ordinal))!.AsObject();
+
+    public static JsonArray GetArray(this SqliteDataReader reader, int ordinal) => JsonNode.Parse(reader.GetString(ordinal))!.AsArray();
+
+    public static string[] GetTexts(this SqliteDataReader reader, int ordinal) => [.. reader.GetArray(ordinal).Select(v => (string)v!)];
+
+    public static Guid[] GetGuids(this SqliteDataReader reader, int ordinal) => [.. reader.GetTexts(ordinal).Select(Guid.Parse)];
+
+    public static byte[] GetBytes(this SqliteDataReader reader, int ordinal) => reader.GetFieldValue<byte[]>(ordinal);
+
+    public static ActorRef GetActor(this SqliteDataReader reader, int ordinal) => JsonSerializer.Deserialize(reader.GetString(ordinal), AroniaJson.Context.ActorRef)!;
+
+    public static Actor GetFullActor(this SqliteDataReader reader, int ordinal) => JsonSerializer.Deserialize(reader.GetString(ordinal), AroniaJson.Context.Actor)!;
+
+    public static NotSupportedException Unsupported([CallerMemberName] string method = "") =>
+        new($"{method} isn't written for SQLite yet (docs/plans/sqlite.md).");
+}
+
+/// <summary>A store of one session. Reads run where the session stands; writes make it the writer first.</summary>
+internal abstract class SqliteStoreBase(SqliteSession session)
+{
+    protected SqliteSession Session => session;
+
+    protected ValueTask<List<T>> ListAsync<T>(string sql, Func<SqliteDataReader, T> map, CancellationToken ct, params SqliteParameter[] parameters)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(session.Db.List(sql, map, parameters));
+    }
+
+    protected async ValueTask<T?> SingleAsync<T>(string sql, Func<SqliteDataReader, T> map, CancellationToken ct, params SqliteParameter[] parameters)
+        where T : class => (await ListAsync(sql, map, ct, parameters).ConfigureAwait(false)).FirstOrDefault();
+
+    protected async ValueTask<int> ExecuteAsync(string sql, CancellationToken ct, params SqliteParameter[] parameters)
+    {
+        await session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        return session.Db.Execute(sql, parameters);
+    }
+
+    protected async ValueTask WriteAsync(string sql, CancellationToken ct, params SqliteParameter[] parameters) =>
+        await ExecuteAsync(sql, ct, parameters).ConfigureAwait(false);
+
+    /// <summary>A write that answers rows (<c>RETURNING</c>).</summary>
+    protected async ValueTask<List<T>> WriteListAsync<T>(string sql, Func<SqliteDataReader, T> map, CancellationToken ct, params SqliteParameter[] parameters)
+    {
+        await session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        return session.Db.List(sql, map, parameters);
+    }
+
+    protected static NotSupportedException Unsupported([CallerMemberName] string method = "") => Sql.Unsupported(method);
+}
+
+/// <summary>Turns a unique violation into the typed conflict it means, as the Postgres provider does.</summary>
+internal static class UniqueViolations
+{
+    public static bool Is(SqliteException ex) => ex.SqliteExtendedErrorCode is 1555 or 2067;
+
+    public static ProblemException ToProblem(SqliteException ex)
+    {
+        // SQLite names the columns ("UNIQUE constraint failed: entries.id") or, over expressions, the index.
+        var what = ex.Message;
+        return what.Contains("entries.id", StringComparison.Ordinal) || what.Contains("parts.entry_id", StringComparison.Ordinal)
+            ? Fail.Conflict(ConflictReason.EntryExists, "An entry with this id already exists.",
+                "Leave out 'id' to have one generated, or update the existing entry.")
+            : what.Contains("entries.type", StringComparison.Ordinal)
+                ? Fail.Conflict(ConflictReason.SingletonExists, "Another request created this singleton at the same time.",
+                    "Find it with entries.singleton and update it.")
+                : ConcurrentChange(what);
+    }
+
+    public static ProblemException RouteTaken() => Fail.Conflict(ConflictReason.RouteTaken,
+        "Another entry took this path at the same time.", "Read the entry's route again; change the slug or move the page.");
+
+    public static ProblemException ConcurrentChange(string what) => Fail.Conflict(ConflictReason.ConcurrentChange,
+        $"A concurrent operation changed the same data ({what}).", "Read the current state and try again.");
+}

@@ -1,0 +1,103 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using Aronia.Events;
+using Aronia.Json;
+using Aronia.Operations;
+using Aronia.Problems;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Sqlite;
+
+internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteContentStore content) : SqliteStoreBase(session), ISchemaStore
+{
+    public ValueTask AcquireSchemaLockAsync(CancellationToken ct) => Session.BecomeWriterAsync(ct);
+
+    public ValueTask<SchemaRevisionRow?> GetLatestRevisionAsync(CancellationToken ct) =>
+        SingleAsync(
+            "SELECT id, number, hash, manifest, plan, applied_at, applied_by, history FROM schema_revisions ORDER BY number DESC LIMIT 1",
+            r => new SchemaRevisionRow(r.GetGuid(0), r.GetInt32(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetTime(5), r.GetActor(6)) { HistoryJson = r.GetText(7) },
+            ct);
+
+    public async ValueTask<IReadOnlyList<SchemaRevisionRow>> GetRevisionsAsync(bool withManifests, CancellationToken ct) =>
+        await ListAsync(
+            withManifests
+                ? "SELECT id, number, hash, manifest, '', applied_at, applied_by, history FROM schema_revisions ORDER BY number"
+                : "SELECT id, number, hash, '', '', applied_at, applied_by, NULL FROM schema_revisions ORDER BY number",
+            r => new SchemaRevisionRow(r.GetGuid(0), r.GetInt32(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetTime(5), r.GetActor(6)) { HistoryJson = r.GetText(7) },
+            ct).ConfigureAwait(false);
+
+    public async ValueTask<bool> HasRevisionAsync(string hash, CancellationToken ct) =>
+        (await ListAsync("SELECT 1 FROM schema_revisions WHERE hash = $1 LIMIT 1", r => r.GetInt32(0), ct, Sql.Text(hash)).ConfigureAwait(false)).Count > 0;
+
+    public async ValueTask InsertRevisionAsync(SchemaRevisionRow revision, CancellationToken ct) =>
+        await ExecuteAsync(
+            "INSERT INTO schema_revisions (id, number, hash, manifest, plan, applied_at, applied_by, history) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            ct, Sql.Uuid(revision.Id), Sql.Int(revision.Number), Sql.Text(revision.Hash), Sql.Jsonb(revision.ManifestJson),
+            Sql.Jsonb(revision.PlanJson), Sql.Time(revision.AppliedAt), Sql.Actor(revision.AppliedBy), Sql.Jsonb(revision.HistoryJson ?? "{}")).ConfigureAwait(false);
+
+    public async ValueTask UpsertSitesAsync(IReadOnlyList<SiteRow> sites, CancellationToken ct)
+    {
+        var changed = new List<string>();
+        foreach (var site in sites)
+        {
+            // A site's default locale and place decide entries.find's title keys: when one changes, the
+            // keys of its entries and of the shared entries (the first site's default locale is theirs) are written again.
+            if ((await ListAsync("SELECT 1 FROM sites WHERE id = $1 AND (default_locale IS NOT $2 OR ordinal IS NOT $3)", r => r.GetInt32(0), ct,
+                Sql.Text(site.Id), Sql.Text(site.DefaultLocale), Sql.Int(site.Ordinal)).ConfigureAwait(false)).Count > 0)
+            {
+                changed.Add(site.Id);
+            }
+            await ExecuteAsync(
+                "INSERT INTO sites (id, config_hash, updated_at, default_locale, ordinal) VALUES ($1, $2, $3, $4, $5) " +
+                "ON CONFLICT (id) DO UPDATE SET config_hash = EXCLUDED.config_hash, updated_at = EXCLUDED.updated_at, " +
+                "default_locale = EXCLUDED.default_locale, ordinal = EXCLUDED.ordinal " +
+                "WHERE (sites.config_hash, sites.default_locale, sites.ordinal) IS DISTINCT FROM (EXCLUDED.config_hash, EXCLUDED.default_locale, EXCLUDED.ordinal)",
+                ct, Sql.Text(site.Id), Sql.Text(site.ConfigHash), Sql.Time(site.UpdatedAt), Sql.Text(site.DefaultLocale), Sql.Int(site.Ordinal)).ConfigureAwait(false);
+        }
+        // Sites the code no longer declares keep their row, without a place.
+        if (await ExecuteAsync("UPDATE sites SET ordinal = NULL WHERE ordinal IS NOT NULL AND NOT (id IN (SELECT value FROM json_each($1)))", ct, Sql.TextArray(sites.Select(s => s.Id))).ConfigureAwait(false) > 0)
+        {
+            changed.Add("");
+        }
+        if (changed.Count > 0)
+        {
+            content.TouchFindKeySites(changed);
+        }
+    }
+
+    public async ValueTask SyncTreeTypesAsync(IReadOnlyList<string> types, CancellationToken ct)
+    {
+        var stored = await ListAsync("SELECT type FROM tree_types", r => r.GetString(0), ct).ConfigureAwait(false);
+        var changed = types.Except(stored).Union(stored.Except(types)).ToList();
+        if (changed.Count == 0)
+        {
+            return;
+        }
+        await ExecuteAsync("DELETE FROM tree_types WHERE NOT (type IN (SELECT value FROM json_each($1)))", ct, Sql.TextArray(types)).ConfigureAwait(false);
+        await ExecuteAsync("INSERT INTO tree_types (type) SELECT value FROM json_each($1) WHERE true ON CONFLICT DO NOTHING", ct, Sql.TextArray(types)).ConfigureAwait(false);
+        // As for a site's refresh above: re-keyed at commit, exclusively.
+        content.TouchFindKeyTreeTypes(changed);
+    }
+
+    public async ValueTask UpsertLocalesAsync(IReadOnlyList<string> locales, CancellationToken ct)
+    {
+        foreach (var locale in locales)
+        {
+            await ExecuteAsync("INSERT INTO locales (code) VALUES ($1) ON CONFLICT (code) DO NOTHING", ct, Sql.Text(locale)).ConfigureAwait(false);
+        }
+    }
+
+    public async ValueTask CreateFieldIndexAsync(string name, string type, string field, string method, CancellationToken ct)
+    {
+        // SQLite has no index over the values inside a JSON list (Postgres's GIN): a filter on a reference or a list reads the
+        // type's documents of the site and locale, which is what the index narrows it to.
+        var columns = method == "gin" ? "site_id, locale" : $"site_id, locale, {DocumentSql.Scalar(field, "doc")}";
+        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        Session.Db.Run($"CREATE INDEX IF NOT EXISTS \"{name}\" ON published_documents ({columns}) WHERE type = {DocumentSql.Literal(type)}");
+    }
+
+    public async ValueTask<IReadOnlyList<string>> GetFieldIndexesAsync(CancellationToken ct) =>
+        await ListAsync("SELECT name FROM sqlite_schema WHERE type = 'index' AND name LIKE 'aronia\\_f\\_%' ESCAPE '\\' ORDER BY name", r => r.GetString(0), ct).ConfigureAwait(false);
+}

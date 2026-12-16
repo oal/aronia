@@ -7,6 +7,7 @@ using Aronia.Mcp;
 using Aronia.Media.NetVips;
 using Aronia.Postgres;
 using Aronia.Search.Vector;
+using Aronia.Sqlite;
 
 // The sample host. Start Postgres, then run this project (see AGENTS.md, "Running the sample site"):
 //
@@ -38,8 +39,10 @@ var builder = WebApplication.CreateBuilder(bootstrap || recoveryLink ? [] : args
 
 builder.AddAronia(cms =>
 {
-    cms.UsePostgres(builder.Configuration.GetConnectionString("aronia")
-            ?? throw new InvalidOperationException("Set ConnectionStrings:aronia."))
+    var database = builder.Configuration.GetConnectionString("aronia") ?? throw new InvalidOperationException("Set ConnectionStrings:aronia.");
+    // A spike (docs/plans/sqlite.md): "Data Source=<file>" keeps the content in a SQLite file instead of Postgres.
+    const string sqlite = "Data Source=";
+    (database.StartsWith(sqlite, StringComparison.OrdinalIgnoreCase) ? cms.UseSqlite(database[sqlite.Length..]) : cms.UsePostgres(database))
         .AddContentModel<ExampleModel>()
         .AddSite<MainSite>()
         .UseNetVips()
