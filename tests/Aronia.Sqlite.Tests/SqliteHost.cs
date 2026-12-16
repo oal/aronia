@@ -18,9 +18,12 @@ namespace Aronia.Sqlite.Tests;
 internal sealed class SqliteHost : IAsyncDisposable
 {
     private readonly WebApplication _app;
-    private readonly string _folder;
+    private readonly string? _folder;
 
-    private SqliteHost(WebApplication app, string folder) => (_app, _folder, Query) = (app, folder, app.GetTestClient());
+    private SqliteHost(WebApplication app, string path, string? folder) => (_app, Path, _folder, Query) = (app, path, folder, app.GetTestClient());
+
+    /// <summary>The database file.</summary>
+    public string Path { get; }
 
     public HttpClient Query { get; }
 
@@ -30,9 +33,13 @@ internal sealed class SqliteHost : IAsyncDisposable
 
     public OperationExecutor Executor => Services.GetRequiredService<OperationExecutor>();
 
-    public static async Task<SqliteHost> StartAsync(Action<AroniaBuilder>? configure = null, IEnumerable<KeyValuePair<string, string?>>? settings = null)
+    /// <param name="sqlite">Changes the storage's options.</param>
+    /// <param name="path">A database that is there already, and stays; without it the host makes one with a root page.</param>
+    public static async Task<SqliteHost> StartAsync(Action<AroniaBuilder>? configure = null, IEnumerable<KeyValuePair<string, string?>>? settings = null,
+        Action<SqliteStorageOptions>? sqlite = null, string? path = null)
     {
-        var folder = Directory.CreateTempSubdirectory("aronia-sqlite-").FullName;
+        var folder = path is null ? Directory.CreateTempSubdirectory("aronia-sqlite-").FullName : null;
+        path ??= System.IO.Path.Combine(folder!, "aronia.db");
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
@@ -46,14 +53,26 @@ internal sealed class SqliteHost : IAsyncDisposable
         builder.Configuration.AddInMemoryCollection(settings);
         builder.AddAronia(cms =>
         {
-            cms.UseSqlite(Path.Combine(folder, "aronia.db")).AddContentModel<ExampleModel>().AddSite<MainSite>();
+            cms.UseSqlite(path, sqlite).AddContentModel<ExampleModel>().AddSite<MainSite>();
             configure?.Invoke(cms);
         });
         var app = builder.Build();
         app.MapAronia();
-        await app.StartAsync();
-        var host = new SqliteHost(app, folder);
-        host.Home = await host.PublishPageAsync("home", null);
+        try
+        {
+            await app.StartAsync();
+        }
+        catch
+        {
+            await app.DisposeAsync();
+            Delete(folder);
+            throw;
+        }
+        var host = new SqliteHost(app, path, folder);
+        if (folder is not null)
+        {
+            host.Home = await host.PublishPageAsync("home", null);
+        }
         return host;
     }
 
@@ -100,6 +119,14 @@ internal sealed class SqliteHost : IAsyncDisposable
     {
         Query.Dispose();
         await _app.DisposeAsync();
-        Directory.Delete(_folder, recursive: true);
+        Delete(_folder);
+    }
+
+    private static void Delete(string? folder)
+    {
+        if (folder is not null)
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 }

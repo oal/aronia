@@ -44,7 +44,7 @@ internal sealed class SqliteEventLog(SqliteConnections connections) : IEventLog
         }
         finally
         {
-            connections.Writer.Release();
+            connections.EndWrite();
         }
     }
 

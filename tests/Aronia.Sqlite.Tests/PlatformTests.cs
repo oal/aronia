@@ -133,7 +133,7 @@ public sealed class PlatformTests
         });
 
         // The process is gone: another opens the file and has nothing but what was committed.
-        using var next = new SqliteStorage(new SqliteStorageOptions { Path = host.Services.GetRequiredService<SqliteStorageOptions>().Path });
+        using var next = new SqliteStorage(new SqliteStorageOptions { Path = host.Path });
         await InAsync(next, async session =>
         {
             Assert.Empty(await session.Platform.ClaimDeliveriesAsync(Now.AddSeconds(59), Now.AddMinutes(2), 10, Ct));

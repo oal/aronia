@@ -21,6 +21,7 @@ internal sealed class SqliteSession : IStorageSession
     private readonly AsyncLocal<SqliteSession?> _ambient;
     private readonly SqliteSession? _outer;
     private readonly bool _readOnly;
+    private readonly TimeSpan? _timeLimit;
     private readonly HashSet<string> _claims = new(StringComparer.Ordinal);
     private readonly HashSet<string> _signals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _reliesOn = new(StringComparer.Ordinal);
@@ -35,9 +36,10 @@ internal sealed class SqliteSession : IStorageSession
     private bool _completed;
     private bool _broken;
 
-    public SqliteSession(SqliteConnections connections, AsyncLocal<SqliteSession?> ambient, bool readOnly)
+    /// <param name="timeLimit">For a read session: how long each of its statements may run.</param>
+    public SqliteSession(SqliteConnections connections, AsyncLocal<SqliteSession?> ambient, bool readOnly, TimeSpan? timeLimit = null)
     {
-        (_connections, _ambient, _readOnly) = (connections, ambient, readOnly);
+        (_connections, _ambient, _readOnly, _timeLimit) = (connections, ambient, readOnly, timeLimit);
         _outer = ambient.Value;
         ambient.Value = this;
         _content = new(() => new SqliteContentStore(this));
@@ -77,6 +79,22 @@ internal sealed class SqliteSession : IStorageSession
 
     private bool HoldsWriter => _writing && !_completed;
 
+    /// <summary>
+    /// Runs a read of this session, which ends when its request does. Not once the session writes: a stopped statement could undo
+    /// the transaction.
+    /// </summary>
+    public List<T> Read<T>(Func<SqliteDb, List<T>> read, CancellationToken ct)
+    {
+        if (_writing)
+        {
+            return read(Db);
+        }
+        using (Db.Limit(_timeLimit, ct))
+        {
+            return read(Db);
+        }
+    }
+
     public async ValueTask OpenAsync(CancellationToken ct)
     {
         _limit = _outer is { _own: not null } ? null : _connections.Sessions;
@@ -95,6 +113,7 @@ internal sealed class SqliteSession : IStorageSession
         if (_writing)
         {
             EnsureJoined();
+            EnsureInTransaction();
             return;
         }
         if (_readOnly)
@@ -164,6 +183,18 @@ internal sealed class SqliteSession : IStorageSession
         }
     }
 
+    /// <summary>
+    /// Refuses to go on once SQLite has undone the transaction by itself (a full disk, a failed write): what came next would be committed
+    /// alone, statement by statement.
+    /// </summary>
+    private void EnsureInTransaction()
+    {
+        if (!Db.InTransaction)
+        {
+            throw new SqliteException("The transaction was undone after an error in it.", SQLitePCL.raw.SQLITE_ABORT);
+        }
+    }
+
     /// <summary>Claims a name until the session ends.</summary>
     public bool TryClaim(string name) => _claims.Contains(name) || (_connections.TryClaim(name) && _claims.Add(name));
 
@@ -207,6 +238,7 @@ internal sealed class SqliteSession : IStorageSession
         if (_writing)
         {
             EnsureJoined();
+            EnsureInTransaction();
             var root = Root;
             if (root._inner.Count > 0 && root._inner[^1] != this)
             {
@@ -241,7 +273,7 @@ internal sealed class SqliteSession : IStorageSession
         }
     }
 
-    /// <summary>The unique rules Postgres checks at commit, for the rows written since the transaction began (Schema.sql).</summary>
+    /// <summary>The unique rules Postgres checks at commit, for the rows written since the transaction began (the triggers on routes and placements).</summary>
     private void CheckDeferred()
     {
         if (Db.List("SELECT 1 FROM deferred_checks LIMIT 1", r => r.GetInt32(0)).Count == 0)
@@ -299,8 +331,11 @@ internal sealed class SqliteSession : IStorageSession
             if (inner.IndexOf(this) is >= 0 and var at)
             {
                 inner.RemoveRange(at, inner.Count - at);
-                outer.Db.Run("ROLLBACK TO " + _savepoint);
-                outer.Db.Run("RELEASE " + _savepoint);
+                if (outer.Db.InTransaction)
+                {
+                    outer.Db.Run("ROLLBACK TO " + _savepoint);
+                    outer.Db.Run("RELEASE " + _savepoint);
+                }
             }
             return;
         }
@@ -308,7 +343,7 @@ internal sealed class SqliteSession : IStorageSession
         {
             try
             {
-                _own!.Run("ROLLBACK");
+                _own!.RollBack();
             }
             catch (SqliteException)
             {
@@ -324,12 +359,12 @@ internal sealed class SqliteSession : IStorageSession
     {
         if (_readOnly && _own is not null)
         {
-            _own.Run("COMMIT");
+            _own.RollBack();
         }
         else if (_writing)
         {
             _writing = false;
-            _connections.Writer.Release();
+            _connections.EndWrite();
         }
     }
 

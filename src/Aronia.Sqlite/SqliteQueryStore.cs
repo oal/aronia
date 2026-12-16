@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
+using Aronia.Problems;
 using Aronia.Query;
 using Aronia.Storage;
 
@@ -9,7 +10,8 @@ namespace Aronia.Sqlite;
 /// Query API reads. Each runs in one snapshot on its own connection, so a writer neither waits for it nor is seen halfway
 /// by it. A preview stack is read through temporary tables and views of the connection (<see cref="PreviewStack"/>).
 /// </summary>
-internal sealed partial class SqliteQueryStore(SqliteConnections connections) : IQueryStore
+/// <param name="timeLimit">How long a read may take (<see cref="QueryOptions.StatementTimeout"/>); null for no limit.</param>
+internal sealed partial class SqliteQueryStore(SqliteConnections connections, TimeSpan? timeLimit) : IQueryStore
 {
     private ValueTask<T> ReadAsync<T>(ReadSource source, Func<SqliteDb, T> read, CancellationToken ct) => source is not StackSource stack ? ReadAsync(read, ct)
         : ReadAsync(db =>
@@ -25,7 +27,12 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections) : 
             }
         }, ct);
 
-    private async ValueTask<T> ReadAsync<T>(Func<SqliteDb, T> read, CancellationToken ct)
+    private ValueTask<T> ReadAsync<T>(Func<SqliteDb, T> read, CancellationToken ct) => ReadAsync(read, timeLimit, ct);
+
+    /// <summary>A read for a worker, which may take as long as it needs.</summary>
+    private ValueTask<T> ReadUnlimitedAsync<T>(Func<SqliteDb, T> read, CancellationToken ct) => ReadAsync(read, null, ct);
+
+    private async ValueTask<T> ReadAsync<T>(Func<SqliteDb, T> read, TimeSpan? limit, CancellationToken ct)
     {
         var db = await connections.RentAsync(ct).ConfigureAwait(false);
         var done = false;
@@ -35,22 +42,23 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections) : 
             T result;
             try
             {
-                result = read(db);
+                using (db.Limit(limit, ct))
+                {
+                    result = read(db);
+                }
             }
-            finally
+            catch (SqliteException ex) when (ex.SqliteErrorCode == SQLitePCL.raw.SQLITE_INTERRUPT)
             {
-                db.Run("COMMIT");
+                throw Fail.Unavailable(UnavailableReason.QueryTimeout, "The query took longer than the Query API allows.",
+                    "Narrow it: a smaller limit, a more selective where, fewer expansions, or a less common search word.");
             }
+            db.Run("COMMIT");
             done = true;
             return result;
         }
-        catch (Exception ex) when (ex is not SqliteException)
-        {
-            done = true;
-            throw;
-        }
         finally
         {
+            // Closing the connection ends the transaction of a read that failed or was stopped, and a stack's tables with it.
             connections.Return(db, broken: !done);
         }
     }
@@ -319,7 +327,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections) : 
     }, ct).ConfigureAwait(false);
 
     public ValueTask<DocumentPage> SearchAsync(SearchQuery query, CancellationToken ct) => query.Mode != SearchMode.Fts
-        ? throw new NotSupportedException("Vector search needs Postgres (docs/plans/sqlite.md).")
+        ? throw new NotSupportedException("Vector search needs Postgres.")
         : ReadAsync(query.Source, db => SearchSql.Page(db, query), ct);
 
     /// <summary>How many entries are indexed before another writer gets its turn: indexing a whole site stops nobody for long.</summary>
@@ -327,7 +335,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections) : 
 
     public async ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now, CancellationToken ct)
     {
-        ids ??= await ReadAsync(db => db.List(
+        ids ??= await ReadUnlimitedAsync(db => db.List(
             """
             SELECT entry_id FROM published_documents UNION SELECT entry_id FROM draft_documents
             UNION SELECT entry_id FROM search_documents UNION SELECT entry_id FROM draft_search_documents
@@ -343,7 +351,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections) : 
 
     public async ValueTask<bool> RebuildSearchIfConfigurationChangedAsync(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now, CancellationToken ct)
     {
-        var (configurations, built, wordless) = await ReadAsync(db => (
+        var (configurations, built, wordless) = await ReadUnlimitedAsync(db => (
             SearchText.Version + ":" + string.Join(',', db.List("SELECT code || '=' || fts_config FROM locales ORDER BY code", r => r.GetString(0))),
             db.List("SELECT value FROM system_keys WHERE name = 'search.fts'", r => r.GetBytes(0)).FirstOrDefault(),
             // A language with stems has its words as written beside them; a search document without those can't be searched as someone types.
@@ -384,7 +392,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections) : 
         }
         finally
         {
-            connections.Writer.Release();
+            connections.EndWrite();
         }
         return (await FindSystemKeyAsync(name, ct).ConfigureAwait(false))!;
     }

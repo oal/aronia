@@ -1,7 +1,9 @@
--- Aronia's system schema on SQLite (a spike, docs/plans/sqlite.md): the Postgres schema after its last migration, in
+-- Aronia's system schema on SQLite: the Postgres schema after its migration 0012, in
 -- SQLite's terms. UUIDs are lowercase text (so they order as in Postgres and equal the ids inside JSON), timestamps are
 -- UTC text of one fixed width (so they order as text), JSON and arrays are JSON text, booleans are 0 and 1. A unique
 -- constraint that treats NULLs as equal in Postgres is a unique index over coalesce(..., '') here.
+
+PRAGMA application_id = 1098018401;
 
 CREATE TABLE api_tokens (
     id TEXT NOT NULL,
@@ -1060,84 +1062,3 @@ CREATE TRIGGER draft_search_index_update AFTER UPDATE OF tsv ON draft_search_doc
     INSERT INTO draft_search_index (draft_search_index, rowid, tsv) VALUES ('delete', old.id, old.tsv);
     INSERT INTO draft_search_index (rowid, tsv) VALUES (new.id, new.tsv);
 END;
-
--- What the planner should expect of a site: rows, then how many share each prefix of the index's columns. Without it SQLite
--- takes a site or a locale for something few rows share, and reads a whole site where an entry's own index has one row. The
--- numbers are written here rather than measured (ANALYZE), so a new database, a test's and a large one get the same plans.
-ANALYZE sqlite_schema;
-INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES
-    ('changes', 'changes_entry', '2000 2'),
-    ('changes', 'changes_key', '2000 50 2 1 1'),
-    ('draft_documents', 'draft_documents_entry', '1000 2'),
-    ('draft_documents', 'draft_documents_key', '1000 100 90 2 1'),
-    ('draft_documents', 'draft_documents_layer_entry', '1000 100 2'),
-    ('draft_search_documents', 'draft_search_documents_entry', '1000 2'),
-    ('draft_search_documents', 'draft_search_documents_key', '1000 100 90 2 1'),
-    ('drafts', 'drafts_changeset', '500 20'),
-    ('drafts', 'drafts_part_changeset', '1000 2 2 1'),
-    ('entries', 'entries_created', '20000 1 1'),
-    ('entries', 'entries_created_in', '200 20'),
-    ('entries', 'entries_singleton', '20 4 1 1'),
-    ('entries', 'entries_type', '20000 2000'),
-    ('entries', 'sqlite_autoindex_entries_1', '20000 1'),
-    ('entry_find_keys', 'entry_find_keys_any_edited', '20000 2000 1900 1800 900 1 1'),
-    ('entry_find_keys', 'entry_find_keys_any_title', '20000 2000 1900 1800 900 2 1'),
-    ('entry_find_keys', 'entry_find_keys_edited', '60000 6000 5700 5400 1800 1 1'),
-    ('entry_find_keys', 'entry_find_keys_editor', '30000 3000 2900 2800 1 1'),
-    ('entry_find_keys', 'entry_find_keys_status_edited', '60000 6000 5700 5400 1800 900 1 1'),
-    ('entry_find_keys', 'entry_find_keys_status_title', '60000 6000 5700 5400 1800 900 2 1'),
-    ('entry_find_keys', 'entry_find_keys_title', '60000 6000 5700 5400 1800 2 1'),
-    ('entry_find_keys', 'entry_find_keys_tree', '20000 10000 20 1 1'),
-    ('events', 'events_actor', '200000 20000'),
-    ('events', 'events_entry', '200000 10 1'),
-    ('events', 'events_payload_from', '1000 10'),
-    ('events', 'events_payload_owner', '1000 10'),
-    ('events', 'events_tx_position', '200000 5 1'),
-    ('events', 'events_user', '1000 10'),
-    ('job_runs', 'job_runs_job', '10000 1000 1'),
-    ('job_runs', 'job_runs_queued', '20 2'),
-    ('job_runs', 'job_runs_running', '4 1'),
-    ('job_runs', 'job_runs_waiting_key', '10 5 1'),
-    ('job_runs', 'sqlite_autoindex_job_runs_1', '10000 1'),
-    ('placements', 'placements_siblings', '20000 10000 20 1 1'),
-    ('placements', 'placements_tree_path', '20000 1'),
-    ('placements', 'sqlite_autoindex_placements_1', '20000 1'),
-    ('published_documents', 'published_documents_entry', '20000 2'),
-    ('published_documents', 'published_documents_key', '20000 10000 2 1'),
-    ('published_documents', 'published_documents_listing', '20000 10000 2000 1000 2 1'),
-    ('published_documents', 'published_documents_parent', '20000 10000 5000 20 2 1'),
-    ('published_documents', 'published_documents_tree', '20000 10000 5000 20 1 1 1'),
-    ('reference_index', 'reference_index_from_draft', '5000 3 2 1'),
-    ('reference_index', 'reference_index_from_published', '40000 3'),
-    ('reference_index', 'reference_index_from_version', '100000 3'),
-    ('reference_index', 'reference_index_to', '100000 20'),
-    ('reference_index', 'reference_index_to_page', '45000 10 2 2 2 1 1 1'),
-    ('reference_index', 'reference_index_to_published', '40000 10'),
-    ('routes', 'routes_anchor', '100 50 25 5 1'),
-    ('routes', 'routes_anchor_entry', '100 2'),
-    ('routes', 'routes_anchor_lookup', '100 50 25 1'),
-    ('routes', 'routes_anchored', '5000 50 1'),
-    ('routes', 'routes_canonical_entry', '20000 10000 5000 1'),
-    ('routes', 'routes_entry', '25000 2'),
-    ('routes', 'routes_full_path', '20000 10000 5000 1'),
-    ('routes', 'routes_mount', '20 10 5 1'),
-    ('routes', 'routes_path_prefix', '25000 12000 6000 2'),
-    ('routes', 'routes_prefix_redirect', '100 50 25 1'),
-    ('routes', 'routes_redirect', '2000 1000 500 1'),
-    ('routes', 'routes_source', '200 2'),
-    ('routes', 'sqlite_autoindex_routes_1', '25000 1'),
-    ('search_documents', 'search_documents_entry', '20000 2'),
-    ('search_documents', 'search_documents_key', '20000 10000 2 1'),
-    ('search_documents', 'search_documents_newest', '20000 10000 2 1 1'),
-    ('search_documents', 'search_documents_wordless', '10000 10000'),
-    ('versions', 'versions_changeset', '10000 50'),
-    ('versions', 'versions_checkpoints_created', '50000 2'),
-    ('versions', 'versions_entry_history', '200000 10 1 1 1'),
-    ('versions', 'versions_files', '5000 5'),
-    ('versions', 'versions_layer_checkpoints', '50000 5 3 2 1'),
-    ('webhook_deliveries', 'sqlite_autoindex_webhook_deliveries_1', '20000 1'),
-    ('webhook_deliveries', 'webhook_deliveries_created', '20000 2'),
-    ('webhook_deliveries', 'webhook_deliveries_due', '50 2'),
-    ('webhook_deliveries', 'webhook_deliveries_message', '20000 5000 1'),
-    ('webhook_deliveries', 'webhook_deliveries_webhook', '20000 5000 1');
-ANALYZE sqlite_schema;

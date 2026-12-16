@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:9b6364f448a58085f7043941ca22e818377071229dafd82b641ff29418c3381f"
+    "x-aronia-catalog-hash": "sha256:94e295d2f71e2288f93a1eee0838ccc7844aed366a8de848e016889a4fe4c0b1"
   },
   "servers": [
     {
@@ -8488,7 +8488,7 @@
     "/status": {
       "get": {
         "operationId": "system.status",
-        "summary": "The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), and the connections this process may open beside the database's max_connections.",
+        "summary": "The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), the connections this process may open beside the database's max_connections, and the storage provider's own findings (SQLite: backups, the file's size and where it is).",
         "tags": [
           "system"
         ],
@@ -40427,6 +40427,50 @@
               "other",
               "serverMax",
               "reserved"
+            ]
+          },
+          "storage": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "provider": {
+                "type": "string"
+              },
+              "findings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "check": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "fix": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "check",
+                    "status",
+                    "message",
+                    "fix"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "provider",
+              "findings"
             ]
           }
         },

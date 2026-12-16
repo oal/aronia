@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Aronia.Postgres;
 using Aronia.Schema;
+using Aronia.Storage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,7 +28,12 @@ public static class AroniaDbContextOptionsExtensions
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(services);
         var registry = services.GetRequiredService<SchemaRegistry>();
-        var schema = services.GetService<PostgresStorageOptions>()?.Schema ?? "aronia";
+        var storage = services.GetService<PostgresStorageOptions>();
+        if (storage is null && services.GetService<IStorage>() is not null)
+        {
+            throw new InvalidOperationException("Aronia: the EF Core bridge reads Aronia's content in Postgres, and this host's storage is another. Use UsePostgres(connectionString), or leave out UseAronia and read content with Aronia's typed readers.");
+        }
+        var schema = storage?.Schema ?? "aronia";
         ((IDbContextOptionsBuilderInfrastructure)builder).AddOrUpdateExtension(new AroniaOptionsExtension(registry, schema));
         return builder;
     }

@@ -22,7 +22,7 @@
     <PackageVersion Include="HotChocolate.Validation" Version="16.7.8" />
     <PackageVersion Include="HotChocolate.Types.Mutable" Version="16.7.8" />
     <PackageVersion Include="Npgsql" Version="10.0.4" />
-    <!-- SQLite storage (Aronia.Sqlite, a spike): the native library by its own version, since the one Microsoft.Data.Sqlite brings has a published advisory -->
+    <!-- SQLite storage (Aronia.Sqlite): the native library by its own version, since the one Microsoft.Data.Sqlite brings has a published advisory -->
     <PackageVersion Include="Microsoft.Data.Sqlite.Core" Version="10.0.0" />
     <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
     <!-- and Snowball's stemmers in C# (MIT, no dependencies), as Postgres has them in C. Another version can stem differently: the search documents are then built again (SearchText.Version) -->

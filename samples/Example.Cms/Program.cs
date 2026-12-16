@@ -40,7 +40,7 @@ var builder = WebApplication.CreateBuilder(bootstrap || recoveryLink ? [] : args
 builder.AddAronia(cms =>
 {
     var database = builder.Configuration.GetConnectionString("aronia") ?? throw new InvalidOperationException("Set ConnectionStrings:aronia.");
-    // A spike (docs/plans/sqlite.md): "Data Source=<file>" keeps the content in a SQLite file instead of Postgres.
+    // "Data Source=<file>" keeps the content in a SQLite file instead of Postgres (Aronia.Sqlite: for small sites in one process).
     const string sqlite = "Data Source=";
     (database.StartsWith(sqlite, StringComparison.OrdinalIgnoreCase) ? cms.UseSqlite(database[sqlite.Length..]) : cms.UsePostgres(database))
         .AddContentModel<ExampleModel>()

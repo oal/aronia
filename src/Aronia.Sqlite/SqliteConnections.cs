@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
 
 namespace Aronia.Sqlite;
 
@@ -19,19 +21,93 @@ internal sealed class SqliteDb : IDisposable
     /// <summary>Whether this connection has the temporary tables a preview stack is read through (<see cref="PreviewStack"/>).</summary>
     public bool HasStackTables { get; set; }
 
+    /// <summary>How long a connection waits for another process's lock on the file (a backup tool's, the sqlite3 shell's): writers of this one queue before it.</summary>
+    public const int BusySeconds = 5;
+
+    /// <summary>How many steps of a statement pass between two looks at whether it should stop: some tens of microseconds.</summary>
+    private const int StepsPerLook = 2000;
+
+    private Limits? _limits;
+
     public SqliteDb(string connectionString)
     {
         _connection = new SqliteConnection(connectionString);
-        _connection.Open();
-        Register(_connection);
-        Run("PRAGMA foreign_keys = ON");
-        Run("PRAGMA synchronous = FULL");
+        try
+        {
+            _connection.Open();
+            Register(_connection);
+            Run("""
+                PRAGMA foreign_keys = ON;
+                PRAGMA trusted_schema = OFF;
+                PRAGMA cell_size_check = ON;
+                """);
+            SQLitePCL.raw.sqlite3_busy_timeout(_connection.Handle, BusySeconds * 1000);
+            SQLitePCL.raw.sqlite3_progress_handler(_connection.Handle, StepsPerLook, static state => ((SqliteDb)state)._limits is { } limits && limits.Over ? 1 : 0, this);
+        }
+        catch
+        {
+            _connection.Dispose();
+            throw;
+        }
     }
+
+    /// <summary>What the statements run on this connection now may not go past.</summary>
+    private sealed record Limits(long? Deadline, CancellationToken Cancelled)
+    {
+        public bool Over => Cancelled.IsCancellationRequested || (Deadline is { } deadline && Environment.TickCount64 >= deadline);
+    }
+
+    /// <summary>
+    /// Stops what this connection runs from here until the result is disposed, once the time is up or the caller gives up. The statement itself
+    /// looks, on its own thread: so nothing can reach one that runs later on the same connection. For reads only, as stopping a write undoes its
+    /// whole transaction.
+    /// </summary>
+    public Limitation Limit(TimeSpan? time, CancellationToken cancelled)
+    {
+        var before = _limits;
+        _limits = time is null && !cancelled.CanBeCanceled ? null : new Limits(time is { } t ? Environment.TickCount64 + (long)t.TotalMilliseconds : null, cancelled);
+        return new Limitation(this, before);
+    }
+
+    public readonly struct Limitation : IDisposable
+    {
+        private readonly SqliteDb _db;
+        private readonly Limits? _before;
+
+        internal Limitation(SqliteDb db, object? before) => (_db, _before) = (db, (Limits?)before);
+
+        public void Dispose() => _db._limits = _before;
+    }
+
+    private void ThrowIfOver()
+    {
+        if (_limits is { Over: true } limits)
+        {
+            limits.Cancelled.ThrowIfCancellationRequested();
+            throw new SqliteException("The read took longer than it may.", SQLitePCL.raw.SQLITE_INTERRUPT);
+        }
+    }
+
+    /// <summary>Whether a transaction is open. SQLite ends one by itself when the disk is full or fails, or a write in it is stopped.</summary>
+    public bool InTransaction => SQLitePCL.raw.sqlite3_get_autocommit(_connection.Handle) == 0;
+
+    /// <summary>Undoes the transaction, if SQLite hasn't.</summary>
+    public void RollBack()
+    {
+        if (InTransaction)
+        {
+            Run("ROLLBACK");
+        }
+    }
+
+    public long Number(string sql) => List(sql, r => r.GetInt64(0))[0];
 
     /// <summary>Adds the functions the schema and the statements use to a connection.</summary>
     public static void Register(SqliteConnection connection)
     {
-        connection.CreateFunction("uuidv7", () => Sql.Id(Guid.CreateVersion7()));
+        // The schema's defaults name it, so it has to be marked harmless (SQLITE_INNOCUOUS) for a connection that doesn't trust the schema.
+        SQLitePCL.raw.sqlite3_create_function(connection.Handle, "uuidv7", 0, SQLitePCL.raw.SQLITE_UTF8 | 0x200000, null,
+            static (context, _, _) => SQLitePCL.raw.sqlite3_result_text(context, Sql.Id(Guid.CreateVersion7())));
         connection.CreateFunction("visibility_admits", (string? v, string? seen) => Admits(v, seen), isDeterministic: true);
         connection.CreateFunction("etag", (string doc) => "\"" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(doc)))[..32] + "\"", isDeterministic: true);
         // SQLite's own lower() knows ASCII only.
@@ -82,6 +158,7 @@ internal sealed class SqliteDb : IDisposable
 
     public List<T> List<T>(string sql, Func<SqliteDataReader, T> map, params SqliteParameter[] parameters)
     {
+        ThrowIfOver();
         var command = Take(sql, parameters);
         try
         {
@@ -96,6 +173,10 @@ internal sealed class SqliteDb : IDisposable
         catch (SqliteException ex) when (UniqueViolations.Is(ex))
         {
             throw UniqueViolations.ToProblem(ex);
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == SQLitePCL.raw.SQLITE_INTERRUPT && _limits is { Cancelled.IsCancellationRequested: true } limits)
+        {
+            throw new OperationCanceledException(ex.Message, ex, limits.Cancelled);
         }
         finally
         {
@@ -158,8 +239,67 @@ internal sealed class SqliteDb : IDisposable
 /// read, one write that already has the right to it) has another limit, whose holders wait for nothing.
 /// </para>
 /// </summary>
-internal sealed class SqliteConnections(string connectionString, int maxConnections) : IDisposable
+internal sealed partial class SqliteConnections(string path, SqliteStorageOptions options, ILogger logger) : IDisposable
 {
+    /// <summary>The database file.</summary>
+    public string Path => path;
+
+    private readonly string _connectionString = DatabaseFile.ConnectionString(path);
+
+    private readonly string _settings = string.Create(CultureInfo.InvariantCulture, $"""
+        PRAGMA synchronous = {(options.Durability == SqliteDurability.Full ? "FULL" : "NORMAL")};
+        PRAGMA journal_size_limit = {options.LogLimit};
+        PRAGMA cache_size = -{CacheKilobytes};
+        {(options.MaxPages is { } pages ? $"PRAGMA max_page_count = {pages};" : "")}
+        """);
+
+    /// <summary>Each connection's own pages in memory. Others come from the system's cache of the file, which it can take back.</summary>
+    private const int CacheKilobytes = 2000;
+
+    private readonly SemaphoreSlim _opening = new(1, 1);
+    private ProcessLock? _process;
+    private volatile bool _open;
+    private volatile bool _disposed;
+
+    /// <summary>Takes the file for this process, the first time anything needs it.</summary>
+    public async ValueTask OpenAsync(CancellationToken ct)
+    {
+        if (_open)
+        {
+            return;
+        }
+        await _opening.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (!_open)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                _process = await ProcessLock.TakeAsync(path, options.LockTimeout, () => DatabaseFile.Prepare(path), logger, ct).ConfigureAwait(false);
+                _open = true;
+            }
+        }
+        finally
+        {
+            _opening.Release();
+        }
+    }
+
+    /// <summary>A connection outside the pool, which the caller closes.</summary>
+    public SqliteDb Connect()
+    {
+        var db = new SqliteDb(_connectionString);
+        try
+        {
+            db.Run(_settings);
+            return db;
+        }
+        catch
+        {
+            db.Dispose();
+            throw;
+        }
+    }
+
     private readonly ConcurrentBag<SqliteDb> _free = [];
     private readonly ConcurrentDictionary<string, TaskCompletionSource> _claims = new(StringComparer.Ordinal);
 
@@ -168,9 +308,9 @@ internal sealed class SqliteConnections(string connectionString, int maxConnecti
     public SemaphoreSlim Writer { get; } = new(1, 1);
 
     /// <summary>The limit on sessions that aren't inside another.</summary>
-    public SemaphoreSlim Sessions { get; } = new(maxConnections, maxConnections);
+    public SemaphoreSlim Sessions { get; } = new(options.MaxConnections, options.MaxConnections);
 
-    private readonly SemaphoreSlim _direct = new(maxConnections, maxConnections);
+    private readonly SemaphoreSlim _direct = new(options.MaxConnections, options.MaxConnections);
 
     public SqliteWakeSignals Signals { get; } = new();
 
@@ -203,20 +343,25 @@ internal sealed class SqliteConnections(string connectionString, int maxConnecti
         }
         finally
         {
-            Writer.Release();
+            EndWrite();
         }
     }
 
     /// <summary>A connection for a session; <paramref name="limit"/> is null for one inside another.</summary>
     public async ValueTask<SqliteDb> RentAsync(SemaphoreSlim? limit, CancellationToken ct)
     {
+        await OpenAsync(ct).ConfigureAwait(false);
+        if (_newReads is { IsCompleted: false } cutting)
+        {
+            await cutting.WaitAsync(ct).ConfigureAwait(false);
+        }
         if (limit is not null)
         {
             await limit.WaitAsync(ct).ConfigureAwait(false);
         }
         try
         {
-            return _free.TryTake(out var db) ? db : new SqliteDb(connectionString);
+            return _free.TryTake(out var db) ? db : Connect();
         }
         catch
         {
@@ -227,7 +372,7 @@ internal sealed class SqliteConnections(string connectionString, int maxConnecti
 
     public void Return(SqliteDb db, SemaphoreSlim? limit, bool broken)
     {
-        if (broken)
+        if (broken || _disposed)
         {
             db.Dispose();
         }
@@ -281,14 +426,88 @@ internal sealed class SqliteConnections(string connectionString, int maxConnecti
     /// <summary>Counts a change. The writer does, between its commit and giving up the right to write.</summary>
     public void Changed(string name) => _changes.AddOrUpdate(name, 1, (_, n) => n + 1);
 
+    private Task _cutting = Task.CompletedTask;
+    private int _isCutting;
+    private long _cutAt = options.LogLimit;
+    private long _cutAgain = long.MaxValue;
+    private volatile Task _newReads = Task.CompletedTask;
+
+    /// <summary>How long writers may wait for readers to leave the log, and how long until it is tried again at the latest when they didn't.</summary>
+    private static readonly TimeSpan CutWait = TimeSpan.FromMilliseconds(250), CutAgain = TimeSpan.FromSeconds(5);
+
+    /// <summary>From how many times its limit on new reads wait too while the log is cut back.</summary>
+    private const int HoldReadsFrom = 4;
+
+    /// <summary>
+    /// Gives up the right to write. SQLite moves what is in the write-ahead log into the file as it grows, but begins the log again only when
+    /// nobody reads from it, which on a site with constant readers may be never. So once the log is past its limit, readers get
+    /// a moment to leave it, in which nobody writes. When some stayed, it is tried again once the log has grown by as much again.
+    /// </summary>
+    public void EndWrite()
+    {
+        Writer.Release();
+        if (!_disposed && LogSize is var size && size > options.LogLimit && (size > Volatile.Read(ref _cutAt) || Environment.TickCount64 >= Volatile.Read(ref _cutAgain))
+            && Interlocked.Exchange(ref _isCutting, 1) == 0)
+        {
+            _cutting = Task.Run(CutLogAsync);
+        }
+    }
+
+    /// <summary>The size of the write-ahead log now.</summary>
+    public long LogSize => new FileInfo(path + "-wal") is { Exists: true } log ? log.Length : 0;
+
+    private async Task CutLogAsync()
+    {
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var left = false;
+        try
+        {
+            await Writer.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                using var db = Connect();
+                db.Run($"PRAGMA busy_timeout = {(int)CutWait.TotalMilliseconds}");
+                if (LogSize > HoldReadsFrom * options.LogLimit)
+                {
+                    // Reads that go on taking over from each other share a place in the log, which then is never free.
+                    _newReads = held.Task;
+                }
+                left = db.Number("PRAGMA wal_checkpoint(TRUNCATE)") == 0;
+            }
+            finally
+            {
+                held.SetResult();
+                Writer.Release();
+            }
+        }
+        catch (SqliteException ex)
+        {
+            LogNotCut(logger, ex.Message);
+        }
+        finally
+        {
+            Volatile.Write(ref _cutAt, left ? options.LogLimit : LogSize + options.LogLimit);
+            Volatile.Write(ref _cutAgain, left ? long.MaxValue : Environment.TickCount64 + (long)CutAgain.TotalMilliseconds);
+            Volatile.Write(ref _isCutting, 0);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The database's write-ahead log couldn't be cut back: {Error}")]
+    private static partial void LogNotCut(ILogger logger, string error);
+
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return;
+        }
+        _disposed = true;
+        _cutting.Wait(TimeSpan.FromSeconds(5));
         while (_free.TryTake(out var db))
         {
             db.Dispose();
         }
-        Writer.Dispose();
-        Sessions.Dispose();
-        _direct.Dispose();
+        // Last: another process may open the file from here on.
+        _process?.Dispose();
     }
 }

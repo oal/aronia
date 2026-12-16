@@ -1,0 +1,147 @@
+using System.Diagnostics;
+using System.Net;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Operations.Entries;
+using Aronia.Storage;
+
+namespace Aronia.Sqlite.Tests;
+
+/// <summary>A slow read is stopped when its time is up or its caller has left, and nothing else is.</summary>
+public sealed class ReadLimitTests
+{
+    private const string Endless = "WITH n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n";
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static Task<SqliteHost> StartAsync() => SqliteHost.StartAsync(settings: [new("Aronia:Query:StatementTimeout", "00:00:00.300")]);
+
+    private static async Task<(HttpStatusCode Status, JsonNode Json)> GetAsync(SqliteHost host, string query, CancellationToken ct)
+    {
+        using var response = await host.Query.GetAsync(new Uri("/api/query/v1/" + query, UriKind.Relative), ct);
+        return (response.StatusCode, JsonNode.Parse(await response.Content.ReadAsStringAsync(ct))!);
+    }
+
+    /// <summary>Puts documents that never come to an end in place of the published ones, or the real ones back.</summary>
+    private static async Task SlowAsync(SqliteHost host, bool slow)
+    {
+        await using var session = (SqliteSession)await host.Storage.BeginAsync(Ct);
+        await session.BecomeWriterAsync(Ct);
+        session.Db.Run(slow
+            ? $"ALTER TABLE published_documents RENAME TO real_documents; CREATE VIEW published_documents AS SELECT d.* FROM real_documents d WHERE length(d.etag) > ({Endless})"
+            : "DROP VIEW published_documents; ALTER TABLE real_documents RENAME TO published_documents");
+        await session.CommitAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_query_api_read_longer_than_the_statement_timeout_is_a_typed_problem()
+    {
+        await using var host = await StartAsync();
+        await SlowAsync(host, true);
+        const string list = "entries?site=main&type=landingPage";
+        var started = Stopwatch.GetTimestamp();
+        var (status, problem) = await GetAsync(host, list, Ct);
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, "unavailable", "queryTimeout"), (status, (string?)problem["code"], (string?)problem["reason"]));
+        Assert.InRange(Stopwatch.GetElapsedTime(started).TotalSeconds, 0.25, 20);
+
+        var batch = new JsonObject
+        {
+            ["a"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "landingPage" } },
+            ["b"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "landingPage", ["limit"] = 1 } },
+        };
+        var (_, answers) = await GetAsync(host, "batch?q=" + Uri.EscapeDataString(batch.ToJsonString()), Ct);
+        Assert.Equal(("queryTimeout", "queryTimeout"), ((string?)answers["a"]?["reason"], (string?)answers["b"]?["reason"]));
+
+        // A writer isn't held up by it, nor stopped with it.
+        var reading = GetAsync(host, list, Ct);
+        await host.RunAsync(new CreateEntry { Type = "landingPage", Site = "main", Fields = new JsonObject { ["slug"] = "new", ["heading"] = "New" } });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await reading).Status);
+
+        await SlowAsync(host, false);
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(host, list, Ct)).Status);
+    }
+
+    [Fact]
+    public async Task A_request_that_is_given_up_stops_its_read()
+    {
+        // No time limit: only the caller's leaving ends it.
+        await using var host = await SqliteHost.StartAsync(settings: [new("Aronia:Query:StatementTimeout", "00:00:00")]);
+        await SlowAsync(host, true);
+        using var left = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => GetAsync(host, "entries?site=main&type=landingPage", left.Token));
+
+        // Every connection for reads comes back.
+        var connections = host.Services.GetRequiredService<SqliteStorage>().Connections;
+        var all = new List<SqliteDb>();
+        for (var i = 0; i < new SqliteStorageOptions().MaxConnections; i++)
+        {
+            all.Add(await connections.RentAsync(Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(20), Ct));
+        }
+        all.ForEach(db => connections.Return(db));
+    }
+
+    [Fact]
+    public async Task A_limit_ends_with_the_read_it_was_for()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        using var db = host.Services.GetRequiredService<SqliteStorage>().Connections.Connect();
+        for (var round = 0; round < 50; round++)
+        {
+            using (db.Limit(TimeSpan.FromMilliseconds(5), Ct))
+            {
+                Assert.Equal(9, Assert.Throws<SqliteException>(() => db.Number(Endless)).SqliteErrorCode);
+            }
+            // The same connection, at once, for much longer than that.
+            Assert.Equal(300_000, db.Number("WITH n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300000) SELECT count(*) FROM n"));
+        }
+        using var gone = new CancellationTokenSource();
+        using (db.Limit(null, gone.Token))
+        {
+            Assert.Equal(1, db.Number("SELECT 1"));
+            gone.CancelAfter(50);
+            Assert.ThrowsAny<OperationCanceledException>(() => db.Number(Endless));
+        }
+        Assert.Equal(1, db.Number("SELECT 1"));
+    }
+
+    [Fact]
+    public async Task Only_the_query_apis_sessions_have_the_limit_and_a_writers_statements_are_never_stopped()
+    {
+        await using var host = await StartAsync();
+        const string slow = "WITH n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $1) SELECT count(*) FROM n";
+        // Long enough on any machine: as many rows as take twice the limit and more.
+        var rows = 100_000;
+        using (var db = host.Services.GetRequiredService<SqliteStorage>().Connections.Connect())
+        {
+            for (var took = TimeSpan.Zero; took < TimeSpan.FromMilliseconds(400); rows *= 2)
+            {
+                var started = Stopwatch.GetTimestamp();
+                db.List(slow, r => r.GetInt64(0), Sql.Int(rows));
+                took = Stopwatch.GetElapsedTime(started);
+            }
+        }
+        long Count(SqliteSession session, CancellationToken ct) => session.Read(db => db.List(slow, r => r.GetInt64(0), Sql.Int(rows)), ct)[0];
+
+        await using (var session = (SqliteSession)await host.Storage.BeginQueryReadAsync(Ct))
+        {
+            var stopped = Assert.Throws<SqliteException>(() => Count(session, Ct));
+            Assert.True(host.Storage.IsStatementTimeout(stopped));
+        }
+        await using (var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct))
+        {
+            Assert.Equal(rows, Count(session, Ct));
+        }
+        await using (var session = (SqliteSession)await host.Storage.BeginAsync(Ct))
+        {
+            await session.BecomeWriterAsync(Ct);
+            session.Db.Run("CREATE TABLE test_rows (n INTEGER)");
+            using var left = new CancellationTokenSource();
+            left.CancelAfter(100);
+            // The caller has left by the time it ends; what was written before stays in the transaction.
+            Assert.Equal(rows, Count(session, left.Token));
+            await session.CommitAsync(Ct);
+        }
+        Assert.Equal(0, await host.CountAsync("test_rows"));
+    }
+}

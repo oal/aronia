@@ -836,6 +836,7 @@
         "dependencies": {
           "Aronia.Core": "[0.1.0, )",
           "Microsoft.Data.Sqlite.Core": "[10.0.0, )",
+          "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.14, )",
           "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.5, )",
           "libstemmer.net": "[2.2.3, )"
         }

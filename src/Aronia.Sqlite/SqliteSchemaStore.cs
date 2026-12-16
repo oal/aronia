@@ -105,13 +105,11 @@ internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteCon
         // SQLite has no index over the values inside a JSON list (Postgres's GIN): a filter on a reference or a list reads the
         // type's documents of the site and locale, which is what the index narrows it to.
         // A scalar's index goes on with what a listing sorted by it needs: the order among equal values, and who may see each.
-        var (columns, rows) = method == "gin" ? ("site_id, locale", "2000 2000 1000") : ($"site_id, locale, {DocumentSql.Scalar(field, "doc")}, entry_id, visibility", "2000 2000 1000 5 1 1");
+        var scalar = method != "gin";
+        var columns = scalar ? $"site_id, locale, {DocumentSql.Scalar(field, "doc")}, entry_id, visibility" : "site_id, locale";
         await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
         Session.Db.Run($"CREATE INDEX IF NOT EXISTS \"{name}\" ON published_documents ({columns}) WHERE type = {DocumentSql.Literal(type)}");
-        // What the planner should expect of it, as Schema.sql says for the system's own. Dropping the index removes the row.
-        Session.Db.Execute("DELETE FROM sqlite_stat1 WHERE idx = $1", Sql.Text(name));
-        Session.Db.Execute("INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES ('published_documents', $1, $2)", Sql.Text(name), Sql.Text(rows));
-        Session.Db.Run("ANALYZE sqlite_schema");
+        Statistics.Add(Session.Db, "published_documents", name, Statistics.OfField(scalar));
         Session.Wrote = true;
     }
 

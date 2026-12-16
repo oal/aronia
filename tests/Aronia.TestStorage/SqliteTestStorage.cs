@@ -44,9 +44,9 @@ public static class SqliteTestStorage
         var name = "test-" + Guid.NewGuid().ToString("N")[..16];
         var file = Path.Combine(Folder.Value, name + ".db");
         File.Copy(template, file);
-        return new TestDatabase(name, ConnectionString(file), cms => cms.UseSqlite(file), () =>
+        return new TestDatabase(name, ConnectionString(file), cms => cms.UseSqlite(file, o => o.AnyRoles = true), () =>
         {
-            foreach (var suffix in (string[])["", "-wal", "-shm"])
+            foreach (var suffix in (string[])["", "-wal", "-shm", "-lock"])
             {
                 File.Delete(file + suffix);
             }

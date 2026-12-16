@@ -1,8 +1,9 @@
-# SQLite storage: plan and spike results
+# SQLite storage: plan and results
 
-Status: **spike, phases 1 to 4 done on the branch `spike/sqlite-storage`**, not merged. Nothing here is a promise to users, and the
-[spec](../spec/01-vision-scope.md) still says Postgres is the platform. If the full provider is wanted, the decision needs an
-ADR (it changes principle 10 of [01 Vision and scope](../spec/01-vision-scope.md)).
+Status: **phases 1 to 4 and the first half of phase 5 ([running it](#running-it)) done on the branch `spike/sqlite-storage`**, not merged.
+SQLite storage is for small sites in one process: a supported but new provider. Left are the template, the end-to-end and stress
+scripts, CI and the spec, which still says Postgres is the platform. The decision needs an ADR (it changes principle 10 of
+[01 Vision and scope](../spec/01-vision-scope.md)).
 
 ## The question
 
@@ -33,7 +34,7 @@ suites a second provider would drift from the first unnoticed.
 
 ## What was built
 
-`src/Aronia.Sqlite` (not packed) implements `IStorage` with its own SQL. There is no shared dialect layer, and no ORM
+`src/Aronia.Sqlite` implements `IStorage` with its own SQL. There is no shared dialect layer, and no ORM
 (ADR 0009). All of the storage contract's about 425 methods are written. From phase 2: runs and chunked plans, schema plans with
 their approvals, history, where-used pages, preview stacks and all of `entries.find`. From phase 3: uploads and their collector,
 transforms and their queue, jobs, webhooks and deliveries, retention, throttle counters, restored mode with adopting, environment
@@ -130,7 +131,6 @@ Differences found and fixed in the provider:
 
 Known and left for the phase that meets them:
 
-- A Postgres-only test that still lacks a counterpart: a time limit on reads.
 - Inside another session's transaction a claim that is taken fails at once, as a deadlock would, where Postgres waits: the
   outer session keeps the right to write.
 - An operation that does slow work outside the database holds up every other writer meanwhile, where on Postgres it holds its own
@@ -170,17 +170,147 @@ build before looking here.
 
 | | |
 | --- | --- |
-| More than one host process | One process owns the file. No replicas, no separate worker, no site-only host. The spike doesn't enforce this yet |
+| More than one host process | One process owns the file ([enforced](#one-process)). No replicas, no separate worker, no site-only host, and a deploy stops the old host before the new one serves |
 | Vector search | No pgvector. Full-text search stays ([below](#search)) |
 | Stop words outside English | "og" or "der" in a search counts as a word, so a page must have it ([below](#search)) |
 | Writes at the same time | They queue, in the process. A long publish makes other writers wait, though never readers |
 | Fast filters on list and reference-list fields | No index into JSON arrays: these read all of a type's documents (about 23 ms for 10 000 in a separate probe) |
 | Sorting titles by language | Titles sort by code point: `å` comes before `æ` and `ø`. A collation of our own could fix it |
-| A time limit on one slow read | Not written; `sqlite3_interrupt` can do it |
 | EF Core beside Aronia | `Aronia.EntityFrameworkCore` is written for Postgres ([follow-up](#ef-core)) |
 | Moving to Postgres by copying the database | Use environment sync or export and seed, once written |
 
-Backups change too: copying the file while the host runs isn't safe, so it needs an `aronia` verb over SQLite's backup API.
+Backups change too: copying the file while the host runs isn't safe, so the host [makes the copies itself](#backups).
+
+## Running it
+
+```csharp
+builder.AddAronia(cms => cms.UseSqlite("/data/aronia.db") …);
+```
+
+The path is the code's. The other options come from `Aronia:Storage:Sqlite` in configuration, and the second argument of `UseSqlite` changes
+them after that:
+
+| Option | Default | |
+| --- | --- | --- |
+| `Durability` | `Full` | `Normal` commits without waiting for the disk ([below](#durability)) |
+| `MaxConnections` | 16 | Sessions at once, and as many reads beside them |
+| `LockTimeout` | `00:00:45` | How long startup waits for another process to stop |
+| `Backup:Schedule` | `45 2 * * *`; off in development | When `storage.backup` runs, in UTC: cron, an interval, or `off` |
+| `Backup:Folder` | `backups` beside the database | Where the copies go |
+| `Backup:Keep` | 7 | How many are kept |
+
+What lies beside `aronia.db`: `-wal` and `-shm` (SQLite's, while the host runs and after it was killed), `-lock`, `-before-upgrade`, `backups/`,
+and `-wal-replaced` after a restore that found an old log. Give the database a folder of its own on a local disk, and in a container mount the folder, not
+the file: the newest commits are in `-wal`, so a mounted file alone would lose them, and is refused.
+
+### One process
+
+A second process on the file is refused, and told which process has it (number, machine, since when) and what to do.
+
+- **The lock** is a write transaction held open on a small SQLite database, `aronia.db-lock`. It is the same kind of lock the database itself relies
+  on, so it works where SQLite works (on Windows too, and between containers that share a volume on one machine), and the system drops it however the process ends.
+  The file stays and means nothing by itself. Don't delete it while a host runs: a new one is another lock.
+- It isn't on the database, so that `sqlite3` and backup tools can go on reading. A tool that writes is let in too, for moments: a write waits 5 s for it
+  (`busy_timeout`), then fails as transient.
+- **A deploy** waits 45 s for the old host, as a stopping host has up to 30 to finish. A rolling deploy, which starts the new one and waits for it to be
+  healthy before it stops the old, can't work: it has to stop the old one first. `bootstrap-token` and `recovery-link` in the sample host open the database as a
+  host does, so they run while it is stopped.
+- Hosts in one process share the lock (a host restarted, tests with two hosts).
+- **Network file systems** (NFS, SMB) aren't supported: locks and the shared memory of the log don't hold there. The host starts if SQLite gets its log, warns at each
+  start, and `doctor` warns. Detection is by what the system calls the file system, so a drive that hides it isn't noticed. Refusing would be
+  wrong for those that do work on one machine.
+- **Roles:** `site` is always refused, as it exists to run beside another process. Anything else than `web,worker` (the default everywhere) is refused in staging and
+  production: nobody would run the jobs, or nobody would answer. In development and test it is allowed, as tests run `web` and call the loops themselves.
+
+Tested with real processes: refused while one is alive, free after SIGKILL at once, one of five that start together gets a new file, and a killed
+writer's commits are all there (`OneProcessTests`).
+
+### Upgrades
+
+The schema is a list of scripts, `Migrations/NNNN_name.sql`, and `user_version` is the last one applied. A change to the schema is a new script; the released ones
+never change. Each runs in a transaction with its number, foreign keys off as SQLite's way of remaking a table needs, then checked, so a script that fails leaves the
+file as it was. A file from a newer version is refused (Postgres's migrator doesn't notice one), and so is a file that isn't Aronia's (`application_id`).
+
+**Before scripts run on an existing file, it is copied** to `aronia.db-before-upgrade`, kept until the next upgrade's takes its place: an older version can't open the file
+afterwards. Without room for the copy the upgrade goes on with a warning, since a full disk undoes a script too and staying down helps nobody.
+
+What depends on the code and not on a script is checked at every start: the planner's statistics (the schema's and the fields' indexes; written again when they differ, so someone's `ANALYZE`
+lasts until the next start) and the search documents ([Search](#search)). `VACUUM` is harmless: rows that the search index names have ids of their own.
+
+### Backups
+
+`storage.backup` is a job as others are: `aronia jobs run storage.backup`, with the path, size and time as its result. It writes `aronia-20270301T024500Z.db` in the backup
+folder, readable by the host's user only: under another name first, checked (`quick_check`), flushed to the disk, then renamed. It keeps the newest 7 and
+touches no other file. It refuses when the copy would fill the disk.
+
+It is **nightly by default**: nobody runs a database server here whose operator would think of it, a copy of a small site costs little, and the one thing worse than a copy on the same
+disk is none. In development it is off. A copy beside the database helps against mistakes and a failed upgrade, not against a lost disk: copy
+the folder elsewhere too, as it holds whole files that nothing changes. A restored database in another environment makes none until it is adopted, as jobs
+are off there.
+
+`VACUUM INTO` and not SQLite's online backup. 40 000 pages (441 MB) while another connection writes all the time:
+
+| | Takes | Writes meanwhile, p50 / p95 / max | |
+| --- | --- | --- | --- |
+| `VACUUM INTO` | 0.40 s | 2.5 / 6.1 / 25 ms (before: 2.6 / 3.2 / 78) | 406 MB, 8 MB more memory |
+| Online backup, in one step | 0.25 s | 0.7 / 1.4 / 24 ms | 445 MB |
+| Online backup, 2 000 pages a step | not done after 28 s | | Starts over at each write by another connection |
+
+Neither blocks a writer. `VACUUM INTO` can be stopped (the job's timeout, a host that stops), reads every row, and gives a compact file without a log. The check
+takes 0.2 s more (`integrity_check` 1.2 s).
+
+**To restore:** stop the host, delete `aronia.db-wal` and `aronia.db-shm`, copy the backup to `aronia.db`, start the host. If the log is forgotten, SQLite would replay it into
+the copy and ruin it (a test without the guard ends in "malformed"). So a host that finds a log beside one of its own copies, which are marked as having none, moves it to
+`aronia.db-wal-replaced`. It can't tell for copies made by other tools. Started in another environment, the copy is in restored mode as on Postgres.
+
+### Durability
+
+One commit on an NVMe disk, p50: 0.64 ms with `synchronous=FULL`, 0.02 ms with `NORMAL`. A publish takes about 20 ms, so `FULL` is the default: a publish that was confirmed
+survives a power cut. On a slow disk each commit can cost 10 ms or more, where `Normal` may be worth losing the last seconds. A killed process loses nothing with either.
+
+- **The log** is moved into the file every 1 000 pages, as SQLite does, but begins again only when nobody reads from it, which under constant reads is never: 45 MB of writes with four
+  readers made a log of 42 MB. So past 16 MB it is cut back: the writers' turn is held for up to 250 ms while readers leave. Short reads that keep taking over from each other can share a place in the
+  log for ever, so past 64 MB new reads wait too. It is tried again when the log has grown by 16 MB more, or after 5 s. `doctor` warns past 128 MB.
+- **Memory:** each connection keeps 2 MB of pages and the file isn't mapped. 8 MB each, or mapping the file, gave no faster reads and 3 to 25 MB more; 0.5 MB saved 12 MB on 40 000 pages and
+  read a fifth slower. A mapped file would also end the process where a failing disk otherwise gives an error.
+- **A damaged or wrong file** is refused at startup with what to do. `cell_size_check` is on, and `trusted_schema` is off, so a file someone has tampered with can't call functions the schema has no use for.
+- **Permissions:** the files are made for the host's user only (0600), and folders it makes 0700. Files that are there keep theirs.
+- **A full disk** is `unavailable` (`databaseUnavailable`), and the site is served on. SQLite undoes the whole transaction by itself then, so a session checks that its
+  transaction is still there before it writes on. Writes work again when there is room. A host that has to start on a full disk says so and stops.
+- A database or backup folder below the web root is refused.
+
+### Slow reads
+
+A Query API read stops after `Aronia:Query:StatementTimeout`, as the same problem as on Postgres (`queryTimeout`), and any read when its request is given up. The statement itself looks at
+the time every 2 000 steps (a progress handler), on its own connection and only while that read runs. `sqlite3_interrupt` from a timer could reach the connection's next
+read instead. A session that writes is never stopped, as that would undo its transaction. The search indexer's reads have no limit.
+
+### What needs Postgres
+
+Both storages in one host, `AddVectorSearch` and the EF Core bridge's `UseAronia` say so: the first two before the host starts, the bridge when its context is first made. `AddAssistant` works on either.
+
+### `doctor`
+
+`system.status` has `storage` with the provider's findings, and `doctor` prints them: `backup` (off outside development, or late by a day), `databaseFile` (sizes; a warning with
+too little room for a copy, or a log that isn't cut back) and `databaseDisk` (a network file system). Postgres has none.
+
+### Native AOT
+
+`Aronia.Sqlite` is AOT-compatible without warnings, with its dependencies: the sample host published with `-p:ExampleAot=true -warnaserror` runs on SQLite (seed, search, a backup, 10 600 reads/s).
+
+### Memory
+
+The Release sample host, seeded, then 2 000 articles made and 6 000 reads, `GCConserveMemory=9`:
+
+| | Quiet | After | Reads |
+| --- | --- | --- | --- |
+| Before this phase | 200 MB | 285 MB | 14 100 to 15 300/s |
+| Now | 196 MB | 275 MB | 14 500/s |
+| Before, 40 000 pages | 176 MB | 272 MB | 14 400/s |
+| Now, 40 000 pages | 177 MB | 274 MB | 14 200/s |
+| Now, native AOT (1 000 articles, default GC) | 170 MB | 271 MB | 10 600/s |
+
+The settings cost nothing. What is left is the host's, not the storage's.
 
 ## Design
 
@@ -236,7 +366,7 @@ provider then couldn't do without it.
 
 ### Schema
 
-`Schema.sql` was made from the Postgres schema: ids as lowercase text, times as UTC text of one width (so text order is
+`Migrations/0001_baseline.sql` was made from the Postgres schema: ids as lowercase text, times as UTC text of one width (so text order is
 time order), JSON and arrays as JSON text with the keys in `jsonb`'s order (so reads and ETags are the same on both),
 `STRICT` tables. Foreign keys are deferred to commit as in Postgres. SQLite
 can't defer unique constraints, so triggers note the routes and placements written, and the session checks those rows
@@ -250,7 +380,7 @@ the process, so what Postgres does in one large statement to save round trips (t
 a C# loop here: the 280-line tree statement became a 130-line class (since grown to read preview stacks too).
 
 Nothing runs `ANALYZE`. Without statistics SQLite takes a site or a locale for something few rows share and reads a site's every
-route to find one entry's, so `Schema.sql` writes what to expect of each index itself, and so does a field's index when it is
+route to find one entry's, so the provider writes what to expect of each index itself (`Statistics.cs`), also of a field's index when it is
 made. Every database gets the same plans. One index more than on Postgres lists the versions that name a file: the blob collector asks
 them, not every version, for each blob it removes, since it is the writer then (9 ms with 10 000 of them among 100 000 versions, in a separate probe).
 
@@ -329,11 +459,12 @@ Each phase ends with its part of the existing suites green on SQLite. Every stor
    published and draft documents.
 4. **Identity. Done:** users, passkeys, the OAuth server, connections, approvals, and the assistant's tables. Races on what may be used once, and
    sign-ins, refreshes and device approvals against a person being disabled, have tests (`IdentityTests`, `IdentityRaceTests`).
-5. **Ready to offer:** a lock that refuses a second process, versioned migrations, `aronia backup`, a guard for settings
-   that need Postgres (roles, vector search), `doctor`, `dotnet new aronia --storage sqlite`, the E2E, stress and upgrade
-   harnesses on it, a test on a machine with 256 MB and a power-loss test, the spec, the glossary and the ADR.
+5. **Ready to offer.** *The provider: done* ([running it](#running-it)): the lock that refuses a second process, versioned migrations, the
+   backup job, durability, guards for what needs Postgres, the time limit on reads, `doctor`, AOT, the package. *Left:*
+   `dotnet new aronia --storage sqlite`, the E2E, stress and upgrade harnesses on it, CI, a test on a machine with 256 MB and a
+   power-loss test, the spec, the glossary and the ADR.
 
-Until phase 5 the package isn't published. Afterwards a storage change isn't done until both providers have it, and CI
+Until all of phase 5 is done the package isn't published. Afterwards a storage change isn't done until both providers have it, and CI
 runs both suites.
 
 ### EF Core

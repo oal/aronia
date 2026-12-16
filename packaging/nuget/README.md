@@ -29,6 +29,7 @@ A host references `Aronia` and the optional packages it uses; a content-model pr
 | `Aronia.Abstractions` | Attributes and field types for content models, with the source generator |
 | `Aronia.Core` | The domain core: entries, drafts, changesets, publishing, the operation catalog |
 | `Aronia.Postgres` | PostgreSQL storage |
+| `Aronia.Sqlite` | SQLite storage in its place, for small sites in one process (new) |
 | `Aronia.AspNetCore` | Hosting: the Authoring and Query APIs |
 | `Aronia.Admin` | The admin UI at `/admin` |
 | `Aronia.Identity` | Built-in users with passkeys, OIDC providers and the OAuth server |

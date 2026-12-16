@@ -209,8 +209,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `ARONIA_PROPERTY_ITERATIONS=300` runs them longer; a failure
   prints a seed that `ARONIA_PROPERTY_SEED` replays. Extend `Programs` and `NoteModel` when a change adds a way to
   change content.
-- `ARONIA_TEST_STORAGE=sqlite` runs the suites on the SQLite provider (`src/Aronia.Sqlite`, a branch in progress:
-  [docs/plans/sqlite.md](docs/plans/sqlite.md) says what fails and why). A test's own SQL goes through `Database.*` or
+- `ARONIA_TEST_STORAGE=sqlite` runs the suites on the SQLite provider (`src/Aronia.Sqlite`, for small sites in one process:
+  [docs/plans/sqlite.md](docs/plans/sqlite.md) says what fails and why, and how it is run). A change to its schema is a new
+  `Migrations/NNNN_name.sql`, and a new or changed index a row in `Statistics.cs`. `tests/Aronia.Sqlite.Tests` has its own entry point (`Program.cs`): some tests
+  start the test program as a second process. A test's own SQL goes through `Database.*` or
   `TestDb` (`tests/Aronia.TestStorage`), which respell Postgres SQL; give both spellings with `TestDb.Of` where that isn't
   enough. A change to an invariant in `Invariants.cs` is a change to `SqliteChecks.cs` too.
 - `ARONIA_TEST_LOG=<file>` makes test hosts append their warnings and errors to a file: the cause of a 500 a test sees.

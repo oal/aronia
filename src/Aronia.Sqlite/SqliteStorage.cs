@@ -1,35 +1,55 @@
-using System.Reflection;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Aronia.Events;
 using Aronia.Hosting;
+using Aronia.Jobs;
+using Aronia.Operations;
+using Aronia.Query;
 using Aronia.Storage;
 
 namespace Aronia.Sqlite;
 
-/// <summary>Options for the SQLite storage provider.</summary>
-public sealed class SqliteStorageOptions
-{
-    /// <summary>The database file.</summary>
-    public string Path { get; set; } = "";
-
-    /// <summary>The most sessions at once, and the most reads outside one; each has a connection, with a page cache of up to 2 MB.</summary>
-    public int MaxConnections { get; set; } = 16;
-}
-
 public static class AroniaBuilderExtensions
 {
-    /// <summary>Stores content in a SQLite file. A spike: most of the platform isn't written for it (docs/plans/sqlite.md).</summary>
+    /// <summary>
+    /// Stores content in a SQLite file: for small sites in one process. One host has the file at a time (the <c>web</c> and
+    /// <c>worker</c> roles together, no replicas, no site-only host); vector search and the EF Core bridge need Postgres.
+    /// </summary>
+    /// <param name="path">The database file, made at the first start. Keep it on a local disk, in a folder of its own that outlives a deploy and isn't served.</param>
+    /// <param name="configure">Changes the options after <c>Aronia:Storage:Sqlite</c> in configuration.</param>
+    /// <example><code>builder.AddAronia(cms => cms.UseSqlite("/data/aronia.db").AddContentModel&lt;SiteModel&gt;().AddSite&lt;MainSite&gt;());</code></example>
     public static AroniaBuilder UseSqlite(this AroniaBuilder builder, string path, Action<SqliteStorageOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        var options = new SqliteStorageOptions { Path = path };
-        configure?.Invoke(options);
-        builder.Services.AddSingleton(options);
-        builder.Services.AddSingleton<SqliteStorage>();
-        builder.Services.AddSingleton<IStorage>(sp => sp.GetRequiredService<SqliteStorage>());
-        builder.Services.AddSingleton<IWakeSignals>(sp => sp.GetRequiredService<SqliteStorage>().Signals);
-        builder.Services.AddSingleton<IAssistantUsageStore>(sp => new SqliteAssistantUsageStore(sp.GetRequiredService<SqliteStorage>().Connections));
+        var services = builder.Services;
+        if (services.Any(d => d.ServiceType == typeof(IStorage)))
+        {
+            throw new InvalidOperationException("Aronia: a host has one storage, and UseSqlite was called after another provider (or twice). Call one of them.");
+        }
+        services.AddOptions<SqliteStorageOptions>().Configure<IServiceProvider>((options, sp) =>
+        {
+            sp.GetService<IConfiguration>()?.GetSection(SqliteStorageOptions.Section).Bind(options);
+            options.Path = path;
+            configure?.Invoke(options);
+        });
+        services.AddSingleton(sp =>
+        {
+            var options = sp.GetRequiredService<IOptions<SqliteStorageOptions>>().Value;
+            var host = sp.GetService<HostInfo>();
+            HostRules.Check(options, host, sp.GetService<IConfiguration>());
+            return new SqliteStorage(options, sp.GetService<QueryOptions>(), host, sp.GetService<TimeProvider>(), sp.GetService<ILogger<SqliteStorage>>());
+        });
+        services.AddSingleton<IStorage>(sp => sp.GetRequiredService<SqliteStorage>());
+        services.AddSingleton<IWakeSignals>(sp => sp.GetRequiredService<SqliteStorage>().Signals);
+        services.AddSingleton<IAssistantUsageStore>(sp => new SqliteAssistantUsageStore(sp.GetRequiredService<SqliteStorage>().Connections));
+        services.AddTransient<StorageBackupJob>();
+        services.AddSingleton(sp => new JobRegistration(
+            StorageBackupJob.Definition with { Schedule = sp.GetRequiredService<IOptions<SqliteStorageOptions>>().Value.Backup.ScheduleIn(sp.GetService<HostInfo>()?.Environment) },
+            typeof(StorageBackupJob)));
         return builder;
     }
 }
@@ -37,23 +57,32 @@ public static class AroniaBuilderExtensions
 /// <summary>The SQLite storage provider: one file in WAL mode, one process, its own SQL.</summary>
 public sealed class SqliteStorage : IStorage, IDisposable
 {
+    private readonly SqliteStorageOptions _options;
+    private readonly string _path;
+    private readonly string? _environment;
+    private readonly TimeProvider _clock;
+    private readonly ILogger _logger;
     private readonly SqliteConnections _connections;
+    private readonly Migrator _migrator;
+    private readonly Backups _backups;
+    private readonly TimeSpan? _readLimit;
     private readonly AsyncLocal<SqliteSession?> _ambient = new();
 
-    public SqliteStorage(SqliteStorageOptions options)
+    public SqliteStorage(SqliteStorageOptions options, QueryOptions? query = null, HostInfo? host = null, TimeProvider? clock = null, ILogger<SqliteStorage>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(options);
-        if (string.IsNullOrWhiteSpace(options.Path) || options.Path.Contains(":memory:", StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException("Aronia: SQLite storage needs a file. For a database in memory, put the file on a file system in memory (/dev/shm).");
-        }
-        if (System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(options.Path)) is { } folder)
-        {
-            Directory.CreateDirectory(folder);
-        }
+        options.Validate();
         Configure();
-        _connections = new SqliteConnections(new SqliteConnectionStringBuilder { DataSource = options.Path, Pooling = false }.ConnectionString, options.MaxConnections);
-        Query = new SqliteQueryStore(_connections);
+        _options = options;
+        _path = DatabaseFile.Resolve(options.Path);
+        _environment = host?.Environment;
+        _clock = clock ?? TimeProvider.System;
+        _logger = logger ?? NullLogger<SqliteStorage>.Instance;
+        _readLimit = (query?.StatementTimeout ?? QueryOptions.DefaultStatementTimeout) is { Ticks: > 0 } limit ? limit : null;
+        _connections = new SqliteConnections(_path, options, _logger);
+        _migrator = new Migrator(_path, options.Migrations, _logger);
+        _backups = new Backups(_path, Path.GetFullPath(options.Backup.Folder ?? Path.Combine(Path.GetDirectoryName(_path)!, "backups")), options.Backup.Keep);
+        Query = new SqliteQueryStore(_connections, _readLimit);
         EventLog = new SqliteEventLog(_connections);
     }
 
@@ -78,32 +107,48 @@ public sealed class SqliteStorage : IStorage, IDisposable
 
     public IEventLog EventLog { get; }
 
+    /// <summary>Takes the file for this process and brings it to this version.</summary>
     public async ValueTask MigrateAsync(CancellationToken cancellationToken)
     {
-        await _connections.Writer.WaitAsync(cancellationToken).ConfigureAwait(false);
-        var db = await _connections.RentAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            db.Run("PRAGMA journal_mode = WAL");
-            db.Run("BEGIN IMMEDIATE");
-            if (Version(db) == 0)
+            DatabaseFile.CreatePrivateFolder(Path.GetDirectoryName(_path)!);
+            DatabaseFile.RefuseMountedFile(_path);
+            await _connections.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await _connections.Writer.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Aronia.Sqlite.Schema.sql")!;
-                using var text = new StreamReader(stream);
-                db.Run(await text.ReadToEndAsync(cancellationToken).ConfigureAwait(false));
-                db.Run("PRAGMA user_version = 1");
+                using var db = _connections.Connect();
+                _migrator.Run(db, cancellationToken);
+                if (db.List("PRAGMA journal_mode = WAL", r => r.GetString(0))[0] != "wal")
+                {
+                    throw new AroniaStartupException($"Aronia: SQLite can't keep a write-ahead log for '{_path}': its file system lacks the shared memory that takes. Put the file on a local disk.");
+                }
             }
-            db.Run("COMMIT");
-            _connections.Return(db);
+            finally
+            {
+                _connections.EndWrite();
+            }
         }
-        catch
+        catch (SqliteException ex) when (Any(ex, code => code is 11 or 26))
         {
-            _connections.Return(db, broken: true);
-            throw;
+            throw new AroniaStartupException($"Aronia: the database '{_path}' is damaged ({ex.Message}). Stop the host and put back a backup; keep the damaged file and the ones beside it, as much of it may still be read.", ex);
         }
-        finally
+        catch (SqliteException ex) when (Any(ex, code => code is 8 or 14))
         {
-            _connections.Writer.Release();
+            throw DatabaseFile.NotWritable(_path, ex.Message);
+        }
+        catch (SqliteException ex) when (Any(ex, code => code is 13))
+        {
+            throw DatabaseFile.Full(_path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw DatabaseFile.NotWritable(_path, ex.Message);
+        }
+        if (DatabaseFile.IsOnNetwork(_path))
+        {
+            StorageLog.Network(_logger, _path);
         }
     }
 
@@ -112,7 +157,7 @@ public sealed class SqliteStorage : IStorage, IDisposable
         var db = await _connections.RentAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return Version(db) == 1;
+            return Migrator.Version(db) == _migrator.Latest;
         }
         finally
         {
@@ -120,16 +165,39 @@ public sealed class SqliteStorage : IStorage, IDisposable
         }
     }
 
-    private static long Version(SqliteDb db) => db.List("PRAGMA user_version", r => r.GetInt64(0))[0];
+    /// <summary>Copies the database to the backup folder while others read and write, and removes the oldest copies (the <c>storage.backup</c> job).</summary>
+    public async Task<SqliteBackup> BackupAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        await _connections.OpenAsync(cancellationToken).ConfigureAwait(false);
+        // It reads the whole file: on a thread of its own, and on a connection whose memory goes with it.
+        return await Task.Factory.StartNew(() =>
+        {
+            using var db = _connections.Connect();
+            return _backups.Make(db, now, cancellationToken);
+        }, cancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
+    }
+
+    public async ValueTask<StorageStatus?> GetStatusAsync(CancellationToken cancellationToken)
+    {
+        await _connections.OpenAsync(cancellationToken).ConfigureAwait(false);
+        return new StorageStatus("sqlite",
+        [
+            StorageFindings.Backup(_backups.List(), _options.Backup.ScheduleIn(_environment), _environment, File.GetCreationTimeUtc(_path), _clock.GetUtcNow()),
+            StorageFindings.File(new FileInfo(_path).Length, _connections.LogSize, DatabaseFile.FreeSpace(_path), _options.LogLimit),
+            .. DatabaseFile.IsOnNetwork(_path) ? (StorageFinding[])[StorageFindings.Network] : [],
+        ]);
+    }
 
     // Not async, so that the session set here is the caller's ambient session when this returns.
-    public ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken) => Begin(readOnly: false, cancellationToken);
+    public ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken) => Begin(readOnly: false, null, cancellationToken);
 
-    public ValueTask<IStorageSession> BeginReadAsync(CancellationToken cancellationToken) => Begin(readOnly: true, cancellationToken);
+    public ValueTask<IStorageSession> BeginReadAsync(CancellationToken cancellationToken) => Begin(readOnly: true, null, cancellationToken);
 
-    private ValueTask<IStorageSession> Begin(bool readOnly, CancellationToken cancellationToken)
+    public ValueTask<IStorageSession> BeginQueryReadAsync(CancellationToken cancellationToken) => Begin(readOnly: true, _readLimit, cancellationToken);
+
+    private ValueTask<IStorageSession> Begin(bool readOnly, TimeSpan? timeLimit, CancellationToken cancellationToken)
     {
-        var session = new SqliteSession(_connections, _ambient, readOnly);
+        var session = new SqliteSession(_connections, _ambient, readOnly, timeLimit);
         return OpenAsync(session, cancellationToken);
     }
 
@@ -139,12 +207,15 @@ public sealed class SqliteStorage : IStorage, IDisposable
         return session;
     }
 
+    public bool IsStatementTimeout(Exception exception) => Any(exception, code => code is 9);
+
     public bool IsDataError(Exception exception) => Any(exception, code => code is 19 or 20 or 25);
 
     // Writers queue in the process, so only another process's lock on the file (a backup tool's) is transient.
     public bool IsTransient(Exception exception) => Any(exception, code => code is 5 or 6);
 
-    public bool IsUnavailable(Exception exception) => Any(exception, code => code is 10 or 13 or 14);
+    // Made read-only, an I/O error, the disk full, or the file can't be opened.
+    public bool IsUnavailable(Exception exception) => Any(exception, code => code is 8 or 10 or 13 or 14);
 
     private static bool Any(Exception? exception, Func<int, bool> matches)
     {
@@ -159,4 +230,10 @@ public sealed class SqliteStorage : IStorage, IDisposable
     }
 
     public void Dispose() => _connections.Dispose();
+}
+
+internal static partial class StorageLog
+{
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The database '{Path}' is on a network file system, which SQLite storage doesn't support: locks that don't hold there can damage the file. Move it to a local disk")]
+    public static partial void Network(ILogger logger, string path);
 }

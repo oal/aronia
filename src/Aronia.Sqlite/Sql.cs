@@ -10,7 +10,7 @@ namespace Aronia.Sqlite;
 
 /// <summary>
 /// Parameter and column helpers. Parameters are positional (<c>$1</c> is the first): <see cref="SqliteDb"/> names them.
-/// Ids are lowercase text, times UTC text of one width, JSON and arrays JSON text (Schema.sql says why).
+/// Ids are lowercase text, times UTC text of one width, JSON and arrays JSON text (the first migration says why).
 /// </summary>
 internal static class Sql
 {
@@ -134,7 +134,7 @@ internal abstract class SqliteStoreBase(SqliteSession session)
     protected ValueTask<List<T>> ListAsync<T>(string sql, Func<SqliteDataReader, T> map, CancellationToken ct, params SqliteParameter[] parameters)
     {
         ct.ThrowIfCancellationRequested();
-        return ValueTask.FromResult(session.Db.List(sql, map, parameters));
+        return ValueTask.FromResult(session.Read(db => db.List(sql, map, parameters), ct));
     }
 
     protected async ValueTask<T?> SingleAsync<T>(string sql, Func<SqliteDataReader, T> map, CancellationToken ct, params SqliteParameter[] parameters)

@@ -1,9 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>Aronia.Sqlite</RootNamespace>
-    <!-- A spike (docs/plans/sqlite.md): not packed, and most of the stores isn't written. -->
-    <IsPackable>false</IsPackable>
-    <Description>SQLite storage for Aronia: a small site in one process and one file. A spike, not published.</Description>
+    <IsPackable>true</IsPackable>
+    <Description>SQLite storage for Aronia (UseSqlite()): for small sites in one process. One file instead of a database server, with full-text search, backups made while the site runs and its own migrations. Replicas, vector search and the EF Core bridge need Aronia.Postgres.</Description>
+    <PackageTags>aronia cms headless-cms sqlite aspnetcore</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Aronia.Core/Aronia.Core.csproj" />
@@ -13,12 +15,13 @@
     <PackageReference Include="Microsoft.Data.Sqlite.Core" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
     <PackageReference Include="libstemmer.net" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Aronia.Sqlite.Tests" />
     <InternalsVisibleTo Include="Aronia.TestStorage" />
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Schema.sql" LogicalName="Aronia.Sqlite.Schema.sql" />
+    <EmbeddedResource Include="Migrations/*.sql" LogicalName="Aronia.Sqlite.Migrations.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

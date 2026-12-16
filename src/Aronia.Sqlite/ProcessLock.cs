@@ -1,0 +1,193 @@
+using System.Globalization;
+using Microsoft.Extensions.Logging;
+using SQLitePCL;
+using Aronia.Hosting;
+
+namespace Aronia.Sqlite;
+
+/// <summary>
+/// Keeps a second process off the database. Everything that makes one process enough (the queue of writers, claims, caches, wake-ups) lives in
+/// its memory, so two would each think they are alone, though SQLite keeps the file itself sound.
+/// <para>
+/// The lock is a write transaction held open on a small database beside the file (<c>aronia.db-lock</c>), so it is the same kind of lock the
+/// database relies on, on every system and file system. The system drops it when the process ends, however it ends. It is never on the database
+/// itself, which backup tools and the <c>sqlite3</c> shell can go on reading. Others read there who has it.
+/// </para>
+/// <para>Hosts in one process share it (a host restarted, as tests do): the database's own lock queues their writes.</para>
+/// </summary>
+internal sealed partial class ProcessLock : IDisposable
+{
+    private static readonly Lock Gate = new();
+    private static readonly Dictionary<string, (sqlite3 Connection, int Holders)> Held = new(StringComparer.Ordinal);
+    private static readonly TimeSpan Retry = TimeSpan.FromMilliseconds(250);
+
+    private readonly string _path;
+    private bool _released;
+
+    private ProcessLock(string path) => _path = path;
+
+    /// <summary>
+    /// Takes the lock, waiting for another process to end. <paramref name="first"/> runs when no other host of this process has it, with the lock
+    /// held, before anyone opens the database.
+    /// </summary>
+    public static async Task<ProcessLock> TakeAsync(string path, TimeSpan timeout, Action first, ILogger logger, CancellationToken ct)
+    {
+        var deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
+        for (var waiting = false; ; waiting = true)
+        {
+            if (TryTake(path, first) is { } taken)
+            {
+                return taken;
+            }
+            if (Environment.TickCount64 >= deadline)
+            {
+                throw new AroniaStartupException(
+                    $"Aronia: another process has the database '{path}' open: {Holder(path)}. SQLite storage is for one process at a time, so this one can't start beside it. Stop the other one (a deploy must stop the old host before it starts the new one), or give this one a file of its own. Waited {timeout.TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture)} s ({SqliteStorageOptions.Section}:LockTimeout).");
+            }
+            if (!waiting)
+            {
+                LogWaiting(logger, Holder(path), timeout);
+            }
+            await Task.Delay(Retry, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static ProcessLock? TryTake(string path, Action first)
+    {
+        lock (Gate)
+        {
+            if (Held.TryGetValue(path, out var held))
+            {
+                Held[path] = (held.Connection, held.Holders + 1);
+                return new ProcessLock(path);
+            }
+            if (Open(path + "-lock") is not { } connection)
+            {
+                return null;
+            }
+            try
+            {
+                first();
+            }
+            catch
+            {
+                connection.Dispose();
+                throw;
+            }
+            Held[path] = (connection, 1);
+            return new ProcessLock(path);
+        }
+    }
+
+    /// <summary>A connection that has the lock file's write lock; null when another process has it.</summary>
+    private static sqlite3? Open(string file)
+    {
+        if (!File.Exists(file))
+        {
+            try
+            {
+                DatabaseFile.CreatePrivate(file);
+            }
+            catch (IOException) when (File.Exists(file))
+            {
+                // Another process made it just now.
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw DatabaseFile.NotWritable(file, ex.Message);
+            }
+        }
+        var opened = raw.sqlite3_open_v2(file, out var connection, raw.SQLITE_OPEN_READWRITE, null);
+        try
+        {
+            var taken = opened == raw.SQLITE_OK ? raw.sqlite3_exec(connection, "BEGIN IMMEDIATE") : opened;
+            if (taken == raw.SQLITE_OK)
+            {
+                // Written and committed, so that others can read it, and then the lock is taken again: whoever has it last, has it. Someone may be
+                // reading just now.
+                raw.sqlite3_busy_timeout(connection, 1000);
+                taken = Sign(connection);
+            }
+            if (taken == raw.SQLITE_OK)
+            {
+                var mine = connection;
+                connection = null!;
+                return mine;
+            }
+            if (taken is raw.SQLITE_BUSY or raw.SQLITE_LOCKED)
+            {
+                return null;
+            }
+            throw taken is raw.SQLITE_CORRUPT or raw.SQLITE_NOTADB
+                ? new AroniaStartupException($"Aronia: the lock file '{file}' is damaged. It holds nothing but who runs the host: make sure no host is running, delete it and start again.")
+                : taken is raw.SQLITE_FULL ? DatabaseFile.Full(file)
+                : DatabaseFile.NotWritable(file, raw.sqlite3_errstr(taken).utf8_to_string());
+        }
+        finally
+        {
+            connection?.Dispose();
+        }
+    }
+
+    private static int Sign(sqlite3 connection)
+    {
+        var result = raw.sqlite3_exec(connection, "CREATE TABLE IF NOT EXISTS holder (process INTEGER NOT NULL, host TEXT NOT NULL, since TEXT NOT NULL); DELETE FROM holder");
+        if (result != raw.SQLITE_OK)
+        {
+            return result;
+        }
+        result = raw.sqlite3_prepare_v2(connection, "INSERT INTO holder VALUES ($1, $2, $3)", out var insert);
+        if (result == raw.SQLITE_OK)
+        {
+            using (insert)
+            {
+                raw.sqlite3_bind_int(insert, 1, Environment.ProcessId);
+                raw.sqlite3_bind_text(insert, 2, Environment.MachineName);
+                raw.sqlite3_bind_text(insert, 3, DateTimeOffset.UtcNow.ToString("yyyy-MM-dd HH:mm:ss'Z'", CultureInfo.InvariantCulture));
+                result = raw.sqlite3_step(insert);
+            }
+        }
+        return result is raw.SQLITE_OK or raw.SQLITE_DONE ? raw.sqlite3_exec(connection, "COMMIT; BEGIN IMMEDIATE") : result;
+    }
+
+    /// <summary>Who has the lock, as far as they said.</summary>
+    private static string Holder(string path)
+    {
+        var holder = "a process that didn't say which";
+        if (raw.sqlite3_open_v2(path + "-lock", out var connection, raw.SQLITE_OPEN_READONLY, null) == raw.SQLITE_OK
+            && raw.sqlite3_prepare_v2(connection, "SELECT process, host, since FROM holder", out var statement) == raw.SQLITE_OK)
+        {
+            if (raw.sqlite3_step(statement) == raw.SQLITE_ROW)
+            {
+                holder = $"process {raw.sqlite3_column_text(statement, 0).utf8_to_string()} on {raw.sqlite3_column_text(statement, 1).utf8_to_string()}, since {raw.sqlite3_column_text(statement, 2).utf8_to_string()}";
+            }
+            statement.Dispose();
+        }
+        connection?.Dispose();
+        return holder;
+    }
+
+    /// <summary>Gives the lock up once the last host of this process is done with the database. Its file stays.</summary>
+    public void Dispose()
+    {
+        lock (Gate)
+        {
+            if (_released)
+            {
+                return;
+            }
+            _released = true;
+            var (connection, holders) = Held[_path];
+            if (holders > 1)
+            {
+                Held[_path] = (connection, holders - 1);
+                return;
+            }
+            Held.Remove(_path);
+            connection.Dispose();
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Another process has the database open ({Holder}): waiting up to {Timeout} for it to stop")]
+    private static partial void LogWaiting(ILogger logger, string holder, TimeSpan timeout);
+}
