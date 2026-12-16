@@ -113,6 +113,26 @@ describe("fields opened over the page (M23)", () => {
     expect(of("aronia:region")).toHaveLength(2);
   });
 
+  it("leaves the page where it is as the open field is outlined, unless its region doesn't show", () => {
+    const { figure } = page();
+    const scrolled = vi.fn();
+    figure.scrollIntoView = scrolled;
+    const place = at(figure, 10, 20);
+    fields("double");
+    send({ type: "aronia:opened", ref: { entry: "e1", locale: "en", path: "image" } });
+    send({ type: "aronia:highlight", entry: "e1", path: "image" });
+    expect(figure.classList.contains("aronia-highlight")).toBe(true);
+    expect(scrolled).not.toHaveBeenCalled();
+    place.mockRestore();
+    at(figure, 10, 5000);
+    send({ type: "aronia:highlight", entry: "e1", path: "image" });
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    // The editor's pane, with nothing open: as ever.
+    send({ type: "aronia:opened", ref: null });
+    send({ type: "aronia:highlight", entry: "e1", path: "image" });
+    expect(scrolled).toHaveBeenCalledTimes(2);
+  });
+
   it("follows the region the person clicked, of two with one address, and the nearest to it once the page rendered it anew", () => {
     document.body.innerHTML = `<p id="a" data-aronia="e1:en:image">One</p><div><p id="b" data-aronia="e1:en:image">Two</p></div>`;
     const b = document.querySelector("#b")!;
@@ -166,6 +186,19 @@ describe("fields opened over the page (M23)", () => {
     expect(click(menu).defaultPrevented).toBe(false);
     expect(click(none).defaultPrevented).toBe(false);
     expect(of("aronia:focus")).toHaveLength(1);
+  });
+
+  it("marks the page while the admin takes taps, so what was touched last isn't outlined beside the field offered", () => {
+    page();
+    const taps = () => document.documentElement.hasAttribute("data-aronia-taps");
+    fields("tap");
+    expect(taps()).toBe(true);
+    fields("double");
+    expect(taps()).toBe(false);
+    fields("tap");
+    unmount?.();
+    unmount = null;
+    expect(taps()).toBe(false);
   });
 
   it("finds marked text's regions too", () => {

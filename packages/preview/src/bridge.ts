@@ -282,6 +282,7 @@ html[data-aronia-overlay][data-aronia-settled] [data-aronia]{transition:outline-
 html[data-aronia-overlay] [data-aronia]:is(:hover:not(:has([data-aronia]:hover)),:focus-visible){outline-color:var(--aronia-region-color,#2563eb);transition-duration:var(--aronia-region-fade-in,.12s);transition-delay:var(--aronia-region-delay,80ms)}
 html[data-aronia-overlay] [data-aronia]:not(.aronia-highlight):has([data-aronia]):hover:not(:has([data-aronia]:hover)){outline-color:color-mix(in srgb,var(--aronia-region-color,#2563eb) var(--aronia-region-group-strength,40%),transparent)}
 html[data-aronia-overlay][data-aronia-link-hover] [data-aronia]:not(.aronia-highlight):hover:not(:has([data-aronia]:hover)){outline-color:transparent}
+html[data-aronia-overlay][data-aronia-taps] [data-aronia]:not(.aronia-highlight):not(:focus-visible):hover:not(:has([data-aronia]:hover)){outline-color:transparent}
 @media (prefers-reduced-motion:reduce){html[data-aronia-overlay] [data-aronia]{transition:none!important}}
 html[data-aronia-overlay] [data-aronia].aronia-highlight{outline:calc(var(--aronia-region-width,2px) + 1px) solid var(--aronia-region-color,#2563eb);outline-offset:var(--aronia-region-offset,4px);background-color:var(--aronia-highlight-fill,color-mix(in srgb,var(--aronia-region-color,#2563eb) 10%,transparent))}
 #aronia-regions{position:absolute;top:0;left:0;width:0;height:0;overflow:visible;z-index:2147483646;pointer-events:none}
@@ -289,6 +290,7 @@ html[data-aronia-overlay] [data-aronia].aronia-highlight{outline:calc(var(--aron
 #aronia-regions>.aronia-mark-hover{opacity:0}
 html[data-aronia-settled] #aronia-regions>.aronia-mark-hover{transition:opacity var(--aronia-region-fade-out,.25s) ease-out}
 #aronia-regions>.aronia-mark-hover[data-on]{opacity:1;transition-duration:var(--aronia-region-fade-in,.12s);transition-delay:var(--aronia-region-delay,80ms)}
+html[data-aronia-taps] #aronia-regions>.aronia-mark-hover{opacity:0}
 #aronia-regions>.aronia-mark-highlight{outline-width:calc(var(--aronia-region-width,2px) + 1px);background-color:var(--aronia-highlight-fill,color-mix(in srgb,var(--aronia-region-color,#2563eb) 10%,transparent))}
 html[data-aronia-overlay][data-aronia-mark-hover],html[data-aronia-overlay][data-aronia-mark-hover] *{cursor:pointer}
 html[data-aronia-overlay][data-aronia-pointing],html[data-aronia-overlay][data-aronia-pointing] *{cursor:crosshair!important}
@@ -879,7 +881,13 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       else region.classList.add("aronia-highlight");
     }
     drawLit();
-    if (scroll && matched[0]) intoView(matched[0].region, "smooth");
+    if (scroll && matched[0] && !openInView()) intoView(matched[0].region, "smooth");
+  };
+  /** The highlight is the open field's, whose region shows: the page stays where the person has it, with the field beside it. */
+  const openInView = (): boolean => {
+    if (opened === null || current === null || current.entry !== opened.entry || current.path !== opened.path) return false;
+    const rect = findOpened(opened);
+    return rect !== null && rect.y < win.innerHeight && rect.y + rect.height > 0 && rect.x < win.innerWidth && rect.x + rect.width > 0;
   };
   const intoView = (region: Element | MarkRegion, behavior: ScrollBehavior) => {
     const element = (isMark(region) ? region.element : region) as Element & { scrollIntoView?: (o?: ScrollIntoViewOptions) => void };
@@ -906,6 +914,8 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     const received = readFields(event.data, PREVIEW_PROTOCOL_VERSION);
     if (received) {
       fields = received;
+      // A touch leaves what it last touched hovered: only the field the admin offers is outlined.
+      root.toggleAttribute("data-aronia-taps", received.open === "tap");
       if (received.open !== "tap" && tapped !== null) {
         hoveredLink = tapped = null;
         drawLinkHint();
@@ -1048,6 +1058,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     win.removeEventListener("scroll", onScroll, { capture: true });
     win.removeEventListener("resize", onResize);
     root.removeAttribute("data-aronia-mark-hover");
+    root.removeAttribute("data-aronia-taps");
     root.removeAttribute("data-aronia-link-hover");
     root.removeAttribute("data-aronia-pointing");
     win.removeEventListener("message", onMessage);
