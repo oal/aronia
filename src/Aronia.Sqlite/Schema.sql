@@ -620,7 +620,7 @@ CREATE TABLE schema_revisions (
 ) STRICT;
 
 -- A published document's words (SearchText): tsv as its locale's text-search configuration has them, and words as written,
--- only where that differs (English).
+-- only where that differs (a language with stems).
 CREATE TABLE search_documents (
     id INTEGER PRIMARY KEY,
     site_id TEXT,

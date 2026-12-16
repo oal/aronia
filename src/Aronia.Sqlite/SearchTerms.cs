@@ -8,15 +8,9 @@ namespace Aronia.Sqlite;
 /// A search's text as what to look for, read as Postgres's <c>websearch_to_tsquery</c> reads it: words (all of them),
 /// <c>"phrases"</c>, <c>or</c>, and <c>-</c> for what a document must not have; anything else only separates words. Stop words are
 /// left out, except inside a phrase. From it come the FTS5 expression, the rank and a snippet.
-/// <para>
-/// A language Postgres stems and this doesn't (any but English) has a rule of its own instead: a word of four letters or more
-/// also finds the words it begins, so "sykkel" finds "sykkelen". A word in quotes, or after a <c>-</c>, is meant as written.
-/// </para>
 /// </summary>
 internal sealed class SearchTerms
 {
-    private const int ShortestBeginning = 4;
-
     /// <summary>The most places of one term that count in a document's rank, as in a Postgres search vector.</summary>
     private const int MaxPlaces = 256;
 
@@ -51,13 +45,12 @@ internal sealed class SearchTerms
     {
         var group = new Group([], []);
         var not = false;
-        void Operand(string value, bool quoted)
+        void Operand(string value)
         {
             var words = SearchText.Words(value).Select(w => SearchText.Term(_config, value[w.Start..w.End])).ToArray();
             if (words.Any(w => !SearchText.IsStopWord(_config, w)))
             {
-                var begins = !quoted && !not && words is [{ Length: >= ShortestBeginning } word] && _config is not (SearchText.English or SearchText.Simple) && !word.Any(char.IsDigit);
-                var term = new Term(words, begins);
+                var term = new Term(words, Begins: false);
                 var index = _terms.FindIndex(t => t.Key == term.Key);
                 if (index < 0)
                 {
@@ -92,7 +85,7 @@ internal sealed class SearchTerms
             else if (text[i] == '"')
             {
                 var end = text.IndexOf('"', i + 1) is >= 0 and var at ? at : text.Length;
-                Operand(text[(i + 1)..end], quoted: true);
+                Operand(text[(i + 1)..end]);
                 (operand, i) = (true, Math.Min(end + 1, text.Length));
             }
             else if (text[i] == '-')
@@ -110,7 +103,7 @@ internal sealed class SearchTerms
                 {
                     end++;
                 }
-                Operand(text[i..end], quoted: false);
+                Operand(text[i..end]);
                 (operand, i) = (true, end);
             }
         }
@@ -138,8 +131,8 @@ internal sealed class SearchTerms
             var all = group.All.Select(t => Expression(_terms[t], "tsv")).ToList();
             if (_beginning is not null)
             {
-                // Only English has its words as written beside the stems (SqliteQueryStore.IndexSearchDocumentsAsync).
-                all.Add(Expression(_beginning, _config == SearchText.English ? "words" : "tsv"));
+                // A language with stems has its words as written beside them (SearchSql.Index).
+                all.Add(Expression(_beginning, WordForms.Has(_config) ? "words" : "tsv"));
             }
             var none = string.Join(" OR ", group.None.Select(t => Expression(_terms[t], "tsv")));
             if (all.Count == 0)
@@ -336,8 +329,7 @@ internal sealed class SearchTerms
         var forms = typed is null ? [] : words.Select(w => text[w.Start..w.End]).Where(w => w.ToLowerInvariant().StartsWith(typed, StringComparison.Ordinal))
             .Select(w => SearchText.Term(_config, w)).Where(t => !SearchText.IsStopWord(_config, t)).Take(32).ToHashSet(StringComparer.Ordinal);
         var asked = _groups.SelectMany(g => g.All).Distinct().Select(t => _terms[t]).ToList();
-        var whole = asked.Where(t => !t.Begins).SelectMany(t => t.Words).Where(w => !SearchText.IsStopWord(_config, w)).Concat(forms).ToHashSet(StringComparer.Ordinal);
-        var begins = asked.Where(t => t.Begins).Select(t => t.Words[0]).ToList();
+        var whole = asked.SelectMany(t => t.Words).Where(w => !SearchText.IsStopWord(_config, w)).Concat(forms).ToHashSet(StringComparer.Ordinal);
         // What each word of the text was found as.
         var memo = new Dictionary<string, string?>(StringComparer.Ordinal).GetAlternateLookup<ReadOnlySpan<char>>();
         var found = new List<(int Word, string As)>();
@@ -347,7 +339,7 @@ internal sealed class SearchTerms
             if (!memo.TryGetValue(word, out var match))
             {
                 var term = SearchText.Term(_config, word.ToString());
-                memo[word] = match = whole.Contains(term) ? term : begins.Find(b => term.StartsWith(b, StringComparison.Ordinal));
+                memo[word] = match = whole.Contains(term) ? term : null;
             }
             if (match is not null)
             {

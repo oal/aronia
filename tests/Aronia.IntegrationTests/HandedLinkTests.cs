@@ -59,12 +59,7 @@ public sealed partial class RemoteMcpTests
         var replay = (await host.Authoring.PostJson("users", body.DeepClone(), r => r.Headers.Add("Idempotency-Key", "handed-1"))).Json;
         Assert.Equal("ola@example.com", (string?)replay["user"]!["id"]);
         Assert.Null(replay["link"]);
-        await using (var connection = new Npgsql.NpgsqlConnection(host.ConnectionString))
-        {
-            await connection.OpenAsync(Ct);
-            await using var command = new Npgsql.NpgsqlCommand("SELECT count(*) FROM aronia.idempotency_keys WHERE result::text LIKE '%/auth/invitation%'", connection);
-            Assert.Equal(0L, (long)(await command.ExecuteScalarAsync(Ct))!);
-        }
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.idempotency_keys WHERE result::text LIKE '%/auth/invitation%'"));
 
         // The audit records how it went, without the link.
         var invited = Assert.Single(await EventsAsync(setup, "user.invited"));

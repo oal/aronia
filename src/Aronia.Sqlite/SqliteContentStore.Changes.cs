@@ -294,7 +294,7 @@ internal sealed partial class SqliteContentStore
             """, r => r.GetGuid(0), ct).ConfigureAwait(false);
 
     public ValueTask<IReadOnlyList<ChangesetReviewRow>> VoidRevokedApprovalsAsync(DateTimeOffset at, CancellationToken ct) =>
-        VoidApprovalsAsync("actor ->> 'tokenId' IN (SELECT id FROM api_tokens WHERE revoked_at IS NOT NULL)", at, ct);
+        VoidApprovalsAsync("EXISTS (SELECT 1 FROM api_tokens t WHERE t.id = actor ->> 'tokenId' AND t.revoked_at IS NOT NULL)", at, ct);
 
     public ValueTask<IReadOnlyList<ChangesetReviewRow>> VoidLocalDeveloperApprovalsAsync(DateTimeOffset at, CancellationToken ct) =>
         VoidApprovalsAsync("actor ->> 'id' = $2", at, ct, Sql.Text(Aronia.Operations.Actor.LocalDeveloperId));

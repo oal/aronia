@@ -86,7 +86,7 @@ internal delegate Task TurnEvents(string name, JsonObject data);
 /// </summary>
 internal sealed partial class AssistantTurn(
     AssistantState state, AssistantTools tools, AssistantPrompt prompt, AssistantBudget budget, PendingConfirmations confirmations,
-    OperationExecutor executor, IStorage storage, SchemaRegistry schema, AccessOptions access, AssistantUsageStore store, TimeProvider clock, ILogger<AssistantTurn> logger)
+    OperationExecutor executor, IStorage storage, SchemaRegistry schema, AccessOptions access, IAssistantUsageStore store, TimeProvider clock, ILogger<AssistantTurn> logger)
 {
     private AssistantOptions Options => state.Options;
 

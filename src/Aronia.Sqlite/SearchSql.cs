@@ -221,7 +221,7 @@ internal static class SearchSql
 
     /// <summary>A document's words as its locale has them, and as written where that differs.</summary>
     private static (string Vector, string? Words) Vectors(JsonObject document, IReadOnlyList<SearchField> fields, string config) =>
-        (SearchText.Vector(document, fields, config), config == SearchText.English ? SearchText.Vector(document, fields, SearchText.Simple) : null);
+        (SearchText.Vector(document, fields, config), WordForms.Has(config) ? SearchText.Vector(document, fields, SearchText.Simple) : null);
 
     /// <summary>Brings the search documents of entries, published and drafted in every layer, in line with their documents.</summary>
     public static void Index(SqliteDb db, IReadOnlyCollection<Guid> ids, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now)

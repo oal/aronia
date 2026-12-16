@@ -29,6 +29,7 @@ public static class AroniaBuilderExtensions
         builder.Services.AddSingleton<SqliteStorage>();
         builder.Services.AddSingleton<IStorage>(sp => sp.GetRequiredService<SqliteStorage>());
         builder.Services.AddSingleton<IWakeSignals>(sp => sp.GetRequiredService<SqliteStorage>().Signals);
+        builder.Services.AddSingleton<IAssistantUsageStore>(sp => new SqliteAssistantUsageStore(sp.GetRequiredService<SqliteStorage>().Connections));
         return builder;
     }
 }

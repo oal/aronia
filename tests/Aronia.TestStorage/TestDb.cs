@@ -111,6 +111,29 @@ public sealed partial class TestDb : IAsyncDisposable
         return await db.NumberAsync("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())").ConfigureAwait(false) > 0;
     }
 
+    /// <summary>Whether something in the host keeps a transaction open without running a statement (on SQLite: has the right to write).</summary>
+    public static async Task<bool> HoldsTransactionAsync(AroniaTestHost host)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        if (SqliteTestStorage.Selected)
+        {
+            return host.Services.GetRequiredService<SqliteStorage>().Connections.Writer.CurrentCount == 0;
+        }
+        await using var db = await OpenAsync(host).ConfigureAwait(false);
+        return await db.NumberAsync("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'").ConfigureAwait(false) > 0;
+    }
+
+    /// <summary>How many of a table's rows have the text in any column.</summary>
+    public async Task<long> RowsNamingAsync(string table, string text)
+    {
+        if (!IsSqlite)
+        {
+            return await NumberAsync($"SELECT count(*) FROM aronia.{table} t WHERE t::text LIKE '%' || $1 || '%'", text).ConfigureAwait(false);
+        }
+        var anywhere = await ScalarAsync(Verbatim + "SELECT group_concat('instr(CAST(' || name || ' AS TEXT), $1) > 0', ' OR ') FROM pragma_table_info($1)", table).ConfigureAwait(false);
+        return await NumberAsync($"{Verbatim}SELECT count(*) FROM {table} WHERE {anywhere}", text).ConfigureAwait(false);
+    }
+
     /// <summary>A column of texts: an array in Postgres, a JSON array in SQLite.</summary>
     public static string[] Texts(DbDataReader reader, int ordinal)
     {
@@ -216,6 +239,7 @@ public sealed partial class TestDb : IAsyncDisposable
         sql = sql.Replace("SET search_path = aronia, public; ", "", StringComparison.Ordinal).Replace("SET search_path = aronia; ", "", StringComparison.Ordinal);
         sql = Schema().Replace(sql, "");
         sql = Cast().Replace(sql, "");
+        sql = sql.Replace("clock_timestamp()", "now()", StringComparison.Ordinal);
         sql = Any().Replace(sql, "IN (SELECT value FROM json_each($1))");
         sql = Shifted().Replace(sql, "strftime('%Y-%m-%dT%H:%M:%f000Z', $1, '$2$3')").Replace("strftime('%Y-%m-%dT%H:%M:%f000Z', now(), ", "strftime('%Y-%m-%dT%H:%M:%f000Z', 'now', ", StringComparison.Ordinal);
         sql = Now().Replace(sql, "strftime('%Y-%m-%dT%H:%M:%f000Z', 'now')");
@@ -225,6 +249,9 @@ public sealed partial class TestDb : IAsyncDisposable
         sql = sql.Replace("sha256(convert_to($1, 'UTF8'))", "sha256($1)", StringComparison.Ordinal).Replace("cardinality(", "json_array_length(", StringComparison.Ordinal)
             .Replace("FROM pg_indexes", "FROM (SELECT 'aronia' AS schemaname, name AS indexname, sql AS indexdef FROM sqlite_master WHERE type = 'index')", StringComparison.Ordinal);
         sql = sql.Replace("changed_fields = '{}'", "changed_fields = '[]'", StringComparison.Ordinal);
+        sql = sql.Replace("decode($1, 'hex')", "unhex($1)", StringComparison.Ordinal).Replace("strpos(", "instr(", StringComparison.Ordinal);
+        sql = Bytes().Replace(sql, "x'$1'");
+        sql = Scope().Replace(sql, "'[\"$1\"]'");
         sql = ArrayOf().Replace(sql, "json_array($1)");
         sql = Contains().Replace(sql, "NOT EXISTS (SELECT value FROM json_each($2) EXCEPT SELECT value FROM json_each($1))");
         sql = Column().Replace(sql, "pragma_table_info('$1') WHERE name = '$2'");
@@ -246,6 +273,12 @@ public sealed partial class TestDb : IAsyncDisposable
 
     [GeneratedRegex(@"\bARRAY\[((?:'[^']*'(?:, )?)+)\]")]
     private static partial Regex ArrayOf();
+
+    [GeneratedRegex(@"'\\x([0-9a-f]+)'")]
+    private static partial Regex Bytes();
+
+    [GeneratedRegex(@"'\{(\w+:\w+)\}'")]
+    private static partial Regex Scope();
 
     [GeneratedRegex(@"\b(\w+) @> (json_array\([^()]*\))")]
     private static partial Regex Contains();

@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Aronia.Email;
 using Aronia.Mcp;
 using Aronia.Testing;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -52,10 +53,8 @@ public sealed partial class RemoteMcpTests
     /// <summary>The events of a type as stored (type, actor, payload), oldest first.</summary>
     private static async Task<List<JsonObject>> EventsAsync(Setup setup, string? type = null)
     {
-        await using var connection = new Npgsql.NpgsqlConnection(setup.Host.ConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var command = new Npgsql.NpgsqlCommand("SELECT type, actor::text, payload::text FROM aronia.events WHERE ($1::text IS NULL OR type = $1) ORDER BY position", connection);
-        command.Parameters.Add(new Npgsql.NpgsqlParameter { Value = (object?)type ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+        await using var connection = await TestDb.OpenAsync(setup.Host);
+        await using var command = connection.Command("SELECT type, actor::text, payload::text FROM aronia.events WHERE $1 = '' OR type = $1 ORDER BY position", type ?? "");
         await using var reader = await command.ExecuteReaderAsync(Ct);
         var events = new List<JsonObject>();
         while (await reader.ReadAsync(Ct))
@@ -652,13 +651,11 @@ public sealed partial class RemoteMcpTests
         Assert.Contains("deleted-user:", all, StringComparison.Ordinal);
         var revoked = Assert.Single(await EventsAsync(setup, "authorization.revoked"));
         Assert.StartsWith("deleted-user:", (string?)revoked["payload"]!["user"], StringComparison.Ordinal);
-        await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(Ct);
+        await using var connection = await TestDb.OpenAsync(host);
         foreach (var table in new[] { "users", "grants", "user_logins", "passkeys", "user_secrets", "user_links", "user_sessions", "authorizations", "api_tokens",
             "throttle_hits", "recovery_requests" })
         {
-            await using var command = new Npgsql.NpgsqlCommand($"SELECT count(*) FROM aronia.{table} t WHERE t::text LIKE '%new@example.com%'", connection);
-            Assert.True((long)(await command.ExecuteScalarAsync(Ct))! == 0, $"{table} still names the deleted user");
+            Assert.True(await connection.RowsNamingAsync(table, "new@example.com") == 0, $"{table} still names the deleted user");
         }
         var third = (await hr.GetJson("users/third@example.com")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("invited", (string?)third["state"]);

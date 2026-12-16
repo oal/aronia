@@ -5,17 +5,18 @@ using Npgsql;
 using NpgsqlTypes;
 using Aronia.Jobs;
 using Aronia.Postgres;
+using Aronia.Storage;
 using Aronia.Webhooks;
 
 namespace Aronia.Assistant;
 
 /// <summary>
-/// The package's two tables (docs/spec/08-agents.md#limits-and-cost), in the host's database and system schema, made by
+/// The package's two tables on Postgres (docs/spec/08-agents.md#limits-and-cost), in the host's database and system schema, made by
 /// <see cref="AssistantStartup"/> in plain SQL (never by the system migrations): <c>assistant_usage</c>, the tokens each
 /// person spent per day (UTC) and model, by kind, and their turns; and <c>assistant_turns</c>, the turn each person has
 /// running (<see cref="AssistantTurnLease"/>). No content, prompt or answer is stored.
 /// </summary>
-public sealed class AssistantUsageStore : IAsyncDisposable
+public sealed class AssistantUsageStore : IAssistantUsageStore, IAsyncDisposable
 {
     private readonly NpgsqlDataSource _dataSource;
 
@@ -140,7 +141,7 @@ public sealed class AssistantUsageStore : IAsyncDisposable
 }
 
 /// <summary>The weighted budget per person and day (docs/spec/08-agents.md#limits-and-cost), and the token metric.</summary>
-public sealed class AssistantBudget(AssistantUsageStore store, AssistantOptions options, TimeProvider clock)
+public sealed class AssistantBudget(IAssistantUsageStore store, AssistantOptions options, TimeProvider clock)
 {
     public static readonly Meter Meter = new("Aronia.Assistant");
 
@@ -176,7 +177,7 @@ public sealed class AssistantBudget(AssistantUsageStore store, AssistantOptions 
 /// <c>assistant.usage.prune</c> (destructive, daily): removes usage rows older than 90 days. Destructive because what it
 /// removes can't be restored.
 /// </summary>
-public sealed class AssistantUsagePruneJob(AssistantUsageStore store) : IJob
+public sealed class AssistantUsagePruneJob(IAssistantUsageStore store) : IJob
 {
     /// <summary>How long usage is kept.</summary>
     public static readonly TimeSpan Retention = TimeSpan.FromDays(90);
@@ -201,7 +202,7 @@ public sealed class AssistantUsagePruneJob(AssistantUsageStore store) : IJob
 /// Validates the settings, makes the usage table, and says whether the assistant is on and, if not, why (no model, a
 /// restored database, a site-only host). Nothing on a site-only host: the assistant is a CMS surface.
 /// </summary>
-public sealed partial class AssistantStartup(AssistantState state, AssistantUsageStore store, ILogger<AssistantStartup> logger) : IAroniaStartupTask
+public sealed partial class AssistantStartup(AssistantState state, IAssistantUsageStore store, ILogger<AssistantStartup> logger) : IAroniaStartupTask
 {
     public async Task RunAsync(CancellationToken cancellationToken)
     {

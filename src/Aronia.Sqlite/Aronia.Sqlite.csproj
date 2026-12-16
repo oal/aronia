@@ -3,7 +3,7 @@
     <RootNamespace>Aronia.Sqlite</RootNamespace>
     <!-- A spike (docs/plans/sqlite.md): not packed, and most of the stores isn't written. -->
     <IsPackable>false</IsPackable>
-    <Description>SQLite storage for Aronia, as a spike: the path from a seed to a published, listed page.</Description>
+    <Description>SQLite storage for Aronia: a small site in one process and one file. A spike, not published.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Aronia.Core/Aronia.Core.csproj" />
@@ -12,6 +12,7 @@
     <!-- The native library is referenced by itself: the version Microsoft.Data.Sqlite brings has a published advisory. -->
     <PackageReference Include="Microsoft.Data.Sqlite.Core" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
+    <PackageReference Include="libstemmer.net" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Aronia.Sqlite.Tests" />

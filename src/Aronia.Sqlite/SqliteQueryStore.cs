@@ -312,31 +312,11 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections) : 
     }
 
     /// <summary>One statement or more as the process's writer, in a transaction of its own.</summary>
-    private async ValueTask WriteAsync(Action<SqliteDb> write, CancellationToken ct)
+    private async ValueTask WriteAsync(Action<SqliteDb> write, CancellationToken ct) => await connections.WriteAsync(db =>
     {
-        await connections.Writer.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            var db = await connections.RentAsync(ct).ConfigureAwait(false);
-            var done = false;
-            try
-            {
-                db.Run("BEGIN IMMEDIATE");
-                write(db);
-                db.Run("COMMIT");
-                done = true;
-            }
-            finally
-            {
-                // Closing the connection rolls back what a failure left.
-                connections.Return(db, broken: !done);
-            }
-        }
-        finally
-        {
-            connections.Writer.Release();
-        }
-    }
+        write(db);
+        return 0;
+    }, ct).ConfigureAwait(false);
 
     public ValueTask<DocumentPage> SearchAsync(SearchQuery query, CancellationToken ct) => query.Mode != SearchMode.Fts
         ? throw new NotSupportedException("Vector search needs Postgres (docs/plans/sqlite.md).")
@@ -366,9 +346,9 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections) : 
         var (configurations, built, wordless) = await ReadAsync(db => (
             SearchText.Version + ":" + string.Join(',', db.List("SELECT code || '=' || fts_config FROM locales ORDER BY code", r => r.GetString(0))),
             db.List("SELECT value FROM system_keys WHERE name = 'search.fts'", r => r.GetBytes(0)).FirstOrDefault(),
-            // English has its words as written beside the stems; a search document without them can't be searched as someone types.
-            db.List("SELECT 1 FROM locales l WHERE l.fts_config = 'english' AND EXISTS (SELECT 1 FROM search_documents s WHERE s.words IS NULL AND s.locale = l.code)",
-                r => r.GetInt32(0)).Count > 0), ct).ConfigureAwait(false);
+            // A language with stems has its words as written beside them; a search document without those can't be searched as someone types.
+            db.List("SELECT DISTINCT l.fts_config FROM locales l WHERE EXISTS (SELECT 1 FROM search_documents s WHERE s.words IS NULL AND s.locale = l.code)",
+                r => r.GetString(0)).Exists(WordForms.Has)), ct).ConfigureAwait(false);
         var current = System.Text.Encoding.UTF8.GetBytes(configurations);
         if (!wordless && built is not null && built.AsSpan().SequenceEqual(current))
         {

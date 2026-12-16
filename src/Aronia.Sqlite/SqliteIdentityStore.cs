@@ -34,15 +34,6 @@ internal sealed partial class SqliteIdentityStore(SqliteSession session) : Sqlit
     public ValueTask<UserRow?> GetUserAsync(string id, CancellationToken ct) =>
         SingleAsync($"SELECT {UserColumns} FROM users WHERE id = $1", MapUser, ct, Sql.Text(id));
 
-    /// <summary>What approving a schema plan asks of the session it was approved in.</summary>
-    public ValueTask<UserSessionRow?> GetSessionAsync(Guid id, CancellationToken ct) =>
-        SingleAsync("SELECT id, user_id, secret_hash, method, authenticated_at, created_at, expires_at, revoked_at, stepped_up_at, step_up_method FROM user_sessions WHERE id = $1",
-            r => new UserSessionRow(r.GetGuid(0), r.GetString(1), r.GetBytes(2), r.GetString(3), r.GetTime(4), r.GetTime(5), r.GetTime(6), r.GetTimeOrNull(7))
-            {
-                SteppedUpAt = r.GetTimeOrNull(8),
-                StepUpMethod = r.GetText(9),
-            }, ct, Sql.Uuid(id));
-
     public async ValueTask<IReadOnlyDictionary<string, string>> GetActorNamesAsync(IReadOnlyCollection<string> ids, CancellationToken ct)
     {
         var names = new Dictionary<string, string>(StringComparer.Ordinal);

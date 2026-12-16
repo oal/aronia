@@ -11,17 +11,20 @@ namespace Aronia.Sqlite;
 /// (<c>locales.fts_config</c>, the names Postgres has). The index, the rank, a snippet's marks, a preview stack's drafts and
 /// <c>match</c> all read text here, so they agree; FTS5 only keeps which documents have which words.
 /// <para>
-/// English words are stemmed as Postgres does, and its stop words are marked, so that only a phrase finds them. Every other
-/// configuration takes the words as written (see <see cref="SearchTerms"/> for what that means to a query). A letter with a
-/// diacritic is another letter, as on Postgres: "a" doesn't find "å", nor "cafe" "café".
+/// Words are stemmed as on Postgres (<see cref="WordForms"/>). English stop words are marked, so that only a phrase finds them; in
+/// other languages they count like any word. A letter with a diacritic is another letter, as on Postgres: "a" doesn't find
+/// "å", nor "cafe" "café".
 /// </para>
 /// </summary>
 internal static class SearchText
 {
-    /// <summary>Counted up when what is indexed for a text changes: the indexer then builds every search document again.</summary>
-    public const int Version = 1;
+    /// <summary>
+    /// What is indexed for a text, with the stemmers it was made with: when either changes, the indexer builds every search
+    /// document again. Count the number up for a change here.
+    /// </summary>
+    public static string Version { get; } = "2/" + WordForms.Version;
 
-    public const string English = "english";
+    private const string English = "english";
     public const string Simple = "simple";
 
     /// <summary>What an English stop word ends with in the index: no letter, so no other word's stem is the same.</summary>
@@ -66,9 +69,8 @@ internal static class SearchText
     public static string Term(string config, string word)
     {
         var lower = word.ToLowerInvariant();
-        return config != English ? lower
-            : StopWords.Contains(lower) ? lower + StopMark
-            : lower.Any(char.IsDigit) ? lower : EnglishStemmer.Stem(lower);
+        return config == English && StopWords.Contains(lower) ? lower + StopMark
+            : lower.Any(char.IsDigit) ? lower : WordForms.Stem(config, lower);
     }
 
     /// <summary>

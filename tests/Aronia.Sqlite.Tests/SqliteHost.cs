@@ -30,7 +30,7 @@ internal sealed class SqliteHost : IAsyncDisposable
 
     public OperationExecutor Executor => Services.GetRequiredService<OperationExecutor>();
 
-    public static async Task<SqliteHost> StartAsync(Action<AroniaBuilder>? configure = null)
+    public static async Task<SqliteHost> StartAsync(Action<AroniaBuilder>? configure = null, IEnumerable<KeyValuePair<string, string?>>? settings = null)
     {
         var folder = Directory.CreateTempSubdirectory("aronia-sqlite-").FullName;
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
@@ -43,6 +43,7 @@ internal sealed class SqliteHost : IAsyncDisposable
             ["Aronia:Access:Grants:note:User"] = "system:test.note",
             ["Aronia:Access:Grants:note:Roles:0"] = "admin",
         });
+        builder.Configuration.AddInMemoryCollection(settings);
         builder.AddAronia(cms =>
         {
             cms.UseSqlite(Path.Combine(folder, "aronia.db")).AddContentModel<ExampleModel>().AddSite<MainSite>();

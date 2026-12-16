@@ -179,6 +179,34 @@ internal sealed class SqliteConnections(string connectionString, int maxConnecti
 
     public void Return(SqliteDb db, bool broken = false) => Return(db, _direct, broken);
 
+    /// <summary>A transaction of its own, outside a session. Never inside a session that has the right to write: it waits for that.</summary>
+    public async ValueTask<T> WriteAsync<T>(Func<SqliteDb, T> write, CancellationToken ct)
+    {
+        await Writer.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var db = await RentAsync(ct).ConfigureAwait(false);
+            var done = false;
+            try
+            {
+                db.Run("BEGIN IMMEDIATE");
+                var result = write(db);
+                db.Run("COMMIT");
+                done = true;
+                return result;
+            }
+            finally
+            {
+                // Closing the connection rolls back what a failure left.
+                Return(db, broken: !done);
+            }
+        }
+        finally
+        {
+            Writer.Release();
+        }
+    }
+
     /// <summary>A connection for a session; <paramref name="limit"/> is null for one inside another.</summary>
     public async ValueTask<SqliteDb> RentAsync(SemaphoreSlim? limit, CancellationToken ct)
     {

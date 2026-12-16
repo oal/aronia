@@ -13,13 +13,7 @@ namespace Aronia.IntegrationTests;
 /// </summary>
 public sealed partial class RemoteMcpTests
 {
-    private static async Task<long> CountAsync(Setup setup, string sql)
-    {
-        await using var connection = new Npgsql.NpgsqlConnection(setup.Host.ConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var command = new Npgsql.NpgsqlCommand(sql, connection);
-        return (long)(await command.ExecuteScalarAsync(Ct))!;
-    }
+    private static Task<long> CountAsync(Setup setup, string sql) => Database.ScalarAsync(setup.Host, sql);
 
     private static async Task<string> TokenForAsync(Setup setup, string user, IReadOnlyList<string>? scopes = null)
     {
@@ -97,12 +91,7 @@ public sealed partial class RemoteMcpTests
         (await vic.GetJson("meta")).Expect(HttpStatusCode.OK);
 
         // A token left behind (as a race once left them) by a user removed without it...
-        await using (var connection = new Npgsql.NpgsqlConnection(host.ConnectionString))
-        {
-            await connection.OpenAsync(Ct);
-            await using var command = new Npgsql.NpgsqlCommand("DELETE FROM aronia.users WHERE id = 'vic@example.com'", connection);
-            await command.ExecuteNonQueryAsync(Ct);
-        }
+        await Database.ExecuteAsync(host, "DELETE FROM aronia.users WHERE id = 'vic@example.com'");
         // ...doesn't sign in as the person invited again with that address (and their roles).
         host.Clock.Advance(TimeSpan.FromMinutes(1));
         await InviteAsync(setup, "vic@example.com", "Another Vic");

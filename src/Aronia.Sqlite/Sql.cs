@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
@@ -125,9 +124,6 @@ internal static class Sql
     public static ActorRef GetActor(this SqliteDataReader reader, int ordinal) => JsonSerializer.Deserialize(reader.GetString(ordinal), AroniaJson.Context.ActorRef)!;
 
     public static Actor GetFullActor(this SqliteDataReader reader, int ordinal) => JsonSerializer.Deserialize(reader.GetString(ordinal), AroniaJson.Context.Actor)!;
-
-    public static NotSupportedException Unsupported([CallerMemberName] string method = "") =>
-        new($"{method} isn't written for SQLite yet (docs/plans/sqlite.md).");
 }
 
 /// <summary>A store of one session. Reads run where the session stands; writes make it the writer first.</summary>
@@ -163,8 +159,6 @@ internal abstract class SqliteStoreBase(SqliteSession session)
         session.Wrote |= rows.Count > 0;
         return rows;
     }
-
-    protected static NotSupportedException Unsupported([CallerMemberName] string method = "") => Sql.Unsupported(method);
 }
 
 /// <summary>Turns a unique violation into the typed conflict it means, as the Postgres provider does.</summary>

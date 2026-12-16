@@ -1,6 +1,6 @@
 # SQLite storage: plan and spike results
 
-Status: **spike, phases 1 to 3 done on the branch `spike/sqlite-storage`**, not merged. Nothing here is a promise to users, and the
+Status: **spike, phases 1 to 4 done on the branch `spike/sqlite-storage`**, not merged. Nothing here is a promise to users, and the
 [spec](../spec/01-vision-scope.md) still says Postgres is the platform. If the full provider is wanted, the decision needs an
 ADR (it changes principle 10 of [01 Vision and scope](../spec/01-vision-scope.md)).
 
@@ -29,20 +29,16 @@ suites a second provider would drift from the first unnoticed.
 | Readers don't wait for a writer | Met |
 | A killed process loses nothing it confirmed | Met: 20 kills, 3 250 confirmed publishes, none lost. Power loss wasn't tested |
 | Clearly less memory than the smallest Postgres that works | Met: 211 MB against 338 MB after a burst |
-| No change to the core | Met: nothing under `src/Aronia.Core` or `src/Aronia.Postgres` changed |
+| No change to the core | Met for the slice. Phase 4 added one interface, `IAssistantUsageStore` ([below](#the-assistants-tables)) |
 
 ## What was built
 
 `src/Aronia.Sqlite` (not packed) implements `IStorage` with its own SQL. There is no shared dialect layer, and no ORM
-(ADR 0009). About 350 of the storage contract's 425 methods are written; the other 72, all in identity, throw `NotSupportedException` with
-the method's name (`Unsupported.cs`). Written: migration, schema apply and restart, seed, drafts, publishing, moves,
-anchors, redirects, changesets, unpublish, delete and restore, the Query API's listings, resolve, tree, breadcrumbs,
-references and routes (through a preview stack too), GraphQL, event handlers with the jobs they queue, and since phase 2
-runs and chunked plans, schema plans with their approvals, history, where-used pages, and all of `entries.find`. From phase 3:
-uploads and their collector, transforms and their queue, jobs, webhooks and deliveries, retention, throttle counters,
-restored mode with adopting, environment sync, and [full-text search](#search).
-
-Not written, and failing when used: identity (users, sign-in, connections). Much of the admin therefore doesn't work on it.
+(ADR 0009). All of the storage contract's about 425 methods are written. From phase 2: runs and chunked plans, schema plans with
+their approvals, history, where-used pages, preview stacks and all of `entries.find`. From phase 3: uploads and their collector,
+transforms and their queue, jobs, webhooks and deliveries, retention, throttle counters, restored mode with adopting, environment
+sync, and [full-text search](#search). From phase 4: users, passkeys, sign-in, sessions, the OAuth server, connections, deleting a
+person, and [the assistant's two tables](#the-assistants-tables).
 
 To try it, with the sample host (also how the numbers below were made):
 
@@ -105,20 +101,19 @@ where they differ in more than spelling.
 | Suite | On Postgres | On SQLite |
 | --- | --- | --- |
 | Property | 15 of 15, 38 s | 15 of 15, 30 s |
-| Integration | 1 107 of 1 107 (13 skipped), 103 s | 898 pass, 209 fail, 89 s (after phase 1: 647 pass, after phase 2: 770) |
+| Integration | 1 108 of 1 108 (13 skipped), 121 s | 1 067 pass, 41 fail (13 skipped), 90 s |
 | Razor | 87 of 87 | 82 of 87 |
-| CLI | 53 of 53 | 43 of 46; the seven browser sign-in tests wait for sign-in methods that aren't written |
+| CLI | 53 of 53 | 52 of 53 |
 
-**Why the 209 fail** (read one by one after phase 3). None of them is left to what is written:
+**Why the 41 fail** (read one by one). All are about Postgres itself: the EF Core bridge (11), its query plans and indexes, its
+migrations, its statement timeout, locks held by a second writer, transactions that commit out of order, `pg_terminate_backend`,
+the assistant's Postgres store, a TCP proxy in front of the server. Where the rule matters here too, `tests/Aronia.Sqlite.Tests`
+has a test of its own: sort keys and paths checked at commit, unique rules, claims that wait, a blob referenced by a write that
+hasn't committed, the full-text indexes against their documents, credentials taken once, a person's access that changes while a write
+waits, the assistant's tables made by many at once, and the indexes that listings, workers and revocations read.
 
-- 119 need identity (phase 4), and 50 are the assistant's, whose usage table is written for Postgres. No search or sync test is among the rest.
-- 40 are about Postgres itself: the EF Core bridge (11), its query plans and indexes, its migrations, locks held by a second
-  writer, `pg_terminate_backend`, a TCP proxy in front of the server. Where the rule matters here too, `tests/Aronia.Sqlite.Tests`
-  has a test of its own: sort keys and paths checked at commit, unique rules, claims that wait, a blob referenced by a write that
-  hasn't committed, the full-text indexes against their documents, and the indexes that listings and workers read.
-
-In Razor, all five need a second process on the database. In CLI, two need unwritten methods and one Postgres' connection
-limit.
+In Razor, all five are site-only hosts, a second process on the database. In CLI, the one is `doctor`'s finding on Postgres's connection
+limit, which SQLite has none of.
 
 **The contract holds where it is written.** The property suite's draft, changeset, scheduling, lease, route and move
 programs pass at 300 iterations, and the concurrent ones passed ten runs at 300 (seven before the last fixes, three after): every round of simultaneous writes
@@ -140,13 +135,15 @@ Known and left for the phase that meets them:
   outer session keeps the right to write.
 - An operation that does slow work outside the database holds up every other writer meanwhile, where on Postgres it holds its own
   rows. `uploads.create` puts the file in the blob store after it recorded the blob (a file on disk is quick, a bucket isn't).
-  `users.invite` and `users.recover` send their email before they commit (phase 4). The workers don't: deliveries, renders, the blob
-  collector and the recovery emails commit first. A site's event handler that writes or queues a job and then calls out does the same
+  `users.invite` and `users.recover` send their email before they commit, so every writer waits for the mail server. A password is
+  hashed after its attempt is counted, in the same transaction, so writers wait for that too (passwords are off by default).
+  The workers don't: deliveries, renders, the blob collector and the recovery emails commit first. A site's event handler that writes or queues a job and then calls out does the same
   harm.
 - A run's heartbeat waits while a step holds the right to write, so a lease can pass its end. No other worker can take the run
   meanwhile: taking it is a write too.
 - Writes aren't held back (`DeferWrites`), so a broken unique rule shows at the write and not at the flush.
 - A storage decorator must not make `BeginAsync` an `async` method: the session it begins would be lost to those inside it.
+- Users and texts sort by code point where Postgres uses the database's collation.
 - A broken foreign key is refused at commit, where Postgres can refuse the statement. Leases check for themselves; other
   places weren't audited.
 - One bug isn't SQLite's. With `ARONIA_PROPERTY_SEED=1eS0rgbKzxn1` and `ARONIA_PROPERTY_ITERATIONS=1`,
@@ -175,7 +172,7 @@ build before looking here.
 | --- | --- |
 | More than one host process | One process owns the file. No replicas, no separate worker, no site-only host. The spike doesn't enforce this yet |
 | Vector search | No pgvector. Full-text search stays ([below](#search)) |
-| Stemming outside English | A Norwegian search finds a word as written and the longer words it begins: "sykkel" finds "sykkelen", but "sykler" or "syklene" doesn't find "sykkel" |
+| Stop words outside English | "og" or "der" in a search counts as a word, so a page must have it ([below](#search)) |
 | Writes at the same time | They queue, in the process. A long publish makes other writers wait, though never readers |
 | Fast filters on list and reference-list fields | No index into JSON arrays: these read all of a type's documents (about 23 ms for 10 000 in a separate probe) |
 | Sorting titles by language | Titles sort by code point: `å` comes before `æ` and `ø`. A collation of our own could fix it |
@@ -222,6 +219,20 @@ A lock that is held while something slow happens is never the right to write:
   counts on and waits for nobody. If the access has changed by the time the session comes to write, the session fails as after a
   deadlock and the operation runs again, with the access as it is now. Otherwise each write by a user would be the writer from its start,
   also while `webhooks.test` waits for a receiver or a pull for its source.
+
+What can meet that failure: the operation executor tries again; a scheduled publish is rolled back whole and stays due, without
+counting as an attempt. Nothing else takes the shared lock in a transaction that writes. The OAuth server and the sign-in rules lock rows
+instead (the user, the grant, the code, the connection), and a row lock here is the right to write, taken **before** the row
+is read. So nothing is decided on a row read earlier in the same transaction, a code, link or refresh token is
+taken by exactly one of many, and nothing needs a retry.
+
+### The assistant's tables
+
+`Aronia.Assistant` has two tables of its own, outside the storage contract, as only a host with the assistant has them. Its seven
+statements are behind `IAssistantUsageStore` (in the core, as both providers see it). The package registers its own Postgres store unless the
+storage provider has registered one, so nothing changes on Postgres. Each call is one transaction and adds or takes in one statement:
+tokens recorded at once all count, and a person has one running turn. The assistant isn't part of `IStorage` because a
+provider then couldn't do without it.
 
 ### Schema
 
@@ -276,12 +287,14 @@ own syntax: it is a parameter of quoted words.
   programs and in `SearchTests`, which also shows that the check notices a row that went past the triggers.
 - **Rank** is Postgres's `ts_rank_cd` written again (A 1.0, B 0.4, C 0.2, D 0.1), best first, then by id. FTS5's `bm25` wasn't used: it counts
   every document, so a rank, and the cursor made from it, would say something of documents the reader may not see.
-- **English** is stemmed by our own Porter2, which gave the stem Postgres 18 gives for each of 455 249 words. FTS5's `porter` is
-  the older algorithm. Stop words are Postgres's.
-- **Other languages aren't stemmed.** A single word of four letters or more, without quotes or a `-` before it, also finds the
-  words it begins. It finds too much at times ("bank" finds "bankett") and misses forms that don't begin with it ("bøker" doesn't find
-  "bok"). Stop words count like any word. A Snowball stemmer for Norwegian would be about as long as the English one or shorter, and can be checked
-  against Postgres in the same way; raising `SearchText.Version` then builds every site's search documents again.
+- **Stems** come from the Snowball project's own C# (`libstemmer.net`, MIT, no dependencies), for 28 languages, chosen by the
+  locale's text-search configuration as on Postgres. Compared with Postgres 18 word by word: Norwegian the same for all 401 588 words, English
+  for all but 13 of 125 315, and 20 other languages without a difference. German (1.0 %) and Romanian (1.6 %) differ a little, as Postgres has a
+  newer version of their rules. Estonian has no stemmer here. A stemmer isn't safe to share between threads, so each thread has its own.
+- **Stop words** are only English's, Postgres's list. The package has none, and we keep no lists for other languages: there the
+  common words are indexed and must be found. English's stay because the suites expect Postgres's answers.
+- **A change of stemmer needs the index built again**, as stored stems must be made as a query's are. `SearchText.Version` contains
+  the package's version, and startup builds every site's search documents again when it differs from the one stored.
 - **Letters with diacritics** are letters of their own, as on Postgres: "a" doesn't find "å", nor "cafe" "café".
 - **Other differences:** an address, a file name or a hyphenated word is its separate words (Postgres also has it whole); text that looks like a tag (`<App>`)
   can be found; a phrase matches its stop words too, where Postgres only counts their places; text split by formatting inside a word is one word.
@@ -304,8 +317,7 @@ document the rest of a filter leaves, as it does on Postgres without an index.
 
 ## Plan
 
-Each phase ends with its part of the existing suites green on SQLite. 72 of about 425 storage methods are still to write, all in
-identity.
+Each phase ends with its part of the existing suites green on SQLite. Every storage method is written.
 
 1. **Both storages under one test suite. Done.** `AroniaTestHost` takes a storage, chosen with an environment variable; helpers
    that run Postgres SQL get a counterpart or mark their test Postgres only. Run the integration and property suites on
@@ -315,10 +327,8 @@ identity.
    where-used, runs, chunked plans, schema plans with expand and contract, all of `entries.find`.
 3. **Platform. Done:** webhooks, jobs, uploads and assets, retention and throttle counters, sync, and search on FTS5 for
    published and draft documents.
-4. **Identity**: users, passkeys, the OAuth server, connections, approvals. Mostly plain statements; those in the spike
-   moved over with few changes.
-   A user's shared access lock keeps nobody waiting here: a session that comes to write after the access changed fails as
-   transient. Each path outside the operation executor that takes it (the OAuth server's) must try again or give it a typed answer.
+4. **Identity. Done:** users, passkeys, the OAuth server, connections, approvals, and the assistant's tables. Races on what may be used once, and
+   sign-ins, refreshes and device approvals against a person being disabled, have tests (`IdentityTests`, `IdentityRaceTests`).
 5. **Ready to offer:** a lock that refuses a second process, versioned migrations, `aronia backup`, a guard for settings
    that need Postgres (roles, vector search), `doctor`, `dotnet new aronia --storage sqlite`, the E2E, stress and upgrade
    harnesses on it, a test on a machine with 256 MB and a power-loss test, the spec, the glossary and the ADR.

@@ -176,7 +176,7 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
             AND NOT EXISTS (SELECT 1 FROM schema_approvals s WHERE s.approver ->> 'tokenId' = t.id)
             AND NOT EXISTS (SELECT 1 FROM webhooks w WHERE w.include IS NOT NULL AND w.reader ->> 'tokenId' = t.id)
             AND NOT EXISTS (SELECT 1 FROM changeset_reviews v JOIN changesets c ON c.id = v.changeset_id
-                            WHERE v.kind = 'approved' AND v.voided_at IS NULL AND v.actor ->> 'tokenId' = t.id AND c.state NOT IN ('published', 'abandoned'))))
+                            WHERE v.kind = 'approved' AND v.voided_at IS NULL AND v.actor ->> 'tokenId' = +t.id AND c.state NOT IN ('published', 'abandoned'))))
         """;
 
     /// <summary>Schema approvals of plans from a schema that isn't the applied one any more (they can never be used).</summary>

@@ -10,6 +10,7 @@ using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
 using Aronia.Plans;
 using Aronia.Testing;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests.Assistant;
 
@@ -323,7 +324,7 @@ public sealed partial class AssistantTurnTests
         await running.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
 
         // No transaction or lock is held while the model answers.
-        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'"));
+        Assert.False(await TestDb.HoldsTransactionAsync(host));
         (await TurnAsync(kari, "And this")).ExpectProblem(HttpStatusCode.Conflict, "turnRunning");
         (await TurnAsync(elsewhere, "And this")).ExpectProblem(HttpStatusCode.Conflict, "turnRunning");
         // Another person isn't held up.

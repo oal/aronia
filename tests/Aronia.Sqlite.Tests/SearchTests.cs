@@ -66,12 +66,12 @@ public sealed class SearchTests(ITestOutputHelper output)
     [InlineData("english", "\"her bike\"", "She rides her bike", true)]
     [InlineData("english", "\"bike her\"", "She rides her bike", false)]
     [InlineData("english", "bike or", "She rides her bike", true)]
-    // Outside English: as written, and the longer words an unquoted word begins.
+    // In another language the same, without stop words.
     [InlineData("norwegian", "sykkel", "Sykkelen min", true)]
-    [InlineData("norwegian", "\"sykkel\"", "Sykkelen min", false)]
-    [InlineData("norwegian", "-sykkel", "Sykkelen min", true)]
+    [InlineData("norwegian", "\"sykkel\"", "Sykkelen min", true)]
+    [InlineData("norwegian", "-sykkel", "Sykkelen min", false)]
     [InlineData("norwegian", "syk", "Sykkelen min", false)]
-    [InlineData("norwegian", "sykler", "Sykkelen min", false)]
+    [InlineData("norwegian", "hus", "Husene og husets hage", true)]
     // A language without a configuration of its own: as written only, as on Postgres.
     [InlineData("simple", "sykkel", "Sykkelen min", false)]
     // A letter with a diacritic is another letter.
@@ -92,15 +92,38 @@ public sealed class SearchTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData("riding", "ride")]
-    [InlineData("adding", "add")]
-    [InlineData("hopping", "hop")]
-    [InlineData("generously", "generous")]
-    [InlineData("nationality", "nation")]
-    [InlineData("skies", "sky")]
-    [InlineData("news", "news")]
-    [InlineData("succeeds", "succeed")]
-    public void English_words_have_the_stems_Postgres_gives_them(string word, string stem) => Assert.Equal(stem, EnglishStemmer.Stem(word));
+    [InlineData("english", "riding", "ride")]
+    [InlineData("english", "generously", "generous")]
+    [InlineData("english", "skies", "sky")]
+    [InlineData("norwegian", "husene", "hus")]
+    [InlineData("norwegian", "biler", "bil")]
+    [InlineData("norwegian", "nyhetene", "nyhet")]
+    [InlineData("german", "häuser", "haus")]
+    [InlineData("simple", "husene", "husene")]
+    [InlineData("klingon", "husene", "husene")]
+    public void A_word_has_the_stem_Postgres_gives_it(string config, string word, string stem) => Assert.Equal(stem, WordForms.Stem(config, word));
+
+    /// <summary>A stemmer keeps the word it works on: threads sharing one would index each other's.</summary>
+    [Fact]
+    public void Threads_stem_side_by_side()
+    {
+        (string Config, string Word, string Stem)[] words = [("norwegian", "husene", "hus"), ("english", "riding", "ride"), ("norwegian", "biler", "bil"), ("german", "häuser", "haus")];
+
+        Parallel.For(0, 100_000, i =>
+        {
+            var (config, word, stem) = words[i % words.Length];
+            Assert.Equal(stem, WordForms.Stem(config, word));
+        });
+    }
+
+    /// <summary>Some stemmers take long over a word nobody wrote; the cap keeps that out of indexing and searching.</summary>
+    [Fact]
+    public void An_endless_word_stays_as_written()
+    {
+        var word = new string('a', 100_000) + "ing";
+
+        Assert.Equal(word, WordForms.Stem("english", word));
+    }
 
     public static TheoryData<string> Hostile() =>
     [

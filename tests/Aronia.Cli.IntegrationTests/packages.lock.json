@@ -553,7 +553,8 @@
         "dependencies": {
           "Aronia.Core": "[0.1.0, )",
           "Microsoft.Data.Sqlite.Core": "[10.0.0, )",
-          "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.5, )"
+          "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.5, )",
+          "libstemmer.net": "[2.2.3, )"
         }
       },
       "aronia.testing": {
@@ -613,6 +614,12 @@
           "HotChocolate.Types.Abstractions": "16.7.8",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.0"
         }
+      },
+      "libstemmer.net": {
+        "type": "CentralTransitive",
+        "requested": "[2.2.3, )",
+        "resolved": "2.2.3",
+        "contentHash": "v1M2xITHeD1RGMvgAHst8lfXKMu/2tftZb8HIg45Sabccejz2XtNKcwDaKTQ+cP09ohwWZATQF4ReFfRM6EP2A=="
       },
       "MailKit": {
         "type": "CentralTransitive",
