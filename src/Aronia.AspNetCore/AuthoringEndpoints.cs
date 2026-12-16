@@ -46,7 +46,7 @@ internal static partial class AuthoringEndpoints
 
         group.MapGet("meta", (HttpContext context) => Run(context, () => MetaAsync(context)));
         group.MapGet("operations", (HttpContext context) => Run(context, () => DescribeAllAsync(context, catalog)));
-        group.MapGet("operations/{name}", (HttpContext context, string name) => Run(context, () => DescribeAsync(context, catalog, name)));
+        group.MapGet("operations/{name}", (HttpContext context) => Run(context, () => DescribeAsync(context, catalog, (string)context.Request.RouteValues["name"]!)));
         group.MapGet("openapi.json", (HttpContext context) => Run(context, () => OpenApiAsync(context)));
         group.MapPost("auth/local", (HttpContext context) => Run(context, () => LocalLoginAsync(context)));
 

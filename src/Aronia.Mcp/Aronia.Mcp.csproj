@@ -4,6 +4,7 @@
     <IsPackable>true</IsPackable>
     <Description>The remote MCP server for Aronia (Streamable HTTP at /mcp, on the official C# MCP SDK): the catalog's [McpTool] operations and the composite tools, run through the operation executor as the signed-in user, protected by Aronia.Identity's OAuth flow.</Description>
     <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

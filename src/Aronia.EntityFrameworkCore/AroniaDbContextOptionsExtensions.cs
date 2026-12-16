@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Aronia.Postgres;
 using Aronia.Schema;
 using Microsoft.EntityFrameworkCore;
@@ -8,6 +9,8 @@ namespace Aronia.EntityFrameworkCore;
 
 public static class AroniaDbContextOptionsExtensions
 {
+    private const string NoNativeAot = "The EF Core bridge builds types and queries at runtime and doesn't run trimmed or as native AOT. Publish this host without PublishAot.";
+
     /// <summary>
     /// Puts the host's Aronia content beside this DbContext's own tables (it must use Npgsql on the same database):
     /// <see cref="Ref{T}"/> properties of your entities map to <c>uuid</c> columns, and
@@ -17,6 +20,8 @@ public static class AroniaDbContextOptionsExtensions
     /// <param name="builder">The options, after <c>UseNpgsql</c>.</param>
     /// <param name="services">The host's services (with <c>AddAronia().UsePostgres(…)</c>): the content model and Aronia's schema come from there.</param>
     /// <example><code>builder.Services.AddDbContext&lt;ShopDb&gt;((sp, o) =&gt; o.UseNpgsql(connectionString).UseAronia(sp));</code></example>
+    [RequiresUnreferencedCode(NoNativeAot)]
+    [RequiresDynamicCode(NoNativeAot)]
     public static DbContextOptionsBuilder UseAronia(this DbContextOptionsBuilder builder, IServiceProvider services)
     {
         ArgumentNullException.ThrowIfNull(builder);
@@ -28,6 +33,8 @@ public static class AroniaDbContextOptionsExtensions
     }
 
     /// <inheritdoc cref="UseAronia(DbContextOptionsBuilder, IServiceProvider)"/>
+    [RequiresUnreferencedCode(NoNativeAot)]
+    [RequiresDynamicCode(NoNativeAot)]
     public static DbContextOptionsBuilder<TContext> UseAronia<TContext>(this DbContextOptionsBuilder<TContext> builder, IServiceProvider services)
         where TContext : DbContext =>
         (DbContextOptionsBuilder<TContext>)UseAronia((DbContextOptionsBuilder)builder, services);

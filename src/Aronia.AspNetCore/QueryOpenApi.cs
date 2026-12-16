@@ -36,7 +36,7 @@ public static class QueryOpenApi
                     parameter["style"] = "deepObject";
                     parameter["explode"] = true;
                 }
-                parameters.Add(parameter);
+                parameters.Add((JsonNode)parameter);
             }
             var item = paths["/" + endpoint.Path] as JsonObject ?? [];
             paths["/" + endpoint.Path] = item;
@@ -163,8 +163,8 @@ public static class QueryOpenApi
         var item = entry.DeepClone().AsObject();
         item["properties"]!["depth"] = Described(Type("integer"), "How many levels below the walk's root the page is (the root is 0).");
         item["properties"]!["hasChildren"] = Described(Type("boolean"), "Whether the page has a child live in the locale that the reader sees (exact, whatever the depth asked for).");
-        item["required"]!.AsArray().Add("depth");
-        item["required"]!.AsArray().Add("hasChildren");
+        item["required"]!.AsArray().Add((JsonNode)"depth");
+        item["required"]!.AsArray().Add((JsonNode)"hasChildren");
         var site = Object(("id", Type("string")), ("locales", Array(Type("string"))), ("defaultLocale", Type("string")),
             ("urlStrategy", new JsonObject { ["enum"] = new JsonArray("localePrefix", "localePrefixExceptDefault", "hostPerLocale", "singleLocale") }),
             ("origin", Described(Type("string", true), "Where the site is public in this environment (scheme, host and optional port, no trailing slash): Aronia:Sites:{site}:Origin, or with a host per locale the default locale's origin. Null when none is configured.")),
@@ -181,7 +181,7 @@ public static class QueryOpenApi
         var withMeta = (JsonObject schema) =>
         {
             schema["properties"]!["meta"] = Meta();
-            schema["required"]!.AsArray().Add("meta");
+            schema["required"]!.AsArray().Add((JsonNode)"meta");
             return schema;
         };
         var withTreeVersion = (JsonObject schema) =>
@@ -189,7 +189,7 @@ public static class QueryOpenApi
             var meta = schema["properties"]!["meta"]!.AsObject();
             meta["properties"]!["treeVersion"] = Described(Type("string"),
                 "Changes whenever the locale's tree may have changed (a page published, moved or reordered, made live or not live). Paging through, a change between pages means pages may have been skipped or repeated: start again.");
-            meta["required"]!.AsArray().Add("treeVersion");
+            meta["required"]!.AsArray().Add((JsonNode)"treeVersion");
             return schema;
         };
         return new JsonObject

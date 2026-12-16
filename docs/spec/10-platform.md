@@ -847,6 +847,7 @@ var rows = await (
   is pending, when queries read with the applied manifest: the generated reader reads the code's. It is read in
   memory, so a list that needs a few fields selects them with `Field`. A document keeps no reference to its DbContext
   and reads `Entry` after the context is disposed.
+- **Not with native AOT** ([02](02-architecture.md#native-aot)): the bridge builds types and queries at runtime.
 - **Not in the bridge:** previews, routes and URLs, reference expansion, field fallback and cache tags are the Query
   API's (`QueryEngine` in process, or HTTP). A page rendered from a bridge query has no cache tags to revalidate by,
   so the bridge suits the app's own screens, reports and APIs, and the Query API what the front end renders.

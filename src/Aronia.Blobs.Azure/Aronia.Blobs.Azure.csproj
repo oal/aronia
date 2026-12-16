@@ -3,6 +3,8 @@
     <RootNamespace>Aronia.Blobs.Azure</RootNamespace>
     <IsPackable>true</IsPackable>
     <Description>An Azure Blob Storage blob store for Aronia on Azure.Storage.Blobs: content-addressed blobs and transforms, streamed in and served with range reads, signed in with a connection string or the default Azure credential chain.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Aronia.Core/Aronia.Core.csproj" />

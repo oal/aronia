@@ -339,7 +339,7 @@ internal static class Conversation
         {
             if (text is { Length: > 0 })
             {
-                blocks.Add(TextBlock(text.ToString()));
+                blocks.Add((JsonNode)TextBlock(text.ToString()));
             }
             text = null;
         }
@@ -354,12 +354,12 @@ internal static class Conversation
                     Flush();
                     if (reasoning.AdditionalProperties?.ContainsKey(RedactedKey) == true)
                     {
-                        blocks.Add(new JsonObject { ["type"] = "redactedThinking", ["data"] = reasoning.ProtectedData ?? "" });
+                        blocks.Add((JsonNode)new JsonObject { ["type"] = "redactedThinking", ["data"] = reasoning.ProtectedData ?? "" });
                     }
                     else if (reasoning.ProtectedData is { Length: > 0 } signature)
                     {
                         // Thinking without a signature can't be sent back (the provider would refuse it): it is left out.
-                        blocks.Add(new JsonObject { ["type"] = "thinking", ["text"] = reasoning.Text, ["signature"] = signature });
+                        blocks.Add((JsonNode)new JsonObject { ["type"] = "thinking", ["text"] = reasoning.Text, ["signature"] = signature });
                     }
                     break;
                 case FunctionCallContent call:
@@ -373,7 +373,7 @@ internal static class Conversation
                         // The model's input didn't parse: the call is kept (the provider needs it answered) and answered with the error.
                         made[InputError] = bad.Message;
                     }
-                    blocks.Add(made);
+                    blocks.Add((JsonNode)made);
                     break;
             }
         }

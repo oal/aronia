@@ -4,6 +4,7 @@
     <IsPackable>true</IsPackable>
     <Description>Identity for Aronia: built-in users with passkeys (ASP.NET Core Identity's passkey support on Aronia's own store) and optional passwords, invitations and recovery by email (SMTP with MailKit), sign-in through OIDC providers with role mapping and just-in-time provisioning, and an OAuth 2.1 authorization server for MCP hosts and the CLI (authorization code with PKCE, Client ID Metadata Documents, refresh tokens with rotation and reuse detection, revocation, protected resource metadata) with a consent page.</Description>
     <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
