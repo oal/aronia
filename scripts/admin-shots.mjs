@@ -4361,8 +4361,9 @@ export async function m20dFlow({ browser, host, storageState, out, dev }) {
 
   // 3. The changeset's page: the change as its own row; published, a visitor can't read the pages.
   await a.page.goto(`${host}/admin/changesets/${membersOnly}`);
+  // A pattern, which minds the case: the row shows the group's key until the model's labels are read.
   const narrowRow = a.page.getByTestId("review-visibility");
-  await narrowRow.filter({ hasText: "Everyone → Members" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the changeset's page has no visibility row naming the group: ${await narrowRow.innerText().catch(() => "")}`));
+  await narrowRow.filter({ hasText: /Everyone → Members/ }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the changeset's page has no visibility row naming the group: ${await narrowRow.innerText().catch(() => "")}`));
   const narrowText = await narrowRow.innerText();
   if (!narrowText.includes("Everyone → Members") || !narrowText.includes("4 pages become readable only by Members")) fail(`the narrowing row: ${narrowText}`);
   if ((await narrowRow.getAttribute("data-widens")) !== null) fail("a narrowing is highlighted as a widening");
