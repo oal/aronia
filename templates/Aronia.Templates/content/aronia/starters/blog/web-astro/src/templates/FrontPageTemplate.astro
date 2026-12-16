@@ -1,0 +1,20 @@
+---
+// The front page. `editable` is what a click in the admin's preview pane opens. In the pane a text also carries invisible marks, so
+// clean a value (stegaClean) before comparing it, cutting it or using it as a key.
+import { editableFor } from "@aronia-cms/astro";
+import type { PageProps } from "../blog";
+import PostPages from "../components/PostPages.astro";
+import TagCloud from "../components/TagCloud.astro";
+
+type Props = PageProps<"frontPage">;
+
+const { entry } = Astro.props;
+const { name, heading, intro } = entry.fields;
+const editable = editableFor(Astro.locals.aronia.preview);
+---
+<header class="wrap intro">
+  <h1 {...editable(entry, "heading")}>{heading ?? name}</h1>
+  {intro !== null && <p {...editable(entry, "intro")}>{intro}</p>}
+</header>
+<PostPages lead />
+<TagCloud />

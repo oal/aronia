@@ -135,7 +135,7 @@ steps:
       category: { $key: outdoors }
       author: { $key: marcus }
       tags: [{ $key: walks }, { $key: winter }]
-      hero: { $asset: "@files/lake.jpg", alt: "Snow on a mountain ridge under moving clouds" }
+      hero: { $asset: "@files/lake.jpg", alt: "Snow on a mountain ridge under moving clouds", credit: "StockSnap", type: photo }
       body: { $markdown: "@texts/lake.md" }
   - create: post
     key: garlic
@@ -149,7 +149,7 @@ steps:
       category: { $key: garden }
       author: { $key: ida }
       tags: [{ $key: autumn }, { $key: beginners }, { $key: vegetables }]
-      hero: { $asset: "@files/garlic.jpg", alt: "Garlic bulbs and rosemary in a metal bowl" }
+      hero: { $asset: "@files/garlic.jpg", alt: "Garlic bulbs and rosemary in a metal bowl", credit: "StockSnap", type: photo }
       body: { $markdown: "@texts/garlic.md" }
   - create: post
     key: tomato
@@ -163,7 +163,7 @@ steps:
       category: { $key: garden }
       author: { $key: ida }
       tags: [{ $key: summer }, { $key: vegetables }]
-      hero: { $asset: "@files/tomato.jpg", alt: "Small tomatoes ripening on the vine" }
+      hero: { $asset: "@files/tomato.jpg", alt: "Small tomatoes ripening on the vine", credit: "StockSnap", type: photo }
       body: { $markdown: "@texts/tomato.md" }
   - create: post
     key: chisel
@@ -177,7 +177,7 @@ steps:
       category: { $key: workshop }
       author: { $key: marcus }
       tags: [{ $key: beginners }, { $key: hand-tools }]
-      hero: { $asset: "@files/chisel.jpg", alt: "A cluttered workshop lit by two lamps" }
+      hero: { $asset: "@files/chisel.jpg", alt: "A cluttered workshop lit by two lamps", credit: "StockSnap", type: photo }
       body: { $markdown: "@texts/chisel.md" }
   - create: post
     key: bench
@@ -204,7 +204,7 @@ steps:
       category: { $key: outdoors }
       author: { $key: marcus }
       tags: [{ $key: summer }, { $key: walks }]
-      hero: { $asset: "@files/clouds.jpg", alt: "Forested hills fading into haze" }
+      hero: { $asset: "@files/clouds.jpg", alt: "Forested hills fading into haze", credit: "StockSnap", type: photo }
       body: { $markdown: "@texts/clouds.md" }
   - create: post
     key: chair
@@ -218,7 +218,7 @@ steps:
       category: { $key: workshop }
       author: { $key: marcus }
       tags: [{ $key: hand-tools }, { $key: repairs }]
-      hero: { $asset: "@files/chair.jpg", alt: "A grey cat lying on a wooden chair" }
+      hero: { $asset: "@files/chair.jpg", alt: "A grey cat lying on a wooden chair", credit: "StockSnap", type: photo }
       body: { $markdown: "@texts/chair.md" }
   - create: post
     key: loaf
@@ -232,7 +232,7 @@ steps:
       category: { $key: kitchen }
       author: { $key: ida }
       tags: [{ $key: beginners }, { $key: bread }, { $key: winter }]
-      hero: { $asset: "@files/loaf.jpg", alt: "Flour-dusted loaves in a basket" }
+      hero: { $asset: "@files/loaf.jpg", alt: "Flour-dusted loaves in a basket", credit: "Markus Spiske, StockSnap", type: photo }
       body: { $markdown: "@texts/loaf.md" }
   - create: post
     key: pumpkin
@@ -246,7 +246,7 @@ steps:
       category: { $key: kitchen }
       author: { $key: ida }
       tags: [{ $key: autumn }, { $key: batch-cooking }]
-      hero: { $asset: "@files/pumpkin.jpg", alt: "Pumpkin soup with toasted seeds in a square blue bowl" }
+      hero: { $asset: "@files/pumpkin.jpg", alt: "Pumpkin soup with toasted seeds in a square blue bowl", credit: "Alan Levine, Flickr", type: photo }
       body: { $markdown: "@texts/pumpkin.md" }
   - create: post
     key: tent
@@ -260,5 +260,5 @@ steps:
       category: { $key: outdoors }
       author: { $key: marcus }
       tags: [{ $key: autumn }, { $key: beginners }, { $key: walks }]
-      hero: { $asset: "@files/tent.jpg", alt: "A tent lit from outside at dusk, below dark hills" }
+      hero: { $asset: "@files/tent.jpg", alt: "A tent lit from outside at dusk, below dark hills", credit: "StockSnap", type: photo }
       body: { $markdown: "@texts/tent.md" }

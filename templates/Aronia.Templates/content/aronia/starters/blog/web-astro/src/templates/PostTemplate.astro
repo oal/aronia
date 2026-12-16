@@ -1,0 +1,60 @@
+---
+// A post.
+import { editableFor, richTextSegments, stegaClean } from "@aronia-cms/astro";
+import Image from "@aronia-cms/astro/Image.astro";
+import { toPlainText } from "@aronia-cms/richtext";
+import { cardSelect, photo, type PageProps } from "../blog";
+import BoxView from "../components/BoxView.astro";
+import PostDate from "../components/PostDate.astro";
+import PostList from "../components/PostList.astro";
+
+type Props = PageProps<"post">;
+
+const { entry } = Astro.props;
+const { heading, summary, hero, body, publishedOn, category, tags, author } = entry.fields;
+const { client, preview } = Astro.locals.aronia;
+const editable = editableFor(preview);
+
+// At 220 words a minute, rounded up.
+const words = stegaClean(toPlainText(body)).split(/\s+/).filter(Boolean).length;
+const minutes = 1 + Math.floor(words / 220);
+
+// The newest others in the category.
+const { items } = category
+  ? await client.entries("post", { where: { category: category.id }, sort: ["-publishedOn"], limit: 4, select: cardSelect })
+  : { items: [] };
+const next = items.filter((post) => post.id !== entry.id).slice(0, 3);
+
+// A post's photo has what an image needs. Its other fields are read from the photo itself.
+const photos = hero && (await client.entries("photo", { where: { id: hero.id }, select: { credit: true } }));
+const credit = photos?.items[0]?.fields.credit;
+---
+<article>
+  <header class="text intro">
+    <p class="meta">
+      <a href={category?.sys.url}>{category?.sys.title}</a> · <PostDate value={publishedOn} />{author !== null && <> · {author.fields.name}</>} · {minutes} min read
+    </p>
+    <h1 {...editable(entry, "heading")}>{heading}</h1>
+    <p {...editable(entry, "summary")}>{summary}</p>
+  </header>
+  {hero !== null && (
+    <figure class="wrap hero" {...editable(entry, "hero")}>
+      <Image asset={hero} preset={photo} sizes="(min-width: 60rem) 57.5rem, 100vw" priority />
+      {credit && <figcaption>Photo: {credit}</figcaption>}
+    </figure>
+  )}
+  <div class="text body">
+    {/* <RichText> does this for a text alone; a box also needs the post, to be editable in preview. */}
+    {richTextSegments(body).map((part) => (part.kind === "component" ? <BoxView post={entry} node={part.node} /> : <Fragment set:html={part.html} />))}
+  </div>
+  <footer class="text">
+    {tags.length > 0 && <p class="row tags">Tagged {tags.map((tag) => <a href={tag.sys.url}>{tag.sys.title}</a>)}</p>}
+    {author?.fields.bio && <p class="author">{author.fields.bio}</p>}
+  </footer>
+</article>
+{next.length > 0 && (
+  <section>
+    <h2 class="wrap next-title">Read next</h2>
+    <PostList posts={next} />
+  </section>
+)}

@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:4a7c30048ec8f01a797f8869058b0bcd95873adc0100f3f9a9b7db163adc2864",
+  "hash": "sha256:c8cf97279cb812813d06f4a523d4aef5622c63023f21dbddac61cfe60fa37181",
   "sites": [
     {
       "id": "main",
@@ -217,51 +217,6 @@
       ]
     },
     {
-      "key": "image",
-      "name": "Image",
-      "kind": "asset",
-      "localized": true,
-      "titleField": "alt",
-      "route": null,
-      "assetKind": "image",
-      "fields": [
-        {
-          "key": "blob",
-          "kind": "blob",
-          "format": null,
-          "required": false,
-          "nullable": true,
-          "localized": false,
-          "default": null,
-          "constraints": {},
-          "builtIn": false
-        },
-        {
-          "key": "alt",
-          "kind": "text",
-          "format": null,
-          "required": false,
-          "nullable": true,
-          "localized": true,
-          "default": null,
-          "constraints": {},
-          "builtIn": false,
-          "label": "Alt text"
-        },
-        {
-          "key": "caption",
-          "kind": "text",
-          "format": null,
-          "required": false,
-          "nullable": true,
-          "localized": true,
-          "default": null,
-          "constraints": {},
-          "builtIn": false
-        }
-      ]
-    },
-    {
       "key": "menu",
       "name": "Menu",
       "kind": "entry",
@@ -415,6 +370,57 @@
       ]
     },
     {
+      "key": "photo",
+      "name": "Photo",
+      "kind": "asset",
+      "localized": true,
+      "titleField": "alt",
+      "route": null,
+      "assetKind": "image",
+      "label": "Photo",
+      "fields": [
+        {
+          "key": "blob",
+          "kind": "blob",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "alt",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Alt text",
+          "description": "What the photo shows, for people who can't see it."
+        },
+        {
+          "key": "credit",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 120
+          },
+          "builtIn": false,
+          "label": "Credit",
+          "description": "Who took it, shown below the photo on a post."
+        }
+      ]
+    },
+    {
       "key": "post",
       "name": "Post",
       "kind": "page",
@@ -477,7 +483,7 @@
           "default": null,
           "constraints": {},
           "builtIn": false,
-          "targets": ["image"],
+          "targets": ["photo"],
           "label": "Photo",
           "description": "Optional. A post without one shows its summary in lists instead."
         },

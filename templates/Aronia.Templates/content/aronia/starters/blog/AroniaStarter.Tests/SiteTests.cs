@@ -1,9 +1,13 @@
 using System.Text.Json.Nodes;
 using Aronia;
 using Aronia.Jobs;
+//#if (razor)
 using Aronia.Razor;
+//#endif
 using Aronia.Testing;
+//#if (razor)
 using AroniaStarter.Cms;
+//#endif
 using AroniaStarter.Cms.Reactions;
 using AroniaStarter.Model;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,6 +22,20 @@ public sealed class SiteTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    [Fact]
+    public async Task A_post_resolves_on_the_query_api_with_its_category()
+    {
+        await using var host = await AroniaTestHost.StartAsync<StarterModel>(cms => cms.AddSite<MainSite>());
+        var home = await PublishAsync(host, new FrontPage { Name = "Test blog" }, "home");
+        var kitchen = await PublishAsync(host, new Category { Heading = "Kitchen" }, "kitchen", home);
+        await PublishAsync(host, new Post { Heading = "A loaf", Summary = "It rises.", PublishedOn = new(2027, 2, 1), Category = kitchen }, "a-loaf");
+
+        var resolved = JsonNode.Parse(await host.Query.GetStringAsync(new Uri("sites/main/resolve?path=/posts/a-loaf", UriKind.Relative), Ct))!;
+        Assert.Equal("A loaf", (string?)resolved["entry"]!["fields"]!["heading"]);
+        Assert.Equal(kitchen.ToString(), (string?)resolved["entry"]!["fields"]!["category"]!["id"]);
+    }
+
+//#if (razor)
     [Fact]
     public async Task A_post_is_on_the_front_page_and_in_its_category_and_tag_only()
     {
@@ -54,6 +72,7 @@ public sealed class SiteTests
         Assert.Contains("<time datetime=\"2027-02-01\">1 February 2027</time>", page, StringComparison.Ordinal);
     }
 
+//#endif
     [Fact]
     public async Task Publishing_a_post_queues_the_announcement_job_with_its_paths()
     {
@@ -82,10 +101,12 @@ public sealed class SiteTests
         await host.PublishAsync(created.Entry.Id);
         return created.Entry.Id;
     }
+//#if (razor)
 
     private static async Task<string> GetAsync(AroniaTestHost host, string path)
     {
         using var visitor = new HttpClient(host.CreateHandler()) { BaseAddress = new Uri("http://localhost/") };
         return await visitor.GetStringAsync(new Uri(path, UriKind.Relative), Ct);
     }
+//#endif
 }

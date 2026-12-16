@@ -1,0 +1,33 @@
+---
+// Posts, newest first, a page at a time: ?after= holds the cursor of the page before. Cursors stay right while posts are
+// published; one that isn't valid is the site's 404 page (middleware.ts).
+import type { Where } from "@aronia-cms/client";
+import type { Schema } from "../aronia.gen";
+import { cardSelect } from "../blog";
+import PostList from "./PostList.astro";
+
+interface Props {
+  /** Which posts: { category: id }. Default: all of them. */
+  where?: Where<Schema, "post">;
+  /** Whether the newest post is shown larger, on the first page. */
+  lead?: boolean;
+}
+
+const { where = {}, lead = false } = Astro.props;
+const after = Astro.url.searchParams.get("after");
+const isLead = lead && !after;
+const { items, next } = await Astro.locals.aronia.client.entries("post", {
+  where,
+  sort: ["-publishedOn"],
+  limit: isLead ? 7 : 9,
+  select: cardSelect,
+  ...(after ? { cursor: after } : {}),
+});
+---
+{items.length === 0 ? <p class="wrap muted empty">Nothing here yet.</p> : <PostList posts={items} lead={isLead} />}
+{items.length > 0 && (after || next) && (
+  <nav class="wrap row pager" aria-label="Pages">
+    {after && <a href={Astro.url.pathname}>Newest posts</a>}
+    {next && <a class="next" href={`?after=${encodeURIComponent(next)}`}>Older posts</a>}
+  </nav>
+)}

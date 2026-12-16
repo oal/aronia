@@ -28,6 +28,10 @@
     {
         <figure class="wrap hero" @attributes="Edit(p => p.Hero)">
             <Picture Source="Entry.Hero" Preset="photo" Sizes="(min-width: 60rem) 57.5rem, 100vw" Priority />
+            @if (_credit is not null)
+            {
+                <figcaption>Photo: @_credit</figcaption>
+            }
         </figure>
     }
     <RichTextView Value="Entry.Body" Field="@nameof(Post.Body)" Class="text body" />
@@ -58,6 +62,7 @@
 
 @code {
     private IReadOnlyList<EntryRead<Post>> _next = [];
+    private string? _credit;
 
     /// <summary>At 220 words a minute, rounded up.</summary>
     private int Minutes => 1 + Entry.Body.ToPlainText().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length / 220;
@@ -67,6 +72,9 @@
         // The newest others in the category.
         var posts = await Site.Query<Post>().Where(p => p.Category, Entry.Category).OrderByDescending(p => p.PublishedOn).Take(4).ToListAsync();
         _next = [.. posts.Where(p => p.Id != Page!.Page.Id).Take(3)];
+
+        // A post's photo has what an image needs. Its other fields are read from the photo itself.
+        _credit = Entry.Hero is null ? null : (await Site.EntryAsync<Photo>(Entry.Hero.Id))?.Entry.Credit;
     }
 
     /// <summary>What the page is about, for search engines: only what it shows. Empty values are left out.</summary>
