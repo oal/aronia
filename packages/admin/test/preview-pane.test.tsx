@@ -9,7 +9,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accessOf, axeViolations, fakeHost, renderAt, type Call, type Json } from "./harness.js";
-import { focusTarget, markTarget } from "../src/editor/EntryEditor.js";
+import { markTarget } from "../src/editor/EntryEditor.js";
+import { focusTarget } from "../src/editor/focusTarget.js";
 import { PreviewChannel, previewLink, SLOT_CLAIM_MS, SLOT_SETTLE_MS, SLOT_STORAGE_KEY, TAB_SLOT, TabSlot, tabSlot, type SlotChannel, type SlotPage } from "../src/editor/preview/link.js";
 
 const BASE = "/api/authoring/v1";

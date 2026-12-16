@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useApp } from "../../app.js";
 import type { PreviewPlace } from "../../api.js";
-import { DEVICE_PIXELS, TAB_SLOT, previewLink, readPreviewMessage, samePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel } from "./link.js";
+import { DEVICE_PIXELS, TAB_SLOT, previewLink, readPreviewMessage, samePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate } from "./link.js";
 
 const DEVICE_KEY = "aronia:preview-device";
 
@@ -112,6 +112,8 @@ export interface PreviewFrameOptions {
   onPageLoad?: () => void;
   /** The region pointed at while pointing (`channel.point(true)`), or null when the overlay ended pointing itself. */
   onPoint?: (focus: FocusRequest | null) => void;
+  /** Where the open field's region is (`channel.opened`), or how the person left it on the page (M23). */
+  onRegion?: (region: RegionUpdate) => void;
 }
 
 /**
@@ -119,7 +121,7 @@ export interface PreviewFrameOptions {
  * ref the iframe takes, Reload and the link for a new tab. A new token keeps the page the frame shows; a new `start`
  * the frame already shows (the person went there, and the caller followed) keeps the frame as it is.
  */
-export function usePreviewFrame({ channel, template, site, changeset, linkLocale, start, startPending = false, onFocus, onFollow, onShowing, fields = null, onEdit, onPageLoad, onPoint }: PreviewFrameOptions) {
+export function usePreviewFrame({ channel, template, site, changeset, linkLocale, start, startPending = false, onFocus, onFollow, onShowing, fields = null, onEdit, onPageLoad, onPoint, onRegion }: PreviewFrameOptions) {
   const { resolvePreview } = useApp();
   const token = usePreviewToken(site, changeset);
   const [showing, setShowing] = useState<string | null>(null);
@@ -162,6 +164,8 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
   onPageLoadRef.current = onPageLoad;
   const onPointRef = useRef(onPoint);
   onPointRef.current = onPoint;
+  const onRegionRef = useRef(onRegion);
+  onRegionRef.current = onRegion;
 
   // A new link loads a new page: linked again once its overlay says it is listening. The first `ready` after it is the
   // frame's own load (wherever the site took it), never a page to follow.
@@ -205,6 +209,9 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
         onPageLoadRef.current?.();
         onShowingRef.current?.(message.path, own);
         if (!own && before !== null && !samePath(before, message.path)) follow(message.path);
+      } else if (message?.kind === "region") {
+        // Only where something is, and how the person left it: at most a field open over the page closes, its changes kept.
+        onRegionRef.current?.(message.region);
       } else if (message?.kind === "point") {
         if (!message.on && channel.pointing) {
           channel.pointEnded();
@@ -221,8 +228,9 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
       } else if (message?.kind === "focus" && activated(channel.element)) {
         window.clearTimeout(focusLater);
         const focus = message.focus;
-        // A field the page can edit in place (the overlay edits, and the field was offered to it).
-        if (channel.allowsEdit({ ...focus, value: "", phase: "start" })) focusLater = window.setTimeout(() => onFocusRef.current(focus), DOUBLE_CLICK_MS);
+        // The field itself was asked for (its double-click or key press): at once, whatever its first click waited for.
+        // Otherwise a field the page can edit in place (the overlay edits, and the field was offered to it).
+        if (!focus.open && channel.allowsEdit({ ...focus, value: "", phase: "start" })) focusLater = window.setTimeout(() => onFocusRef.current(focus), DOUBLE_CLICK_MS);
         else onFocusRef.current(focus);
       } else if (message?.kind === "edit" && channel.allowsEdit(message.edit)) {
         // A double-click started an edit in place: its first click's focus is dropped.
