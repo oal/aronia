@@ -182,8 +182,10 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
   const onKeyDown = (event: KeyboardEvent) => {
     const at = event.target as HTMLElement;
     // Something inside that is open takes Escape first: a menu or picker (drawn outside the surface), a list of
-    // suggestions, the formatting toolbar, a composition.
-    if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || !root.current?.contains(at) || at.matches("[role=combobox][aria-expanded=true]")) {
+    // suggestions, the formatting toolbar, a composition. The formatted text itself has no use for it, though its editor
+    // always prevents the browser's.
+    const taken = event.defaultPrevented && !at.matches(".ProseMirror");
+    if (event.key !== "Escape" || taken || event.nativeEvent.isComposing || !root.current?.contains(at) || at.matches("[role=combobox][aria-expanded=true]")) {
       if (event.key !== "Escape" && event.key !== "Tab") typed.current = true;
       return;
     }
@@ -195,8 +197,9 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
   // The region stays outlined on the page, which says where it is as it moves.
   const { path: regionPath, locale: regionLocale } = open.region;
   useEffect(() => {
-    channel.highlight({ entry, path: regionPath });
+    // Opened first: the page doesn't scroll to a region that shows, which would move it under its field.
     channel.opened({ entry, locale: regionLocale, path: regionPath });
+    channel.highlight({ entry, path: regionPath });
     return () => {
       channel.opened(null);
       channel.highlight({ entry: null });
@@ -338,7 +341,7 @@ function Saving({ state, said }: { state: "saving" | "saved" | "unsaved" | "atte
 }
 
 /** What Escape asks when something was changed, in place of the surface's buttons: the changes are in the draft already. */
-function Question({ onKeep, onUndo, onGoOn }: { onKeep: () => void; onUndo: () => void; onGoOn: () => void }) {
+export function Question({ onKeep, onUndo, onGoOn }: { onKeep: () => void; onUndo: () => void; onGoOn: () => void }) {
   const { t } = useI18n();
   const keep = useRef<HTMLButtonElement>(null);
   useEffect(() => keep.current?.focus(), []);

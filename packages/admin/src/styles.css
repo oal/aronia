@@ -5141,6 +5141,7 @@ a.editor-layer:hover {
 }
 .field-surface-editor {
   flex: none;
+  margin-block: -5px;
 }
 .field-surface-body {
   flex: 1 1 auto;
@@ -5182,6 +5183,26 @@ a.editor-layer:hover {
 }
 .field-surface-rows[data-one] > .form-fields > div > .form-field > .form-field-head:not(:has(.field-shared, .field-visibility, .field-readonly)) {
   position: absolute;
+}
+/* Without the label before it, the globe says what it means. */
+.field-surface-rows[data-one] > .form-fields > div > .form-field > .form-field-head > .field-shared {
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: var(--text-xs);
+}
+.field-surface-rows[data-one] > .form-fields > div > .form-field > .form-field-head > .field-shared > .visually-hidden {
+  position: static !important;
+  margin: 0;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip: auto;
+  clip-path: none;
+  white-space: normal;
+}
+.field-surface-rows[data-one] > .form-fields > div > .form-field > .field-shared-hint {
+  display: none;
 }
 .field-surface-foot {
   display: flex;
@@ -5341,9 +5362,15 @@ a.editor-layer:hover {
 .field-drawer .field-surface-crumb {
   min-height: 32px;
 }
+.field-drawer .field-surface-editor {
+  margin-block: 0;
+}
 .field-drawer .field-surface-saving {
-  min-height: 1.4em;
   font-size: var(--text-xs);
+}
+/* The three answers fit a phone's width in one row. */
+.field-drawer .field-surface-answers .button {
+  padding-inline: var(--space-2);
 }
 .field-drawer .field-surface-foot {
   padding-bottom: calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
