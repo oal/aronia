@@ -1,6 +1,7 @@
 import { unwrap } from "@aronia-cms/client";
 import { escapeText } from "@aronia-cms/richtext";
 import { stegaClean } from "@aronia-cms/tanstack-start";
+import { setResponseHeader } from "@tanstack/react-start/server";
 import { withRequest } from "@aronia-cms/tanstack-start/server";
 import { cms } from "./cms";
 
@@ -8,6 +9,8 @@ import { cms } from "./cms";
 export function feedResponse(request: Request): Promise<Response> {
   return withRequest(cms, async (client) => {
     const site = await client.site();
+    // Without an origin (Sites in the host's configuration) links follow the address asked for, which no other visitor may be given.
+    if (site.origin === null) setResponseHeader("Cache-Control", "no-store");
     const read = await client.batch({
       front: client.q.entries("frontPage", { limit: 1 }),
       posts: client.q.entries("post", { sort: ["-publishedOn"], limit: 20, select: { heading: true, summary: true, publishedOn: true, category: true } }),

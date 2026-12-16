@@ -29,11 +29,12 @@
 #  10. The blog starter (`--starter blog`) with each front end, Razor, TanStack Start and Astro: built with zero warnings and a
 #      current manifest, types and skill, tested, then under aronia dev with the same checks for all three: the seeded front page with
 #      its photos and older posts, a post with its box, a category, a tag, search, the feed, the 404 page and preview, with no error in
-#      the log. ARONIA_E2E_TPL_ONLY=blog runs this pass alone; blog-razor, blog-tanstack, blog-astro or blog-none one of them.
+#      the log. The built TanStack Start and Astro servers then run in production: a cached category that publishing a post purges, a
+#      feed no forged host gets into, and a 404 page from a CMS with nothing published. ARONIA_E2E_TPL_ONLY=blog runs this pass alone; blog-razor, blog-tanstack, blog-astro or blog-none one of them.
 #  11. Tear everything down: the AppHost (which stops its containers and processes), the data volume, user secrets.
 #
 # Needs: podman (or docker), dotnet, node, npm, pnpm, curl. The ports the template uses (5180, 5181, 15180, 19180,
-# 20180) and the Astro production server's (5182) must be free; ARONIA_E2E_TPL_{CMS,WEB,DASHBOARD,ASTRO}_PORT move them. ARONIA_E2E_SKIP_TESTS=1 skips the project's
+# 20180) and the production servers' (5182, and 5183 for a stand-in CMS) must be free; ARONIA_E2E_TPL_{CMS,WEB,DASHBOARD,ASTRO}_PORT move them. ARONIA_E2E_SKIP_TESTS=1 skips the project's
 # tests. ARONIA_E2E_UPDATE=1 writes the starters' skills, and the blog's manifest, back into the template when they changed. ARONIA_E2E_ASPIRE names
 # an Aspire CLI (`dotnet tool install Aspire.Cli --tool-path …`): the AppHost then starts with `aspire run --detach` and
 # stops with `aspire stop`; without it, the built AppHost runs directly (what `aspire run` and `dotnet run` start).
@@ -483,12 +484,13 @@ blog_pass() {
   expect_contains "$WORK/blog-older.html" "/posts/a-bench-from-one-plank" "older posts are a cursor away, a post without a photo among them"
   expect_status 404 "$site/?after=nonsense" "$WORK/blog-cursor.html"
   expect_status 200 "$site/posts/the-loaf-that-survives-a-busy-week" "$WORK/blog-post.html"
-  expect_contains "$WORK/blog-post.html" "500 g strong flour" "a post renders, with the box in its text"
-  expect_contains "$WORK/blog-post.html" "alt=\"Flour-dusted loaves in a basket\"" "its photo has its text alternative"
-  sed 's/<!-- -->//g' "$WORK/blog-post.html" >"$WORK/blog-post-text.html"
+  # Without scripts (TanStack Start sends what it loaded in one too) and React's comments between texts: what is rendered.
+  perl -0pe 's/<script\b.*?<\/script>//gs; s/<!-- -->//g' "$WORK/blog-post.html" >"$WORK/blog-post-text.html"
+  expect_contains "$WORK/blog-post-text.html" "500 g strong flour" "a post renders, with the box in its text"
+  expect_contains "$WORK/blog-post-text.html" "alt=\"Flour-dusted loaves in a basket\"" "its photo has its text alternative"
   expect_contains "$WORK/blog-post-text.html" "<figcaption>Photo: Markus Spiske, StockSnap</figcaption>" "and its credit"
   expect_contains "$WORK/blog-post.html" "\"@type\":\"BlogPosting\"" "its head has its structured data"
-  expect_contains "$WORK/blog-post.html" "/posts/three-soups-from-one-pumpkin" "its category's other post is under Read next"
+  expect_contains "$WORK/blog-post-text.html" "/posts/three-soups-from-one-pumpkin" "its category's other post is under Read next"
   expect_status 200 "$site/kitchen" "$WORK/blog-category.html"
   [[ "$(grep -o '<article class="post' "$WORK/blog-category.html" | wc -l)" == 2 ]] || fail "the category doesn't list its two posts"
   expect_status 200 "$site/tags/walks" "$WORK/blog-tag.html"
@@ -517,13 +519,46 @@ blog_pass() {
   grep -qE "<h2 [^>]*data-aronia=[^>]*>What you need" "$WORK/blog-preview-post.html" || fail "in preview the box in a post's text has no editable attributes"
   ok "in preview a list shows the draft, and a post's box can be edited on the page"
   check_skill "$project" Acme.Blog starters/blog/.claude/skills/aronia
+  if [[ "$frontend" != razor ]]; then
+    # The built server (npm start) keeps a page cache, which a publish purges for the lists a post is in.
+    local prod="http://localhost:$ASTRO_PROD_PORT" secret server stub
+    (cd "$project" && dotnet aronia webhooks create production --url "$prod/__aronia/revalidate" --kind revalidate) >"$WORK/blog-webhook.json"
+    secret="$(json '$.data.secret' <"$WORK/blog-webhook.json")"
+    server=(node ./dist/server/entry.mjs)
+    [[ "$frontend" == tanstack ]] && server=(node ./node_modules/srvx/bin/srvx.mjs serve --prod --entry ./dist/server/server.js --static ../client)
+    (cd "$project/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="$CMS" ARONIA_REVALIDATE_SECRET="$secret" "${server[@]}") >"$WORK/blog-production.log" 2>&1 &
+    ASTRO_PROD_PID=$!
+    for _ in $(seq 1 60); do curl -fsS -o /dev/null "$prod/workshop" 2>/dev/null && break; kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/blog-production.log" >&2; fail "the blog's production server exited"; }; sleep 0.5; done
+    curl -fsS -D "$WORK/blog-prod.headers" -o "$WORK/blog-prod.html" "$prod/workshop" || { tail -30 "$WORK/blog-production.log" >&2; fail "the blog's production server doesn't answer"; }
+    grep -qi "^x-aronia-cache: hit" "$WORK/blog-prod.headers" || { cat "$WORK/blog-prod.headers" >&2; fail "the blog's production server doesn't cache a category"; }
+    curl -fsS -D "$WORK/blog-prod-feed.headers" -o "$WORK/blog-prod-feed.xml" -H "Host: other.example" "$prod/feed.xml?z=1"
+    curl -fsS -o "$WORK/blog-prod-feed.xml" "$prod/feed.xml?z=1"
+    ! grep -q "other.example" "$WORK/blog-prod-feed.xml" || fail "the feed was cached with another request's host in its links"
+    file="$(cd "$project" && dotnet aronia cs publish "$changeset" 2>/dev/null | json '$.error.details.confirmToken')" || true
+    (cd "$project" && dotnet aronia cs publish "$changeset" --confirm "$file") >/dev/null
+    for _ in $(seq 1 60); do curl -fsS -o "$WORK/blog-prod.html" "$prod/workshop" && grep -q ">A drafted summary.<" "$WORK/blog-prod.html" && break; sleep 0.5; done
+    expect_contains "$WORK/blog-prod.html" ">A drafted summary.<" "the production server caches a category, and publishing a post purges it"
+    kill "$ASTRO_PROD_PID" 2>/dev/null; wait "$ASTRO_PROD_PID" 2>/dev/null || true
+    # Before anything is published there is no tree, which every page's menu is read from: a CMS that has nothing yet.
+    ASTRO_PROD_PID=""
+    node -e 'require("http").createServer((q, r) => { r.writeHead(404, { "content-type": "application/problem+json" }); r.end(JSON.stringify({ title: "Not found", status: 404, code: "not_found" })); }).listen(+process.argv[1], "localhost"); setTimeout(() => process.exit(), 60000)' "$((ASTRO_PROD_PORT + 1))" &
+    stub=$!
+    (cd "$project/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="http://localhost:$((ASTRO_PROD_PORT + 1))" "${server[@]}") >"$WORK/blog-production.log" 2>&1 &
+    ASTRO_PROD_PID=$!
+    for _ in $(seq 1 60); do curl -sS -o /dev/null "$prod/" 2>/dev/null && break; sleep 0.5; done
+    expect_status 404 "$prod/" "$WORK/blog-empty.html"
+    expect_contains "$WORK/blog-empty.html" "<h1>Page not found</h1>" "before anything is published the front page is the 404 page"
+    kill "$stub" "$ASTRO_PROD_PID" 2>/dev/null; wait "$ASTRO_PROD_PID" 2>/dev/null || true
+    ASTRO_PROD_PID=""
+  fi
   if [[ -n "${ARONIA_E2E_TPL_HOLD:-}" ]]; then echo "  (holding the blog at $site until $ARONIA_E2E_TPL_HOLD is gone)"; while [[ -e "$ARONIA_E2E_TPL_HOLD" ]]; do sleep 1; done; fi
   kill -TERM "$DEV_PID"
   for _ in $(seq 1 60); do kill -0 "$DEV_PID" 2>/dev/null || break; sleep 1; done
   kill -0 "$DEV_PID" 2>/dev/null && fail "aronia dev didn't stop (blog)"
   DEV_PID=""
   ! grep -qE "(^| )(fail|crit): " "$WORK/dev-blog.log" || { grep -E -A4 "(^| )(fail|crit): " "$WORK/dev-blog.log" | head -40 >&2; fail "the host logged errors (blog)"; }
-  ok "nothing failed in the host's log"
+  ! grep -qE '^\[web\].*("level":"error"|Error)' "$WORK/dev-blog.log" || { grep -E -A4 '^\[web\].*("level":"error"|Error)' "$WORK/dev-blog.log" | head -40 >&2; fail "the $frontend front end logged errors (blog)"; }
+  ok "nothing failed in the host's log or the front end's"
   "$CONTAINER_CLI" rm -f "$BLOG_CONTAINER" >/dev/null 2>&1
   "$CONTAINER_CLI" volume rm -f "$BLOG_CONTAINER-pgdata" >/dev/null 2>&1 || true
 }

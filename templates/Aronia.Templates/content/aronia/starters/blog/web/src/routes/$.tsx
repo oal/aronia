@@ -4,9 +4,6 @@ import type { Schema } from "../aronia.gen";
 import { resolvePage } from "../server/page";
 import { templates } from "../templates";
 
-/** The blog's name for search engines; visitors see the front page's Name. Change both. */
-const siteName = "Loose Ends";
-
 /**
  * Every address that is an entry's (docs/spec/07-frontend.md#routing-one-catch-all-route): resolve the path through the Query
  * API, then render the template for the entry's type.
@@ -19,6 +16,7 @@ export const Route = createFileRoute("/$")({
   head: ({ loaderData }) => {
     if (!loaderData) return {};
     const { page, site, preview } = loaderData;
+    const siteName = page.entry.type === "frontPage" ? page.entry.fields.name : null; // search engines read it on the front page
     return seoHead(page, { ...pageHead<Schema>(templates, page), site, siteName, noIndex: preview !== null });
   },
   component: CatchAll,
