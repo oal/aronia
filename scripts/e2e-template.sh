@@ -171,6 +171,7 @@ done
 "$CONTAINER_CLI" container exists "$ASTRO_CONTAINER" 2>/dev/null && fail "the container $ASTRO_CONTAINER exists already"
 "$CONTAINER_CLI" volume exists "$RAZOR_VOLUME" 2>/dev/null && fail "the volume $RAZOR_VOLUME exists already"
 "$CONTAINER_CLI" container exists "$RAZOR_CONTAINER" 2>/dev/null && fail "the container $RAZOR_CONTAINER exists already"
+"$CONTAINER_CLI" volume exists "$BLOG_CONTAINER-pgdata" 2>/dev/null && fail "the volume $BLOG_CONTAINER-pgdata exists already"
 "$CONTAINER_CLI" container exists "$BLOG_CONTAINER" 2>/dev/null && fail "the container $BLOG_CONTAINER exists already"
 
 rm -rf "$WORK"
@@ -405,7 +406,7 @@ expect_status() {
 
 blog_pass() {
   step "dotnet new aronia -n Acme.Blog --starter blog --skill: the blog starter"
-  local project="$WORK/Acme.Blog" file next image blog="$ROOT/templates/Aronia.Templates/content/aronia/starters/blog"
+  local project="$WORK/Acme.Blog" file next image changeset token blog="$ROOT/templates/Aronia.Templates/content/aronia/starters/blog"
   dotnet new aronia -n Acme.Blog --starter blog --skill --cms-port "$CMS_PORT" -o "$project" --debug:custom-hive "$WORK/hive" >"$WORK/new-blog.log" 2>&1 || { cat "$WORK/new-blog.log" >&2; fail "dotnet new aronia --starter blog failed"; }
   expect_contains "$WORK/new-blog.log" "rendered by the host itself, with Razor" "--starter blog without --frontend razor says what renders it"
   for file in Acme.Blog.Cms/BlogEndpoints.cs Acme.Blog.Cms/Templates/PostTemplate.razor Acme.Blog.Cms/wwwroot/site.css Acme.Blog.Model/Post.cs seed/files/loaf.jpg seed/texts/loaf.md .claude/skills/aronia/SKILL.md; do
@@ -461,6 +462,9 @@ blog_pass() {
   for _ in $(seq 1 60); do expect_status 200 "/search?q=sourdough" "$WORK/blog-search.html"; grep -q "1 post found" "$WORK/blog-search.html" && break; sleep 1; done
   expect_contains "$WORK/blog-search.html" "/posts/the-loaf-that-survives-a-busy-week" "search finds a post by its text"
   expect_status 200 /search "$WORK/blog-search-empty.html"
+  expect_status 200 "/search?q=%00" "$WORK/blog-search-nul.html"
+  expect_status 200 "/search?q=$(printf 'a%.0s' $(seq 1 99))%F0%9F%8D%9E" "$WORK/blog-search-long.html"
+  expect_contains "$WORK/blog-search-long.html" "Nothing matches that" "a search no form sends finds nothing, and doesn't fail"
   expect_status 200 /about "$WORK/blog-about.html"
   expect_status 404 /no-such-page "$WORK/blog-missing.html"
   expect_contains "$WORK/blog-missing.html" "<h1>Page not found</h1>" "a missing path is a 404 rendered by NotFoundPage"
@@ -468,13 +472,22 @@ blog_pass() {
   [[ "$(grep -c "<item>" "$WORK/blog-feed.xml")" == 10 ]] || fail "the feed doesn't have the ten posts"
   expect_contains "$WORK/blog-feed.xml" "<link>$CMS/posts/the-loaf-that-survives-a-busy-week</link>" "the feed has the posts, with absolute links"
   (cd "$project" && dotnet aronia login) >"$WORK/login-blog.json" || fail "aronia login failed (blog)"
+  file="$(curl -fsS "$CMS/api/query/v1/sites/main/resolve?path=/posts/a-bench-from-one-plank" | json '$.entry.id')"
+  changeset="$(cd "$project" && dotnet aronia cs new "Blog preview" | json '$.data.id ?? $.data.changeset.id')"
+  (cd "$project" && dotnet aronia set "$file" summary="A drafted summary." --changeset "$changeset") >/dev/null
+  token="$(cd "$project" && dotnet aronia cs preview "$changeset" | json '$.data.token')"
+  curl -fsS -o "$WORK/blog-preview.html" -H "Cookie: aronia_preview=$token" "$CMS/workshop"
+  grep -qE "data-aronia=\"$file:en:summary\"[^>]*>A drafted summary\." "$WORK/blog-preview.html" || { grep -o '<p class="no-image.*' "$WORK/blog-preview.html" | head -2 >&2; fail "in preview a list doesn't show the draft with editable attributes"; }
+  curl -fsS -o "$WORK/blog-preview-post.html" -H "Cookie: aronia_preview=$token" "$CMS/posts/a-bench-from-one-plank"
+  grep -qE "<h2 id=\"box-materials\" data-aronia=" "$WORK/blog-preview-post.html" || fail "in preview the box in a post's text has no editable attributes"
+  ok "in preview a list shows the draft, and a post's box can be edited on the page"
   check_skill "$project" Acme.Blog starters/blog/.claude/skills/aronia
   if [[ -n "${ARONIA_E2E_TPL_HOLD:-}" ]]; then echo "  (holding the blog at $CMS until $ARONIA_E2E_TPL_HOLD is gone)"; while [[ -e "$ARONIA_E2E_TPL_HOLD" ]]; do sleep 1; done; fi
   kill -TERM "$DEV_PID"
   for _ in $(seq 1 60); do kill -0 "$DEV_PID" 2>/dev/null || break; sleep 1; done
   kill -0 "$DEV_PID" 2>/dev/null && fail "aronia dev didn't stop (blog)"
   DEV_PID=""
-  ! grep -qE "^(fail|crit):| fail: " "$WORK/dev-blog.log" || { grep -E -A4 "^(fail|crit):| fail: " "$WORK/dev-blog.log" | head -40 >&2; fail "the host logged errors (blog)"; }
+  ! grep -qE "(^| )(fail|crit): " "$WORK/dev-blog.log" || { grep -E -A4 "(^| )(fail|crit): " "$WORK/dev-blog.log" | head -40 >&2; fail "the host logged errors (blog)"; }
   ok "nothing failed in the host's log"
   "$CONTAINER_CLI" rm -f "$BLOG_CONTAINER" >/dev/null 2>&1
   "$CONTAINER_CLI" volume rm -f "$BLOG_CONTAINER-pgdata" >/dev/null 2>&1 || true

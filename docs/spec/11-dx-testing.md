@@ -53,6 +53,8 @@ Example/
     search page only, so other pages don't pay for it.
   - The seed's photos are CC0; `seed/files/CREDITS.md` names their sources. The font, Instrument Sans, is under the Open Font License,
     whose text is beside it.
+  - A project whose name ends in one of the model's types (`Acme.Post`, `Acme.Tag`, `Category`, `Page`) doesn't compile, as its namespace
+    hides the type. The front page is `FrontPage` so that `Acme.Blog` does.
 - As built (M10-C1): `--frontend astro` writes `web/` as the Astro starter instead (the template's `web-astro/`,
   renamed): `output: "server"` on `@astrojs/node` (`npm run build && npm start`), `src/middleware.ts` exporting
   `aroniaMiddleware(cms)`, the catch-all `src/pages/[...path].astro` (`resolvePage`, the template registry,

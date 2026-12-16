@@ -5,12 +5,12 @@
 <header class="wrap intro">
     <h1>Search</h1>
     <form action="/search" role="search">
-        <input type="search" name="q" value="@Query" maxlength="100" aria-label="Search posts" />
+        <input type="search" name="q" value="@Query" maxlength="@MaxLength" aria-label="Search posts" />
         <button>Search</button>
     </form>
     @if (_posts is not null)
     {
-        <p role="status">@(_posts.Count switch { 0 => "Nothing matches that. Try another word, or a tag.", 1 => "1 post found.", var n => $"{n} posts found." })</p>
+        <p role="status">@(_more ? $"The {_posts.Count} best matches." : _posts.Count switch { 0 => "Nothing matches that. Try another word, or a tag.", 1 => "1 post found.", var n => $"{n} posts found." })</p>
     }
 </header>
 @if (_posts is { Count: > 0 })
@@ -20,7 +20,10 @@
 <TagCloud />
 
 @code {
+    private const int MaxLength = 100;
+
     private IReadOnlyList<EntryRead<Post>>? _posts;
+    private bool _more;
 
     /// <summary>What to search for: the address's <c>q</c>.</summary>
     [Parameter]
@@ -29,10 +32,19 @@
     protected override async Task OnInitializedAsync()
     {
         Query = Query?.Trim();
-        if (!string.IsNullOrEmpty(Query))
+        if (string.IsNullOrEmpty(Query))
         {
-            // Best match first: headings weigh more than the [Searchable] fields.
-            _posts = [.. (await Site.Search<Post>(Query.Length > 100 ? Query[..100] : Query).Take(12).ToListAsync()).Select(hit => hit.Entry)];
+            return;
         }
+        if (Query.Length > MaxLength || Query.Contains('\0'))
+        {
+            // Nothing the form sends, but an address can have it.
+            _posts = [];
+            return;
+        }
+        // Best match first: headings weigh more than the [Searchable] fields.
+        var found = await Site.Search<Post>(Query).Take(12).ToPageAsync();
+        _posts = [.. found.Items.Select(hit => hit.Entry)];
+        _more = found.Next is not null;
     }
 }

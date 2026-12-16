@@ -1,5 +1,8 @@
 @* A date in the page's language. *@
-<time datetime="@Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@Value.ToString("d MMMM yyyy", CultureInfo.CurrentCulture)</time>
+@if (Value != default) // a draft may not have one yet
+{
+    <time datetime="@Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@Value.ToString("d MMMM yyyy", CultureInfo.CurrentCulture)</time>
+}
 
 @code {
     [Parameter, EditorRequired]

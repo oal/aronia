@@ -43,7 +43,7 @@ a { color: inherit; text-underline-offset: .2em; text-decoration-thickness: 1px;
 .post h2 { margin-top: .25rem; font-size: 1.3rem; }
 .post h2 a { text-decoration: none; }
 .post h2 a::after { content: ""; position: absolute; inset: 0; } /* the whole card is the link */
-.post .meta a { position: relative; z-index: 1; }
+.post .meta a, .post [data-aronia]:not(h2) { position: relative; z-index: 1; } /* data-aronia: only in preview, to edit the summary */
 .post .muted { margin-top: .4rem; line-height: 1.5; }
 .no-image { display: flex; align-items: end; aspect-ratio: 3 / 2; padding: 1.25rem; border-radius: 6px; background: var(--tint); color: var(--muted); font-size: 1.2rem; line-height: 1.4; }
 @media (min-width: 40rem) {
