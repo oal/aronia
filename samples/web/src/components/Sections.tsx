@@ -41,7 +41,7 @@ function HeroSection({ entry, hero }: { entry: Article; hero: Hero }) {
       {text !== null && <p {...editable.component(entry, "sections", hero, "text")}>{text}</p>}
       {/* The banner has no label for its link: an internal link reads as the page's title, an external one as its address. */}
       {href !== null && (
-        <a className="button" href={href}>
+        <a className="button" href={href} {...editable.component(entry, "sections", hero, "callToAction")}>
           {callToAction?.kind === "internal" ? (callToAction.ref.sys.title ?? href) : href}
         </a>
       )}

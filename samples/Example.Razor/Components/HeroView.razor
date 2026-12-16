@@ -9,6 +9,6 @@
     }
     @if (UrlOf(Value.CallToAction) is { } url)
     {
-        <a class="button" href="@url">@(Value.CallToAction!.Title ?? url)</a>
+        <a class="button" href="@url" @attributes="Edit(h => h.CallToAction)">@(Value.CallToAction!.Title ?? url)</a>
     }
 </section>
