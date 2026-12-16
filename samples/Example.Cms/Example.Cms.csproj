@@ -3,6 +3,17 @@
     <!-- Uploads and image transforms (data/blobs) aren't part of the project: dotnet watch would restart the host on each. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);data/**</DefaultItemExcludes>
   </PropertyGroup>
+  <!--
+    The host as a native AOT binary (docs/spec/02-architecture.md#native-aot): `dotnet publish samples/Example.Cms -p:ExampleAot=true`.
+    A host of your own sets PublishAot in its project. It is set here and not on the command line because a property given there reaches
+    every referenced project, the netstandard2.0 source generator included, which can't take it. The publish restores the compiler's
+    packages too, so it keeps a lock file of its own under obj.
+  -->
+  <PropertyGroup Condition="'$(ExampleAot)' == 'true'">
+    <PublishAot>true</PublishAot>
+    <NuGetLockFilePath>obj/packages.aot.lock.json</NuGetLockFilePath>
+    <RestoreLockedMode>false</RestoreLockedMode>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Example.Model/Example.Model.csproj" />
     <ProjectReference Include="../../src/Aronia.AspNetCore/Aronia.AspNetCore.csproj" />

@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# The proof that a headless host runs as a native AOT binary (docs/spec/02-architecture.md#native-aot).
+#
+#   1. Publish the sample host with PublishAot (samples/Example.Cms, -p:ExampleAot=true); any trim or AOT warning fails it.
+#   2. Start the binary on Postgres 18 in Podman, and seed it with the CLI (aronia login, aronia seed).
+#   3. Check the Query API, search, the tree, GraphQL, the OpenAPI documents (against the committed ones), the Authoring
+#      API (an operation by name, an edit with a dry run), an image preset, a job with typed input, and the admin's page.
+#   4. Run scripts/e2e-mcp.sh on the same binary: sign-in through an OIDC provider, OAuth with PKCE, the device flow and
+#      dynamic registration, and the remote MCP server's tools as the signed-in person.
+#   5. Run scripts/e2e-admin.sh on it (E2E_ONLY=m22b): passkeys, the review with step-up, the entry editor, previews and the
+#      assistant in headless Chromium. It needs `pnpm build` first; ARONIA_E2E_AOT_ADMIN=0 skips it.
+#
+# Needs podman (or docker), dotnet, node, pnpm, curl, and the AOT toolchain (clang and zlib's headers). Ports:
+# ARONIA_E2E_AOT_{PG,CMS}_PORT, and the other two scripts' own. Everything it starts is stopped and removed on exit (by
+# PID, in a uniquely named container); it changes no tracked file.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PG_PORT="${ARONIA_E2E_AOT_PG_PORT:-55451}"
+CMS_PORT="${ARONIA_E2E_AOT_CMS_PORT:-5202}"
+CONTAINER="aronia-e2e-aot-pg-$$"
+WORK="$ROOT/artifacts/e2e-aot"
+CMS="http://127.0.0.1:$CMS_PORT"
+QUERY="$CMS/api/query/v1"
+AUTHORING="$CMS/api/authoring/v1"
+DEV_TOKEN="aru_dev_local_example_token"
+CONTAINER_CLI="$(command -v podman || command -v docker)"
+export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_NOLOGO=1
+
+CMS_PID=""
+step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
+fail() { printf '\033[31mFAIL: %s\033[0m\n' "$*" >&2; exit 1; }
+ok() { printf '  ok: %s\n' "$*"; }
+json() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const $=JSON.parse(s);const v=eval(process.argv[1]);console.log(typeof v==="string"?v:JSON.stringify(v));})' "$@"; }
+read_api() { curl -fsS "$QUERY$1"; }
+authoring() { curl -fsS -H "Authorization: Bearer $DEV_TOKEN" -H 'Content-Type: application/json' "$@"; }
+
+cleanup() {
+  local status=$?
+  set +e
+  [[ -n "$CMS_PID" ]] && kill "$CMS_PID" 2>/dev/null && wait "$CMS_PID" 2>/dev/null
+  "$CONTAINER_CLI" rm -f -v "$CONTAINER" >/dev/null 2>&1
+  [[ $status -ne 0 ]] && echo "Logs are in $WORK (publish.log, cms.log)." >&2
+  exit $status
+}
+trap cleanup EXIT INT TERM
+
+# Another process's host on the port would answer every check below.
+for port in "$PG_PORT" "$CMS_PORT" "${ARONIA_E2E_MCP_PG_PORT:-55433}" "${ARONIA_E2E_MCP_CMS_PORT:-5183}" "${ARONIA_E2E_MCP_OIDC_PORT:-3290}" \
+  "${ARONIA_E2E_ADMIN_PG_PORT:-55434}" "${ARONIA_E2E_ADMIN_CMS_PORT:-5184}" "${ARONIA_E2E_ADMIN_OIDC_PORT:-3291}" "${ARONIA_E2E_ADMIN_WEB_PORT:-3292}" "${ARONIA_E2E_ADMIN_MODEL_PORT:-3293}"; do
+  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then fail "port $port is in use (see ARONIA_E2E_{AOT,MCP,ADMIN}_*_PORT)"; fi
+done
+rm -rf "$WORK"
+mkdir -p "$WORK"
+cd "$ROOT"
+
+step "Publishing the sample host as native AOT"
+dotnet publish samples/Example.Cms -p:ExampleAot=true -warnaserror -o "$WORK/host" >"$WORK/publish.log" 2>&1 || { tail -30 "$WORK/publish.log" >&2; fail "the AOT publish failed"; }
+if grep -E '(warning|error) IL[0-9]{4}' "$WORK/publish.log" >&2; then fail "the AOT publish has trim or AOT warnings"; fi
+BINARY="$WORK/host/Example.Cms"
+[[ -x "$BINARY" && ! -e "$WORK/host/Example.Cms.dll" ]] || fail "the publish isn't a native binary"
+dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly
+ok "$(du -h "$BINARY" | cut -f1) binary, no trim or AOT warnings"
+
+step "Starting it and seeding it with the CLI"
+"$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e -p "127.0.0.1:$PG_PORT:5432" docker.io/library/postgres:18 >/dev/null
+for _ in $(seq 1 60); do "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d aronia_e2e >/dev/null 2>&1 && break; sleep 0.5; done
+(
+  cd samples/Example.Cms
+  exec env ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="$CMS" \
+    "ConnectionStrings__aronia=Host=127.0.0.1;Port=$PG_PORT;Database=aronia_e2e;Username=postgres;Password=postgres" \
+    "Blobs__Root=$WORK/blobs" Example__Reactions__Enabled=true "$BINARY"
+) >"$WORK/cms.log" 2>&1 &
+CMS_PID=$!
+for _ in $(seq 1 120); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$CMS_PID" 2>/dev/null || { tail -30 "$WORK/cms.log" >&2; fail "the host exited"; }; sleep 0.5; done
+curl -fsS -o /dev/null "$CMS/health/ready" || fail "the host didn't become ready"
+aronia() { (cd "$ROOT/samples" && env ARONIA_CONFIG_DIR="$WORK/cli-config" ARONIA_AGENT=0 dotnet run --no-build --project ../src/Aronia.Cli -- "$@"); }
+aronia login --env "$CMS" --json >"$WORK/login.json" || { cat "$WORK/login.json" >&2; fail "aronia login failed"; }
+aronia seed --env "$CMS" --json >"$WORK/seed.json" || { cat "$WORK/seed.json" >&2; fail "aronia seed failed"; }
+ok "migrated, the schema plan applied, seeded"
+
+step "The Query API, search, GraphQL, the documents"
+read_api "/sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes" >"$WORK/article.json"
+ARTICLE="$(json '$.entry.id' <"$WORK/article.json")"
+[[ "$(json '$.entry.fields.heading' <"$WORK/article.json")" == "Layering for autumn hikes" ]] || fail "resolve doesn't give the article"
+read_api "/sites/main/tree" >"$WORK/tree.json"
+[[ "$(json '$.items.length > 3' <"$WORK/tree.json")" == true ]] || fail "the tree is empty"
+for _ in $(seq 1 60); do
+  read_api "/search?q=layering" >"$WORK/search.json"
+  [[ "$(json '$.items.length' <"$WORK/search.json")" != 0 ]] && break
+  sleep 0.5
+done
+[[ "$(json "\$.items.some(i => i.id === '$ARTICLE')" <"$WORK/search.json")" == true ]] || fail "search doesn't find the article"
+ok "resolve, the tree and search"
+curl -fsS -X POST "$QUERY/graphql" -H 'Content-Type: application/json' --data '{"query":"{ articles(site: \"main\", first: 3) { nodes { heading author { name } } } }"}' >"$WORK/graphql.json" || fail "GraphQL failed"
+[[ "$(json '$.data.articles.nodes.length > 0 && !$.errors' <"$WORK/graphql.json")" == true ]] || { cat "$WORK/graphql.json" >&2; fail "GraphQL gives no articles"; }
+curl -sS -X POST "$QUERY/graphql" -H 'Content-Type: application/json' --data '{"query":"{ nothing }"}' >"$WORK/graphql-error.json"
+[[ "$(json '$.errors.length' <"$WORK/graphql-error.json")" == 1 ]] || { cat "$WORK/graphql-error.json" >&2; fail "an invalid GraphQL document has no error"; }
+ok "a GraphQL document, and an invalid one's error"
+curl -fsS "$CMS/api/query/v1/openapi.json" >"$WORK/query.json"
+authoring "$AUTHORING/openapi.json" >"$WORK/authoring.json"
+for document in query authoring; do
+  node -e 'const [a, b] = process.argv.slice(1).map((f) => JSON.parse(require("fs").readFileSync(f))); require("assert").deepStrictEqual(a, b);' \
+    "$WORK/$document.json" "docs/openapi/$document.v1.json" 2>"$WORK/$document.diff" || { head -40 "$WORK/$document.diff" >&2; fail "the $document OpenAPI document isn't the committed one"; }
+done
+ok "both OpenAPI documents are the committed ones"
+
+step "The Authoring API, images, a job, the admin"
+[[ "$(authoring "$AUTHORING/operations/entries.get" | json '$.name')" == "entries.get" ]] || fail "GET /operations/{name} doesn't describe the operation"
+edit() { authoring -X PATCH "$AUTHORING/entries/$ARTICLE$1" --data '{"set":{"heading":"Edited natively"}}'; }
+edit "?dryRun=true" >"$WORK/dry-run.json" || fail "the dry run failed"
+edit "" >"$WORK/edit.json" || fail "the edit failed"
+[[ "$(authoring "$AUTHORING/entries/$ARTICLE" | json '$.fields.heading')" == "Edited natively" ]] || fail "the draft doesn't hold the edit"
+authoring -X POST "$AUTHORING/entries/$ARTICLE/publish" --data '{}' >"$WORK/publish.json" || fail "publishing failed"
+[[ "$(read_api "/entries/$ARTICLE" | json '$.fields.heading')" == "Edited natively" ]] || fail "the published edit isn't served"
+ok "an operation described, an edit as a dry run and for real, published"
+CARD="$(read_api "/entries/$ARTICLE?select=heading,hero:card" | json '$.fields.hero.presets.card')"
+curl -fsS -H 'Accept: image/webp' -D "$WORK/card.headers" -o "$WORK/card.webp" "$CMS$CARD"
+grep -qi '^content-type: image/webp' "$WORK/card.headers" && [[ "$(head -c 4 "$WORK/card.webp")" == RIFF ]] || fail "the image preset isn't a WebP"
+ok "an image preset rendered as WebP"
+RUN="$(authoring -X POST "$AUTHORING/jobs/demo.report/run" --data '{"input":{"title":"Native","count":3}}' | json '$.id')"
+for _ in $(seq 1 60); do
+  authoring "$AUTHORING/jobs/runs/$RUN" >"$WORK/job.json"
+  [[ "$(json '$.state' <"$WORK/job.json")" == succeeded ]] && break
+  sleep 0.5
+done
+[[ "$(json '$.result?.title + $.result?.count' <"$WORK/job.json")" == Native3 ]] || { cat "$WORK/job.json" >&2; fail "the job with typed input didn't run"; }
+ok "a job with typed input"
+curl -fsS "$CMS/admin/" | grep -q '<div id="root">' || fail "the host doesn't serve the admin"
+ok "the admin's page"
+kill "$CMS_PID"; wait "$CMS_PID" 2>/dev/null || true
+CMS_PID=""
+
+export ARONIA_E2E_HOST_BINARY="$BINARY"
+step "Sign-in, OAuth and MCP: scripts/e2e-mcp.sh on the binary"
+scripts/e2e-mcp.sh
+if [[ "${ARONIA_E2E_AOT_ADMIN:-1}" != 0 ]]; then
+  step "Passkeys, the admin and the assistant: scripts/e2e-admin.sh on the binary"
+  E2E_ONLY=m22b scripts/e2e-admin.sh
+fi
+
+printf '\n\033[32mThe AOT E2E passed: the sample host, published as a native binary without warnings, serves the APIs, images, MCP and the admin.\033[0m\n'
