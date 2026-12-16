@@ -970,6 +970,8 @@ CREATE INDEX user_sessions_user ON user_sessions (user_id);
 CREATE INDEX versions_changeset ON versions (changeset_id) WHERE (changeset_id IS NOT NULL);
 CREATE INDEX versions_checkpoints_created ON versions (created_at) WHERE (kind = 'checkpoint');
 CREATE INDEX versions_entry_history ON versions (entry_id, created_at DESC, number DESC, id DESC);
+-- The versions that name a file, for the blob collector (Postgres has no such index).
+CREATE INDEX versions_files ON versions (entry_id) WHERE instr(data, '"sha256"') > 0;
 CREATE INDEX versions_layer_checkpoints ON versions (entry_id, locale, changeset_id, number DESC) WHERE (kind = 'checkpoint');
 CREATE INDEX webhook_deliveries_created ON webhook_deliveries (created_at);
 CREATE INDEX webhook_deliveries_due ON webhook_deliveries (next_attempt_at) WHERE (state IN ('pending', 'sending'));
@@ -1036,6 +1038,11 @@ INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES
     ('events', 'events_payload_owner', '1000 10'),
     ('events', 'events_tx_position', '200000 5 1'),
     ('events', 'events_user', '1000 10'),
+    ('job_runs', 'job_runs_job', '10000 1000 1'),
+    ('job_runs', 'job_runs_queued', '20 2'),
+    ('job_runs', 'job_runs_running', '4 1'),
+    ('job_runs', 'job_runs_waiting_key', '10 5 1'),
+    ('job_runs', 'sqlite_autoindex_job_runs_1', '10000 1'),
     ('placements', 'placements_siblings', '20000 10000 20 1 1'),
     ('placements', 'placements_tree_path', '20000 1'),
     ('placements', 'sqlite_autoindex_placements_1', '20000 1'),
@@ -1066,5 +1073,11 @@ INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES
     ('versions', 'versions_changeset', '10000 50'),
     ('versions', 'versions_checkpoints_created', '50000 2'),
     ('versions', 'versions_entry_history', '200000 10 1 1 1'),
-    ('versions', 'versions_layer_checkpoints', '50000 5 3 2 1');
+    ('versions', 'versions_files', '5000 5'),
+    ('versions', 'versions_layer_checkpoints', '50000 5 3 2 1'),
+    ('webhook_deliveries', 'sqlite_autoindex_webhook_deliveries_1', '20000 1'),
+    ('webhook_deliveries', 'webhook_deliveries_created', '20000 2'),
+    ('webhook_deliveries', 'webhook_deliveries_due', '50 2'),
+    ('webhook_deliveries', 'webhook_deliveries_message', '20000 5000 1'),
+    ('webhook_deliveries', 'webhook_deliveries_webhook', '20000 5000 1');
 ANALYZE sqlite_schema;

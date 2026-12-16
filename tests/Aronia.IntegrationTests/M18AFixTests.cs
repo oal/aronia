@@ -352,13 +352,18 @@ public sealed class M18AFixTests
         var options = new JobQueueOptions { Key = "race" };
         await using var first = await storage.BeginAsync(Ct);
         var a = await queue.In(first).QueueAsync<NotifyJob, NotifyInput>(new(Guid.NewGuid()), options, Ct);
-        var second = Task.Run(async () =>
+        // In a flow of its own: begun in this one it would be inside the first (SQLite).
+        Task<QueuedJobRun> second;
+        using (ExecutionContext.SuppressFlow())
         {
-            await using var session = await storage.BeginAsync(Ct);
-            var b = await queue.In(session).QueueAsync<NotifyJob, NotifyInput>(new(Guid.NewGuid()), options, Ct);
-            await session.CommitAsync(Ct);
-            return b;
-        }, Ct);
+            second = Task.Run(async () =>
+            {
+                await using var session = await storage.BeginAsync(Ct);
+                var b = await queue.In(session).QueueAsync<NotifyJob, NotifyInput>(new(Guid.NewGuid()), options, Ct);
+                await session.CommitAsync(Ct);
+                return b;
+            }, Ct);
+        }
         await Task.Delay(200, Ct);
         Assert.False(second.IsCompleted);
         await first.CommitAsync(Ct);

@@ -130,4 +130,46 @@ internal sealed partial class SqliteIdentityStore(SqliteSession session) : Sqlit
             MapLink, ct, Sql.Time(now)).ConfigureAwait(false);
         return (grants, links);
     }
+
+    public async ValueTask<RevokedCredentials> RevokeAllCredentialsAsync(DateTimeOffset at, Guid? keepToken, Guid? keepSession, CancellationToken ct)
+    {
+        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        // What the caller signs in with stays: its token, the token that made it, their connection, session and client.
+        IReadOnlyList<(Guid Id, string? Authorization, string? Session, string? Client)> kept = keepToken is null ? [] : await ListAsync("""
+            WITH own AS (SELECT id, user_id, kind, details FROM api_tokens WHERE id = $1),
+            parent AS (SELECT t.id, t.user_id, t.kind, t.details FROM own o JOIN api_tokens t ON t.id = o.details ->> 'parent')
+            SELECT id, details ->> 'authorization', details ->> 'session', CASE WHEN kind = 'oauth' AND user_id IS NULL THEN details ->> 'clientId' END
+            FROM (SELECT * FROM own UNION ALL SELECT * FROM parent) k
+            """, r => (Id: r.GetGuid(0), Authorization: r.GetText(1), Session: r.GetText(2), Client: r.GetText(3)), ct, Sql.Uuid(keepToken)).ConfigureAwait(false);
+        static IEnumerable<Guid> Ids(IEnumerable<string?> texts) => texts.Select(t => Guid.TryParse(t, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty);
+        var authorizations = Ids(kept.Select(k => k.Authorization)).ToArray();
+        var sessions = Ids(kept.Select(k => k.Session)).Concat(keepSession is { } session ? [session] : []).Distinct().ToArray();
+        var connections = await ExecuteAsync("UPDATE authorizations SET revoked_at = $1 WHERE revoked_at IS NULL AND id NOT IN (SELECT value FROM json_each($2))",
+            ct, Sql.Time(at), Sql.UuidArray(authorizations)).ConfigureAwait(false);
+        await ExecuteAsync("UPDATE oauth_grants SET used_at = $1 WHERE used_at IS NULL AND authorization_id NOT IN (SELECT value FROM json_each($2))",
+            ct, Sql.Time(at), Sql.UuidArray(authorizations)).ConfigureAwait(false);
+        var hashes = await WriteListAsync("""
+            UPDATE api_tokens SET revoked_at = $1
+            WHERE revoked_at IS NULL AND id NOT IN (SELECT value FROM json_each($2))
+            AND (details ->> 'authorization' IS NULL OR details ->> 'authorization' NOT IN (SELECT value FROM json_each($3)))
+            AND (details ->> 'session' IS NULL OR details ->> 'session' NOT IN (SELECT value FROM json_each($4)))
+            RETURNING token_hash
+            """, r => r.GetBytes(0), ct, Sql.Time(at), Sql.UuidArray(kept.Select(k => k.Id)), Sql.UuidArray(authorizations), Sql.UuidArray(sessions)).ConfigureAwait(false);
+        var ended = await ExecuteAsync("UPDATE user_sessions SET revoked_at = $1 WHERE revoked_at IS NULL AND id NOT IN (SELECT value FROM json_each($2))",
+            ct, Sql.Time(at), Sql.UuidArray(sessions)).ConfigureAwait(false);
+        var secrets = await ExecuteAsync("""
+            UPDATE clients SET secret_hash = NULL, secret_display = NULL
+            WHERE kind = 'service' AND secret_hash IS NOT NULL AND id NOT IN (SELECT value FROM json_each($1))
+            """, ct, Sql.TextArray(kept.Select(k => k.Client).OfType<string>())).ConfigureAwait(false);
+        // Invitation and recovery links not yet used sign a person in too: they expire now (a new invitation or recovery
+        // request on the copy makes a new one).
+        var links = await ExecuteAsync("UPDATE user_links SET expires_at = $1 WHERE used_at IS NULL AND expires_at > $1", ct, Sql.Time(at)).ConfigureAwait(false);
+        return new RevokedCredentials(hashes, connections, ended, secrets, links);
+    }
+
+    public async ValueTask<int> HitThrottleAsync(string key, DateTimeOffset now, TimeSpan window, CancellationToken ct)
+    {
+        await ExecuteAsync("INSERT INTO throttle_hits (key, at) VALUES ($1, $2)", ct, Sql.Text(key), Sql.Time(now)).ConfigureAwait(false);
+        return (await ListAsync("SELECT count(*) FROM throttle_hits WHERE key = $1 AND at > $2", r => r.GetInt32(0), ct, Sql.Text(key), Sql.Time(now - window)).ConfigureAwait(false))[0];
+    }
 }

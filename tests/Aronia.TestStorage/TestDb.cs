@@ -212,6 +212,7 @@ public sealed partial class TestDb : IAsyncDisposable
             .Replace("FROM pg_indexes", "FROM (SELECT 'aronia' AS schemaname, name AS indexname, sql AS indexdef FROM sqlite_master WHERE type = 'index')", StringComparison.Ordinal);
         sql = sql.Replace("changed_fields = '{}'", "changed_fields = '[]'", StringComparison.Ordinal);
         sql = ArrayOf().Replace(sql, "json_array($1)");
+        sql = Contains().Replace(sql, "NOT EXISTS (SELECT value FROM json_each($2) EXCEPT SELECT value FROM json_each($1))");
         sql = Column().Replace(sql, "pragma_table_info('$1') WHERE name = '$2'");
         sql = HasKey().Replace(sql, "($1 -> $2) IS NOT NULL");
         sql = WithoutPath().Replace(sql, "jsonb_delete_path($1, $2)");
@@ -231,6 +232,9 @@ public sealed partial class TestDb : IAsyncDisposable
 
     [GeneratedRegex(@"\bARRAY\[((?:'[^']*'(?:, )?)+)\]")]
     private static partial Regex ArrayOf();
+
+    [GeneratedRegex(@"\b(\w+) @> (json_array\([^()]*\))")]
+    private static partial Regex Contains();
 
     [GeneratedRegex(@"information_schema\.columns WHERE table_schema = 'aronia' AND table_name = '(\w+)' AND column_name = '(\w+)'")]
     private static partial Regex Column();

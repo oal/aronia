@@ -8,6 +8,7 @@ using Aronia.Media.NetVips;
 using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -122,14 +123,17 @@ public sealed class M6AFixTests : IDisposable
     {
         await using var host = await StartAsync();
         // Every heartbeat (an update of a running run that stays running) fails, as if the database were briefly away.
-        await Database.ExecuteAsync(host, """
+        await Database.ExecuteAsync(host, TestDb.Either("""
             CREATE FUNCTION aronia.test_fail_beat() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
                 IF OLD.state = 'running' AND NEW.state = 'running' THEN RAISE EXCEPTION 'heartbeat refused'; END IF;
                 RETURN NEW;
             END $$;
             CREATE TRIGGER test_fail_beat BEFORE UPDATE ON aronia.job_runs FOR EACH ROW EXECUTE FUNCTION aronia.test_fail_beat();
-            """);
+            """, """
+            CREATE TRIGGER test_fail_beat BEFORE UPDATE ON job_runs WHEN OLD.state = 'running' AND NEW.state = 'running'
+            BEGIN SELECT RAISE(ABORT, 'heartbeat refused'); END;
+            """));
         var queued = (await host.Authoring.PostJson("jobs/test.beating/run")).Expect(HttpStatusCode.Accepted).Json;
         await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
         var run = (await host.Authoring.GetJson($"jobs/runs/{queued["id"]}")).Expect(HttpStatusCode.OK).Json;

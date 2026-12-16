@@ -14,90 +14,6 @@ internal sealed partial class SqliteContentStore
 
 internal sealed partial class SqlitePlatformStore
 {
-    public ValueTask<IReadOnlyList<BlobRow>> ListUnreferencedBlobsAsync(DateTimeOffset before, int limit, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<bool> DeleteUnreferencedBlobAsync(string sha256, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<TransformRow?> GetTransformAsync(string sha256, string paramsHash, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask InsertTransformAsync(TransformRow t, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask TouchTransformAsync(string sha256, string paramsHash, DateTimeOffset at, DateTimeOffset olderThan, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<TransformRow>> ListTransformsUnusedSinceAsync(DateTimeOffset before, int limit, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask MarkTransformsPregeneratedAsync(IReadOnlyCollection<(string Sha256, string ParamsHash)> renders, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask DeleteTransformAsync(string sha256, string paramsHash, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<TransformRow>> ListTransformsOfAsync(string sha256, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlySet<string>> GetCachedTransformsAsync(IReadOnlyCollection<(string Sha256, string ParamsHash)> renders, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<bool> EnqueueTransformAsync(QueuedTransformRow t, int max, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<QueuedTransformRow>> ClaimQueuedTransformsAsync(int limit, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask FinishQueuedTransformAsync(string sha256, string paramsHash, bool done, int maxAttempts, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<PublishedImageRow>> ListPublishedImagesAsync(Guid? after, int limit, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<JsonObject?> GetJobStateAsync(string name, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask SetJobStateAsync(string name, JsonObject? state, DateTimeOffset now, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<bool> TakeScheduledSlotAsync(string name, DateTimeOffset now, DateTimeOffset? next, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<(JobRunRow Run, bool Existing)> InsertKeyedJobRunAsync(JobRunRow run, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<bool> InsertJobRunUnlessQueuedAsync(JobRunRow run, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<JobRunRow?> GetJobRunAsync(Guid id, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<JobRunRow>> ListJobRunsAsync(string? job, int limit, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyDictionary<string, JobRunRow>> GetLatestJobRunsAsync(CancellationToken ct) => throw Unsupported();
-
-    public ValueTask InsertWebhookAsync(WebhookRow w, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask UpdateWebhookAsync(WebhookRow w, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask SetWebhookDocumentWarningsAsync(IReadOnlyDictionary<Guid, string?> warnings, DateTimeOffset at, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<bool> DeleteWebhookAsync(Guid id, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<WebhookRow?> GetWebhookAsync(Guid id, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<WebhookRow?> GetWebhookByNameAsync(string name, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask InsertDeliveriesAsync(IReadOnlyList<DeliveryRow> deliveries, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<bool> CompleteDeliveryAsync(Guid id, int attempts, string state, int? status, string? response, string? error, DateTimeOffset nextAttemptAt, DateTimeOffset? deliveredAt, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<DeliveryRow?> GetDeliveryAsync(Guid id, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<DeliveryRow>> ListDeliveriesAsync(Guid webhookId, int limit, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<bool> RequeueDeliveryAsync(Guid id, DateTimeOffset now, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<int> WithholdDeliveryDocumentsAsync(Guid webhookId, Guid? delivery, string? reader, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<bool> RecordWebhookOutcomeAsync(Guid id, bool success, int threshold, TimeSpan period, string reason, DateTimeOffset at, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<long> PruneDraftEventsAsync(DateTimeOffset before, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<long> PruneDeliveriesAsync(DateTimeOffset before, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<long> PruneJobRunsAsync(DateTimeOffset before, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<long> PruneExpiredRedirectsAsync(DateTimeOffset now, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<EnvironmentRow?> LockEnvironmentAsync(CancellationToken ct) => throw Unsupported();
-
-    public ValueTask UpdateEnvironmentAsync(EnvironmentRow environment, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<(int Webhooks, int Deliveries, int Runs, int RecoveryRequests)> QuietRestoredOutboundAsync(string reason, IReadOnlyList<string> outboundConsumers, DateTimeOffset now, CancellationToken ct) => throw Unsupported();
-
     public ValueTask LockSyncSourceAsync(string name, CancellationToken ct) => throw Unsupported();
 
     public ValueTask<SyncSourceRow?> GetSyncSourceAsync(string name, CancellationToken ct) => throw Unsupported();
@@ -266,10 +182,6 @@ internal sealed partial class SqliteIdentityStore
     public ValueTask<IReadOnlyList<byte[]>> EndSessionAsync(Guid id, DateTimeOffset at, CancellationToken ct) => throw Unsupported();
 
     public ValueTask<RevokedAccess> RevokeUserAccessAsync(string userId, DateTimeOffset at, Guid? keepSession, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<RevokedCredentials> RevokeAllCredentialsAsync(DateTimeOffset at, Guid? keepToken, Guid? keepSession, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<int> HitThrottleAsync(string key, DateTimeOffset now, TimeSpan window, CancellationToken ct) => throw Unsupported();
 }
 
 internal sealed partial class SqliteQueryStore
