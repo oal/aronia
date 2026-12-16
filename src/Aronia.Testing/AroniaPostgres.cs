@@ -172,14 +172,16 @@ public sealed class AroniaPostgres : IAsyncDisposable
         {
             _cloneLock.Release();
         }
-        return new TestDatabase(this, name, ConnectionStringFor(name));
+        var connectionString = ConnectionStringFor(name);
+        return new TestDatabase(name, connectionString, cms => cms.UsePostgres(connectionString), () => DropDatabaseAsync(name));
     }
 
     internal string ConnectionStringFor(string database) =>
         new NpgsqlConnectionStringBuilder(AdminConnectionString) { Database = database, Pooling = true }.ConnectionString;
 
-    internal async Task DropDatabaseAsync(string name)
+    private async Task DropDatabaseAsync(string name)
     {
+        NpgsqlConnection.ClearAllPools();
         await ExecuteAsync($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)", CancellationToken.None).ConfigureAwait(false);
     }
 
@@ -230,17 +232,24 @@ public sealed class AroniaPostgres : IAsyncDisposable
 }
 
 /// <summary>A database owned by one test. Disposing it drops it.</summary>
-public sealed class TestDatabase(AroniaPostgres server, string name, string connectionString) : IAsyncDisposable
+public sealed class TestDatabase : IAsyncDisposable
 {
-    public string Name { get; } = name;
+    private readonly Func<Task> _drop;
 
-    public string ConnectionString { get; } = connectionString;
+    internal TestDatabase(string name, string connectionString, Action<AroniaBuilder> use, Func<Task> drop) =>
+        (Name, ConnectionString, Use, _drop) = (name, connectionString, use, drop);
 
-    public async ValueTask DisposeAsync()
-    {
-        NpgsqlConnection.ClearAllPools();
-        await server.DropDatabaseAsync(Name).ConfigureAwait(false);
-    }
+    /// <summary>Makes the databases of hosts that name no server, instead of the shared Postgres server (this repository's suites on SQLite).</summary>
+    internal static Func<ContentModel, Action<AroniaBuilder>, Task<TestDatabase>>? Replacement { get; set; }
+
+    /// <summary>Makes a host use this database.</summary>
+    internal Action<AroniaBuilder> Use { get; }
+
+    public string Name { get; }
+
+    public string ConnectionString { get; }
+
+    public async ValueTask DisposeAsync() => await _drop().ConfigureAwait(false);
 }
 
 /// <summary>

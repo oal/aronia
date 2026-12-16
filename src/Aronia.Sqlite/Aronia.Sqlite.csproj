@@ -15,6 +15,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Aronia.Sqlite.Tests" />
+    <InternalsVisibleTo Include="Aronia.TestStorage" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Schema.sql" LogicalName="Aronia.Sqlite.Schema.sql" />

@@ -9,6 +9,7 @@ using Aronia.Events;
 using Aronia.Jobs;
 using Aronia.Operations.Entries;
 using Aronia.Storage;
+using Aronia.TestStorage;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -382,10 +383,9 @@ public sealed class M18AFixTests
         var counts = await Task.WhenAll(handlers.RunAsync("test.order", Ct), handlers.RunAsync("test.order", Ct));
         await handlers.RunAsync("test.order", Ct);
         var expected = new List<Guid>();
-        await using (var connection = new NpgsqlConnection(host.ConnectionString))
+        await using (var connection = await TestDb.OpenAsync(host))
         {
-            await connection.OpenAsync(Ct);
-            await using var command = new NpgsqlCommand("SELECT id FROM aronia.events WHERE type = 'entry.published' ORDER BY tx_id, position", connection);
+            await using var command = connection.Command("SELECT id FROM aronia.events WHERE type = 'entry.published' ORDER BY tx_id, position");
             await using var reader = await command.ExecuteReaderAsync(Ct);
             while (await reader.ReadAsync(Ct))
             {

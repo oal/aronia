@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Aronia.Search;
+using Aronia.TestStorage;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
@@ -359,10 +360,9 @@ public sealed class BatchAndSearchTests
 
         // A search document without its words (as one written by a host from before they were kept) makes the next pass
         // rebuild them all, whatever the recorded configurations say.
-        await using (var connection = new NpgsqlConnection(host.ConnectionString))
+        await using (var connection = await TestDb.OpenAsync(host))
         {
-            await connection.OpenAsync(ct);
-            await using var command = new NpgsqlCommand("UPDATE aronia.search_documents SET words = NULL", connection);
+            await using var command = connection.Command("UPDATE aronia.search_documents SET words = NULL");
             await command.ExecuteNonQueryAsync(ct);
         }
         Assert.Empty(Ids((await host.Query.GetJson("search?site=docs&q=usin&prefix=true")).Expect(HttpStatusCode.OK).Json));

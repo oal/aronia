@@ -1,0 +1,164 @@
+using System.Data.Common;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.Data.Sqlite;
+using Npgsql;
+using NpgsqlTypes;
+using Aronia.Sqlite;
+using Aronia.Testing;
+
+namespace Aronia.TestStorage;
+
+/// <summary>
+/// A connection to a test host's database, for what a test reads or changes behind the host's back. Tests write Postgres
+/// SQL. On SQLite it is rewritten where the two differ in spelling only; a statement that differs in more is given in
+/// both (<see cref="Of"/>).
+/// </summary>
+public sealed partial class TestDb : IAsyncDisposable
+{
+    private readonly DbConnection _connection;
+
+    private DbTransaction? _transaction;
+
+    private TestDb(DbConnection connection) => _connection = connection;
+
+    public bool IsSqlite => _connection is SqliteConnection;
+
+    public static Task<TestDb> OpenAsync(AroniaTestHost host)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        return OpenAsync(host.ConnectionString);
+    }
+
+    public static async Task<TestDb> OpenAsync(string connectionString)
+    {
+        ArgumentNullException.ThrowIfNull(connectionString);
+        if (connectionString.StartsWith("Data Source=", StringComparison.Ordinal))
+        {
+            var sqlite = new SqliteConnection(connectionString);
+            await sqlite.OpenAsync().ConfigureAwait(false);
+            SqliteDb.Register(sqlite);
+            sqlite.CreateFunction("md5", (string? text) => text is null ? null : Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(text))), isDeterministic: true);
+            sqlite.CreateFunction("canonical", (string? json) => json is null ? null : Sorted(JsonNode.Parse(json))?.ToJsonString() ?? "null", isDeterministic: true);
+            return new TestDb(sqlite);
+        }
+        var postgres = new NpgsqlConnection(connectionString);
+        await postgres.OpenAsync().ConfigureAwait(false);
+        return new TestDb(postgres);
+    }
+
+    /// <summary>The statement for this database: SQLite's is run as written.</summary>
+    public string Of(string postgres, string sqlite) => IsSqlite ? Verbatim + sqlite : postgres;
+
+    private const string Verbatim = "/* sqlite */ ";
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Tests' own SQL.")]
+    public DbCommand Command(string sql, params object?[] args)
+    {
+        ArgumentNullException.ThrowIfNull(sql);
+        ArgumentNullException.ThrowIfNull(args);
+        var command = _connection.CreateCommand();
+        command.Transaction = _transaction is { Connection: not null } ? _transaction : null;
+        command.CommandText = IsSqlite && !sql.StartsWith(Verbatim, StringComparison.Ordinal) ? Translate(sql) : sql;
+        foreach (var arg in args)
+        {
+            command.Bind(arg);
+        }
+        return command;
+    }
+
+    public async Task<object?> ScalarAsync(string sql, params object?[] args)
+    {
+        await using var command = Command(sql, args);
+        return await command.ExecuteScalarAsync().ConfigureAwait(false) is { } value and not DBNull ? value : null;
+    }
+
+    public async Task<long> NumberAsync(string sql, params object?[] args) => Convert.ToInt64(await ScalarAsync(sql, args).ConfigureAwait(false), CultureInfo.InvariantCulture);
+
+    public async Task<bool> TrueAsync(string sql, params object?[] args) => Convert.ToBoolean(await ScalarAsync(sql, args).ConfigureAwait(false), CultureInfo.InvariantCulture);
+
+    public async Task<Guid?> IdAsync(string sql, params object?[] args) => await ScalarAsync(sql, args).ConfigureAwait(false) switch
+    {
+        null => null,
+        Guid id => id,
+        var text => Guid.Parse((string)text),
+    };
+
+    public async Task<int> ExecuteAsync(string sql, params object?[] args)
+    {
+        await using var command = Command(sql, args);
+        return await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>A transaction the commands made while it is open take part in.</summary>
+    public async Task<DbTransaction> BeginAsync() => _transaction = await _connection.BeginTransactionAsync().ConfigureAwait(false);
+
+    public ValueTask DisposeAsync() => _connection.DisposeAsync();
+
+    private static JsonNode? Sorted(JsonNode? node) => node switch
+    {
+        JsonObject o => new JsonObject(o.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => KeyValuePair.Create(p.Key, Sorted(p.Value)))),
+        JsonArray a => new JsonArray([.. a.Select(Sorted)]),
+        _ => node?.DeepClone(),
+    };
+
+    /// <summary>Postgres SQL as SQLite spells it. What it doesn't know fails as SQLite's syntax error.</summary>
+    private static string Translate(string sql)
+    {
+        sql = sql.Replace("SET search_path = aronia, public; ", "", StringComparison.Ordinal).Replace("SET search_path = aronia; ", "", StringComparison.Ordinal);
+        sql = Schema().Replace(sql, "");
+        sql = Path().Replace(sql, m => "'$" + string.Concat(m.Groups[1].Value.Split(',').Select(p => int.TryParse(p, out _) ? $"[{p}]" : $".\"{p.Trim('"')}\"")) + "'");
+        sql = Cast().Replace(sql, "");
+        sql = Any().Replace(sql, "IN (SELECT value FROM json_each($1))");
+        sql = Now().Replace(sql, "strftime('%Y-%m-%dT%H:%M:%f000Z', 'now')");
+        sql = JsonbSet().Replace(sql, "json_set(");
+        sql = sql.Replace("jsonb_build_object(", "json_object(", StringComparison.Ordinal).Replace("jsonb_array_length(", "json_array_length(", StringComparison.Ordinal)
+            .Replace("gen_random_uuid()", "uuidv7()", StringComparison.Ordinal);
+        return sql;
+    }
+
+    [GeneratedRegex(@"\baronia\.(?=[a-z_]+\b)")]
+    private static partial Regex Schema();
+
+    [GeneratedRegex(@"'\{([^{}':]+)\}'(?=\s*,)")]
+    private static partial Regex Path();
+
+    [GeneratedRegex(@"::(uuid|text|jsonb|json|int|integer|bigint|boolean|timestamptz)(\[\])?")]
+    private static partial Regex Cast();
+
+    [GeneratedRegex(@"= ANY ?\(([^()]+)\)")]
+    private static partial Regex Any();
+
+    [GeneratedRegex(@"\bnow\(\)")]
+    private static partial Regex Now();
+
+    [GeneratedRegex(@"\bjsonb_set\(")]
+    private static partial Regex JsonbSet();
+}
+
+public static class TestCommands
+{
+    /// <summary>Adds the next positional parameter (<c>$1</c> first). A null is an id's: Postgres needs a type for it.</summary>
+    public static void Bind(this DbCommand command, object? value)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        command.Parameters.Add(command is NpgsqlCommand
+            ? value is null ? new NpgsqlParameter { Value = DBNull.Value, NpgsqlDbType = NpgsqlDbType.Uuid } : new NpgsqlParameter { Value = value }
+            : new SqliteParameter("$" + (command.Parameters.Count + 1).ToString(CultureInfo.InvariantCulture), Stored(value)));
+    }
+
+    private static object Stored(object? value) => value switch
+    {
+        null => DBNull.Value,
+        Guid id => Sql.Id(id),
+        DateTimeOffset time => Sql.TimeText(time),
+        DateTime time => Sql.TimeText(new DateTimeOffset(time)),
+        bool flag => flag ? 1L : 0L,
+        IEnumerable<Guid> ids => new JsonArray([.. ids.Select(i => (JsonNode)Sql.Id(i))]).ToJsonString(),
+        IEnumerable<string> texts => new JsonArray([.. texts.Select(t => (JsonNode)t)]).ToJsonString(),
+        _ => value,
+    };
+}

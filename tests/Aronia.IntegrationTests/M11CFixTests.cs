@@ -6,6 +6,7 @@ using Aronia.Operations;
 using Aronia.Postgres;
 using Aronia.Search;
 using Aronia.Storage;
+using Aronia.TestStorage;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
@@ -103,10 +104,9 @@ public sealed class M11CFixTests
         await using (var session = await storage.BeginAsync(Ct))
         {
             var sites = new List<SiteRow>();
-            await using (var connection = new NpgsqlConnection(host.ConnectionString))
+            await using (var connection = await TestDb.OpenAsync(host))
             {
-                await connection.OpenAsync(Ct);
-                await using var command = new NpgsqlCommand("SELECT id, config_hash, default_locale, ordinal FROM aronia.sites WHERE ordinal IS NOT NULL ORDER BY ordinal", connection);
+                await using var command = connection.Command("SELECT id, config_hash, default_locale, ordinal FROM aronia.sites WHERE ordinal IS NOT NULL ORDER BY ordinal");
                 await using var reader = await command.ExecuteReaderAsync(Ct);
                 while (await reader.ReadAsync(Ct))
                 {

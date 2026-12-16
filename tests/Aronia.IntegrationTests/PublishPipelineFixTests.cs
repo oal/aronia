@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using Aronia.TestStorage;
 using Aronia.Operations.Changesets;
 using Aronia.Storage;
 using Aronia.Testing;
@@ -29,10 +30,9 @@ public sealed class PublishPipelineFixTests
 
     private static async Task<List<string>> EntryEventsAsync(AroniaTestHost host, string entry)
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var command = new NpgsqlCommand("SELECT type FROM aronia.events WHERE entry_id = $1 ORDER BY tx_id, position", connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = Guid.Parse(entry) });
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command("SELECT type FROM aronia.events WHERE entry_id = $1 ORDER BY tx_id, position");
+        command.Bind(Guid.Parse(entry));
         await using var reader = await command.ExecuteReaderAsync(Ct);
         var types = new List<string>();
         while (await reader.ReadAsync(Ct))
@@ -115,12 +115,11 @@ public sealed class PublishPipelineFixTests
 
     private static async Task<string> ChangedFieldsAsync(AroniaTestHost host, string entry, string? changeset)
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var command = new NpgsqlCommand(
-            "SELECT changed_fields::text FROM aronia.drafts WHERE entry_id = $1 AND changeset_id IS NOT DISTINCT FROM $2", connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = Guid.Parse(entry) });
-        command.Parameters.Add(new NpgsqlParameter { Value = changeset is null ? DBNull.Value : Guid.Parse(changeset), NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid });
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command(
+            "SELECT changed_fields::text FROM aronia.drafts WHERE entry_id = $1 AND changeset_id IS NOT DISTINCT FROM $2");
+        command.Bind(Guid.Parse(entry));
+        command.Bind(changeset is null ? null : Guid.Parse(changeset));
         return (string)(await command.ExecuteScalarAsync(Ct))!;
     }
 

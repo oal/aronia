@@ -20,14 +20,20 @@ internal sealed class SqliteDb : IDisposable
     {
         _connection = new SqliteConnection(connectionString);
         _connection.Open();
-        _connection.CreateFunction("uuidv7", () => Sql.Id(Guid.CreateVersion7()));
-        _connection.CreateFunction("visibility_admits", (string? v, string? seen) => Admits(v, seen), isDeterministic: true);
-        _connection.CreateFunction("etag", (string doc) => "\"" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(doc)))[..32] + "\"", isDeterministic: true);
-        // SQLite's own lower() knows ASCII only.
-        _connection.CreateFunction("fold", (string? text) => text?.ToLowerInvariant(), isDeterministic: true);
-        _connection.CreateFunction("time_text", (string? text) => text is null ? null : Sql.TimeText(Sql.ReadTime(text)), isDeterministic: true);
+        Register(_connection);
         Run("PRAGMA foreign_keys = ON");
         Run("PRAGMA synchronous = FULL");
+    }
+
+    /// <summary>Adds the functions the schema and the statements use to a connection.</summary>
+    public static void Register(SqliteConnection connection)
+    {
+        connection.CreateFunction("uuidv7", () => Sql.Id(Guid.CreateVersion7()));
+        connection.CreateFunction("visibility_admits", (string? v, string? seen) => Admits(v, seen), isDeterministic: true);
+        connection.CreateFunction("etag", (string doc) => "\"" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(doc)))[..32] + "\"", isDeterministic: true);
+        // SQLite's own lower() knows ASCII only.
+        connection.CreateFunction("fold", (string? text) => text?.ToLowerInvariant(), isDeterministic: true);
+        connection.CreateFunction("time_text", (string? text) => text is null ? null : Sql.TimeText(Sql.ReadTime(text)), isDeterministic: true);
     }
 
     /// <summary>The rule of the Postgres function of the same name: one of the names, or every requirement joined by &amp; met by one of its names.</summary>

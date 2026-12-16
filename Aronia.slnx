@@ -37,6 +37,7 @@
     <Project Path="tests/Aronia.PropertyTests/Aronia.PropertyTests.csproj" />
     <Project Path="tests/Aronia.Razor.Tests/Aronia.Razor.Tests.csproj" />
     <Project Path="tests/Aronia.Sqlite.Tests/Aronia.Sqlite.Tests.csproj" />
+    <Project Path="tests/Aronia.TestStorage/Aronia.TestStorage.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/Example.Model/Example.Model.csproj" />
