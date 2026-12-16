@@ -1,4 +1,5 @@
 using Aronia.Plans;
+using Aronia.Reading;
 
 namespace Aronia.Core.Tests;
 
@@ -11,4 +12,20 @@ public sealed class PlanValuesTests
     {
         Assert.Equal(["name", "sku", "seoTitle"], [PlanValues.KeyOf((Product p) => p.Name), PlanValues.KeyOf((Product p) => p.SKU), PlanValues.KeyOf((Product p) => p.SEOTitle)]);
     }
+
+    private enum Market { USA, NorthAmerica, [EnumKey("csharp")] CSharp }
+
+    [Fact]
+    public void An_enum_members_key_is_the_manifests()
+    {
+        Assert.Equal(["usa", "northAmerica", "csharp"], new[] { Market.USA, Market.NorthAmerica, Market.CSharp }.Select(m => (string?)PlanValues.ToJson(m, null!)));
+    }
+
+    [Theory]
+    [InlineData("Author", "author")]
+    [InlineData("SEOAuthor", "seoAuthor")]
+    [InlineData("SeoAuthor", "seoAuthor")]
+    [InlineData("seoAuthor", "seoAuthor")]
+    [InlineData("SKU", "sku")]
+    public void An_include_names_a_field_by_its_property_or_its_key(string name, string key) => Assert.Equal(key, ReadModel.FieldKey(name));
 }

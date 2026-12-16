@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Aronia.Content;
@@ -27,10 +28,11 @@ internal sealed partial class ReadModel(SchemaRegistry registry, ILogger logger)
     // Types and fields
     // ---------------------------------------------------------------------------------------------------------------
 
-    /// <summary>The C# name of a field: the manifest's key is the property's name with a lower-case first letter.</summary>
+    /// <summary>A field's key as a C# name, for messages and paths: the property's own, but for an acronym's case (<c>seoAuthor</c> is <c>SeoAuthor</c>, which <see cref="FieldKey"/> reads as it does <c>SEOAuthor</c>).</summary>
     internal static string PropertyName(string key) => char.ToUpperInvariant(key[0]) + key[1..];
 
-    internal static string FieldKey(string property) => property.Length == 0 ? property : char.ToLowerInvariant(property[0]) + property[1..];
+    /// <summary>A field's key: its property's name in camelCase, the manifest's rule (a key comes back as it is).</summary>
+    internal static string FieldKey(string property) => JsonNamingPolicy.CamelCase.ConvertName(property);
 
     /// <summary>The entry types <paramref name="clr"/> stands for: itself, or every one that implements or derives from it.</summary>
     public IReadOnlyList<ContentTypeSchema> EntryTypes(Type clr, SiteDefinition site)
