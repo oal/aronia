@@ -30,6 +30,9 @@ CMS="http://127.0.0.1:$CMS_PORT"
 OIDC="http://127.0.0.1:$OIDC_PORT"
 DEV_TOKEN="aru_dev_local_example_token"
 CONTAINER_CLI="$(command -v podman || command -v docker)"
+# The sample host, built here; ARONIA_E2E_HOST_BINARY names a published one to run instead (scripts/e2e-aot.sh does).
+HOST_COMMAND=(dotnet run --no-build --no-launch-profile --)
+[[ -n "${ARONIA_E2E_HOST_BINARY:-}" ]] && HOST_COMMAND=("$ARONIA_E2E_HOST_BINARY")
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_NOLOGO=1
 
 CMS_PID=""
@@ -60,7 +63,9 @@ step "Postgres, the fake OIDC provider and the sample host"
 "$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e -p "127.0.0.1:$PG_PORT:5432" docker.io/library/postgres:18 >/dev/null
 node scripts/mcp-claude.mjs oidc "$OIDC_PORT" >"$WORK/oidc.log" 2>&1 &
 OIDC_PID=$!
-dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log" >&2; fail "the sample host didn't build"; }
+if [[ -z "${ARONIA_E2E_HOST_BINARY:-}" ]]; then
+  dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log" >&2; fail "the sample host didn't build"; }
+fi
 dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly >>"$WORK/build.log" 2>&1 || { cat "$WORK/build.log" >&2; fail "the CLI didn't build"; }
 for _ in $(seq 1 60); do "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d aronia_e2e >/dev/null 2>&1 && break; sleep 0.5; done
 (
@@ -69,7 +74,7 @@ for _ in $(seq 1 60); do "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.
     "ConnectionStrings__aronia=Host=127.0.0.1;Port=$PG_PORT;Database=aronia_e2e;Username=postgres;Password=postgres" \
     "Aronia__Identity__Oidc__Authority=$OIDC" Aronia__Identity__Oidc__ClientId=aronia-host Aronia__Identity__Oidc__RequireHttpsMetadata=false \
     "Aronia__Access__Grants__kari__User=kari@example.com" "Aronia__Access__Grants__kari__Roles__0=editor" "Blobs__Root=$WORK/blobs" \
-    dotnet run --no-build --no-launch-profile
+    "${HOST_COMMAND[@]}"
 ) >"$WORK/cms.log" 2>&1 &
 CMS_PID=$!
 for _ in $(seq 1 120); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$CMS_PID" 2>/dev/null || { tail -30 "$WORK/cms.log" >&2; fail "the host exited"; }; sleep 0.5; done

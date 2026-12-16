@@ -189,7 +189,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - CI (`.github/workflows/ci.yml`) runs exactly this with `ContinuousIntegrationBuild=true`: locked restore, build,
   test, `aronia codegen --check` in `samples/`, `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
   `build-storybook`, the admin demonstration's screenshots, and the
-  E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`). Run the same locally before a large change.
+  E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`). Run the same locally before a large change.
   It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited), so the local run is the gate.
 - Restore uses nuget.org only (`DisableImplicitLibraryPacksFolder`): a source-built SDK (Fedora's, for one) carries `library-packs` copies of
   `Microsoft.NET.ILLink.Tasks`/`Microsoft.DotNet.ILCompiler` that hash differently, which
@@ -574,6 +574,13 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   archive with its SHA-256, `npx aronia-cms` from the packed wrapper and platform package, and the Homebrew and winget
   manifests (`scripts/packaging.mjs`). The other RIDs build only in `.github/workflows/release.yml` (manual; a draft
   release, nothing published). It writes under `artifacts/e2e-cli-dist` only.
+- A headless host publishes as native AOT, as an opt-in ([02](docs/spec/02-architecture.md#native-aot)): its packages set `IsAotCompatible`
+  (a new one does too), so write `jsonArray.Add((JsonNode)value)`, bind configuration with `EnableConfigurationBindingGenerator`
+  and map endpoints with a `RequestDelegate` (route values from `HttpContext`). The analyzers miss a `JsonArray` collection
+  expression (`[obj.ToJson()]`; use `new JsonArray(…)`); only the publish finds that. `scripts/e2e-aot.sh` is the proof: the sample host
+  published with `-p:ExampleAot=true` (`PublishAot` can't be global in this repository), checked on its own (ports 55451 and 5202,
+  `ARONIA_E2E_AOT_*`), then under `e2e-mcp.sh` and `e2e-admin.sh`, which run a published host named by `ARONIA_E2E_HOST_BINARY`
+  (`ARONIA_E2E_AOT_ADMIN=0` skips the browser). `Aronia.Razor` and `Aronia.EntityFrameworkCore` are left out on purpose.
 - `scripts/e2e-efcore.sh` is the EF Core bridge's proof (`Aronia.EntityFrameworkCore`): it packs the packages the app
   uses into `artifacts/e2e-efcore/feed`, runs `dotnet new aronia --frontend none` and writes the app in
   `scripts/e2e-efcore/` over the starter (a model with localized articles, a shared author and a product allowed in one

@@ -311,9 +311,36 @@ language.
 ## Cross-cutting rules
 
 - **Source-generated, trim-friendly core.** Content-type metadata, serializers, validators and operation bindings
-  come from source generators. There is no runtime reflection over user types. The CLI is trim-safe from the first commit and ships as native AOT from v1. The
-  host isn't required to be AOT-compatible, because Hot Chocolate isn't fully AOT-ready.
+  come from source generators. There is no runtime reflection over user types. The CLI is trim-safe from the first commit and ships as native AOT from v1. A
+  headless host can be published as [native AOT](#native-aot) too, as an opt-in.
 - **The clock is injectable** (`TimeProvider`) everywhere. Schedules and expiry are testable.
 - **One version for everything.** All NuGet and npm packages and the CLI share one SemVer version. The CLI and SDK
   read the server's version and catalog hash from `GET /api/authoring/v1/meta` and warn when they are incompatible.
 - **No hidden global state.** No static service locators. Extension modules get services through DI only.
+
+## Native AOT
+
+A headless host (the APIs, the admin, identity and MCP, with the front end somewhere else) can be published as a native AOT
+binary. It is an opt-in and never the default; set it in the host's project:
+
+```xml
+<PublishAot>true</PublishAot>
+```
+
+`dotnet publish` then needs the platform's native toolchain (on Linux clang and zlib's headers) and writes a binary for the
+system it runs on. Set it in the project, not as `-p:PublishAot=true`: a property on the command line reaches every project built
+from source, a source generator included, which can't take it.
+
+| | |
+|---|---|
+| Supported | What `Aronia` brings (Core, Postgres, AspNetCore, GraphQL, Identity, Admin, Mcp), `Aronia.Assistant`, `Aronia.Media.NetVips`, `Aronia.Search.Vector`, `Aronia.Blobs.S3` and `Aronia.Blobs.Azure`. They build with `IsAotCompatible`, so a trim or AOT warning in one fails its build |
+| Not supported | The Razor front end (`Aronia.Razor` finds templates by reflection) and the EF Core bridge (`Aronia.EntityFrameworkCore` builds types at runtime). `AddRazorSite` and `UseAronia` say so as a warning in a project with `PublishAot` |
+
+The host's own code has to be AOT-safe as well, and so do the packages it adds: JSON through source-generated contexts (as a
+[job's input](10-platform.md#jobs-with-input-m18-a) already is), and endpoints without reflection (ASP.NET Core's request delegate
+generator, which `PublishAot` turns on, covers the usual minimal APIs). The build and the publish warn about the rest; treat those
+warnings as errors. The setting also turns reflection-based JSON off in `dotnet run`, so a missing context shows in development. GraphQL is no obstacle: only Hot Chocolate's parser and validator are used, not its executor.
+
+`scripts/e2e-aot.sh` proves it on the sample host: published without warnings, seeded, its APIs, search, GraphQL, images and a
+job checked, then signed in to through OIDC and OAuth, with passkeys, over MCP and in the admin. The sample doesn't reference
+`Aronia.Blobs.Azure`, so for that package only the build's analyzers stand guard.

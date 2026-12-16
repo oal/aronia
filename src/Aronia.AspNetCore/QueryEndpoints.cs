@@ -392,7 +392,7 @@ internal static class QueryEndpoints
             return;
         }
         var warnings = meta["warnings"] as JsonArray ?? [];
-        warnings.Add(new JsonObject { ["code"] = SearchFallbackWarning.Code, ["message"] = SearchFallbackWarning.Message });
+        warnings.Add((JsonNode)new JsonObject { ["code"] = SearchFallbackWarning.Code, ["message"] = SearchFallbackWarning.Message });
         meta["warnings"] = warnings;
         context.Response.Headers["Aronia-Search-Fallback"] = "fts";
     }
@@ -470,7 +470,7 @@ internal static class QueryEndpoints
             {
                 continue;
             }
-            items.Add(SiteJson(site, origins.AddressOf(site.Id)));
+            items.Add((JsonNode)SiteJson(site, origins.AddressOf(site.Id)));
         }
         var body = new JsonObject { ["items"] = items, ["meta"] = new JsonObject { ["cacheTags"] = new JsonArray() } };
         await WriteBodyAsync(context, options, body, [], CacheControl(options, cacheable: true, preview: false, personal: personal || withToken)).ConfigureAwait(false);

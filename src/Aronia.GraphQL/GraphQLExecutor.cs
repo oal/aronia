@@ -172,7 +172,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         var operations = parsed?.Definitions.OfType<OperationDefinitionNode>().Select(o => o.Name?.Value ?? "").ToList() ?? [];
         if (parsed is not null && parsed.Definitions.OfType<OperationDefinitionNode>().Any(o => o.Operation != OperationType.Query))
         {
-            errors = [new GraphQLError("The Query API is read-only: a trusted document holds queries only.", "notSupported").ToJson()];
+            errors = new JsonArray(new GraphQLError("The Query API is read-only: a trusted document holds queries only.", "notSupported").ToJson());
         }
         return new Aronia.Operations.GraphQL.GraphQLDocumentCheck(operations, [.. (errors ?? []).Select(e => Located(e))], _engine.Schema.Hash);
 
@@ -234,7 +234,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         var (document, error) = Parse(query);
         if (document is null)
         {
-            return (null, [error!.ToJson()]);
+            return (null, new JsonArray(error!.ToJson()));
         }
         try
         {
@@ -242,7 +242,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         }
         catch (GraphQLError ex)
         {
-            return (null, [ex.ToJson()]);
+            return (null, new JsonArray(ex.ToJson()));
         }
         var errors = Validate(document);
         return errors is null ? (document, null) : (null, errors);
@@ -327,7 +327,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 if (result.Problem is { } problem)
                 {
                     data[call.Key] = null;
-                    allErrors.Add(ProblemError(problem, call.Key, call.Nodes[0]));
+                    allErrors.Add((JsonNode)ProblemError(problem, call.Key, call.Nodes[0]));
                 }
                 else
                 {
@@ -337,7 +337,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             catch (ProblemException ex)
             {
                 data[call.Key] = null;
-                allErrors.Add(ProblemError(ex.Problem, call.Key, call.Nodes[0]));
+                allErrors.Add((JsonNode)ProblemError(ex.Problem, call.Key, call.Nodes[0]));
                 // A refused or missing token depends on who asks.
                 cacheable &= ex.Problem.Code is not (ProblemCode.Unauthenticated or ProblemCode.Refused);
             }
@@ -345,7 +345,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             {
                 data[call.Key] = null;
                 ex.At(call.Nodes[0].Location);
-                allErrors.Add(ex.ToJson(call.Key));
+                allErrors.Add((JsonNode)ex.ToJson(call.Key));
             }
         }
         var budgeted = _engine.Options.Budget(tags.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal), sites);
@@ -370,7 +370,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         if (searchFallback)
         {
             var warnings = extensions["warnings"] as JsonArray ?? [];
-            warnings.Add(new JsonObject { ["code"] = SearchFallbackWarning.Code, ["message"] = SearchFallbackWarning.Message });
+            warnings.Add((JsonNode)new JsonObject { ["code"] = SearchFallbackWarning.Code, ["message"] = SearchFallbackWarning.Message });
             extensions["warnings"] = warnings;
         }
         body["extensions"] = extensions;

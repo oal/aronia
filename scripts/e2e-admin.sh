@@ -151,6 +151,9 @@ OIDC="http://127.0.0.1:$OIDC_PORT"
 WEB="http://localhost:$WEB_PORT"
 DEV_TOKEN="aru_dev_local_example_token"
 CONTAINER_CLI="$(command -v podman || command -v docker)"
+# The sample host, built here; ARONIA_E2E_HOST_BINARY names a published one to run instead (scripts/e2e-aot.sh does).
+HOST_COMMAND=(dotnet run --no-build --no-launch-profile --)
+[[ -n "${ARONIA_E2E_HOST_BINARY:-}" ]] && HOST_COMMAND=("$ARONIA_E2E_HOST_BINARY")
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_NOLOGO=1
 
 CMS_PID=""
@@ -195,7 +198,9 @@ step "Postgres, the fake OIDC provider, the sample host and its front end"
 "$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e --memory "${ARONIA_E2E_ADMIN_PG_MEMORY:-2g}" -p "127.0.0.1:$PG_PORT:5432" docker.io/library/postgres:18 >/dev/null
 node scripts/mcp-claude.mjs oidc "$OIDC_PORT" >"$WORK/oidc.log" 2>&1 &
 OIDC_PID=$!
-dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log" >&2; fail "the sample host didn't build"; }
+if [[ -z "${ARONIA_E2E_HOST_BINARY:-}" ]]; then
+  dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log" >&2; fail "the sample host didn't build"; }
+fi
 pnpm --filter example-web build >"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-build.log" >&2; fail "the sample front end didn't build"; }
 for _ in $(seq 1 60); do "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d aronia_e2e >/dev/null 2>&1 && break; sleep 0.5; done
 HOST_ENV=(
@@ -213,11 +218,11 @@ HOST_ENV=(
   Example__Reactions__Enabled=true "Example__Reactions__FailWhile=$WORK/demo-fail.flag"
 )
 # Kari (an editor by configuration) writes a changeset and asks Ola to review it: her token from the host's bootstrap.
-KARI_TOKEN="$(cd samples/Example.Cms && env "${HOST_ENV[@]}" dotnet run --no-build --no-launch-profile -- bootstrap-token kari@example.com "Kari's laptop" content:read content:write 2>"$WORK/bootstrap.log" | tail -1)"
+KARI_TOKEN="$(cd samples/Example.Cms && env "${HOST_ENV[@]}" "${HOST_COMMAND[@]}" bootstrap-token kari@example.com "Kari's laptop" content:read content:write 2>"$WORK/bootstrap.log" | tail -1)"
 [[ "$KARI_TOKEN" == aru_* ]] || { cat "$WORK/bootstrap.log" >&2; fail "bootstrap-token didn't print a token for kari@example.com"; }
 (
   cd samples/Example.Cms
-  exec env "${HOST_ENV[@]}" dotnet run --no-build --no-launch-profile
+  exec env "${HOST_ENV[@]}" "${HOST_COMMAND[@]}"
 ) >"$WORK/cms.log" 2>&1 &
 CMS_PID=$!
 for _ in $(seq 1 120); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$CMS_PID" 2>/dev/null || { tail -30 "$WORK/cms.log" >&2; fail "the host exited"; }; sleep 0.5; done
@@ -267,7 +272,7 @@ CMS_PID=""
 WEB_CROSS="http://127.0.0.1:$WEB_PORT"
 (
   cd samples/Example.Cms
-  exec env "${HOST_ENV[@]}" "Aronia__Admin__PreviewUrl=$WEB_CROSS/__aronia/preview?path=/#token={token}" dotnet run --no-build --no-launch-profile
+  exec env "${HOST_ENV[@]}" "Aronia__Admin__PreviewUrl=$WEB_CROSS/__aronia/preview?path=/#token={token}" "${HOST_COMMAND[@]}"
 ) >"$WORK/cms-cross-site.log" 2>&1 &
 CMS_PID=$!
 for _ in $(seq 1 120); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$CMS_PID" 2>/dev/null || { tail -30 "$WORK/cms-cross-site.log" >&2; fail "the host exited"; }; sleep 0.5; done
@@ -282,7 +287,7 @@ kill "$CMS_PID" 2>/dev/null; wait "$CMS_PID" 2>/dev/null || true
 CMS_PID=""
 (
   cd samples/Example.Cms
-  exec env "${HOST_ENV[@]}" Aronia__Approvals__FourEyes=true dotnet run --no-build --no-launch-profile
+  exec env "${HOST_ENV[@]}" Aronia__Approvals__FourEyes=true "${HOST_COMMAND[@]}"
 ) >"$WORK/cms-four-eyes.log" 2>&1 &
 CMS_PID=$!
 for _ in $(seq 1 120); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$CMS_PID" 2>/dev/null || { tail -30 "$WORK/cms-four-eyes.log" >&2; fail "the host exited"; }; sleep 0.5; done
@@ -311,7 +316,7 @@ fi
 (
   cd samples/Example.Cms
   exec env "${HOST_ENV[@]}" "${MODEL_ENV[@]}" Aronia__Assistant__Models__default__Protocol=openai Aronia__Assistant__Models__default__AllowPrivateNetwork=true \
-    Aronia__Assistant__DailyBudget=5000000 dotnet run --no-build --no-launch-profile
+    Aronia__Assistant__DailyBudget=5000000 "${HOST_COMMAND[@]}"
 ) >"$WORK/cms-assistant.log" 2>&1 &
 CMS_PID=$!
 for _ in $(seq 1 120); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$CMS_PID" 2>/dev/null || { tail -30 "$WORK/cms-assistant.log" >&2; fail "the host exited"; }; sleep 0.5; done

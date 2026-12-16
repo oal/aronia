@@ -126,6 +126,11 @@ jobs:
       - name: EF Core beside Aronia end to end (the packed bridge in an app from dotnet new aronia, dotnet ef, content changing under it)
         run: scripts/e2e-efcore.sh
 
+      - name: Native AOT end to end (the sample host published without warnings, its APIs, OAuth and MCP, passkeys and the admin; Playwright cached under the runner's temp)
+        env:
+          ARONIA_E2E_ADMIN_PLAYWRIGHT: ${{ runner.temp }}/playwright
+        run: scripts/e2e-aot.sh
+
       - name: Upload E2E logs
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -143,5 +148,6 @@ jobs:
             artifacts/e2e-template/*.log
             artifacts/e2e-cli-dist/*.log
             artifacts/e2e-efcore/*.log
+            artifacts/e2e-aot/*.log
             artifacts/e2e-template/*.json
           if-no-files-found: ignore

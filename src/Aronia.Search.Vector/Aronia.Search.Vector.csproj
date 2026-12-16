@@ -3,6 +3,8 @@
     <RootNamespace>Aronia.Search.Vector</RootNamespace>
     <IsPackable>true</IsPackable>
     <Description>Vector and hybrid search for Aronia on pgvector: embeddings per entry and locale (chunked) from any Microsoft.Extensions.AI embedding generator (an OpenAI-compatible endpoint and Ollama built in), kept by an event consumer, ranked by the Query API's search with mode=semantic or mode=hybrid (reciprocal rank fusion with full text).</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Aronia.Core/Aronia.Core.csproj" />
