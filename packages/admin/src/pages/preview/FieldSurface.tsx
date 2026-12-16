@@ -139,7 +139,10 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
     };
     return { ...form, set: (at, value, unset) => own(() => form.set(at, value, unset)), op: (op) => own(() => form.op(op)) };
   }, [form]);
+  // An editor may hold text of its own (JSON that doesn't parse, an address): after Undo each starts from the value again.
+  const [undone, setUndone] = useState(0);
   const undo = () => {
+    setUndone((n) => n + 1);
     for (const w of session.undo()) {
       // The page followed the typing: it follows back too.
       if (w.kind === "set" && (typeof w.value === "string" || w.value === null)) form.syncPage?.(w.path, w.value ?? "");
@@ -261,6 +264,7 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
     rows: (
       <UnfinishedContext.Provider value={addUnfinished}>
         <Rows
+          key={undone}
           ctx={ctx}
           placed={placed}
           why={why}

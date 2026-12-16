@@ -48,6 +48,8 @@ const manifest: Json = {
         { key: "tags", kind: "list", label: "Tags", item: { kind: "text" } },
         { key: "place", kind: "geo", label: "Place", nullable: true },
         { key: "price", kind: "decimal", label: "Price", nullable: true },
+        { key: "data", kind: "json", label: "Data", nullable: true },
+        { key: "more", kind: "link", label: "Read more", nullable: true },
       ],
     },
     { key: "banner", kind: "component", name: "Banner", label: "Banner", titleField: "headline", fields: [text("headline", "Headline", { required: true }), { key: "wide", kind: "boolean", label: "Wide" }] },
@@ -71,6 +73,8 @@ const start = (): JsonObject => ({
   tags: ["garden"],
   place: null,
   price: null,
+  data: { rows: 2 },
+  more: null,
 });
 const problem = (status: number, code: string, reason: string, more: object = {}) => ({ status, body: { type: "about:blank", title: "No", status, code, reason, detail: "The host said no.", ...more } as Json });
 
@@ -583,6 +587,55 @@ describe("something typed that isn't finished (M23)", () => {
     none();
     await act(() => new Promise((r) => setTimeout(r, 60)));
     expect(site.fields()["minutes"]).toBe(15);
+  });
+});
+
+describe("what an editor shows after Undo changes (M23)", () => {
+  const undo = () => fireEvent.click(screen.getByTestId("field-surface-undo"));
+  const done = () => fireEvent.click(screen.getByTestId("field-surface-done"));
+
+  it("is the value as it is again: no error left over JSON, and Done closes", async () => {
+    const { ask, site } = await open();
+    ask("data");
+    const data = () => screen.getByRole("textbox", { name: /Data/ }) as HTMLTextAreaElement;
+    fireEvent.change(data(), { target: { value: '{ "rows": 3 }' } });
+    fireEvent.change(data(), { target: { value: '{ "rows": 3' } });
+    expect(within(surface()).getByRole("alert")).toBeTruthy();
+    undo();
+    expect(within(surface()).queryByRole("alert")).toBeNull();
+    expect(JSON.parse(data().value)).toEqual({ rows: 2 });
+    expect(surface().contains(document.activeElement)).toBe(true);
+    done();
+    none();
+    await act(() => new Promise((r) => setTimeout(r, 60)));
+    expect(site.fields()["data"]).toEqual({ rows: 2 });
+  });
+
+  it("is the link's kind and address as they were", async () => {
+    const { ask } = await open();
+    ask("more");
+    const kind = (name: string) => screen.getByRole("radio", { name }) as HTMLInputElement;
+    const address = () => screen.getByRole("textbox", { name: /Address/ }) as HTMLInputElement;
+    fireEvent.click(kind("A web address"));
+    fireEvent.change(address(), { target: { value: "https://example.com/a" } });
+    undo();
+    expect(kind("Nothing").checked).toBe(true);
+    fireEvent.click(kind("A web address"));
+    expect(address().value).toBe("");
+  });
+
+  it("asks before closing over a link with no address: it isn't saved", async () => {
+    const { ask } = await open();
+    ask("more");
+    fireEvent.click(screen.getByRole("radio", { name: "A web address" }));
+    fireEvent.change(screen.getByRole("textbox", { name: /Address/ }), { target: { value: "https://example.com/a" } });
+    fireEvent.change(screen.getByRole("textbox", { name: /Address/ }), { target: { value: "" } });
+    done();
+    expect(screen.getByRole("group", { name: "What you typed isn't finished, so it isn't saved." })).toBeTruthy();
+    fireEvent.click(screen.getByTestId("field-surface-go-on"));
+    fireEvent.click(screen.getByRole("radio", { name: "Nothing" }));
+    done();
+    none();
   });
 });
 

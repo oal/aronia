@@ -232,11 +232,13 @@ export function LinkEditor(p: FieldEditorProps) {
   const anchorId = `${p.id}-anchor`;
   const errorId = `${p.id}-unsafe`;
   const unsafe = kind === "external" && text.trim().length > 0 && !isSafeHref(text.trim());
-  useUnfinished(unsafe);
+  // A kind chosen with nothing to link to yet, or the address cleared: the draft still holds what it did.
+  useUnfinished(unsafe || kind !== savedKind || (kind === "external" && href !== null && text.trim().length === 0));
   const ref = link?.["kind"] === "internal" ? link["ref"] : undefined;
   const anchor = link?.["kind"] === "internal" && typeof link["anchor"] === "string" ? link["anchor"] : "";
   const choose = (next: LinkKind) => {
     setChosenKind(next);
+    setHref(null);
     if (next === "none") {
       p.onChange(null);
       p.onBlur();

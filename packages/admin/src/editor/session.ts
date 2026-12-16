@@ -456,7 +456,8 @@ export class EditorSession {
     const now = at(this.buffer.server);
     if (conflicts.some((c) => isWithin(path, c.path))) place.moved = true;
     else if (!same(now, was) && !same(now, place.start)) {
-      if (around || (sent && sent.kind !== "op" && same(now, sent.value))) {
+      // (What is there now may be newer than the answer: read while the batch was out, after someone else wrote.)
+      if ((around && same(now, read)) || (sent && sent.kind !== "op" && same(now, sent.value))) {
         place.start = now;
         place.seen = null;
       } else place.moved = true;
@@ -488,7 +489,14 @@ export class EditorSession {
   async flush(): Promise<void> {
     clearTimeout(this.timer);
     while (this.running) await this.running;
-    if (!this.buffer.dirty) return;
+    if (!this.buffer.dirty) {
+      // What waited came to nothing (an item put in and taken out again): it is saved as it is.
+      if (this.state === "saving") {
+        this.updateState();
+        this.changed();
+      }
+      return;
+    }
     this.running = this.run().finally(() => {
       this.running = null;
     });
@@ -646,7 +654,9 @@ export class EditorSession {
     for (const c of conflicts) {
       const f = this.undoing?.fields.get(topOf(c.path));
       if (!f || c.gone || c.theirs === undefined) continue;
-      f.was = setAt({ [topOf(c.path)]: f.was ?? null }, c.path, c.theirs, this.buffer.shape)[topOf(c.path)];
+      // Theirs is the draft's, which holds what an Undo still to be saved takes back.
+      const back = this.buffer.pending.filter((p) => p.back && isWithin(pathOf(p), c.path));
+      f.was = applyChanges(setAt({ [topOf(c.path)]: f.was ?? null }, c.path, c.theirs, this.buffer.shape), back, this.buffer.shape)[topOf(c.path)];
     }
     if (conflicts.length === 0) return;
     this.changed();

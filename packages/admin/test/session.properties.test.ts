@@ -17,7 +17,9 @@
 // - the form never shows an older state of the draft than it already showed;
 // - every value typed ends up saved, waiting, held as refused (still shown), or shown in a conflict, never lost;
 // - every patch is one the core's grammar accepts (no set inside an item the patch removes, no op on a value the
-//   patch also sets, set and unset apart);
+//   patch also sets, set and unset apart), and names no item that the draft it is based on, with the operations before
+//   it, doesn't have;
+// - a list operation shows the list with only that done to it, and what is written alone is saved in the order shown;
 // - every conflict the form shows is at a place another writer changed (a referenced entry published is no change);
 // - a refusal's message is held on the change it names (its index-based pointers read against the patched draft), and
 //   the change it names is held.
@@ -324,6 +326,20 @@ class Host {
     const flaw = (detail: string) => {
       if (own) this.violations.push({ kind: "grammar", detail });
     };
+    // An item that isn't there: the host doing its job over a stale view, unless the draft the patch is based on, with
+    // the operations before it, doesn't have it either.
+    const missing = (i: number, key: string) => {
+      const { path } = ops[i]!;
+      const base = this.history.find((h) => h.revision === baseRevision)?.fields;
+      const list = base && hostGet(base, path);
+      if (list?.found) {
+        const keys = new Set(keysAt(base!, path));
+        for (const op of ops.slice(0, i)) if (op.path === path) op.op === "remove" ? keys.delete(op.key) : keys.add(op.op === "insert" ? String(op.value["key"]) : op.key);
+        const op = ops[i]!;
+        if (!keys.has(key) || (op.op === "move" && op.key === key && (op.after ?? op.before) === key)) flaw(`'${key}' isn't in '${path}' where ${JSON.stringify(op)} names it`);
+      }
+      return problem(404, "not_found", "component");
+    };
     // Ops first, each turned into the whole list at its path (read from the stored draft).
     const result: { [path: string]: JsonValue } = { ...set };
     const opPaths: string[] = [];
@@ -353,12 +369,12 @@ class Host {
       const position = () => {
         if (op.op !== "remove" && op.after !== undefined) {
           const at = indexOf(op.after);
-          if (at < 0) throw problem(404, "not_found", "component");
+          if (at < 0) throw missing(i, op.after);
           return at + 1;
         }
         if (op.op !== "remove" && op.before !== undefined) {
           const at = indexOf(op.before);
-          if (at < 0) throw problem(404, "not_found", "component");
+          if (at < 0) throw missing(i, op.before);
           return at;
         }
         return list.length;
@@ -371,7 +387,7 @@ class Host {
         list.splice(position(), 0, stored(clone(op.value)) ?? null);
       } else {
         const from = indexOf(op.key);
-        if (from < 0) throw problem(404, "not_found", "component");
+        if (from < 0) throw missing(i, op.key);
         const [item] = list.splice(from, 1);
         if (op.op === "move") list.splice(position(), 0, item!);
       }
@@ -618,12 +634,15 @@ function keysAt(fields: JsonObject, list: string): string[] {
 /** What can be open over the page: a top field, an object or component in one, a list item, a text in any of them. */
 const openable = (fields: JsonObject): string[] => [...placesOf(fields), "sections", ...(isObject(fields["box"]) ? ["box.facts"] : [])];
 
-/** What a list holds, in order, and every text: what Undo is held to. */
+/** Every text, by path: what Undo is held to (beside the order of the lists, `ordersOf`). */
 const textsOf = (fields: JsonObject) => new Map(textPaths(fields).map((p) => [p, hostGet(fields, p).value ?? null]));
+
+/** What the lists hold, in order, by path (a list in a component by the component's key, as another one is another list). */
+const ordersOf = (fields: JsonObject) => new Map(listsOf(fields).map((list) => [list === "sections" || !isObject(fields["box"]) ? list : `${list} ${String(fields["box"]["key"])}`, keysAt(fields, list)]));
 
 const pickOf = <T>(items: readonly T[], n: number): T | undefined => (items.length === 0 ? undefined : items[n % items.length]);
 
-type OpenInTest = { path: string; mine: Set<string>; before: Map<string, JsonValue>; start: JsonValue | undefined; others: boolean; waiting: string[]; undone: boolean } | null;
+type OpenInTest = { path: string; mine: Set<string>; before: Map<string, JsonValue>; start: JsonValue | undefined; others: boolean; waiting: string[]; undone: boolean; order: Map<string, string[]>; moved: Set<string>; theirs: Set<string> } | null;
 
 /** How often the property's runs undid something, so the property can't pass by never getting there. */
 const undone = { mine: 0, besideOthers: 0 };
@@ -694,6 +713,20 @@ async function run(commands: readonly Command[]): Promise<void> {
   let field: OpenInTest = null;
   /** What Kari wrote since the field opened, by text path (null: taken out). */
   const karis = new Map<string, Set<string>>();
+  /** A list operation of the person's shows what it says: the list as it was shown, with only that done to it. */
+  const operate = (op: ListOp) => {
+    const before = keysAt(session.values, op.path);
+    session.op(op);
+    if (session.heldAt().length > 0) return;
+    const key = op.op === "insert" ? String(op.value["key"]) : op.key;
+    const expected = before.filter((k) => k !== key);
+    if (op.op !== "remove") {
+      const at = expected.indexOf(op.after ?? op.before ?? "");
+      expected.splice(at < 0 ? expected.length : op.after !== undefined ? at + 1 : at, 0, key);
+    }
+    const now = keysAt(session.values, op.path);
+    if (now.join() !== expected.join()) host.violations.push({ kind: "shownOrder", detail: `${JSON.stringify(op)} on ${before.join()} shows ${now.join()}` });
+  };
   const closeField = () => {
     field = null;
     session.trackUndo(null);
@@ -703,6 +736,8 @@ async function run(commands: readonly Command[]): Promise<void> {
   /** Notes whose the changes are between two states of what the form shows. */
   const note = (was: JsonObject, now: JsonObject, own: boolean) => {
     if (field === null) return;
+    const [c, d] = [ordersOf(was), ordersOf(now)];
+    for (const list of new Set([...c.keys(), ...d.keys()])) if (c.get(list)?.join() !== d.get(list)?.join()) (own ? field.moved : field.theirs).add(list);
     const [a, b] = [textsOf(was), textsOf(now)];
     for (const path of new Set([...a.keys(), ...b.keys()])) {
       if (a.has(path) === b.has(path) && same(a.get(path), b.get(path))) continue;
@@ -780,10 +815,17 @@ async function run(commands: readonly Command[]): Promise<void> {
       return;
     }
     try {
+      const alone = host.revision === baseRevision;
       const entry = host.update(patch, baseRevision, next.key ?? "", next.batch);
       markSaved();
       if (how === "lostAnswer") next.reject(problem(503, "unavailable", "timeout"));
       else next.resolve({ entry, warnings: [] });
+      // Written with nobody else's change in between: the lists are saved in the order the form shows them in.
+      const { buffer } = session;
+      if (alone && buffer.pending.length === 0 && buffer.held.length === 0 && buffer.conflicts.size === 0) {
+        const [shows, has] = [ordersOf(session.values), ordersOf(host.fields)];
+        for (const [list, keys] of shows) if (has.get(list)?.join() !== keys.join()) host.violations.push({ kind: "savedOrder", detail: `${list}: shown ${keys.join()}, saved ${has.get(list)?.join()}` });
+      }
     } catch (error) {
       next.reject(error);
     }
@@ -899,7 +941,7 @@ async function run(commands: readonly Command[]): Promise<void> {
         const value: JsonObject =
           list === "sections" ? { key, type: cmd.anchor % 2 === 0 ? "hero" : "quote", fields: cmd.anchor % 2 === 0 ? { headline: cmd.value } : { text: cmd.value } } : { key, fields: { text: cmd.value } };
         changeIn(`${list}[k:${key}]`);
-        session.op({ op: "insert", path: list, value, ...(anchor ? { after: anchor } : {}) });
+        operate({ op: "insert", path: list, value, ...(anchor ? { after: anchor } : {}) });
         const field = list === "sections" ? (cmd.anchor % 2 === 0 ? "headline" : "text") : "text";
         typed.set(`${list}[k:${key}].${field}`, { value: cmd.value, saved: false });
         break;
@@ -910,7 +952,7 @@ async function run(commands: readonly Command[]): Promise<void> {
         const key = pickOf(keysAt(values, list), cmd.pick);
         if (!key) break;
         changeIn(`${list}[k:${key}]`);
-        session.op({ op: "remove", path: list, key });
+        operate({ op: "remove", path: list, key });
         forget(`${list}[k:${key}]`);
         break;
       }
@@ -923,7 +965,7 @@ async function run(commands: readonly Command[]): Promise<void> {
         const anchor = pickOf(others, cmd.to);
         if (!key || !anchor) break;
         changeIn(`${list}[k:${key}]`);
-        session.op({ op: "move", path: list, key, ...(cmd.to % 2 === 0 ? { before: anchor } : { after: anchor }) });
+        operate({ op: "move", path: list, key, ...(cmd.to % 2 === 0 ? { before: anchor } : { after: anchor }) });
         break;
       }
       case "box": {
@@ -964,7 +1006,10 @@ async function run(commands: readonly Command[]): Promise<void> {
         session.trackUndo([path]);
         karis.clear();
         // Written before it opened and not read yet: Kari's as much.
-        for (const [path, value] of textsOf(host.fields)) if (!same(hostGet(session.buffer.server, path).value, value)) karis.set(path, new Set([canonical(value)]));
+        const [read, there] = [textsOf(session.buffer.server), textsOf(host.fields)];
+        for (const path of new Set([...read.keys(), ...there.keys()])) {
+          if (read.has(path) !== there.has(path) || !same(read.get(path), there.get(path))) karis.set(path, new Set([canonical(there.get(path) ?? null)]));
+        }
         othersSide.clear();
         field = {
           path,
@@ -974,6 +1019,9 @@ async function run(commands: readonly Command[]): Promise<void> {
           others: false,
           waiting: [...[...pending, ...(inflight?.changes ?? []), ...held.map((h) => h.change)].map(pathOf), ...conflicts.keys()],
           undone: false,
+          order: ordersOf(values),
+          moved: new Set(),
+          theirs: new Set(),
         };
         break;
       }
@@ -1004,6 +1052,9 @@ async function run(commands: readonly Command[]): Promise<void> {
         session.undo();
         const [was, now] = [textsOf(values), textsOf(session.values)];
         const sameBox = isObject(f.start) && isObject(values["box"]) && f.start["key"] === values["box"]["key"];
+        // The component chosen in place of another, taken out since, is back with someone else's change in it.
+        const { box } = session.values;
+        const otherBox = f.others && isObject(box) && !(isObject(f.start) && f.start["key"] === box["key"]);
         for (const path of new Set([...was.keys(), ...now.keys(), ...f.before.keys()])) {
           if (f.waiting.some((w) => isWithin(path, w) || isWithin(w, path))) continue;
           const kept = was.has(path) === now.has(path) && same(was.get(path), now.get(path));
@@ -1015,8 +1066,19 @@ async function run(commands: readonly Command[]): Promise<void> {
             // A component chosen in place of another is one value: with someone else's change in it, it stays.
             if (back || (kept && topOf(path) === "box" && !sameBox && f.others)) continue;
             host.violations.push({ kind: f.mine.has(path) ? "notUndone" : "undoneOthers", detail: `${path}: ${canonical(was.get(path) ?? null)} -> ${canonical(now.get(path) ?? null)}, which held ${canonical(f.before.get(path) ?? null)}` });
-          } else if (f.mine.has(path) && (f.before.has(path) !== now.has(path) || !same(f.before.get(path), now.get(path)))) {
+          } else if (f.mine.has(path) && !(otherBox && topOf(path) === "box") && (f.before.has(path) !== now.has(path) || !same(f.before.get(path), now.get(path)))) {
             host.violations.push({ kind: "undoneWrong", detail: `${path}: back to ${canonical(now.get(path) ?? null)}, which held ${canonical(f.before.get(path) ?? null)}` });
+          }
+        }
+        // The lists' order, of the items in them both before and after (which those are, the texts say): as it showed
+        // where the person moved nothing, and as it was when the field opened where nobody else did.
+        if (f.waiting.length === 0) {
+          const [before, after] = [ordersOf(values), ordersOf(session.values)];
+          for (const [list, keys] of after) {
+            const wanted = !f.moved.has(list) ? before.get(list) : !f.theirs.has(list) ? f.order.get(list) : undefined;
+            if (wanted && wanted.filter((k) => keys.includes(k)).join() !== keys.filter((k) => wanted.includes(k)).join()) {
+              host.violations.push({ kind: "undoneOrder", detail: `${list}: ${before.get(list)?.join()} -> ${keys.join()}, which was ${f.order.get(list)?.join()}` });
+            }
           }
         }
         if (!f.others && f.waiting.length === 0 && ![...karis.keys()].some((p) => topOf(p) === topOf(f.path))) {
@@ -1025,7 +1087,7 @@ async function run(commands: readonly Command[]): Promise<void> {
         expect(session.canUndo, "Undo is still offered after it").toBe(false);
         if (offered) undone[f.others ? "besideOthers" : "mine"]++;
         forget(topOf(f.path));
-        field = { ...f, mine: new Set(), before: now, start: session.values[topOf(f.path)], others: false, undone: f.waiting.length === 0 && !host.closed };
+        field = { ...f, mine: new Set(), before: now, start: session.values[topOf(f.path)], others: false, undone: f.waiting.length === 0 && !host.closed, order: ordersOf(session.values), moved: new Set(), theirs: new Set() };
         break;
       }
       case "kari": {
@@ -1218,6 +1280,30 @@ describe("saving under concurrent edits (property)", () => {
     const ok: Command = { c: "answer", how: "ok" };
     const type: Command = { c: "type", pick: 0, value: "C" };
     await run([{ c: "fieldOpen", pick: 16, widen: false }, type, { c: "saved" }, { c: "kari", what: 6, pick: 0, value: "K1" }, { c: "remove", list: 0, pick: 0 }, { c: "send" }, { c: "fieldUndo" }, type, ok, ok, { c: "saved" }]);
+  });
+
+  it("makes what is typed on the page a conflict when someone else's change was read before the answer to the batch that wrote there", async () => {
+    const ok: Command = { c: "answer", how: "ok" };
+    const page = (value: string): Command => ({ c: "pageType", value });
+    const theirsFirst = (pick: number): Command[] => [page("C"), { c: "send" }, { c: "answer", how: "lostAnswer" }, { c: "kari", what: 0, pick, value: "K1" }, { c: "refresh", back: 0 }, { c: "retry" }, ok, page("B"), { c: "send" }, ok];
+    // In an item the same batch put in (the last section, n1), and in a field set directly.
+    await run([{ c: "insert", list: 0, anchor: 2, value: "A" }, { c: "pageStart", pick: 5, fresh: false }, ...theirsFirst(5)]);
+    await run([{ c: "pageStart", pick: 0, fresh: false }, ...theirsFirst(0)]);
+  });
+
+  it("doesn't bring undone text back when Undo is pressed again after a conflict over the component it is in", async () => {
+    await run([
+      { c: "fieldOpen", pick: 5, widen: false },
+      { c: "type", pick: 0, value: "A" },
+      { c: "saved" },
+      { c: "fieldOpen", pick: 0, widen: true },
+      { c: "fieldUndo" },
+      { c: "send" },
+      { c: "box", value: "A" },
+      { c: "kari", what: 0, pick: 1, value: "K1", here: true },
+      { c: "saved" },
+      { c: "fieldUndo" },
+    ]);
   });
 
   it("asks nothing about text edited on the page in an item its own batch put in", async () => {

@@ -415,7 +415,9 @@ M12-B (as built below). Decisions the sections here leave open:
   what isn't saved (with conflicts that have no field of their own: a changed item someone removed, or one you removed
   that someone changed). Before holding anything, the form reads the draft again: if it moved since the batch's
   revision, the refusal may be about a stale view (an item someone removed), so the batch is rebased as on a conflict.
-  Typing at a held change's place replaces it. *M12-B2*: index-based pointers are read against the draft the core
+  Typing at a held change's place replaces it. No operation names an item that isn't in the draft: one placed beside an
+  item that was refused, or put in and taken out again before it was sent, is placed beside the nearest one left, so the
+  list keeps the order shown. *M12-B2*: index-based pointers are read against the draft the core
   counted in: the server's fields with the refused batch applied as the core applies a patch (ops in order, then
   `set` and `unset` outer paths first: `applyAsPatch`), so a refusal inside an item that an insert moved lands on that
   item. Values are compared by identity (`identityOf`): a reference by its id, a shared component by its `ref`, never by
@@ -426,7 +428,8 @@ M12-B (as built below). Decisions the sections here leave open:
   interleavings of typing, list operations, sends, answers (lost requests and lost responses, retries), the other
   writer's saves, stale and fresh refreshes and the person's choices. It checks that no save of the other writer's is
   ever overwritten unseen, that the form never shows an older state than it showed, that every typed value ends up
-  saved, waiting, held or in a conflict, and that every batch is one the core's grammar accepts. *M12-B2*: the host
+  saved, waiting, held or in a conflict, and that every batch is one the core's grammar accepts and names no item that
+  isn't in the draft it is based on, in the order the form shows. *M12-B2*: the host
   stores references and shared components as the core does (an id, a `ref`) and expands them on reads (stubs with
   titles, shared fields), and a "publish" command changes those titles and fields without a write; its refusals are the
   core's (`not_found` with no pointer, `badPath` at `/ops/{i}/path`, a taken key at `/ops/{i}/value/key`, validation at
@@ -1025,15 +1028,17 @@ conflicts, history and permissions are the form's and nothing is written any oth
   the field as it would be without what they changed since it opened. What someone else wrote meanwhile stays: field by
   field in an object, item by item in a list, and in one and the same value the later of the two, so over someone else's
   text it isn't offered. A change that was refused or in conflict goes with it. Widened to its list, a field keeps what
-  can be undone. While the entry turns out to be someone else's Undo isn't offered, and is again when they are done.
+  can be undone. While the entry turns out to be someone else's Undo isn't offered, and is again when they are done. After
+  it the field's editors start from the value again: no half-typed text or error stays.
 - **Escape** closes it when nothing was changed. Otherwise it asks in place of the buttons, with no second dialog: "Keep
   your changes?", with **Keep changes** (focused), **Undo changes** and **Continue editing**; Escape again goes on editing.
   Read-only, it closes without asking. An Escape that closes something inside (a menu, a picker, a suggestion list) doesn't count. Escape on the page does
   the same as in the surface. Escape while plain text is edited in place cancels that edit, as before.
 - **What isn't finished** ("12x" in a number, half a position, a tag typed and not added) is no value, so it isn't saved and
   no Keep could keep it. Every way out of the field then asks first: Escape, Done, the swipe down, a press outside, another
-  region, the whole list, Open in the editor, an edit in place. "What you typed isn't finished, so it isn't saved.", with **Continue
-  editing** (focused), **Close without it** (what was saved stays) and, when there is something to undo, **Undo changes**.
+  region, the whole list, Open in the editor, an edit in place. A link with no address or entry yet counts too. "What
+  you typed isn't finished, so it isn't saved.", with **Continue editing** (focused), **Close
+  without it** (what was saved stays) and, when there is something to undo, **Undo changes**.
   A link followed on the page is the exception: the page is gone before the admin hears of it.
 - **What can't be changed** is shown read-only with why: someone else is editing the entry, or the person may not. No
   lease is taken for it. Another entry's region, a shared component's and a hidden field's offer the editor, as before.

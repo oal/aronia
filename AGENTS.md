@@ -176,6 +176,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - The editor's saving (`packages/admin/src/model/patch.ts`'s `EditBuffer`, `src/editor/session.ts`) has a fast-check
   model test, `test/session.properties.test.ts`: a simulated host with the core's patch semantics and a second writer,
   and a second property for Undo in a field open over the page (it never changes what the other writer wrote, and nothing it writes is refused).
+  Both hold the lists to their order, and the form's operations to items the draft they are based on has (`placedWithout`
+  moves them beside the nearest one left when an unsent or refused item goes).
   A change to `entries.update`'s patch rules (ops, paths, refusals, conflicts) changes its host too; extend its
   commands when the editor gains a way to change content. `ARONIA_PROPERTY_ITERATIONS`/`ARONIA_PROPERTY_SEED` work
   there as in the .NET suites.

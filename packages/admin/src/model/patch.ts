@@ -420,14 +420,39 @@ export interface Held {
   refusal: Refusal;
 }
 
-/** A list operation placed beside an item whose insert isn't (or won't be) in the draft: it goes where that was to go. */
-function withoutAnchor(change: Change, insert: Change): Change {
-  if (change.kind !== "op" || change.op.op === "remove" || insert.kind !== "op" || insert.op.op !== "insert") return change;
-  const { after: a, before: b, ...op } = change.op;
-  if (op.path !== insert.op.path || (a ?? b) !== opKey(insert.op)) return change;
-  const { after, before } = insert.op;
-  return { ...change, op: { ...op, ...(after !== undefined ? { after } : before !== undefined ? { before } : {}) } };
+/**
+ * Changes of a draft (`base`) as they go without some items (by path): an operation placed beside one of them is placed
+ * beside the nearest item that is left where it stood, so the order stays as shown and no operation names an item that
+ * isn't there. Null for a move that then moves nothing.
+ */
+function placedWithout(changes: readonly Change[], gone: ReadonlySet<string>, base: JsonObject, shape: Shape | undefined): (Change | null)[] {
+  let view = base;
+  return changes.map((change) => {
+    const earlier = view;
+    view = applyChange(view, change, shape);
+    if (change.kind !== "op" || change.op.op === "remove" || gone.has(pathOf(change))) return change;
+    const { after, before, ...op } = change.op;
+    if (!gone.has(itemPath(op.path, after ?? before ?? ""))) return change;
+    const left = (fields: JsonObject): string[] => {
+      const list = getAt(fields, op.path, shape);
+      return (Array.isArray(list) ? list : []).flatMap((i) => keyOf(i) ?? []).filter((k) => !gone.has(itemPath(op.path, k)));
+    };
+    const keys = left(view);
+    if (op.op === "move" && keys.join() === left(earlier).join()) return null;
+    const at = keys.indexOf(opKey(change.op));
+    return { ...change, op: { ...op, ...(at > 0 ? { after: keys[at - 1]! } : keys.length > 1 ? { before: keys[1]! } : {}) } };
+  });
 }
+
+/** An insert put where a move since took its item. */
+function putAt(insert: Change, move: Change): Change {
+  if (insert.kind !== "op" || insert.op.op !== "insert" || move.kind !== "op" || move.op.op !== "move") return insert;
+  const { after, before } = move.op;
+  return { ...insert, op: { op: "insert", path: insert.op.path, value: insert.op.value, ...(after !== undefined ? { after } : before !== undefined ? { before } : {}) } };
+}
+
+/** The items these changes insert, by path. */
+const insertsOf = (changes: readonly Change[]): Set<string> => new Set(changes.flatMap((c) => (c.kind === "op" && c.op.op === "insert" ? [pathOf(c)] : [])));
 
 /**
  * Adds a change to a list of unsent changes so the list stays one patch the core accepts: a value set again replaces
@@ -466,13 +491,19 @@ function add(list: readonly Change[], change: Change, base: JsonObject, shape: S
   const op = change.op;
   if (op.op === "remove") {
     const item = itemPath(op.path, op.key);
-    const inserted = list.find((c) => c.kind === "op" && c.op.op === "insert" && pathOf(c) === item);
-    const kept = list.filter((c) => !isWithin(pathOf(c), item));
-    if (inserted) return kept.map((c) => withoutAnchor(c, inserted));
+    const within = (c: Change) => isWithin(pathOf(c), item);
+    // Its insert and its moves go with it, and what was placed beside it stays where it is shown.
+    const placed = list.some((c) => c.kind === "op" && pathOf(c) === item) ? placedWithout(list, new Set([item]), base, shape) : list;
+    const kept = placed.filter((c): c is Change => c !== null && !within(c));
+    if (list.some((c) => c.kind === "op" && c.op.op === "insert" && pathOf(c) === item)) return kept;
     // Like a value set whole: over the form's own changes inside the item, the removal is based on the draft's item.
-    return [...kept, kept.length < list.length ? { ...change, base: getAt(base, item, shape) } : change];
+    return [...kept, list.some(within) ? { ...change, base: getAt(base, item, shape) } : change];
   }
-  return [...list, change];
+  // Beside an item that isn't there (its insert was refused, or taken back): as when someone else took it out (`rebaseOne`).
+  const { after, before, ...rest } = op;
+  const anchor = after ?? before;
+  if (anchor === undefined || getAt(view, itemPath(op.path, anchor), shape) !== undefined) return [...list, change];
+  return rest.op === "insert" ? [...list, { ...change, op: rest }] : [...list];
 }
 
 /** A list of changes made consistent, as `add` keeps it (used when changes come back from a batch). */
@@ -570,7 +601,7 @@ export class EditBuffer {
       const anchor = c.op.after ?? c.op.before;
       return c.op.op === "insert" && same(value, c.op.value) && (anchor === undefined || getAt(was, itemPath(c.op.path, anchor), this.shape) !== undefined);
     };
-    this.pending = this.pending.filter((c) => !at(pathOf(c)) || earlier(c));
+    this.pending = normalise(this.pending.filter((c) => !at(pathOf(c)) || earlier(c)), this.sentView(), this.shape);
     this.held = this.held.filter((h) => !at(pathOf(h.change)));
     for (const path of [...this.conflicts.keys()]) if (at(path)) this.conflicts.delete(path);
     if (this.inflight) {
@@ -601,14 +632,10 @@ export class EditBuffer {
     return applyChanges(this.server, this.inflight?.changes ?? [], this.shape);
   }
 
-  /** A list operation placed beside an item the core refused goes where that item was to go: the draft doesn't have it. */
-  private placed(change: Change): Change {
-    return this.held.reduceRight((c, h) => withoutAnchor(c, h.change), change);
-  }
-
   private push(made: Change): void {
-    const change = this.placed(made);
-    this.pending = add(this.pending, change, this.sentView(), this.shape);
+    // Placed beside an item the core refused, which the draft doesn't have: beside the nearest one it does.
+    const [change] = placedWithout([made], insertsOf(this.held.map((h) => h.change)), this.local(), this.shape);
+    if (change) this.pending = add(this.pending, change, this.sentView(), this.shape);
   }
 
   /** Held changes the new change touches go back to the unsent ones first: typing there again sends them again. */
@@ -745,11 +772,21 @@ export class EditBuffer {
     const sent = this.notLanded();
     this.inflight = null;
     const all = named.size === 0;
-    let held = sent.flatMap(({ change, index }) => (all || named.has(index) ? [{ change, refusal: refusalOf(change, index) }] : []));
-    const rest = sent.flatMap(({ change, index }) => (all || named.has(index) ? [] : [change]));
+    const refused = sent.filter(({ index }) => all || named.has(index));
+    // What goes on names none of the items that were refused.
+    const gone = insertsOf(refused.map((r) => r.change));
+    const placed = placedWithout([...sent.map((s) => s.change), ...this.pending], gone, this.server, this.shape);
+    // (Moved since it was put in: held where it was moved to.)
+    const moves = placed.filter((c): c is Change => c?.kind === "op" && c.op.op === "move" && gone.has(pathOf(c)));
+    const left = (c: Change | null): c is Change => c !== null && !moves.includes(c);
+    const rest = placed.slice(0, sent.length).filter((c, i): c is Change => left(c) && !refused.includes(sent[i]!));
+    let held = refused.filter(({ change }) => !moves.includes(change)).map(({ change, index }) => {
+      const to = moves.findLast((m) => pathOf(m) === pathOf(change));
+      return { change: to ? putAt(change, to) : change, refusal: refusalOf(change, index) };
+    });
     // What was typed since at a refused change's place: a value set again there replaces it (based on what the draft
     // holds), and changes inside it (a value in a refused insert's item) go into it.
-    let pending = this.pending;
+    let pending = placed.slice(sent.length).filter(left);
     held = held.flatMap((h) => {
       const at = pathOf(h.change);
       // A refused insert taken out again since, or a refused move of an item moved again: nothing is left of it.
@@ -774,7 +811,7 @@ export class EditBuffer {
     // A value set whole (or an item removed) since, over a refused change, is based on the draft without it.
     pending = pending.map((c) => (held.some((h) => covers(c, h.change)) ? { ...c, base: getAt(this.server, pathOf(c), this.shape) } : c));
     this.held = [...this.held, ...held];
-    this.pending = normalise([...rest, ...pending].map((c) => this.placed(c)), this.server, this.shape);
+    this.pending = normalise([...rest, ...pending], this.server, this.shape);
     this.prune();
     // A newer state read while the batch was out is taken now, as a refresh would have been.
     const later = this.later;

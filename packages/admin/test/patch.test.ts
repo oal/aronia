@@ -114,6 +114,47 @@ describe("rebasing after a conflict", () => {
     expect(toPatch(other.take()!.changes).ops).toEqual([{ op: "move", path: "sections", key: "a1", after: "b2" }]);
   });
 
+  it("names no item that isn't in the draft after one inserted here is taken out again, and keeps the order as shown", () => {
+    const three = () => ({ sections: ["a", "b", "c"].map((key) => ({ key, type: "hero", fields: {} })) });
+    const item = (key: string) => ({ key, type: "hero", fields: {} });
+    const order = (buffer: EditBuffer) => (buffer.local()["sections"] as { key: string }[]).map((i) => i.key).join("");
+    const list = { path: "sections" } as const;
+    // Moved below it, and it is gone: nothing moved.
+    let buffer = new EditBuffer(three(), 4, keys);
+    buffer.op({ op: "insert", ...list, value: item("n"), after: "b" });
+    buffer.op({ op: "move", ...list, key: "b", after: "n" });
+    buffer.op({ op: "move", ...list, key: "b", before: "n" });
+    expect(order(buffer)).toBe("abnc");
+    buffer.op({ op: "remove", ...list, key: "n" });
+    expect([order(buffer), buffer.pending]).toEqual(["abc", []]);
+    // What it was placed beside is removed, and another put beside it.
+    buffer.op({ op: "insert", ...list, value: item("n"), after: "b" });
+    buffer.op({ op: "remove", ...list, key: "b" });
+    buffer.op({ op: "insert", ...list, value: item("m"), after: "n" });
+    buffer.op({ op: "remove", ...list, key: "n" });
+    expect([order(buffer), toPatch(buffer.take()!.changes).ops]).toEqual(["amc", [{ op: "remove", ...list, key: "b" }, { op: "insert", ...list, value: item("m"), after: "a" }]]);
+    // Put beside an item that was moved first, and then removed: it stays where that was moved to.
+    buffer = new EditBuffer(three(), 4, keys);
+    buffer.op({ op: "move", ...list, key: "a", after: "c" });
+    buffer.op({ op: "insert", ...list, value: item("m"), after: "a" });
+    buffer.op({ op: "remove", ...list, key: "a" });
+    expect([order(buffer), toPatch(buffer.take()!.changes).ops]).toEqual(["bcm", [{ op: "insert", ...list, value: item("m"), after: "c" }, { op: "remove", ...list, key: "a" }]]);
+  });
+
+  it("names no item the core refused: what was placed beside it is placed beside the nearest there is, and it is held where it was moved to", () => {
+    const item = (key: string) => ({ key, type: "hero", fields: {} });
+    const refusal = { code: "validation", reason: null, message: "No" };
+    const buffer = new EditBuffer({ sections: [item("a"), item("b")] }, 4, keys);
+    buffer.op({ op: "insert", path: "sections", value: item("n"), after: "b" });
+    buffer.op({ op: "remove", path: "sections", key: "b" });
+    buffer.op({ op: "insert", path: "sections", value: item("m"), after: "n" });
+    buffer.take();
+    buffer.op({ op: "move", path: "sections", key: "n", before: "a" });
+    buffer.refuse(new Set([0]), () => refusal);
+    expect(toPatch(buffer.pending).ops).toEqual([{ op: "remove", path: "sections", key: "b" }, { op: "insert", path: "sections", value: item("m"), after: "a" }]);
+    expect(buffer.held.map((h) => h.change)).toEqual([{ kind: "op", op: { op: "insert", path: "sections", value: item("n"), before: "a" } }]);
+  });
+
   it("sends a value again when its path still holds what it was based on", () => {
     const changes: Change[] = [{ kind: "set", path: "sections[k:a1].headline", value: "Mine", base: "First" }];
     // Someone else changed the other component of the same list.
