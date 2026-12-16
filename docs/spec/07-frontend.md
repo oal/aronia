@@ -896,6 +896,8 @@ app.MapPageEndpoint<Home>("more", (string? after) => new SiteFragmentResult<More
   else (`Results.Text`, an object as JSON) is the handler's.
 - **Links.** `Request.EndpointUrl("feed.xml")` on a page links to its endpoint, and `SiteRequest.EndpointUrl(url, name)` to another
   page's (from `UrlOf`). `Request.AbsoluteUrl(path)` puts a path on the origin of the request's locale, for a feed or a calendar.
+  Where the site has no origin configured, that is the request's own host in development; elsewhere the path stays a path, since a
+  cache would keep whatever host a request named.
   Nothing adds `<link rel="alternate">` for a feed: a template adds it to `PageHead`.
 
 ### Words the site writes

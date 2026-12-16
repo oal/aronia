@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Aronia.Content;
+using Aronia.Operations;
 using Aronia.Reading;
 
 namespace Aronia.Razor;
@@ -105,9 +107,15 @@ public sealed class SiteRequest
 
     /// <summary>
     /// A URL of the site as one outside it links to it, as a feed or a calendar needs: a path on the origin of this request's
-    /// locale; a path stays a path where the site has no origin, and any other URL is as it is.
+    /// locale. Where the site has no origin it is the request's own in development, and elsewhere the path stays a path (a
+    /// cache would keep whatever host a request named). Any other URL is as it is.
     /// </summary>
-    public string? AbsoluteUrl(string? url) => url is not null && url.StartsWith('/') && !url.StartsWith("//", StringComparison.Ordinal) ? SiteAddress.Absolute(url, Address.OriginOf(Locale)) : url;
+    public string? AbsoluteUrl(string? url) => url is not null && url.StartsWith('/') && !url.StartsWith("//", StringComparison.Ordinal)
+        ? SiteAddress.Absolute(url, Address.OriginOf(Locale) ?? DevelopmentOrigin)
+        : url;
+
+    private string? DevelopmentOrigin =>
+        HttpContext.RequestServices.GetRequiredService<HostInfo>().Environment == "development" ? $"{HttpContext.Request.Scheme}://{HttpContext.Request.Host}" : null;
 
     /// <summary>Where a link to a referenced entry goes; null when it has no page.</summary>
     public string? UrlOf<T>(Ref<T>? target) where T : IEntry => target is null ? null : UrlOf(target.Url, target.UrlLocale);
