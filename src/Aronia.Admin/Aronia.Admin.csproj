@@ -4,6 +4,7 @@
     <IsPackable>true</IsPackable>
     <Description>The review and approval web UI for Aronia, served by the host at /admin (AddAdmin()): changesets in review with their diff and rendered rich text, approve with step-up and reject, schema plan approval, and a person's connections and passkeys. A static React bundle (built from packages/admin, embedded here) on the Authoring API only, with session-bound tokens.</Description>
     <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

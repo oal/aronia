@@ -85,7 +85,7 @@ public static partial class OpenApiDocument
         var parameters = new JsonArray();
         foreach (var route in routeNames)
         {
-            parameters.Add(new JsonObject
+            parameters.Add((JsonNode)new JsonObject
             {
                 ["name"] = route, ["in"] = "path", ["required"] = true,
                 ["schema"] = properties[route]?.DeepClone() ?? new JsonObject { ["type"] = "string" },
@@ -96,7 +96,7 @@ public static partial class OpenApiDocument
         {
             foreach (var (property, schema) in properties.Where(p => !routeNames.Contains(p.Key)))
             {
-                parameters.Add(new JsonObject
+                parameters.Add((JsonNode)new JsonObject
                 {
                     ["name"] = property, ["in"] = "query", ["required"] = required.Contains(property),
                     ["schema"] = schema?.DeepClone(), ["explode"] = false,
@@ -105,17 +105,17 @@ public static partial class OpenApiDocument
         }
         if (properties.ContainsKey("baseRevision") || properties.ContainsKey("version"))
         {
-            parameters.Add(Header("If-Match", "The draft revision (or changeset version) the change is based on; fills baseRevision (or version)."));
+            parameters.Add((JsonNode)Header("If-Match", "The draft revision (or changeset version) the change is based on; fills baseRevision (or version)."));
         }
         if (write)
         {
-            parameters.Add(new JsonObject
+            parameters.Add((JsonNode)new JsonObject
             {
                 ["name"] = "dryRun", ["in"] = "query", ["required"] = false, ["schema"] = new JsonObject { ["type"] = "boolean" },
                 ["description"] = "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true).",
             });
-            parameters.Add(Header("Idempotency-Key", "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."));
-            parameters.Add(Header("Aronia-Confirm-Token", "The confirm token from a dry run of the same call, where the policy asks for one."));
+            parameters.Add((JsonNode)Header("Idempotency-Key", "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."));
+            parameters.Add((JsonNode)Header("Aronia-Confirm-Token", "The confirm token from a dry run of the same call, where the policy asks for one."));
         }
 
         var responses = new JsonObject

@@ -4,6 +4,7 @@
     <IsPackable>true</IsPackable>
     <Description>Hosts Aronia in an ASP.NET Core app: AddAronia/MapAronia, the Authoring API projected from the operation catalog, the Query API, and problem details.</Description>
     <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

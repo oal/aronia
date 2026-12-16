@@ -3,6 +3,7 @@
     <RootNamespace>Aronia.Media.NetVips</RootNamespace>
     <IsPackable>true</IsPackable>
     <Description>Image probing and transforms for Aronia with NetVips (MIT) over libvips: WebP, JPEG and PNG, focal-point crops, metadata stripped.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Aronia.Core/Aronia.Core.csproj" />

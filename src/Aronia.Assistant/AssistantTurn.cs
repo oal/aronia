@@ -274,7 +274,7 @@ internal sealed partial class AssistantTurn(
                 return last["content"]!.AsArray();
             }
             var content = new JsonArray();
-            Messages.Add(new JsonObject { ["role"] = Conversation.Tool, ["content"] = content });
+            Messages.Add((JsonNode)new JsonObject { ["role"] = Conversation.Tool, ["content"] = content });
             return content;
         }
     }
@@ -363,9 +363,9 @@ internal sealed partial class AssistantTurn(
             {
                 // A value in it (what was pointed at) is somebody's content: without a "<" of its own it can't end the block.
                 var json = context.ToJsonString(Conversation.ModelJson).Replace("<", "\\u003c", StringComparison.Ordinal);
-                content.Add(Conversation.TextBlock("<context>\n" + json + "\n</context>"));
+                content.Add((JsonNode)Conversation.TextBlock("<context>\n" + json + "\n</context>"));
             }
-            content.Add(Conversation.TextBlock(run.Request.Message!));
+            content.Add((JsonNode)Conversation.TextBlock(run.Request.Message!));
             if (run.Messages.Count > 0 && run.Messages[^1] is JsonObject last && Conversation.Text(last["role"]) == Conversation.User)
             {
                 // The last turn ended before the model answered (it failed, the session ended, the budget ran out): this
@@ -378,7 +378,7 @@ internal sealed partial class AssistantTurn(
             }
             else
             {
-                run.Messages.Add(new JsonObject { ["role"] = Conversation.User, ["content"] = content });
+                run.Messages.Add((JsonNode)new JsonObject { ["role"] = Conversation.User, ["content"] = content });
             }
         }
         var client = state.Client(run.Request.Model);
@@ -473,7 +473,7 @@ internal sealed partial class AssistantTurn(
             {
                 return finish == ChatFinishReason.Length ? "outputLimit" : "answered";
             }
-            run.Messages.Add(said);
+            run.Messages.Add((JsonNode)said);
             var calls = said["content"]!.AsArray().OfType<JsonObject>().Where(b => Conversation.Text(b["type"]) == "toolCall").ToList();
             if (calls.Count == 0)
             {
@@ -505,7 +505,7 @@ internal sealed partial class AssistantTurn(
             {
                 foreach (var left in calls.Skip(i))
                 {
-                    run.Results().Add(Conversation.ResultBlock(Conversation.Text(left["id"])!,
+                    run.Results().Add((JsonNode)Conversation.ResultBlock(Conversation.Text(left["id"])!,
                         $"{{\"notRun\":true,\"message\":\"The turn reached its limit of {Options.MaxStepsPerTurn} tool calls, so this call didn't run. Tell the person what you did and what is left; they can ask you to go on.\"}}"));
                 }
                 return "steps";
@@ -645,7 +645,7 @@ internal sealed partial class AssistantTurn(
 
     private async Task AnswerAsync(Run run, string id, string name, ToolOutcome outcome)
     {
-        run.Results().Add(Conversation.ResultBlock(id, Cut(outcome.Content)));
+        run.Results().Add((JsonNode)Conversation.ResultBlock(id, Cut(outcome.Content)));
         run.Running = null;
         var done = new JsonObject { ["toolCall"] = id, ["tool"] = name, ["outcome"] = outcome is ToolOutcome.Done ? "ok" : "refused" };
         if (outcome is ToolOutcome.Refused refused)
@@ -702,7 +702,7 @@ internal sealed partial class AssistantTurn(
         {
             if (Conversation.Text(call["id"]) is { } id && id == run.Running)
             {
-                run.Results().Add(Conversation.ResultBlock(id, new ToolOutcome.Unknown().Content));
+                run.Results().Add((JsonNode)Conversation.ResultBlock(id, new ToolOutcome.Unknown().Content));
             }
             else
             {
@@ -717,7 +717,7 @@ internal sealed partial class AssistantTurn(
         {
             var id = Conversation.Text(call["id"])!;
             // An earlier answer to the same confirmation may have run it: what it did then stands.
-            run.Results().Add(Conversation.ResultBlock(id, run.Kept?.Done.Outcomes.TryGetValue(id, out var known) == true
+            run.Results().Add((JsonNode)Conversation.ResultBlock(id, run.Kept?.Done.Outcomes.TryGetValue(id, out var known) == true
                 ? Cut(known.Content)
                 : new JsonObject { ["notRun"] = true, ["message"] = why }.ToJsonString(Conversation.ModelJson)));
         }
