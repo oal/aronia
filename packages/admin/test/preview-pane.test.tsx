@@ -666,6 +666,14 @@ describe("the preview pane", () => {
     fireEvent.click(screen.getByRole("button", { name: /Other pages/ }));
     fireEvent.click(within(await screen.findByTestId("preview-uses")).getAllByRole("button")[1]!);
     await waitFor(async () => expect([(await query()).get("path"), (await query()).get("locale")]).toEqual(["/news/elsewhere", null]));
+
+    // Full screen opens the same page in the same locale.
+    fireEvent.click(screen.getByRole("button", { name: /Other pages/ }));
+    fireEvent.click(within(await screen.findByTestId("preview-uses")).getAllByRole("button")[0]!);
+    await waitFor(async () => expect((await query()).get("path")).toBe("/news/hei"));
+    fireEvent.click(screen.getByTestId("preview-full-screen"));
+    await waitFor(() => expect(screen.queryByTestId("entry-editor")).toBeNull());
+    expect([(await query()).get("path"), (await query()).get("locale")]).toEqual(["/news/hei", "nb"]);
   });
 
   it("is a sheet in the narrow arrangement: a modal dialog Preview opens, closed by Escape, the frame kept while closed", async () => {

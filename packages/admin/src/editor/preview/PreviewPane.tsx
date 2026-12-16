@@ -196,7 +196,7 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
   // The full-screen preview at the page the pane shows, in its layer and locale (M22-A); Exit comes back here.
   const fullScreen = () => {
     if (!current) return;
-    void navigate({ to: "/preview", search: fullScreenSearch({ site, changeset, path: current, locale: target.locale, from: here }) });
+    void navigate({ to: "/preview", search: fullScreenSearch({ site, changeset, path: current, locale: linkLocale ?? target.locale, from: here }) });
   };
 
   let body: ReactNode;
