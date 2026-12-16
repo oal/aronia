@@ -484,6 +484,14 @@
       "description": "A tinted box with its tone's 3 px edge; the words stay in ink.",
       "html": "<div class=\"ds-notice\"><b>Someone else changed this field</b><span>Choose which value to keep.</span></div>",
       "css": ".ds-notice{display:grid;gap:4px;padding:12px 16px;border:1px solid var(--attn-line);border-left:3px solid var(--attn);border-radius:6px;background:var(--attn-soft);color:var(--text)}.ds-notice b{color:var(--attn)}"
+    },
+    {
+      "name": "Field Over The Page",
+      "kind": "custom",
+      "refersTo": "field-popover",
+      "description": "The full-screen preview's popover: the field's name, the form's own row, the save state, Undo changes and Done. A drawer from the bottom on a phone.",
+      "html": "<div class=\"ds-field\"><div class=\"ds-field-h\">Summary</div><div class=\"ds-field-b\"><input aria-label=\"Summary\" value=\"Three layers for every season.\"></div><div class=\"ds-field-f\"><span>Saved</span><button>Done</button></div></div>",
+      "css": ".ds-field{width:360px;background:var(--surface);color:var(--text);border:1px solid var(--border-strong);border-radius:10px;box-shadow:var(--shadow-lg)}.ds-field-h{padding:12px 16px 8px;font-weight:700}.ds-field-b{padding:4px 16px 16px}.ds-field-b input{box-sizing:border-box;width:100%;padding:8px 12px;border:1px solid var(--control-border);border-radius:6px;background:var(--surface);color:var(--text);font:inherit}.ds-field-f{display:flex;align-items:center;gap:8px;padding:8px 16px;border-top:1px solid var(--border);color:var(--text-2)}.ds-field-f span{flex:1}.ds-field-f button{min-height:32px;padding:0 12px;border:0;border-radius:6px;background:var(--accent);color:var(--on-accent);font:inherit}"
     }
   ],
   "narrative": {

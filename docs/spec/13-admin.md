@@ -900,7 +900,8 @@ admin's own, useful without the assistant.
   gets an editor session without a form, which takes `aronia:edit` through `set` and autosaves as patches, leases,
   history and conflicts included; the bar names the field being edited. Its lease is the person's own, so it doesn't
   stand in the assistant's way ([08](08-agents.md#where-its-writes-go)). A click on another entry's region (Alt-click on
-  a link) offers **Edit {title}**, which opens the editor.
+  a link) offers **Edit {title}**, which opens the editor. Any other field of the page's entry opens over the page since
+  M23 ([below](#editing-fields-in-full-screen)).
 - **Phones.** The bar sits above the system's bottom edge; device widths are hidden (the phone is the device).
 - **Keyboard and accessibility.** Focus starts on the bar's first control, and the bar comes first in the tab order
   (the frame after it); no shortcut is taken from the browser or the site (Escape and F6 included); Exit is always the
@@ -958,7 +959,8 @@ admin's own, useful without the assistant.
   a cancel does (only while it still holds what the page set last), the page is patched back and offered nothing, and
   the bar stops naming the field; the overlay's own cancel, refused by then, changes nothing.
 - **Edit {title}** is offered for any region the person focuses on the page (a single click, or Alt-click on a link):
-  another entry's opens its editor; the page's own opens the editor at that field.
+  another entry's opens its editor; the page's own opens the editor at that field, or since M23, as **Edit {field}**, the
+  field over the page.
 - **Entry points**: the editor's preview toolbar (**Full screen**, at the page the pane shows); a changeset's page
   (**Preview**, for people who may make preview tokens: in the changeset's order, the first of its first 20 entries
   with an address there, its own or its tree place's in the changeset, else the front page of the first of them on a
@@ -989,6 +991,58 @@ admin's own, useful without the assistant.
   changeset's Preview), `test/session.properties.test.ts` (edits on the page), `@aronia-cms/preview`'s `test/point.test.ts`;
   stories for the bar and the page; `m22aFlow` in `scripts/admin-shots.mjs` (`E2E_ONLY=m22a`), screenshots in
   `artifacts/admin-shots/m22-a/`.
+
+### Editing fields in full screen
+
+*M23.* Every field the page marks can be edited in full screen, not only plain text: an image, formatted text, a link, a
+list. The field opens over the page with the form's own editor, on the page's session, so autosave as patches, leases,
+conflicts, history and permissions are the form's and nothing is written any other way.
+
+- **Opening.** On a wide screen a double-click on a region that isn't edited in place, or Enter on one, opens its field;
+  Alt-click (Alt+Enter) opens any region's, plain text and links included. Plain text stays in place
+  ([On the page](#on-the-page)). A single click offers **Edit {field}** on the bar. With a field open, one click on another
+  region switches to that field, and a click on the page outside every region closes it.
+- **Beside the region.** A popover on the first side with room (right, left, below, above) that leaves the region
+  uncovered and, where it can, the assistant's window too. It follows the region as the page scrolls. The region is
+  outlined while its field is open.
+- **In a dialog** when no side has room, or when the popover grows over its region as it opens (an editor's code and
+  previews load late). Which it is settles while nothing has been typed or pressed in it; it never changes afterwards.
+- **A list item** (a component, an object in a list) opens all its fields when its own region was chosen. **All of
+  {list}** widens an item, or a field in one, to the whole list, with the item in view. **Open in the editor** goes to the
+  field in the entry's form.
+- **On a phone**, upright or on its side, nothing is edited in place: a tap outlines the region and the bar offers **Edit
+  {field}**, which opens a drawer from the bottom. It isn't modal. It takes the height its field needs, at most half of what
+  is visible; the page shrinks above it and keeps the region in view, and one tap on another region switches to its field.
+  Its handle, dragged or tapped, takes it to nearly the whole height and back; a swipe down closes it, as Done does. It
+  stands on the on-screen keyboard (the visual viewport), where formatted text and lists take the height that is left.
+  Inputs are at least 16 px, so iOS doesn't zoom in on them, and the drawer takes the focus as it opens, not its input, so
+  the keyboard doesn't cover the page before the person has seen what opened. A tap outside every region leaves the
+  drawer open: it may be meant for the page.
+- **Closing keeps the changes.** Done, a click elsewhere, a press outside the dialog and the swipe down leave what was
+  changed; it is in the draft already. **Undo changes**, there once something was changed, puts back what the field held
+  as the person began: only their own changes, so in a list, item by item, what someone else wrote meanwhile stays.
+- **Escape** closes it when nothing was changed. Otherwise it asks in place of the buttons, with no second dialog: "Keep
+  your changes?", with **Keep changes** (focused), **Undo changes** and **Continue editing**; Escape again goes on editing.
+  An Escape that closes something inside (a menu, a picker, a suggestion list) doesn't count. Escape on the page does
+  the same as in the surface. Escape while plain text is edited in place cancels that edit, as before.
+- **What can't be changed** is shown read-only with why: someone else is editing the entry, or the person may not. No
+  lease is taken for it. Another entry's region, a shared component's and a hidden field's offer the editor, as before.
+- **The assistant.** Its window stays usable beside a popover (the popover is drawn over it where they must meet) and
+  behind a dialog; the drawer hides it while open, since a phone has no room for both. An open field counts as editing: the
+  preview waits with following the assistant's changeset until it closes. Pointing goes to the assistant, not to a field.
+- **Accessibility.** Each surface is a dialog named by its field; only the fallback is modal. The focus goes to the field
+  (on a phone, and where it is read-only, to the surface), and on closing back to the page or the bar's button. Every drag
+  has a press that does the same: the handle's tap and Done. With reduced motion nothing slides.
+
+*As built (M23)*: `PageSessions` holds the open field (`field`, `setField`) and draws `FieldSurface` in `pages/preview` on the
+page's session: `placeField` (`fieldPlace.ts`) finds what a path opens from the model, `undoChange` (`undoChanges.ts`)
+what Undo writes, `fieldPlacement.ts` where a popover goes; `FieldPopover` and `FieldDrawer` are two of the surfaces and the
+dialog is in `FieldSurface`. `useDrawer` is the rule for a phone: under 760 px wide, or at most 480 px high with a coarse
+pointer. The drawer sets `data-field-drawer` and `--field-drawer` on `<html>`, which the frame's height follows. What the
+page and the admin say to each other is in [07](07-frontend.md#fields-opened-over-the-page); with a site whose overlay
+doesn't name `open`, the full screen is M22-A's. The editor's own pane is unchanged: the form is beside it. Tests:
+`test/field-surface.test.tsx`, `@aronia-cms/preview`'s `test/open.test.ts`, `FieldSurface.stories.tsx`, and `m23Flow` in
+`scripts/admin-shots.mjs` (`E2E_ONLY=m23`), screenshots in `artifacts/admin-shots/m23/`.
 
 ## The assistant (M22)
 

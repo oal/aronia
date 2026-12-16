@@ -80,6 +80,16 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   and `m22` the full screen's assistant, on `scripts/assistant-model.mjs`, a scripted OpenAI-compatible model on loopback
   port 3293 (`ARONIA_E2E_ADMIN_MODEL_PORT`); `ARONIA_E2E_ADMIN_ASSISTANT_{ENDPOINT,MODEL,KEY}` point it at a real model
   instead (keep those in the environment, never in a file).
+- **Any field in full screen (M23, [13](docs/spec/13-admin.md#editing-fields-in-full-screen),
+  [07](docs/spec/07-frontend.md#fields-opened-over-the-page), done).** `pages/preview/FieldSurface.tsx` opens a field of the page
+  over it with the form's own rows, on the page's session (`PageSessions`' `field`/`setField`), as a popover
+  (`FieldPopover`, placed by `fieldPlacement.ts`), a dialog without room, or a phone's drawer (`FieldDrawer`; `useDrawer` is
+  the rule). `placeField` finds what a path opens, `undoChange` writes Undo as the person's own changes only. It holds no rule
+  and never writes another way; which surface it is never changes once `typed`. An editor that takes Escape for something of
+  its own prevents the event's default, or the surface asks its question (ProseMirror prevents every Escape, so its text is
+  the exception there). The overlay's side is the `open` feature (additive, version 2 stays): `aronia:opened`,
+  `aronia:region` and `open`/`rect` on `aronia:focus`, sent only when the other side named it, so older packages on sites keep
+  today's behaviour; `test/open.test.ts` and `test/field-surface.test.tsx` hold both ways. `E2E_ONLY=m23` runs its flow.
 
 ## Build and test
 
@@ -675,7 +685,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   55434, 5184 and 3291 (`ARONIA_E2E_ADMIN_*`); screenshots in `artifacts/e2e-admin/shots`. Since M14-A it restarts the
   host after the main pass with its preview site on `http://127.0.0.1` (another site) for `crossSiteFlow`;
   `E2E_ONLY=m14a` (or `m14b`, M14-B's media library, focal point, where used, palette and delete warning
-  into `artifacts/admin-shots/m14-b/`, `m15b`, or `m17a`/`m17b`/`m17c`: stega marks, the page following the form and editing on the page, into `artifacts/admin-shots/m17-*/`, `m18c`: the System section into `artifacts/admin-shots/m18-c/`, or `m22a`/`m22b`/`m22`: the full screen, the assistant's panel and the assistant in full screen on the scripted model on port 3293, into `artifacts/admin-shots/m22-*/`) skips the other milestones' flows while iterating (never as the gate).
+  into `artifacts/admin-shots/m14-b/`, `m15b`, or `m17a`/`m17b`/`m17c`: stega marks, the page following the form and editing on the page, into `artifacts/admin-shots/m17-*/`, `m18c`: the System section into `artifacts/admin-shots/m18-c/`, or `m22a`/`m22b`/`m22`: the full screen, the assistant's panel and the assistant in full screen on the scripted model on port 3293, into `artifacts/admin-shots/m22-*/`, or `m23`: fields opened over the full screen, on a desktop and an emulated phone, into `artifacts/admin-shots/m23/`) skips the other milestones' flows while iterating (never as the gate).
   The host runs with the sample's demonstration reactions (`Example__Reactions__Enabled=true`: the `demo.published` handler,
   which fails while `Example:Reactions:FailWhile`'s file exists, and the `demo.report` job with input); `m18cFlow` starts
   its own webhook receiver on loopback.
@@ -693,7 +703,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   it also builds the sample front end and serves it on `http://localhost:3292` (`ARONIA_E2E_ADMIN_WEB_PORT`) as the
   host's preview site, so the editor's preview pane shows at desktop width in every flow (run `pnpm build` first). The
   preview protocol (`aronia:ready`/`focus`/`highlight`/`patch`, version 2 since M17-B; `aronia:fields`/`edit` since M17-C, the
-  editing in place in `edit.ts`) is in `@aronia-cms/preview`'s `bridge.ts` and the admin's
+  editing in place in `edit.ts`; `aronia:opened`/`region` since M23) is in `@aronia-cms/preview`'s `bridge.ts` and the admin's
   `editor/preview/link.ts`: a change to one is a change to both and to 07. An edit from the page goes through the form's
   `set` (`editFromPage` in `EntryEditor.tsx`), never a write of its own; the fields it may take are `onPage` editors in
   `builtins.ts` (`onPageFields`). A rich-text block's stega mark is written before its text (`Stega.MarkBefore`), a plain

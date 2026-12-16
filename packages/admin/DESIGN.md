@@ -408,6 +408,22 @@ by the text, `spark` among them.
   repeats it above its text (`.assistant-person-pointed`, `--text-xs`, `--text-2`).
 - **Work in** (`.assistant-work-in`): a select under the welcome, its consequence under it in `--text-xs`.
 
+### A field over the page (M23)
+One surface in three places, over the full-screen preview (`pages/preview/FieldSurface.tsx`). Its parts are always the same:
+the name (`.field-surface-title`, `--text-md` bold) with **All of {list}** (`.field-surface-crumb`, `--accent`) above it and
+**Open in the editor** as an icon at its end; the form's own rows; a foot with the save state, **Undo changes** (quiet, only
+once something changed) and **Done** (primary). A single field's label isn't repeated under the name.
+- **The popover** (`.field-popover`): `--surface`, `--border-strong`, `--radius-lg`, `--shadow-lg`, 360 px, 520 px for
+  formatted text and lists (`.field-popover-wide`), 14 px from its region with an arrow at it, 12 px from the window's edge.
+  z-index 40: over the assistant's window (30), under modals (50).
+- **The dialog** (`.field-dialog`): the modal overlay and frame with the same parts, for a region with no room beside it.
+- **The drawer** (`.field-drawer`): under 760 px, and on a phone on its side. 16 px top corners, a 28 px handle that is a
+  button across the width, Done in its head (thumbs reach it over the keyboard), controls at least 40 px high, inputs 16 px.
+  At most half the visible height, or all but 12 px. It slides in 0.2 s, not when it takes another field's place, and not
+  with reduced motion.
+- **The question** (`.field-surface-question`): takes the foot's place, never a second dialog; the safe answer is primary and
+  has the focus.
+
 ## Do's and Don'ts
 
 ### Do:
