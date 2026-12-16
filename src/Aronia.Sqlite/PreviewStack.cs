@@ -170,6 +170,23 @@ internal static class PreviewStack
         )
         SELECT id FROM down WHERE id <> {ancestor}
         """;
+
+    /// <summary>
+    /// That an entry is one of <see cref="Descendants"/>, found from the entry up: each page's parent is the one its highest
+    /// document in the stack names, or its published placement's when no layer drafts it.
+    /// </summary>
+    public static string IsBelow(string entry, string ancestor, string site) => $"""
+        ({entry} <> {ancestor} AND {ancestor} IN (
+            WITH RECURSIVE up(id) AS (
+                SELECT {entry}
+                UNION
+                SELECT CASE WHEN EXISTS (SELECT 1 FROM temp.stack_layers l CROSS JOIN draft_documents x ON x.layer_id = l.id AND x.entry_id = up.id)
+                       THEN (SELECT o.doc -> 'sys' ->> 'parent' FROM stack_own_documents o WHERE o.entry_id = up.id AND o.site_id = {site} ORDER BY o.priority DESC LIMIT 1)
+                       ELSE (SELECT p.parent_id FROM placements p WHERE p.entry_id = up.id AND p.site_id = {site}) END
+                FROM up WHERE up.id IS NOT NULL
+            )
+            SELECT id FROM up))
+        """;
 }
 
 /// <summary>

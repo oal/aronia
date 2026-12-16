@@ -7,7 +7,10 @@ using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Npgsql;
 using NpgsqlTypes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Hosting;
 using Aronia.Sqlite;
+using Aronia.Storage;
 using Aronia.Testing;
 
 namespace Aronia.TestStorage;
@@ -44,6 +47,13 @@ public sealed partial class TestDb : IAsyncDisposable
             sqlite.CreateFunction("md5", (string? text) => text is null ? null : Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(text))), isDeterministic: true);
             sqlite.CreateFunction("canonical", (string? json) => json is null ? null : Sorted(JsonNode.Parse(json))?.ToJsonString() ?? "null", isDeterministic: true);
             sqlite.CreateFunction("repeat", (string text, int times) => string.Concat(Enumerable.Repeat(text, times)), isDeterministic: true);
+            sqlite.CreateFunction("jsonb_without", (string? json, string key) =>
+            {
+                var from = json is null ? null : JsonNode.Parse(json)!.AsObject();
+                from?.Remove(key);
+                return from?.ToJsonString();
+            }, isDeterministic: true);
+            sqlite.CreateFunction("sha256", (string text) => SHA256.HashData(Encoding.UTF8.GetBytes(text)), isDeterministic: true);
             sqlite.CreateFunction("to_jsonb", (string? text) => text is null ? null : JsonValue.Create(text).ToJsonString(), isDeterministic: true);
             sqlite.CreateFunction("jsonb_concat", (string? a, string? b) => a is null || b is null ? null
                 : new JsonObject(JsonNode.Parse(a)!.AsObject().Where(p => !JsonNode.Parse(b)!.AsObject().ContainsKey(p.Key)).Concat(JsonNode.Parse(b)!.AsObject())
@@ -59,6 +69,40 @@ public sealed partial class TestDb : IAsyncDisposable
 
     /// <summary>The statement for this database: SQLite's is run as written.</summary>
     public string Of(string postgres, string sqlite) => IsSqlite ? Verbatim + sqlite : postgres;
+
+    /// <summary><see cref="Of"/> before a connection is open: the statement for the storage this run was started with.</summary>
+    public static string Either(string postgres, string sqlite) => SqliteTestStorage.Selected ? Verbatim + sqlite : postgres;
+
+    /// <summary>What the run's database throws for a failure that goes away when tried again.</summary>
+    public static Exception TransientFailure() => SqliteTestStorage.Selected
+        ? new SqliteException("database is locked", 5) : new PostgresException("deadlock detected", "ERROR", "ERROR", PostgresErrorCodes.DeadlockDetected);
+
+    /// <summary>What the run's database throws when it refuses the data.</summary>
+    public static Exception RefusedData() => SqliteTestStorage.Selected
+        ? new SqliteException("datatype mismatch", 20) : new PostgresException("value too long", "ERROR", "ERROR", PostgresErrorCodes.StringDataRightTruncation);
+
+    /// <summary>What the run's database throws when it can't be reached.</summary>
+    public static Exception OutOfReach() => SqliteTestStorage.Selected
+        ? new SqliteException("unable to open database file", 14)
+        : new NpgsqlException("Failed to connect", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused));
+
+    /// <summary>Configures an app of a test's own on a test host's database.</summary>
+    public static AroniaBuilder Use(AroniaBuilder cms, string connectionString)
+    {
+        ArgumentNullException.ThrowIfNull(connectionString);
+        return SqliteTestStorage.Selected ? cms.UseSqlite(new SqliteConnectionStringBuilder(connectionString).DataSource) : Postgres.AroniaBuilderExtensions.UsePostgres(cms, connectionString);
+    }
+
+    /// <summary>The run's storage itself, for a test that wraps it.</summary>
+    public static IStorage StorageOf(IServiceProvider services) => SqliteTestStorage.Selected
+        ? services.GetRequiredService<SqliteStorage>() : services.GetRequiredService<Postgres.PostgresStorage>();
+
+    /// <summary>A column of texts: an array in Postgres, a JSON array in SQLite.</summary>
+    public static string[] Texts(DbDataReader reader, int ordinal)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        return reader is SqliteDataReader ? [.. JsonNode.Parse(reader.GetString(ordinal))!.AsArray().Select(t => (string)t!)] : reader.GetFieldValue<string[]>(ordinal);
+    }
 
     private const string Verbatim = "/* sqlite */ ";
 
@@ -102,6 +146,10 @@ public sealed partial class TestDb : IAsyncDisposable
 
     /// <summary>A transaction the commands made while it is open take part in.</summary>
     public async Task<DbTransaction> BeginAsync() => _transaction = await _connection.BeginTransactionAsync().ConfigureAwait(false);
+
+    /// <summary>One that only reads: on SQLite it isn't the writer.</summary>
+    public async Task<DbTransaction> BeginReadAsync() =>
+        _transaction = _connection is SqliteConnection sqlite ? sqlite.BeginTransaction(deferred: true) : await _connection.BeginTransactionAsync().ConfigureAwait(false);
 
     public ValueTask DisposeAsync() => _connection.DisposeAsync();
 
@@ -155,8 +203,13 @@ public sealed partial class TestDb : IAsyncDisposable
         sql = Schema().Replace(sql, "");
         sql = Cast().Replace(sql, "");
         sql = Any().Replace(sql, "IN (SELECT value FROM json_each($1))");
+        sql = Shifted().Replace(sql, "strftime('%Y-%m-%dT%H:%M:%f000Z', $1, '$2$3')").Replace("strftime('%Y-%m-%dT%H:%M:%f000Z', now(), ", "strftime('%Y-%m-%dT%H:%M:%f000Z', 'now', ", StringComparison.Ordinal);
         sql = Now().Replace(sql, "strftime('%Y-%m-%dT%H:%M:%f000Z', 'now')");
+        sql = Without().Replace(sql, "jsonb_without($1, $2)");
         sql = Merge().Replace(sql, "jsonb_concat($1, $2)");
+        sql = Target().Replace(sql, "UPDATE $1 AS $2 SET");
+        sql = sql.Replace("sha256(convert_to($1, 'UTF8'))", "sha256($1)", StringComparison.Ordinal).Replace("cardinality(", "json_array_length(", StringComparison.Ordinal)
+            .Replace("FROM pg_indexes", "FROM (SELECT 'aronia' AS schemaname, name AS indexname, sql AS indexdef FROM sqlite_master WHERE type = 'index')", StringComparison.Ordinal);
         sql = sql.Replace("changed_fields = '{}'", "changed_fields = '[]'", StringComparison.Ordinal);
         sql = ArrayOf().Replace(sql, "json_array($1)");
         sql = Column().Replace(sql, "pragma_table_info('$1') WHERE name = '$2'");
@@ -167,7 +220,7 @@ public sealed partial class TestDb : IAsyncDisposable
         return sql;
     }
 
-    [GeneratedRegex(@"\baronia\.(?=[a-z_]+\b)")]
+    [GeneratedRegex(@"\baronia\.(?=""?[a-z_]+)")]
     private static partial Regex Schema();
 
     [GeneratedRegex(@"::(uuid|text|jsonb|json|int|integer|bigint|boolean|timestamptz)(\[\])?")]
@@ -185,10 +238,19 @@ public sealed partial class TestDb : IAsyncDisposable
     [GeneratedRegex(@"\bnow\(\)")]
     private static partial Regex Now();
 
-    [GeneratedRegex(@"\b(data|doc|payload) \|\| ('\{[^']*\}'|\$\d+|jsonb_build_object\([^()]*\))")]
+    [GeneratedRegex(@"(\w+(?:\(\))?) ([-+]) interval '(\d+ \w+)'")]
+    private static partial Regex Shifted();
+
+    [GeneratedRegex(@"((?:\b\w\.)?\bdata|\bdoc|\(doc -> 'fields'\)) - ('\w+'|\$\d+)")]
+    private static partial Regex Without();
+
+    [GeneratedRegex(@"\bUPDATE (\w+) (?!SET\b|AS\b)(\w+) SET\b")]
+    private static partial Regex Target();
+
+    [GeneratedRegex(@"(\b(?:data|doc|payload)|\(jsonb_without\((?:[^()]|\([^()]*\))*\)\)) \|\| ('\{[^']*\}'|\$\d+|jsonb_build_object\([^()]*\))")]
     private static partial Regex Merge();
 
-    [GeneratedRegex(@"\b([a-z_.]+) \? ('[^']+')")]
+    [GeneratedRegex(@"\b([a-z_.]+(?: -> '\w+')*) \? ('[^']+'|\$\d+)")]
     private static partial Regex HasKey();
 
     [GeneratedRegex(@"\b([a-z_.]+) #- ('\{[^']+\}')")]

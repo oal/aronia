@@ -33,7 +33,7 @@
         }
         if (query.ContainsKey("down"))
         {
-            throw new Npgsql.NpgsqlException("Failed to connect", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused));
+            throw Aronia.TestStorage.TestDb.OutOfReach();
         }
         if (query["cache"].FirstOrDefault() is { } policy)
         {

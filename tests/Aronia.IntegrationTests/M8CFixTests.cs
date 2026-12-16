@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Operations.Changesets;
 using Aronia.Plans;
+using Aronia.TestStorage;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
@@ -209,13 +210,9 @@ public sealed class RunAuthorizationTests
 
     private static async Task<JsonObject> RunAsync(AroniaTestHost host, string run)
     {
-        await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var command = new Npgsql.NpgsqlCommand("SELECT json_build_object('state', state, 'problem', problem)::text FROM aronia.runs WHERE id = $1", connection)
-        {
-            Parameters = { new() { Value = Guid.Parse(run) } },
-        };
-        return JsonNode.Parse((string)(await command.ExecuteScalarAsync(Ct))!)!.AsObject();
+        return JsonNode.Parse((await Database.ScalarTextAsync(host, TestDb.Either(
+            "SELECT json_build_object('state', state, 'problem', problem)::text FROM aronia.runs WHERE id = $1",
+            "SELECT json_object('state', state, 'problem', json(problem)) FROM runs WHERE id = $1"), Guid.Parse(run)))!)!.AsObject();
     }
 
     [Theory]

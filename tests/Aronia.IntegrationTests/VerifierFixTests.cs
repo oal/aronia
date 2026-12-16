@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Storage;
+using Aronia.TestStorage;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -88,7 +89,7 @@ public sealed class VerifierFixTests
         await Database.ExecuteAsync(host, """UPDATE aronia.versions SET data = data || '{"subtitle": "Published"}' WHERE entry_id = $1""", Guid.Parse(id));
         await Database.ExecuteAsync(host, """
             INSERT INTO aronia.drafts (entry_id, locale, revision, data, changed_fields, bases, updated_by, updated_at)
-            SELECT entry_id, '', 1, data || '{"subtitle": "Drafted"}', '{subtitle}', '{}', '{"kind":"user","id":"other","client":null}', now()
+            SELECT entry_id, '', 1, data || '{"subtitle": "Drafted"}', ARRAY['subtitle'], '{}', '{"kind":"user","id":"other","client":null}', now()
             FROM aronia.versions WHERE entry_id = $1
             """, Guid.Parse(id));
 
@@ -186,10 +187,11 @@ public sealed class VerifierFixTests
 
         var after = (await host.Query.GetJson("sites/main/resolve?path=/docs/intro")).Expect(HttpStatusCode.OK).Header("ETag");
         Assert.NotEqual(before, after);
+        Assert.Equal(1, await Database.ScalarAsync(host, TestDb.Either(
+            "SELECT count(*) FROM aronia.published_documents WHERE entry_id = $1 AND etag = '\"' || left(encode(sha256(convert_to(doc::text, 'UTF8')), 'hex'), 32) || '\"'",
+            "SELECT count(*) FROM published_documents WHERE entry_id = $1 AND etag = '\"' || substr(lower(hex(sha256(doc))), 1, 32) || '\"'"), Guid.Parse(child)));
         Assert.Equal(1, await Database.ScalarAsync(host,
-            "SELECT count(*) FROM aronia.published_documents WHERE entry_id = $1 AND etag = '\"' || left(encode(sha256(convert_to(doc::text, 'UTF8')), 'hex'), 32) || '\"'", Guid.Parse(child)));
-        Assert.Equal(1, await Database.ScalarAsync(host,
-            "SELECT count(*) FROM aronia.events WHERE type = 'entry.published' AND entry_id = $1 AND payload->'parts'->0->>'number' = '2' AND $2 = ANY(cache_tags)", Guid.Parse(parent), $"e:{child}"));
+            $"SELECT count(*) FROM aronia.events WHERE type = 'entry.published' AND entry_id = $1 AND payload->'parts'->0->>'number' = {TestDb.Either("'2'", "2")} AND $2 = ANY(cache_tags)", Guid.Parse(parent), $"e:{child}"));
     }
 
     [Fact]
@@ -217,7 +219,7 @@ public sealed class VerifierFixTests
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
         {
             cms.AddSite<MainSite>().AddSite<DocsSite>();
-            cms.Services.AddSingleton<IStorage>(sp => new RecordingStorage(sp.GetRequiredService<Postgres.PostgresStorage>(), recorder));
+            cms.Services.AddSingleton<IStorage>(sp => new RecordingStorage(TestDb.StorageOf(sp), recorder));
         });
         var id = await Entries.CreateAsync(host, Entries.LandingPage("home", site: "main"));
         var reads = recorder.Reads;

@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Aronia.Plans;
 using Aronia.Schema;
+using Aronia.TestStorage;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -120,7 +121,7 @@ public sealed class SchemaSafetyTests
         (await host.Authoring.PatchJson($"entries/{author}", new JsonObject { ["set"] = new JsonObject { ["name"] = "Kari N" } })).Expect(HttpStatusCode.OK);
         // An unpublished edit of the (then invariant) bio in the shared draft.
         await Database.ExecuteAsync(host,
-            "UPDATE aronia.drafts SET data = data || '{\"bio\":\"Draft bio\"}', changed_fields = array_append(changed_fields, 'bio') WHERE entry_id = $1::uuid AND locale = '' AND changeset_id IS NULL",
+            $"UPDATE aronia.drafts SET data = data || '{{\"bio\":\"Draft bio\"}}', changed_fields = {TestDb.Either("array_append(changed_fields, 'bio')", "json_insert(changed_fields, '$[#]', 'bio')")} WHERE entry_id = $1::uuid AND locale = '' AND changeset_id IS NULL",
             author);
         await PretendAppliedAsync(host, m => Field(m, "author", "bio")["localized"] = false);
 
@@ -168,10 +169,7 @@ public sealed class SchemaSafetyTests
 
     private static async Task<string> HistoryAsync(AroniaTestHost host)
     {
-        await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new Npgsql.NpgsqlCommand("SELECT history::text FROM aronia.schema_revisions ORDER BY number DESC LIMIT 1", connection);
-        return ((string)(await command.ExecuteScalarAsync())!).Replace(" ", "", StringComparison.Ordinal);
+        return (await Database.ScalarTextAsync(host, "SELECT history::text FROM aronia.schema_revisions ORDER BY number DESC LIMIT 1"))!.Replace(" ", "", StringComparison.Ordinal);
     }
 
     [Fact]

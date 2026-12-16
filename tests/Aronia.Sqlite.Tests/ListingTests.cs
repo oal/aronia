@@ -1,0 +1,153 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Content;
+using Aronia.Operations;
+using Aronia.Operations.Changesets;
+using Aronia.Operations.Entries;
+using Aronia.Query;
+using Aronia.Storage;
+
+namespace Aronia.Sqlite.Tests;
+
+/// <summary>That a listing's page is read from an index and not from the site, and that the statements made for it answer alike.</summary>
+public sealed class ListingTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static DocumentQuery Query(SqliteHost host, string type, string sort, string? where = null, ReadSource? source = null)
+    {
+        var schema = host.Services.GetRequiredService<QueryEngine>().Schema.FindType(type)!;
+        return new(source ?? new PublishedSource(), "main", ["en"], [type], QueryParser.ParseWhere(where is null ? null : JsonNode.Parse(where)!.AsObject(), [schema]),
+            QueryParser.ParseSort(sort, [schema]), null, 50) { SiteScopedOnly = type == "landingPage" };
+    }
+
+    /// <summary>Writes rows as a site of some size has them, without publishing each.</summary>
+    private static async Task WriteAsync(SqliteHost host, params string[] statements)
+    {
+        await using var session = (SqliteSession)await host.Storage.BeginAsync(Ct);
+        await session.BecomeWriterAsync(Ct);
+        foreach (var statement in statements)
+        {
+            session.Db.Execute(statement);
+        }
+        await session.CommitAsync(Ct);
+    }
+
+    private static Task<DocumentPage> ListAsync(SqliteHost host, DocumentQuery query) => host.Storage.Query.QueryDocumentsAsync(query, Ct).AsTask();
+
+    private static async Task<List<string>> PlanAsync(SqliteHost host, DocumentQuery query)
+    {
+        await using var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        var (page, _, parameters) = QuerySql.Compile(session.Db, query);
+        return session.Db.List("EXPLAIN QUERY PLAN " + page, r => r.GetString(3), parameters);
+    }
+
+    [Theory]
+    [InlineData("landingPage", "-publishedAt", null, "published_documents_listing (site_id=? AND type=? AND locale=?)")]
+    [InlineData("landingPage", "-publishedAt", """{ "parent": "01990000-0000-7000-8000-000000000001" }""", "published_documents_parent (site_id=? AND locale=? AND <expr>=?)")]
+    [InlineData("article", "publishedOn", null, "aronia_f_article_publishedOn (site_id=? AND locale=? AND <expr>>?)")]
+    [InlineData("article", "-publishedOn", """{ "publishedOn": { "gte": "2027-02-01" } }""", "aronia_f_article_publishedOn (site_id=? AND locale=? AND <expr>>?)")]
+    public async Task A_listing_reads_its_index_in_order(string type, string sort, string? where, string index)
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var plan = await PlanAsync(host, Query(host, type, sort, where));
+
+        Assert.Contains(plan, step => step.EndsWith(index, StringComparison.Ordinal));
+        // And every other part of the listing the same index.
+        var name = index[..index.IndexOf(' ', StringComparison.Ordinal)];
+        Assert.All(plan.Where(step => step.StartsWith("SEARCH", StringComparison.Ordinal)), step => Assert.Contains(name, step, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_entrys_routes_are_found_by_the_entry()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await using var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        var plan = session.Db.List("EXPLAIN QUERY PLAN SELECT path FROM routes r WHERE r.kind = 'canonical' AND r.entry_id = $1 AND r.site_id = $2", r => r.GetString(3),
+            Sql.Uuid(host.Home), Sql.Text("main"));
+        Assert.Contains("entry_id=?", Assert.Single(plan), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("publishedOn")]
+    [InlineData("-publishedOn")]
+    public async Task Pages_of_a_listing_sorted_by_a_field_follow_each_other_over_ties_and_missing_values(string sort)
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await WriteAsync(host,
+            "CREATE TEMP TABLE seed AS WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 40) SELECT n, printf('01990000-0000-7000-8000-%012x', n * 7 % 41) AS id FROM s",
+            """INSERT INTO entries (id, type, lifecycle, created_at, created_by) SELECT id, 'article', 'active', '2026-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed","client":null}' FROM seed""",
+            // Half are shared and half the site's; some have no date, or null, and the rest share five dates.
+            """
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+            SELECT CASE WHEN n % 2 = 0 THEN 'main' END, id, 'en', 'article',
+                   CASE n % 7 WHEN 0 THEN '{"fields":{}}' WHEN 1 THEN '{"fields":{"publishedOn":null}}' ELSE json_object('fields', json_object('publishedOn', '2026-01-0' || (1 + n % 5))) END,
+                   'seed', '2026-01-01T00:00:00.000000Z', id FROM seed
+            """,
+            "DROP TABLE seed");
+        var query = Query(host, "article", sort);
+        var all = (await ListAsync(host, query)).Items;
+        string? Date(DocumentHit hit) => (string?)JsonNode.Parse(hit.DocumentJson)!["fields"]!["publishedOn"];
+        var expected = all.OrderBy(h => Date(h) is null == (sort[0] != '-')).ThenBy(h => sort[0] == '-' ? -Day(Date(h)) : Day(Date(h))).ThenBy(h => h.EntryId.ToString(), StringComparer.Ordinal);
+        Assert.Equal(40, all.Count);
+        Assert.Equal(expected.Select(h => h.EntryId), all.Select(h => h.EntryId));
+
+        var paged = new List<Guid>();
+        for (KeysetPosition? after = null; ;)
+        {
+            var hits = (await ListAsync(host, query with { Limit = 3, After = after })).Items;
+            paged.AddRange(hits.Take(3).Select(h => h.EntryId));
+            if (hits.Count <= 3)
+            {
+                break;
+            }
+            after = new(hits[2].SortValues, hits[2].EntryId);
+        }
+        Assert.Equal(all.Select(h => h.EntryId), paged);
+    }
+
+    private static int Day(string? date) => date is null ? 0 : int.Parse(date[^2..], CultureInfo.InvariantCulture);
+
+    [Fact]
+    public async Task The_pages_below_one_with_many_are_those_below_one_with_few()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var (section, other) = (await host.PageAsync("section"), await host.PageAsync("other"));
+        var (page, below) = (await host.PageAsync("page", section), await host.PageAsync("unrelated", other));
+        // More pages than are listed one by one, in threes: each third below the one before it.
+        await WriteAsync(host,
+            $"""
+            CREATE TEMP TABLE seed AS WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 1500)
+            SELECT n, printf('01990000-0000-7000-8000-%012x', n) AS id, CASE WHEN n % 3 = 1 THEN '{section}' ELSE printf('01990000-0000-7000-8000-%012x', n - 1) END AS parent,
+                   CASE WHEN n % 3 = 2 THEN '/' || printf('01990000-0000-7000-8000-%012x', n - 1) WHEN n % 3 = 0 THEN '/' || printf('01990000-0000-7000-8000-%012x', n - 2) || '/' || printf('01990000-0000-7000-8000-%012x', n - 1) ELSE '' END AS above
+            FROM s
+            """,
+            """INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by) SELECT id, 'landingPage', 'main', 'active', '2026-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed","client":null}' FROM seed""",
+            $"INSERT INTO placements (entry_id, parent_id, sort_key, site_id, tree_path) SELECT id, parent, printf('b%08d1', n), 'main', (SELECT tree_path FROM placements WHERE entry_id = '{section}') || above || '/' || id FROM seed",
+            $"""
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag, parent_id, sort_key)
+            SELECT 'main', id, 'en', 'landingPage', json_object('sys', json_object('parent', parent), 'fields', json_object()), 'seed', '2026-01-01T00:00:00.000000Z', id, parent, printf('b%08d1', n) FROM seed
+            """,
+            "DROP TABLE seed");
+        // In the changeset a page with two below it goes elsewhere, and one from elsewhere comes in.
+        var changeset = (await host.RunAsync(new CreateChangeset { Title = "Moves" })).Id;
+        await host.RunAsync(new MoveEntry { Entry = page, Parent = new EntryRef(other), Changeset = changeset });
+        await host.RunAsync(new MoveEntry { Entry = below, Parent = new EntryRef(page), Changeset = changeset });
+        await host.RunAsync(new MoveEntry { Entry = other, Parent = new EntryRef(Guid.Parse("01990000-0000-7000-8000-000000000005")), Changeset = changeset });
+
+        foreach (var (source, count) in new (ReadSource, int)[] { (new PublishedSource(), 1501), (new StackSource([changeset]), 1503) })
+        {
+            var query = Query(host, "landingPage", "-publishedAt", $$"""{ "ancestor": "{{section}}" }""", source) with { Limit = 5000, Count = true };
+            var many = await ListAsync(host, query);
+            // The count reads the pages as a list; naming entries doesn't change which are below.
+            Assert.Equal(count, many.Total);
+            Assert.Equal(count, many.Items.Select(i => i.EntryId).Distinct().Count());
+            Assert.Equal(source is StackSource, many.Items.Any(i => i.EntryId == below));
+            Assert.Equal(source is StackSource, many.Items.Any(i => i.EntryId == other));
+            Assert.DoesNotContain(many.Items, i => i.EntryId == section || i.EntryId == host.Home);
+            Assert.Equal(source is StackSource ? 4 : 1, (await ListAsync(host, Query(host, "landingPage", "-publishedAt",
+                """{ "ancestor": "01990000-0000-7000-8000-000000000005" }""", source))).Items.Count);
+        }
+    }
+}

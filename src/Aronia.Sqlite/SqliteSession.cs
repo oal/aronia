@@ -138,6 +138,32 @@ internal sealed class SqliteSession : IStorageSession
     /// <summary>Claims a name until the session ends.</summary>
     public bool TryClaim(string name) => _claims.Contains(name) || (_connections.TryClaim(name) && _claims.Add(name));
 
+    /// <summary>
+    /// Claims a name, waiting for whoever has it. A handler that has the claim comes to write, so the right to write isn't
+    /// kept meanwhile: a session that has it already is rolled back, waits, and fails as a deadlock does on Postgres, so the
+    /// operation runs again from the start and reads what it decides on again.
+    /// </summary>
+    public async ValueTask ClaimAsync(string name, CancellationToken ct)
+    {
+        while (!TryClaim(name))
+        {
+            var gaveUp = HoldsWriter;
+            if (gaveUp)
+            {
+                Rollback();
+            }
+            if (_joined is null)
+            {
+                await _connections.ReleasedAsync(name, ct).ConfigureAwait(false);
+            }
+            if (gaveUp)
+            {
+                // Inside another session's transaction there is no waiting: that one keeps the right to write.
+                throw new SqliteException($"'{name}' was claimed elsewhere while this session was the writer.", 5);
+            }
+        }
+    }
+
     /// <summary>Wakes the loops of a channel once what the session wrote is committed.</summary>
     public void Signal(string channel) => _signals.Add(channel);
 

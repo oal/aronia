@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Aronia.AspNetCore;
 using Aronia.Identity;
 using Aronia.Search;
+using Aronia.TestStorage;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -126,14 +127,10 @@ public sealed class ToolSupportTests
 
         // A reader holds versions, entries and events, tables a TRUNCATE (and the real call's table locks) would wait for:
         // neither the dry run nor an agent's unconfirmed call does.
-        await using (var reader = new Npgsql.NpgsqlConnection(host.ConnectionString))
+        await using (var reader = await TestDb.OpenAsync(host))
         {
-            await reader.OpenAsync(ct);
-            await using var holding = await reader.BeginTransactionAsync(ct);
-            await using (var read = new Npgsql.NpgsqlCommand("SELECT (SELECT count(*) FROM aronia.versions) + (SELECT count(*) FROM aronia.entries) + (SELECT count(*) FROM aronia.events)", reader, holding))
-            {
-                await read.ExecuteScalarAsync(ct);
-            }
+            await using var holding = await reader.BeginReadAsync();
+            await reader.ScalarAsync("SELECT (SELECT count(*) FROM aronia.versions) + (SELECT count(*) FROM aronia.entries) + (SELECT count(*) FROM aronia.events)");
             using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct);
             bounded.CancelAfter(TimeSpan.FromSeconds(20));
             var dry = (await host.Authoring.PostJson("system/reset", null, r => r.Headers.Add("Aronia-Dry-Run", "true")).WaitAsync(bounded.Token)).Expect(HttpStatusCode.OK);

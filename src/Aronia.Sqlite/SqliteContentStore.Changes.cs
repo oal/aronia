@@ -305,13 +305,6 @@ internal sealed partial class SqliteContentStore
             RETURNING {ReviewSelect}
             """, MapReview, ct, [Sql.Time(at), .. more]).ConfigureAwait(false);
 
-    public async ValueTask<bool> HasStoredFieldAsync(string type, string key, CancellationToken ct) =>
-        (await ListAsync(
-            """
-            SELECT EXISTS (SELECT 1 FROM entries e CROSS JOIN versions v ON v.entry_id = e.id WHERE e.type = $1 AND v.data -> $2 IS NOT NULL)
-                OR EXISTS (SELECT 1 FROM entries e CROSS JOIN drafts d ON d.entry_id = e.id WHERE e.type = $1 AND d.data -> $2 IS NOT NULL)
-            """, r => r.GetBoolean(0), ct, Sql.Text(type), Sql.Text(key)).ConfigureAwait(false))[0];
-
     public async ValueTask<(long Entries, long LastEvent, long Events)> GetResetStateAsync(bool lockForReset, CancellationToken ct)
     {
         if (lockForReset)
@@ -343,44 +336,136 @@ internal sealed partial class SqliteContentStore
         return entries;
     }
 
-    /// <summary>
-    /// Entries of a scope. Live: the invariant part is published, and for an entry with variants at least one of them; an
-    /// entry with no variant parts is one of a type without variants.
-    /// </summary>
-    private static string ScopeSql(EntryScope scope) => scope switch
+    private const string PrunableCheckpoint = """
+        v.kind = 'checkpoint'
+        AND NOT EXISTS (SELECT 1 FROM versions p, json_each(p.parent_version_ids) parent WHERE p.entry_id = v.entry_id AND p.kind = 'published' AND parent.value = v.id)
+        AND EXISTS (SELECT 1 FROM versions n WHERE n.entry_id = v.entry_id AND n.locale = v.locale AND n.number > v.number)
+        AND NOT (
+            EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = v.entry_id AND d.locale = v.locale AND d.changeset_id IS v.changeset_id)
+            AND NOT EXISTS (SELECT 1 FROM versions c WHERE c.entry_id = v.entry_id AND c.locale = v.locale AND c.kind = 'checkpoint'
+                AND c.changeset_id IS v.changeset_id AND c.number > v.number))
+        """;
+
+    public async ValueTask<IReadOnlyList<Guid>> LockPrunableCheckpointsAsync(DateTimeOffset before, int limit, CancellationToken ct)
     {
-        EntryScope.Live => """
-            e.lifecycle = 'active' AND e.created_in IS NULL AND EXISTS (SELECT 1 FROM parts p WHERE p.entry_id = e.id AND p.locale = '' AND p.published_version_id IS NOT NULL)
-            AND (NOT EXISTS (SELECT 1 FROM parts p WHERE p.entry_id = e.id AND p.locale <> '')
-                 OR EXISTS (SELECT 1 FROM parts p WHERE p.entry_id = e.id AND p.locale <> '' AND p.published_version_id IS NOT NULL))
-            """,
-        EntryScope.Active => "e.lifecycle = 'active'",
-        _ => "true",
-    };
-
-    public async ValueTask<IReadOnlyList<Guid>> GetEntryIdsAsync(string type, EntryScope scope, Guid? after, int limit, CancellationToken ct) =>
-        await ListAsync($"SELECT e.id FROM entries e WHERE e.type = $1 AND e.id > coalesce($2, '') AND {ScopeSql(scope)} ORDER BY e.id LIMIT $3",
-            r => r.GetGuid(0), ct, Sql.Text(type), Sql.Uuid(after), Sql.Int(limit)).ConfigureAwait(false);
-
-    public async ValueTask<long> CountEntriesAsync(string type, EntryScope scope, CancellationToken ct) =>
-        (await ListAsync($"SELECT count(*) FROM entries e WHERE e.type = $1 AND {ScopeSql(scope)}", r => r.GetInt64(0), ct, Sql.Text(type)).ConfigureAwait(false))[0];
-
-    public async ValueTask PruneFieldAsync(string type, string key, CancellationToken ct)
-    {
-        TouchFindKeyTreeTypes([type]);
-        await WriteAsync(
-            """
-            UPDATE drafts SET data = json_remove(data, $3), changed_fields = (SELECT json_group_array(f.value ORDER BY f.key) FROM json_each(changed_fields) f WHERE f.value <> $2),
-                   bases = json_remove(bases, $3), field_revisions = json_remove(field_revisions, $3)
-            WHERE entry_id IN (SELECT id FROM entries WHERE type = $1) AND (data -> $2 IS NOT NULL OR $2 IN (SELECT value FROM json_each(changed_fields)))
-            """,
-            ct, Sql.Text(type), Sql.Text(key), Sql.Text($"$.\"{key}\"")).ConfigureAwait(false);
-        // Not LIKE, which ignores case here.
-        await WriteAsync(
-            """
-            DELETE FROM reference_index WHERE from_entry_id IN (SELECT id FROM entries WHERE type = $1)
-            AND (field_path = $2 OR substr(field_path, 1, length($2) + 1) IN ($2 || '.', $2 || '['))
-            """,
-            ct, Sql.Text(type), Sql.Text(key)).ConfigureAwait(false);
+        // Postgres locks the rows and skips those a publish holds. The one writer holds them all, and nobody publishes meanwhile.
+        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        return await ListAsync($"SELECT v.id FROM versions v WHERE v.created_at < $1 AND {PrunableCheckpoint} ORDER BY v.created_at, v.id LIMIT $2",
+            r => r.GetGuid(0), ct, Sql.Time(before), Sql.Int(limit)).ConfigureAwait(false);
     }
+
+    public async ValueTask<int> DeleteCheckpointsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? 0 : await ExecuteAsync($"DELETE FROM versions AS v WHERE v.id IN (SELECT value FROM json_each($1)) AND {PrunableCheckpoint}", ct, Sql.UuidArray(ids)).ConfigureAwait(false);
+
+    public ValueTask<VersionRow?> GetVersionAsOfAsync(Guid entryId, string locale, DateTimeOffset at, CancellationToken ct) =>
+        SingleAsync(
+            $"SELECT {VersionColumns} FROM versions WHERE entry_id = $1 AND locale = $2 AND kind = 'published' AND created_at <= $3 ORDER BY number DESC LIMIT 1",
+            MapVersion, ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Time(at));
+
+    public async ValueTask<IReadOnlyList<DocumentStub>> GetDocumentStubsAsync(Guid entryId, CancellationToken ct) =>
+        await ListAsync("SELECT site_id, locale, doc -> 'sys' ->> 'title', doc -> 'sys' ->> 'url' FROM published_documents WHERE entry_id = $1",
+            r => new DocumentStub(r.GetText(0), r.GetString(1), r.GetText(2), r.GetText(3)), ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+
+    public async ValueTask ReplaceVersionReferencesAsync(Guid versionId, IReadOnlyList<ReferenceRow> rows, CancellationToken ct)
+    {
+        await WriteAsync("DELETE FROM reference_index WHERE NOT draft AND from_version_id = $1", ct, Sql.Uuid(versionId)).ConfigureAwait(false);
+        await InsertReferencesAsync(rows, ct).ConfigureAwait(false);
+    }
+
+    public async ValueTask<IReadOnlyList<ReferencePageRow>> GetReferencePageAsync(ReferencePageQuery query, CancellationToken ct)
+    {
+        // The incoming order is the reference_index_to_page index (to_entry_id, then this key); outgoing rows are one entry's, sorted
+        // here. The row's identity ends the key: rows can agree on everything else.
+        var (self, other) = query.Incoming ? ("to_entry_id", "from_entry_id") : ("from_entry_id", "to_entry_id");
+        var key = $"ri.{other}, ri.from_locale, ri.draft, coalesce(ri.from_changeset_id, '00000000-0000-0000-0000-000000000000'), ri.field_path, ri.id";
+        var after = query.After;
+        return await ListAsync(
+            $"""
+            SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, ri.id
+            FROM reference_index ri CROSS JOIN entries e ON e.id = ri.{other} AND e.lifecycle = 'active'
+            WHERE ri.{self} = $1 AND (ri.published OR ri.draft) AND (ri.published OR (NOT $2 AND (ri.from_changeset_id IS NULL OR ri.from_changeset_id = $3)))
+              {(after is null ? "" : $"AND ({key}) > ($4, $5, $6, $7, $8, $10)")}
+            ORDER BY {key}
+            LIMIT $9
+            """,
+            r => new ReferencePageRow(MapReference(r), r.GetInt64(10)), ct, Sql.Uuid(query.EntryId), Sql.Bool(query.PublishedOnly), Sql.Uuid(query.Changeset),
+            Sql.Uuid(after?.Other), Sql.Text(after?.Locale ?? ""), Sql.Bool(after?.Draft ?? false), Sql.Uuid(after?.Changeset ?? Guid.Empty),
+            Sql.Text(after?.Path ?? ""), Sql.Int(query.Limit), Sql.Long(after?.Id ?? 0)).ConfigureAwait(false);
+    }
+
+    public async ValueTask<IReadOnlyList<Guid>> GetChangesetPublishedEntriesAsync(Guid changesetId, CancellationToken ct) =>
+        await ListAsync("SELECT DISTINCT entry_id FROM versions WHERE changeset_id = $1 AND kind = 'published' ORDER BY entry_id", r => r.GetGuid(0), ct,
+            Sql.Uuid(changesetId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<VersionRow>> GetChangesetPublishedVersionsAsync(Guid changesetId, CancellationToken ct) =>
+        await ListAsync($"SELECT {VersionColumns} FROM versions WHERE changeset_id = $1 AND kind = 'published' ORDER BY entry_id, locale, number",
+            MapVersion, ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+
+    public async ValueTask DeleteChangesetAsync(Guid changesetId, CancellationToken ct)
+    {
+        await DeleteChangesetContentAsync(changesetId, ct).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM changesets WHERE id = $1", ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+    }
+
+    public async ValueTask<IReadOnlyDictionary<Guid, int>> CountDraftChildrenAsync(IReadOnlyList<Guid> parentIds, CancellationToken ct) =>
+        parentIds.Count == 0 ? new Dictionary<Guid, int>() : (await ListAsync(
+            """
+            SELECT dp.parent_id, count(*) FROM draft_places dp JOIN entries e ON e.id = dp.entry_id
+            WHERE dp.parent_id IN (SELECT value FROM json_each($1)) AND e.lifecycle = 'active' AND e.created_in IS NULL
+            GROUP BY dp.parent_id
+            """,
+            r => (Parent: r.GetGuid(0), Count: r.GetInt32(1)), ct, Sql.UuidArray(parentIds)).ConfigureAwait(false)).ToDictionary(r => r.Parent, r => r.Count);
+
+    public async ValueTask<IReadOnlyList<RouteRow>> GetAnchorsOfEntryAsync(Guid entryId, CancellationToken ct) =>
+        await ListAsync($"{RouteSelect} WHERE r.kind = 'anchor' AND r.anchor_entry_id = $1 ORDER BY r.site_id, r.locale, r.anchor_key", MapRoute, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<(Guid Entry, string Path)>> FindPagesUnderAsync(string siteId, string locale, IReadOnlyCollection<string> segments, int limit, CancellationToken ct) =>
+        await ListAsync(
+            // "0" is the character after "/": a range of the paths' index per segment. Paths below an anchor are the rest of
+            // one: the anchor's path has the segment, or is the root, and then the rest begins with it.
+            """
+            SELECT entry_id, full_path FROM (
+              SELECT r.entry_id, r.path AS full_path FROM json_each($3) s CROSS JOIN routes r
+                ON r.site_id = $1 AND r.locale = $2 AND r.kind IN ('canonical', 'fallback') AND r.anchor_route_id IS NULL
+                  AND (r.path = '/' || s.value OR (r.path >= '/' || s.value || '/' AND r.path < '/' || s.value || '0'))
+              UNION ALL
+              SELECT r.entry_id, CASE WHEN a.path = '/' THEN '/' ELSE a.path || '/' END || r.path FROM json_each($3) s
+                CROSS JOIN routes a ON a.site_id = $1 AND a.locale = $2 AND a.kind IN ('mount', 'anchor')
+                  AND (a.path IN ('/', '/' || s.value) OR (a.path >= '/' || s.value || '/' AND a.path < '/' || s.value || '0'))
+                CROSS JOIN routes r ON r.anchor_route_id = a.id AND r.kind IN ('canonical', 'fallback')
+                  AND (a.path <> '/' OR r.path = s.value OR (r.path >= s.value || '/' AND r.path < s.value || '0'))) found
+            ORDER BY full_path, entry_id LIMIT $4
+            """,
+            r => (r.GetGuid(0), r.GetString(1)), ct, Sql.Text(siteId), Sql.Text(locale), Sql.TextArray(segments), Sql.Int(limit)).ConfigureAwait(false);
+
+    public ValueTask<string?> GetRoutePathAsync(Guid entryId, string siteId, string locale, Guid? layer, CancellationToken ct) =>
+        SingleAsync(
+            """
+            SELECT path FROM (
+                SELECT r.path, CASE WHEN r.layer_id = coalesce($4, $5) THEN 0 ELSE 1 END AS rank FROM draft_routes r
+                WHERE r.entry_id = $1 AND r.site_id = $2 AND r.locale = $3 AND r.kind = 'canonical' AND r.layer_id IN ($5, coalesce($4, $5))
+                UNION ALL
+                SELECT r.path, 2 FROM routes r WHERE r.entry_id = $1 AND r.site_id = $2 AND r.locale = $3 AND r.kind = 'canonical'
+            ) p ORDER BY rank LIMIT 1
+            """,
+            r => r.GetString(0), ct, Sql.Uuid(entryId), Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(layer), Sql.Uuid(SharedLayer));
+
+    public ValueTask<bool> IsRouteTakenAsync(string siteId, string locale, string path, Guid? layer, CancellationToken ct) =>
+        ExistsAsync(
+            """
+            EXISTS (SELECT 1 FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'canonical')
+                OR EXISTS (SELECT 1 FROM draft_routes WHERE layer_id IN ($5, coalesce($4, $5)) AND site_id = $1 AND locale = $2 AND path = $3 AND kind = 'canonical')
+            """,
+            ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(path), Sql.Uuid(layer), Sql.Uuid(SharedLayer));
+
+    public async ValueTask<IReadOnlyList<EntryEventRow>> ListEntryEventsAsync(Guid entryId, long? before, int limit, bool all, string actorId, CancellationToken ct) =>
+        await ListAsync(
+            """
+            SELECT position, id, type, changeset_id, actor, payload, at FROM events
+            WHERE entry_id = $1 AND position < $2
+              AND ($4 OR type GLOB 'entry.*' OR type GLOB 'changeset.*' OR type GLOB 'draft.*' OR actor ->> 'id' = $5)
+            ORDER BY position DESC LIMIT $3
+            """,
+            r => new EntryEventRow(r.GetInt64(0), r.GetGuid(1), r.GetString(2), r.GetUuid(3), r.GetActor(4), r.GetObject(5), r.GetTime(6)), ct,
+            Sql.Uuid(entryId), Sql.Long(before ?? long.MaxValue), Sql.Int(limit), Sql.Bool(all), Sql.Text(actorId)).ConfigureAwait(false);
 }

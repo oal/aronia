@@ -269,10 +269,7 @@ public sealed class StoredActorTests
 
     private static async Task<string> StateAsync(AroniaTestHost host, string run)
     {
-        await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var command = new Npgsql.NpgsqlCommand("SELECT state FROM aronia.runs WHERE id = $1", connection) { Parameters = { new() { Value = Guid.Parse(run) } } };
-        return (string)(await command.ExecuteScalarAsync(Ct))!;
+        return (await Database.ScalarTextAsync(host, "SELECT state FROM aronia.runs WHERE id = $1", Guid.Parse(run)))!;
     }
 
     [Fact]
@@ -291,10 +288,7 @@ public sealed class StoredActorTests
 
     private static async Task<string> ProblemAsync(AroniaTestHost host, string run)
     {
-        await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var command = new Npgsql.NpgsqlCommand("SELECT problem::text FROM aronia.runs WHERE id = $1", connection) { Parameters = { new() { Value = Guid.Parse(run) } } };
-        return (string)(await command.ExecuteScalarAsync(Ct))!;
+        return (await Database.ScalarTextAsync(host, "SELECT problem::text FROM aronia.runs WHERE id = $1", Guid.Parse(run)))!;
     }
 
     [Theory]

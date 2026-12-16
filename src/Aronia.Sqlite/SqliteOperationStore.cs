@@ -103,4 +103,125 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
     public async ValueTask<IReadOnlyList<byte[]>> RevokeTokenAsync(Guid id, DateTimeOffset at, CancellationToken ct) =>
         await WriteListAsync("UPDATE api_tokens SET revoked_at = $2 WHERE (id = $1 OR details ->> 'parent' = $1) AND revoked_at IS NULL RETURNING token_hash",
             r => r.GetBytes(0), ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<TokenRow>> ListTokensAsync(string? userId, int limit, CancellationToken ct) =>
+        await ListAsync($"SELECT {TokenColumns} FROM api_tokens WHERE ($1 IS NULL OR user_id = $1) ORDER BY created_at DESC, id DESC LIMIT $2",
+            MapToken, ct, Sql.Text(userId), Sql.Int(limit)).ConfigureAwait(false);
+
+    private static SqliteParameter[] RunParameters(RunRow run) =>
+    [
+        Sql.Uuid(run.Id), Sql.Text(run.Operation), Sql.NullableFullActor(run.Actor), Sql.Text(run.State),
+        Sql.Jsonb(run.Input), Sql.Jsonb(run.Checkpoint), Sql.Jsonb(run.Progress), Sql.NullableJsonb(run.Result),
+        Sql.NullableJsonb(run.Problem), Sql.Bool(run.CancelRequested), Sql.Int(run.Attempts), Sql.Time(run.LeaseUntil), Sql.Time(run.CreatedAt),
+        Sql.Time(run.UpdatedAt), Sql.Time(run.FinishedAt),
+    ];
+
+    public async ValueTask InsertRunAsync(RunRow run, CancellationToken ct) =>
+        await ExecuteAsync($"INSERT INTO runs ({RunColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)", ct, RunParameters(run)).ConfigureAwait(false);
+
+    public ValueTask<RunRow?> GetRunAsync(Guid id, CancellationToken ct) =>
+        SingleAsync($"SELECT {RunColumns} FROM runs WHERE id = $1", MapRun, ct, Sql.Uuid(id));
+
+    public async ValueTask<RunRow?> LockRunAsync(Guid id, CancellationToken ct)
+    {
+        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        return await GetRunAsync(id, ct).ConfigureAwait(false);
+    }
+
+    public async ValueTask UpdateRunAsync(RunRow run, CancellationToken ct) =>
+        await ExecuteAsync(
+            """
+            UPDATE runs SET operation = $2, actor = $3, state = $4, input = $5, checkpoint = $6, progress = $7, result = $8, problem = $9,
+                cancel_requested = $10, attempts = $11, lease_until = $12, created_at = $13, updated_at = $14, finished_at = $15
+            WHERE id = $1
+            """,
+            ct, RunParameters(run)).ConfigureAwait(false);
+
+    public async ValueTask<bool> UpdateOwnedRunAsync(RunRow run, int attempts, CancellationToken ct) =>
+        await ExecuteAsync(
+            """
+            UPDATE runs SET state = $2, checkpoint = $3, progress = $4, result = $5, problem = $6, lease_until = $7, updated_at = $8, finished_at = $9
+            WHERE id = $1 AND state = 'running' AND attempts = $10
+            """,
+            ct, Sql.Uuid(run.Id), Sql.Text(run.State), Sql.Jsonb(run.Checkpoint), Sql.Jsonb(run.Progress), Sql.NullableJsonb(run.Result),
+            Sql.NullableJsonb(run.Problem), Sql.Time(run.LeaseUntil), Sql.Time(run.UpdatedAt), Sql.Time(run.FinishedAt), Sql.Int(attempts)).ConfigureAwait(false) == 1;
+
+    public async ValueTask<bool> HeartbeatRunAsync(Guid id, int attempts, DateTimeOffset leaseUntil, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE runs SET lease_until = $3 WHERE id = $1 AND attempts = $2 AND state = 'running'",
+            ct, Sql.Uuid(id), Sql.Int(attempts), Sql.Time(leaseUntil)).ConfigureAwait(false) == 1;
+
+    public async ValueTask<int> CancelRunsOfAsync(string actorId, DateTimeOffset now, CancellationToken ct) =>
+        await ExecuteAsync("""
+            UPDATE runs SET cancel_requested = true, updated_at = $2,
+                state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
+                finished_at = CASE WHEN state = 'queued' THEN $2 ELSE finished_at END,
+                lease_until = CASE WHEN state = 'queued' THEN NULL ELSE lease_until END
+            WHERE actor ->> 'id' = $1 AND state IN ('queued', 'running')
+            """, ct, Sql.Text(actorId), Sql.Time(now)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<RunRow>> ListRunsAsync(string? actorId, int limit, CancellationToken ct) =>
+        await ListAsync($"SELECT {RunColumns} FROM runs WHERE ($1 IS NULL OR actor ->> 'id' = $1) ORDER BY created_at DESC, id DESC LIMIT $2",
+            MapRun, ct, Sql.Text(actorId), Sql.Int(limit)).ConfigureAwait(false);
+
+    /// <summary>
+    /// OAuth access tokens a day after they expire, except a revoked one that stored work still names (a queued or running
+    /// run, a scheduled changeset, a schema approval, an approval not voided, a webhook's reader): its row is what says the
+    /// work can't act any more (<c>StoredActors</c>), so it stays until nothing names it.
+    /// </summary>
+    private const string PruneOAuthTokensSql = """
+        DELETE FROM api_tokens AS t WHERE t.kind = 'oauth' AND t.expires_at <= $1
+          AND (t.revoked_at IS NULL OR (
+            NOT EXISTS (SELECT 1 FROM runs r WHERE r.state IN ('queued', 'running') AND r.actor ->> 'tokenId' = t.id)
+            AND NOT EXISTS (SELECT 1 FROM changesets c WHERE c.state = 'scheduled' AND c.scheduled_by ->> 'tokenId' = t.id)
+            AND NOT EXISTS (SELECT 1 FROM schema_approvals s WHERE s.approver ->> 'tokenId' = t.id)
+            AND NOT EXISTS (SELECT 1 FROM webhooks w WHERE w.include IS NOT NULL AND w.reader ->> 'tokenId' = t.id)
+            AND NOT EXISTS (SELECT 1 FROM changeset_reviews v JOIN changesets c ON c.id = v.changeset_id
+                            WHERE v.kind = 'approved' AND v.voided_at IS NULL AND v.actor ->> 'tokenId' = t.id AND c.state NOT IN ('published', 'abandoned'))))
+        """;
+
+    /// <summary>Schema approvals of plans from a schema that isn't the applied one any more (they can never be used).</summary>
+    private const string PruneSchemaApprovalsSql = """
+        DELETE FROM schema_approvals
+        WHERE EXISTS (SELECT 1 FROM schema_revisions)
+          AND from_hash IS NOT (SELECT hash FROM schema_revisions ORDER BY number DESC LIMIT 1)
+        """;
+
+    public async ValueTask<int> PruneExpiredAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        var dayAgo = now.AddDays(-1);
+        var pruned = 0;
+        foreach (var (sql, at) in ((string, DateTimeOffset)[])
+        [
+            ("DELETE FROM idempotency_keys WHERE expires_at <= $1", now),
+            ("DELETE FROM confirm_tokens WHERE expires_at <= $1", now),
+            // OAuth: pending requests and codes or refresh tokens past their expiry, and access tokens a day after theirs.
+            ("DELETE FROM authorization_requests WHERE expires_at <= $1", now),
+            ("DELETE FROM oauth_grants WHERE expires_at <= $1", now),
+            // Client metadata documents past their cache lifetime (fetched again on the next use).
+            ("DELETE FROM client_metadata_cache WHERE expires_at <= $1", now),
+        ])
+        {
+            pruned += await ExecuteAsync(sql, ct, Sql.Time(at)).ConfigureAwait(false);
+        }
+        // A schema approval is of a plan from the schema applied when it was given: once another schema is applied, the plan
+        // can't run any more, so its approval goes (and with it what kept a revoked approver's token row, below).
+        pruned += await ExecuteAsync(PruneSchemaApprovalsSql, ct).ConfigureAwait(false);
+        foreach (var (sql, at) in ((string, DateTimeOffset)[])
+        [
+            (PruneOAuthTokensSql, dayAgo),
+            // Users: expired invitation and recovery links (a day after), flows, sessions and throttle hits.
+            ("DELETE FROM user_links WHERE expires_at <= $1", dayAgo),
+            ("DELETE FROM user_flows WHERE expires_at <= $1", now),
+            ("DELETE FROM user_sessions WHERE expires_at <= $1", now),
+            ("DELETE FROM throttle_hits WHERE at <= $1", dayAgo),
+            // Recovery requests the job never got to (jobs off): a link mailed a day late is no use.
+            ("DELETE FROM recovery_requests WHERE requested_at <= $1", dayAgo),
+            // Edit leases that lapsed (reads ignore them already).
+            ("DELETE FROM draft_leases WHERE expires_at <= $1", now),
+        ])
+        {
+            pruned += await ExecuteAsync(sql, ct, Sql.Time(at)).ConfigureAwait(false);
+        }
+        return pruned;
+    }
 }

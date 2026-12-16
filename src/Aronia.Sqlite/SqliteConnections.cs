@@ -36,6 +36,7 @@ internal sealed class SqliteDb : IDisposable
         connection.CreateFunction("etag", (string doc) => "\"" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(doc)))[..32] + "\"", isDeterministic: true);
         // SQLite's own lower() knows ASCII only.
         connection.CreateFunction("fold", (string? text) => text?.ToLowerInvariant(), isDeterministic: true);
+        connection.CreateFunction("stored_path_exists", (string? json, string path) => json is not null && StoredPath.Parse(path).Exists(JsonNode.Parse(json)), isDeterministic: true);
         connection.CreateFunction("time_text", (string? text) => text is null ? null : Sql.TimeText(Sql.ReadTime(text)), isDeterministic: true);
     }
 
@@ -159,7 +160,7 @@ internal sealed class SqliteDb : IDisposable
 internal sealed class SqliteConnections(string connectionString, int maxConnections) : IDisposable
 {
     private readonly ConcurrentBag<SqliteDb> _free = [];
-    private readonly ConcurrentDictionary<string, byte> _claims = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource> _claims = new(StringComparer.Ordinal);
 
     public SemaphoreSlim Writer { get; } = new(1, 1);
 
@@ -210,9 +211,18 @@ internal sealed class SqliteConnections(string connectionString, int maxConnecti
     /// Claims a name in this process (an event consumer), without holding a transaction open. Postgres uses advisory locks,
     /// which hold across processes; a SQLite site has one.
     /// </summary>
-    public bool TryClaim(string name) => _claims.TryAdd(name, 0);
+    public bool TryClaim(string name) => _claims.TryAdd(name, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
 
-    public void Release(string name) => _claims.TryRemove(name, out _);
+    public void Release(string name)
+    {
+        if (_claims.TryRemove(name, out var claim))
+        {
+            claim.SetResult();
+        }
+    }
+
+    /// <summary>Waits until whoever has the claim now gives it up.</summary>
+    public Task ReleasedAsync(string name, CancellationToken ct) => _claims.TryGetValue(name, out var claim) ? claim.Task.WaitAsync(ct) : Task.CompletedTask;
 
     public void Dispose()
     {

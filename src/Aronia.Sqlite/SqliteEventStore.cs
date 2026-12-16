@@ -41,6 +41,11 @@ internal sealed partial class SqliteEventStore(SqliteSession session) : SqliteSt
     // A claim in the process, not a write: a claimed batch leaves the writer to others until the cursor moves.
     public ValueTask<bool> TryClaimConsumerAsync(string consumer, CancellationToken ct) => ValueTask.FromResult(Session.TryClaim("consumer:" + consumer));
 
+    public ValueTask ClaimConsumerAsync(string consumer, CancellationToken ct) => Session.ClaimAsync("consumer:" + consumer, ct);
+
+    public async ValueTask<bool> DeleteConsumerAsync(string consumer, CancellationToken ct) =>
+        await ExecuteAsync("DELETE FROM consumers WHERE name = $1", ct, Sql.Text(consumer)).ConfigureAwait(false) == 1;
+
     private sealed record CursorRow(EventCursor Cursor);
 
     public async ValueTask<EventCursor?> GetConsumerCursorAsync(string consumer, CancellationToken ct) =>
@@ -73,6 +78,9 @@ internal sealed partial class SqliteEventStore(SqliteSession session) : SqliteSt
             ORDER BY tx_id, position LIMIT $3
             """, SqliteEventLog.Map, ct, Sql.Long((long)after.TxId), Sql.Long(after.Position), Sql.Int(Math.Clamp(limit, 1, 10_000))).ConfigureAwait(false);
 
+    public ValueTask<LoggedEvent?> GetEventAsync(Guid id, CancellationToken ct) =>
+        SingleAsync($"SELECT {SqliteEventLog.Columns} FROM events WHERE id = $1", SqliteEventLog.Map, ct, Sql.Uuid(id));
+
     private const string FailureColumns = "handler, event_id, tx_id, position, event_type, state, attempts, error, first_failed_at, last_failed_at, next_attempt_at";
 
     private static HandlerFailureRow MapFailure(SqliteDataReader r) => new(
@@ -102,4 +110,16 @@ internal sealed partial class SqliteEventStore(SqliteSession session) : SqliteSt
     public async ValueTask<int> DeleteRetryingHandlerFailuresAsync(string handler, EventCursor cursor, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM handler_failures WHERE handler = $1 AND state = 'retrying' AND (tx_id, position) <= ($2, $3)",
             ct, Sql.Text(handler), Sql.Long((long)cursor.TxId), Sql.Long(cursor.Position)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>> CountHandlerFailuresAsync(CancellationToken ct) =>
+        (await ListAsync("SELECT handler, state, count(*) FROM handler_failures GROUP BY handler, state", r => (r.GetString(0), r.GetString(1), r.GetInt32(2)), ct).ConfigureAwait(false))
+            .GroupBy(r => r.Item1, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => (IReadOnlyDictionary<string, int>)g.ToDictionary(r => r.Item2, r => r.Item3, StringComparer.Ordinal), StringComparer.Ordinal);
+
+    public async ValueTask<int> MarkHandlerReplayAsync(string handler, Guid? eventId, DateTimeOffset now, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE handler_failures SET state = 'replay', next_attempt_at = $3 WHERE handler = $1 AND state = 'parked' AND ($2 IS NULL OR event_id = $2)",
+            ct, Sql.Text(handler), Sql.Uuid(eventId), Sql.Time(now)).ConfigureAwait(false);
+
+    public async ValueTask<int> DeleteHandlerFailuresAsync(string handler, CancellationToken ct) =>
+        await ExecuteAsync("DELETE FROM handler_failures WHERE handler = $1", ct, Sql.Text(handler)).ConfigureAwait(false);
 }

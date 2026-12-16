@@ -149,7 +149,7 @@ public sealed class PlanRunAbandonTests
         // Entries the changeset made, whose create changes are gone: abandoning still removes them.
         var failed = await RunAsync(host, Plan(broken: 10, publish: false));
         var first = Guid.Parse((string)failed["changeset"]!);
-        await Database.ScalarAsync(host, "WITH d AS (DELETE FROM aronia.changes WHERE changeset_id = $1 AND kind = 'create' RETURNING 1) SELECT count(*) FROM d", first);
+        await Database.ExecuteAsync(host, "DELETE FROM aronia.changes WHERE changeset_id = $1 AND kind = 'create'", first);
         Assert.True(await CreatedInAsync(host, first) > 0);
         await AbandonAsync(host, first);
         Assert.Equal(0, await CreatedInAsync(host, first));
@@ -160,7 +160,7 @@ public sealed class PlanRunAbandonTests
         var again = await RunAsync(host, Plan(broken: 10, publish: false));
         var second = Guid.Parse((string)again["changeset"]!);
         Assert.True(await CreatedInAsync(host, second) > 0);
-        await Database.ScalarAsync(host, "WITH u AS (UPDATE aronia.changesets SET state = 'abandoned' WHERE id = $1 RETURNING 1) SELECT count(*) FROM u", second);
+        await Database.ExecuteAsync(host, "UPDATE aronia.changesets SET state = 'abandoned' WHERE id = $1", second);
         var fixedRun = await RunAsync(host, Plan(broken: null, publish: true));
         Assert.True("succeeded" == (string?)fixedRun["state"], fixedRun.ToJsonString());
         Assert.Equal(0, await CreatedInAsync(host, second));
@@ -174,10 +174,10 @@ public sealed class PlanRunAbandonTests
         await Routes.PageAsync(host, "home");
         var failed = await RunAsync(host, Plan(broken: 10, publish: false));
         var changeset = Guid.Parse((string)failed["changeset"]!);
-        await Database.ScalarAsync(host, "WITH u AS (UPDATE aronia.changesets SET state = 'abandoned' WHERE id = $1 RETURNING 1) SELECT count(*) FROM u", changeset);
+        await Database.ExecuteAsync(host, "UPDATE aronia.changesets SET state = 'abandoned' WHERE id = $1", changeset);
         // As if it had been published once: something outside its own unpublished rows holds it.
         var article = DeterministicId.Create(Seed, "article-0");
-        await Database.ScalarAsync(host, "WITH u AS (UPDATE aronia.parts SET first_published_at = now() WHERE entry_id = $1 RETURNING 1) SELECT count(*) FROM u", article);
+        await Database.ExecuteAsync(host, "UPDATE aronia.parts SET first_published_at = now() WHERE entry_id = $1", article);
 
         var refused = await RunAsync(host, Plan(broken: null, publish: false));
         Assert.Equal("failed", (string?)refused["state"]);

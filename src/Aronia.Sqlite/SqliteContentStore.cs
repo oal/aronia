@@ -107,9 +107,9 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             (SELECT dd.doc -> 'sys' ->> 'title' FROM draft_documents dd
              WHERE ({row}.shared OR {row}.first_published_at IS NULL)
                AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = {row}.id AND dd.locale = {locale} AND NOT dd.tombstone
-             ORDER BY dd.site_id LIMIT 1),
+             ORDER BY dd.site_id NULLS LAST LIMIT 1),
             (SELECT pd.doc -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = {row}.id AND pd.locale = {locale}
-             ORDER BY pd.site_id LIMIT 1))), ''), 1, 200)
+             ORDER BY pd.site_id NULLS LAST LIMIT 1))), ''), 1, 200)
         """;
 
     private static readonly string InsertFindKeys = $"""

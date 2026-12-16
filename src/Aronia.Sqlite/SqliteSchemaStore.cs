@@ -93,13 +93,53 @@ internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteCon
     {
         // SQLite has no index over the values inside a JSON list (Postgres's GIN): a filter on a reference or a list reads the
         // type's documents of the site and locale, which is what the index narrows it to.
-        var columns = method == "gin" ? "site_id, locale" : $"site_id, locale, {DocumentSql.Scalar(field, "doc")}";
+        // A scalar's index goes on with what a listing sorted by it needs: the order among equal values, and who may see each.
+        var (columns, rows) = method == "gin" ? ("site_id, locale", "2000 2000 1000") : ($"site_id, locale, {DocumentSql.Scalar(field, "doc")}, entry_id, visibility", "2000 2000 1000 5 1 1");
         await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
         Session.Db.Run($"CREATE INDEX IF NOT EXISTS \"{name}\" ON published_documents ({columns}) WHERE type = {DocumentSql.Literal(type)}");
+        // What the planner should expect of it, as Schema.sql says for the system's own. Dropping the index removes the row.
+        Session.Db.Execute("DELETE FROM sqlite_stat1 WHERE idx = $1", Sql.Text(name));
+        Session.Db.Execute("INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES ('published_documents', $1, $2)", Sql.Text(name), Sql.Text(rows));
+        Session.Db.Run("ANALYZE sqlite_schema");
+        Session.Wrote = true;
+    }
+
+    public async ValueTask DropFieldIndexAsync(string name, CancellationToken ct)
+    {
+        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        Session.Db.Run($"DROP INDEX IF EXISTS \"{name}\"");
+        Session.Wrote = true;
     }
 
     public async ValueTask<IReadOnlyList<string>> GetFieldIndexesAsync(CancellationToken ct) =>
         await ListAsync("SELECT name FROM sqlite_schema WHERE type = 'index' AND name LIKE 'aronia\\_f\\_%' ESCAPE '\\' ORDER BY name", r => r.GetString(0), ct).ConfigureAwait(false);
+
+    public async ValueTask RecordContentMigrationAsync(string id, Guid changesetId, DateTimeOffset at, ActorRef by, CancellationToken ct) =>
+        await ExecuteAsync(
+            "INSERT INTO content_migrations (id, changeset_id, applied_at, applied_by) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO UPDATE SET changeset_id = excluded.changeset_id",
+            ct, Sql.Text(id), Sql.Uuid(changesetId), Sql.Time(at), Sql.Actor(by)).ConfigureAwait(false);
+
+    public async ValueTask<Guid?> GetContentMigrationAsync(string id, CancellationToken ct) =>
+        (await ListAsync("SELECT changeset_id FROM content_migrations WHERE id = $1", r => (Guid?)r.GetGuid(0), ct, Sql.Text(id)).ConfigureAwait(false)).FirstOrDefault();
+
+    public async ValueTask PutSchemaApprovalAsync(SchemaApprovalRow approval, CancellationToken ct) =>
+        await ExecuteAsync("""
+            INSERT INTO schema_approvals (plan_hash, from_hash, to_hash, approver, method, approved_at) VALUES ($1, $2, $3, $4, $5, $6)
+            ON CONFLICT (plan_hash) DO UPDATE SET approver = excluded.approver, method = excluded.method, approved_at = excluded.approved_at
+            """, ct, Sql.Text(approval.PlanHash), Sql.Text(approval.FromHash), Sql.Text(approval.ToHash), Sql.NullableFullActor(approval.Approver), Sql.Text(approval.Method),
+            Sql.Time(approval.ApprovedAt)).ConfigureAwait(false);
+
+    private const string ApprovalColumns = "plan_hash, from_hash, to_hash, approver, method, approved_at";
+
+    private static SchemaApprovalRow MapApproval(SqliteDataReader r) =>
+        new(r.GetString(0), r.GetText(1), r.GetString(2), r.GetFullActor(3), r.GetString(4), r.GetTime(5));
+
+    public ValueTask<SchemaApprovalRow?> GetSchemaApprovalAsync(string planHash, CancellationToken ct) =>
+        SingleAsync($"SELECT {ApprovalColumns} FROM schema_approvals WHERE plan_hash = $1", MapApproval, ct, Sql.Text(planHash));
+
+    public async ValueTask<IReadOnlyList<SchemaApprovalRow>> GetSchemaApprovalsFromAsync(string? fromHash, CancellationToken ct) =>
+        await ListAsync($"SELECT {ApprovalColumns} FROM schema_approvals WHERE from_hash IS $1 ORDER BY approved_at DESC, plan_hash LIMIT 20", MapApproval, ct,
+            Sql.Text(fromHash)).ConfigureAwait(false);
 
     private const string DocumentColumns = "id, document, operations, registered_at, registered_by, schema_hash";
 

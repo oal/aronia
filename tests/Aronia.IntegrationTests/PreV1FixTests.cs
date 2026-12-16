@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Aronia.Mcp;
+using Aronia.TestStorage;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -72,10 +73,9 @@ public sealed class PreV1FixTests
         await using var host = await Hosts.StartAsync();
         var (root, pages) = await Cs.PagesAsync(host, "a");
         var hidden = Guid.CreateVersion7();
-        await using (var connection = new Npgsql.NpgsqlConnection(host.ConnectionString))
+        await using (var connection = await TestDb.OpenAsync(host))
         {
-            await connection.OpenAsync(TestContext.Current.CancellationToken);
-            await using var command = new Npgsql.NpgsqlCommand($"""
+            await connection.ExecuteAsync(connection.Of($"""
                 SET search_path = aronia;
                 INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision)
                     VALUES ('{hidden}', 'landingPage', 'main', 'active', now(), (SELECT created_by FROM entries WHERE id = '{root}'), 1);
@@ -95,8 +95,22 @@ public sealed class PreV1FixTests
                             'firstPublishedAt', '2027-01-01T00:00:00Z', 'parent', '{hidden}', 'requestedLocale', 'en'),
                         'fields', jsonb_build_object('slug', 'p' || s.n, 'heading', 'Page ' || s.n)) AS doc) d;
                 {BulkSeeds.PublishedParts("SELECT id FROM seed", root.ToString())}
-                """, connection);
-            await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+                """, $"""
+                INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision)
+                    SELECT '{hidden}', 'landingPage', 'main', 'active', created_at, created_by, 1 FROM entries WHERE id = '{root}';
+                INSERT INTO placements (entry_id, parent_id, sort_key, site_id, tree_path)
+                    SELECT '{hidden}', '{root}', 'a0', 'main', tree_path || '/{hidden}' FROM placements WHERE entry_id = '{root}';
+                CREATE TEMP TABLE seed AS WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 2000)
+                    SELECT n, uuidv7() AS id, 'b' || printf('%08d', n) || '1' AS sort_key FROM numbers;
+                INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision)
+                    SELECT s.id, 'landingPage', 'main', 'active', e.created_at, e.created_by, 1 FROM seed s JOIN entries e ON e.id = '{root}';
+                INSERT INTO placements (entry_id, parent_id, sort_key, site_id, tree_path)
+                    SELECT s.id, '{hidden}', s.sort_key, 'main', p.tree_path || '/' || s.id FROM seed s JOIN placements p ON p.entry_id = '{hidden}';
+                INSERT INTO published_documents (site_id, entry_id, locale, type, visibility, doc, schema_hash, published_at, etag, parent_id, sort_key)
+                    SELECT 'main', s.id, 'en', 'landingPage', 'public', json_set(d.doc, '$.id', s.id, '$.sys.title', 'Page ' || s.n, '$.sys.url', '/hidden/p' || s.n, '$.sys.parent', '{hidden}'),
+                           d.schema_hash, d.published_at, 'seed', '{hidden}', s.sort_key
+                    FROM seed s JOIN published_documents d ON d.entry_id = '{root}' AND d.locale = 'en' AND d.site_id = 'main';
+                """));
         }
 
         var tree = (await host.Query.GetJson("sites/main/tree?depth=2&select=heading")).Expect(HttpStatusCode.OK).Json;
@@ -136,12 +150,9 @@ public sealed class PreV1FixTests
         var (_, pages) = await Cs.PagesAsync(host, "a", "b", "c");
         async Task KeysAsync(string a, string b)
         {
-            await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
-            await connection.OpenAsync(TestContext.Current.CancellationToken);
-            await using var command = new Npgsql.NpgsqlCommand(
+            await Database.ExecuteAsync(host,
                 $"UPDATE aronia.placements SET sort_key = CASE entry_id WHEN '{pages[0]}' THEN '{a}' WHEN '{pages[1]}' THEN '{b}' ELSE 'z' END WHERE entry_id IN ('{pages[0]}', '{pages[1]}', '{pages[2]}'); " +
-                $"UPDATE aronia.published_documents d SET sort_key = p.sort_key FROM aronia.placements p WHERE p.entry_id = d.entry_id AND d.entry_id IN ('{pages[0]}', '{pages[1]}', '{pages[2]}')", connection);
-            await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+                $"UPDATE aronia.published_documents d SET sort_key = p.sort_key FROM aronia.placements p WHERE p.entry_id = d.entry_id AND d.entry_id IN ('{pages[0]}', '{pages[1]}', '{pages[2]}')");
         }
 
         await KeysAsync("a0", "b0");

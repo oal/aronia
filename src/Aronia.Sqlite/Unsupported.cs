@@ -9,124 +9,7 @@ namespace Aronia.Sqlite;
 
 internal sealed partial class SqliteContentStore
 {
-    public ValueTask SetSingletonKeyAsync(Guid id, string? key, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<Guid>> LockPrunableCheckpointsAsync(DateTimeOffset before, int limit, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<int> DeleteCheckpointsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<VersionRow?> GetVersionAsOfAsync(Guid entryId, string locale, DateTimeOffset at, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<DocumentStub>> GetDocumentStubsAsync(Guid entryId, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask ReplaceVersionReferencesAsync(Guid versionId, IReadOnlyList<ReferenceRow> rows, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<ReferencePageRow>> GetReferencePageAsync(ReferencePageQuery query, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<Guid>> GetChangesetPublishedEntriesAsync(Guid changesetId, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<VersionRow>> GetChangesetPublishedVersionsAsync(Guid changesetId, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask DeleteChangesetAsync(Guid changesetId, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyDictionary<Guid, int>> CountDraftChildrenAsync(IReadOnlyList<Guid> parentIds, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<RouteRow>> GetAnchorsOfEntryAsync(Guid entryId, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<(Guid Entry, string Path)>> FindPagesUnderAsync(string siteId, string locale, IReadOnlyCollection<string> segments, int limit, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<string?> GetRoutePathAsync(Guid entryId, string siteId, string locale, Guid? layer, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<bool> IsRouteTakenAsync(string siteId, string locale, string path, Guid? layer, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<EntryEventRow>> ListEntryEventsAsync(Guid entryId, long? before, int limit, bool all, string actorId, CancellationToken ct) => throw Unsupported();
-
     public ValueTask<IReadOnlyList<EntrySearchRow>> SearchEntriesAsync(EntrySearchQuery query, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<Guid>> GetLivePagesAsync(string siteId, IReadOnlyCollection<string> types, Guid? after, int limit, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<bool> HasStoredValuesAsync(string type, string jsonPath, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<Guid>> GetDuplicateValuesAsync(string type, string key, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<(Guid Entry, string Locale, string? ValueJson)>> GetPublishedValuesAsync(string type, string key, bool variants, Guid? after, int limit, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<(Guid Entry, string? Site, string? Key)>> GetSingletonCandidatesAsync(string type, string? keyField, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<(Guid Entry, string Type, Guid? Parent, string? ParentType)>> GetPlacementsAroundAsync(string type, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<Guid>> GetEntriesOutsideSitesAsync(string type, IReadOnlyCollection<string> sites, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<(IReadOnlyList<Guid> Entries, int Count)> GetEntriesNamingGroupAsync(string group, int limit, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<string>> GetVisibilityValuesNamingAsync(string group, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask ReplaceVisibilityValueAsync(string from, string to, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask DropSearchDocumentsAsync(IReadOnlyCollection<string> types, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask RenameTokenGroupAsync(string from, string to, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<(VisibilityTreeRow Row, string? Site)>> GetVisibilityRowsAsync(string type, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask RenameTypeKeyAsync(string from, string to, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask PruneTypeAsync(string type, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask SetSingletonKeysAsync(IReadOnlyList<Guid> entries, IReadOnlyList<string?> keys, CancellationToken ct) => throw Unsupported();
-}
-
-internal sealed partial class SqliteSchemaStore
-{
-    public ValueTask DropFieldIndexAsync(string name, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask RecordContentMigrationAsync(string id, Guid changesetId, DateTimeOffset at, Aronia.Operations.ActorRef by, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<Guid?> GetContentMigrationAsync(string id, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask PutSchemaApprovalAsync(SchemaApprovalRow approval, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<SchemaApprovalRow?> GetSchemaApprovalAsync(string planHash, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<SchemaApprovalRow>> GetSchemaApprovalsFromAsync(string? fromHash, CancellationToken ct) => throw Unsupported();
-}
-
-internal sealed partial class SqliteEventStore
-{
-    public ValueTask ClaimConsumerAsync(string consumer, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<bool> DeleteConsumerAsync(string consumer, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<LoggedEvent?> GetEventAsync(Guid id, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>> CountHandlerFailuresAsync(CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<int> MarkHandlerReplayAsync(string handler, Guid? eventId, DateTimeOffset now, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<int> DeleteHandlerFailuresAsync(string handler, CancellationToken ct) => throw Unsupported();
-}
-
-internal sealed partial class SqliteOperationStore
-{
-    public ValueTask<IReadOnlyList<TokenRow>> ListTokensAsync(string? userId, int limit, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask InsertRunAsync(RunRow run, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<RunRow?> GetRunAsync(Guid id, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<RunRow?> LockRunAsync(Guid id, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask UpdateRunAsync(RunRow run, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<bool> UpdateOwnedRunAsync(RunRow run, int attempts, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<bool> HeartbeatRunAsync(Guid id, int attempts, DateTimeOffset leaseUntil, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<int> PruneExpiredAsync(DateTimeOffset now, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<int> CancelRunsOfAsync(string actorId, DateTimeOffset now, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<RunRow>> ListRunsAsync(string? actorId, int limit, CancellationToken ct) => throw Unsupported();
 }
 
 internal sealed partial class SqlitePlatformStore
@@ -373,8 +256,6 @@ internal sealed partial class SqliteIdentityStore
     public ValueTask InsertSessionAsync(UserSessionRow row, CancellationToken ct) => throw Unsupported();
 
     public ValueTask<UserSessionRow?> FindSessionAsync(byte[] secretHash, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<UserSessionRow?> GetSessionAsync(Guid id, CancellationToken ct) => throw Unsupported();
 
     public ValueTask<bool> SetSessionStepUpAsync(Guid id, DateTimeOffset at, string method, CancellationToken ct) => throw Unsupported();
 

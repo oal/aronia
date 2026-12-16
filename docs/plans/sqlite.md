@@ -1,6 +1,6 @@
 # SQLite storage: plan and spike results
 
-Status: **spike and phase 1 done on the branch `spike/sqlite-storage`**, not merged. Nothing here is a promise to users, and the
+Status: **spike, phase 1 and phase 2 done on the branch `spike/sqlite-storage`**, not merged. Nothing here is a promise to users, and the
 [spec](../spec/01-vision-scope.md) still says Postgres is the platform. If the full provider is wanted, the decision needs an
 ADR (it changes principle 10 of [01 Vision and scope](../spec/01-vision-scope.md)).
 
@@ -34,14 +34,15 @@ suites a second provider would drift from the first unnoticed.
 ## What was built
 
 `src/Aronia.Sqlite` (not packed) implements `IStorage` with its own SQL. There is no shared dialect layer, and no ORM
-(ADR 0009). About 240 of the storage contract's 425 methods are written; the other 184 throw `NotSupportedException` with
+(ADR 0009). About 296 of the storage contract's 425 methods are written; the other 129 throw `NotSupportedException` with
 the method's name (`Unsupported.cs`). Written: migration, schema apply and restart, seed, drafts, publishing, moves,
 anchors, redirects, changesets, unpublish, delete and restore, the Query API's listings, resolve, tree, breadcrumbs,
-references and routes (through a preview stack too), GraphQL, and event handlers with the jobs they queue.
+references and routes (through a preview stack too), GraphQL, event handlers with the jobs they queue, and since phase 2
+runs and chunked plans, schema plans with their approvals, history, where-used pages, and all of `entries.find`.
 
-Not written, and failing when used: search, identity
-(users, sign-in, connections), assets and uploads, runs and chunked plans, webhooks' deliveries, jobs' pages, sync, where-used
-pages and history's pruning. Much of the admin therefore doesn't work on it.
+Not written, and failing when used: search, identity (users, sign-in, connections), uploads and transforms, webhooks'
+deliveries, jobs' pages and runs by hand (so `versions.prune` has no way to start, though its methods are written), sync. Much of
+the admin therefore doesn't work on it.
 
 To try it, with the sample host (also how the numbers below were made):
 
@@ -104,14 +105,20 @@ where they differ in more than spelling.
 | Suite | On Postgres | On SQLite |
 | --- | --- | --- |
 | Property | 15 of 15, 38 s | 15 of 15, 30 s |
-| Integration | 1 106 of 1 106 (13 skipped), 103 s | 647 pass, 459 fail, 80 s (before preview stacks: 539 pass, 566 fail) |
-| Razor | 87 of 87 | 67 of 87 |
-| CLI | 53 of 53 | 23 of 46; the seven browser sign-in tests wait for sign-in methods that aren't written |
+| Integration | 1 106 of 1 106 (13 skipped), 106 s | 770 pass, 336 fail, 83 s (after phase 1: 647 pass, 459 fail) |
+| Razor | 87 of 87 | 80 of 87 |
+| CLI | 53 of 53 | 40 of 46; the seven browser sign-in tests wait for sign-in methods that aren't written |
 
-**Why the 459 fail.** About 310 stop at a storage method that isn't written and says its name. Most of the rest do too, less directly (the
-assistant's 50 tests need its usage table, the image tests the file methods). Read one by one at an earlier run, 31 of the
-suite's tests were about Postgres itself (3 %), 24 needed their own SQL translated, and 3 showed a real difference. More
-of each can appear as methods are written and tests get further; the 184 unwritten methods still hide what is behind them.
+**Why the 336 fail** (read one by one after phase 2). None of them is left to phase 2:
+
+- About 220 name a method of phase 3 or 4 that isn't written, 50 are the assistant's, whose usage table is written for Postgres,
+  and about 25 stop at such a method less directly (image tests, OAuth tests that get a 500).
+- About 40 are about Postgres itself: the EF Core bridge (11), its query plans and indexes, its migrations, locks held by a second
+  writer, `pg_terminate_backend`, a TCP proxy in front of the server. Where the rule matters here too, `tests/Aronia.Sqlite.Tests`
+  has a test of its own: sort keys and paths checked at commit, unique rules, claims that wait, and the indexes a listing reads.
+
+In Razor, five of the seven need a second process on the database and two need transforms. In CLI, five need unwritten methods
+and one Postgres' connection limit.
 
 **The contract holds where it is written.** The property suite's draft, changeset, scheduling, lease, route and move
 programs pass at 300 iterations, and the concurrent ones passed ten runs at 300 (seven before the last fixes, three after): every round of simultaneous writes
@@ -123,11 +130,18 @@ Differences found and fixed in the provider:
 - A session could go on writing after the transaction it had joined ended.
 - Entry locks after a first write weren't refused (harmless with one writer, but the same code would be wrong on Postgres).
 - JSON keys came back in the order they were written, not in `jsonb`'s, so responses and ETags differed.
+- A page placed twice in one transaction was refused as a conflict: an `INSERT OR IGNORE` in a trigger takes the conflict rule
+  of the statement that fired it.
 
 Known and left for the phase that meets them:
 
-- About ten Postgres-only tests check something SQLite needs a test of its own for, among them transient failures and
-  retries, a timed-out handler giving up the writer, a blob referenced by an uncommitted write, and field indexes.
+- Postgres-only tests that still lack a counterpart: a blob referenced by an uncommitted write (phase 3) and a time limit on reads.
+- Inside another session's transaction a claim that is taken fails at once, as a deadlock would, where Postgres waits: the
+  outer session keeps the right to write.
+- A run's heartbeat waits while a step holds the right to write, so a lease can pass its end. No other worker can take the run
+  meanwhile: taking it is a write too.
+- Writes aren't held back (`DeferWrites`), so a broken unique rule shows at the write and not at the flush.
+- A storage decorator must not make `BeginAsync` an `async` method: the session it begins would be lost to those inside it.
 - A broken foreign key is refused at commit, where Postgres can refuse the statement. Leases check for themselves; other
   places weren't audited.
 - One bug isn't SQLite's. With `ARONIA_PROPERTY_SEED=1eS0rgbKzxn1` and `ARONIA_PROPERTY_ITERATIONS=1`,
@@ -204,16 +218,41 @@ A field is `doc -> 'fields' ->> 'key'`, and the schema plan indexes the same exp
 the process, so what Postgres does in one large statement to save round trips (the tree walk, breadcrumbs, references) is
 a C# loop here: the 280-line tree statement became a 130-line class (since grown to read preview stacks too).
 
+Nothing runs `ANALYZE`. Without statistics SQLite takes a site or a locale for something few rows share and reads a site's every
+route to find one entry's, so `Schema.sql` writes what to expect of each index itself, and so does a field's index when it is
+made. Every database gets the same plans.
+
+A listing's page is made to come from an index in order: the site's documents and the shared ones, and those with and without a
+value of the field sorted by, are each read and limited on their own. Below an ancestor with over 1 000 pages the listing is read
+in its order and each page asked whether it is below; with fewer, the pages are listed. One page of 50 through the Query API,
+40 000 pages in one process, p50 in ms (the published site, and a preview stack of two changesets):
+
+| Listing | Before | After |
+| --- | --- | --- |
+| by date | 179, 2.4 | 1.1, 2.5 |
+| `parent`, the root's children | 215, 98 | 0.7, 1.9 |
+| `parent`, a section's 4 000 | 177, 4.0 | 1.1, 2.4 |
+| `ancestor`, the root | 208, 137 | 1.2, 3.0 |
+| `ancestor`, a section | 188, 16 | 2.8, 5.3 |
+| sorted by a field, descending | 325, 140 | 1.8, 3.1 |
+| sorted by a field, ascending | 325, 140 | 1.6, 3.1 |
+| `ancestor`, a section, sorted by a field | 205, 44 | 3.8, 8.4 |
+| sorted by title | 292, 109 | 114, 106 |
+
+Still growing with the site: sorting by title, `createdAt` or `updatedAt` (no index, nor on Postgres), reading a fallback chain of locales (every entry's first
+locale is found before sorting, as on Postgres), filters on list fields, an exact count, and a large subtree whose pages all come
+late in the order.
+
 ## Plan
 
-Each phase ends with its part of the existing suites green on SQLite. 184 of about 425 storage methods are still to write,
-over half of them in platform and identity.
+Each phase ends with its part of the existing suites green on SQLite. 129 of about 425 storage methods are still to write: 53 in
+platform, 74 in identity and two for search.
 
 1. **Both storages under one test suite. Done.** `AroniaTestHost` takes a storage, chosen with an environment variable; helpers
    that run Postgres SQL get a counterpart or mark their test Postgres only. Run the integration and property suites on
    SQLite and record what fails. *Go on only if most tests need no change of their own.* The property suite is the
    important one: it checks invariants after random programs, in order and concurrently.
-2. **Content, complete** (the rest of the content, schema, event, operation and query methods): preview stacks and their overlay, history,
+2. **Content, complete. Done** (the rest of the content, schema, event, operation and query methods): preview stacks and their overlay, history,
    where-used, runs, chunked plans, schema plans with expand and contract, all of `entries.find`.
 3. **Platform**: webhooks, jobs, uploads and assets, retention, rate and throttle counters, sync, and search on FTS5
    for published and draft documents. A sync pull holds its source's lock while it reads the source over HTTP: here that lock

@@ -8,16 +8,11 @@ internal sealed partial class SqliteContentStore
 {
     /// <summary>
     /// <c>entries.find</c> over <c>entry_find_keys</c>: the shared rows, or in a changeset's view the published rows of the
-    /// entries it doesn't touch and the changeset's own entries, whose keys are computed here. Scheduled entries, the
-    /// editor and the media type aren't written yet.
+    /// entries it doesn't touch and the changeset's own entries, whose keys are computed here.
     /// </summary>
     public async ValueTask<IReadOnlyList<EntryFindRow>> FindEntriesAsync(EntryFindQuery query, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(query);
-        if (query.Status == "scheduled" || query.EditedBy is not null || query.MediaTypePattern is not null)
-        {
-            throw new NotSupportedException("FindEntriesAsync with status=scheduled, editedBy or a media type isn't written for SQLite yet (docs/plans/sqlite.md).");
-        }
         await RefreshFindKeysAsync(ct).ConfigureAwait(false);
         var parameters = new List<SqliteParameter>();
         string Param(SqliteParameter p)
@@ -64,6 +59,46 @@ internal sealed partial class SqliteContentStore
                  {(unprojected is null ? "" : $"OR EXISTS (SELECT 1 FROM drafts ud WHERE ud.entry_id = {id} AND ud.changeset_id = {changeset} AND fold({unprojected}) {like})")})
                 """;
         }
+        // In a changeset's view, whether an entry reads from its shared draft: the changeset holds no draft of it, records neither
+        // its deletion nor its unpublishing, and it was never published.
+        string ReadsShared(string id) => $"""
+            NOT EXISTS (SELECT 1 FROM drafts x WHERE x.entry_id = {id} AND x.changeset_id = {changeset})
+            AND NOT EXISTS (SELECT 1 FROM changes xc WHERE xc.entry_id = {id} AND xc.changeset_id = {changeset} AND xc.kind IN ('delete', 'unpublish'))
+            AND EXISTS (SELECT 1 FROM parts pi WHERE pi.entry_id = {id} AND pi.locale = '' AND pi.first_published_at IS NULL)
+            """;
+        // A blob field's media type, as the layer has it.
+        string HasMediaType(string id)
+        {
+            if (query.MediaTypePattern is not { } pattern)
+            {
+                return "true";
+            }
+            var shared = changeset is null ? "" : $"LEFT JOIN drafts sd ON sd.entry_id = p.entry_id AND sd.locale = p.locale AND sd.changeset_id IS NULL AND {ReadsShared("p.entry_id")}";
+            return $"""
+                EXISTS (SELECT 1 FROM parts p
+                        LEFT JOIN versions v ON v.id = p.published_version_id
+                        LEFT JOIN drafts d ON d.entry_id = p.entry_id AND d.locale = p.locale AND d.changeset_id IS {changeset ?? "NULL"}
+                        {shared}
+                        CROSS JOIN json_each({Param(Sql.TextArray(query.BlobFields))}) AS bf
+                        WHERE p.entry_id = {id}
+                          AND fold(CASE {(changeset is null ? "" : "WHEN sd.entry_id IS NOT NULL THEN sd.data")}
+                                        WHEN d.entry_id IS NOT NULL AND (v.id IS NULL OR bf.value IN (SELECT value FROM json_each(d.changed_fields))) THEN d.data
+                                        ELSE v.data END -> bf.value ->> 'mediaType') LIKE {Param(Sql.Text(pattern))} ESCAPE '\')
+                """;
+        }
+        // Scheduled: the entries scheduled changesets change, in the locale asked for or in all of them.
+        var ofScheduled = "";
+        if (query.Status == "scheduled")
+        {
+            var (inDraft, inChange) = query.Locale is null ? ("", "") : ($" AND d.locale IN ({Param(Sql.Text(query.Locale))}, '')", $" AND (ch.locale IS NULL OR ch.locale = ${parameters.Count})");
+            ofScheduled = $"""
+                scheduled AS MATERIALIZED (
+                    SELECT d.entry_id FROM changesets c JOIN drafts d ON d.changeset_id = c.id WHERE c.state = 'scheduled'{inDraft}
+                    UNION SELECT ch.entry_id FROM changesets c JOIN changes ch ON ch.changeset_id = c.id WHERE c.state = 'scheduled'{inChange}
+                ),
+                """;
+        }
+        string Scheduled(string id) => ofScheduled == "" ? "true" : $"{id} IN (SELECT s.entry_id FROM scheduled s)";
         string Position(string key, string id)
         {
             var compare = query.Descending ? "<" : ">";
@@ -84,12 +119,16 @@ internal sealed partial class SqliteContentStore
         {
             rows += $" AND k.status = {Param(Sql.Text(query.Status))}";
         }
+        // Who last wrote each part in the view is in the keys (the rows' editor): a row of the entry has it, not the row listed here.
+        var view = changeset is null ? "k.shared" : "NOT k.shared";
+        var edited = query.EditedBy is not { } editor ? "true"
+            : $"k.entry_id IN (SELECT k.entry_id FROM entry_find_keys k WHERE k.editor = {Param(Sql.Text(editor))} AND {view})";
         var column = query.Sort == EntrySorts.CreatedAt ? "ke.created_at" : !title ? "k.edited_at" : keyed && query.Locale is null ? "k.default_title_key" : "k.title_key";
         var page = $"""
             SELECT * FROM (
                 SELECT DISTINCT k.entry_id AS id, {column} AS sort_key FROM entry_find_keys k JOIN entries ke ON ke.id = k.entry_id
-                WHERE {(changeset is null ? "k.shared" : "NOT k.shared AND k.entry_id NOT IN (SELECT m.entry_id FROM members m)")}
-                  AND {Entry("k")} AND {rows} AND {Titled("k.entry_id", null)} AND {Position(column, "k.entry_id")}
+                WHERE {view}{(changeset is null ? "" : " AND k.entry_id NOT IN (SELECT m.entry_id FROM members m)")}
+                  AND {Entry("k")} AND {rows} AND {Scheduled("k.entry_id")} AND {edited} AND {Titled("k.entry_id", null)} AND {HasMediaType("k.entry_id")} AND {Position(column, "k.entry_id")}
                 ORDER BY {column} {direction} NULLS LAST, k.entry_id {direction} LIMIT {limit})
             """;
         var with = "";
@@ -107,7 +146,8 @@ internal sealed partial class SqliteContentStore
         }
         return await ListAsync(
             $"""
-            WITH {with}
+            WITH {ofScheduled}
+            {with}
             page AS ({page})
             SELECT e.id, e.created_at, coalesce(({LastEdit("at")}), e.created_at), coalesce(({LastEdit("by")}), e.created_by),
                    {(title ? "page.sort_key" : "NULL")},
@@ -132,11 +172,6 @@ internal sealed partial class SqliteContentStore
         string OwnEntries()
         {
             var shared = Param(Sql.Uuid(SharedLayer));
-            var readsShared = $"""
-                NOT EXISTS (SELECT 1 FROM drafts x WHERE x.entry_id = e.id AND x.changeset_id = {changeset})
-                AND NOT EXISTS (SELECT 1 FROM changes xc WHERE xc.entry_id = e.id AND xc.changeset_id = {changeset} AND xc.kind IN ('delete', 'unpublish'))
-                AND EXISTS (SELECT 1 FROM parts pi WHERE pi.entry_id = e.id AND pi.locale = '' AND pi.first_published_at IS NULL)
-                """;
             var sites = new JsonObject(query.DefaultLocales.Select(s => KeyValuePair.Create(s.Key, (JsonNode?)s.Value)));
             var standard = $"coalesce({Param(Sql.Jsonb(sites))} ->> e.site_id, {Param(Sql.Text(query.SharedDefaultLocale))})";
             var titleFields = Param(Sql.Jsonb(new JsonArray([.. query.TitleFields.Select(f => new JsonArray(f.Type, f.Field))])));
@@ -146,7 +181,7 @@ internal sealed partial class SqliteContentStore
                     (SELECT p.locale FROM parts p
                      WHERE p.entry_id = e.id AND p.locale <> '' AND e.type IN (SELECT value FROM json_each({variantTypes}))
                        AND (p.published_version_id IS NOT NULL
-                            OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = e.id AND d.locale = p.locale AND (d.changeset_id = {changeset} OR (d.changeset_id IS NULL AND {readsShared}))))
+                            OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = e.id AND d.locale = p.locale AND (d.changeset_id = {changeset} OR (d.changeset_id IS NULL AND {ReadsShared("e.id")}))))
                      ORDER BY p.locale = {standard} DESC, p.locale LIMIT 1),
                     {standard})
                 """;
@@ -178,7 +213,7 @@ internal sealed partial class SqliteContentStore
                          WHERE dd.layer_id = {changeset} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone ORDER BY dd.site_id NULLS LAST LIMIT 1),
                         (SELECT pd.doc -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = e.title_locale ORDER BY pd.site_id NULLS LAST LIMIT 1),
                         (SELECT dd.doc -> 'sys' ->> 'title' FROM draft_documents dd
-                         WHERE {readsShared} AND dd.layer_id = {shared} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone
+                         WHERE {ReadsShared("e.id")} AND dd.layer_id = {shared} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone
                          ORDER BY dd.site_id NULLS LAST LIMIT 1),
                         {Unprojected("e.title_locale")})), ''), 1, 200)
                     """,
@@ -198,11 +233,18 @@ internal sealed partial class SqliteContentStore
                               AND {query.Status switch { "draft" => "NOT " + live, "published" => $"{live} AND NOT {changed}", "changed" => $"{live} AND {changed}", _ => "true" }})
                     """;
             }
+            var editedHere = query.EditedBy is not { } who ? "true" : $"""
+                (EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = e.id AND d.changeset_id = {changeset} AND d.updated_by ->> 'id' = {Param(Sql.Text(who))})
+                 OR EXISTS (SELECT 1 FROM parts p JOIN versions v ON v.id = p.published_version_id
+                            WHERE p.entry_id = e.id AND v.actor ->> 'id' = ${parameters.Count}
+                              AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = p.entry_id AND d.locale = p.locale AND d.changeset_id = {changeset})))
+                """;
             return $"""
                 SELECT * FROM (SELECT * FROM (
                     SELECT e.id, {key} AS sort_key FROM (
                         SELECT e.*, {(title ? locale : "NULL")} AS title_locale FROM members m JOIN entries e ON e.id = m.entry_id WHERE e.created_in IS NULL OR e.created_in = {changeset}) e
-                    WHERE {Entry("e")} AND {present} AND {Titled("e.id", Unprojected("ud.locale"))}
+                    WHERE {Entry("e")} AND {present} AND {Scheduled("e.id")} AND {editedHere}
+                      AND {Titled("e.id", Unprojected("ud.locale"))} AND {HasMediaType("e.id")}
                 ) own WHERE {Position("own.sort_key", "own.id")}
                 ORDER BY own.sort_key {direction} NULLS LAST, own.id {direction} LIMIT {limit})
                 """;

@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Aronia.Hosting;
 using Aronia.Operations.Schema;
 using Aronia.Schema;
+using Aronia.TestStorage;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -314,10 +315,13 @@ public sealed class SchemaPlanTests
         Assert.False((bool)Step(plan, "index", "name")["consumerSafe"]!);
         await ApplyAsync(host);
 
-        Assert.Equal(1, await Database.ScalarAsync(host,
-            "SELECT count(*) FROM pg_indexes WHERE schemaname = 'aronia' AND indexname = 'aronia_f_article_publishedOn' AND indexdef LIKE '%btree (site_id, locale, %publishedOn%'"));
-        Assert.Equal(1, await Database.ScalarAsync(host,
-            "SELECT count(*) FROM pg_indexes WHERE schemaname = 'aronia' AND indexname = 'aronia_f_article_tags' AND indexdef LIKE '%USING gin%'"));
+        Assert.Equal(1, await Database.ScalarAsync(host, TestDb.Either(
+            "SELECT count(*) FROM pg_indexes WHERE schemaname = 'aronia' AND indexname = 'aronia_f_article_publishedOn' AND indexdef LIKE '%btree (site_id, locale, %publishedOn%'",
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'aronia_f_article_publishedOn' AND sql LIKE '%(site_id, locale, %publishedOn%'")));
+        // SQLite has no index on what a list holds; the type's index on site and locale keeps the plan's step done.
+        Assert.Equal(1, await Database.ScalarAsync(host, TestDb.Either(
+            "SELECT count(*) FROM pg_indexes WHERE schemaname = 'aronia' AND indexname = 'aronia_f_article_tags' AND indexdef LIKE '%USING gin%'",
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'aronia_f_article_tags'")));
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM pg_indexes WHERE schemaname = 'aronia' AND indexname = 'aronia_f_author_name'"));
     }
 
