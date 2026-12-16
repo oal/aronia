@@ -238,7 +238,8 @@ As built (M6-B):
   - It keeps the repository's skill (`.claude/skills/aronia` beside `aronia.json`, when there is one) in step with the
     host: at start and whenever the host's catalog or schema hash changes (a model change rebuilds and restarts it), a
     stale, unedited skill is rewritten, and an edited one is kept with doctor's warning and the command that would
-    overwrite it. The user's own skill (`~/.claude/skills/aronia`) is left to `aronia skill install`.
+    overwrite it. The user's own skill (`~/.claude/skills/aronia`) is left to
+    `aronia skill install --user`.
 
 ## `aronia doctor`
 

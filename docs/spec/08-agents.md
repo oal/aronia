@@ -1236,7 +1236,7 @@ pointed field's words), in English and Norwegian, light and dark, desktop and ph
 
 ## Skills and agent documentation
 
-- `aronia skill install [--user]` writes a `SKILL.md` and a reference generated from the operation catalog **plus
+- `aronia skill install [--user|--repo]` writes a `SKILL.md` and a reference generated from the operation catalog **plus
   this project's schema** (its types and fields), so an agent knows the model without exploring.
   - The installed copy records its version and hash, and is never overwritten with local edits without `--force`.
   - `aronia doctor` warns when it is stale.
@@ -1249,7 +1249,9 @@ pointed field's words), in English and Norwegian, light and dark, desktop and ph
 - **As built (M5-B):** `aronia skill install` writes `SKILL.md` (the rules below, how to work, the output contract and
   every command) and `reference.md` (this project's content types and fields, and every operation) to
   `.claude/skills/aronia/` beside aronia.json, since it describes that project's model; with `--user`, or where there is no
-  aronia.json, to `~/.claude/skills/aronia/`, which every project's sessions read. SKILL.md's front matter
+  aronia.json, to `~/.claude/skills/aronia/`, which every project's sessions read. Agents prefer
+  that copy over a project's, so installing beside aronia.json warns while there is one, and `aronia doctor` says to remove
+  it when a project has both. SKILL.md's front matter
   records `aronia-skill-version` and `aronia-skill-hash` (of what was generated); an installed copy whose files no longer
   match its hash has local edits and is kept unless `--force`, and `aronia doctor` reports a copy as current, stale or
   edited. The sample commits its skill (`samples/.claude/skills/aronia/`), and a test keeps it current.

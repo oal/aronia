@@ -42,6 +42,10 @@ internal static class SkillCommands
             Directory.CreateDirectory(folder);
             await File.WriteAllTextAsync(skillPath, skill.SkillMd, ct).ConfigureAwait(false);
             await File.WriteAllTextAsync(Path.Combine(folder, "reference.md"), skill.ReferenceMd, ct).ConfigureAwait(false);
+            if (folder != UserFolder(context) && Overriding(context) is { } overriding)
+            {
+                output().Warnings.Add(overriding);
+            }
             return Exec.Print(output(), new JsonObject { ["path"] = context.Display(folder), ["hash"] = skill.Hash, ["previous"] = state },
                 text: $"Installed the aronia skill in {context.Display(folder)} ({(state == "current" ? "it was current" : state == "missing" ? "new" : "updated")}).");
         });
@@ -73,6 +77,18 @@ internal static class SkillCommands
     {
         var home = context.GetEnvironmentVariable("HOME") ?? context.GetEnvironmentVariable("USERPROFILE") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         return Path.Combine(home, ".claude", "skills", "aronia");
+    }
+
+    /// <summary>
+    /// What to say beside a project's copy when the user's skills hold one too: agents prefer the user's copy of a skill
+    /// over a project's of the same name, so they would read another project's model. Null without one.
+    /// </summary>
+    public static string? Overriding(CliContext context)
+    {
+        var folder = UserFolder(context);
+        return File.Exists(Path.Combine(folder, "SKILL.md"))
+            ? $"{context.Display(folder)} holds an aronia skill too, and agents read it instead of this project's. Remove that folder to use the project's."
+            : null;
     }
 
     /// <summary>

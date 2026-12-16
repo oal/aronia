@@ -101,6 +101,13 @@ public sealed class DevCommandTests
         Assert.Equal(("skillEdited", "aronia skill install --force"), ((string?)edited.Problem["reason"], (string?)edited.Problem["fix"]!["command"]));
         (await cli.RunAsync("skill", "install", "--user")).Ok();
         Assert.True(File.Exists(Skill(user)));
+
+        // Agents prefer the user's copy over the project's: installing and doctor say to remove it, never to refresh it.
+        var both = await cli.RunAsync("skill", "install", "--force");
+        Assert.Contains("agents read it instead", both.Ok().Envelope["meta"]!["warnings"]!.ToJsonString(), StringComparison.Ordinal);
+        var doctor = await cli.RunAsync("doctor");
+        Assert.Contains("agents read it instead", doctor.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("skill install --user", doctor.Out, StringComparison.Ordinal);
         Assert.Equal("usage", (string?)(await cli.RunAsync("skill", "install", "--user", "--repo")).Problem["code"]);
 
         // Without a project there is only the user's folder: --repo says so instead of writing there.

@@ -382,8 +382,18 @@ internal static class DoctorCommand
                 config?.PreviewUrl is null ? $"No preview URL for the front end (preview.url in aronia.json): {Invocation.Prefix} cs preview gives a token only." : $"Preview links go to {config.PreviewUrl}.",
                 config?.PreviewUrl is null ? "add \"preview\": { \"url\": \"https://…/preview?token={token}\" } to aronia.json" : null, name);
 
+            var inProject = SkillCommands.ProjectFolder(connection) is { } own && own != SkillCommands.UserFolder(context) && File.Exists(Path.Combine(own, "SKILL.md"));
             foreach (var user in new[] { false, true })
             {
+                if (user && inProject)
+                {
+                    // Refreshing the user's copy would keep it in front of the project's: it is to be removed instead.
+                    if (SkillCommands.Overriding(context) is { } overriding)
+                    {
+                        add("skill", "warning", overriding, $"remove {context.Display(SkillCommands.UserFolder(context))}", name);
+                    }
+                    continue;
+                }
                 if ((user ? SkillCommands.UserFolder(context) : SkillCommands.ProjectFolder(connection)) is not { } folder || !File.Exists(Path.Combine(folder, "SKILL.md")))
                 {
                     continue;
