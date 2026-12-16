@@ -359,7 +359,7 @@ try {
   if (runs("m22a")) files.push(...(await m22aFlow({ browser, host, storageState: state, out: m22aOut, dev: devToken, article: editor.article })));
   // 9s. M23: the page's fields opened over the full-screen preview (beside the region, in a dialog without room, in a
   // drawer on a phone with a simulated keyboard; Escape's question, Undo, links, a held entry; Norwegian and dark); m23.
-  if (runs("m23")) files.push(...(await m23Flow({ browser, host, storageState: state, out: m23Out, dev: devToken, kari: kariToken })));
+  if (runs("m23")) files.push(...(await m23Flow({ browser, host, storageState: state, out: m23Out, dev: devToken })));
   writeFileSync(join(work, "shots.txt"), files.join("\n"));
 
   // 10. Sign out from the person's menu: the session ends; the page's token stops working.

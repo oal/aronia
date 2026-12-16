@@ -4825,7 +4825,7 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
  * the handle tapped and dragged, a simulated keyboard, and a swipe down. Axe and CSP clean; a phone on its side;
  * Norwegian, dark and reduced motion. Screenshots in m23.
  */
-export async function m23Flow({ browser, host, storageState, out, dev, kari }) {
+export async function m23Flow({ browser, host, storageState, out, dev }) {
   mkdirSync(out, { recursive: true });
   const written = [];
   const asDev = caller(host, dev);
@@ -5163,8 +5163,8 @@ export async function m23Flow({ browser, host, storageState, out, dev, kari }) {
   }
   ok("in Norwegian and dark, with reduced motion, and on a phone on its side: axe and CSP clean");
 
-  // 5. Kari has the article open: its fields show read-only, with why.
-  await caller(host, kari)("POST", `entries/${article}/leases`, { locale: "en", takeOver: true });
+  // 5. Someone else (the local developer; an earlier flow disables Kari) has the article open: its fields show read-only, with why.
+  await asDev("POST", `entries/${article}/leases`, { locale: "en", takeOver: true });
   const h = await start({ theme: "dark" });
   await body(h).scrollIntoViewIfNeeded();
   await body(h).locator("p").first().dblclick();
