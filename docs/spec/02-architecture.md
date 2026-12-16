@@ -342,4 +342,5 @@ generator, which `PublishAot` turns on, covers the usual minimal APIs). The buil
 warnings as errors. The setting also turns reflection-based JSON off in `dotnet run`, so a missing context shows in development. GraphQL is no obstacle: only Hot Chocolate's parser and validator are used, not its executor.
 
 `scripts/e2e-aot.sh` proves it on the sample host: published without warnings, seeded, its APIs, search, GraphQL, images and a
-job checked, then signed in to through OIDC and OAuth, with passkeys, over MCP and in the admin.
+job checked, then signed in to through OIDC and OAuth, with passkeys, over MCP and in the admin. The sample doesn't reference
+`Aronia.Blobs.Azure`, so for that package only the build's analyzers stand guard.
