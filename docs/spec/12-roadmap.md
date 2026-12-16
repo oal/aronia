@@ -226,6 +226,12 @@ a chosen changeset checked before the turn, the pointed value read by the host; 
 | M22-B | **The assistant** (done) | `Aronia.Assistant` (`AddAssistant()`, the named models, the `anthropic` and `openai` clients over HTTP through `SafeHttp`, the loop with the session checked at every step, the turn endpoint for session-bound tokens with its request checks and events, `AssistantRules`, `[McpTool]`'s `Assistant` and `list_tree`, a `named` changeset per conversation with the target set by the loop, confirmations answered with the host's token, the person's own leases not counting, the step limit, budgets, `assistant_usage` and its prune job, the `assistant` rate policy, `assistant.use`, restored mode, the request layout for prompt caching and its byte tests); `[PersonalData]` left out of the assistant's entry reads; `ScriptedChatClient`; the panel in the admin with the changeset card, Keep or Abandon, and live refresh | On the scripted model, an editor asks for three articles' summaries to be shortened and an old page moved under another, sees the changes in the form and the pane as they land, applies the move's confirmation, and publishes the changeset; a second conversation gets a changeset of its own, and an author's email read through `get_entry` is never in a request to the model |
 | M22-C | **The assistant in full screen** (done) | The panel over the full-screen preview, pointing at an element and its context, the preview following the conversation's changeset; M22-B's verification fixes | An editor points at a page's heading in full screen, asks for it to be shorter, and watches the page change, in the `m22` flow |
 
+## SQLite storage
+
+Done: a second storage provider for small sites in one process ([ADR 0036](../adr/0036-sqlite-as-a-second-storage-provider.md), [02](02-architecture.md#sqlite-storage)),
+`dotnet new aronia --storage sqlite`, and every suite on both storages. It is new: no production site runs on it. Left for when someone needs it: the EF Core
+bridge on SQLite, titles in a language's order, stop words outside English, and an index for filters on list fields.
+
 ## After v1
 
 | After v1 | v1 instead |
@@ -286,4 +292,5 @@ Answers become spec changes or ADRs.
 | What is v1 for? | v1 is the production cut. v0 comes first as a dogfood cut with no production promise. | This page |
 | Admin technology: React with TanStack, or Blazor? | React with TanStack, for the admin and M8's review and approval UI: it reuses the front-end packages (rich text, preview, `editable`) and matches TanStack Start. It ships as a static bundle served by the host, on the Authoring API only. | [ADR 0024](../adr/0024-admin-on-react-and-tanstack.md) |
 | A front end in .NET, without Node? | Yes: static Razor components in an Aronia host, reading the query engine in process, equal to the other front ends (M19). Headless stays as it is. | [ADR 0031](../adr/0031-razor-front-end-reads-in-process.md) |
+| Postgres only? | No. Postgres is the reference and the default; a small site in one process may use a SQLite file, and a storage change isn't done until both have it. | [ADR 0036](../adr/0036-sqlite-as-a-second-storage-provider.md) |
 | An assistant built into the admin? | Yes, optional (`Aronia.Assistant`, M22): the loop in the host on a model the host configures, the conversation in the browser tab, its work in a changeset per conversation that a person publishes, personal data withheld. 01's non-goal narrowed to conversations stored by the host and prompts written in the admin. | [ADR 0034](../adr/0034-the-admin-assistant-runs-in-the-host.md), [ADR 0035](../adr/0035-the-assistant-writes-in-its-own-changeset.md) |

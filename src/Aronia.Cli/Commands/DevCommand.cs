@@ -13,7 +13,7 @@ namespace Aronia.Cli.Commands;
 
 /// <summary>
 /// <c>aronia dev</c>: the local dev loop without Aspire (docs/spec/11-dx-testing.md#the-local-dev-loop). Postgres 18 in a
-/// container with a persistent volume, the host under <c>dotnet watch</c> with a development token, the seed applied once
+/// container with a persistent volume (none for a project with SQLite storage, <c>dev.storage</c> in aronia.json), the host under <c>dotnet watch</c> with a development token, the seed applied once
 /// the host is ready, <c>codegen --watch</c>, and the front-end dev server with <c>ARONIA_URL</c> and the revalidate
 /// webhook wired from the host to it. Ctrl+C stops them all and the container (the volume stays).
 /// </summary>
@@ -23,9 +23,9 @@ internal static class DevCommand
     {
         var noWeb = new Option<bool>("--no-web") { Description = "Don't start the front end." };
         var noSeed = new Option<bool>("--no-seed") { Description = "Don't apply the seed plan once the host is ready." };
-        var pgPort = new Option<int>("--pg-port") { Description = "The port Postgres listens on, on 127.0.0.1 (default 55432).", DefaultValueFactory = _ => 55432, HelpName = "port" };
+        var pgPort = new Option<int>("--pg-port") { Description = "The port Postgres listens on, on 127.0.0.1 (default 55432). Unused with SQLite storage.", DefaultValueFactory = _ => 55432, HelpName = "port" };
         var command = new Command("dev",
-            "Run the project locally without Aspire: Postgres in a container (persistent volume), the host under dotnet watch, the seed, codegen --watch and the front-end dev server. Ctrl+C stops everything.")
+            "Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed, codegen --watch and the front-end dev server. Ctrl+C stops everything.")
         {
             noWeb, noSeed, pgPort,
         };
@@ -46,14 +46,8 @@ internal static class DevCommand
         var url = config.Environments.TryGetValue("local", out var local) ? local : throw new CliProblemException(new CliProblem("usage", "badConfig",
             "aronia.json has no local environment, so aronia dev doesn't know the host's URL.", Hint: "Add \"environments\": { \"local\": { \"url\": \"http://localhost:5180\" } }."));
         var web = !noWeb && config.DevWeb is { } w && Directory.Exists(w) ? w : null;
-        var configured = context.GetEnvironmentVariable("ARONIA_CONTAINER_CLI");
-        var runtime = configured is { Length: > 0 }
-            ? (File.Exists(configured) ? configured : FindOnPath(configured))
-                ?? throw new CliProblemException(new CliProblem("usage", "noContainerRuntime", $"ARONIA_CONTAINER_CLI names {configured}, which isn't a file or on the PATH.",
-                    Hint: "Set ARONIA_CONTAINER_CLI to podman or docker (or a path to one), or unset it."))
-            : FindOnPath("podman") ?? FindOnPath("docker")
-                ?? throw new CliProblemException(new CliProblem("usage", "noContainerRuntime", "aronia dev runs Postgres in a container, and neither podman nor docker is on the PATH.",
-                    Hint: "Install Podman or Docker, or use aspire run."));
+        // SQLite storage is a file the host opens itself: no container, and no runtime to need.
+        var runtime = config.Sqlite ? null : ContainerRuntime(context);
         var name = "aronia-dev-" + new string([.. Path.GetFileName(config.Directory).ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-')]);
         var baseUrl = url.ToString().TrimEnd('/');
         var token = "aru_dev_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
@@ -64,11 +58,18 @@ internal static class DevCommand
         var children = new List<Process>();
         try
         {
-            log.Note($"Postgres: container {name} (volume {name}-pgdata) on 127.0.0.1:{pgPort}");
-            await EnsurePostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
+            if (runtime is null)
+            {
+                log.Note("Database: the host's SQLite file (no container)");
+            }
+            else
+            {
+                log.Note($"Postgres: container {name} (volume {name}-pgdata) on 127.0.0.1:{pgPort}");
+                await EnsurePostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
+            }
 
             var only = OnlySite(context, config);
-            var hostEnvironment = HostEnvironment(pgPort, token, baseUrl, web is null ? null : webUrl, secret, only?.Id, only?.Locale);
+            var hostEnvironment = HostEnvironment(runtime is null ? null : pgPort, token, baseUrl, web is null ? null : webUrl, secret, only?.Id, only?.Locale);
             log.Note($"Host: dotnet watch in {context.Display(host)} at {baseUrl}");
             children.Add(Start(context, "host", "dotnet", ["watch", "run", "--project", host, "--no-launch-profile", "--non-interactive", "--", "--urls", baseUrl], host, hostEnvironment));
             await WaitForHostAsync(baseUrl, children[0], stop.Token).ConfigureAwait(false);
@@ -140,11 +141,28 @@ internal static class DevCommand
                 }
                 child.Dispose();
             }
-            await RunToEndAsync(runtime, ["stop", name], CancellationToken.None).ConfigureAwait(false);
-            log.Note($"Stopped (the data stays in the volume {name}-pgdata).");
+            if (runtime is not null)
+            {
+                await RunToEndAsync(runtime, ["stop", name], CancellationToken.None).ConfigureAwait(false);
+            }
+            log.Note(runtime is null ? "Stopped (the data stays in the host's SQLite file)." : $"Stopped (the data stays in the volume {name}-pgdata).");
         }
-        output.Result(new JsonObject { ["stopped"] = true, ["container"] = name, ["volume"] = $"{name}-pgdata" }, "stopped");
+        output.Result(runtime is null ? new JsonObject { ["stopped"] = true } : new JsonObject { ["stopped"] = true, ["container"] = name, ["volume"] = $"{name}-pgdata" }, "stopped");
         return 0;
+    }
+
+    /// <summary>Podman or Docker, for Postgres.</summary>
+    private static string ContainerRuntime(CliContext context)
+    {
+        if (context.GetEnvironmentVariable("ARONIA_CONTAINER_CLI") is { Length: > 0 } configured)
+        {
+            return (File.Exists(configured) ? configured : FindOnPath(configured))
+                ?? throw new CliProblemException(new CliProblem("usage", "noContainerRuntime", $"ARONIA_CONTAINER_CLI names {configured}, which isn't a file or on the PATH.",
+                    Hint: "Set ARONIA_CONTAINER_CLI to podman or docker (or a path to one), or unset it."));
+        }
+        return FindOnPath("podman") ?? FindOnPath("docker")
+            ?? throw new CliProblemException(new CliProblem("usage", "noContainerRuntime", "aronia dev runs Postgres in a container, and neither podman nor docker is on the PATH.",
+                Hint: "Install Podman or Docker, or use aspire run."));
     }
 
     /// <summary>
@@ -184,11 +202,11 @@ internal static class DevCommand
     };
 
     /// <summary>
-    /// The environment the host runs in under <c>dotnet watch</c>: development, the container's database, the development
+    /// The environment the host runs in under <c>dotnet watch</c>: development, the container's database (none with SQLite storage, whose file the host's own configuration names), the development
     /// token, and (with a front end) the revalidate webhook, the preview URL and, for a model with one site, the site's
     /// origin (the front end's URL, so GET /sites gives front ends their absolute URLs), wired as Aspire does.
     /// </summary>
-    internal static Dictionary<string, string> HostEnvironment(int pgPort, string token, string baseUrl, string? webUrl, string secret, string? site = null, string? locale = null)
+    internal static Dictionary<string, string> HostEnvironment(int? pgPort, string token, string baseUrl, string? webUrl, string secret, string? site = null, string? locale = null)
     {
         var environment = new Dictionary<string, string>
         {
@@ -197,10 +215,13 @@ internal static class DevCommand
             // dotnet watch would inject its browser-refresh script and WebSocket into every HTML response; the host's own
             // pages (the admin, sign-in) refuse both by their CSP, and nothing on them needs it (the admin is prebuilt).
             ["DOTNET_WATCH_SUPPRESS_BROWSER_REFRESH"] = "1",
-            ["ConnectionStrings__aronia"] = $"Host=127.0.0.1;Port={pgPort};Username=postgres;Password=postgres;Database=aronia",
             ["Aronia__Authoring__DevelopmentToken"] = token,
             ["Aronia__Media__BaseUrl"] = baseUrl,
         };
+        if (pgPort is not null)
+        {
+            environment["ConnectionStrings__aronia"] = $"Host=127.0.0.1;Port={pgPort};Username=postgres;Password=postgres;Database=aronia";
+        }
         if (webUrl is not null)
         {
             environment["Aronia__Webhooks__Endpoints__web__Url"] = $"{webUrl}/__aronia/revalidate";

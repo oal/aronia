@@ -239,7 +239,7 @@ public sealed class TestDatabase : IAsyncDisposable
     internal TestDatabase(string name, string connectionString, Action<AroniaBuilder> use, Func<Task> drop) =>
         (Name, ConnectionString, Use, _drop) = (name, connectionString, use, drop);
 
-    /// <summary>Makes the databases of hosts that name no server, instead of the shared Postgres server (this repository's suites on SQLite).</summary>
+    /// <summary>Makes the databases of hosts that name no server, instead of the shared Postgres server (<see cref="AroniaSqlite"/>).</summary>
     internal static Func<ContentModel, Action<AroniaBuilder>, Task<TestDatabase>>? Replacement { get; set; }
 
     /// <summary>Makes a host use this database.</summary>

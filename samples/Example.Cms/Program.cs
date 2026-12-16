@@ -9,7 +9,11 @@ using Aronia.Postgres;
 using Aronia.Search.Vector;
 using Aronia.Sqlite;
 
-// The sample host. Start Postgres, then run this project (see AGENTS.md, "Running the sample site"):
+// The sample host. On a SQLite file, which needs nothing else, with the uploads beside it (data/ is ignored by git):
+//
+//   ConnectionStrings__aronia="Data Source=data/aronia.db" dotnet run --project samples/Example.Cms
+//
+// or on Postgres, the default here (see AGENTS.md, "Running the sample site"):
 //
 //   podman run -d --name aronia-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_example -p 127.0.0.1:5432:5432 docker.io/library/postgres:18
 //   dotnet run --project samples/Example.Cms

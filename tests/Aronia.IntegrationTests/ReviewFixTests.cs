@@ -32,6 +32,13 @@ public sealed class ReviewFixTests
                 host.Authoring.PatchJson($"entries/{b}", new JsonObject { ["set"] = new JsonObject { ["parent"] = a } }));
             if (writes.Any(w => w.Status != HttpStatusCode.OK))
             {
+                if (SqliteTestStorage.Selected)
+                {
+                    // One writes after the other there, so the second write is refused already.
+                    var second = Assert.Single(writes, w => w.Status != HttpStatusCode.OK).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+                    Assert.Contains("cycle", (string?)second["detail"], StringComparison.Ordinal);
+                    return;
+                }
                 continue;
             }
             (await host.Authoring.PostJson($"entries/{a}/publish")).Expect(HttpStatusCode.OK);

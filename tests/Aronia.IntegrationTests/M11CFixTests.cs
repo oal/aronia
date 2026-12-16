@@ -96,6 +96,7 @@ public sealed class M11CFixTests
     [Fact]
     public async Task The_site_refresh_of_the_find_keys_takes_its_lock_exclusively_at_commit()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A Postgres lock between writers, and SQLite has one writer.");
         await using var host = await Hosts.StartAsync();
         var (_, pages) = await Cs.PagesAsync(host, "a", "b");
         var key = PostgresContentStore.FindKeysLockKey("aronia:aronia:");

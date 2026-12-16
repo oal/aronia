@@ -51,6 +51,14 @@ jobs:
       - name: Test (Testcontainers uses the runner's Docker)
         run: dotnet test Aronia.slnx --no-build
 
+      - name: Test on SQLite storage (no container; the suites that take a storage, the unit tests ran above)
+        env:
+          ARONIA_TEST_STORAGE: sqlite
+        run: |
+          for suite in IntegrationTests PropertyTests Razor.Tests Cli.IntegrationTests; do
+            dotnet test "tests/Aronia.$suite" --no-build
+          done
+
       - name: OpenAPI is current (regenerated from the catalog, then diffed)
         run: |
           ARONIA_UPDATE_SNAPSHOTS=1 dotnet test tests/Aronia.IntegrationTests --no-build --filter "FullyQualifiedName~OpenApiTests.The_committed_openapi_document_is_current|FullyQualifiedName~OpenApiTests.The_committed_query_api_document_is_current"
@@ -90,6 +98,9 @@ jobs:
       - name: M1 end to end
         run: scripts/e2e-m1.sh
 
+      - name: SQLite storage end to end (the sample host in Production on a file, backup, a kill, a restore, a move to Postgres and back)
+        run: scripts/e2e-sqlite.sh
+
       - name: M7 end to end (Claude signs in over OAuth, edits through the remote MCP server, the user publishes)
         run: scripts/e2e-mcp.sh
 
@@ -123,6 +134,12 @@ jobs:
           ASPIRE_CLI_TELEMETRY_OPTOUT: "true"
         run: scripts/e2e-template.sh
 
+      - name: The template on SQLite (dotnet new aronia --frontend razor --storage sqlite, with no container)
+        env:
+          ARONIA_E2E_STORAGE: sqlite
+          ARONIA_E2E_TPL_ONLY: razor
+        run: scripts/e2e-template.sh
+
       - name: EF Core beside Aronia end to end (the packed bridge in an app from dotnet new aronia, dotnet ef, content changing under it)
         run: scripts/e2e-efcore.sh
 
@@ -139,6 +156,7 @@ jobs:
           path: |
             artifacts/e2e-m1/
             artifacts/e2e-mcp/*.log
+            artifacts/e2e-sqlite/*.log
             artifacts/e2e-admin/*.log
             artifacts/e2e-admin/shots/
             artifacts/e2e-sync/*.log

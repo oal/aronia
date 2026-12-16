@@ -475,6 +475,11 @@ _Avoid_: Replication, migration (for content copies)
 
 ## The system
 
+**Storage provider**:
+The package that keeps everything Aronia stores in a database, behind one contract: Postgres, the reference, or SQLite, for a small site in one
+process. Files (blobs) are kept by a blob store.
+_Avoid_: Driver, backend, dialect, database adapter
+
 **Operation**:
 A named management action defined once in the operation catalog, such as `entries.update` or `changesets.publish`,
 and exposed through every surface.

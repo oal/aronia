@@ -373,6 +373,7 @@ public sealed class BatchAndSearchTests
     [Fact]
     public async Task The_indexer_never_skips_a_publish_whose_transaction_commits_late()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "With one writer, transactions commit in the order of their events.");
         await using var host = await Hosts.StartAsync();
         var indexer = host.Services.GetRequiredService<SearchIndexer>();
         var ct = TestContext.Current.CancellationToken;

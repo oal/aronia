@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Aronia.Query;
 using Aronia.Testing;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -414,6 +415,7 @@ public sealed class QueryApiTests
     [Fact]
     public async Task List_queries_on_filterable_and_sortable_fields_can_use_their_expression_indexes()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres's query plans (SQLite's: ListingTests.A_listing_reads_its_index_in_order).");
         await using var host = await StartAsync();
         await ListingAsync(host);
         // Enough documents for the planner to prefer an index over scanning the table.

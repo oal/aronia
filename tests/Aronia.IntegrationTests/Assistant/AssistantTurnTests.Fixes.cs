@@ -192,6 +192,7 @@ public sealed partial class AssistantTurnTests
     [Fact]
     public async Task Replicas_starting_together_make_the_tables_once()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Two hosts on one database; SQLite's tables are made by its own migrations, by one process.");
         await using var host = await StartAsync(new ScriptedChatClient());
         for (var round = 0; round < 5; round++)
         {

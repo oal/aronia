@@ -6,6 +6,7 @@ using Aronia.Operations.Users;
 using Aronia.Postgres;
 using Aronia.Problems;
 using Aronia.Testing;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -127,6 +128,7 @@ public sealed class M15B3FixTests
     [Fact]
     public async Task Deleting_a_user_locks_the_users_they_invited_before_the_role_managers_lock()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "The order of Postgres's row locks, and SQLite has one writer.");
         await using var host = await Hosts.StartAsync(Staging());
         var access = host.Services.GetRequiredService<AccessOptions>();
         await SignedInAsync(host, "anne@example.com", "admin");

@@ -2,7 +2,7 @@
 name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
-aronia-skill-hash: sha256:793673d039a3b37421592e4b7d9a63b1
+aronia-skill-hash: sha256:e39b199c6088f9b3ee2eec1b96b02763
 ---
 # Aronia
 
@@ -64,7 +64,7 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia cs use`: Set this project's write target in the environment: a changeset, or shared.
 - `aronia cs validate`: Validate a changeset as publishing it would (changesets.validate), without publishing.
 - `aronia delete`: Delete an entry (entries.delete): it leaves the site and can be restored.
-- `aronia dev`: Run the project locally without Aspire: Postgres in a container (persistent volume), the host under dotnet watch, the seed, codegen --watch and the front-end dev server.
+- `aronia dev`: Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed, codegen --watch and the front-end dev server.
 - `aronia discard`: Throw away an entry's draft in the current write target (drafts.discard): it is kept as a checkpoint first, so aronia restore-version brings it back.
 - `aronia doctor`: Check the setup: CLI and server versions, each environment's reachability and sign-in, the schema, the manifest and aronia.gen.ts, the skill, event consumers' lag, the scheduler, the Query API and preview URLs.
 - `aronia duplicate`: Copy an entry into a new draft entry (entries.duplicate): every locale, a page with a fresh slug ({slug}-copy, -copy-2, …), after the original in a changeset.

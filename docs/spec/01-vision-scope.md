@@ -9,7 +9,7 @@ The CMS a .NET team picks in 2027 when it wants three things together:
 - AI agents as first-class users, not an add-on.
 
 It should feel like a modern TypeScript CMS (schema in code, generated types, instant local dev) while running on
-.NET and Postgres with the operational profile of a single ASP.NET Core app.
+.NET and Postgres (or, for a small site, a SQLite file) with the operational profile of a single ASP.NET Core app.
 
 ## Where it is going
 
@@ -32,7 +32,7 @@ This page describes v1. The roadmap lists what v0 leaves out.
 | **Coding agent** (Claude Code etc.) | CLI, the stdio MCP from the CLI, the skill | Machine-readable everything, dry runs, typed refusals, round-trippable values |
 | **Editor's assistant** (Claude, ChatGPT, …) | The remote MCP server, as the editor | Acting with the editor's rights, drafts and changesets for review, previews |
 | **Editor** | The admin (v2, [13](13-admin.md)); their assistant, or the admin's own (M22, [08](08-agents.md#the-admin-assistant-m22)) | Changesets, preview, safe publishing, history |
-| **Operator** | Container image, config, Postgres | One process, health checks, OpenTelemetry, backups, upgrades without surprises |
+| **Operator** | Container image, config, Postgres or a SQLite file | One process, health checks, OpenTelemetry, backups, upgrades without surprises |
 
 ## Goals
 
@@ -74,8 +74,10 @@ This page describes v1. The roadmap lists what v0 leaves out.
    dry-run). Errors are typed, with a reason, a hint and a fix. Every surface explains itself to an agent.
 9. **One append-only event log.** It feeds history, audit, webhooks, cache invalidation, search indexing and
    environment sync.
-10. **Postgres is the platform.** In production you need Postgres plus somewhere to store blobs. No Redis,
-    no message broker and no search cluster are required.
+10. **One database, and no more.** In production you need Postgres plus somewhere to store blobs. A small site in one
+    process can keep its content in a [SQLite file](02-architecture.md#sqlite-storage) instead ([ADR 0036](../adr/0036-sqlite-as-a-second-storage-provider.md)), without some
+    features. No Redis, no message broker and no search cluster are required. Postgres is the reference: a feature may need it, and says
+    so.
 11. **A small core with explicit non-goals.** No commerce, no GraphQL writes, no conversations stored by the host,
     and no admin-authored code.
 
@@ -141,4 +143,4 @@ across entries, and a changeset of 500 edits now publishes in about 0.31 s, one 
 | API stability | OpenAPI is diffed in CI; breaking changes need a new major or a versioned endpoint |
 | Docs | Every operation, option and error reason is documented, and tests enforce it (see [11 DX](11-dx-testing.md#docs-as-tested-artifacts)) |
 | Security | Rules enforced only in the domain core; no draft is reachable without a preview token; uploads can't run script on the CMS origin |
-| Tests | Integration tests against real Postgres by default; mocks only for external services |
+| Tests | Integration tests against real Postgres by default, and the same suites on SQLite; mocks only for external services |

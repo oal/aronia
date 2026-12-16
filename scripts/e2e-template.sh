@@ -30,7 +30,8 @@
 #
 # Needs: podman (or docker), dotnet, node, npm, pnpm, curl. The ports the template uses (5180, 5181, 15180, 19180,
 # 20180) and the Astro production server's (5182) must be free; ARONIA_E2E_TPL_{CMS,WEB,DASHBOARD,ASTRO}_PORT move them. ARONIA_E2E_SKIP_TESTS=1 skips the project's
-# tests. ARONIA_E2E_UPDATE=1 writes the starter's skill back into the template when it changed. ARONIA_E2E_ASPIRE names
+# tests. ARONIA_E2E_STORAGE=sqlite makes the projects with `--storage sqlite` and lets nothing start a container (podman and
+# docker on the PATH are stand-ins that refuse). ARONIA_E2E_UPDATE=1 writes the starter's skill back into the template when it changed. ARONIA_E2E_ASPIRE names
 # an Aspire CLI (`dotnet tool install Aspire.Cli --tool-path …`): the AppHost then starts with `aspire run --detach` and
 # stops with `aspire stop`; without it, the built AppHost runs directly (what `aspire run` and `dotnet run` start).
 set -euo pipefail
@@ -47,7 +48,9 @@ WEB="http://localhost:$WEB_PORT"
 PROJECT="$WORK/Example"
 SECRETS_ID="aronia-e2e-$$-$(date +%s)"
 VOLUME="example-apphost-cms-pgdata"
-CONTAINER_CLI="$(command -v podman || command -v docker)"
+STORAGE="${ARONIA_E2E_STORAGE:-postgres}"
+no_containers() { [[ "$1" == rm || "${2:-}" == rm ]]; }
+if [[ "$STORAGE" == sqlite ]]; then CONTAINER_CLI=no_containers; else CONTAINER_CLI="$(command -v podman || command -v docker)"; fi
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 export NUGET_PACKAGES="$WORK/nuget-packages" ARONIA_CONFIG_DIR="$WORK/aronia-config" ARONIA_AGENT=0
 [[ "$CONTAINER_CLI" == *podman ]] && export ASPIRE_CONTAINER_RUNTIME=podman
@@ -72,11 +75,11 @@ expect_contains() {
   ok "$3"
 }
 aronia() { (cd "$PROJECT" && dotnet aronia "$@"); }
-# build_in DIR LOG ARGS…: dotnet build, once more (twice at most) when the runtime itself crashed ("Internal CLR error",
+# build_in DIR LOG ARGS…: dotnet build, once more (five times at most) when the runtime itself crashed ("Internal CLR error",
 # which this machine's SDK hits under load); any other failure fails at once.
 build_in() {
   local dir="$1" log="$2"; shift 2
-  for attempt in 1 2 3; do
+  for attempt in 1 2 3 4 5 6; do
     (cd "$dir" && dotnet build "$@") >"$log" 2>&1 && return 0
     grep -q "Internal CLR error" "$log" || return 1
     echo "  (the build crashed with an internal CLR error; attempt $attempt, retrying)"
@@ -170,9 +173,26 @@ done
 rm -rf "$WORK"
 mkdir -p "$WORK/feed" "$WORK/npm" "$WORK/hive"
 cd "$ROOT"
+if [[ "$STORAGE" == sqlite ]]; then
+  mkdir -p "$WORK/no-containers"
+  for name in podman docker; do
+    printf '#!/bin/sh\necho "%s $*" >>"%s"\nexit 1\n' "$name" "$WORK/container-calls.log" >"$WORK/no-containers/$name"
+    chmod +x "$WORK/no-containers/$name"
+  done
+  touch "$WORK/container-calls.log"
+  export PATH="$WORK/no-containers:$PATH" DOCKER_HOST="unix://$WORK/no-containers/docker.sock"
+fi
+# With SQLite storage: nothing asked for a container, and the content is in the project's own file.
+only_a_file() {
+  [[ "$STORAGE" == sqlite ]] || return 0
+  ! grep -E "^(podman|docker) (container )?(run|create|start|pull)" "$WORK/container-calls.log" >&2 || fail "something tried to start a container"
+  [[ -f "$1/data/aronia.db" ]] || fail "$1 has no data/aronia.db"
+  (cd "$1/.." && git init -q --initial-branch=main . 2>/dev/null; git -C "$1" check-ignore -q data/aronia.db) || fail "git would take data/aronia.db"
+  ok "the content is in data/aronia.db, ignored by git, and nothing started a container"
+}
 
 step "Packing the NuGet packages ($VERSION) and the npm packages"
-for project in src/Aronia src/Aronia.Abstractions src/Aronia.Core src/Aronia.Postgres src/Aronia.GraphQL src/Aronia.AspNetCore src/Aronia.Identity src/Aronia.Mcp src/Aronia.Admin src/Aronia.Media.NetVips src/Aronia.Blobs.S3 src/Aronia.Blobs.Azure src/Aronia.Search.Vector src/Aronia.Assistant src/Aronia.Razor src/Aronia.Testing \
+for project in src/Aronia src/Aronia.Abstractions src/Aronia.Core src/Aronia.Postgres src/Aronia.Sqlite src/Aronia.GraphQL src/Aronia.AspNetCore src/Aronia.Identity src/Aronia.Mcp src/Aronia.Admin src/Aronia.Media.NetVips src/Aronia.Blobs.S3 src/Aronia.Blobs.Azure src/Aronia.Search.Vector src/Aronia.Assistant src/Aronia.Razor src/Aronia.Testing \
   src/Aronia.Aspire.Hosting src/Aronia.Cli templates/Aronia.Templates; do
   env -u NUGET_PACKAGES dotnet pack "$project" -nologo -v q -o "$WORK/feed" -p:Version="$VERSION" >>"$WORK/pack.log" 2>&1 || { cat "$WORK/pack.log" >&2; fail "packing $project failed"; }
 done
@@ -240,7 +260,7 @@ razor_pass() {
   for file in node npm npx pnpm; do env PATH="$nodeless" bash -c "command -v $file" >/dev/null && fail "the PATH without Node still has $file"; done
   env PATH="$nodeless" bash -c 'command -v dotnet' >/dev/null || fail "the PATH without Node has no dotnet"
   aronia_razor() { (cd "$project" && PATH="$nodeless" dotnet aronia "$@"); }
-  dotnet new aronia -n Acme.Web --frontend razor --skill --cms-port "$CMS_PORT" -o "$project" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia --frontend razor failed"; }
+  dotnet new aronia -n Acme.Web --frontend razor --storage "$STORAGE" --skill --cms-port "$CMS_PORT" -o "$project" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia --frontend razor failed"; }
   for file in Acme.Web.Cms/App.razor Acme.Web.Cms/Layouts/MainLayout.razor Acme.Web.Cms/Templates/StandardPage.razor Acme.Web.Cms/Templates/NotFoundPage.razor \
     Acme.Web.Cms/Templates/ErrorPage.razor Acme.Web.Cms/wwwroot/site.css .claude/skills/aronia/SKILL.md; do
     [[ -f "$project/$file" ]] || fail "the Razor project has no $file"
@@ -328,11 +348,18 @@ razor_pass() {
 
   step "The Razor starter's dotnet publish output in Production"
   (cd "$project" && PATH="$nodeless" dotnet publish Acme.Web.Cms -c Release -o "$WORK/razor-publish" -nologo) >"$WORK/publish-razor.log" 2>&1 || { tail -40 "$WORK/publish-razor.log" >&2; fail "dotnet publish failed (Razor project)"; }
-  "$CONTAINER_CLI" start "$RAZOR_CONTAINER" >/dev/null
+  local -a database=("ConnectionStrings__aronia=Host=127.0.0.1;Port=$((DASHBOARD_PORT + 40254));Username=postgres;Password=postgres;Database=aronia" "Blobs__Root=$WORK/razor-blobs")
+  if [[ "$STORAGE" == sqlite ]]; then
+    only_a_file "$project/Acme.Web.Cms"
+    cp -r "$project/Acme.Web.Cms/data" "$WORK/razor-data"
+    database=("Data__Root=$WORK/razor-data")
+  else
+    "$CONTAINER_CLI" start "$RAZOR_CONTAINER" >/dev/null
+  fi
   (
     cd "$WORK/razor-publish"
     exec env PATH="$nodeless" ASPNETCORE_ENVIRONMENT=Production "ASPNETCORE_URLS=$CMS" "Aronia__Identity__Issuer=$CMS" "Aronia__Sites__main__Origin=$CMS" Aronia__Sites__main__Indexable=true \
-      "ConnectionStrings__aronia=Host=127.0.0.1;Port=$((DASHBOARD_PORT + 40254));Username=postgres;Password=postgres;Database=aronia" "Blobs__Root=$WORK/razor-blobs" \
+      "${database[@]}" \
       dotnet Acme.Web.Cms.dll
   ) >"$WORK/production-razor.log" 2>&1 &
   PUBLISHED_PID=$!
@@ -349,7 +376,7 @@ razor_pass() {
   "$CONTAINER_CLI" rm -f "$RAZOR_CONTAINER" >/dev/null 2>&1
   "$CONTAINER_CLI" volume rm -f "$RAZOR_CONTAINER-pgdata" >/dev/null 2>&1
 
-  step "The Razor starter under its AppHost: Postgres, the host and the seed"
+  step "The Razor starter under its AppHost: the host and the seed"
   APPHOST_PROJECT="$project"
   APPHOST_NAME="Acme.Web.AppHost"
   start_apphost
@@ -376,7 +403,7 @@ if [[ "$ONLY" == razor ]]; then
 fi
 
 step "dotnet new aronia -n Example --frontend tanstack --skill --cms-port $CMS_PORT --web-port $WEB_PORT"
-dotnet new aronia -n Example --frontend tanstack --skill --cms-port "$CMS_PORT" --web-port "$WEB_PORT" -o "$PROJECT" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia failed"; }
+dotnet new aronia -n Example --frontend tanstack --storage "$STORAGE" --skill --cms-port "$CMS_PORT" --web-port "$WEB_PORT" -o "$PROJECT" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia failed"; }
 for path in aronia.json Example.slnx Example.AppHost/AppHost.cs Example.Cms/Program.cs Example.Model/aronia.schema.json Example.Tests/SiteTests.cs \
   web/src/aronia.gen.ts web/src/routes/\$.tsx web/src/server.ts seed/plan.yaml .claude/skills/aronia/SKILL.md .config/dotnet-tools.json .mcp.json; do
   [[ -f "$PROJECT/$path" ]] || fail "the project has no $path"
@@ -421,12 +448,12 @@ aronia codegen --check >"$WORK/codegen.log" 2>&1 || { cat "$WORK/codegen.log" >&
 ok "web/src/aronia.gen.ts is generated from the manifest"
 if [[ "${ARONIA_E2E_SKIP_TESTS:-}" != "1" ]]; then
   (cd "$PROJECT" && dotnet test Example.Tests --no-build) >"$WORK/test.log" 2>&1 || { tail -40 "$WORK/test.log" >&2; fail "the project's tests failed"; }
-  ok "Example.Tests passes (Aronia.Testing on a real Postgres)"
+  ok "Example.Tests passes (Aronia.Testing on $STORAGE)"
 fi
 
 step "dotnet new aronia -n Acme.Site --frontend none: a dotted name, no front end"
 DOTTED="$WORK/Acme.Site"
-dotnet new aronia -n Acme.Site --frontend none -o "$DOTTED" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia -n Acme.Site failed"; }
+dotnet new aronia -n Acme.Site --frontend none --storage "$STORAGE" -o "$DOTTED" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia -n Acme.Site failed"; }
 [[ ! -e "$DOTTED/web" ]] || fail "--frontend none wrote a web folder"
 json '[$.codegen, $.preview, $.dev.web, $.dev.webPort].every(v => v === undefined) && $.dev.host === "Acme.Site.Cms" && $.model === "Acme.Site.Model"' <"$DOTTED/aronia.json" \
   | grep -qx true || { cat "$DOTTED/aronia.json" >&2; fail "aronia.json for --frontend none names a front end"; }
@@ -437,7 +464,7 @@ build_in "$DOTTED" "$WORK/build-dotted.log" Acme.Site.slnx -nologo -p:AroniaVeri
 grep -q " 0 Warning(s)" "$WORK/build-dotted.log" || { grep -i "warning" "$WORK/build-dotted.log" | sort -u >&2; fail "the dotted project's build has warnings"; }
 ok "Acme.Site builds with zero warnings, with no front end and no dangling codegen, preview or dev.web settings"
 
-step "Starting the AppHost: Postgres, the host, the seed, codegen and the front end"
+step "Starting the AppHost ($STORAGE): the host, the seed, codegen and the front end"
 start_apphost
 for _ in $(seq 1 180); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$APPHOST_PID" || fail "the AppHost exited"; sleep 1; done
 curl -fsS -o /dev/null "$CMS/health/ready" || fail "the host didn't become ready"
@@ -549,10 +576,16 @@ APPHOST_PID=""
 for _ in $(seq 1 30); do [[ -z "$(containers)" ]] && break; sleep 1; done
 [[ -z "$(containers)" ]] || fail "the AppHost left containers: $(containers)"
 ok "the AppHost stopped its containers and processes"
-"$CONTAINER_CLI" volume exists "$VOLUME" || fail "the data volume $VOLUME wasn't persistent"
-ok "the data volume persisted (removed now)"
+if [[ "$STORAGE" == sqlite ]]; then
+  only_a_file "$PROJECT/Example.Cms"
+else
+  "$CONTAINER_CLI" volume exists "$VOLUME" || fail "the data volume $VOLUME wasn't persistent"
+  ok "the data volume persisted (removed now)"
+fi
 
 step "aronia dev: the same loop without Aspire"
+# The AppHost's Vite can outlive it by a moment, and Vite refuses to start beside another one of the same project.
+for _ in $(seq 1 30); do pgrep -f "$PROJECT/web/node_modules" >/dev/null || break; sleep 1; done
 (cd "$PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 40252)) --text) >"$WORK/dev.log" 2>&1 &
 DEV_PID=$!
 for _ in $(seq 1 300); do
@@ -560,19 +593,19 @@ for _ in $(seq 1 300); do
   kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev.log" >&2; fail "aronia dev exited"; }
   sleep 1
 done
-expect_contains "$WORK/dev.html" "<h1>Welcome</h1>" "aronia dev starts Postgres, the host (dotnet watch), the seed and the front end"
+expect_contains "$WORK/dev.html" "<h1>Welcome</h1>" "aronia dev starts the database, the host (dotnet watch), the seed and the front end"
 kill -TERM "$DEV_PID"
 for _ in $(seq 1 60); do kill -0 "$DEV_PID" 2>/dev/null || break; sleep 1; done
 kill -0 "$DEV_PID" 2>/dev/null && fail "aronia dev didn't stop"
 DEV_PID=""
-[[ "$("$CONTAINER_CLI" container inspect -f '{{.State.Running}}' "$DEV_CONTAINER")" == "false" ]] || fail "aronia dev left Postgres running"
+[[ "$STORAGE" == sqlite || "$("$CONTAINER_CLI" container inspect -f '{{.State.Running}}' "$DEV_CONTAINER")" == "false" ]] || fail "aronia dev left Postgres running"
 ok "Ctrl+C (or SIGTERM) stops the processes and the container, and keeps the volume"
 "$CONTAINER_CLI" rm -f "$DEV_CONTAINER" >/dev/null 2>&1
 "$CONTAINER_CLI" volume rm -f "$DEV_CONTAINER-pgdata" >/dev/null 2>&1
 
 step "dotnet new aronia -n AstroSite --frontend astro: the Astro starter"
 ASTRO_PROJECT="$WORK/AstroSite"
-dotnet new aronia -n AstroSite --frontend astro --cms-port "$CMS_PORT" --web-port "$WEB_PORT" -o "$ASTRO_PROJECT" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia --frontend astro failed"; }
+dotnet new aronia -n AstroSite --frontend astro --storage "$STORAGE" --cms-port "$CMS_PORT" --web-port "$WEB_PORT" -o "$ASTRO_PROJECT" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia --frontend astro failed"; }
 for path in web/astro.config.mjs "web/src/pages/[...path].astro" web/src/pages/404.astro web/src/middleware.ts web/src/aronia.gen.ts web/src/templates/PageTemplate.astro; do
   [[ -f "$ASTRO_PROJECT/$path" ]] || fail "the Astro project has no $path"
 done
@@ -684,7 +717,7 @@ ok "aronia dev stops the Astro dev server with the rest"
 "$CONTAINER_CLI" rm -f "$ASTRO_CONTAINER" >/dev/null 2>&1
 "$CONTAINER_CLI" volume rm -f "$ASTRO_CONTAINER-pgdata" >/dev/null 2>&1
 
-step "The Astro starter under its AppHost (what aspire run starts): Postgres, the host, the seed and the Astro front end"
+step "The Astro starter under its AppHost (what aspire run starts): the host, the seed and the Astro front end"
 APPHOST_PROJECT="$ASTRO_PROJECT"
 APPHOST_NAME="AstroSite.AppHost"
 start_apphost
@@ -709,4 +742,4 @@ ok "the Astro AppHost stopped its containers and processes"
 
 razor_pass
 
-printf '\n\033[32mThe template E2E passed: dotnet new aronia gives a working, previewable site that revalidates on publish, with TanStack Start, Astro or Razor.\033[0m\n'
+printf '\n\033[32mThe template E2E passed (%s): dotnet new aronia gives a working, previewable site that revalidates on publish, with TanStack Start, Astro or Razor.\033[0m\n' "$STORAGE"

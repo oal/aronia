@@ -233,6 +233,20 @@ public sealed class FileTests : IDisposable
     }
 
     [Theory]
+    [InlineData(8, true)] // read-only
+    [InlineData(10, true)] // an error of the disk
+    [InlineData(13, true)] // a full disk
+    [InlineData(14, true)] // can't be opened
+    [InlineData(5, false)] // busy: goes away when tried again
+    [InlineData(19, false)] // a broken rule
+    public void Only_a_file_that_cant_be_used_counts_as_unavailable(int code, bool unavailable)
+    {
+        using var storage = Open();
+        Assert.Equal(unavailable, storage.IsUnavailable(new InvalidOperationException("Around it", new SqliteException("failed", code))));
+        Assert.False(storage.IsUnavailable(new InvalidOperationException("A bug")));
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData(":memory:")]
     [InlineData("Data Source=aronia.db")]

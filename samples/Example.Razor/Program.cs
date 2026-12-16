@@ -6,6 +6,7 @@ using Aronia.AspNetCore;
 using Aronia.Media.NetVips;
 using Aronia.Postgres;
 using Aronia.Razor;
+using Aronia.Sqlite;
 
 // The sample site in Razor: the CMS, its admin and the site in one process, without Node. It is the same site as
 // samples/web (TanStack Start), from the same model, content and database, so the two can be read side by side and run at the
@@ -19,9 +20,11 @@ using Aronia.Razor;
 // Components one per component type and the pieces they share.
 var builder = WebApplication.CreateBuilder(args);
 
-builder.AddAronia(cms => cms
-    .UsePostgres(builder.Configuration.GetConnectionString("aronia")
-        ?? throw new InvalidOperationException("Set ConnectionStrings:aronia."))
+// As in samples/Example.Cms: "Data Source=<file>" is a SQLite file, which one process owns, so stop that sample before this one.
+const string sqlite = "Data Source=";
+var database = builder.Configuration.GetConnectionString("aronia") ?? throw new InvalidOperationException("Set ConnectionStrings:aronia.");
+
+builder.AddAronia(cms => (database.StartsWith(sqlite, StringComparison.OrdinalIgnoreCase) ? cms.UseSqlite(database[sqlite.Length..]) : cms.UsePostgres(database))
     .AddContentModel<ExampleModel>()
     .AddSite<MainSite>()
     .UseNetVips()

@@ -35,6 +35,9 @@ internal sealed record DevEntry
 
     /// <summary>The front end's port (default 5181).</summary>
     public int? WebPort { get; init; }
+
+    /// <summary>Where the host keeps its content: <c>postgres</c> (the default), which <c>aronia dev</c> starts, or <c>sqlite</c>, a file of the host's own.</summary>
+    public string? Storage { get; init; }
 }
 
 internal sealed record PreviewEntry
@@ -87,6 +90,9 @@ internal sealed record ProjectConfig(
     /// <summary>The front end's port for <c>aronia dev</c> (<c>dev.webPort</c>, default 5181).</summary>
     public int DevWebPort { get; init; } = 5181;
 
+    /// <summary>Whether the host keeps its content in a SQLite file (<c>dev.storage</c> is <c>sqlite</c>), so <c>aronia dev</c> starts no Postgres.</summary>
+    public bool Sqlite { get; init; }
+
     /// <summary>Whether codegen writes GraphQL's outputs (<c>codegen.graphql</c> is there).</summary>
     public bool GraphQL { get; init; }
 
@@ -138,6 +144,10 @@ internal sealed record ProjectConfig(
             }
             environments[name] = url;
         }
+        if (file.Dev?.Storage is not (null or "postgres" or "sqlite"))
+        {
+            throw Bad(path, context, $"has \"dev.storage\": \"{file.Dev.Storage}\", which is neither \"postgres\" nor \"sqlite\"");
+        }
         return new ProjectConfig(
             path,
             environments,
@@ -149,6 +159,7 @@ internal sealed record ProjectConfig(
             DevHost = file.Dev?.Host is null ? null : System.IO.Path.GetFullPath(System.IO.Path.Combine(directory, file.Dev.Host)),
             DevWeb = file.Dev?.Web is null ? null : System.IO.Path.GetFullPath(System.IO.Path.Combine(directory, file.Dev.Web)),
             DevWebPort = file.Dev?.WebPort ?? 5181,
+            Sqlite = file.Dev?.Storage == "sqlite",
             GraphQL = file.Codegen?.GraphQL is not null,
             GraphQLDocuments = [.. (file.Codegen?.GraphQL?.Documents ?? []).Select(g => System.IO.Path.IsPathRooted(g) ? g : System.IO.Path.Combine(directory, g))],
         };

@@ -9,6 +9,7 @@ using Aronia.Search;
 using Aronia.Search.Vector;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.TestStorage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,6 +32,7 @@ public sealed class M20AFixTests
     [Fact]
     public async Task The_ef_core_bridge_admits_combined_visibilities_as_the_query_api_does()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "The EF Core bridge reads Postgres.");
         await using var host = await SampleContent.StartAsync();
         await using var db = new ReadOnlyDb(new DbContextOptionsBuilder<ReadOnlyDb>().UseNpgsql(host.ConnectionString).UseAronia(host.Services).Options);
         var either = SampleContent.Id("older");

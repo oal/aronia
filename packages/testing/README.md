@@ -1,7 +1,7 @@
 # @aronia-cms/testing
 
 [Playwright](https://playwright.dev) fixtures for a site on [Aronia](https://github.com/oal/aronia), an open-source CMS
-for people and agents on .NET and PostgreSQL: a seed plan applied in global setup (`definePlan`, typed refs), a
+for people and agents on .NET: a seed plan applied in global setup (`definePlan`, typed refs), a
 changeset per worker that the browser sees through a preview token, a published sandbox subtree, and a `cms` fixture
 that cleans up what a test made. Tests run in parallel against one host without seeing each other's drafts.
 

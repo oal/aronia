@@ -13,6 +13,7 @@ using Aronia.Postgres;
 using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -27,6 +28,7 @@ public sealed class CrashFixTests
     [Fact]
     public async Task While_the_database_is_out_of_reach_both_APIs_answer_typed_503s_and_recover_without_a_restart()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Cuts the connection to a server (SQLite's twin: FileTests.A_full_disk_is_a_typed_problem_and_the_site_goes_on_when_there_is_room).");
         await using var proxy = new TcpProxy();
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => proxy.Route(cms.AddSite<MainSite>().AddSite<DocsSite>()));
         var entry = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
@@ -75,6 +77,7 @@ public sealed class CrashFixTests
     [Fact]
     public async Task Only_the_database_being_out_of_reach_counts_as_unavailable()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Npgsql's errors (SQLite's: FileTests.Only_a_file_that_cant_be_used_counts_as_unavailable).");
         await using var host = await Hosts.StartAsync();
         var storage = host.Services.GetRequiredService<IStorage>();
         Assert.True(storage.IsUnavailable(new NpgsqlException("Failed to connect to 127.0.0.1:5432", new SocketException((int)SocketError.ConnectionRefused))));
@@ -188,6 +191,7 @@ public sealed class CrashFixTests
     [Fact]
     public async Task A_worker_keeps_its_run_with_a_heartbeat_while_a_step_outlasts_the_lease()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A step that waits for another writer holds no run here: the heartbeat and the one who would take the run are writers too, and wait as well.");
         await using var host = await Hosts.StartAsync(SmallRuns);
         var accepted = (await host.Authoring.PostJson("plans/apply", AuthorsPlan(5))).Expect(HttpStatusCode.Accepted);
         var runId = Guid.Parse((string)accepted.Json["run"]!["id"]!);
@@ -229,6 +233,7 @@ public sealed class CrashFixTests
     [Fact]
     public async Task A_run_the_database_broke_off_stays_running_and_the_next_worker_finishes_it()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A server that ends one connection (SQLite's twin: PlatformTests.What_a_killed_process_had_claimed_comes_back_when_its_lease_runs_out).");
         await using var host = await Hosts.StartAsync(SmallRuns);
         var accepted = (await host.Authoring.PostJson("plans/apply", AuthorsPlan(5))).Expect(HttpStatusCode.Accepted);
         var runId = Guid.Parse((string)accepted.Json["run"]!["id"]!);

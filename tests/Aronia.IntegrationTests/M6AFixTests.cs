@@ -52,6 +52,7 @@ public sealed class M6AFixTests : IDisposable
     [Fact]
     public async Task The_blob_collector_keeps_a_blob_a_concurrent_write_is_referencing()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Takes a Postgres row lock (SQLite's twin has the same name in PlatformTests).");
         await using var host = await StartAsync();
         var sha = (string)(await MediaTests.UploadAsync(host, MediaTests.Jpeg(300, 200), "lake.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!["sha256"]!;
         await Entries.CreateAsync(host, Entries.Author("Kari"));

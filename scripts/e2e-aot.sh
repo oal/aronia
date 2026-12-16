@@ -10,6 +10,8 @@
 #   5. Run scripts/e2e-admin.sh on it (E2E_ONLY=m22b): passkeys, the review with step-up, the entry editor, previews and the
 #      assistant in headless Chromium. It needs `pnpm build` first; ARONIA_E2E_AOT_ADMIN=0 skips it.
 #
+# ARONIA_E2E_STORAGE=sqlite runs it on a SQLite file, without step 4, whose script is written for Postgres.
+#
 # Needs podman (or docker), dotnet, node, pnpm, curl, and the AOT toolchain (clang and zlib's headers). Ports:
 # ARONIA_E2E_AOT_{PG,CMS}_PORT, and the other two scripts' own. Everything it starts is stopped and removed on exit (by
 # PID, in a uniquely named container); it changes no tracked file.
@@ -24,7 +26,10 @@ CMS="http://127.0.0.1:$CMS_PORT"
 QUERY="$CMS/api/query/v1"
 AUTHORING="$CMS/api/authoring/v1"
 DEV_TOKEN="aru_dev_local_example_token"
-CONTAINER_CLI="$(command -v podman || command -v docker)"
+STORAGE="${ARONIA_E2E_STORAGE:-postgres}"
+[[ "$STORAGE" == postgres || "$STORAGE" == sqlite ]] || { echo "ARONIA_E2E_STORAGE is '$STORAGE': postgres or sqlite." >&2; exit 2; }
+CONTAINER_CLI=true
+if [[ "$STORAGE" == postgres ]]; then CONTAINER_CLI="$(command -v podman || command -v docker)"; fi
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_NOLOGO=1
 
 CMS_PID=""
@@ -63,12 +68,16 @@ dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly
 ok "$(du -h "$BINARY" | cut -f1) binary, no trim or AOT warnings"
 
 step "Starting it and seeding it with the CLI"
-"$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e -p "127.0.0.1:$PG_PORT:5432" docker.io/library/postgres:18 >/dev/null
+DATABASE="Data Source=$WORK/data/aronia.db"
+if [[ "$STORAGE" == postgres ]]; then
+  DATABASE="Host=127.0.0.1;Port=$PG_PORT;Database=aronia_e2e;Username=postgres;Password=postgres"
+  "$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e -p "127.0.0.1:$PG_PORT:5432" docker.io/library/postgres:18 >/dev/null
+fi
 for _ in $(seq 1 60); do "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d aronia_e2e >/dev/null 2>&1 && break; sleep 0.5; done
 (
   cd samples/Example.Cms
   exec env ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="$CMS" \
-    "ConnectionStrings__aronia=Host=127.0.0.1;Port=$PG_PORT;Database=aronia_e2e;Username=postgres;Password=postgres" \
+    "ConnectionStrings__aronia=$DATABASE" \
     "Blobs__Root=$WORK/blobs" Example__Reactions__Enabled=true "$BINARY"
 ) >"$WORK/cms.log" 2>&1 &
 CMS_PID=$!
@@ -132,11 +141,13 @@ kill "$CMS_PID"; wait "$CMS_PID" 2>/dev/null || true
 CMS_PID=""
 
 export ARONIA_E2E_HOST_BINARY="$BINARY"
-step "Sign-in, OAuth and MCP: scripts/e2e-mcp.sh on the binary"
-scripts/e2e-mcp.sh
+if [[ "$STORAGE" == postgres ]]; then
+  step "Sign-in, OAuth and MCP: scripts/e2e-mcp.sh on the binary"
+  scripts/e2e-mcp.sh
+fi
 if [[ "${ARONIA_E2E_AOT_ADMIN:-1}" != 0 ]]; then
   step "Passkeys, the admin and the assistant: scripts/e2e-admin.sh on the binary"
   E2E_ONLY=m22b scripts/e2e-admin.sh
 fi
 
-printf '\n\033[32mThe AOT E2E passed: the sample host, published as a native binary without warnings, serves the APIs, images, MCP and the admin.\033[0m\n'
+printf '\n\033[32mThe AOT E2E passed (%s): the sample host, published as a native binary without warnings, serves the APIs, images and the admin.\033[0m\n' "$STORAGE"

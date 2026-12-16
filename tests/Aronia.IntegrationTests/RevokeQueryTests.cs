@@ -1,3 +1,5 @@
+using Aronia.TestStorage;
+
 namespace Aronia.IntegrationTests;
 
 /// <summary>Revoking an OAuth connection finds its tokens, and the tokens they made, by index (the M7 verifier's nit).</summary>
@@ -6,6 +8,7 @@ public sealed class RevokeQueryTests
     [Fact]
     public async Task Revoking_a_connection_never_scans_the_token_table()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres's query plan (SQLite's: IdentityTests.Credentials_and_a_persons_events_are_found_by_index).");
         await using var host = await Hosts.StartAsync();
         await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
         await connection.OpenAsync(TestContext.Current.CancellationToken);

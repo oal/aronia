@@ -130,6 +130,7 @@
 # front end (`pnpm build` must have built the packages first). Ports: ARONIA_E2E_ADMIN_{PG,CMS,OIDC,WEB}_PORT. Screenshots land in artifacts/e2e-admin/shots, artifacts/admin-shots/m16
 # (the admin's pages), artifacts/admin-shots/m12-a (the entry editor) and artifacts/admin-shots/m12-b (M12-B, and the
 # host's sign-in, invitation and step-up pages and an email).
+# ARONIA_E2E_STORAGE=sqlite runs the host on a SQLite file in artifacts/e2e-admin/db instead of Postgres, without a container.
 # ARONIA_E2E_ADMIN_KEEP=1 leaves the host running after a pass (the tour again: E2E_HOST=… node scripts/admin-shots.mjs
 # <playwright dir> artifacts/e2e-admin) until the script is interrupted.
 set -euo pipefail
@@ -150,7 +151,10 @@ OIDC="http://127.0.0.1:$OIDC_PORT"
 # The preview site on localhost too: the same site as the host, as a front end beside its CMS usually is.
 WEB="http://localhost:$WEB_PORT"
 DEV_TOKEN="aru_dev_local_example_token"
-CONTAINER_CLI="$(command -v podman || command -v docker)"
+STORAGE="${ARONIA_E2E_STORAGE:-postgres}"
+CONTAINER_CLI="$(command -v podman || command -v docker || true)"
+CONNECTION="Host=127.0.0.1;Port=$PG_PORT;Database=aronia_e2e;Username=postgres;Password=postgres"
+[[ "$STORAGE" == sqlite ]] && CONNECTION="Data Source=$WORK/db/aronia.db"
 # The sample host, built here; ARONIA_E2E_HOST_BINARY names a published one to run instead (scripts/e2e-aot.sh does).
 HOST_COMMAND=(dotnet run --no-build --no-launch-profile --)
 [[ -n "${ARONIA_E2E_HOST_BINARY:-}" ]] && HOST_COMMAND=("$ARONIA_E2E_HOST_BINARY")
@@ -174,7 +178,7 @@ cleanup() {
   [[ -n "$OIDC_PID" ]] && kill "$OIDC_PID" 2>/dev/null && wait "$OIDC_PID" 2>/dev/null
   [[ -n "$WEB_PID" ]] && kill "$WEB_PID" 2>/dev/null && wait "$WEB_PID" 2>/dev/null
   [[ -n "$MODEL_PID" ]] && kill "$MODEL_PID" 2>/dev/null && wait "$MODEL_PID" 2>/dev/null
-  "$CONTAINER_CLI" rm -f -v "$CONTAINER" >/dev/null 2>&1
+  [[ "$STORAGE" == sqlite ]] || "$CONTAINER_CLI" rm -f -v "$CONTAINER" >/dev/null 2>&1
   [[ $status -ne 0 ]] && echo "Logs and screenshots are in $WORK (cms.log, oidc.log, web.log, browser.log, shots/)." >&2
   exit $status
 }
@@ -194,18 +198,18 @@ export PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT/browsers"
 node "$PLAYWRIGHT/node_modules/playwright-core/cli.js" install chromium-headless-shell >"$WORK/playwright-browser.log" 2>&1 || { cat "$WORK/playwright-browser.log" >&2; fail "installing headless Chromium failed"; }
 ok "playwright-core $PLAYWRIGHT_VERSION with headless Chromium"
 
-step "Postgres, the fake OIDC provider, the sample host and its front end"
-"$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e --memory "${ARONIA_E2E_ADMIN_PG_MEMORY:-2g}" -p "127.0.0.1:$PG_PORT:5432" docker.io/library/postgres:18 >/dev/null
+step "The database ($STORAGE), the fake OIDC provider, the sample host and its front end"
+[[ "$STORAGE" == sqlite ]] || "$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e --memory "${ARONIA_E2E_ADMIN_PG_MEMORY:-2g}" -p "127.0.0.1:$PG_PORT:5432" docker.io/library/postgres:18 >/dev/null
 node scripts/mcp-claude.mjs oidc "$OIDC_PORT" >"$WORK/oidc.log" 2>&1 &
 OIDC_PID=$!
 if [[ -z "${ARONIA_E2E_HOST_BINARY:-}" ]]; then
   dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log" >&2; fail "the sample host didn't build"; }
 fi
 pnpm --filter example-web build >"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-build.log" >&2; fail "the sample front end didn't build"; }
-for _ in $(seq 1 60); do "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d aronia_e2e >/dev/null 2>&1 && break; sleep 0.5; done
+[[ "$STORAGE" == sqlite ]] || for _ in $(seq 1 60); do "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d aronia_e2e >/dev/null 2>&1 && break; sleep 0.5; done
 HOST_ENV=(
   ASPNETCORE_ENVIRONMENT=Development "ASPNETCORE_URLS=$CMS"
-  "ConnectionStrings__aronia=Host=127.0.0.1;Port=$PG_PORT;Database=aronia_e2e;Username=postgres;Password=postgres"
+  "ConnectionStrings__aronia=$CONNECTION"
   "Aronia__Identity__Oidc__Authority=$OIDC" Aronia__Identity__Oidc__ClientId=aronia-host Aronia__Identity__Oidc__RequireHttpsMetadata=false "Aronia__Identity__Oidc__DisplayName=Example Login"
   "Aronia__Access__Grants__kari__User=kari@example.com" "Aronia__Access__Grants__kari__Roles__0=editor" "Blobs__Root=$WORK/blobs" "Aronia__Email__Directory=$WORK/mail"
   Aronia__Approvals__AgentChangesets=true "Aronia__Approvals__StepUpWindow=00:00:$STEP_UP_SECONDS"
@@ -324,7 +328,7 @@ E2E_PHASE=assistant E2E_ASSISTANT_LIVE="$ASSISTANT_LIVE" E2E_HOST="$CMS" E2E_INV
   E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser-assistant.log" >&2) || fail "the assistant run failed"
 fi
 
-printf '\n\033[32mThe admin E2E passed: a person signed in with a passkey and landed on Home, opened the approval URL an assistant got, saw the rendered diff, stepped up and approved; the changeset published; an edit after an approval showed it dropped; Settings and sign-out work; the entry editor autosaves, adds and moves components, uploads in place, shows conflicts and leases; it adds a locale, translates with Copy, restores from the history, discards, resolves a conflict marker, works in a changeset and creates an entry from a picker; it edits rich text; the preview pane shows the page beside the form, follows edits and links regions and fields both ways; the Content section tree moves pages by keyboard, drag and Move to…, makes child pages, lists types with filters, deletes and restores, works in a changeset; the preview shows an unpublished image, keeps two tabs on their own layers and works from another site; the media library uploads dropped files with their progress and refusals from the core, the focal point moves by keyboard, where used and the asset picker show, Ctrl-K searches and opens a pasted address, and a delete warns about the pages it hides; changesets are created, filled, scheduled in a time zone and published after a dry run, a changeset an agent wrote is reviewed, edited and published, Request review moves a shared draft that needs approval into a changeset, and shared-draft-only entries are added to a changeset from the library and the tree; People invites, sets roles (configuration'"'"'s read-only), shows the core'"'"'s refusals, disables and enables; a person invited in Norwegian goes the whole way in Norwegian and her changeset is approved and published; keyboard only, reflow at 320 and 640 px and reduced motion hold; four-eyes keeps an author from approving and another person approves; an author limited to one section from People sees the rest of the tree and its pages read-only; text the front end does not mark finds its field from its stega mark, the page follows the form and plain text is edited on the page; a changeset opens in full screen, the site is walked and edited there and Exit returns; the assistant streams a request into its changeset, asks before a delete, keeps its conversation and abandons its changeset on New conversation; in full screen it is pointed at a heading, shortens it, and the preview follows its changeset; every page is axe and CSP clean in English and Norwegian, light and dark (screenshots in artifacts/admin-shots/m16, m12-a, m12-b, m12-b2, m13-a, m13-b, m14-a, m14-b, m15-a, m15-b, m17-a, m17-b, m17-c, m22-a, m22-b and m22-c).\033[0m\n'
+printf '\n\033[32mThe admin E2E passed on '"$STORAGE"': a person signed in with a passkey and landed on Home, opened the approval URL an assistant got, saw the rendered diff, stepped up and approved; the changeset published; an edit after an approval showed it dropped; Settings and sign-out work; the entry editor autosaves, adds and moves components, uploads in place, shows conflicts and leases; it adds a locale, translates with Copy, restores from the history, discards, resolves a conflict marker, works in a changeset and creates an entry from a picker; it edits rich text; the preview pane shows the page beside the form, follows edits and links regions and fields both ways; the Content section tree moves pages by keyboard, drag and Move to…, makes child pages, lists types with filters, deletes and restores, works in a changeset; the preview shows an unpublished image, keeps two tabs on their own layers and works from another site; the media library uploads dropped files with their progress and refusals from the core, the focal point moves by keyboard, where used and the asset picker show, Ctrl-K searches and opens a pasted address, and a delete warns about the pages it hides; changesets are created, filled, scheduled in a time zone and published after a dry run, a changeset an agent wrote is reviewed, edited and published, Request review moves a shared draft that needs approval into a changeset, and shared-draft-only entries are added to a changeset from the library and the tree; People invites, sets roles (configuration'"'"'s read-only), shows the core'"'"'s refusals, disables and enables; a person invited in Norwegian goes the whole way in Norwegian and her changeset is approved and published; keyboard only, reflow at 320 and 640 px and reduced motion hold; four-eyes keeps an author from approving and another person approves; an author limited to one section from People sees the rest of the tree and its pages read-only; text the front end does not mark finds its field from its stega mark, the page follows the form and plain text is edited on the page; a changeset opens in full screen, the site is walked and edited there and Exit returns; the assistant streams a request into its changeset, asks before a delete, keeps its conversation and abandons its changeset on New conversation; in full screen it is pointed at a heading, shortens it, and the preview follows its changeset; every page is axe and CSP clean in English and Norwegian, light and dark (screenshots in artifacts/admin-shots/m16, m12-a, m12-b, m12-b2, m13-a, m13-b, m14-a, m14-b, m15-a, m15-b, m17-a, m17-b, m17-c, m22-a, m22-b and m22-c).\033[0m\n'
 if [[ "${ARONIA_E2E_ADMIN_KEEP:-0}" == "1" ]]; then
   echo "The host stays at $CMS (Ctrl-C stops it). The tour again: E2E_HOST=$CMS node scripts/admin-shots.mjs $PLAYWRIGHT $WORK"
   wait "$CMS_PID"

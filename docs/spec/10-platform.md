@@ -299,7 +299,7 @@ Without it a webhook reads every field, `Visibility.Nobody` ones included.
 
 ## Jobs
 
-A small Postgres-backed scheduler, with no external dependency.
+A small scheduler kept in the database, with no external dependency.
  The admin's form needed refusals it can place: a delivery's `types`, `where` and `select` refused by the query engine now carry a pointer to that field (`/types`, `/where…`, `/select`), and a webhook says since when it fails (`failingSince`, set with the first failure in a row and cleared by a success).
 - **Jobs are declared in code** with a name, a schedule (cron or interval), a timeout, a concurrency key and
   **`Destructive: true|false`**. As built, the declaration is a static member, so registering a job reads no attributes
@@ -488,6 +488,8 @@ public sealed class NotifySlack : IEventHandler
   - `pg_trgm` covers fuzzy title matches.
 
   Nothing is hard-coded (such as `body->>'title'`); everything comes from the schema.
+- **On [SQLite storage](02-architecture.md#sqlite-storage)** search uses FTS5 and ranks, stems and excerpts in C# by the same rules: word forms in 28 languages,
+  stop words in English only, the same queries and snippets. Vector search needs Postgres.
 - **Vector search** (the `Aronia.Search.Vector` package):
   - pgvector embeddings per (entry, locale) from an `IEmbeddingProvider` (an OpenAI-compatible endpoint, Ollama,
     and others);
@@ -763,7 +765,7 @@ The rules for modules:
   writes raw `UPDATE` statements duplicates core logic and ends up with its own parallel auth.
 - **Core gives modules real seams:** services through DI, identity abstractions and the event log, so a module
   never has to go around core to get something done.
-- Modules own their tables in their own Postgres schema, with their own migrations.
+- Modules own their tables in their own Postgres schema, with their own migrations. On SQLite storage they keep theirs in a file of their own.
 
 As built (M3): `AddModule` and the module builder come later; a host adds a module's operations today with
 `cms.AddOperations(Descriptors, AddHandlers, JsonContext)`: the module's `[OperationCatalog]` class (filled by the
@@ -788,6 +790,8 @@ M18-A's event handlers, and admin extensions later. What a module does today, fr
   (`cms.AddNewsletter()`), as Aronia's own packages do (`AddMcp()`, `AddVectorSearch()`).
 
 ## EF Core beside Aronia
+
+It needs Postgres: `UseAronia` refuses a host on [SQLite storage](02-architecture.md#sqlite-storage).
 
 A host keeps its own tables beside Aronia's in the same database (05: Aronia's live in their own schema), and often
 with EF Core ([ADR 0009](../adr/0009-explicit-sql-no-orm.md)). The optional `Aronia.EntityFrameworkCore` package

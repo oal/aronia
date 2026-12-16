@@ -67,6 +67,10 @@ Example/
 
   As built, `aronia.json` also has `dev`: `{ "host": "Example.Cms", "web": "web", "webPort": 5181 }`, what
   `aronia dev` starts.
+- **Storage.** `--storage sqlite` (default `postgres`), with any `--frontend`, makes a project that keeps its content in
+  `Example.Cms/data/aronia.db`, uploads beside it, ignored by git ([02](02-architecture.md#sqlite-storage)). Nothing in it names or needs Postgres: the host references
+  `Aronia.Sqlite` and the packages it uses instead of the metapackage, `aronia.json` has `"dev": { "storage": "sqlite" }`, so the AppHost and `aronia dev`
+  start no container, and its tests run on SQLite too.
 - **Ports.** `--cms-port` (default 5180) and `--web-port` (default 5181) set the two local ports where the template
   writes them: `aronia.json` (the local environment's URL, `dev.webPort` and `preview.url`), the host's launch profile,
   `.mcp.json` and the front end's default `ARONIA_URL`. After that `aronia.json` is where they live: `aronia dev` and
@@ -108,7 +112,7 @@ files work with older CLIs.
 | `codegen.graphql` | GraphQL's outputs beside the module (M9-B2): with it, `aronia codegen` writes `aronia.introspection.gen.ts`; its `documents` (globs relative to this file, such as `["web/src/**/*.{ts,tsx}"]`) are extracted as trusted documents into `aronia.documents.gen.ts` and `aronia.documents.json` ([07](07-frontend.md#two-ways-to-query-one-engine)). |
 | `seed` | The seed plan `aronia seed` and `aronia reset` apply. Default `seed/plan.yaml`. |
 | `preview.url` | The front end's preview URL with `{token}` where the preview token goes (`aronia cs preview`, the MCP's `preview_link`). |
-| `dev` | What `aronia dev` starts: `host` (the host project's directory), `web` (the front end's) and `webPort` (default 5181). |
+| `dev` | What `aronia dev` starts: `host` (the host project's directory), `web` (the front end's), `webPort` (default 5181) and `storage`: `postgres` (the default) has `aronia dev` and the AppHost start a database container, `sqlite` has them start none, as the host opens its own file. |
 
 The sample site keeps its `aronia.json` in `samples/`, which plays the role of the project root. It is the website of
 Halvard Outdoor, a made-up maker of outdoor gear, in English and Norwegian: a front page, an about page with two pages
@@ -220,7 +224,7 @@ As built (M6-B):
   `/__aronia/revalidate`; development allows loopback targets). `aspire run` (the Aspire CLI) or `dotnet run --project
   Example.AppHost` starts it; with Podman, set `ASPIRE_CONTAINER_RUNTIME=podman`. The AppHost turns `ASPIRE010` off: DCP
   and the dashboard come from NuGet, so the Aspire CLI's bundle isn't needed.
-- **`aronia dev`** does the same without Aspire: Postgres 18 in a container (`aronia-dev-{project}`, volume
+- **`aronia dev`** does the same without Aspire: (unless `dev.storage` is `sqlite`) Postgres 18 in a container (`aronia-dev-{project}`, volume
   `aronia-dev-{project}-pgdata`, `--pg-port`, default 55432; a container from a run on another port or network is
   recreated, keeping the volume; Podman or Docker, `ARONIA_CONTAINER_CLI` overrides, and a missing one is
   `usage`/`noContainerRuntime`; on Linux with rootless Podman it runs on the host's network with `-c port=… -c
@@ -273,6 +277,10 @@ with a host per locale with a locale missing from its `origins` (the finding nam
 `Aronia:Sites:{site}:Locales:{locale}:Origin`); otherwise it lists each site's origin and whether it may be indexed. Since v1 the `connections` finding reads `system.status`'s `connections`: a `warning` when the host's pools and listener could exceed the database's `max_connections` less its reserved slots ([02](02-architecture.md#hosting)). Aronia sets no CORS policy, so that finding is informational. Findings are `{ check, severity: ok|info|warning|error, message, fix }`; the
 exit code is 5 when one is an error.
 
+With [SQLite storage](02-architecture.md#sqlite-storage), `system.status`'s `storage` gives three more: `backup` (a `warning` when backups are off outside
+development, or late), `databaseFile` (the sizes of the file and its log; a `warning` with too little room for a copy, or a log that isn't cut back) and
+`databaseDisk` (a `warning` on a network file system).
+
 As built (M19-C), from `system.status`'s `addresses`: `reservedAddress`, a `warning` for each published page at a
 [reserved address](03-content-model.md#reserved-addresses-m19), and `sharedHostName`, a note (`info`) when a site and the CMS share a host
 name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
@@ -284,6 +292,8 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
 - **Real Postgres by default.** Testcontainers starts one Postgres per test run. A template database is migrated
   and has the test model's schema applied. **Each test gets its own database cloned from the template**
   (`CREATE DATABASE … TEMPLATE`, in milliseconds), so tests run in parallel with no shared state (the pgtestdb approach).
+- **Or SQLite files.** `AroniaSqlite.UseInTests()`, called once before the first host (a `[ModuleInitializer]`; the template writes it with `--storage
+  sqlite`), gives every test a file copied from a template instead, and needs no container. Test on the storage the site runs on.
 - An in-memory host (`AroniaTestHost`) has a fake `TimeProvider` and an in-memory blob store, and gives typed access
   to the Authoring and Query APIs as HTTP clients, plus the operation executor (`CreateAsync(value, MainSite.Definition,
   slug: …)` creates a typed entry in a site named by its definition, or by id with `site: "…"`). It runs the `web` role only, so
@@ -401,6 +411,10 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
   the front end's cache, publishes and waits for the new content (purged by the signed revalidate webhook, not
   expired: the cache keeps pages an hour), then stops the AppHost (no containers left; the volume persisted) and runs
   `aronia dev` the same way. `CodegenTests` checks the starter's committed `aronia.gen.ts` against its manifest.
+- **Both storages under the same suites.** `ARONIA_TEST_STORAGE=sqlite` runs the integration, property, Razor and CLI suites on `Aronia.Sqlite`. A
+  test about Postgres itself is skipped there with the reason and its counterpart in `tests/Aronia.Sqlite.Tests`. `scripts/e2e-sqlite.sh` runs the sample in
+  Production on a file (seed, front end, publish, backup, a kill, a restore, a move to Postgres and back), `ARONIA_E2E_STORAGE=sqlite` runs the template's, the
+  admin's and the Razor E2E scripts on one, and `scripts/stress/sqlite.sh` loads, kills and cuts it off ([perf](../perf/sqlite.md)). CI runs the suites and the first two.
 - **Generator snapshot tests:** the source generator's output (registry, serializers, validators, route builders)
   is snapshot-tested against sample models, and every analyzer diagnostic has a test that triggers it. Snapshots
   live in `tests/Aronia.Generators.Tests/Snapshots/`; a mismatch writes a `.received.txt` file beside the snapshot,

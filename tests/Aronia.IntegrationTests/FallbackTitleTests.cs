@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Aronia.Testing;
+using Aronia.TestStorage;
 using Npgsql;
 
 namespace Aronia.IntegrationTests;
@@ -16,6 +17,7 @@ public sealed class FallbackTitleTests
     [Fact]
     public async Task The_migration_names_untitled_documents_by_their_first_text_field_every_reader_gets()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A Postgres migration from before SQLite storage.");
         await using var host = await Hosts.StartAsync();
         var (author, root) = await Entries.DocsRootAsync(host);
         var summed = await Entries.CreateAndPublishAsync(host, Entries.Article("summed", "Summed", author, parent: root, extra: new JsonObject

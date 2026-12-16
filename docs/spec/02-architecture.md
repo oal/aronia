@@ -18,6 +18,9 @@ the APIs and the background work.
             └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
+A small site can have a [SQLite file](#sqlite-storage) in PostgreSQL's place. Storage is behind one contract (`IStorage`, in the core), which
+`Aronia.Postgres` and `Aronia.Sqlite` keep; where the spec describes tables, locks and statements, it describes Postgres, the reference.
+
 - **Every write goes through the operation executor.** It authorizes, opens the transaction, runs the operation,
   writes events to the event log in the same transaction, and commits. For a dry run it rolls back instead. Nothing
   writes content tables from anywhere else, including extension modules.
@@ -175,6 +178,113 @@ that run from different folders read each other's form tokens and cookies only w
 The admin's preview pane and preview links go to the site's origin on their own (`Aronia:Admin:PreviewUrl` overrides it). Several
 site-only hosts can run side by side.
 
+### SQLite storage
+
+A small site can keep its content in a SQLite file instead of Postgres, inside the host's process: no database server to run, back up and
+upgrade, and about the memory of one less service ([ADR 0036](../adr/0036-sqlite-as-a-second-storage-provider.md)). It is
+supported and **new**: no production site has run on it yet.
+
+```csharp
+builder.AddAronia(cms => cms.UseSqlite("/data/aronia.db") /* … */);
+```
+
+`dotnet new aronia --storage sqlite` makes a project with it. Postgres stays the default.
+
+**Choose Postgres** for more than one host process, a deploy without a pause, many people editing at once, or anything in this table:
+
+| A site on SQLite gives up | |
+|---|---|
+| A second process on the database | No replicas, no separate worker, no [site-only host](#site-only-hosts-m19), and no tool that writes to the file |
+| A deploy without a pause | The old host stops before the new one starts |
+| Writes at the same time | They queue. A publish of hundreds of pages makes other writers wait for it. Readers never wait |
+| [Vector search](10-platform.md#search) | It needs pgvector. Full-text search works, with word forms in 28 languages, but only English has stop words |
+| [EF Core beside Aronia](10-platform.md#ef-core-beside-aronia) | Written for Postgres. An app's own tables can be anywhere; keep them out of Aronia's file |
+| Titles in a language's order | Titles and names sort by code point: `Å` comes after `Z`, before `Æ` and `Ø` |
+| Fast filters on list fields | Filtering on a list of references or values reads every document of the type |
+
+The host refuses to start with something that can't work, and says why: a second process, another role than `web,worker`, both storages, vector
+search.
+
+#### Options
+
+`Aronia:Storage:Sqlite` in configuration, or `UseSqlite`'s second argument, which wins:
+
+| Option | Default | |
+|---|---|---|
+| `Durability` | `Full` | `Full`: a confirmed publish survives a power cut. `Normal`: a power cut can undo the last seconds, and the file stays sound. For disks where each commit costs 10 ms or more |
+| `MaxConnections` | 16 | Sessions at once, and as many reads beside them |
+| `LockTimeout` | `00:00:45` | How long startup waits for the old host to let go of the file |
+| `Backup:Schedule` | `45 2 * * *` (UTC), off in development | When `storage.backup` runs: cron, an interval such as `12h`, or `off` |
+| `Backup:Folder` | `backups` beside the database | Where the copies go |
+| `Backup:Keep` | 7 | How many are kept |
+
+#### Where the file lives
+
+Give the database a folder of its own, on a local disk, outside the web root. Beside `aronia.db` come `aronia.db-wal` (the log: the newest commits are in it),
+`-shm`, `-lock`, `-before-upgrade` and `backups/`. Network file systems (NFS, SMB) aren't supported: their locks don't hold, and `aronia doctor` warns.
+
+In a container, **mount the folder, not the file** (a file mounted alone is refused), keep the uploads in it too, and run one container:
+
+```yaml
+services:
+  cms:
+    image: registry.example.com/site
+    volumes: ["data:/data"]          # /data/aronia.db, /data/blobs, /data/backups
+    stop_grace_period: 40s           # the host has up to 30 s to finish, then lets go of the file
+    deploy: { replicas: 1, update_config: { order: stop-first } }
+```
+
+A rolling deploy, which starts the new host and waits until it is healthy before it stops the old one, can't work. The new host waits `LockTimeout` for
+the file, then gives up. What opens the database by itself, such as the sample's `bootstrap-token` and `recovery-link`, runs while the host is stopped.
+
+#### Backup, restore, upgrade
+
+- **Backup.** The job `storage.backup` copies the database while the site runs (`aronia jobs run storage.backup` makes one now) and checks the copy.
+  It is on by default outside development. A copy on the same disk helps against mistakes, not against losing the disk: copy the backup folder and
+  the uploads (`blobs/`) to another machine as well. Don't copy `aronia.db` itself while the host runs: the newest commits are in the log. A
+  snapshot of the whole file system at one moment is fine.
+- **Restore.** Stop the host, copy a backup to `aronia.db`, start the host. Remove `aronia.db-wal` and `aronia.db-shm` first; if you forget, the host
+  moves the old log aside (to `aronia.db-wal-replaced`) when the file is a copy it made. In an environment other than the one it was made in, the
+  copy starts in [restored mode](11-dx-testing.md#environment-sync).
+- **Upgrade.** A new version of Aronia changes the schema when it first starts, and copies the database to `aronia.db-before-upgrade` first. To go back,
+  stop the host, put that copy back as `aronia.db` and start the old version. What was published in between is lost. A file from a newer version is refused.
+- **Doctor.** `aronia doctor` reports the newest backup, the size of the file and its log, the room on the disk, and a network file system.
+
+#### Moving to Postgres, or back
+
+Use [environment sync](11-dx-testing.md#environment-sync): start a host with the same model and an empty database on the other storage, name the old site as a
+source, and run `aronia sync pull`. `scripts/e2e-sqlite.sh` does it both ways and compares every page.
+
+1. On the old host: make a role with `sync.readPersonalData`, grant it to the person whose token the new host uses, and set
+   `Aronia:Sync:RequireScrub=false`. Otherwise personal data arrives scrubbed.
+2. On the new host: `Aronia:Sync:Sources:old:Url` and `Token`. Whoever pulls needs `content.backdate`, or every page counts as first published today.
+3. `aronia sync pull --from old`, until it says there is nothing more.
+4. Copy the folder of uploads. Sync fetches a file from the old site when it is first asked for, and the old site will be gone.
+
+| Comes over | Stays behind |
+|---|---|
+| What is published, in every locale, with its ids, its place in the tree, first publish times and visibility | Drafts, open changesets and their schedules |
+| The assets in use, and their files (step 4) | Earlier versions, the event log, uploads that aren't published |
+| | Users, passkeys, grants, tokens, webhooks, OAuth connections |
+| | Redirects from pages' old addresses. Make those you need as redirects in the content |
+
+Publish or drop the drafts first, invite people again, and set up webhooks again (those in configuration need nothing). `aronia export` and `aronia
+apply` move a few types or one site.
+
+#### On a small machine
+
+**Give a site of some thousand pages 384 MB or more, and 256 MB at the least.** With 10 000 pages, editors at work and large images uploaded, the host needs about 220 MB
+([numbers](../perf/sqlite.md#in-little-memory)). In 256 MB without swap it does all of it, with little to spare; in 192 MB it is killed.
+
+- **In a container with a memory limit no setting is needed.** .NET reads the limit and keeps its heap within it.
+- **Without a limit** .NET takes what the machine has to offer. `DOTNET_gcServer=0` and `DOTNET_GCConserveMemory=9` then save about 70 MB, for reads
+  that are up to a fifth slower.
+- `DOTNET_TieredPGO=0` saves about 30 MB more, for slower code. It doesn't make 192 MB enough.
+- `DOTNET_GCHeapHardLimit` doesn't help: most of what is needed isn't the heap.
+- Large images cost the most at once. Where memory is short, upload smaller ones.
+
+A small computer with a slow disk or an SD card hasn't been tried. Each commit waits for the disk, so measure before you choose one.
+
 ## Packages
 
 ### .NET (NuGet)
@@ -185,6 +295,7 @@ site-only hosts can run side by side.
 | `Aronia.Abstractions` | Attributes, field value types (`Ref<T>`, `RichText`, `Components<T>`, `Asset<T>`, …), extension interfaces. Ships the source generator and analyzers. This is what a content-model project references. | – |
 | `Aronia.Core` | Domain: schema registry, entries, variants, versions, changesets, validation, policies, operation catalog and executor, plans. No ASP.NET, no Npgsql. | Abstractions |
 | `Aronia.Postgres` | Storage, system-schema migrations, read-model projection, event log, job queue | Core, Npgsql |
+| `Aronia.Sqlite` | [SQLite storage](#sqlite-storage) for a site in one process: `UseSqlite(path)`, its own system-schema migrations, full-text search on FTS5, the `storage.backup` job. The metapackage doesn't bring it; a host on SQLite alone references it with `Aronia.AspNetCore` and the packages it uses, and gets no Npgsql unless it adds the assistant | Core, Microsoft.Data.Sqlite |
 | `Aronia.AspNetCore` | `AddAronia`/`MapAronia`, Authoring and Query APIs (REST and, since M9-B1, GraphQL), OpenAPI, ProblemDetails, rate limits (M10-A: the core's `RateLimiter` applied per surface with `RequireRateLimit`), health | Core, GraphQL |
 | `Aronia.Identity` | Users, passkeys, OIDC sign-in, OAuth 2.1 authorization server (our own over the token store, [ADR 0023](../adr/0023-v0-authorization-server-over-the-token-store.md)), API tokens | Core, AspNetCore |
 | `Aronia.Mcp` | Remote MCP server (Streamable HTTP) on the official C# MCP SDK | Core, AspNetCore, Identity |
@@ -197,7 +308,7 @@ site-only hosts can run side by side.
 | `Aronia.Assistant` | The admin assistant (M22-B, [08](08-agents.md#the-admin-assistant-m22)): `AddAssistant()`, the turn endpoint and loop, the `anthropic` and `openai` clients over HTTP (or the host's own `IChatClient`), `assistant_usage` and budgets. Not in the `Aronia` metapackage | Core, AspNetCore, Postgres, Microsoft.Extensions.AI.Abstractions |
 | `Aronia.EntityFrameworkCore` | EF Core beside Aronia (2026-12-08, [10](10-platform.md#ef-core-beside-aronia)): `UseAronia()` on the host's own DbContext, `Ref<T>` as a `uuid` column, `db.Published<T>(MainSite.Definition, locale)` (or a site id known at runtime) with typed `Field` reads on the read model's indexes, and `Entry` through the generated reader; reads only | Core, Postgres, Npgsql.EntityFrameworkCore.PostgreSQL |
 | `Aronia.Razor` | The Razor front end (M19-B, [07](07-frontend.md#the-razor-front-end-m19)): `AddRazorSite<App>()`, `PageTemplate<T>` and `ComponentView<T>`, the site's endpoints, the page head, image and rich text components, the preview routes and the overlay's script (the build of `packages/razor`, embedded), and the analyzer for types nothing renders. Typed reading in process, the query included, isn't tied to it and is in `Aronia.Core` (`Aronia.Reading`, M19-A). Not in the `Aronia` metapackage | Core, AspNetCore |
-| `Aronia.Testing` | Testcontainers Postgres, template-database cloning, plan seeding, fake clock, an in-memory host; since M10-A a second shared server with pgvector (`AroniaPostgres.GetVectorAsync()`, `StartAsync(…, server:)`) for vector search tests | all |
+| `Aronia.Testing` | Testcontainers Postgres, template-database cloning, plan seeding, fake clock, an in-memory host; since M10-A a second shared server with pgvector (`AroniaPostgres.GetVectorAsync()`, `StartAsync(…, server:)`) for vector search tests; `AroniaSqlite.UseInTests()` runs the hosts on [SQLite files](11-dx-testing.md#net-aroniatesting) instead | all, and both storage providers |
 | `Aronia.Aspire.Hosting` | Aspire resource for an Aronia host and its front end | – |
 | `Aronia.Templates` | `dotnet new aronia` (host + content model + front-end starter) | – |
 | `Aronia.Cli` | The `aronia` CLI as a .NET tool; from v1 (M10-C2) also native AOT single-file binaries for linux-x64, linux-arm64, osx-arm64 and win-x64 (the release workflow) | Protocol only |
@@ -266,7 +377,8 @@ language.
   both, so a small deployment is a single container. (As built, `Aronia:Roles` is `web,worker` by default; the worker
   role runs scheduled publishing, runs, the search indexer, the webhook dispatcher and sender, and the jobs scheduler,
   which runs blob and transform-cache cleanup as jobs; the web surfaces are mapped by the host either way.) The third
-  role, **site**, stands alone: a [site-only host](#site-only-hosts-m19).
+  role, **site**, stands alone: a [site-only host](#site-only-hosts-m19). With [SQLite storage](#sqlite-storage) one process has both roles: that is the only
+  shape staging and production accept.
 - The worker loops are:
   - event dispatch (webhooks, cache purge, search indexing);
   - scheduled publishing;
@@ -295,8 +407,8 @@ language.
 | Runtime | **.NET 10 LTS** (supported until Nov 2028) | Move to .NET 12 LTS when it ships (Nov 2027). C# 14. |
 | Web | ASP.NET Core minimal APIs, `TypedResults` | Endpoints generated from the operation catalog |
 | OpenAPI | `Microsoft.AspNetCore.OpenApi` (3.1) plus our own transformers | The spec is generated, committed and diffed in CI |
-| Data access | Npgsql + explicit SQL + source-generated row mappers | No ORM in the core ([ADR 0009](../adr/0009-explicit-sql-no-orm.md)) |
-| Database | **PostgreSQL 18+** | `uuidv7()`, JSONB, `ltree`, FTS, `pg_trgm`, optional `pgvector` |
+| Data access | Npgsql (Microsoft.Data.Sqlite for SQLite) + explicit SQL + source-generated row mappers | No ORM in the core ([ADR 0009](../adr/0009-explicit-sql-no-orm.md)) |
+| Database | **PostgreSQL 18+** | `uuidv7()`, JSONB, `ltree`, FTS, `pg_trgm`, optional `pgvector`. Or [SQLite](#sqlite-storage) with FTS5, for a small site in one process ([ADR 0036](../adr/0036-sqlite-as-a-second-storage-provider.md)) |
 | JSON | `System.Text.Json` with source generation | camelCase, no reflection on the hot path |
 | Auth server | Our own, over the token store ([ADR 0023](../adr/0023-v0-authorization-server-over-the-token-store.md)) | OAuth 2.1 with PKCE and CIMD (built); DCR, the device flow and client credentials in M8-B, on the same tables and token kinds. Not OpenIddict, which would need custom stores on Npgsql. |
 | Passkeys | ASP.NET Core Identity passkey support (.NET 10) | Behind our own minimal user store |
@@ -333,7 +445,7 @@ from source, a source generator included, which can't take it.
 
 | | |
 |---|---|
-| Supported | What `Aronia` brings (Core, Postgres, AspNetCore, GraphQL, Identity, Admin, Mcp), `Aronia.Assistant`, `Aronia.Media.NetVips`, `Aronia.Search.Vector`, `Aronia.Blobs.S3` and `Aronia.Blobs.Azure`. They build with `IsAotCompatible`, so a trim or AOT warning in one fails its build |
+| Supported | What `Aronia` brings (Core, Postgres, AspNetCore, GraphQL, Identity, Admin, Mcp), `Aronia.Assistant`, `Aronia.Media.NetVips`, `Aronia.Search.Vector`, `Aronia.Sqlite`, `Aronia.Blobs.S3` and `Aronia.Blobs.Azure`. They build with `IsAotCompatible`, so a trim or AOT warning in one fails its build |
 | Not supported | The Razor front end (`Aronia.Razor` finds templates by reflection) and the EF Core bridge (`Aronia.EntityFrameworkCore` builds types at runtime). `AddRazorSite` and `UseAronia` say so as a warning in a project with `PublishAot` |
 
 The host's own code has to be AOT-safe as well, and so do the packages it adds: JSON through source-generated contexts (as a

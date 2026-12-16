@@ -467,6 +467,7 @@
         "dependencies": {
           "Aronia.AspNetCore": "[0.1.0, )",
           "Aronia.Postgres": "[0.1.0, )",
+          "Aronia.Sqlite": "[0.1.0, )",
           "Microsoft.AspNetCore.TestHost": "[10.0.14, )",
           "Microsoft.Extensions.AI.Abstractions": "[10.11.0, )",
           "Microsoft.Extensions.TimeProvider.Testing": "[10.10.0, )",

@@ -1,3 +1,6 @@
+//#if (sqlite)
+using System.Runtime.CompilerServices;
+//#endif
 using System.Text.Json.Nodes;
 using Aronia.Jobs;
 //#if (razor)
@@ -13,10 +16,21 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace AroniaStarter.Tests;
 
+//#if (sqlite)
+internal static class Storage
+{
+    /// <summary>Every test host gets a SQLite file of its own, as the site has one: no container is needed.</summary>
+    [ModuleInitializer]
+    internal static void Use() => AroniaSqlite.UseInTests();
+}
+
+/// <summary>Integration tests on SQLite, with a database copied per test (docs/spec/11-dx-testing.md#net-aroniatesting).</summary>
+//#else
 /// <summary>
 /// Integration tests on a real Postgres (Testcontainers; rootless Podman works too) with a database cloned per test
 /// (docs/spec/11-dx-testing.md#net-aroniatesting).
 /// </summary>
+//#endif
 public sealed class SiteTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

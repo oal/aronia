@@ -4,6 +4,7 @@ using Npgsql;
 using Aronia.AspNetCore;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -61,6 +62,7 @@ public sealed class M12A2FixTests
     [InlineData("from")]
     public async Task Finding_a_users_payload_references_is_an_index_lookup(string member)
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres's query plan (SQLite's: IdentityTests.Credentials_and_a_persons_events_are_found_by_index).");
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
         await using var connection = new NpgsqlConnection(host.ConnectionString);
         await connection.OpenAsync(Ct);

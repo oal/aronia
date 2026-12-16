@@ -1,6 +1,6 @@
 # Aronia
 
-Aronia is an open-source CMS for .NET and PostgreSQL, built for people and agents. It runs as a library inside your own
+Aronia is an open-source CMS for .NET, on PostgreSQL or (for a small site) a SQLite file, built for people and agents. It runs as a library inside your own
 ASP.NET Core app. Render pages in Razor inside the host, or go headless with any server-rendered front end. Content
 types are C# records in git; every operation is reached the same way from the admin, over HTTP, from the `aronia` CLI
 and through MCP, with the same rules everywhere; agents work in changesets of their own, and people review and approve
@@ -16,7 +16,7 @@ dotnet new aronia -o MySite
 ```
 
 The template makes a host, a content model, integration tests, an Aspire AppHost, a seed plan and a front end: Razor
-in the host (`--frontend razor`), TanStack Start or Astro. The CLI is a .NET tool: `dotnet tool install -g Aronia.Cli`.
+in the host (`--frontend razor`), TanStack Start or Astro. `--storage sqlite` keeps the content in a file instead of Postgres. The CLI is a .NET tool: `dotnet tool install -g Aronia.Cli`.
 
 ## Packages
 

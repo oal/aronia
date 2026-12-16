@@ -86,7 +86,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Ti
         }, ct);
 
     /// <summary>The redirects at a path, then the longest prefix redirect above it, by the rules of the Postgres statement.</summary>
-    private const string RedirectSql = """
+    internal const string RedirectSql = """
         SELECT r.site_id, r.locale, r.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, NULL, r.status, r.location, r.source_entry_id,
                r.expires_at, r.id, r.anchor_route_id, NULL, NULL
         FROM routes r

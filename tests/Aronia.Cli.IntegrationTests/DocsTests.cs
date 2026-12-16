@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Aronia.Cli.Skill;
+using Aronia.TestStorage;
 
 namespace Aronia.Cli.IntegrationTests;
 
@@ -175,8 +176,11 @@ public sealed partial class DocsTests
         Assert.Equal("warning", Severity("scheduler"));
         // The host stamped its database: it is this environment's (M10-B).
         Assert.Equal("ok", Severity("restored"));
-        // The pools against the test server's max_connections (02).
-        Assert.Contains("connections for reads", (string?)findings.First(f => (string?)f["check"] == "connections")["message"], StringComparison.Ordinal);
+        // The pools against the test server's max_connections (02). SQLite has none (the next test).
+        if (!SqliteTestStorage.Selected)
+        {
+            Assert.Contains("connections for reads", (string?)findings.First(f => (string?)f["check"] == "connections")["message"], StringComparison.Ordinal);
+        }
         Assert.Equal(0, (int)run.Data["errors"]!);
         // Nothing here shares a host name with the CMS.
         Assert.DoesNotContain(findings, f => (string?)f["check"] is "sharedHostName" or "reservedAddress");
@@ -186,7 +190,7 @@ public sealed partial class DocsTests
     [Fact]
     public async Task Doctor_passes_on_what_sqlite_storage_found()
     {
-        Assert.SkipUnless(Aronia.TestStorage.SqliteTestStorage.Selected, "Only SQLite storage has findings of its own.");
+        Assert.SkipUnless(SqliteTestStorage.Selected, "Only SQLite storage has findings of its own.");
         await using var host = await SampleHost.StartAsync(module: false);
         using var cli = new CliSession(host, Repo.PathOf("samples"));
         var findings = (await cli.RunAsync("doctor", "--env", "local")).Ok().Data!["findings"]!.AsArray();

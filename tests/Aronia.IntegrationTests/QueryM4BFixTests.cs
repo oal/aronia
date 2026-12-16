@@ -43,6 +43,7 @@ public sealed class QueryM4BFixTests
     [Fact]
     public async Task A_query_api_read_longer_than_the_statement_timeout_is_a_typed_problem()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Makes the read slow with a Postgres table lock (SQLite's twin: ReadLimitTests).");
         await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Query:StatementTimeout"] = "00:00:00.300" });
         await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
         // Another session holds the documents table, so the read waits until its statement timeout cancels it.

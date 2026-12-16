@@ -45,6 +45,7 @@ public sealed class PublishPipelineFixTests
     [Fact]
     public async Task Consumers_see_an_entrys_events_in_write_order_when_a_changeset_publish_waits_for_an_earlier_entry()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "With one writer, transactions commit in the order of their events.");
         await using var host = await Hosts.StartAsync();
         var (_, pages) = await Cs.PagesAsync(host, "a", "b");
         var ordered = pages.Order().ToArray();

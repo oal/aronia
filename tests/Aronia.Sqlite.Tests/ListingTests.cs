@@ -70,6 +70,19 @@ public sealed class ListingTests
     }
 
     [Theory]
+    [InlineData(SqliteContentStore.HoldersSql, "canonical", "routes_anchor_lookup (site_id=? AND locale=? AND path=?", "routes_anchored (anchor_route_id=?")]
+    [InlineData(SqliteQueryStore.RedirectSql, "2027-01-01T00:00:00.000000Z", "routes_redirect (site_id=? AND locale=? AND path=?", "routes_prefix_redirect (site_id=? AND locale=? AND path=?")]
+    public async Task An_address_is_found_by_its_path_and_the_paths_above_it(string sql, string fourth, params string[] indexes)
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await using var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        var plan = session.Db.List("EXPLAIN QUERY PLAN " + sql, r => r.GetString(3),
+            Sql.Text("main"), Sql.Text("en"), Sql.Text("/products/bikes/roadster"), Sql.Text(fourth), Sql.TextArray(RoutePaths.Prefixes("/products/bikes/roadster")));
+        Assert.All(indexes, index => Assert.Contains(plan, step => step.Contains(index, StringComparison.Ordinal)));
+        Assert.DoesNotContain(plan, step => step.StartsWith("SCAN r", StringComparison.Ordinal) || step.StartsWith("SCAN a", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData("publishedOn")]
     [InlineData("-publishedOn")]
     public async Task Pages_of_a_listing_sorted_by_a_field_follow_each_other_over_ties_and_missing_values(string sort)

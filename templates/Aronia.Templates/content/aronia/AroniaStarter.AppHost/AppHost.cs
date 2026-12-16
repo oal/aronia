@@ -1,5 +1,10 @@
 // The local dev loop (docs/spec/11-dx-testing.md#the-local-dev-loop): `aspire run` (or `dotnet run` here) starts
-//#if (razor)
+//#if (sqlite && razor)
+// the host, which renders the site, and the seed. The host keeps its content in a SQLite file (aronia.json's dev.storage says so).
+//#elseif (sqlite)
+// the host, the seed and aronia codegen --watch, and the front end, wired together. The host keeps its content in a SQLite file
+// (aronia.json's dev.storage says so).
+//#elseif (razor)
 // Postgres with a persistent volume, the host, which renders the site, and the seed.
 //#else
 // Postgres with a persistent volume, the host, the seed and aronia codegen --watch, and the front end, wired together.

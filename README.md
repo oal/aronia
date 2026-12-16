@@ -7,7 +7,7 @@
 
 # Aronia
 
-Aronia is an open-source CMS for .NET and PostgreSQL, built for people and agents. Render pages in Razor inside the
+Aronia is an open-source CMS for .NET, on PostgreSQL or (for a small site) a SQLite file, built for people and agents. Render pages in Razor inside the
 host, or go headless with any front end (TanStack Start and Astro have adapters and starters), while AI agents model
 content, build pages, write and translate under your team's rules. Everything an editor or a developer can do is one
 operation, reached the same way from the admin, the Authoring API, the `aronia` CLI and MCP, with the same rules and
@@ -26,7 +26,7 @@ are code-complete and proven by unit, property-based, integration and end-to-end
 
 ## Start a project
 
-You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and Podman or Docker, plus Node.js 22 or later for a
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and Podman or Docker (not with SQLite storage), plus Node.js 22 or later for a
 JavaScript front end.
 
 ```sh
@@ -35,9 +35,15 @@ dotnet new aronia -n Example --frontend razor    # or tanstack (the default), as
 cd Example && aspire run                         # or: dotnet aronia dev
 ```
 
-That starts Postgres, the host with its seed applied and the front end, with preview wired up. The
+That starts Postgres, the host with its seed applied and the front end, with preview wired up. With `--storage sqlite` there is no
+database server and no container: the content is in a file beside the uploads. The
 [tutorial](https://getaronia.com/docs/tutorial) goes on from there: model a content type, render it, let an agent draft
 an edit, and review and publish it.
+
+**Postgres or SQLite?** Postgres is the default and has every feature. SQLite is for a small site that one process serves, on a machine with little to
+spare: it takes about 130 to 250 MB less memory, and the host makes its own backups. Such a site can't run on several hosts, pauses for some seconds at a deploy, lets one
+editor write at a time, and has no vector search and no EF Core bridge. SQLite storage is new, and no production site runs on it yet. [What to
+know before you choose it](docs/spec/02-architecture.md#sqlite-storage), and how to move later.
 
 A content type is a C# record; the build turns it into a schema manifest, planned database migrations and generated
 TypeScript types (from [samples/Example.Model](samples/Example.Model/Article.cs), shortened):
@@ -80,6 +86,12 @@ articles, pages, authors and tags in English and Norwegian:
 ```sh
 podman run -d --name aronia-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_example -p 127.0.0.1:5432:5432 docker.io/library/postgres:18
 dotnet run --project samples/Example.Cms        # http://localhost:5180, Development environment
+```
+
+Or on a SQLite file, with nothing to start first:
+
+```sh
+ConnectionStrings__aronia="Data Source=data/aronia.db" dotnet run --project samples/Example.Cms
 ```
 
 Startup migrates the database and applies the model's schema plan. The admin is at http://localhost:5180/admin; in

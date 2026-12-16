@@ -20,6 +20,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Aronia.Sqlite.Tests" />
     <InternalsVisibleTo Include="Aronia.TestStorage" />
+    <InternalsVisibleTo Include="Aronia.Testing" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Migrations/*.sql" LogicalName="Aronia.Sqlite.Migrations.%(Filename)%(Extension)" />

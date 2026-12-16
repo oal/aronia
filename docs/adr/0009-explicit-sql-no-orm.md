@@ -1,3 +1,6 @@
+---
+status: amended by ADR-0036 (SQLite as a second storage provider)
+---
 # Npgsql with explicit SQL, no ORM in the core
 
 The core uses Npgsql with hand-written SQL and source-generated row mappers. The storage design depends on
@@ -13,3 +16,8 @@ so the SQL lives in C# where it can be composed when needed.
   `Aronia.EntityFrameworkCore` lets such a DbContext read published documents in the same statements, read-only, through
   the read model's field expressions (`DocumentSql`), which makes those expressions and the columns it reads a contract
   between the two packages (released together; [10](../spec/10-platform.md#ef-core-beside-aronia)). The core still has no ORM.
+
+## Amendment (ADR 0036)
+
+There are two storage providers: `Aronia.Postgres` as above, and `Aronia.Sqlite` with SQL of its own. Each is explicit SQL written for
+its database. Nothing is generated, and nothing is shared that would hold either back.

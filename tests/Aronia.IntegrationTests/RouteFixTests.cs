@@ -113,6 +113,7 @@ public sealed class RouteFixTests
     [Fact]
     public async Task Resolve_matches_anchors_and_prefix_redirects_through_indexes()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres's query plans (SQLite's: ListingTests.An_address_is_found_by_its_path_and_the_paths_above_it).");
         await using var host = await Routes.StartAsync();
         var ct = TestContext.Current.CancellationToken;
         await using var connection = new NpgsqlConnection(host.ConnectionString);

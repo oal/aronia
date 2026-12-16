@@ -29,22 +29,25 @@ public sealed class AroniaResourceOptions
 /// <summary>An Aronia project in an Aspire app model: the host and what it runs with.</summary>
 public sealed class AroniaResources
 {
-    internal AroniaResources(IResourceBuilder<ProjectResource> host, IResourceBuilder<PostgresDatabaseResource> database,
+    internal AroniaResources(IResourceBuilder<ProjectResource> host, IResourceBuilder<PostgresDatabaseResource>? database,
         IResourceBuilder<ParameterResource> developmentToken, IResourceBuilder<ParameterResource> revalidateSecret, string projectRoot, int webPort)
     {
         Host = host;
-        Database = database;
+        _database = database;
         DevelopmentToken = developmentToken;
         RevalidateSecret = revalidateSecret;
         ProjectRoot = projectRoot;
         WebPort = webPort;
     }
 
+    private readonly IResourceBuilder<PostgresDatabaseResource>? _database;
+
     /// <summary>The CMS host (the project).</summary>
     public IResourceBuilder<ProjectResource> Host { get; }
 
-    /// <summary>Its database (<c>ConnectionStrings:aronia</c>).</summary>
-    public IResourceBuilder<PostgresDatabaseResource> Database { get; }
+    /// <summary>Its database (<c>ConnectionStrings:aronia</c>). A host with SQLite storage has none here: its database is a file it opens itself.</summary>
+    public IResourceBuilder<PostgresDatabaseResource> Database => _database
+        ?? throw new InvalidOperationException("The host keeps its content in a SQLite file (dev.storage in aronia.json), so there is no Postgres resource.");
 
     /// <summary>The development token's secret part (the token is <c>aru_dev_{value}</c>): the local developer identity, for the seed and the CLI.</summary>
     public IResourceBuilder<ParameterResource> DevelopmentToken { get; }
@@ -78,7 +81,8 @@ public sealed class AroniaResources
 public static class AroniaResourceExtensions
 {
     /// <summary>
-    /// Adds an Aronia host: Postgres 18 with a persistent volume and its database (<c>ConnectionStrings:aronia</c>), the
+    /// Adds an Aronia host: Postgres 18 with a persistent volume and its database (<c>ConnectionStrings:aronia</c>; neither when
+    /// aronia.json's <c>dev.storage</c> is <c>sqlite</c>, as the host opens its file itself), the
     /// project with a generated development token (<c>Aronia:Authoring:DevelopmentToken</c>) and asset URLs on its own
     /// endpoint (<c>Aronia:Media:BaseUrl</c>), ready when <c>/health/ready</c> answers; then <c>dotnet tool restore</c>,
     /// <c>aronia seed</c> once the host is ready (idempotent, so every start repairs the seed content) and
@@ -91,20 +95,26 @@ public static class AroniaResourceExtensions
         ArgumentNullException.ThrowIfNull(builder);
         options ??= new AroniaResourceOptions();
         var root = Path.GetFullPath(options.ProjectRoot ?? Path.Combine(builder.AppHostDirectory, ".."));
-        var volume = $"{Sanitize(builder.Environment.ApplicationName)}-{name}-pgdata";
-        // PostgreSQL 18 images keep their data under /var/lib/postgresql/18, so the volume mounts one level up.
-        var postgres = builder.AddPostgres($"{name}-postgres")
-            .WithImageTag(options.PostgresTag)
-            .WithVolume(volume, "/var/lib/postgresql");
-        var database = postgres.AddDatabase($"{name}-db", "aronia");
+        var (cmsPort, webPort, sqlite) = ReadSettings(root);
+        IResourceBuilder<PostgresDatabaseResource>? database = null;
+        if (!sqlite)
+        {
+            var volume = $"{Sanitize(builder.Environment.ApplicationName)}-{name}-pgdata";
+            // PostgreSQL 18 images keep their data under /var/lib/postgresql/18, so the volume mounts one level up.
+            database = builder.AddPostgres($"{name}-postgres")
+                .WithImageTag(options.PostgresTag)
+                .WithVolume(volume, "/var/lib/postgresql")
+                .AddDatabase($"{name}-db", "aronia");
+        }
         var token = builder.AddParameter($"{name}-dev-token", new GenerateParameterDefault { MinLength = 32, Special = false }, secret: true, persist: false);
         var revalidate = builder.AddParameter($"{name}-revalidate-secret", new GenerateParameterDefault { MinLength = 32, Special = false }, secret: true, persist: false);
 
-        var (cmsPort, webPort) = ReadPorts(root);
         var host = builder.AddProject<TProject>(name)
-            .WithReference(database, "aronia")
-            .WaitFor(database)
             .WithHttpHealthCheck("/health/ready");
+        if (database is not null)
+        {
+            host.WithReference(database, "aronia").WaitFor(database);
+        }
         if (cmsPort is { } port)
         {
             host.WithEndpoint("http", endpoint => endpoint.Port = port);
@@ -145,14 +155,15 @@ public static class AroniaResourceExtensions
 
     /// <summary>
     /// The host's and the front end's ports from aronia.json in the project root (<c>environments.local.url</c> and
-    /// <c>dev.webPort</c>), which the CLI and <c>aronia dev</c> read too; null where it doesn't say.
+    /// <c>dev.webPort</c>; null where it doesn't say) and whether the host has SQLite storage (<c>dev.storage</c>), which the CLI and
+    /// <c>aronia dev</c> read too.
     /// </summary>
-    internal static (int? Cms, int? Web) ReadPorts(string root)
+    internal static (int? Cms, int? Web, bool Sqlite) ReadSettings(string root)
     {
         var file = Path.Combine(root, "aronia.json");
         if (!File.Exists(file))
         {
-            return (null, null);
+            return (null, null, false);
         }
         using var document = JsonDocument.Parse(File.ReadAllText(file), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
         var json = document.RootElement;
@@ -164,7 +175,9 @@ public static class AroniaResourceExtensions
         int? web = json.TryGetProperty("dev", out var dev) && dev.ValueKind == JsonValueKind.Object
             && dev.TryGetProperty("webPort", out var webPort) && webPort.TryGetInt32(out var value)
                 ? value : null;
-        return (cms, web);
+        var sqlite = dev.ValueKind == JsonValueKind.Object && dev.TryGetProperty("storage", out var storage) && storage.ValueKind == JsonValueKind.String
+            && storage.GetString() == "sqlite";
+        return (cms, web, sqlite);
     }
 
     /// <summary>
