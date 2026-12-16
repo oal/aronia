@@ -466,24 +466,37 @@ describe("an asset's form", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
-  it("shows each entry as its row in the form's locale, else its invariant one, its fields from every row", async () => {
+  it("shows each entry as its row in the site's default locale for an asset without locales, else its invariant one, its fields from every row", async () => {
     // The core answers a row per referring part's locale, an entry's invariant row first.
-    const inLocale = (locale: string | null, title: string, field: string, address: string): Json =>
-      use(ARTICLE, title, field, { locale, summary: row(ARTICLE, title, "article", null, { locale, status: "published", url: address }) });
+    const inLocale = (id: string, locale: string | null, title: string, field: string, address: string): Json =>
+      use(id, title, field, { locale, summary: row(id, title, "article", null, { locale, status: "published", url: address }) });
+    const OTHER = "01980000-0000-7000-8000-0000000000f7";
     const h = editorHost((call) => {
       if (pathOf(call) === `${BASE}/entries/${IMG}/references`)
-        return { status: 200, body: { items: [inLocale(null, "Lakes", "hero", "/lakes"), inLocale("en", "Lakes of the north", "gallery[k2]", "/en/lakes")], next: null } };
+        return {
+          status: 200,
+          body: {
+            items: [
+              inLocale(ARTICLE, null, "Lakes", "hero", "/lakes"),
+              inLocale(ARTICLE, "en", "Lakes of the north", "gallery[k2]", "/en/lakes"),
+              inLocale(OTHER, null, "Walks", "hero", "/walks"),
+              inLocale(OTHER, "nb", "Turer", "gallery[k2]", "/nb/turer"),
+            ],
+            next: null,
+          },
+        };
       return undefined;
     });
     renderAt(`/admin/entries/${IMG}`, h);
     fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
     const panel = await screen.findByTestId("where-used");
-    const link = await within(panel).findByRole("link", { name: "Lakes" });
-    expect(link.getAttribute("href")).toBe(`/admin/entries/${ARTICLE}`);
+    const link = await within(panel).findByRole("link", { name: "Lakes of the north" });
+    expect(link.getAttribute("href")).toBe(`/admin/entries/${ARTICLE}?locale=en`);
     const items = within(panel).getAllByRole("listitem");
-    expect(items).toHaveLength(1);
-    expect(items[0]!.textContent).not.toContain("/en/lakes");
+    expect(items).toHaveLength(2);
+    expect(items[0]!.textContent).toContain("/en/lakes");
     expect(items[0]!.textContent).toContain("In Hero image and Gallery");
+    expect(items[1]!.textContent).toContain("/walks");
   });
 
   it("shows each entry as its row in the form's locale for a localized asset, not its invariant or first row", async () => {

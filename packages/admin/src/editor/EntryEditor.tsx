@@ -139,7 +139,7 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     if (!type) return <ProblemNotice error={new Error(t("editor.unknownType", { type: entry.data.type }))} />;
     const locale = type.localized ? (entry.data.locale ?? search.locale ?? null) : null;
     const target: EditorTarget = { entry: entry.data.id, locale, changeset };
-    shown = { key: `${target.entry}|${locale ?? ""}|${changeset ?? ""}|${generation}`, initial: entry.data, type, target, focusField: search.field ?? null };
+    shown = { key: `${target.entry}|${locale ?? ""}|${changeset ?? ""}|${generation}`, initial: entry.data, type, target, focusField: search.field ?? null, locale: search.locale ?? null };
     last.current = shown;
   }
   if (shown === null) return <Loading label={t("common.loading")} />;
@@ -149,7 +149,7 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
         ? waitingFor(shown.target.entry, shown.target).map((form) => <WaitingNotice key={partKey(form.session.target)} form={form} />)
         : null}
       <EditorLayout pending={!loaded} editorKey={shown.key}>
-        <Editor key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} onReload={reload} />
+        <Editor key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} openedIn={shown.locale} onReload={reload} />
       </EditorLayout>
     </>
   );
@@ -162,6 +162,8 @@ interface ShownEntry {
   type: TypeDef;
   target: EditorTarget;
   focusField: string | null;
+  /** The locale the address names: for an entry without locales, the one it was opened from (a page in the preview). */
+  locale: string | null;
 }
 
 /** What the form tells the frame around it: its arrangement, translation mode and what the preview shows. */
@@ -176,6 +178,7 @@ interface EditorChrome {
 interface PaneSpec {
   site: string;
   target: EditorTarget;
+  usesLocale: string | null;
   model: FormModel;
   routed: boolean;
   url: string | null;
@@ -198,6 +201,7 @@ function samePane(a: PaneSpec | null, b: PaneSpec | null): boolean {
     a.target.entry === b.target.entry &&
     a.target.locale === b.target.locale &&
     a.target.changeset === b.target.changeset &&
+    a.usesLocale === b.usesLocale &&
     a.model === b.model &&
     a.routed === b.routed &&
     a.url === b.url &&
@@ -348,6 +352,7 @@ function EditorLayout({ pending, editorKey, children }: { pending: boolean; edit
                   template={config.previewUrl!}
                   site={pane.site}
                   target={pane.target}
+                  usesLocale={pane.usesLocale}
                   model={pane.model}
                   routed={pane.routed}
                   url={pane.url}
@@ -456,6 +461,7 @@ function Editor({
   model,
   target,
   focusField,
+  openedIn,
   onReload,
 }: {
   initial: Entry;
@@ -463,6 +469,8 @@ function Editor({
   model: FormModel;
   target: EditorTarget;
   focusField: string | null;
+  /** The locale the address names, which an entry without locales keeps only for the pages it is shown on. */
+  openedIn: string | null;
   onReload: () => Promise<void>;
 }) {
   const i18n = useI18n();
@@ -505,7 +513,7 @@ function Editor({
   const [movedTo, setMovedTo] = useState<{ id: string; title: string } | null>(null);
   useEffect(() => setMovedTo(null), [target.entry, target.changeset]);
   const { config } = useApp();
-  const { site: chosenSite } = useSite();
+  const { site: chosenSite, sites } = useSite();
 
   useEffect(() => session.setReadOnly(readOnly), [session, readOnly]);
   useEffect(
@@ -644,7 +652,9 @@ function Editor({
   // An entry outside any site (an author, a tag) previews on the site the header has chosen, through its pages.
   const previewSite = sys.site ?? chosenSite;
   const previewable = config.previewUrl !== null && origin !== null && previewSite !== null && mayRun(access.data, "preview.createToken");
-  const { uses, pages: usedOn } = usePreviewPages(target, previewable && !type.hasRoute);
+  // An entry without locales is shown on pages in the locale it was opened from, else the site's default.
+  const usesLocale = openedIn ?? sites.find((s) => s.id === previewSite)?.defaultLocale ?? null;
+  const { uses, pages: usedOn } = usePreviewPages(target, usesLocale, previewable && !type.hasRoute);
   const wide = useMediaQuery(CANVAS_QUERY);
   // An asset's form keeps the column at any width: its file (the focal point picker) is what it is about, large; the
   // pages that use it are behind Preview. Undecided while the pages that use an entry without a page are read (the
@@ -840,6 +850,7 @@ function Editor({
         ? {
             site: previewSite,
             target: { entry: target.entry, locale: target.locale, changeset: target.changeset },
+            usesLocale,
             model,
             routed: type.hasRoute,
             url: sys.url,
@@ -852,7 +863,7 @@ function Editor({
             pointValues,
           }
         : null,
-    [previewable, previewSite, target.entry, target.locale, target.changeset, model, type.hasRoute, sys.url, title, focusFromPreview, follow, pageFields, editFromPage, endPageEdit, pointValues],
+    [previewable, previewSite, target.entry, target.locale, target.changeset, usesLocale, model, type.hasRoute, sys.url, title, focusFromPreview, follow, pageFields, editFromPage, endPageEdit, pointValues],
   );
   useLayoutEffect(() => setChrome({ layout: ownLayout, translating, pane }), [setChrome, ownLayout, translating, pane]);
 
@@ -1010,7 +1021,7 @@ function Editor({
                   .catch(() => undefined);
               }}
             />
-            {type.assetKind !== null ? <WhereUsedPanel target={target} model={model} /> : null}
+            {type.assetKind !== null ? <WhereUsedPanel target={target} usesLocale={usesLocale} model={model} /> : null}
           </div>
         </>,
         frame.inspector,

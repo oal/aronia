@@ -29,6 +29,7 @@ public sealed class QueryFieldAnalyzerTests
             [Filterable] public IReadOnlyList<string> Labels { get; init; } = [];
             [Filterable, Sortable] public DateOnly? PublishedOn { get; init; }
             [Filterable] public Tone Tone { get; init; }
+            [Filterable, Sortable] public string SKU { get; init; } = "";
         }
         [Page("note"), AllowedIn<DocsSite>] public sealed partial record Note : IPage<Note>, IListed
         {
@@ -99,7 +100,10 @@ public sealed class QueryFieldAnalyzerTests
                 .Where(a => a.Featured, Is.NotEqualTo, true).Where(a => a.Editor, null).Where(a => a.Featured, comparison, false)
                 .WhereIn(a => a.Heading, "a", "b").WhereContains(a => a.Authors, person).WhereContains(a => a.Labels, "x")
                 .WhereExists(a => a.Labels).OrderBy(a => a.PublishedOn).OrderByDescending(a => a.Heading)
-                .Where("publishedAt", Is.AtLeast, DateTimeOffset.UnixEpoch).OrderBy("rank");
+                .Where("publishedAt", Is.AtLeast, DateTimeOffset.UnixEpoch).OrderBy("heading").OrderByDescending("publishedAt").OrderBy("title")
+                .Where("parent", Guid.Empty).Where("ancestor", Guid.Empty).Where("id", Is.NotEqualTo, Guid.Empty).Where("locale", comparison, "nb")
+                .OrderBy("-publishedAt").OrderBy("heading, -title").OrderBy("sku").Where("sku", "x").OrderBy(a => a.SKU)
+                .WhereIn("id", Guid.Empty).WhereIn("locale", "nb", "nn").Where(comparison.ToString(), "x").OrderBy(comparison.ToString());
             site.Query<IListed>().Where(l => l.Heading, "x");
             // The model reads a base type's declaration of a field, and its attributes, as the engine does.
             site.Query<Listed>().Where(l => l.Teaser, "x").OrderBy(l => l.Teaser).WhereIn(l => l.Weight, 1, 2);
@@ -151,5 +155,33 @@ public sealed class QueryFieldAnalyzerTests
             site.Query<IListed>().Where(l => l.Rank, 1).OrderBy(l => l.Heading);
             site.Query<Note>().OrderBy(n => n.Heading);
             """));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reports_a_system_field_the_engine_doesnt_know_or_an_operator_it_doesnt_take(bool modelApart)
+    {
+        const string sorts = "it isn't a system field you can sort on (publishedAt, updatedAt, createdAt, firstPublishedAt, title); name a content field with a lambda";
+        const string filters = "it isn't a system field you can filter on (id, type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale); name a content field with a lambda";
+        Assert.Equal([
+            $"ARN0038 Error OrderByDescending on 'publishAt' fails whenever the query is read: {sorts} [\"publishAt\"]",
+            $"ARN0038 Error OrderBy on 'parent' fails whenever the query is read: {sorts} [\"parent\"]",
+            $"ARN0038 Error OrderBy on 'publishAt' fails whenever the query is read: {sorts} [\"title,-publishAt\"]",
+            $"ARN0038 Error Where on 'PublishedAt' fails whenever the query is read: {filters} [\"PublishedAt\"]",
+            "ARN0038 Error Where on 'ancestor' fails whenever the query is read: it doesn't take 'ne'; its operators: eq [\"ancestor\"]",
+            "ARN0038 Error Where on 'publishedAt' fails whenever the query is read: it doesn't take 'startsWith'; its operators: eq, ne, gt, gte, lt, lte [\"publishedAt\"]",
+            "ARN0038 Error WhereIn on 'type' fails whenever the query is read: WhereIn with these values takes the system field id or parent; name a content field with a lambda [\"type\"]",
+            "ARN0038 Error WhereIn on 'id' fails whenever the query is read: WhereIn with these values takes the system field type or locale; name a content field with a lambda [\"id\"]",
+        ], await RunAsync("""
+            site.Query<Article>().OrderByDescending("publishAt");
+            site.Query<IListed>().OrderBy("parent");
+            site.Query<Article>().OrderBy("title,-publishAt");
+            site.Query<Article>().Where("PublishedAt", DateTimeOffset.UnixEpoch);
+            site.Query<Article>().Where("ancestor", Is.NotEqualTo, Guid.Empty);
+            site.Query<Article>().Where("publishedAt", Is.StartingWith, "2027");
+            site.Query<Article>().WhereIn("type", Guid.Empty);
+            site.Query<Article>().WhereIn("id", "x");
+            """, modelApart));
     }
 }

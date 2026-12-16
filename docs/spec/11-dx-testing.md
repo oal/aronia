@@ -49,8 +49,8 @@ Example/
   `AddJavaScriptApp("web", "../web")` on `aronia.WebPort` (its port in `PORT`) with `WithAronia`; `aronia dev` runs `npm run
   dev`, which is `astro dev --ignore-lock`: Astro 7 starts its dev server in the background when it detects a coding
   agent, which Aspire and `aronia dev` would take for a crash; `--ignore-lock` keeps it in the foreground. Both start
-  it with `ASTRO_TELEMETRY_DISABLED=1`, so Astro's anonymous telemetry stays off; its `README.md` says how to turn it
-  off for `astro` commands run by hand (`npx astro telemetry disable`). The template
+  it with `ASTRO_TELEMETRY_DISABLED=1`, so Astro's anonymous telemetry stays off, and its `astro.config.mjs` sets the
+  same for `astro` commands run by hand (the npm scripts, CI), on every platform. The template
   E2E builds and type-checks it and runs it under `aronia dev` (the seeded page, a 404, preview and revalidation), and
   then under its AppHost (the seeded page; M10-C2).
   As built (M7): the host calls `AddMcp()` (the remote MCP server at `/mcp` with its OAuth flow), and the project has a
@@ -238,7 +238,8 @@ As built (M6-B):
   - It keeps the repository's skill (`.claude/skills/aronia` beside `aronia.json`, when there is one) in step with the
     host: at start and whenever the host's catalog or schema hash changes (a model change rebuilds and restarts it), a
     stale, unedited skill is rewritten, and an edited one is kept with doctor's warning and the command that would
-    overwrite it. The user's own skill (`~/.claude/skills/aronia`) is left to `aronia skill install`.
+    overwrite it. The user's own skill (`~/.claude/skills/aronia`) is left to
+    `aronia skill install --user`.
 
 ## `aronia doctor`
 

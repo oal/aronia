@@ -110,7 +110,7 @@ function notice(locale: string): Json {
   };
 }
 
-function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boolean; operations?: string[]; closed?: string } = {}) {
+function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boolean; operations?: string[]; closed?: string; hostPerLocale?: boolean } = {}) {
   let written: { [key: string]: Json } = {};
   let revision = 2;
   let closedReads = 0;
@@ -135,6 +135,9 @@ function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boo
     if (path === `${BASE}/entries/${ARTICLE2}` && call.method === "GET") {
       await options.hold;
       return { status: 200, body: elsewhere() };
+    }
+    if (options.hostPerLocale && path === `${BASE}/sites`) {
+      return { status: 200, body: { items: [{ id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "hostPerLocale", origin: "https://www.example.com", aliases: [], indexable: true, localeOrigins: {} }] } };
     }
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations: options.operations ?? operations }) };
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
@@ -610,6 +613,67 @@ describe("the preview pane", () => {
     await open(host({ uses }), `/admin/entries/${NOTICE}?locale=en`);
     await screen.findByTestId("preview-uses");
     expect(pages()).toEqual(["HelloArticle/news/hello", "ElsewhereArticle/news/elsewhere", "Only hereArticle/news/only-here"]);
+  });
+
+  it("offers the pages that use an entry without locales in the locale it was opened from, else the site's default", async () => {
+    const use = (title: string, path: string, locale: string): Json => ({
+      from: { id: ID, type: "article", sys: { title, url: path } },
+      to: { id: AUTHOR, type: "author", sys: { title: "Ingrid", url: null } },
+      locale,
+      path: "author",
+      kind: "ref",
+      required: false,
+      published: true,
+      draft: false,
+      changeset: null,
+    });
+    const pages = () => within(screen.getByTestId("preview-uses")).getAllByRole("button").map((b) => b.textContent);
+    // Opened from a region clicked on the Norwegian page: its address carries that page's locale, and the form has none.
+    let fake = host({ uses: [use("Hello", "/news/hello", "en"), use("Hei", "/nb/news/hei", "nb")] });
+    await open(fake, `/admin/entries/${AUTHOR}?locale=nb`);
+    await screen.findByTestId("preview-uses");
+    expect(pages()).toEqual(["HeiArticle/nb/news/hei"]);
+    const references = fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${AUTHOR}/references`);
+    expect(references.length).toBeGreaterThan(0);
+    expect(references.every((c) => url(c).searchParams.get("locale") === "nb")).toBe(true);
+    cleanup();
+    // Opened on its own: the site's default locale (en), wherever its row comes.
+    fake = host({ uses: [use("Hei", "/nb/news/hei", "nb"), use("Hello", "/news/hello", "en")] });
+    await open(fake, `/admin/entries/${AUTHOR}`);
+    await screen.findByTestId("preview-uses");
+    expect(pages()).toEqual(["HelloArticle/news/hello"]);
+  });
+
+  it("names the chosen page's locale in the link of a site with a host per locale, and none for an address it doesn't know the locale of", async () => {
+    const use = (from: string, title: string, url: string | null, reference: string, locale: string): Json => ({
+      from: { id: from, type: "article", sys: { title, url: reference } },
+      to: { id: AUTHOR, type: "author", sys: { title: "Ingrid", url: null } },
+      locale,
+      path: "author",
+      kind: "ref",
+      required: false,
+      published: true,
+      draft: false,
+      changeset: null,
+      summary: { id: from, type: "article", locale: "nb", title, status: url === null ? "unpublished" : "published", statuses: [], site: "main", url, locales: ["nb"], parent: null, updatedAt: "2026-11-29T09:00:00Z", leases: [] },
+    });
+    // The second page is live in `en` only: its summary (nb) has no address, so the pane uses the reference's, which is `en`'s.
+    const uses = [use(ID, "Hei", "/news/hei", "/news/hei", "nb"), use(ARTICLE2, "Elsewhere", null, "/news/elsewhere", "nb")];
+    await open(host({ uses, hostPerLocale: true }), `/admin/entries/${AUTHOR}?locale=nb`);
+    fireEvent.click(within(await screen.findByTestId("preview-uses")).getAllByRole("button")[0]!);
+    const query = async () => new URL((await frame()).src).searchParams;
+    expect([(await query()).get("path"), (await query()).get("locale")]).toEqual(["/news/hei", "nb"]);
+    fireEvent.click(screen.getByRole("button", { name: /Other pages/ }));
+    fireEvent.click(within(await screen.findByTestId("preview-uses")).getAllByRole("button")[1]!);
+    await waitFor(async () => expect([(await query()).get("path"), (await query()).get("locale")]).toEqual(["/news/elsewhere", null]));
+
+    // Full screen opens the same page in the same locale.
+    fireEvent.click(screen.getByRole("button", { name: /Other pages/ }));
+    fireEvent.click(within(await screen.findByTestId("preview-uses")).getAllByRole("button")[0]!);
+    await waitFor(async () => expect((await query()).get("path")).toBe("/news/hei"));
+    fireEvent.click(screen.getByTestId("preview-full-screen"));
+    await waitFor(() => expect(screen.queryByTestId("entry-editor")).toBeNull());
+    expect([(await query()).get("path"), (await query()).get("locale")]).toEqual(["/news/hei", "nb"]);
   });
 
   it("is a sheet in the narrow arrangement: a modal dialog Preview opens, closed by Escape, the frame kept while closed", async () => {

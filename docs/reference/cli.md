@@ -722,11 +722,12 @@ Subcommands: `install`, `print`.
 
 ## `aronia skill install`
 
-Write the agent skill (SKILL.md and reference.md, from the host's catalog and this project's schema). An installed copy with local edits is kept unless --force.
+Write the agent skill (SKILL.md and reference.md, from the host's catalog and this project's schema) into the project's .claude/skills/aronia, beside aronia.json (without one, into your user skills). An installed copy with local edits is kept unless --force.
 
 | Option | Description |
 |---|---|
-| `--repo` | Install into this repository's .claude/skills/aronia (beside aronia.json) instead of your user skills (~/.claude/skills/aronia). |
+| `--user` | Install into your user skills (~/.claude/skills/aronia), for every project, instead of .claude/skills/aronia beside aronia.json. |
+| `--repo` | Install beside aronia.json, as without it, but fail when there is none. |
 | `--force` | Overwrite an installed copy that has local edits. |
 
 ## `aronia skill print`

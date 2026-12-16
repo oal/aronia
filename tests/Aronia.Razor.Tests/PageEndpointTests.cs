@@ -14,6 +14,19 @@ public sealed class PageEndpointTests
 {
     private const string Shared = "public, max-age=0, s-maxage=31536000, stale-while-revalidate=60";
 
+    [Theory]
+    [InlineData("development", "https://localhost:5190/en")]
+    [InlineData("test", "/en")]
+    public async Task Without_an_origin_a_feed_links_to_the_requests_host_in_development_only(string environment, string link)
+    {
+        await using var host = await SiteHost.StartAsync(configuration: []).SeededAsync();
+        await using var without = await host.StartReplicaAsync(new Dictionary<string, string?> { ["Aronia:Environment"] = environment, ["Aronia:Authoring:DevelopmentToken"] = null });
+        var feed = await without.GetAsync("https://localhost:5190/en/feed.xml");
+        Assert.Equal(HttpStatusCode.OK, feed.Status);
+        Assert.Contains($"<link>{link}</link>", feed.Text, StringComparison.Ordinal);
+        Assert.Contains($"<link>{link}/relish</link>", feed.Text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_feed_reads_as_its_page_does_and_is_purged_by_what_it_read()
     {

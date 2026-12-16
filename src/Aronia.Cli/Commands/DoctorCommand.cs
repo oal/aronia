@@ -382,25 +382,26 @@ internal static class DoctorCommand
                 config?.PreviewUrl is null ? $"No preview URL for the front end (preview.url in aronia.json): {Invocation.Prefix} cs preview gives a token only." : $"Preview links go to {config.PreviewUrl}.",
                 config?.PreviewUrl is null ? "add \"preview\": { \"url\": \"https://…/preview?token={token}\" } to aronia.json" : null, name);
 
-            foreach (var repo in new[] { true, false })
+            var inProject = SkillCommands.ProjectFolder(connection) is { } own && own != SkillCommands.UserFolder(context) && File.Exists(Path.Combine(own, "SKILL.md"));
+            foreach (var user in new[] { false, true })
             {
-                string folder;
-                try
+                if (user && inProject)
                 {
-                    folder = SkillCommands.Folder(context, connection, repo);
-                }
-                catch (CliProblemException)
-                {
+                    // Refreshing the user's copy would keep it in front of the project's: it is to be removed instead.
+                    if (SkillCommands.Overriding(context) is { } overriding)
+                    {
+                        add("skill", "warning", overriding, $"remove {context.Display(SkillCommands.UserFolder(context))}", name);
+                    }
                     continue;
                 }
-                if (!File.Exists(Path.Combine(folder, "SKILL.md")))
+                if ((user ? SkillCommands.UserFolder(context) : SkillCommands.ProjectFolder(connection)) is not { } folder || !File.Exists(Path.Combine(folder, "SKILL.md")))
                 {
                     continue;
                 }
                 var skill = await SkillCommands.GenerateAsync(connection, root(), ct).ConfigureAwait(false);
                 var state = SkillCommands.State(folder, skill);
                 add("skill", state == "current" ? "ok" : "warning", $"The skill in {context.Display(folder)} is {state}.",
-                    state == "current" ? null : Invocation.Command($"skill install{(repo ? " --repo" : "")}{(state == "edited" ? " --force" : "")}"), name);
+                    state == "current" ? null : Invocation.Command($"skill install{(user ? " --user" : "")}{(state == "edited" ? " --force" : "")}"), name);
             }
         }
     }
