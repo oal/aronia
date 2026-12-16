@@ -28,8 +28,16 @@ internal sealed partial class ReadModel(SchemaRegistry registry, ILogger logger)
     // Types and fields
     // ---------------------------------------------------------------------------------------------------------------
 
-    /// <summary>A field's key as a C# name, for messages and paths: the property's own, but for an acronym's case (<c>seoAuthor</c> is <c>SeoAuthor</c>, which <see cref="FieldKey"/> reads as it does <c>SEOAuthor</c>).</summary>
-    internal static string PropertyName(string key) => char.ToUpperInvariant(key[0]) + key[1..];
+    /// <summary>
+    /// A field's key as a C# name, for messages and paths, such that <see cref="FieldKey"/> gives the key again: the
+    /// property's own name but for an acronym's case (<c>SeoAuthor</c> for <c>SEOAuthor</c>), or the key itself where a
+    /// capital would make another key (<c>iOSAuthor</c>).
+    /// </summary>
+    internal static string PropertyName(string key)
+    {
+        var name = char.ToUpperInvariant(key[0]) + key[1..];
+        return FieldKey(name) == key ? name : key;
+    }
 
     /// <summary>A field's key: its property's name in camelCase, the manifest's rule (a key comes back as it is).</summary>
     internal static string FieldKey(string property) => JsonNamingPolicy.CamelCase.ConvertName(property);

@@ -28,4 +28,15 @@ public sealed class PlanValuesTests
     [InlineData("seoAuthor", "seoAuthor")]
     [InlineData("SKU", "sku")]
     public void An_include_names_a_field_by_its_property_or_its_key(string name, string key) => Assert.Equal(key, ReadModel.FieldKey(name));
+
+    [Theory]
+    [InlineData("author", "Author")]
+    [InlineData("seoAuthor", "SeoAuthor")]
+    [InlineData("iOSAuthor", "iOSAuthor")]
+    [InlineData("aB", "aB")]
+    public void The_name_a_message_suggests_gives_the_key_again(string key, string name)
+    {
+        Assert.Equal(name, ReadModel.PropertyName(key));
+        Assert.Equal(key, ReadModel.FieldKey(name));
+    }
 }
