@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Components;
 using Aronia.Content;
@@ -19,8 +20,8 @@ internal sealed record EditScope(Guid Entry, string Locale, string Prefix)
 
 internal static class TemplateNames
 {
-    /// <summary>A field's key: its property's name with a lower-case first letter (a key comes back as it is).</summary>
-    public static string Field(string property) => property.Length == 0 ? property : char.ToLowerInvariant(property[0]) + property[1..];
+    /// <summary>A field's key: its property's name in camelCase, the manifest's rule (a key comes back as it is).</summary>
+    public static string Field(string property) => JsonNamingPolicy.CamelCase.ConvertName(property);
 
     /// <summary>The path of <c>a => a.Seo.Title</c>: <c>seo.title</c>.</summary>
     public static string PathOf(LambdaExpression field)

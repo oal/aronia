@@ -208,6 +208,34 @@ public sealed class TypedReadTests : IDisposable
     }
 
     [Fact]
+    public async Task Names_that_start_with_an_acronym_and_members_with_a_key_of_their_own_are_read_by_the_manifests_keys()
+    {
+        await using var host = await StartAsync();
+        var plan = JsonNode.Parse($$"""
+            {
+              "version": 1, "namespace": "{{Ns}}", "changeset": { "title": "Acronyms" }, "publish": true,
+              "steps": [
+                { "create": "essay", "key": "questions", "site": "main", "parent": { "id": "{{Id("home")}}" }, "locale": "en", "fields": {
+                    "slug": "questions", "heading": "Questions", "kind": "faq", "author": { "id": "{{Id("nora")}}" }, "seoAuthor": { "id": "{{Id("kari")}}" } } },
+                { "create": "essay", "key": "code", "site": "main", "parent": { "id": "{{Id("home")}}" }, "locale": "en", "fields": {
+                    "slug": "code", "heading": "Code", "kind": "csharp", "author": { "id": "{{Id("nora")}}" } } }
+              ]
+            }
+            """)!;
+        (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.OK);
+        var site = await OpenAsync(host);
+
+        Assert.Equal(Id("code"), Assert.Single(await site.Query<Essay>().Where(e => e.Kind, EssayKind.CSharp).ToListAsync(Ct)).Id);
+        var questions = Assert.Single(await site.Query<Essay>().Where(e => e.Kind, EssayKind.FAQ).Include(nameof(Essay.SEOAuthor)).ToListAsync(Ct));
+        Assert.Equal((Id("questions"), "Kari"), (questions.Id, questions.Entry.SEOAuthor!.Entry!.Name));
+
+        // The name a missing include is suggested by works as it stands.
+        var plain = Assert.Single(await site.Query<Essay>().WhereIn(e => e.Kind, EssayKind.FAQ).ToListAsync(Ct));
+        Assert.Contains("""add .Include("SeoAuthor") to the query""", Assert.Throws<NotIncludedException>(() => plain.Entry.SEOAuthor!.Entry).Message, StringComparison.Ordinal);
+        Assert.Equal("Kari", Assert.Single(await site.Query<Essay>().Where(e => e.Kind, EssayKind.FAQ).Include("SeoAuthor").ToListAsync(Ct)).Entry.SEOAuthor!.Entry!.Name);
+    }
+
+    [Fact]
     public async Task A_field_with_a_visibility_is_null_for_a_reader_it_doesnt_admit_as_rest_leaves_it_out()
     {
         await using var host = await StartAsync();

@@ -46,6 +46,10 @@ public enum EssayKind
 {
     Story,
     Guide,
+    FAQ,
+
+    [EnumKey("csharp")]
+    CSharp,
 }
 
 [Page("essay"), Localized]
@@ -67,6 +71,10 @@ public sealed partial record Essay : IPage<Essay>
 
     [Invariant, Filterable]
     public Ref<Person>? Editor { get; init; }
+
+    /// <summary>A name that starts with an acronym: its key is <c>seoAuthor</c>.</summary>
+    [Invariant, Filterable]
+    public Ref<Person>? SEOAuthor { get; init; }
 
     [Invariant, Filterable]
     public Refs<Topic> Topics { get; init; } = [];

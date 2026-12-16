@@ -241,7 +241,7 @@ public sealed class SiteAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        /// <summary>A field by its property's name, or by its key (the name with a lower-case first letter).</summary>
+        /// <summary>A field by its property's name, or by its key (the name in camelCase).</summary>
         private static IPropertySymbol? PropertyOf(ITypeSymbol type, string name)
         {
             for (var at = type; at is not null && name.Length > 0; at = at.BaseType)
@@ -254,7 +254,7 @@ public sealed class SiteAnalyzer : DiagnosticAnalyzer
             return null;
         }
 
-        private static string Key(string name) => char.ToLowerInvariant(name[0]) + name.Substring(1);
+        private static string Key(string name) => Aronia.Generators.CamelCaseNames.Of(name);
 
         private static bool IsPlainObject(INamedTypeSymbol type) =>
             type is { TypeKind: TypeKind.Class, IsGenericType: false, SpecialType: SpecialType.None } && type.ContainingNamespace?.ToDisplayString() is { } space &&

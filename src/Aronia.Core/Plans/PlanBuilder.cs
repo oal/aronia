@@ -1,5 +1,7 @@
 using System.Collections;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -223,12 +225,20 @@ public static class PlanValues
         JsonNode node => node.DeepClone(),
         RichText text => text.ToJson(),
         Link link => FieldJson.FromLink(link),
-        Enum member => JsonValue.Create(char.ToLowerInvariant(member.ToString()[0]) + member.ToString()[1..]),
+        Enum member => JsonValue.Create(EnumKey(member)),
         IEntryReference reference => new JsonObject { ["id"] = reference.Id.ToString() },
         IComponentValue component => Component(component, model),
         IEnumerable items => new JsonArray([.. items.Cast<object?>().Select(i => ToJson(i, model))]),
         _ => throw new NotSupportedException($"A {value.GetType().Name} can't be set on its own; use Replace with the whole entry."),
     };
+
+    /// <summary>An enum member's key, by the manifest's rule: its <c>[EnumKey]</c>, else its name in camelCase.</summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Trimming keeps the fields of an enum type that is used.")]
+    private static string EnumKey(Enum member)
+    {
+        var name = member.ToString();
+        return member.GetType().GetField(name)?.GetCustomAttribute<EnumKeyAttribute>()?.Key ?? JsonNamingPolicy.CamelCase.ConvertName(name);
+    }
 
     private static JsonObject Component(IComponentValue component, ContentModel model)
     {

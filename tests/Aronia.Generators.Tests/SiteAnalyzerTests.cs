@@ -33,6 +33,7 @@ public sealed class SiteAnalyzerTests
         {
             public string Heading { get; init; } = "";
             public Ref<Person>? Author { get; init; }
+            public Ref<Person>? SEOAuthor { get; init; }
             public Refs<Person> Readers { get; init; } = [];
             public Ref<IPage>? Next { get; init; }
             public Asset<Image>? Hero { get; init; }
@@ -102,6 +103,8 @@ public sealed class SiteAnalyzerTests
     [InlineData("nameof(Article.Author)")]
     [InlineData("\"author\", \"Boss\", \"Boss\"")]
     [InlineData("\"Readers\"")]
+    [InlineData("nameof(Article.SEOAuthor)")]
+    [InlineData("\"seoAuthor\", \"Boss\"")]
     [InlineData("\"Next\", \"Author\"")]
     [InlineData("\"Next\", \"Editor\"")]
     [InlineData("\"Seo\", \"Reviewer\"")]
