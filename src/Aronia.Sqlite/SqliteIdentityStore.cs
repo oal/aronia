@@ -7,7 +7,19 @@ namespace Aronia.Sqlite;
 
 internal sealed partial class SqliteIdentityStore(SqliteSession session) : SqliteStoreBase(session), IIdentityStore
 {
-    public async ValueTask LockUserAccessAsync(string userId, bool exclusive, CancellationToken ct) => await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+    /// <summary>
+    /// Every write of a user's takes this shared, first, and some then wait for another site's network: so shared, it isn't
+    /// the right to write. A session that comes to write after someone else had it exclusively starts over instead.
+    /// </summary>
+    public ValueTask LockUserAccessAsync(string userId, bool exclusive, CancellationToken ct)
+    {
+        if (exclusive)
+        {
+            return Session.ChangeAsync("access:" + userId, ct);
+        }
+        Session.RelyOn("access:" + userId);
+        return ValueTask.CompletedTask;
+    }
 
     private const string UserColumns = "id, email, name, created_at, last_sign_in_at, invited_at, invited_by, disabled_at, language";
 

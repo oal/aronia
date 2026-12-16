@@ -542,11 +542,85 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
     private static SyncSourceRow MapSyncSource(SqliteDataReader r) => new(r.GetString(0), r.GetString(1), r.GetUuid(2), r.GetText(3), r.GetText(4), r.GetText(5), r.GetUuid(6),
         r.GetBoolean(7), r.GetTimeOrNull(8), r.GetTimeOrNull(9), r.GetTime(10));
 
+    // A pull holds this while it reads its source over HTTP: a claim in the process, not the right to write.
+    public ValueTask LockSyncSourceAsync(string name, CancellationToken ct) => Session.ClaimAsync("sync:" + name, ct);
+
+    public ValueTask<SyncSourceRow?> GetSyncSourceAsync(string name, CancellationToken ct) =>
+        SingleAsync($"SELECT {SyncSourceColumns} FROM sync_sources WHERE name = $1", MapSyncSource, ct, Sql.Text(name));
+
     public async ValueTask<IReadOnlyList<SyncSourceRow>> ListSyncSourcesAsync(CancellationToken ct) =>
         await ListAsync($"SELECT {SyncSourceColumns} FROM sync_sources ORDER BY name", MapSyncSource, ct).ConfigureAwait(false);
 
     // sync_entries and sync_pending_bases go with their source (ON DELETE CASCADE).
     public async ValueTask<int> ResetSyncStateAsync(CancellationToken ct) => await ExecuteAsync("DELETE FROM sync_sources", ct).ConfigureAwait(false);
+
+    public async ValueTask UpsertSyncSourceAsync(SyncSourceRow s, CancellationToken ct) =>
+        await WriteAsync($"""
+            INSERT INTO sync_sources ({SyncSourceColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            ON CONFLICT (name) DO UPDATE SET direction = excluded.direction, source_id = excluded.source_id, source_name = excluded.source_name,
+                source_kind = excluded.source_kind, cursor = excluded.cursor, pending_changeset = excluded.pending_changeset, caught_up = excluded.caught_up,
+                last_synced_at = excluded.last_synced_at, last_published_at = excluded.last_published_at, updated_at = excluded.updated_at
+            """, ct, Sql.Text(s.Name), Sql.Text(s.Direction), Sql.Uuid(s.SourceId), Sql.Text(s.SourceName), Sql.Text(s.SourceKind), Sql.Text(s.Cursor),
+            Sql.Uuid(s.PendingChangeset), Sql.Bool(s.CaughtUp), Sql.Time(s.LastSyncedAt), Sql.Time(s.LastPublishedAt), Sql.Time(s.UpdatedAt)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyDictionary<Guid, string>> GetSyncEntriesAsync(string source, IReadOnlyCollection<Guid> entries, CancellationToken ct) =>
+        entries.Count == 0 ? new Dictionary<Guid, string>()
+            : (await ListAsync("SELECT entry_id, hash FROM sync_entries WHERE source = $1 AND entry_id IN (SELECT value FROM json_each($2)) AND hash <> ''",
+                r => (r.GetGuid(0), r.GetString(1)), ct, Sql.Text(source), Sql.UuidArray(entries)).ConfigureAwait(false)).ToDictionary(r => r.Item1, r => r.Item2);
+
+    public async ValueTask UpsertSyncEntriesAsync(string source, IReadOnlyCollection<(Guid Entry, string Hash)> entries, DateTimeOffset at, CancellationToken ct)
+    {
+        foreach (var (entry, hash) in entries)
+        {
+            await WriteAsync("""
+                INSERT INTO sync_entries (source, entry_id, hash, synced_at) VALUES ($1, $2, $3, $4)
+                ON CONFLICT (source, entry_id) DO UPDATE SET hash = excluded.hash, conflict = false, synced_at = excluded.synced_at
+                """, ct, Sql.Text(source), Sql.Uuid(entry), Sql.Text(hash), Sql.Time(at)).ConfigureAwait(false);
+        }
+    }
+
+    public async ValueTask MarkSyncConflictsAsync(string source, IReadOnlyCollection<Guid> entries, DateTimeOffset at, CancellationToken ct)
+    {
+        foreach (var entry in entries)
+        {
+            await WriteAsync("""
+                INSERT INTO sync_entries (source, entry_id, hash, conflict, synced_at) VALUES ($1, $2, '', true, $3)
+                ON CONFLICT (source, entry_id) DO UPDATE SET conflict = true
+                """, ct, Sql.Text(source), Sql.Uuid(entry), Sql.Time(at)).ConfigureAwait(false);
+        }
+    }
+
+    public async ValueTask ClearSyncConflictsAsync(string source, IReadOnlyCollection<Guid> entries, CancellationToken ct)
+    {
+        if (entries.Count > 0)
+        {
+            await WriteAsync("UPDATE sync_entries SET conflict = false WHERE source = $1 AND entry_id IN (SELECT value FROM json_each($2)) AND conflict", ct,
+                Sql.Text(source), Sql.UuidArray(entries)).ConfigureAwait(false);
+        }
+    }
+
+    public async ValueTask<IReadOnlyList<Guid>> GetSyncConflictsAsync(string source, int limit, CancellationToken ct) =>
+        await ListAsync("SELECT entry_id FROM sync_entries WHERE source = $1 AND conflict ORDER BY entry_id LIMIT $2", r => r.GetGuid(0), ct, Sql.Text(source), Sql.Int(limit))
+            .ConfigureAwait(false);
+
+    public async ValueTask ReplaceSyncPendingBasesAsync(string source, Guid changeset, IReadOnlyCollection<(Guid Entry, string Hash)> entries, CancellationToken ct)
+    {
+        await DeleteSyncPendingBasesAsync(source, ct).ConfigureAwait(false);
+        foreach (var (entry, hash) in entries)
+        {
+            await WriteAsync("""
+                INSERT INTO sync_pending_bases (source, changeset_id, entry_id, hash) VALUES ($1, $2, $3, $4)
+                ON CONFLICT (source, changeset_id, entry_id) DO UPDATE SET hash = excluded.hash
+                """, ct, Sql.Text(source), Sql.Uuid(changeset), Sql.Uuid(entry), Sql.Text(hash)).ConfigureAwait(false);
+        }
+    }
+
+    public async ValueTask<IReadOnlyDictionary<Guid, string>> GetSyncPendingBasesAsync(string source, Guid changeset, CancellationToken ct) =>
+        (await ListAsync("SELECT entry_id, hash FROM sync_pending_bases WHERE source = $1 AND changeset_id = $2", r => (r.GetGuid(0), r.GetString(1)), ct,
+            Sql.Text(source), Sql.Uuid(changeset)).ConfigureAwait(false)).ToDictionary(r => r.Item1, r => r.Item2);
+
+    public async ValueTask DeleteSyncPendingBasesAsync(string source, CancellationToken ct) =>
+        await WriteAsync("DELETE FROM sync_pending_bases WHERE source = $1", ct, Sql.Text(source)).ConfigureAwait(false);
 
     public async ValueTask<(string Type, JsonObject? File, bool Restricted)?> GetPublishedFileAsync(Guid entryId, CancellationToken ct)
     {

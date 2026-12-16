@@ -38,6 +38,13 @@ internal static class SqliteChecks
         FROM (SELECT 'unindexed' AS side, * FROM unindexed UNION ALL SELECT 'stale', * FROM stale) x
         """;
 
+    /// <summary>That the full-text indexes hold the words of the search documents, all and no others: FTS5 fails the statement otherwise.</summary>
+    public static readonly string[] SearchIndexes =
+    [
+        "INSERT INTO search_index (search_index, rank) VALUES ('integrity-check', 1)",
+        "INSERT INTO draft_search_index (draft_search_index, rank) VALUES ('integrity-check', 1)",
+    ];
+
     /// <summary><see cref="Invariants.FindKeysSql"/>.</summary>
     public const string FindKeys = $"""
         WITH views(shared) AS (VALUES (1), (0)

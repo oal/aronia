@@ -1,0 +1,310 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Content;
+using Aronia.Operations;
+using Aronia.Operations.Changesets;
+using Aronia.Operations.Entries;
+using Aronia.Query;
+using Aronia.Storage;
+
+namespace Aronia.Sqlite.Tests;
+
+/// <summary>Full-text search on FTS5: what a query means, who finds what, and that the index follows the search documents.</summary>
+public sealed class SearchTests(ITestOutputHelper output)
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static readonly DateTimeOffset Now = new(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
+
+    private static readonly Dictionary<string, IReadOnlyList<SearchField>> Fields = new(StringComparer.Ordinal) { ["landingPage"] = [new("summary", "B", false)] };
+
+    private static SearchQuery Query(string text, ReadSource? source = null, int limit = 50, IReadOnlyCollection<string>? seen = null) =>
+        new(source ?? ReadSource.Published, "main", "en", null, text, seen, limit, Fields) { Snippet = true };
+
+    private static async Task<List<Guid>> FindAsync(SqliteHost host, SearchQuery query) => [.. (await host.Storage.Query.SearchAsync(query, Ct)).Items.Select(h => h.EntryId)];
+
+    private static async Task<List<Guid>> FindEntriesAsync(SqliteHost host, string text, Guid? layer = null) =>
+        [.. (await ReadAsync(host, s => s.Content.SearchEntriesAsync(new EntrySearchQuery(text, layer ?? Guid.Empty, ["en", "nb"], 50) { Fields = Fields }, Ct).AsTask())).Select(r => r.EntryId)];
+
+    private static async Task<T> ReadAsync<T>(SqliteHost host, Func<SqliteSession, Task<T>> read)
+    {
+        await using var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        return await read(session);
+    }
+
+    private static async Task WriteAsync(SqliteHost host, params string[] statements)
+    {
+        await using var session = (SqliteSession)await host.Storage.BeginAsync(Ct);
+        await session.BecomeWriterAsync(Ct);
+        foreach (var statement in statements)
+        {
+            session.Db.Execute(statement);
+        }
+        await session.CommitAsync(Ct);
+    }
+
+    private static Task IndexAsync(SqliteHost host) => host.Storage.Query.IndexSearchDocumentsAsync(null, Fields, Now, Ct).AsTask();
+
+    /// <summary>FTS5's comparison of its index with the rows it was made from: it fails when a word is missing or left over.</summary>
+    private static Task CheckIndexAsync(SqliteHost host) => WriteAsync(host,
+        "INSERT INTO search_index (search_index, rank) VALUES ('integrity-check', 1)", "INSERT INTO draft_search_index (draft_search_index, rank) VALUES ('integrity-check', 1)");
+
+    // --- What a text means
+
+    private static bool Matches(string config, string query, string text) =>
+        new SearchTerms(config, query).Rank(SearchText.Vector(new JsonObject { ["sys"] = new JsonObject { ["title"] = text } }, [], config), null) is not null;
+
+    [Theory]
+    // All the words, in any order and form; stop words don't count.
+    [InlineData("english", "the bikes riding", "She rides her bike", true)]
+    [InlineData("english", "bike car", "She rides her bike", false)]
+    [InlineData("english", "bike or car", "She rides her bike", true)]
+    [InlineData("english", "bike -rides", "She rides her bike", false)]
+    [InlineData("english", "-car", "She rides her bike", true)]
+    [InlineData("english", "\"her bike\"", "She rides her bike", true)]
+    [InlineData("english", "\"bike her\"", "She rides her bike", false)]
+    [InlineData("english", "bike or", "She rides her bike", true)]
+    // Outside English: as written, and the longer words an unquoted word begins.
+    [InlineData("norwegian", "sykkel", "Sykkelen min", true)]
+    [InlineData("norwegian", "\"sykkel\"", "Sykkelen min", false)]
+    [InlineData("norwegian", "-sykkel", "Sykkelen min", true)]
+    [InlineData("norwegian", "syk", "Sykkelen min", false)]
+    [InlineData("norwegian", "sykler", "Sykkelen min", false)]
+    // A language without a configuration of its own: as written only, as on Postgres.
+    [InlineData("simple", "sykkel", "Sykkelen min", false)]
+    // A letter with a diacritic is another letter.
+    [InlineData("norwegian", "bat", "Båt", false)]
+    [InlineData("norwegian", "BÅT", "Båt", true)]
+    [InlineData("english", "cafe", "Café", false)]
+    public void A_search_means_what_it_does_on_Postgres(string config, string query, string text, bool matches) => Assert.Equal(matches, Matches(config, query, text));
+
+    [Theory]
+    [InlineData(null, "-car", 1)]
+    [InlineData(null, "car", 0)]
+    [InlineData("Two cars", "car", 1)]
+    [InlineData("Two cars", "", 0)]
+    public async Task The_match_operator_reads_a_field_without_a_value_as_empty(string? text, string query, int matches)
+    {
+        await using var host = await SqliteHost.StartAsync();
+        Assert.Equal(matches, await ReadAsync(host, s => Task.FromResult(s.Db.List("SELECT text_matches($1, 'english', $2)", r => r.GetInt32(0), Sql.Text(text), Sql.Text(query))[0])));
+    }
+
+    [Theory]
+    [InlineData("riding", "ride")]
+    [InlineData("adding", "add")]
+    [InlineData("hopping", "hop")]
+    [InlineData("generously", "generous")]
+    [InlineData("nationality", "nation")]
+    [InlineData("skies", "sky")]
+    [InlineData("news", "news")]
+    [InlineData("succeeds", "succeed")]
+    public void English_words_have_the_stems_Postgres_gives_them(string word, string stem) => Assert.Equal(stem, EnglishStemmer.Stem(word));
+
+    public static TheoryData<string> Hostile() =>
+    [
+        "\"", "\"\"", "\"unclosed", "it's", "a\"b\"c", "NEAR(one two)", "one NEAR two", "one AND two", "one NOT two", "NOT", "AND", "or", "or or or", "-", "--one", "- -", "*", "one*", "*one", "^one",
+        "tsv:one", "words : one", "{tsv words}: one", "-tsv:one", "(one", "one)", "((((", "one + two", "one\0two", "\0", "\\", "one;--", "'); DROP TABLE entries;--", "$1", "😀", "one 😀", "\ud83d", "!!!", "…", " \t\n",
+        "́", "·", "the·", "one_two", "<b>one</b>", "%", "one & two | three", "!one", ":*", "one:*", string.Concat(Enumerable.Repeat("(", 256)), new string('x', 256), string.Concat(Enumerable.Repeat("a ", 128)),
+        string.Join(" or ", Enumerable.Range(0, 40).Select(i => "-w" + i)), string.Join(' ', Enumerable.Range(0, 64).Select(i => "b" + i)), string.Concat(Enumerable.Repeat("\"one\" ", 40)),
+    ];
+
+    [Theory]
+    [MemberData(nameof(Hostile))]
+    public async Task No_text_is_syntax_to_the_index(string text)
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await host.PageAsync("one-page");
+        await IndexAsync(host);
+
+        await FindAsync(host, Query(text));
+        await FindAsync(host, Query(text, new StackSource([Guid.Empty])));
+        await FindAsync(host, Query(text) with { Prefix = new SearchPrefix.Split(text, "on") });
+        await FindEntriesAsync(host, text);
+        foreach (var config in new[] { "english", "norwegian", "simple" })
+        {
+            Matches(config, text, "One page");
+            new SearchTerms(config, text).Excerpt("One page", 30, 12);
+        }
+        // Nothing it says reached the statement either.
+        Assert.Equal(2, await host.CountAsync("entries"));
+    }
+
+    // --- Who finds what
+
+    [Fact]
+    public async Task Titles_rank_above_other_text_and_equal_pages_by_id_over_pages_of_hits()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var inSummary = await host.PageAsync("other");
+        await host.RunAsync(new UpdateEntry { Entry = inSummary, Set = new JsonObject { ["summary"] = "All about giraffes" } });
+        await host.RunAsync(new PublishEntry { Entry = inSummary });
+        var titled = new List<Guid>();
+        for (var i = 0; i < 5; i++)
+        {
+            titled.Add(await host.PageAsync("giraffe-" + i));
+        }
+        await IndexAsync(host);
+        List<Guid> expected = [.. titled.Order(), inSummary];
+        Assert.Equal(expected, await FindAsync(host, Query("giraffe")));
+
+        var paged = new List<Guid>();
+        for (KeysetPosition? after = null; ;)
+        {
+            var hits = (await host.Storage.Query.SearchAsync(Query("giraffe", limit: 2) with { After = after }, Ct)).Items;
+            paged.AddRange(hits.Take(2).Select(h => h.EntryId));
+            if (hits.Count <= 2)
+            {
+                break;
+            }
+            after = new(hits[1].SortValues, hits[1].EntryId);
+        }
+        Assert.Equal(expected, paged);
+        Assert.Contains($"{SearchSnippets.Start}giraffes{SearchSnippets.Stop}", (await host.Storage.Query.SearchAsync(Query("giraffe"), Ct)).Items[^1].Snippet, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_rank_says_nothing_of_the_documents_a_reader_isnt_admitted_to()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var page = await host.PageAsync("giraffe");
+        await IndexAsync(host);
+        var query = Query("giraffe", seen: ["public"]);
+        var before = Assert.Single((await host.Storage.Query.SearchAsync(query, Ct)).Items);
+        for (var i = 0; i < 3; i++)
+        {
+            var hidden = await host.PageAsync("giraffe-" + i);
+            await WriteAsync(host, $"UPDATE entries SET effective_visibility = 'members' WHERE id = '{hidden}'", $"UPDATE published_documents SET visibility = 'members' WHERE entry_id = '{hidden}'");
+        }
+        await IndexAsync(host);
+
+        var after = Assert.Single((await host.Storage.Query.SearchAsync(query, Ct)).Items);
+        Assert.Equal((page, before.SortValues[0], before.Snippet), (after.EntryId, after.SortValues[0], after.Snippet));
+        Assert.Equal(4, (await FindAsync(host, Query("giraffe", seen: ["public", "members"]))).Count);
+    }
+
+    [Fact]
+    public async Task A_preview_stack_finds_its_drafts_as_they_are_and_not_what_they_replace()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var page = await host.PageAsync("giraffe");
+        var other = await host.PageAsync("zebra");
+        await IndexAsync(host);
+        await host.RunAsync(new UpdateEntry { Entry = page, Set = new JsonObject { ["heading"] = "Elephant" } });
+        await host.RunAsync(new UpdateEntry { Entry = other, Set = new JsonObject { ["summary"] = "Met a giraffe" } });
+
+        // The stack reads its drafts themselves; the authoring search waits for the indexer.
+        var stack = new StackSource([Guid.Empty]);
+        Assert.Equal([other], await FindAsync(host, Query("giraffe", stack)));
+        Assert.Equal([page], await FindAsync(host, Query("elephant", stack)));
+        Assert.Equal([page], await FindAsync(host, Query("giraffe")));
+        await IndexAsync(host);
+        Assert.Equal([other], await FindEntriesAsync(host, "giraffe"));
+        Assert.Equal([page], await FindEntriesAsync(host, "elephant"));
+        Assert.Equal([page], await FindAsync(host, Query("giraffe")));
+    }
+
+    // --- The index
+
+    private static async Task ConfirmedAsync<T>(SqliteHost host, IOperation<T> operation)
+    {
+        var by = new ExecutionOptions(Actor.LocalDeveloper("tests"));
+        var descriptor = host.Services.GetRequiredService<OperationCatalog>().Get(operation.GetType());
+        var shown = await host.Executor.RunAsync(descriptor, operation, by with { DryRun = true });
+        await host.Executor.RunAsync(descriptor, operation, by with { ConfirmToken = shown.ConfirmToken });
+    }
+
+    [Fact]
+    public async Task The_index_follows_the_search_documents_and_a_difference_is_noticed()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var changeset = (await host.RunAsync(new CreateChangeset { Title = "Later" })).Id;
+        var pages = new List<Guid>();
+        for (var i = 0; i < 6; i++)
+        {
+            pages.Add(await host.PageAsync("giraffe-" + i));
+            await host.RunAsync(new UpdateEntry { Entry = pages[i], Set = new JsonObject { ["summary"] = "Drafted " + i } });
+            await host.RunAsync(new UpdateEntry { Entry = pages[i], Changeset = changeset, Set = new JsonObject { ["summary"] = "Set aside " + i } });
+        }
+        await IndexAsync(host);
+        await CheckIndexAsync(host);
+        Assert.Equal(6, (await FindEntriesAsync(host, "aside", changeset)).Count);
+
+        await host.RunAsync(new PublishEntry { Entry = pages[0] });
+        await host.RunAsync(new UnpublishEntry { Entry = pages[1] });
+        await ConfirmedAsync(host, new DeleteEntry { Entry = pages[2] });
+        await ConfirmedAsync(host, new AbandonChangeset { Changeset = changeset });
+        await CheckIndexAsync(host);
+        // Again with nothing changed writes the same words: that isn't a change to the index.
+        await IndexAsync(host);
+        await IndexAsync(host);
+        await CheckIndexAsync(host);
+        Assert.Equal(await host.CountAsync("published_documents"), await host.CountAsync("search_documents"));
+        Assert.Equal(await host.CountAsync("draft_documents WHERE NOT tombstone"), await host.CountAsync("draft_search_documents"));
+        Assert.Equal(await host.CountAsync("search_documents"), await host.CountAsync("search_index_docsize"));
+        Assert.Equal(await host.CountAsync("draft_search_documents"), await host.CountAsync("draft_search_index_docsize"));
+
+        // The check does see a row that went past the triggers.
+        await WriteAsync(host, $"INSERT INTO search_index (search_index, rowid, tsv, words) SELECT 'delete', id, tsv, words FROM search_documents WHERE entry_id = '{pages[0]}'");
+        await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() => CheckIndexAsync(host));
+    }
+
+    [Fact]
+    public async Task A_change_of_a_locales_configuration_or_of_the_analysis_builds_the_search_documents_again_once()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await IndexAsync(host);
+        Task<bool> Rebuilt() => host.Storage.Query.RebuildSearchIfConfigurationChangedAsync(Fields, Now, Ct).AsTask();
+        Assert.True(await Rebuilt());
+        Assert.False(await Rebuilt());
+        await WriteAsync(host, "UPDATE system_keys SET value = x'00' WHERE name = 'search.fts'");
+        Assert.True(await Rebuilt());
+        Assert.False(await Rebuilt());
+    }
+
+    /// <summary>
+    /// Measures search over 40 000 pages (docs/plans/sqlite.md): <c>ARONIA_PERF=1</c> runs it. Every page has a word they all
+    /// have, one in a hundred a word of its tenth, and one page a word of its own.
+    /// </summary>
+    [Fact]
+    public async Task Search_benchmark()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to measure.");
+        const int pages = 40_000;
+        await using var host = await SqliteHost.StartAsync();
+        await WriteAsync(host,
+            $"CREATE TEMP TABLE seed AS WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < {pages}) SELECT n, printf('01990000-0000-7000-8000-%012x', n) AS id FROM s",
+            """INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by) SELECT id, 'landingPage', 'main', 'active', '2026-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed","client":null}' FROM seed""",
+            """
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+            SELECT 'main', id, 'en', 'landingPage', json_object('sys', json_object('title', 'Page ' || n || CASE WHEN n % 100 = 0 THEN ' hundredth' ELSE '' END || CASE WHEN n = 12345 THEN ' giraffe' ELSE '' END),
+                   'fields', json_object('summary', (WITH RECURSIVE w(i, t) AS (SELECT 0, 'common' UNION ALL SELECT i + 1, t || ' word' || ((n * 31 + i * i * 7) % 5000) FROM w WHERE i < 200) SELECT t FROM w WHERE i = 200))),
+                   'seed', '2026-01-01T00:00:00.000000Z', id FROM seed
+            """,
+            "DROP TABLE seed");
+        var watch = Stopwatch.StartNew();
+        await IndexAsync(host);
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"indexed {pages} pages of 200 words in {watch.Elapsed.TotalSeconds:F1} s"));
+        async Task MeasureAsync(string name, Func<Task<int>> search)
+        {
+            var found = await search();
+            var times = new List<double>();
+            for (var i = 0; i < 60; i++)
+            {
+                var one = Stopwatch.StartNew();
+                await search();
+                times.Add(one.Elapsed.TotalMilliseconds);
+            }
+            times.Sort();
+            output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{name}: {found} hits, p50 {times[30]:F2} ms, p95 {times[57]:F2} ms"));
+        }
+        foreach (var (name, text) in new[] { ("a rare word", "giraffe"), ("1 in 100", "hundredth"), ("in every page", "common"), ("two words in every page", "page common"), ("an or of both", "giraffe or common"), ("all but one", "-giraffe"), ("a phrase", "\"common word7\"") })
+        {
+            await MeasureAsync("search, " + name, async () => (await FindAsync(host, Query(text, limit: 20, seen: ["public"]))).Count);
+            await MeasureAsync("entries.search, " + name, async () => (await FindEntriesAsync(host, text)).Count);
+        }
+        await MeasureAsync("search, as you type, com", async () => (await FindAsync(host, Query("com", limit: 20) with { Prefix = new SearchPrefix.Split("", "com") })).Count);
+        await MeasureAsync("search, as you type, gir", async () => (await FindAsync(host, Query("gir", limit: 20) with { Prefix = new SearchPrefix.Split("", "gir") })).Count);
+    }
+}

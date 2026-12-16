@@ -190,8 +190,8 @@ public sealed class BatchAndSearchTests
         var paged = (await host.Query.GetJson("search?site=docs&q=bike&limit=2")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal([titled, summarised], Ids(paged));
         Assert.Equal([bodied], Ids((await host.Query.GetJson("search?site=docs&q=bike&limit=2&cursor=" + Uri.EscapeDataString((string)paged["next"]!))).Expect(HttpStatusCode.OK).Json));
-        Assert.Equal("english", (string?)await ScalarTextAsync(host, "SELECT fts_config::text FROM aronia.locales WHERE code = 'en'"));
-        Assert.Equal("norwegian", (string?)await ScalarTextAsync(host, "SELECT fts_config::text FROM aronia.locales WHERE code = 'nb'"));
+        Assert.Equal("english", await Database.ScalarTextAsync(host, "SELECT fts_config::text FROM aronia.locales WHERE code = 'en'"));
+        Assert.Equal("norwegian", await Database.ScalarTextAsync(host, "SELECT fts_config::text FROM aronia.locales WHERE code = 'nb'"));
 
         // match on a [Filterable] text field uses the same configuration.
         var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("p", "P", site: "main", extra: new JsonObject { ["summary"] = "Cycling trips" }));
@@ -421,13 +421,5 @@ public sealed class BatchAndSearchTests
         }
         Assert.Equal([root], giraffe);
         Assert.Equal([other], zebra);
-    }
-
-    private static async Task<object?> ScalarTextAsync(AroniaTestHost host, string sql)
-    {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(TestContext.Current.CancellationToken);
-        await using var command = new NpgsqlCommand(sql, connection);
-        return await command.ExecuteScalarAsync(TestContext.Current.CancellationToken);
     }
 }

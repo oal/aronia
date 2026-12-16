@@ -37,6 +37,7 @@ internal sealed class SqliteDb : IDisposable
         // SQLite's own lower() knows ASCII only.
         connection.CreateFunction("fold", (string? text) => text?.ToLowerInvariant(), isDeterministic: true);
         connection.CreateFunction("stored_path_exists", (string? json, string path) => json is not null && StoredPath.Parse(path).Exists(JsonNode.Parse(json)), isDeterministic: true);
+        connection.CreateFunction("text_matches", (string? text, string? config, string query) => SearchSql.Matches(text ?? "", config, query), isDeterministic: true);
         connection.CreateFunction("time_text", (string? text) => text is null ? null : Sql.TimeText(Sql.ReadTime(text)), isDeterministic: true);
     }
 
@@ -162,6 +163,8 @@ internal sealed class SqliteConnections(string connectionString, int maxConnecti
     private readonly ConcurrentBag<SqliteDb> _free = [];
     private readonly ConcurrentDictionary<string, TaskCompletionSource> _claims = new(StringComparer.Ordinal);
 
+    private readonly ConcurrentDictionary<string, long> _changes = new(StringComparer.Ordinal);
+
     public SemaphoreSlim Writer { get; } = new(1, 1);
 
     /// <summary>The limit on sessions that aren't inside another.</summary>
@@ -221,8 +224,34 @@ internal sealed class SqliteConnections(string connectionString, int maxConnecti
         }
     }
 
+    private int _waiting;
+
+    /// <summary>How many sessions wait for a claim now.</summary>
+    public int Waiting => Volatile.Read(ref _waiting);
+
     /// <summary>Waits until whoever has the claim now gives it up.</summary>
-    public Task ReleasedAsync(string name, CancellationToken ct) => _claims.TryGetValue(name, out var claim) ? claim.Task.WaitAsync(ct) : Task.CompletedTask;
+    public async Task ReleasedAsync(string name, CancellationToken ct)
+    {
+        if (!_claims.TryGetValue(name, out var claim))
+        {
+            return;
+        }
+        Interlocked.Increment(ref _waiting);
+        try
+        {
+            await claim.Task.WaitAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _waiting);
+        }
+    }
+
+    /// <summary>How many times a name was changed (<see cref="Changed"/>) since the process started.</summary>
+    public long Changes(string name) => _changes.GetValueOrDefault(name);
+
+    /// <summary>Counts a change. The writer does, between its commit and giving up the right to write.</summary>
+    public void Changed(string name) => _changes.AddOrUpdate(name, 1, (_, n) => n + 1);
 
     public void Dispose()
     {

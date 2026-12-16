@@ -1,0 +1,291 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using Aronia.Query;
+using Aronia.Storage;
+
+namespace Aronia.Sqlite;
+
+/// <summary>
+/// Full-text search: FTS5 finds the search documents with the words asked for, and the newest of them are ranked here, by
+/// their own words (<see cref="SearchTerms"/>).
+/// </summary>
+internal static class SearchSql
+{
+    /// <summary>The most matches a search ranks (docs/spec/06-api.md#search), the newest: a word most documents have costs no more to rank.</summary>
+    public const int MaxCandidates = 1000;
+
+    private static string Config(SqliteDb db, string locale) =>
+        db.List("SELECT fts_config FROM locales WHERE code = $1", r => r.GetString(0), Sql.Text(locale)).FirstOrDefault() ?? SearchText.Simple;
+
+    private sealed record Hit(Guid Entry, string? Site, string Locale, bool Drafted, float Rank);
+
+    /// <summary>The parameters of a statement, in the order they are named.</summary>
+    private sealed class Parameters
+    {
+        private readonly List<SqliteParameter> _all = [];
+
+        public string Add(SqliteParameter parameter)
+        {
+            _all.Add(parameter);
+            return "$" + _all.Count.ToString(CultureInfo.InvariantCulture);
+        }
+
+        public SqliteParameter[] ToArray() => [.. _all];
+    }
+
+    // --- The Query API's search
+
+    public static DocumentPage Page(SqliteDb db, SearchQuery query)
+    {
+        var config = Config(db, query.Locale);
+        var terms = new SearchTerms(config, query.Prefix is { } prefix ? prefix.Head : query.Text, query.Prefix?.Word);
+        if (terms.IsEmpty)
+        {
+            return new DocumentPage([], null);
+        }
+        var hits = Published(db, query, terms);
+        if (query.Source is StackSource)
+        {
+            hits.AddRange(Drafted(db, query, terms, config));
+            hits = [.. hits.OrderByDescending(h => Sql.Id(h.Entry), StringComparer.Ordinal).Take(MaxCandidates)];
+        }
+        var after = query.After is { } position ? (position.Values[0] ?? "0", position.EntryId) : ((string, Guid)?)null;
+        var documents = PreviewStack.Documents(query.Source);
+        return new DocumentPage([.. Best(hits, after).Take(query.Limit + 1).Select(h =>
+        {
+            var hit = db.List(
+                $"""
+                SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc FROM {documents} d
+                WHERE d.entry_id = $1 AND d.locale = $2 AND d.site_id IS $3
+                """, SqliteQueryStore.MapHit, Sql.Uuid(h.Entry), Sql.Text(h.Locale), Sql.Text(h.Site))[0];
+            return hit with
+            {
+                SortValues = [RankText(h.Rank)],
+                Snippet = query.Snippet ? terms.Excerpt(SearchText.SnippetSource(JsonNode.Parse(hit.DocumentJson)!.AsObject(), query.Fields.GetValueOrDefault(hit.Type, [])), 30, 12) : null,
+            };
+        })], null);
+    }
+
+    /// <summary>The published documents found, with their rank: those the source reads as they are published.</summary>
+    private static List<Hit> Published(SqliteDb db, SearchQuery query, SearchTerms terms)
+    {
+        var p = new Parameters();
+        return db.List(
+            $"""
+            SELECT s.entry_id, s.site_id, s.locale, s.tsv, {(query.Prefix is null ? "NULL" : "s.words")}
+            FROM {Newest(db, terms, p, $"s.locale = {p.Add(Sql.Text(query.Locale))} AND (s.site_id = {p.Add(Sql.Text(query.SiteId))} OR s.site_id IS NULL)")} m
+            CROSS JOIN search_documents s ON s.id = m.id
+            CROSS JOIN published_documents d ON coalesce(d.site_id, '') = coalesce(s.site_id, '') AND d.entry_id = s.entry_id AND d.locale = s.locale
+            WHERE {Readable(query, p)}{(query.Source is StackSource ? " AND " + PreviewStack.Untouched : "")}
+            LIMIT {MaxCandidates}
+            """,
+            r => new Hit(r.GetGuid(0), r.GetText(1), r.GetString(2), false, terms.Rank(r.GetString(3), r.GetText(4)) ?? 0), p.ToArray());
+    }
+
+    /// <summary>A stack's own documents, read as they are now: as many as the stack has, not the site.</summary>
+    private static List<Hit> Drafted(SqliteDb db, SearchQuery query, SearchTerms terms, string config)
+    {
+        var p = new Parameters();
+        return [.. db.List(
+            $"""
+            SELECT d.entry_id, d.site_id, d.locale, d.type, d.doc FROM stack_own_documents d
+            WHERE d.locale = {p.Add(Sql.Text(query.Locale))} AND (d.site_id = {p.Add(Sql.Text(query.SiteId))} OR d.site_id IS NULL) AND {Readable(query, p)}
+            """,
+            r =>
+            {
+                var document = r.GetObject(4);
+                var (vector, words) = Vectors(document, query.Fields.GetValueOrDefault(r.GetString(3), []), config);
+                return terms.Rank(vector, words) is { } rank ? new Hit(r.GetGuid(0), r.GetText(1), r.GetString(2), true, rank) : null;
+            }, p.ToArray()).OfType<Hit>()];
+    }
+
+    /// <summary>That a document (<c>d</c>) is of a type asked for, and one the reader is admitted to.</summary>
+    private static string Readable(SearchQuery query, Parameters p) =>
+        (query.Types is { Count: > 0 } types ? $"d.type IN (SELECT value FROM json_each({p.Add(Sql.TextArray(types))}))" : "true")
+        + (query.Visibility is { } seen ? $" AND visibility_admits(d.visibility, {p.Add(Sql.TextArray(seen))})" : "");
+
+    /// <summary>
+    /// The ids of the search documents (<c>s</c>) that match and meet a condition, the newest entry's first (ids are UUIDv7). The
+    /// limit is no limit: with it SQLite keeps the order, so that a statement reading on from here stops when it has enough. Many
+    /// matches are met walking a locale's documents from the newest, since sorting them would read every one; a few are looked up.
+    /// </summary>
+    private static string Newest(SqliteDb db, SearchTerms terms, Parameters p, string condition, bool drafts = false)
+    {
+        var (table, index) = drafts ? ("draft_search_documents", "draft_search_index") : ("search_documents", "search_index");
+        var counted = new Parameters();
+        var many = !drafts && db.List($"SELECT count(*) FROM (SELECT 1 FROM {table} s WHERE {terms.Where("s.id", index, text => counted.Add(Sql.Text(text)))} LIMIT {MaxCandidates + 1})",
+            r => r.GetInt32(0), counted.ToArray())[0] > MaxCandidates;
+        var match = terms.Where("s.id", index, text => p.Add(Sql.Text(text)));
+        return $"(SELECT s.id FROM {table} s{(many ? " INDEXED BY search_documents_newest" : "")} WHERE {match} AND {condition} ORDER BY s.entry_id DESC LIMIT -1)";
+    }
+
+    /// <summary>Best rank first, then by id; after the last hit of the page before.</summary>
+    private static IEnumerable<Hit> Best(IEnumerable<Hit> hits, (string Rank, Guid Id)? after)
+    {
+        if (after is { } last)
+        {
+            var (rank, id) = (float.Parse(last.Rank, CultureInfo.InvariantCulture), Sql.Id(last.Id));
+            hits = hits.Where(h => h.Rank < rank || (h.Rank == rank && string.CompareOrdinal(Sql.Id(h.Entry), id) > 0));
+        }
+        return hits.OrderByDescending(h => h.Rank).ThenBy(h => Sql.Id(h.Entry), StringComparer.Ordinal);
+    }
+
+    private static string RankText(float rank) => rank.ToString("R", CultureInfo.InvariantCulture);
+
+    // --- entries.search
+
+    public static IReadOnlyList<EntrySearchRow> Entries(SqliteDb db, EntrySearchQuery query)
+    {
+        var shared = Sql.Id(StackSource.SharedLayer);
+        var layer = Sql.Id(query.Layer);
+        var terms = new Dictionary<string, SearchTerms>(StringComparer.Ordinal);
+        var hits = new List<Hit>();
+        foreach (var locale in query.Locales)
+        {
+            var asked = terms[locale] = new SearchTerms(Config(db, locale), query.Text);
+            if (asked.IsEmpty)
+            {
+                continue;
+            }
+            List<Hit> Side(bool drafted, string from, string where, string? of = null)
+            {
+                var p = new Parameters();
+                var table = drafted ? "draft_search_documents" : "search_documents";
+                var condition = $"s.locale = {p.Add(Sql.Text(locale))}"
+                    + (of is null ? "" : $" AND s.layer_id = {p.Add(Sql.Text(of))}")
+                    + (query.SiteId is { } site ? $" AND (s.site_id = {p.Add(Sql.Text(site))} OR s.site_id IS NULL)" : "")
+                    + (query.ReadableSites is { } sites ? $" AND (s.site_id IS NULL OR s.site_id IN (SELECT value FROM json_each({p.Add(Sql.TextArray(sites))})))" : "")
+                    + (query.Types is { Count: > 0 } types ? $" AND s.type IN (SELECT value FROM json_each({p.Add(Sql.TextArray(types))}))" : "");
+                return db.List(
+                    $"""
+                    SELECT s.entry_id, s.site_id, s.locale, s.tsv FROM {Newest(db, asked, p, condition, drafted)} m CROSS JOIN {table} s ON s.id = m.id{from}
+                    WHERE {where.Replace("$layer", p.Add(Sql.Text(layer)), StringComparison.Ordinal)} LIMIT {MaxCandidates}
+                    """,
+                    r => new Hit(r.GetGuid(0), r.GetText(1), r.GetString(2), drafted, asked.Rank(r.GetString(3), null) ?? 0), p.ToArray());
+            }
+            const string draft = """
+                 CROSS JOIN draft_documents dd ON dd.layer_id = s.layer_id AND coalesce(dd.site_id, '') = coalesce(s.site_id, '') AND dd.entry_id = s.entry_id
+                    AND dd.locale = s.locale AND NOT dd.tombstone
+                """;
+            // The layer's drafted documents through theirs, the rest through the published ones.
+            hits.AddRange(Side(false, "", """
+                NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = $layer AND coalesce(dd.site_id, '') = coalesce(s.site_id, '') AND dd.entry_id = s.entry_id
+                            AND dd.locale = s.locale)
+                """));
+            hits.AddRange(Side(true, draft, "$layer = s.layer_id", layer));
+            if (layer != shared)
+            {
+                // In a changeset's view, an entry it holds no draft of and that was never published reads from its shared draft.
+                hits.AddRange(Side(true, draft, """
+                    NOT EXISTS (SELECT 1 FROM drafts x WHERE x.entry_id = s.entry_id AND x.changeset_id = $layer)
+                    AND NOT EXISTS (SELECT 1 FROM changes xc WHERE xc.entry_id = s.entry_id AND xc.changeset_id = $layer AND xc.kind IN ('delete', 'unpublish'))
+                    AND EXISTS (SELECT 1 FROM parts pi WHERE pi.entry_id = s.entry_id AND pi.locale = '' AND pi.first_published_at IS NULL)
+                    """, shared));
+            }
+        }
+        // The best document of each live entry; a snippet only for the page's, from the document matched.
+        var best = hits.GroupBy(h => h.Entry).Select(g => g.OrderByDescending(h => h.Rank).ThenByDescending(h => h.Drafted).ThenBy(h => h.Locale, StringComparer.Ordinal).First());
+        var rows = new List<EntrySearchRow>();
+        foreach (var hit in Best(best, query.After))
+        {
+            if (db.List("SELECT 1 FROM entries WHERE id = $1 AND lifecycle = 'active' AND (created_in IS NULL OR created_in = $2)", r => r.GetInt32(0), Sql.Uuid(hit.Entry), Sql.Text(layer)).Count == 0)
+            {
+                continue;
+            }
+            var (type, document) = (hit.Drafted
+                ? db.List(
+                    """
+                    SELECT type, doc FROM draft_documents WHERE layer_id IN ($1, $2) AND entry_id = $3 AND locale = $4 AND site_id IS $5 AND NOT tombstone
+                    ORDER BY layer_id = $1 DESC LIMIT 1
+                    """, Document, Sql.Text(layer), Sql.Text(shared), Sql.Uuid(hit.Entry), Sql.Text(hit.Locale), Sql.Text(hit.Site))
+                : db.List("SELECT type, doc FROM published_documents WHERE entry_id = $1 AND locale = $2 AND site_id IS $3", Document, Sql.Uuid(hit.Entry), Sql.Text(hit.Locale),
+                    Sql.Text(hit.Site))).FirstOrDefault();
+            if (document is null)
+            {
+                continue;
+            }
+            rows.Add(new EntrySearchRow(hit.Entry, hit.Site, hit.Locale, hit.Drafted, RankText(hit.Rank),
+                terms[hit.Locale].Excerpt(SearchText.SnippetSource(document, query.Fields.GetValueOrDefault(type, [])), 24, 10)));
+            if (rows.Count > query.Limit)
+            {
+                break;
+            }
+        }
+        return rows;
+    }
+
+    private static (string Type, JsonObject Document) Document(SqliteDataReader r) => (r.GetString(0), r.GetObject(1));
+
+    // --- What is searched
+
+    /// <summary>A document's words as its locale has them, and as written where that differs.</summary>
+    private static (string Vector, string? Words) Vectors(JsonObject document, IReadOnlyList<SearchField> fields, string config) =>
+        (SearchText.Vector(document, fields, config), config == SearchText.English ? SearchText.Vector(document, fields, SearchText.Simple) : null);
+
+    /// <summary>Brings the search documents of entries, published and drafted in every layer, in line with their documents.</summary>
+    public static void Index(SqliteDb db, IReadOnlyCollection<Guid> ids, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now)
+    {
+        var configs = new Dictionary<string, string>(StringComparer.Ordinal);
+        (string, string?) Read(string locale, string type, JsonObject document)
+        {
+            if (!configs.TryGetValue(locale, out var config))
+            {
+                configs[locale] = config = Config(db, locale);
+            }
+            return Vectors(document, fields.GetValueOrDefault(type, []), config);
+        }
+        foreach (var id in ids)
+        {
+            foreach (var (site, locale, type, visibility, document) in db.List("SELECT site_id, locale, type, visibility, doc FROM published_documents WHERE entry_id = $1",
+                r => (r.GetText(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetObject(4)), Sql.Uuid(id)))
+            {
+                var (vector, words) = Read(locale, type, document);
+                db.Execute(
+                    """
+                    INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, indexed_at, tsv, words) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                    ON CONFLICT (coalesce(site_id, ''), entry_id, locale) DO UPDATE SET type = excluded.type, visibility = excluded.visibility, indexed_at = excluded.indexed_at,
+                        tsv = excluded.tsv, words = excluded.words
+                    """, Sql.Text(site), Sql.Uuid(id), Sql.Text(locale), Sql.Text(type), Sql.Text(visibility), Sql.Time(now), Sql.Text(vector), Sql.Text(words));
+            }
+            foreach (var (layer, site, locale, type, document) in db.List("SELECT layer_id, site_id, locale, type, doc FROM draft_documents WHERE entry_id = $1 AND NOT tombstone",
+                r => (r.GetString(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetObject(4)), Sql.Uuid(id)))
+            {
+                db.Execute(
+                    """
+                    INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, indexed_at, tsv) VALUES ($1, $2, $3, $4, $5, $6, $7)
+                    ON CONFLICT (layer_id, coalesce(site_id, ''), entry_id, locale) DO UPDATE SET type = excluded.type, indexed_at = excluded.indexed_at, tsv = excluded.tsv
+                    """, Sql.Text(layer), Sql.Text(site), Sql.Uuid(id), Sql.Text(locale), Sql.Text(type), Sql.Time(now), Sql.Text(Read(locale, type, document).Item1));
+            }
+        }
+        var these = Sql.UuidArray(ids);
+        db.Execute(
+            """
+            DELETE FROM search_documents AS s WHERE entry_id IN (SELECT value FROM json_each($1)) AND NOT EXISTS (
+                SELECT 1 FROM published_documents d WHERE d.site_id IS s.site_id AND d.entry_id = s.entry_id AND d.locale = s.locale)
+            """, these);
+        db.Execute(StaleDrafts("entry_id"), Sql.UuidArray(ids));
+    }
+
+    /// <summary>Removes the draft search documents of layers or entries (<c>$1</c>) whose draft document is gone.</summary>
+    public static string StaleDrafts(string column) => $"""
+        DELETE FROM draft_search_documents AS s WHERE {column} IN (SELECT value FROM json_each($1)) AND NOT EXISTS (
+            SELECT 1 FROM draft_documents d WHERE d.layer_id = s.layer_id AND d.site_id IS s.site_id AND d.entry_id = s.entry_id AND d.locale = s.locale AND NOT d.tombstone)
+        """;
+
+    // --- The match operator
+
+    [ThreadStatic]
+    private static (string Config, string Text, SearchTerms Terms)? _asked;
+
+    /// <summary>Whether one text matches a web search (<c>where[field][match]</c>). A statement asks the same of every row, so the last query read is kept.</summary>
+    public static bool Matches(string text, string? config, string query)
+    {
+        config ??= SearchText.Simple;
+        if (_asked is not { } asked || asked.Config != config || asked.Text != query)
+        {
+            _asked = asked = (config, query, new SearchTerms(config, query));
+        }
+        return asked.Terms.Rank(SearchText.Vector(new JsonObject { ["sys"] = new JsonObject { ["title"] = text } }, [], config), null) is not null;
+    }
+}

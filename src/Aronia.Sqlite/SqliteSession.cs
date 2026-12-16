@@ -23,6 +23,8 @@ internal sealed class SqliteSession : IStorageSession
     private readonly bool _readOnly;
     private readonly HashSet<string> _claims = new(StringComparer.Ordinal);
     private readonly HashSet<string> _signals = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _reliesOn = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _changed = new(StringComparer.Ordinal);
     private SqliteDb? _own;
     private SemaphoreSlim? _limit;
     private SqliteSession? _joined;
@@ -108,6 +110,7 @@ internal sealed class SqliteSession : IStorageSession
                 _joined = outer;
                 Root._inner.Add(this);
                 _writing = true;
+                EnsureUnchanged();
                 return;
             }
         }
@@ -121,6 +124,32 @@ internal sealed class SqliteSession : IStorageSession
         {
             _connections.Writer.Release();
             throw;
+        }
+        EnsureUnchanged();
+    }
+
+    /// <summary>
+    /// A shared lock that keeps nobody waiting: what this session reads from here on counts on nobody having changed the
+    /// name (<see cref="ChangeAsync"/>). When someone has by the time it comes to write, it fails as a deadlock does on
+    /// Postgres, and its operation runs again from the start.
+    /// </summary>
+    public void RelyOn(string name) => _reliesOn.TryAdd(name, _connections.Changes(name));
+
+    /// <summary>The exclusive lock to <see cref="RelyOn"/>'s shared one: the right to write, noted as a change once committed.</summary>
+    public async ValueTask ChangeAsync(string name, CancellationToken ct)
+    {
+        await BecomeWriterAsync(ct).ConfigureAwait(false);
+        _changed.Add(name);
+    }
+
+    private void EnsureUnchanged()
+    {
+        foreach (var (name, changes) in _reliesOn)
+        {
+            if (_connections.Changes(name) != changes)
+            {
+                throw new SqliteException($"'{name}' changed before this session became the writer.", 5);
+            }
         }
     }
 
@@ -147,22 +176,28 @@ internal sealed class SqliteSession : IStorageSession
     {
         while (!TryClaim(name))
         {
+            for (var outer = _outer; outer is not null; outer = outer._outer)
+            {
+                if (outer.HoldsWriter)
+                {
+                    // Inside another session's transaction there is no waiting: that one keeps the right to write.
+                    throw ClaimedElsewhere(name);
+                }
+            }
             var gaveUp = HoldsWriter;
             if (gaveUp)
             {
                 Rollback();
             }
-            if (_joined is null)
-            {
-                await _connections.ReleasedAsync(name, ct).ConfigureAwait(false);
-            }
+            await _connections.ReleasedAsync(name, ct).ConfigureAwait(false);
             if (gaveUp)
             {
-                // Inside another session's transaction there is no waiting: that one keeps the right to write.
-                throw new SqliteException($"'{name}' was claimed elsewhere while this session was the writer.", 5);
+                throw ClaimedElsewhere(name);
             }
         }
     }
+
+    private static SqliteException ClaimedElsewhere(string name) => new($"'{name}' was claimed elsewhere while this session was the writer.", 5);
 
     /// <summary>Wakes the loops of a channel once what the session wrote is committed.</summary>
     public void Signal(string channel) => _signals.Add(channel);
@@ -186,12 +221,17 @@ internal sealed class SqliteSession : IStorageSession
             {
                 outer.Db.Run("RELEASE " + _savepoint);
                 outer._signals.UnionWith(_signals);
+                outer._changed.UnionWith(_changed);
                 root._inner.Remove(this);
                 _completed = true;
                 return;
             }
             // A foreign key broken at this point fails the commit and leaves the transaction open: the dispose rolls it back.
             _own!.Run("COMMIT");
+            foreach (var name in _changed)
+            {
+                _connections.Changed(name);
+            }
         }
         _completed = true;
         EndTransaction();

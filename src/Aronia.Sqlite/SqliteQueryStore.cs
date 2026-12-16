@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 using Aronia.Query;
@@ -8,13 +7,10 @@ namespace Aronia.Sqlite;
 
 /// <summary>
 /// Query API reads. Each runs in one snapshot on its own connection, so a writer neither waits for it nor is seen halfway
-/// by it. A preview stack is read
-/// through temporary tables and views of the connection (<see cref="PreviewStack"/>). Full-text search isn't written.
+/// by it. A preview stack is read through temporary tables and views of the connection (<see cref="PreviewStack"/>).
 /// </summary>
 internal sealed partial class SqliteQueryStore(SqliteConnections connections) : IQueryStore
 {
-    private static NotSupportedException Unsupported([CallerMemberName] string method = "") => Sql.Unsupported(method);
-
     private ValueTask<T> ReadAsync<T>(ReadSource source, Func<SqliteDb, T> read, CancellationToken ct) => source is not StackSource stack ? ReadAsync(read, ct)
         : ReadAsync(db =>
         {
@@ -342,33 +338,47 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections) : 
         }
     }
 
-    private const string StaleDraftSearch = """
-        DELETE FROM draft_search_documents AS s WHERE NOT EXISTS (
-            SELECT 1 FROM draft_documents d WHERE d.layer_id = s.layer_id AND d.site_id IS s.site_id AND d.entry_id = s.entry_id AND d.locale = s.locale AND NOT d.tombstone)
-        """;
+    public ValueTask<DocumentPage> SearchAsync(SearchQuery query, CancellationToken ct) => query.Mode != SearchMode.Fts
+        ? throw new NotSupportedException("Vector search needs Postgres (docs/plans/sqlite.md).")
+        : ReadAsync(query.Source, db => SearchSql.Page(db, query), ct);
 
-    // Only which draft documents there are is kept so far: published documents' search documents, and any text, aren't written,
-    // and a search says so.
-    public ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now, CancellationToken ct) =>
-        WriteAsync(db =>
+    /// <summary>How many entries are indexed before another writer gets its turn: indexing a whole site stops nobody for long.</summary>
+    private const int IndexBatch = 50;
+
+    public async ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now, CancellationToken ct)
+    {
+        ids ??= await ReadAsync(db => db.List(
+            """
+            SELECT entry_id FROM published_documents UNION SELECT entry_id FROM draft_documents
+            UNION SELECT entry_id FROM search_documents UNION SELECT entry_id FROM draft_search_documents
+            """, r => r.GetGuid(0)), ct).ConfigureAwait(false);
+        foreach (var batch in ids.Distinct().Chunk(IndexBatch))
         {
-            const string these = "($1 IS NULL OR entry_id IN (SELECT value FROM json_each($1)))";
-            SqliteParameter Ids() => ids is null ? Sql.NullTextArray() : Sql.UuidArray(ids);
-            db.Execute(
-                $"""
-                INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, indexed_at)
-                SELECT layer_id, site_id, entry_id, locale, type, $2 FROM draft_documents WHERE NOT tombstone AND {these}
-                ON CONFLICT (layer_id, coalesce(site_id, ''), entry_id, locale) DO UPDATE SET type = excluded.type, indexed_at = excluded.indexed_at
-                """, Ids(), Sql.Time(now));
-            db.Execute($"{StaleDraftSearch} AND {these}", Ids());
-        }, ct);
+            await WriteAsync(db => SearchSql.Index(db, batch, fields, now), ct).ConfigureAwait(false);
+        }
+    }
 
     public ValueTask PruneDraftSearchDocumentsAsync(IReadOnlyCollection<Guid> layers, CancellationToken ct) =>
-        layers.Count == 0 ? ValueTask.CompletedTask : WriteAsync(db =>
-            db.Execute($"{StaleDraftSearch} AND layer_id IN (SELECT value FROM json_each($1))", Sql.UuidArray(layers)), ct);
+        layers.Count == 0 ? ValueTask.CompletedTask : WriteAsync(db => db.Execute(SearchSql.StaleDrafts("layer_id"), Sql.UuidArray(layers)), ct);
 
-    public ValueTask<bool> RebuildSearchIfConfigurationChangedAsync(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now, CancellationToken ct) =>
-        ValueTask.FromResult(false);
+    public async ValueTask<bool> RebuildSearchIfConfigurationChangedAsync(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now, CancellationToken ct)
+    {
+        var (configurations, built, wordless) = await ReadAsync(db => (
+            SearchText.Version + ":" + string.Join(',', db.List("SELECT code || '=' || fts_config FROM locales ORDER BY code", r => r.GetString(0))),
+            db.List("SELECT value FROM system_keys WHERE name = 'search.fts'", r => r.GetBytes(0)).FirstOrDefault(),
+            // English has its words as written beside the stems; a search document without them can't be searched as someone types.
+            db.List("SELECT 1 FROM locales l WHERE l.fts_config = 'english' AND EXISTS (SELECT 1 FROM search_documents s WHERE s.words IS NULL AND s.locale = l.code)",
+                r => r.GetInt32(0)).Count > 0), ct).ConfigureAwait(false);
+        var current = System.Text.Encoding.UTF8.GetBytes(configurations);
+        if (!wordless && built is not null && built.AsSpan().SequenceEqual(current))
+        {
+            return false;
+        }
+        await IndexSearchDocumentsAsync(null, fields, now, ct).ConfigureAwait(false);
+        await WriteAsync(db => db.Execute("INSERT INTO system_keys (name, value) VALUES ('search.fts', $1) ON CONFLICT (name) DO UPDATE SET value = excluded.value", Sql.Bytes(current)), ct)
+            .ConfigureAwait(false);
+        return true;
+    }
 
     public ValueTask<byte[]?> FindSystemKeyAsync(string name, CancellationToken ct) =>
         ReadAsync(db => db.List("SELECT value FROM system_keys WHERE name = $1", r => r.GetBytes(0), Sql.Text(name)).FirstOrDefault(), ct);

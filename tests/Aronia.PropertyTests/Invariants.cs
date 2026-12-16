@@ -146,6 +146,10 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
         {
             throw new PropertyFailure($"The draft search documents differ from the draft documents after indexing: {differences}.");
         }
+        foreach (var check in connection.IsSqlite ? SqliteChecks.SearchIndexes : [])
+        {
+            await connection.ExecuteAsync(connection.Of("", check));
+        }
     }
 
     /// <summary>

@@ -53,6 +53,8 @@ public sealed partial class TestDb : IAsyncDisposable
                 from?.Remove(key);
                 return from?.ToJsonString();
             }, isDeterministic: true);
+            sqlite.CreateFunction("to_tsvector", (string config, string text) =>
+                SearchText.Vector(new JsonObject { ["sys"] = new JsonObject { ["title"] = text } }, [], config), isDeterministic: true);
             sqlite.CreateFunction("sha256", (string text) => SHA256.HashData(Encoding.UTF8.GetBytes(text)), isDeterministic: true);
             sqlite.CreateFunction("to_jsonb", (string? text) => text is null ? null : JsonValue.Create(text).ToJsonString(), isDeterministic: true);
             sqlite.CreateFunction("jsonb_concat", (string? a, string? b) => a is null || b is null ? null
@@ -96,6 +98,18 @@ public sealed partial class TestDb : IAsyncDisposable
     /// <summary>The run's storage itself, for a test that wraps it.</summary>
     public static IStorage StorageOf(IServiceProvider services) => SqliteTestStorage.Selected
         ? services.GetRequiredService<SqliteStorage>() : services.GetRequiredService<Postgres.PostgresStorage>();
+
+    /// <summary>Whether something in the host waits for a lock it names itself (an advisory lock on Postgres, a claim on SQLite).</summary>
+    public static async Task<bool> WaitsForLockAsync(AroniaTestHost host)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        if (SqliteTestStorage.Selected)
+        {
+            return host.Services.GetRequiredService<SqliteStorage>().Connections.Waiting > 0;
+        }
+        await using var db = await OpenAsync(host).ConfigureAwait(false);
+        return await db.NumberAsync("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())").ConfigureAwait(false) > 0;
+    }
 
     /// <summary>A column of texts: an array in Postgres, a JSON array in SQLite.</summary>
     public static string[] Texts(DbDataReader reader, int ordinal)

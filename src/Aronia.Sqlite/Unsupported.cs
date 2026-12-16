@@ -7,36 +7,6 @@ using Aronia.Storage;
 
 namespace Aronia.Sqlite;
 
-internal sealed partial class SqliteContentStore
-{
-    public ValueTask<IReadOnlyList<EntrySearchRow>> SearchEntriesAsync(EntrySearchQuery query, CancellationToken ct) => throw Unsupported();
-}
-
-internal sealed partial class SqlitePlatformStore
-{
-    public ValueTask LockSyncSourceAsync(string name, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<SyncSourceRow?> GetSyncSourceAsync(string name, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask UpsertSyncSourceAsync(SyncSourceRow s, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyDictionary<Guid, string>> GetSyncEntriesAsync(string source, IReadOnlyCollection<Guid> entries, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask UpsertSyncEntriesAsync(string source, IReadOnlyCollection<(Guid Entry, string Hash)> entries, DateTimeOffset at, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask MarkSyncConflictsAsync(string source, IReadOnlyCollection<Guid> entries, DateTimeOffset at, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask ClearSyncConflictsAsync(string source, IReadOnlyCollection<Guid> entries, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyList<Guid>> GetSyncConflictsAsync(string source, int limit, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask ReplaceSyncPendingBasesAsync(string source, Guid changeset, IReadOnlyCollection<(Guid Entry, string Hash)> entries, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask<IReadOnlyDictionary<Guid, string>> GetSyncPendingBasesAsync(string source, Guid changeset, CancellationToken ct) => throw Unsupported();
-
-    public ValueTask DeleteSyncPendingBasesAsync(string source, CancellationToken ct) => throw Unsupported();
-}
-
 internal sealed partial class SqliteIdentityStore
 {
     public ValueTask<IReadOnlyList<string>> GetStoredHoldersAsync(IReadOnlyCollection<string> roles, bool localDeveloperGrants, CancellationToken ct) => throw Unsupported();
@@ -182,9 +152,4 @@ internal sealed partial class SqliteIdentityStore
     public ValueTask<IReadOnlyList<byte[]>> EndSessionAsync(Guid id, DateTimeOffset at, CancellationToken ct) => throw Unsupported();
 
     public ValueTask<RevokedAccess> RevokeUserAccessAsync(string userId, DateTimeOffset at, Guid? keepSession, CancellationToken ct) => throw Unsupported();
-}
-
-internal sealed partial class SqliteQueryStore
-{
-    public ValueTask<DocumentPage> SearchAsync(SearchQuery query, CancellationToken ct) => throw Unsupported();
 }

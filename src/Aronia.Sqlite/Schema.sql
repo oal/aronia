@@ -1,7 +1,7 @@
 -- Aronia's system schema on SQLite (a spike, docs/plans/sqlite.md): the Postgres schema after its last migration, in
 -- SQLite's terms. UUIDs are lowercase text (so they order as in Postgres and equal the ids inside JSON), timestamps are
 -- UTC text of one fixed width (so they order as text), JSON and arrays are JSON text, booleans are 0 and 1. A unique
--- constraint that treats NULLs as equal in Postgres is a unique index over coalesce(..., '') here. Search has no tables.
+-- constraint that treats NULLs as equal in Postgres is a unique index over coalesce(..., '') here.
 
 CREATE TABLE api_tokens (
     id TEXT NOT NULL,
@@ -256,14 +256,16 @@ CREATE TABLE draft_routes (
     CONSTRAINT draft_routes_site_id_fkey FOREIGN KEY (site_id) REFERENCES sites(id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 
--- Which draft documents the search indexer has seen. The text itself comes with full-text search (docs/plans/sqlite.md, phase 3).
+-- The search documents of draft documents, as search_documents below are of published ones.
 CREATE TABLE draft_search_documents (
+    id INTEGER PRIMARY KEY,
     layer_id TEXT NOT NULL,
     site_id TEXT,
     entry_id TEXT NOT NULL,
     locale TEXT NOT NULL,
     type TEXT NOT NULL,
     indexed_at TEXT NOT NULL,
+    tsv TEXT NOT NULL,
     CONSTRAINT draft_search_documents_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
     CONSTRAINT draft_search_documents_site_id_fkey FOREIGN KEY (site_id) REFERENCES sites(id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
@@ -617,6 +619,22 @@ CREATE TABLE schema_revisions (
     CONSTRAINT schema_revisions_pkey PRIMARY KEY (id)
 ) STRICT;
 
+-- A published document's words (SearchText): tsv as its locale's text-search configuration has them, and words as written,
+-- only where that differs (English).
+CREATE TABLE search_documents (
+    id INTEGER PRIMARY KEY,
+    site_id TEXT,
+    entry_id TEXT NOT NULL,
+    locale TEXT NOT NULL,
+    type TEXT NOT NULL,
+    visibility TEXT DEFAULT 'public' NOT NULL,
+    indexed_at TEXT NOT NULL,
+    tsv TEXT NOT NULL,
+    words TEXT,
+    CONSTRAINT search_documents_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES entries(id) DEFERRABLE INITIALLY DEFERRED,
+    CONSTRAINT search_documents_site_id_fkey FOREIGN KEY (site_id) REFERENCES sites(id) DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
 CREATE TABLE sites (
     id TEXT NOT NULL,
     config_hash TEXT NOT NULL,
@@ -871,6 +889,10 @@ CREATE UNIQUE INDEX changes_key ON changes (changeset_id, entry_id, kind, coales
 CREATE UNIQUE INDEX draft_documents_key ON draft_documents (layer_id, coalesce(site_id, ''), entry_id, locale);
 CREATE UNIQUE INDEX draft_search_documents_key ON draft_search_documents (layer_id, coalesce(site_id, ''), entry_id, locale);
 CREATE INDEX draft_search_documents_entry ON draft_search_documents (entry_id);
+CREATE UNIQUE INDEX search_documents_key ON search_documents (coalesce(site_id, ''), entry_id, locale);
+CREATE INDEX search_documents_entry ON search_documents (entry_id);
+CREATE INDEX search_documents_newest ON search_documents (locale, entry_id, site_id, type);
+CREATE INDEX search_documents_wordless ON search_documents (locale) WHERE words IS NULL;
 CREATE UNIQUE INDEX draft_leases_part ON draft_leases (entry_id, locale, coalesce(changeset_id, ''));
 CREATE UNIQUE INDEX drafts_part_changeset ON drafts (entry_id, locale, coalesce(changeset_id, ''));
 CREATE UNIQUE INDEX published_documents_key ON published_documents (coalesce(site_id, ''), entry_id, locale);
@@ -1006,6 +1028,38 @@ CREATE TRIGGER placements_key_update AFTER UPDATE OF site_id, parent_id, sort_ke
     INSERT INTO deferred_checks SELECT 'sibling', new.entry_id WHERE NOT EXISTS (SELECT 1 FROM deferred_checks WHERE kind = 'sibling' AND id = new.entry_id);
 END;
 
+-- Which search documents have a word. The words are kept once, in the search documents: the triggers are the only writers of these
+-- indexes, in the transaction of what they index (FTS5's integrity-check compares the two, and the tests run it). The words
+-- are ready to look up (SearchText), so the ascii tokenizer only takes them apart at the spaces between them.
+CREATE VIRTUAL TABLE search_index USING fts5(tsv, words, content = 'search_documents', content_rowid = 'id', tokenize = 'ascii');
+
+CREATE TRIGGER search_index_insert AFTER INSERT ON search_documents BEGIN
+    INSERT INTO search_index (rowid, tsv, words) VALUES (new.id, new.tsv, new.words);
+END;
+
+CREATE TRIGGER search_index_delete AFTER DELETE ON search_documents BEGIN
+    INSERT INTO search_index (search_index, rowid, tsv, words) VALUES ('delete', old.id, old.tsv, old.words);
+END;
+
+CREATE TRIGGER search_index_update AFTER UPDATE OF tsv, words ON search_documents WHEN old.tsv IS NOT new.tsv OR old.words IS NOT new.words BEGIN
+    INSERT INTO search_index (search_index, rowid, tsv, words) VALUES ('delete', old.id, old.tsv, old.words);
+    INSERT INTO search_index (rowid, tsv, words) VALUES (new.id, new.tsv, new.words);
+END;
+
+CREATE VIRTUAL TABLE draft_search_index USING fts5(tsv, content = 'draft_search_documents', content_rowid = 'id', tokenize = 'ascii');
+
+CREATE TRIGGER draft_search_index_insert AFTER INSERT ON draft_search_documents BEGIN
+    INSERT INTO draft_search_index (rowid, tsv) VALUES (new.id, new.tsv);
+END;
+
+CREATE TRIGGER draft_search_index_delete AFTER DELETE ON draft_search_documents BEGIN
+    INSERT INTO draft_search_index (draft_search_index, rowid, tsv) VALUES ('delete', old.id, old.tsv);
+END;
+
+CREATE TRIGGER draft_search_index_update AFTER UPDATE OF tsv ON draft_search_documents WHEN old.tsv IS NOT new.tsv BEGIN
+    INSERT INTO draft_search_index (draft_search_index, rowid, tsv) VALUES ('delete', old.id, old.tsv);
+    INSERT INTO draft_search_index (rowid, tsv) VALUES (new.id, new.tsv);
+END;
 
 -- What the planner should expect of a site: rows, then how many share each prefix of the index's columns. Without it SQLite
 -- takes a site or a locale for something few rows share, and reads a whole site where an entry's own index has one row. The
@@ -1017,6 +1071,8 @@ INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES
     ('draft_documents', 'draft_documents_entry', '1000 2'),
     ('draft_documents', 'draft_documents_key', '1000 100 90 2 1'),
     ('draft_documents', 'draft_documents_layer_entry', '1000 100 2'),
+    ('draft_search_documents', 'draft_search_documents_entry', '1000 2'),
+    ('draft_search_documents', 'draft_search_documents_key', '1000 100 90 2 1'),
     ('drafts', 'drafts_changeset', '500 20'),
     ('drafts', 'drafts_part_changeset', '1000 2 2 1'),
     ('entries', 'entries_created', '20000 1 1'),
@@ -1070,6 +1126,10 @@ INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES
     ('routes', 'routes_redirect', '2000 1000 500 1'),
     ('routes', 'routes_source', '200 2'),
     ('routes', 'sqlite_autoindex_routes_1', '25000 1'),
+    ('search_documents', 'search_documents_entry', '20000 2'),
+    ('search_documents', 'search_documents_key', '20000 10000 2 1'),
+    ('search_documents', 'search_documents_newest', '20000 10000 2 1 1'),
+    ('search_documents', 'search_documents_wordless', '10000 10000'),
     ('versions', 'versions_changeset', '10000 50'),
     ('versions', 'versions_checkpoints_created', '50000 2'),
     ('versions', 'versions_entry_history', '200000 10 1 1 1'),

@@ -69,6 +69,8 @@ public sealed class SqliteStorage : IStorage, IDisposable
         _ = SQLitePCL.raw.sqlite3_config(ConfigMemStatus, 0);
     }
 
+    internal SqliteConnections Connections => _connections;
+
     public IWakeSignals Signals => _connections.Signals;
 
     public IQueryStore Query { get; }

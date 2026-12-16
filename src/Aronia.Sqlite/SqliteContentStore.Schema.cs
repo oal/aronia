@@ -129,15 +129,13 @@ internal sealed partial class SqliteContentStore
         return ([.. ids.Take(limit)], ids.Count);
     }
 
-    // Published search documents have no table here yet (docs/plans/sqlite.md, phase 3): it joins these two and
-    // DropSearchDocumentsAsync when it comes.
     public async ValueTask<IReadOnlyList<string>> GetVisibilityValuesNamingAsync(string group, CancellationToken ct) =>
         await ListAsync(
             $"""
             SELECT v FROM (
                 SELECT visibility AS v FROM entries UNION SELECT effective_visibility FROM entries
                 UNION SELECT visibility FROM versions WHERE visibility IS NOT NULL
-                UNION SELECT visibility FROM published_documents UNION SELECT visibility FROM draft_documents
+                UNION SELECT visibility FROM published_documents UNION SELECT visibility FROM draft_documents UNION SELECT visibility FROM search_documents
                 UNION SELECT payload ->> 'visibility' FROM changes WHERE kind = 'visibility'
             ) x WHERE v IS NOT NULL AND {NamesGroup("v")} ORDER BY v
             """,
@@ -152,6 +150,7 @@ internal sealed partial class SqliteContentStore
             "UPDATE versions SET visibility = $2 WHERE visibility = $1",
             "UPDATE published_documents SET visibility = $2 WHERE visibility = $1",
             "UPDATE draft_documents SET visibility = $2 WHERE visibility = $1",
+            "UPDATE search_documents SET visibility = $2 WHERE visibility = $1",
             "UPDATE changes SET payload = json_set(payload, '$.visibility', $2) WHERE kind = 'visibility' AND payload ->> 'visibility' = $1",
         ])
         {
@@ -159,9 +158,14 @@ internal sealed partial class SqliteContentStore
         }
     }
 
-    public async ValueTask DropSearchDocumentsAsync(IReadOnlyCollection<string> types, CancellationToken ct) =>
+    public async ValueTask DropSearchDocumentsAsync(IReadOnlyCollection<string> types, CancellationToken ct)
+    {
         // Indexed again from the documents by the search indexer after schema.applied.
-        await WriteAsync("DELETE FROM draft_search_documents WHERE type IN (SELECT value FROM json_each($1))", ct, Sql.TextArray(types)).ConfigureAwait(false);
+        foreach (var table in (string[])["search_documents", "draft_search_documents"])
+        {
+            await WriteAsync($"DELETE FROM {table} WHERE type IN (SELECT value FROM json_each($1))", ct, Sql.TextArray(types)).ConfigureAwait(false);
+        }
+    }
 
     public async ValueTask RenameTokenGroupAsync(string from, string to, CancellationToken ct) =>
         await WriteAsync(

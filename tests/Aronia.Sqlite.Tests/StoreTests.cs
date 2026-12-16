@@ -100,6 +100,64 @@ public sealed class StoreTests
     }
 
     [Fact]
+    public async Task A_claim_that_is_taken_fails_at_once_inside_a_session_that_has_the_right_to_write()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var (claimed, release) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var holder = Task.Run(async () =>
+        {
+            await using var session = (SqliteSession)await host.Storage.BeginAsync(Ct);
+            await session.ClaimAsync("consumer:one", Ct);
+            claimed.SetResult();
+            await release.Task;
+        }, Ct);
+        await claimed.Task;
+
+        await using (var outer = (SqliteSession)await host.Storage.BeginAsync(Ct))
+        {
+            await outer.BecomeWriterAsync(Ct);
+            await using var inner = (SqliteSession)await host.Storage.BeginAsync(Ct);
+            var failure = await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() => inner.ClaimAsync("consumer:one", Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct));
+            Assert.Equal(5, failure.SqliteErrorCode);
+        }
+        release.SetResult();
+        await holder;
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task A_write_that_relied_on_a_users_access_fails_once_that_has_changed(bool changes, bool fails)
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var (relied, changed) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var writer = Task.Run(async () =>
+        {
+            await using var session = (SqliteSession)await host.Storage.BeginAsync(Ct);
+            await session.Identity.LockUserAccessAsync("kari", exclusive: false, Ct);
+            relied.SetResult();
+            await changed.Task;
+            await session.BecomeWriterAsync(Ct);
+            await session.CommitAsync(Ct);
+        }, Ct);
+        await relied.Task;
+        // The one who changes it doesn't wait for those who rely on it: they find out when they come to write.
+        await Task.Run(async () =>
+        {
+            await using var session = (SqliteSession)await host.Storage.BeginAsync(Ct);
+            await session.Identity.LockUserAccessAsync("kari", exclusive: true, Ct);
+            if (changes)
+            {
+                await session.CommitAsync(Ct);
+            }
+        }, Ct).WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        changed.SetResult();
+        var failure = await Record.ExceptionAsync(() => writer.WaitAsync(TimeSpan.FromSeconds(5), Ct));
+        Assert.Equal(fails, failure is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: 5 });
+        Assert.Equal(fails, failure is not null);
+    }
+
+    [Fact]
     public async Task Where_used_pages_follow_their_index()
     {
         await using var host = await SqliteHost.StartAsync();

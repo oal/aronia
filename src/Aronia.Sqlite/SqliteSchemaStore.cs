@@ -81,11 +81,22 @@ internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteCon
         content.TouchFindKeyTreeTypes(changed);
     }
 
+    /// <summary>The text-search configuration of each language, by Postgres's names: a language without one is <c>simple</c> (<see cref="SearchText"/>).</summary>
+    private static readonly Dictionary<string, string> FtsConfigs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["ar"] = "arabic", ["hy"] = "armenian", ["eu"] = "basque", ["ca"] = "catalan", ["da"] = "danish", ["nl"] = "dutch", ["en"] = "english",
+        ["fi"] = "finnish", ["fr"] = "french", ["de"] = "german", ["el"] = "greek", ["hi"] = "hindi", ["hu"] = "hungarian", ["id"] = "indonesian",
+        ["ga"] = "irish", ["it"] = "italian", ["lt"] = "lithuanian", ["ne"] = "nepali", ["nb"] = "norwegian", ["nn"] = "norwegian", ["no"] = "norwegian",
+        ["pt"] = "portuguese", ["ro"] = "romanian", ["ru"] = "russian", ["sr"] = "serbian", ["es"] = "spanish", ["sv"] = "swedish", ["ta"] = "tamil",
+        ["tr"] = "turkish", ["yi"] = "yiddish",
+    };
+
     public async ValueTask UpsertLocalesAsync(IReadOnlyList<string> locales, CancellationToken ct)
     {
         foreach (var locale in locales)
         {
-            await ExecuteAsync("INSERT INTO locales (code) VALUES ($1) ON CONFLICT (code) DO NOTHING", ct, Sql.Text(locale)).ConfigureAwait(false);
+            await ExecuteAsync("INSERT INTO locales (code, fts_config) VALUES ($1, $2) ON CONFLICT (code) DO NOTHING", ct, Sql.Text(locale),
+                Sql.Text(FtsConfigs.GetValueOrDefault(locale.Split('-', '_')[0], SearchText.Simple))).ConfigureAwait(false);
         }
     }
 

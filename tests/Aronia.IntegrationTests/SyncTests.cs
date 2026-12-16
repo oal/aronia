@@ -8,6 +8,7 @@ using Aronia.Operations.Tokens;
 using Aronia.Problems;
 using Aronia.Sync;
 using Aronia.AspNetCore;
+using Aronia.TestStorage;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -456,8 +457,7 @@ public sealed class SyncTests : IDisposable
         await flaky.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         var reset = target.Authoring.PostJson("system/reset", null);
         var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (await Database.ScalarAsync(target,
-                   "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())") == 0)
+        while (!await TestDb.WaitsForLockAsync(target))
         {
             Assert.False(reset.IsCompleted, "the reset waits for the pull in flight");
             Assert.True(DateTime.UtcNow < deadline, "the reset waits for the pull's source lock");
@@ -475,6 +475,42 @@ public sealed class SyncTests : IDisposable
             Assert.Equal(0, await Database.ScalarAsync(target, $"SELECT count(*) FROM aronia.{table}"));
         }
         Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        (await target.Query.GetJson($"entries/{author}?site=docs")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Writes_commit_while_a_pull_waits_for_its_source_and_another_pull_waits_its_turn()
+    {
+        await using var source = await SourceAsync();
+        var author = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
+        await WaitForFeedAsync(source, items => Shows(items, author));
+        var flaky = new FlakySource { Hold = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        await using var target = await TargetAsync(source, flaky: flaky);
+
+        var pull = target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" });
+        await flaky.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        // The same person's writes, and a publish, go on meanwhile.
+        var made = await Entries.CreateAndPublishAsync(target, Entries.Author("Nora")).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        (await target.Query.GetJson($"entries/{made}?site=docs")).Expect(HttpStatusCode.OK);
+        Assert.False(pull.IsCompleted);
+
+        var second = target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" });
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!await TestDb.WaitsForLockAsync(target))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "the second pull waits for the first one's source lock");
+            await Task.Delay(20, Ct);
+        }
+        // Nor does one that waits its turn stop anyone.
+        await Entries.CreateAndPublishAsync(target, Entries.Author("Ola")).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        Assert.False(second.IsCompleted);
+        Assert.Equal(1, flaky.FeedReads);
+
+        flaky.Hold.SetResult();
+        Assert.Equal("pulled", (string?)(await pull).Expect(HttpStatusCode.OK).Json["step"]);
+        // It went on from what the first one wrote: the changeset read to the feed's end, which it publishes.
+        Assert.Equal("published", (string?)(await second).Expect(HttpStatusCode.OK).Json["step"]);
+        Assert.Equal(1, flaky.FeedReads);
         (await target.Query.GetJson($"entries/{author}?site=docs")).Expect(HttpStatusCode.OK);
     }
 
@@ -918,7 +954,11 @@ public sealed class SyncTests : IDisposable
         /// <summary>Set once a read of the feed waits for <see cref="Hold"/>.</summary>
         public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        /// <summary>How many times the feed was read.</summary>
+        public int FeedReads => _reads;
+
         private int _opened;
+        private int _reads;
 
         public ISyncSourceClient Wrap(ISyncSourceClient inner) => new Client(this, inner);
 
@@ -926,6 +966,7 @@ public sealed class SyncTests : IDisposable
         {
             public async ValueTask<SyncChanges> GetChangesAsync(string source, string? since, int limit, bool scrub, CancellationToken cancellationToken, IReadOnlyList<Guid>? entries = null)
             {
+                Interlocked.Increment(ref owner._reads);
                 if (owner.Hold is { } hold)
                 {
                     owner.Reached.TrySetResult();

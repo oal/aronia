@@ -29,6 +29,7 @@ internal sealed partial class SqliteContentStore
         {
             await WriteAsync("UPDATE entries SET effective_visibility = $2 WHERE id = $1", ct, Sql.Uuid(entry), Sql.Text(visibility)).ConfigureAwait(false);
             await WriteAsync("UPDATE published_documents SET visibility = $2 WHERE entry_id = $1 AND visibility <> $2", ct, Sql.Uuid(entry), Sql.Text(visibility)).ConfigureAwait(false);
+            await WriteAsync("UPDATE search_documents SET visibility = $2 WHERE entry_id = $1 AND visibility <> $2", ct, Sql.Uuid(entry), Sql.Text(visibility)).ConfigureAwait(false);
         }
     }
 
@@ -88,6 +89,7 @@ internal sealed partial class SqliteContentStore
                 OR EXISTS (SELECT 1 FROM published_documents WHERE entry_id = $1)
                 OR EXISTS (SELECT 1 FROM placements WHERE entry_id = $1 OR parent_id = $1)
                 OR EXISTS (SELECT 1 FROM routes WHERE entry_id = $1 OR anchor_entry_id = $1 OR source_entry_id = $1)
+                OR EXISTS (SELECT 1 FROM search_documents WHERE entry_id = $1)
                 OR EXISTS (SELECT 1 FROM reference_index WHERE NOT draft AND (from_entry_id = $1 OR to_entry_id = $1))
                 OR EXISTS (SELECT 1 FROM drafts WHERE parent_id = $1 AND entry_id <> $1)
                 OR EXISTS (SELECT 1 FROM draft_places WHERE parent_id = $1 AND entry_id <> $1)
@@ -317,7 +319,7 @@ internal sealed partial class SqliteContentStore
 
     private static readonly string[] ContentTables =
     [
-        "draft_leases", "reference_index", "draft_search_documents", "draft_routes", "draft_documents", "changeset_reviews", "changeset_authors", "changes",
+        "draft_leases", "reference_index", "search_documents", "draft_search_documents", "draft_routes", "draft_documents", "changeset_reviews", "changeset_authors", "changes",
         "published_documents", "routes", "placements", "draft_places", "drafts", "versions", "parts", "entry_find_keys", "entries", "changesets", "events", "runs",
         "content_migrations", "idempotency_keys", "consumers", "handler_failures", "deferred_checks",
     ];

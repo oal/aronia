@@ -83,8 +83,9 @@ public sealed class M11CFixTests
         Assert.DoesNotContain(hits, h => (string?)h!["entry"]!["id"] == other);
 
         // A row the indexer writes while the entry is being removed goes with it (the foreign key's cascade).
-        Assert.Equal("c", await Database.ScalarTextAsync(host,
-            "SELECT confdeltype::text FROM pg_constraint WHERE conname = 'draft_search_documents_entry_id_fkey' AND connamespace = 'aronia'::regnamespace"));
+        Assert.Equal("c", await Database.ScalarTextAsync(host, TestDb.Either(
+            "SELECT confdeltype::text FROM pg_constraint WHERE conname = 'draft_search_documents_entry_id_fkey' AND connamespace = 'aronia'::regnamespace",
+            "SELECT CASE on_delete WHEN 'CASCADE' THEN 'c' ELSE on_delete END FROM pragma_foreign_key_list('draft_search_documents') WHERE \"table\" = 'entries'")));
     }
 
     /// <summary>

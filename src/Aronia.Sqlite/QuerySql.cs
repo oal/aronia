@@ -229,7 +229,7 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
             "nin" => $"NOT coalesce({In(e, Sql.Jsonb(Array(c.Values)))}, false)",
             "exists" => (bool)c.Values[0]! ? $"{e} IS NOT NULL" : $"{e} IS NULL",
             "startsWith" => StartsWith(e, (string?)c.Values[0] ?? ""),
-            "match" => throw new NotSupportedException("The match operator isn't written for SQLite yet (docs/plans/sqlite.md)."),
+            "match" => $"text_matches({e}, (SELECT l.fts_config FROM locales l WHERE l.code = d.locale), {Param(Sql.Text((string?)c.Values[0]))})",
             _ => $"{e} {Operator(c.Operator)} {Json(c.Values[0])}",
         };
     }

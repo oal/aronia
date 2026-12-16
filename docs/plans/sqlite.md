@@ -1,6 +1,6 @@
 # SQLite storage: plan and spike results
 
-Status: **spike, phases 1 and 2 done and phase 3 begun on the branch `spike/sqlite-storage`**, not merged. Nothing here is a promise to users, and the
+Status: **spike, phases 1 to 3 done on the branch `spike/sqlite-storage`**, not merged. Nothing here is a promise to users, and the
 [spec](../spec/01-vision-scope.md) still says Postgres is the platform. If the full provider is wanted, the decision needs an
 ADR (it changes principle 10 of [01 Vision and scope](../spec/01-vision-scope.md)).
 
@@ -34,16 +34,15 @@ suites a second provider would drift from the first unnoticed.
 ## What was built
 
 `src/Aronia.Sqlite` (not packed) implements `IStorage` with its own SQL. There is no shared dialect layer, and no ORM
-(ADR 0009). About 340 of the storage contract's 425 methods are written; the other 85 throw `NotSupportedException` with
+(ADR 0009). About 350 of the storage contract's 425 methods are written; the other 72, all in identity, throw `NotSupportedException` with
 the method's name (`Unsupported.cs`). Written: migration, schema apply and restart, seed, drafts, publishing, moves,
 anchors, redirects, changesets, unpublish, delete and restore, the Query API's listings, resolve, tree, breadcrumbs,
 references and routes (through a preview stack too), GraphQL, event handlers with the jobs they queue, and since phase 2
 runs and chunked plans, schema plans with their approvals, history, where-used pages, and all of `entries.find`. From phase 3:
-uploads and their collector, transforms and their queue, jobs, webhooks and deliveries, retention, throttle counters, and
-restored mode with adopting.
+uploads and their collector, transforms and their queue, jobs, webhooks and deliveries, retention, throttle counters,
+restored mode with adopting, environment sync, and [full-text search](#search).
 
-Not written, and failing when used: search, identity (users, sign-in, connections), sync. Much of
-the admin therefore doesn't work on it.
+Not written, and failing when used: identity (users, sign-in, connections). Much of the admin therefore doesn't work on it.
 
 To try it, with the sample host (also how the numbers below were made):
 
@@ -106,20 +105,19 @@ where they differ in more than spelling.
 | Suite | On Postgres | On SQLite |
 | --- | --- | --- |
 | Property | 15 of 15, 38 s | 15 of 15, 30 s |
-| Integration | 1 106 of 1 106 (13 skipped), 106 s | 851 pass, 255 fail, 84 s (after phase 1: 647 pass, after phase 2: 770) |
+| Integration | 1 107 of 1 107 (13 skipped), 103 s | 898 pass, 209 fail, 89 s (after phase 1: 647 pass, after phase 2: 770) |
 | Razor | 87 of 87 | 82 of 87 |
-| CLI | 53 of 53 | 42 of 46; the seven browser sign-in tests wait for sign-in methods that aren't written |
+| CLI | 53 of 53 | 43 of 46; the seven browser sign-in tests wait for sign-in methods that aren't written |
 
-**Why the 255 fail** (read one by one after the files, jobs and webhooks of phase 3). None of them is left to what is written:
+**Why the 209 fail** (read one by one after phase 3). None of them is left to what is written:
 
-- 119 need identity (phase 4), 26 sync and 21 search (the rest of phase 3), and 50 are the assistant's, whose usage table is
-  written for Postgres.
-- 39 are about Postgres itself: the EF Core bridge (11), its query plans and indexes, its migrations, locks held by a second
+- 119 need identity (phase 4), and 50 are the assistant's, whose usage table is written for Postgres. No search or sync test is among the rest.
+- 40 are about Postgres itself: the EF Core bridge (11), its query plans and indexes, its migrations, locks held by a second
   writer, `pg_terminate_backend`, a TCP proxy in front of the server. Where the rule matters here too, `tests/Aronia.Sqlite.Tests`
   has a test of its own: sort keys and paths checked at commit, unique rules, claims that wait, a blob referenced by a write that
-  hasn't committed, and the indexes that listings and workers read.
+  hasn't committed, the full-text indexes against their documents, and the indexes that listings and workers read.
 
-In Razor, all five need a second process on the database. In CLI, three need unwritten methods and one Postgres' connection
+In Razor, all five need a second process on the database. In CLI, two need unwritten methods and one Postgres' connection
 limit.
 
 **The contract holds where it is written.** The property suite's draft, changeset, scheduling, lease, route and move
@@ -142,7 +140,6 @@ Known and left for the phase that meets them:
   outer session keeps the right to write.
 - An operation that does slow work outside the database holds up every other writer meanwhile, where on Postgres it holds its own
   rows. `uploads.create` puts the file in the blob store after it recorded the blob (a file on disk is quick, a bucket isn't).
-  `webhooks.test` waits for the receiver, up to the webhooks' timeout, when a user runs it: a user's write takes the access lock first.
   `users.invite` and `users.recover` send their email before they commit (phase 4). The workers don't: deliveries, renders, the blob
   collector and the recovery emails commit first. A site's event handler that writes or queues a job and then calls out does the same
   harm.
@@ -177,8 +174,8 @@ build before looking here.
 | | |
 | --- | --- |
 | More than one host process | One process owns the file. No replicas, no separate worker, no site-only host. The spike doesn't enforce this yet |
-| Vector search | No pgvector. Full-text search stays (FTS5, phase 3) |
-| Stemming outside English | FTS5 stems English only: a Norwegian search finds the word as written, and prefixes |
+| Vector search | No pgvector. Full-text search stays ([below](#search)) |
+| Stemming outside English | A Norwegian search finds a word as written and the longer words it begins: "sykkel" finds "sykkelen", but "sykler" or "syklene" doesn't find "sykkel" |
 | Writes at the same time | They queue, in the process. A long publish makes other writers wait, though never readers |
 | Fast filters on list and reference-list fields | No index into JSON arrays: these read all of a type's documents (about 23 ms for 10 000 in a separate probe) |
 | Sorting titles by language | Titles sort by code point: `å` comes before `æ` and `ø`. A collation of our own could fix it |
@@ -215,6 +212,16 @@ What Postgres claims with `FOR UPDATE SKIP LOCKED` (runs, deliveries) is claimed
 survives a killed process is the lease in the row, on both. The collector's `FOR KEY SHARE` became the right to write, taken when
 the blobs a write names are looked up. A request for a cached image and a webhook's document warning look before they write, so
 an image waits for an editor at most once an hour, when its last use is written down.
+
+A lock that is held while something slow happens is never the right to write:
+
+- A sync pull holds its source's lock while it reads the source over HTTP. Here that is a claim in the process, so another pull
+  of that source waits and every editor goes on. Waiting for a claim gives up the right to write. A session inside one that
+  has that right can't give it up, so it fails at once, as after a deadlock.
+- A user's write takes the user's access lock, shared, before anything else. Here it notes which change of that access it
+  counts on and waits for nobody. If the access has changed by the time the session comes to write, the session fails as after a
+  deadlock and the operation runs again, with the access as it is now. Otherwise each write by a user would be the writer from its start,
+  also while `webhooks.test` waits for a receiver or a pull for its source.
 
 ### Schema
 
@@ -257,10 +264,48 @@ Still growing with the site: sorting by title, `createdAt` or `updatedAt` (no in
 locale is found before sorting, as on Postgres), filters on list fields, an exact count, and a large subtree whose pages all come
 late in the order.
 
+### Search
+
+FTS5 (compiled into the native library we reference) keeps only which search document has which words. Everything that reads
+text is C#: `SearchText` takes a text apart and stems it, `SearchTerms` reads a query as `websearch_to_tsquery` does, ranks and excerpts. So
+the index, a preview stack's drafts (analysed when read), snippets and the `match` operator agree, and a query never reaches FTS5 as its
+own syntax: it is a parameter of quoted words.
+
+- **The index can't drift unseen.** It is an external-content table, so the words are stored once. Triggers on the search documents are
+  its only writers, in the same transaction. FTS5's integrity check compares the two after every step of the property
+  programs and in `SearchTests`, which also shows that the check notices a row that went past the triggers.
+- **Rank** is Postgres's `ts_rank_cd` written again (A 1.0, B 0.4, C 0.2, D 0.1), best first, then by id. FTS5's `bm25` wasn't used: it counts
+  every document, so a rank, and the cursor made from it, would say something of documents the reader may not see.
+- **English** is stemmed by our own Porter2, which gave the stem Postgres 18 gives for each of 455 249 words. FTS5's `porter` is
+  the older algorithm. Stop words are Postgres's.
+- **Other languages aren't stemmed.** A single word of four letters or more, without quotes or a `-` before it, also finds the
+  words it begins. It finds too much at times ("bank" finds "bankett") and misses forms that don't begin with it ("bøker" doesn't find
+  "bok"). Stop words count like any word. A Snowball stemmer for Norwegian would be about as long as the English one or shorter, and can be checked
+  against Postgres in the same way; raising `SearchText.Version` then builds every site's search documents again.
+- **Letters with diacritics** are letters of their own, as on Postgres: "a" doesn't find "å", nor "cafe" "café".
+- **Other differences:** an address, a file name or a hyphenated word is its separate words (Postgres also has it whole); text that looks like a tag (`<App>`)
+  can be found; a phrase matches its stop words too, where Postgres only counts their places; text split by formatting inside a word is one word.
+
+As on Postgres, the newest 1 000 matches are ranked. Many matches are found by walking the locale's search documents from the newest, few by
+looking them up. On 40 000 pages of 200 words in one process (`ARONIA_PERF=1` on `SearchTests.Search_benchmark`), p50 in ms, with a page of 20 hits from the
+Query API's search and 50 from `entries.search`, snippets included:
+
+| Query | Search | `entries.search` |
+| --- | --- | --- |
+| a word one page has | 0.1 | 0.1 |
+| a word one page in 100 has | 9 | 9 |
+| a word every page has | 22 | 25 |
+| two words every page has | 23 | 30 |
+| a phrase eight pages have | 1.0 | 1.6 |
+| the beginning of a word every page has, as someone types | 19 | – |
+
+Building the search documents of those pages takes 9 s, 50 entries at a time, so editors get their turn in between. `match` reads the text of every
+document the rest of a filter leaves, as it does on Postgres without an index.
+
 ## Plan
 
-Each phase ends with its part of the existing suites green on SQLite. 85 of about 425 storage methods are still to write: 11 for
-sync, 72 in identity and two for search.
+Each phase ends with its part of the existing suites green on SQLite. 72 of about 425 storage methods are still to write, all in
+identity.
 
 1. **Both storages under one test suite. Done.** `AroniaTestHost` takes a storage, chosen with an environment variable; helpers
    that run Postgres SQL get a counterpart or mark their test Postgres only. Run the integration and property suites on
@@ -268,11 +313,12 @@ sync, 72 in identity and two for search.
    important one: it checks invariants after random programs, in order and concurrently.
 2. **Content, complete. Done** (the rest of the content, schema, event, operation and query methods): preview stacks and their overlay, history,
    where-used, runs, chunked plans, schema plans with expand and contract, all of `entries.find`.
-3. **Platform**: webhooks, jobs, uploads and assets, retention and throttle counters (**done**), then sync, and search on FTS5
-   for published and draft documents. A sync pull holds its source's lock while it reads the source over HTTP: here that lock
-   must be a claim in the process that waits, never the right to write, or every editor waits for another site's network.
+3. **Platform. Done:** webhooks, jobs, uploads and assets, retention and throttle counters, sync, and search on FTS5 for
+   published and draft documents.
 4. **Identity**: users, passkeys, the OAuth server, connections, approvals. Mostly plain statements; those in the spike
    moved over with few changes.
+   A user's shared access lock keeps nobody waiting here: a session that comes to write after the access changed fails as
+   transient. Each path outside the operation executor that takes it (the OAuth server's) must try again or give it a typed answer.
 5. **Ready to offer:** a lock that refuses a second process, versioned migrations, `aronia backup`, a guard for settings
    that need Postgres (roles, vector search), `doctor`, `dotnet new aronia --storage sqlite`, the E2E, stress and upgrade
    harnesses on it, a test on a machine with 256 MB and a power-loss test, the spec, the glossary and the ADR.
