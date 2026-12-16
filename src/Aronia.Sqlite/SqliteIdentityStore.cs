@@ -105,4 +105,20 @@ internal sealed partial class SqliteIdentityStore(SqliteSession session) : Sqlit
     public async ValueTask<DateTimeOffset?> GetInvitationExpiryAsync(string userId, CancellationToken ct) =>
         (await ListAsync("SELECT max(expires_at) FROM user_links WHERE user_id = $1 AND kind = 'invitation' AND used_at IS NULL", r => r.GetTimeOrNull(0), ct,
             Sql.Text(userId)).ConfigureAwait(false))[0];
+
+    private const string LinkColumns = "token_hash, kind, user_id, email, created_at, expires_at, used_at, created_by, local_developer";
+
+    private static UserLinkRow MapLink(SqliteDataReader r) =>
+        new(r.GetBytes(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetTime(4), r.GetTime(5), r.GetTimeOrNull(6), r.IsDBNull(7) ? null : r.GetActor(7))
+        {
+            LocalDeveloper = r.GetBoolean(8),
+        };
+
+    public async ValueTask<(IReadOnlyList<UserGrantRow> Grants, IReadOnlyList<UserLinkRow> Invitations)> GetLocalDeveloperLeftoversAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        var grants = await ListAsync($"SELECT {RoleGrantColumns} FROM grants WHERE local_developer ORDER BY user_id, role, source", MapRoleGrant, ct).ConfigureAwait(false);
+        var links = await ListAsync($"SELECT {LinkColumns} FROM user_links WHERE local_developer AND kind = 'invitation' AND used_at IS NULL AND expires_at > $1 ORDER BY email",
+            MapLink, ct, Sql.Time(now)).ConfigureAwait(false);
+        return (grants, links);
+    }
 }

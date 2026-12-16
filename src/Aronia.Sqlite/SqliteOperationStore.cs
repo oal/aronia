@@ -99,4 +99,8 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
             Sql.Time(row.CreatedAt), Sql.Time(row.ExpiresAt)).ConfigureAwait(false);
         return inserted == 1;
     }
+
+    public async ValueTask<IReadOnlyList<byte[]>> RevokeTokenAsync(Guid id, DateTimeOffset at, CancellationToken ct) =>
+        await WriteListAsync("UPDATE api_tokens SET revoked_at = $2 WHERE (id = $1 OR details ->> 'parent' = $1) AND revoked_at IS NULL RETURNING token_hash",
+            r => r.GetBytes(0), ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
 }

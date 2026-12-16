@@ -34,12 +34,12 @@ suites a second provider would drift from the first unnoticed.
 ## What was built
 
 `src/Aronia.Sqlite` (not packed) implements `IStorage` with its own SQL. There is no shared dialect layer, and no ORM
-(ADR 0009). About 170 of the storage contract's 425 methods are written; the other 254 throw `NotSupportedException` with
+(ADR 0009). About 240 of the storage contract's 425 methods are written; the other 184 throw `NotSupportedException` with
 the method's name (`Unsupported.cs`). Written: migration, schema apply and restart, seed, drafts, publishing, moves,
 anchors, redirects, changesets, unpublish, delete and restore, the Query API's listings, resolve, tree, breadcrumbs,
-references and routes, and event handlers with the jobs they queue.
+references and routes (through a preview stack too), GraphQL, and event handlers with the jobs they queue.
 
-Not written, and failing when used: search, GraphQL beyond what the listings give (untested), preview stacks, identity
+Not written, and failing when used: search, identity
 (users, sign-in, connections), assets and uploads, runs and chunked plans, webhooks' deliveries, jobs' pages, sync, where-used
 pages and history's pruning. Much of the admin therefore doesn't work on it.
 
@@ -103,15 +103,15 @@ where they differ in more than spelling.
 
 | Suite | On Postgres | On SQLite |
 | --- | --- | --- |
-| Property | 15 of 15, 38 s | 10 of 15, 28 s; the other five read preview stacks, which aren't written |
-| Integration | 1 105 of 1 105 (13 skipped), 102 s | 539 pass, 566 fail, 78 s |
+| Property | 15 of 15, 38 s | 15 of 15, 30 s |
+| Integration | 1 106 of 1 106 (13 skipped), 103 s | 647 pass, 459 fail, 80 s (before preview stacks: 539 pass, 566 fail) |
 | Razor | 87 of 87 | 67 of 87 |
 | CLI | 53 of 53 | 23 of 46; the seven browser sign-in tests wait for sign-in methods that aren't written |
 
-**Why the 566 fail.** 401 stop at a storage method that isn't written and says its name. Most of the rest do too, less directly (the
+**Why the 459 fail.** About 310 stop at a storage method that isn't written and says its name. Most of the rest do too, less directly (the
 assistant's 50 tests need its usage table, the image tests the file methods). Read one by one at an earlier run, 31 of the
 suite's tests were about Postgres itself (3 %), 24 needed their own SQL translated, and 3 showed a real difference. More
-of each can appear as methods are written and tests get further; the 211 unwritten methods still hide what is behind them.
+of each can appear as methods are written and tests get further; the 184 unwritten methods still hide what is behind them.
 
 **The contract holds where it is written.** The property suite's draft, changeset, scheduling, lease, route and move
 programs pass at 300 iterations, and the concurrent ones passed ten runs at 300 (seven before the last fixes, three after): every round of simultaneous writes
@@ -132,6 +132,23 @@ Known and left for the phase that meets them:
   places weren't audited.
 - One bug isn't SQLite's. With `ARONIA_PROPERTY_SEED=1eS0rgbKzxn1` and `ARONIA_PROPERTY_ITERATIONS=1`,
   `Routes_hold_on_a_site_with_a_host_per_locale` fails on Postgres as well: two pages get the same fallback route.
+
+### A crash that belongs to the runtime build
+
+A short suite on SQLite sometimes died at its start with "Internal CLR error (0x80131506)" in the runtime's own method
+invocation. Repeated runs of the Razor suite, eight at a time, on a Linux distribution's own build of .NET 10.0.16 and on
+Microsoft's build of the same version:
+
+| Runtime | Storage | Runs | Crashes |
+| --- | --- | --- | --- |
+| the distribution's | SQLite | 1020 | 24 |
+| the distribution's | Postgres | 200 | 0 |
+| Microsoft's | SQLite | 500 | 0 |
+
+In eight dumps no thread was in SQLite or in this provider. Turning the native library's memory setting back on didn't
+remove the crash (3 of 240). So it looks like a fault in that runtime build, which SQLite's quick start reaches and the wait for a
+Postgres container hides; its cause inside the runtime isn't known. If a run dies this way, run it again on Microsoft's
+build before looking here.
 
 ## What a SQLite site gives up
 
@@ -185,11 +202,11 @@ taken out once to see the tests notice: without the check two fail, and without 
 
 A field is `doc -> 'fields' ->> 'key'`, and the schema plan indexes the same expression. A statement costs microseconds in
 the process, so what Postgres does in one large statement to save round trips (the tree walk, breadcrumbs, references) is
-a C# loop here: the 280-line tree statement became a 130-line class (published trees only so far).
+a C# loop here: the 280-line tree statement became a 130-line class (since grown to read preview stacks too).
 
 ## Plan
 
-Each phase ends with its part of the existing suites green on SQLite. 211 of about 425 storage methods are still to write,
+Each phase ends with its part of the existing suites green on SQLite. 184 of about 425 storage methods are still to write,
 over half of them in platform and identity.
 
 1. **Both storages under one test suite. Done.** `AroniaTestHost` takes a storage, chosen with an environment variable; helpers

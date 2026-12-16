@@ -268,4 +268,119 @@ internal sealed partial class SqliteContentStore
     public async ValueTask DeleteLeaseAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken ct) =>
         await WriteAsync("DELETE FROM draft_leases WHERE entry_id = $1 AND locale = $2 AND changeset_id IS $3", ct,
             Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(changesetId)).ConfigureAwait(false);
+
+    public async ValueTask<int> CountAgentChangesetsAsync(string ownerKey, CancellationToken ct) =>
+        (await ListAsync("SELECT count(*) FROM changesets WHERE kind = 'agent' AND owner_key = $1", r => r.GetInt32(0), ct, Sql.Text(ownerKey)).ConfigureAwait(false))[0];
+
+    public async ValueTask<ChangesetRow> EnsureAgentChangesetAsync(ChangesetRow create, CancellationToken ct)
+    {
+        const string live = "kind = 'agent' AND state IN ('open', 'in_review', 'approved')";
+        await WriteAsync($"INSERT INTO changesets ({ChangesetColumns}) VALUES ({ChangesetValues}) ON CONFLICT (owner_key) WHERE {live} DO NOTHING",
+            ct, ChangesetParameters(create)).ConfigureAwait(false);
+        return await SingleAsync($"SELECT {ChangesetColumns} FROM changesets WHERE {live} AND owner_key = $1", MapChangeset, ct, Sql.Text(create.OwnerKey)).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("The agent's changeset disappeared while it was being created.");
+    }
+
+    public async ValueTask<IReadOnlyList<Guid>> GetApprovedWithVoidedApprovalsAsync(CancellationToken ct) =>
+        await ListAsync("""
+            SELECT c.id FROM changesets c
+            WHERE c.state = 'approved'
+              AND EXISTS (SELECT 1 FROM changeset_reviews r WHERE r.changeset_id = c.id AND r.kind = 'approved' AND r.voided_at IS NOT NULL)
+              AND NOT EXISTS (SELECT 1 FROM changeset_reviews r WHERE r.changeset_id = c.id AND r.kind = 'approved' AND r.voided_at IS NULL
+                  AND r.seq > coalesce((SELECT max(x.seq) FROM changeset_reviews x WHERE x.changeset_id = c.id AND x.kind IN ('rejected', 'dropped')), 0))
+            ORDER BY c.id
+            """, r => r.GetGuid(0), ct).ConfigureAwait(false);
+
+    public ValueTask<IReadOnlyList<ChangesetReviewRow>> VoidRevokedApprovalsAsync(DateTimeOffset at, CancellationToken ct) =>
+        VoidApprovalsAsync("actor ->> 'tokenId' IN (SELECT id FROM api_tokens WHERE revoked_at IS NOT NULL)", at, ct);
+
+    public ValueTask<IReadOnlyList<ChangesetReviewRow>> VoidLocalDeveloperApprovalsAsync(DateTimeOffset at, CancellationToken ct) =>
+        VoidApprovalsAsync("actor ->> 'id' = $2", at, ct, Sql.Text(Aronia.Operations.Actor.LocalDeveloperId));
+
+    private async ValueTask<IReadOnlyList<ChangesetReviewRow>> VoidApprovalsAsync(string whose, DateTimeOffset at, CancellationToken ct, params SqliteParameter[] more) =>
+        await WriteListAsync($"""
+            UPDATE changeset_reviews SET voided_at = $1
+            WHERE kind = 'approved' AND voided_at IS NULL AND {whose}
+              AND changeset_id IN (SELECT id FROM changesets WHERE state NOT IN ('published', 'abandoned'))
+            RETURNING {ReviewSelect}
+            """, MapReview, ct, [Sql.Time(at), .. more]).ConfigureAwait(false);
+
+    public async ValueTask<bool> HasStoredFieldAsync(string type, string key, CancellationToken ct) =>
+        (await ListAsync(
+            """
+            SELECT EXISTS (SELECT 1 FROM entries e CROSS JOIN versions v ON v.entry_id = e.id WHERE e.type = $1 AND v.data -> $2 IS NOT NULL)
+                OR EXISTS (SELECT 1 FROM entries e CROSS JOIN drafts d ON d.entry_id = e.id WHERE e.type = $1 AND d.data -> $2 IS NOT NULL)
+            """, r => r.GetBoolean(0), ct, Sql.Text(type), Sql.Text(key)).ConfigureAwait(false))[0];
+
+    public async ValueTask<(long Entries, long LastEvent, long Events)> GetResetStateAsync(bool lockForReset, CancellationToken ct)
+    {
+        if (lockForReset)
+        {
+            await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        }
+        return (await ListAsync("SELECT (SELECT count(*) FROM entries), (SELECT coalesce(max(position), 0) FROM events), (SELECT count(*) FROM events)",
+            r => (r.GetInt64(0), r.GetInt64(1), r.GetInt64(2)), ct).ConfigureAwait(false))[0];
+    }
+
+    private static readonly string[] ContentTables =
+    [
+        "draft_leases", "reference_index", "draft_search_documents", "draft_routes", "draft_documents", "changeset_reviews", "changeset_authors", "changes",
+        "published_documents", "routes", "placements", "draft_places", "drafts", "versions", "parts", "entry_find_keys", "entries", "changesets", "events", "runs",
+        "content_migrations", "idempotency_keys", "consumers", "handler_failures", "deferred_checks",
+    ];
+
+    public async ValueTask<long> ResetContentAsync(CancellationToken ct)
+    {
+        var entries = (await GetResetStateAsync(lockForReset: true, ct).ConfigureAwait(false)).Entries;
+        foreach (var table in ContentTables)
+        {
+            await WriteAsync($"DELETE FROM {table}", ct).ConfigureAwait(false);
+        }
+        _findKeysTouched.Clear();
+        _findKeyTitlesTouched.Clear();
+        _findKeySitesTouched.Clear();
+        _findKeyTreeTypesTouched.Clear();
+        return entries;
+    }
+
+    /// <summary>
+    /// Entries of a scope. Live: the invariant part is published, and for an entry with variants at least one of them; an
+    /// entry with no variant parts is one of a type without variants.
+    /// </summary>
+    private static string ScopeSql(EntryScope scope) => scope switch
+    {
+        EntryScope.Live => """
+            e.lifecycle = 'active' AND e.created_in IS NULL AND EXISTS (SELECT 1 FROM parts p WHERE p.entry_id = e.id AND p.locale = '' AND p.published_version_id IS NOT NULL)
+            AND (NOT EXISTS (SELECT 1 FROM parts p WHERE p.entry_id = e.id AND p.locale <> '')
+                 OR EXISTS (SELECT 1 FROM parts p WHERE p.entry_id = e.id AND p.locale <> '' AND p.published_version_id IS NOT NULL))
+            """,
+        EntryScope.Active => "e.lifecycle = 'active'",
+        _ => "true",
+    };
+
+    public async ValueTask<IReadOnlyList<Guid>> GetEntryIdsAsync(string type, EntryScope scope, Guid? after, int limit, CancellationToken ct) =>
+        await ListAsync($"SELECT e.id FROM entries e WHERE e.type = $1 AND e.id > coalesce($2, '') AND {ScopeSql(scope)} ORDER BY e.id LIMIT $3",
+            r => r.GetGuid(0), ct, Sql.Text(type), Sql.Uuid(after), Sql.Int(limit)).ConfigureAwait(false);
+
+    public async ValueTask<long> CountEntriesAsync(string type, EntryScope scope, CancellationToken ct) =>
+        (await ListAsync($"SELECT count(*) FROM entries e WHERE e.type = $1 AND {ScopeSql(scope)}", r => r.GetInt64(0), ct, Sql.Text(type)).ConfigureAwait(false))[0];
+
+    public async ValueTask PruneFieldAsync(string type, string key, CancellationToken ct)
+    {
+        TouchFindKeyTreeTypes([type]);
+        await WriteAsync(
+            """
+            UPDATE drafts SET data = json_remove(data, $3), changed_fields = (SELECT json_group_array(f.value ORDER BY f.key) FROM json_each(changed_fields) f WHERE f.value <> $2),
+                   bases = json_remove(bases, $3), field_revisions = json_remove(field_revisions, $3)
+            WHERE entry_id IN (SELECT id FROM entries WHERE type = $1) AND (data -> $2 IS NOT NULL OR $2 IN (SELECT value FROM json_each(changed_fields)))
+            """,
+            ct, Sql.Text(type), Sql.Text(key), Sql.Text($"$.\"{key}\"")).ConfigureAwait(false);
+        // Not LIKE, which ignores case here.
+        await WriteAsync(
+            """
+            DELETE FROM reference_index WHERE from_entry_id IN (SELECT id FROM entries WHERE type = $1)
+            AND (field_path = $2 OR substr(field_path, 1, length($2) + 1) IN ($2 || '.', $2 || '['))
+            """,
+            ct, Sql.Text(type), Sql.Text(key)).ConfigureAwait(false);
+    }
 }

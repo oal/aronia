@@ -179,4 +179,33 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         Session.Signal(channel);
         return ValueTask.CompletedTask;
     }
+
+    public async ValueTask<long> LatestStackEventAsync(IReadOnlyCollection<Guid> changesets, CancellationToken ct) =>
+        (await ListAsync("SELECT position FROM events WHERE changeset_id IS NULL OR changeset_id IN (SELECT value FROM json_each($1)) ORDER BY position DESC LIMIT 1",
+            r => r.GetInt64(0), ct, Sql.UuidArray(changesets)).ConfigureAwait(false)).FirstOrDefault();
+
+    private const string SyncSourceColumns =
+        "name, direction, source_id, source_name, source_kind, cursor, pending_changeset, caught_up, last_synced_at, last_published_at, updated_at";
+
+    private static SyncSourceRow MapSyncSource(SqliteDataReader r) => new(r.GetString(0), r.GetString(1), r.GetUuid(2), r.GetText(3), r.GetText(4), r.GetText(5), r.GetUuid(6),
+        r.GetBoolean(7), r.GetTimeOrNull(8), r.GetTimeOrNull(9), r.GetTime(10));
+
+    public async ValueTask<IReadOnlyList<SyncSourceRow>> ListSyncSourcesAsync(CancellationToken ct) =>
+        await ListAsync($"SELECT {SyncSourceColumns} FROM sync_sources ORDER BY name", MapSyncSource, ct).ConfigureAwait(false);
+
+    // sync_entries and sync_pending_bases go with their source (ON DELETE CASCADE).
+    public async ValueTask<int> ResetSyncStateAsync(CancellationToken ct) => await ExecuteAsync("DELETE FROM sync_sources", ct).ConfigureAwait(false);
+
+    public async ValueTask<(string Type, JsonObject? File, bool Restricted)?> GetPublishedFileAsync(Guid entryId, CancellationToken ct)
+    {
+        // The strictest document first: a file is never served plainly while any of its entry's documents says otherwise.
+        var files = await ListAsync(
+            "SELECT type, doc -> 'fields' -> 'blob', visibility <> 'public' AS restricted FROM published_documents WHERE entry_id = $1 ORDER BY restricted DESC LIMIT 1",
+            r => (r.GetString(0), r.IsDBNull(1) ? null : JsonNode.Parse(r.GetString(1)) as JsonObject, r.GetBoolean(2)), ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+        return files.Count == 0 ? null : files[0];
+    }
+
+    public async ValueTask<int> DropUnsentDeliveriesAsync(string reason, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE webhook_deliveries SET state = 'dead', last_error = $1, lease_until = NULL WHERE state IN ('pending', 'sending')",
+            ct, Sql.Text(reason)).ConfigureAwait(false);
 }

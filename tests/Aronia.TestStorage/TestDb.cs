@@ -158,6 +158,8 @@ public sealed partial class TestDb : IAsyncDisposable
         sql = Now().Replace(sql, "strftime('%Y-%m-%dT%H:%M:%f000Z', 'now')");
         sql = Merge().Replace(sql, "jsonb_concat($1, $2)");
         sql = sql.Replace("changed_fields = '{}'", "changed_fields = '[]'", StringComparison.Ordinal);
+        sql = ArrayOf().Replace(sql, "json_array($1)");
+        sql = Column().Replace(sql, "pragma_table_info('$1') WHERE name = '$2'");
         sql = HasKey().Replace(sql, "($1 -> $2) IS NOT NULL");
         sql = WithoutPath().Replace(sql, "jsonb_delete_path($1, $2)");
         sql = sql.Replace("jsonb_build_object(", "json_object(", StringComparison.Ordinal).Replace("jsonb_array_length(", "json_array_length(", StringComparison.Ordinal)
@@ -173,6 +175,12 @@ public sealed partial class TestDb : IAsyncDisposable
 
     [GeneratedRegex(@"= ANY ?\(([^()]+)\)")]
     private static partial Regex Any();
+
+    [GeneratedRegex(@"\bARRAY\[((?:'[^']*'(?:, )?)+)\]")]
+    private static partial Regex ArrayOf();
+
+    [GeneratedRegex(@"information_schema\.columns WHERE table_schema = 'aronia' AND table_name = '(\w+)' AND column_name = '(\w+)'")]
+    private static partial Regex Column();
 
     [GeneratedRegex(@"\bnow\(\)")]
     private static partial Regex Now();

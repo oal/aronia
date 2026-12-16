@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Aronia.Testing;
+using Aronia.TestStorage;
 using Aronia.TestModel;
 
 namespace Aronia.IntegrationTests;
@@ -80,10 +81,8 @@ internal static class Routes
 
     public static async Task<IReadOnlyList<string>> ChildrenInOrderAsync(AroniaTestHost host, string parent)
     {
-        await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new Npgsql.NpgsqlCommand("SELECT entry_id::text FROM aronia.placements WHERE parent_id = $1::uuid ORDER BY sort_key", connection);
-        command.Parameters.Add(new Npgsql.NpgsqlParameter { Value = parent });
+        await using var connection = await TestDb.OpenAsync(host);
+        await using var command = connection.Command("SELECT entry_id::text FROM aronia.placements WHERE parent_id = $1::uuid ORDER BY sort_key", parent);
         var result = new List<string>();
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())

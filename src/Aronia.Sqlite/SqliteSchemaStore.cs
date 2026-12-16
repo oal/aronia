@@ -100,4 +100,28 @@ internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteCon
 
     public async ValueTask<IReadOnlyList<string>> GetFieldIndexesAsync(CancellationToken ct) =>
         await ListAsync("SELECT name FROM sqlite_schema WHERE type = 'index' AND name LIKE 'aronia\\_f\\_%' ESCAPE '\\' ORDER BY name", r => r.GetString(0), ct).ConfigureAwait(false);
+
+    private const string DocumentColumns = "id, document, operations, registered_at, registered_by, schema_hash";
+
+    private static GraphQLDocumentRow MapDocument(SqliteDataReader r) =>
+        new(r.GetString(0), r.GetString(1), r.GetTexts(2), r.GetTime(3), r.GetActor(4), r.GetString(5));
+
+    public async ValueTask<IReadOnlyList<string>> AddGraphQLDocumentsAsync(IReadOnlyList<GraphQLDocumentRow> documents, CancellationToken ct)
+    {
+        var added = new List<string>();
+        foreach (var document in documents)
+        {
+            added.AddRange(await WriteListAsync($"INSERT INTO graphql_documents ({DocumentColumns}) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING RETURNING id",
+                r => r.GetString(0), ct, Sql.Text(document.Id), Sql.Text(document.Document), Sql.TextArray(document.Operations), Sql.Time(document.RegisteredAt),
+                Sql.Actor(document.RegisteredBy), Sql.Text(document.SchemaHash)).ConfigureAwait(false));
+        }
+        return added;
+    }
+
+    public async ValueTask<IReadOnlyList<GraphQLDocumentRow>> GetGraphQLDocumentsAsync(IReadOnlyCollection<string> ids, CancellationToken ct) =>
+        await ListAsync($"SELECT {DocumentColumns} FROM graphql_documents WHERE id IN (SELECT value FROM json_each($1)) ORDER BY id", MapDocument, ct, Sql.TextArray(ids)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<GraphQLDocumentRow>> ListGraphQLDocumentsAsync(int limit, (DateTimeOffset RegisteredAt, string Id)? after, CancellationToken ct) =>
+        await ListAsync($"SELECT {DocumentColumns} FROM graphql_documents WHERE ($2 IS NULL OR (registered_at, id) < ($2, $3)) ORDER BY registered_at DESC, id DESC LIMIT $1",
+            MapDocument, ct, Sql.Int(limit), Sql.Time(after?.RegisteredAt), Sql.Text(after?.Id)).ConfigureAwait(false);
 }

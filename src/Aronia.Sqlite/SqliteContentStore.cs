@@ -426,7 +426,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     }
 
     public ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
-        ValueTask.FromResult(Referenced.Read(Session.Db, siteId, locales, ids, null));
+        ValueTask.FromResult(Referenced.Read(Session.Db, Aronia.Query.ReadSource.Published, siteId, locales, ids, null));
 
     private const string ReferenceColumns = "from_entry_id, from_locale, from_version_id, from_changeset_id, draft, published, field_path, to_entry_id, kind, required";
 

@@ -16,6 +16,9 @@ internal sealed class SqliteDb : IDisposable
     private readonly SqliteConnection _connection;
     private readonly Dictionary<string, SqliteCommand> _statements = new(StringComparer.Ordinal);
 
+    /// <summary>Whether this connection has the temporary tables a preview stack is read through (<see cref="PreviewStack"/>).</summary>
+    public bool HasStackTables { get; set; }
+
     public SqliteDb(string connectionString)
     {
         _connection = new SqliteConnection(connectionString);
@@ -43,9 +46,11 @@ internal sealed class SqliteDb : IDisposable
         {
             return null;
         }
-        var names = JsonNode.Parse(seen)!.AsArray().Select(n => (string)n!).ToHashSet(StringComparer.Ordinal);
-        return names.Contains(visibility) || visibility.Split('&').All(requirement => requirement.Split('|').Any(names.Contains));
+        return Admits(visibility, JsonNode.Parse(seen)!.AsArray().Select(n => (string)n!).ToHashSet(StringComparer.Ordinal));
     }
+
+    public static bool Admits(string visibility, HashSet<string> names) =>
+        names.Contains(visibility) || visibility.Split('&').All(requirement => requirement.Split('|').Any(names.Contains));
 
     /// <summary>Runs a statement without keeping it prepared (transaction control, DDL).</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Statements are the provider's own; values are parameters.")]
