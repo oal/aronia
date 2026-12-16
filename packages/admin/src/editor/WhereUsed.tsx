@@ -1,6 +1,7 @@
 // Where an asset is used (docs/spec/13-admin.md#assets): the entries that reference it as the form's layer has them
 // (entries.whereUsed with the changeset, 20 references a page, "Show more" on the cursor), each entry once with its
-// title, type, status and the fields it uses it in (its row in the form's locale, else an invariant one), linked to
+// title, type, status and the fields it uses it in (its row in the form's locale, or for an asset
+// without locales the one it was opened in or the site's default, else an invariant one), linked to
 // its form. The core decides what the layer sees (other changesets' drafts and deleted entries are left out).
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -22,7 +23,7 @@ interface UseRow {
   fields: string[];
 }
 
-export function WhereUsedPanel({ target, model }: { target: EditorTarget; model: FormModel }) {
+export function WhereUsedPanel({ target, usesLocale = null, model }: { target: EditorTarget; /** The locale wanted for an entry without locales of its own. */ usesLocale?: string | null; model: FormModel }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -47,7 +48,7 @@ export function WhereUsedPanel({ target, model }: { target: EditorTarget; model:
     fields.set(item.from.id, labels);
   }
   const rows = new Map<string, UseRow>();
-  for (const [id, item] of usesByEntry(items, target.locale)) {
+  for (const [id, item] of usesByEntry(items, target.locale ?? usesLocale)) {
     rows.set(id, {
       id,
       type: item.summary?.type ?? item.from.type,
