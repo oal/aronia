@@ -366,7 +366,7 @@ export function shapeOf(model: FormModel, type: string): Shape {
     field: (scope, key) => {
       const fields = "type" in scope ? model.types.get(scope.type)?.fields : model.objects.get(scope.object)?.fields;
       const f = fields?.find((x) => x.key === key);
-      return f ? { kind: f.kind, object: f.object } : undefined;
+      return f ? { kind: f.kind, object: f.object, nullable: f.nullable } : undefined;
     },
   };
 }

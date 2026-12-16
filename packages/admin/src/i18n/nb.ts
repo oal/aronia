@@ -399,6 +399,8 @@ export const nb: Catalog = {
   "fullScreen.field.undo": "Angre endringene",
   "fullScreen.field.ask": "Vil du beholde endringene?",
   "fullScreen.field.keep": "Behold endringene",
+  "fullScreen.field.unfinished": "Det du skrev er ikke ferdig, så det er ikke lagret.",
+  "fullScreen.field.without": "Lukk uten det",
   "fullScreen.field.goOn": "Fortsett å redigere",
   "fullScreen.field.taller": "Gjør skuffen høyere",
   "fullScreen.field.smaller": "Gjør skuffen lavere",

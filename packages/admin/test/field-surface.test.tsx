@@ -9,13 +9,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accessOf, axeViolations, fakeHost, servicesFor, type Call, type Json } from "./harness.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { memoryRouter } from "../src/router.js";
-import { readForm, type FormModel } from "../src/model/form.js";
-import { applyOp, getAt, setAt, type ListOp } from "../src/model/patch.js";
+import { readForm, shapeOf, type FormModel } from "../src/model/form.js";
+import { applyOp, getAt, setAt, topOf, type ListOp } from "../src/model/patch.js";
+import { merge, writesTo } from "../src/model/undo.js";
 import type { JsonObject } from "../src/model/diff.js";
 import { PreviewChannel } from "../src/editor/preview/link.js";
 import { placeField } from "../src/pages/preview/fieldPlace.js";
 import { placeBeside, placeOn } from "../src/pages/preview/fieldPlacement.js";
-import { undoChange } from "../src/pages/preview/undoChanges.js";
+import { readVisible } from "../src/pages/preview/useVisible.js";
 
 const BASE = "/api/authoring/v1";
 const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
@@ -43,12 +44,16 @@ const manifest: Json = {
         text("internal", "Internal", { hidden: true }),
         { key: "sections", kind: "components", label: "Sections", localized: true, components: ["banner"] },
         { key: "seo", kind: "object", label: "Search", object: "seo", localized: true },
+        { key: "minutes", kind: "number", format: "int32", label: "Minutes", nullable: true },
+        { key: "tags", kind: "list", label: "Tags", item: { kind: "text" } },
+        { key: "place", kind: "geo", label: "Place", nullable: true },
+        { key: "price", kind: "decimal", label: "Price", nullable: true },
       ],
     },
     { key: "banner", kind: "component", name: "Banner", label: "Banner", titleField: "headline", fields: [text("headline", "Headline", { required: true }), { key: "wide", kind: "boolean", label: "Wide" }] },
     { key: "author", kind: "entry", name: "Author", label: "Author", titleField: "name", fields: [text("name", "Name", { required: true })] },
   ],
-  objects: [{ name: "seo", fields: [text("title", "Search title", { nullable: true })] }],
+  objects: [{ name: "seo", fields: [text("title", "Search title", { nullable: true }), text("description", "Search description", { nullable: true })] }],
   enums: [],
   labels: {},
 } as unknown as Json;
@@ -61,8 +66,13 @@ const start = (): JsonObject => ({
   featured: false,
   internal: "x",
   sections: [banner("a", "Spring"), banner("b", "Autumn"), { key: "s", type: "banner", sys: { ref: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e11" }, fields: { headline: "Shared" } }],
-  seo: { title: "Hello there" },
+  seo: { title: "Hello there", description: "Yours" },
+  minutes: 12,
+  tags: ["garden"],
+  place: null,
+  price: null,
 });
+const problem = (status: number, code: string, reason: string, more: object = {}) => ({ status, body: { type: "about:blank", title: "No", status, code, reason, detail: "The host said no.", ...more } as Json });
 
 const operations = ["access.mine", "entries.find", "entries.get", "entries.update", "drafts.lease", "preview.createToken", "schema.get", "sites.list"];
 
@@ -76,7 +86,14 @@ function cms(options: { leases?: Json[]; operations?: string[] } = {}) {
     sys: { site: "main", version: null, revision, status: "published", title: String(fields["heading"]), url: "/news/hello", locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: options.leases ?? [] },
     fields: fields as Json,
   });
-  const patches: { set?: { [path: string]: Json }; unset?: string[]; ops?: ListOp[] }[] = [];
+  const patches: { set?: { [path: string]: Json }; unset?: string[]; ops?: ListOp[]; baseRevision?: number }[] = [];
+  // What another writer saves, and when each field was last theirs: a change based on an older draft is a conflict.
+  const theirs = new Map<string, number>();
+  const write = (path: string, value: Json) => {
+    fields = setAt(fields, path, value);
+    theirs.set(topOf(path), ++revision);
+  };
+  const host: { refuse: (patch: (typeof patches)[number]) => boolean; heldBy: Json | null } = { refuse: () => false, heldBy: null };
   const fake = fakeHost((call) => {
     const path = pathOf(call);
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations: options.operations ?? operations }) };
@@ -86,6 +103,16 @@ function cms(options: { leases?: Json[]; operations?: string[] } = {}) {
     if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
       const body = call.body as (typeof patches)[number];
       patches.push(body);
+      for (const path of [...Object.keys(body.set ?? {}), ...(body.unset ?? []), ...(body.ops ?? []).map((op) => op.path)]) {
+        if ((theirs.get(topOf(path)) ?? 0) > (body.baseRevision ?? revision)) return problem(409, "conflict", "fieldConflict");
+      }
+      if (host.refuse(body)) return problem(422, "validation", "fieldInvalid");
+      // The core refuses what names an item that isn't there.
+      const keys = (path: string) => ((getAt(fields, path) as JsonObject[] | null) ?? []).map((i) => i["key"]);
+      for (const op of body.ops ?? []) {
+        const named = [op.op === "insert" ? undefined : op.key, op.op === "remove" ? undefined : (op.after ?? op.before)].filter((k) => k !== undefined);
+        if (named.some((k) => !keys(op.path).includes(k))) return problem(404, "not_found", "component");
+      }
       for (const op of body.ops ?? []) fields = setAt(fields, op.path, applyOp((getAt(fields, op.path) as Json[]) ?? [], op));
       for (const [at, value] of Object.entries(body.set ?? {})) fields = setAt(fields, at, value);
       for (const at of body.unset ?? []) fields = setAt(fields, at, null);
@@ -95,14 +122,14 @@ function cms(options: { leases?: Json[]; operations?: string[] } = {}) {
     if (path === `${BASE}/entries/${ID}`) return { status: 200, body: entry() };
     if (path === `${BASE}/entries/${AUTHOR}`)
       return { status: 200, body: { id: AUTHOR, type: "author", locale: null, sys: { site: null, version: null, revision: 1, status: "published", title: "Ingrid", url: null, createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] }, fields: { name: "Ingrid" } } };
-    if (path.endsWith("/leases")) return { status: 200, body: { entry: ID, locale: "en", changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
+    if (path.endsWith("/leases")) return { status: 200, body: { entry: ID, locale: "en", changeset: null, held: host.heldBy === null, lease: host.heldBy, takenOver: false, renewAfter: 0.05 } };
     if (path.endsWith("/leases/release")) return { status: 200, body: { released: true } };
     if (path.endsWith("/events") || path.endsWith("/references")) return { status: 200, body: { items: [], next: null } };
     if (path === `${BASE}/preview-tokens`)
       return { status: 201, body: { token: { id: "t1", kind: "preview", name: "Preview", display: "arp_abc…", user: null, client: null, agent: false, scopes: [], roles: [], site: "main", createdAt: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:15:00Z", lastUsedAt: null, revokedAt: null }, secret: "arp_abcdefghijklmnop" } };
     return undefined;
   });
-  return { fake, patches, fields: () => fields, leased: () => fake.calls.some((c) => pathOf(c).endsWith("/leases")) };
+  return { fake, patches, host, write, fields: () => fields, leased: () => fake.calls.some((c) => pathOf(c).endsWith("/leases")) };
 }
 
 function viewport(width: number, height = 900) {
@@ -141,7 +168,15 @@ async function open(site = cms(), features: string[] = FEATURES) {
   const rect = { x: 100, y: 100, width: 200, height: 40 };
   const ask = (path: string, more: object = {}) => say({ type: "aronia:focus", path, rect, open: true, ...more });
   const tap = (path: string, more: object = {}) => say({ type: "aronia:focus", path, rect, ...more });
-  return { site, router, iframe, say, sent, ask, tap };
+  /** Several messages before the admin draws anything anew. */
+  const sayAll = (...all: { type: string; [key: string]: unknown }[]) =>
+    act(() => {
+      if (all.some((m) => m.type === "aronia:focus")) iframe.focus();
+      for (const data of all) window.dispatchEvent(new MessageEvent("message", { data: { version: 2, entry: ID, locale: "en", ...data }, origin: ORIGIN, source: win as unknown as Window }));
+    });
+  /** The draft is read again, as it is when the page loads. */
+  const reread = () => say({ type: "aronia:ready", path: "/news/hello", features });
+  return { site, router, iframe, say, sayAll, sent, ask, tap, reread, rect };
 }
 const surface = () => screen.getByTestId("field-surface");
 const none = () => expect(screen.queryByTestId("field-surface")).toBeNull();
@@ -355,6 +390,219 @@ describe("a field open over the page (M23)", () => {
   });
 });
 
+describe("Undo changes beside another writer (M23)", () => {
+  const undo = () => fireEvent.click(screen.getByTestId("field-surface-undo"));
+  const noUndo = () => expect(screen.queryByTestId("field-surface-undo")).toBeNull();
+  const settled = () => act(() => new Promise((r) => setTimeout(r, 60)));
+  /** Nothing the core refused, and nothing waiting for the person. */
+  const calm = () => expect(screen.queryByTestId("field-refused")).toBeNull();
+  const saved = async (site: ReturnType<typeof cms>, path: string, value: Json) => {
+    fireEvent.blur(document.activeElement!);
+    await waitFor(() => expect(getAt(site.fields(), path)).toEqual(value));
+    await waitFor(() => expect(screen.getByTestId("field-surface-saving").textContent).toBe("Saved"));
+  };
+
+  it("never writes over what someone else saved in the same text since", async () => {
+    const { ask, site, reread } = await open();
+    ask("sections[k:a].headline");
+    fireEvent.change(headline(), { target: { value: "Mine" } });
+    await saved(site, "sections[k:a].headline", "Mine");
+    expect(screen.getByTestId("field-surface-undo")).toBeTruthy();
+    site.write("sections[k:a].headline", "Theirs");
+    reread();
+    await waitFor(() => expect(headline().value).toBe("Theirs"));
+    // Nothing of the person's is left to undo: it isn't offered, and Escape closes without asking.
+    noUndo();
+    fireEvent.keyDown(headline(), { key: "Escape" });
+    none();
+    await settled();
+    expect(getAt(site.fields(), "sections[k:a].headline")).toBe("Theirs");
+  });
+
+  it("leaves theirs after Take theirs on a conflict, and takes back what was typed before it only", async () => {
+    const { ask, site } = await open();
+    ask("sections[k:a]");
+    fireEvent.click(screen.getByRole("switch", { name: "Wide" }));
+    await saved(site, "sections[k:a].wide", true);
+    site.write("sections[k:a].headline", "Theirs");
+    fireEvent.change(headline(), { target: { value: "Mine" } });
+    fireEvent.blur(headline());
+    fireEvent.click(await screen.findByRole("button", { name: "Take theirs" }));
+    undo();
+    await waitFor(() => expect(getAt(site.fields(), "sections[k:a]")).toMatchObject({ fields: { headline: "Theirs", wide: false } }));
+    calm();
+  });
+
+  it("takes back one field of an object, not the one beside it someone else changed", async () => {
+    const { ask, site, reread } = await open();
+    ask("seo");
+    fireEvent.change(screen.getByRole("textbox", { name: /Search title/ }), { target: { value: "Mine" } });
+    await saved(site, "seo.title", "Mine");
+    site.write("seo.description", "Theirs");
+    reread();
+    await waitFor(() => expect((screen.getByRole("textbox", { name: /Search description/ }) as HTMLInputElement).value).toBe("Theirs"));
+    undo();
+    await waitFor(() => expect(site.fields()["seo"]).toEqual({ title: "Hello there", description: "Theirs" }));
+  });
+
+  it("puts an item back beside what is there now, when the one before it was removed by someone else", async () => {
+    const { ask, site, reread } = await open();
+    ask("sections");
+    fireEvent.click(within(surface()).getByRole("button", { name: "Remove Banner: Autumn" }));
+    const keys = () => (site.fields()["sections"] as JsonObject[]).map((i) => i["key"]);
+    await waitFor(() => expect(keys()).toEqual(["a", "s"]));
+    await waitFor(() => expect(screen.getByTestId("field-surface-saving").textContent).toBe("Saved"));
+    site.write("sections", (site.fields()["sections"] as Json[]).slice(1));
+    reread();
+    await waitFor(() => expect(within(surface()).getByRole("list", { name: "Sections" }).children).toHaveLength(1));
+    undo();
+    await waitFor(() => expect(keys()).toEqual(["b", "s"]));
+    await settled();
+    calm();
+    expect(site.patches.at(-1)!.ops).toEqual([expect.objectContaining({ op: "insert", before: "s" })]);
+  });
+
+  it("drops an item the core refused, sending nothing about it", async () => {
+    const { ask, site } = await open();
+    site.host.refuse = (patch) => (patch.ops ?? []).some((op) => op.op === "insert");
+    ask("sections");
+    fireEvent.click(within(surface()).getByRole("button", { name: /^Add/ }));
+    await screen.findByTestId("field-refused");
+    undo();
+    await settled();
+    calm();
+    noUndo();
+    expect(site.patches.flatMap((p) => p.ops ?? []).filter((op) => op.op === "remove")).toEqual([]);
+    expect(within(surface()).getByRole("list", { name: "Sections" }).children).toHaveLength(3);
+  });
+
+  it("isn't offered while someone else has the entry, in the foot or by Escape, and is again once they are done", async () => {
+    const { ask, site } = await open();
+    ask("sections[k:a].headline");
+    fireEvent.change(headline(), { target: { value: "Mine" } });
+    await saved(site, "sections[k:a].headline", "Mine");
+    site.host.heldBy = { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari", locale: "en", layer: null, since: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:00:00Z" };
+    await screen.findByTestId("field-surface-why");
+    noUndo();
+    site.host.heldBy = null;
+    await waitFor(() => expect(screen.queryByTestId("field-surface-why")).toBeNull());
+    undo();
+    await waitFor(() => expect(getAt(site.fields(), "sections[k:a].headline")).toBe("Spring"));
+    fireEvent.change(headline(), { target: { value: "Mine again" } });
+    await saved(site, "sections[k:a].headline", "Mine again");
+    site.host.heldBy = { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari", locale: "en", layer: null, since: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:00:00Z" };
+    await screen.findByTestId("field-surface-why");
+    fireEvent.keyDown(headline(), { key: "Escape" });
+    none();
+  });
+
+  it("goes on after the item is widened to its list: Escape asks, and Undo takes back what was typed in the item", async () => {
+    const { ask, site } = await open();
+    ask("sections[k:a]");
+    fireEvent.change(headline(), { target: { value: "Mine" } });
+    await saved(site, "sections[k:a].headline", "Mine");
+    fireEvent.click(screen.getByRole("button", { name: "All of Sections" }));
+    expect(screen.getByRole("dialog", { name: "Sections" })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.getByRole("group", { name: "Keep your changes?" })).toBeTruthy();
+    fireEvent.click(screen.getByTestId("field-surface-undo-close"));
+    none();
+    await waitFor(() => expect(site.fields()["sections"]).toEqual(start()["sections"]));
+  });
+});
+
+describe("something typed that isn't finished (M23)", () => {
+  const asks = () => screen.getByRole("group", { name: "What you typed isn't finished, so it isn't saved." });
+  const notAsked = () => expect(screen.queryByTestId("field-surface-question")).toBeNull();
+
+  it("is asked about by Escape, Done and a click elsewhere, and kept by going on", async () => {
+    const { ask, tap, say, site } = await open();
+    ask("tags");
+    const tag = () => screen.getByRole("textbox", { name: /New value/ }) as HTMLInputElement;
+    tag().focus();
+    fireEvent.change(tag(), { target: { value: "spring" } });
+    fireEvent.keyDown(tag(), { key: "Escape" });
+    expect(document.activeElement).toBe(within(asks()).getByRole("button", { name: "Continue editing" }));
+    expect(within(asks()).queryByRole("button", { name: "Undo changes" })).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(asks()).getByRole("button", { name: "Continue editing" }));
+    expect(document.activeElement).toBe(tag());
+    notAsked();
+    for (const leave of [
+      () => fireEvent.click(screen.getByTestId("field-surface-done")),
+      () => say({ type: "aronia:region", path: "tags", rect: null, ended: "away" }),
+      () => say({ type: "aronia:region", path: "tags", rect: null, ended: "escape" }),
+      () => tap("featured"),
+      () => fireEvent.click(screen.getByTestId("field-surface-editor")),
+      () => say({ type: "aronia:edit", path: "heading", value: "Hello", phase: "start" }),
+    ]) {
+      leave();
+      expect(asks()).toBeTruthy();
+      expect(tag().value).toBe("spring");
+      fireEvent.click(screen.getByTestId("field-surface-go-on"));
+      notAsked();
+    }
+    // Added, it is a value like any other.
+    fireEvent.keyDown(tag(), { key: "Enter" });
+    fireEvent.click(screen.getByTestId("field-surface-done"));
+    none();
+    await waitFor(() => expect(site.fields()["tags"]).toEqual(["garden", "spring"]));
+  });
+
+  it.each([
+    ["minutes", () => screen.getByRole("textbox", { name: /Minutes/ }), "12x"],
+    ["price", () => screen.getByRole("textbox", { name: /Price/ }), "9 kr"],
+    ["place", () => screen.getByRole("textbox", { name: /Latitude/ }), "59.9"],
+  ] as const)("covers %s", async (path, input, value) => {
+    const { ask, site } = await open();
+    ask(path);
+    fireEvent.change(input(), { target: { value } });
+    fireEvent.click(screen.getByTestId("field-surface-done"));
+    expect(asks()).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close without it" }));
+    none();
+    await act(() => new Promise((r) => setTimeout(r, 30)));
+    expect(site.fields()[path]).toEqual(start()[path]);
+  });
+
+  it("keeps what was saved beside it by closing, and offers to take that back too", async () => {
+    const { ask, site } = await open();
+    ask("minutes");
+    const minutes = () => screen.getByRole("textbox", { name: /Minutes/ });
+    fireEvent.change(minutes(), { target: { value: "15" } });
+    fireEvent.change(minutes(), { target: { value: "15x" } });
+    fireEvent.keyDown(minutes(), { key: "Escape" });
+    fireEvent.click(within(asks()).getByRole("button", { name: "Close without it" }));
+    none();
+    await waitFor(() => expect(site.fields()["minutes"]).toBe(15));
+    ask("minutes");
+    fireEvent.change(minutes(), { target: { value: "20" } });
+    fireEvent.change(minutes(), { target: { value: "20x" } });
+    fireEvent.keyDown(minutes(), { key: "Escape" });
+    fireEvent.click(within(asks()).getByRole("button", { name: "Undo changes" }));
+    none();
+    await act(() => new Promise((r) => setTimeout(r, 60)));
+    expect(site.fields()["minutes"]).toBe(15);
+  });
+});
+
+describe("where the region is, said late (M23)", () => {
+  it("doesn't open a field again that was closed, or go back to one that was left", async () => {
+    const { ask, sayAll, rect } = await open();
+    ask("featured");
+    sayAll({ type: "aronia:region", path: "featured", rect: null, ended: "away" }, { type: "aronia:region", path: "featured", rect });
+    none();
+    ask("featured");
+    sayAll({ type: "aronia:focus", path: "tags", rect }, { type: "aronia:region", path: "featured", rect: { ...rect, y: 5 } });
+    expect(screen.getByRole("dialog", { name: "Tags" })).toBeTruthy();
+    ask("seo.title");
+    // Widened, the place of the region it came from doesn't narrow it again.
+    fireEvent.click(screen.getByRole("button", { name: "All of Search" }));
+    sayAll({ type: "aronia:region", path: "seo.title", rect: { ...rect, y: 9 } });
+    expect(screen.getByRole("dialog", { name: "Search" })).toBeTruthy();
+  });
+});
+
 describe("on a phone (M23)", () => {
   beforeEach(() => viewport(390, 844));
 
@@ -410,6 +658,37 @@ describe("on a phone (M23)", () => {
     await waitFor(() => expect(site.fields()["heading"]).toBe("Kept"));
   });
 
+  it("slides in however soon the region's place is said again, and only another field skips that", async () => {
+    const { ask, say, rect } = await open();
+    ask("heading");
+    say({ type: "aronia:region", path: "heading", rect: { ...rect, y: 40 } });
+    expect(surface().dataset["switched"]).toBeUndefined();
+    ask("featured");
+    expect(surface().dataset["switched"]).toBe("");
+  });
+
+  it("asks before a swipe down drops what isn't finished", async () => {
+    const { ask } = await open();
+    ask("minutes");
+    fireEvent.change(screen.getByRole("textbox", { name: /Minutes/ }), { target: { value: "12x" } });
+    const handle = screen.getByTestId("field-drawer-handle");
+    fireEvent.pointerDown(handle, { button: 0, clientY: 400, pointerId: 1 });
+    fireEvent.pointerMove(handle, { clientY: 500, pointerId: 1 });
+    fireEvent.pointerUp(handle, { clientY: 500, pointerId: 1 });
+    expect(screen.getByTestId("field-surface-go-on")).toBeTruthy();
+  });
+
+  it("takes the handle's next press after a drag by the title", async () => {
+    const { ask } = await open();
+    ask("heading");
+    const title = screen.getByRole("heading", { name: "Heading" });
+    fireEvent.pointerDown(title, { button: 0, clientY: 400, pointerId: 1 });
+    fireEvent.pointerMove(title, { clientY: 420, pointerId: 1 });
+    fireEvent.pointerUp(title, { clientY: 420, pointerId: 1 });
+    fireEvent.click(screen.getByTestId("field-drawer-handle"));
+    expect(screen.getByTestId("field-drawer-handle").getAttribute("aria-expanded")).toBe("true");
+  });
+
   it("stands on the keyboard, where a list takes the height that is left", async () => {
     const view = Object.assign(new EventTarget(), { height: 500, width: 390, offsetTop: 0, offsetLeft: 0, scale: 1 });
     vi.stubGlobal("visualViewport", view);
@@ -454,6 +733,11 @@ describe("the channel (M23)", () => {
     channel.ready(["edit", "open"]);
     expect(sent.slice(1)).toMatchObject([{ type: "aronia:fields", open: "tap", editable: [] }, { type: "aronia:opened", ref: { path: "heading" } }]);
     expect(channel.allowsEdit(edit)).toBe(false);
+    // The open field before its outline, so the page doesn't scroll to it.
+    channel.highlight({ entry: ID, path: "heading" });
+    sent.length = 0;
+    channel.ready(["edit", "open"]);
+    expect(sent.map((m) => m.type)).toEqual(["aronia:fields", "aronia:opened", "aronia:highlight"]);
   });
 });
 
@@ -471,21 +755,43 @@ describe("what a path opens, undoing and placing (M23)", () => {
     for (const path of ["internal", "nothing", "sections[k:gone]", "sections[k:s]", "sections[k:s].headline", "heading.x", "heading[k:a]"]) expect(place(path)).toBeNull();
   });
 
+  // What the person has (`last`), what it held without their changes, and what others did meanwhile: what Undo leaves.
+  const shape = shapeOf(model, "article");
+  const undone = (field: string, was: Json, last: Json, now: Json) => {
+    const to = merge(shape, field, last, was, now, "theirs");
+    let fields: JsonObject = { [field]: now };
+    const writes = writesTo(shape, field, now, to);
+    for (const w of writes) {
+      if (w.kind === "set") fields = setAt(fields, w.path, w.value);
+      else fields = setAt(fields, w.op.path, applyOp(getAt(fields, w.op.path) as Json[], w.op));
+    }
+    expect(fields[field]).toEqual(to);
+    return { left: to as Json, writes };
+  };
+
   it("takes back the person's changes to a list item by item, leaving what others did meanwhile", () => {
     const was = [banner("a", "A"), banner("b", "B"), banner("c", "C")];
     // Removed a, moved c first, added n, changed b.
     const last = [banner("c", "C"), banner("b", "B2"), banner("n", "N")];
-    let now: JsonObject = { sections: [banner("c", "C theirs"), banner("b", "B2"), banner("n", "N"), banner("t", "Theirs")] };
-    undoChange("sections", was, last, {
-      set: (at, value) => (now = setAt(now, at, value ?? null)),
-      op: (op) => (now = setAt(now, op.path, applyOp(getAt(now, op.path) as Json[], op))),
-    });
-    expect((now["sections"] as JsonObject[]).map((i) => [i["key"], (i["fields"] as JsonObject)["headline"]])).toEqual([
+    const headlines = (list: Json) => (list as JsonObject[]).map((i) => [i["key"], (i["fields"] as JsonObject)["headline"]]);
+    expect(headlines(undone("sections", was, last, [banner("c", "C theirs"), banner("b", "B2"), banner("n", "N"), banner("t", "Theirs")]).left)).toEqual([
       ["a", "A"],
       ["b", "B"],
       ["c", "C theirs"],
       ["t", "Theirs"],
     ]);
+    // The item the person changed is gone, and so is the one their removal was beside: neither is written to.
+    const gone = undone("sections", was, [banner("a", "A"), banner("b", "B2")], [banner("t", "Theirs")]);
+    expect(headlines(gone.left)).toEqual([["t", "Theirs"], ["c", "C"]]);
+    expect(gone.writes).toEqual([{ kind: "op", op: { op: "insert", path: "sections", value: banner("c", "C"), after: "t" } }]);
+  });
+
+  it("takes back an object's fields one by one, and leaves a value someone else has written since", () => {
+    expect(undone("seo", { title: "A", description: "D" }, { title: "Mine", description: "D" }, { title: "Mine", description: "Theirs" }).writes).toEqual([{ kind: "set", path: "seo.title", value: "A", unset: false }]);
+    expect(undone("heading", "A", "Mine", "Theirs").writes).toEqual([]);
+    // A field that can't hold null goes back to its default.
+    expect(writesTo(shape, "slug", "mine", null)).toEqual([{ kind: "set", path: "slug", value: null, unset: true }]);
+    expect(writesTo(shape, "summary", "mine", null)).toEqual([{ kind: "set", path: "summary", value: null, unset: false }]);
   });
 
   it("takes the first side with room beside the region, clear of the assistant's window where one is, and none where none has", () => {
@@ -499,5 +805,16 @@ describe("what a path opens, undoing and placing (M23)", () => {
     expect(placeBeside({ left: 0, top: 0, right: 1000, bottom: 800 }, size, within, null)).toBeNull();
     // Scrolled away, it stays in the window on the side it has.
     expect(placeOn("right", { ...region, top: -900, bottom: -860 }, size, within)).toMatchObject({ top: 12, covers: false });
+  });
+});
+
+describe("what the keyboard covers (M23)", () => {
+  it("is known when the page is pinched in too", () => {
+    viewport(390, 844);
+    const view = (more: object) => vi.stubGlobal("visualViewport", { height: 844, width: 390, offsetTop: 0, offsetLeft: 0, scale: 1, ...more });
+    view({ scale: 2, height: 422, offsetTop: 100 });
+    expect(readVisible()).toEqual({ top: 0, height: 844, under: 0 });
+    view({ scale: 2, height: 250, offsetTop: 100 });
+    expect(readVisible()).toEqual({ top: 0, height: 500, under: 344 });
   });
 });

@@ -20,6 +20,7 @@ import { typeLabel } from "../model/form.js";
 import { useForm, type EntryTitle } from "./context.js";
 import { EntryPicker, type Picked } from "./Picker.js";
 import type { FieldEditorProps } from "./registry.js";
+import { useUnfinished } from "./unfinished.js";
 
 /** A reference as the form writes it: the entry's id and type (the core stores `{ id }` and answers with the stub). */
 function stub(entry: Picked): JsonObject {
@@ -231,6 +232,7 @@ export function LinkEditor(p: FieldEditorProps) {
   const anchorId = `${p.id}-anchor`;
   const errorId = `${p.id}-unsafe`;
   const unsafe = kind === "external" && text.trim().length > 0 && !isSafeHref(text.trim());
+  useUnfinished(unsafe);
   const ref = link?.["kind"] === "internal" ? link["ref"] : undefined;
   const anchor = link?.["kind"] === "internal" && typeof link["anchor"] === "string" ? link["anchor"] : "";
   const choose = (next: LinkKind) => {

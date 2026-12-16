@@ -3,9 +3,10 @@
 // of three surfaces: a popover beside its region, a modal dialog where the popover would cover the region, and on a phone
 // a drawer from the bottom. Which one is settled until the person types; it never changes under their typing. Done, a
 // click elsewhere on the page and a swipe down keep what was changed (it is in the draft already); Undo changes takes
-// back what the person changed since the field opened. Escape with changes asks inside the surface, and with none closes
-// it. Holds no rule: a field the person may not change is the form's read-only field, with why.
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
+// back what the person changed since the field opened (the session keeps what that is, `trackUndo`). Escape with changes
+// asks inside the surface, and with none closes it. Something typed that isn't a value yet is in no draft, so whatever
+// would close the field over it asks too. Holds no rule: a field the person may not change is the form's read-only field, with why.
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { Icon } from "../../components/icons.js";
@@ -16,13 +17,12 @@ import { useMediaQuery } from "../../editor/preview/layout.js";
 import type { PreviewChannel, RegionRect } from "../../editor/preview/link.js";
 import type { EditorTarget } from "../../editor/session.js";
 import { useI18n } from "../../i18n/i18n.js";
-import { emptyValue, fieldLabel, type FieldDef, type FieldOwner, type TypeDef } from "../../model/form.js";
-import type { JsonValue } from "@aronia-cms/client";
-import { isWithin, pathOf, same } from "../../model/patch.js";
+import { UnfinishedContext } from "../../editor/unfinished.js";
+import { fieldLabel, type FieldDef, type FieldOwner, type TypeDef } from "../../model/form.js";
+import { isWithin } from "../../model/patch.js";
 import { FieldDrawer } from "./FieldDrawer.js";
 import { FieldPopover } from "./FieldPopover.js";
 import { placeField, type PlacedField } from "./fieldPlace.js";
-import { undoChange } from "./undoChanges.js";
 
 /** Whether a field opens from the bottom, and the page offers it on a tap: a phone, upright or on its side. */
 export function useDrawer(): boolean {
@@ -48,6 +48,8 @@ export interface OpenField {
 export interface SurfaceControl {
   /** Escape, pressed on the page. */
   escape: () => void;
+  /** Whether the field may close, or another take its place. Where something typed isn't finished, it asks, and it may not. */
+  mayLeave: () => boolean;
 }
 
 export interface FieldSurfaceProps {
@@ -122,63 +124,71 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
     item: (position) => t("editor.item.numbered", { position }),
   });
 
-  // What the person changed since it opened: from what it held before their first change (others' changes until then are
-  // what it held) to what it held after their latest.
-  const [mine, setMine] = useState<{ was: JsonValue | undefined; last: JsonValue | undefined } | null>(null);
+  // What Undo changes takes back is the session's to say, from here until the field closes (widened, it goes on). The slug
+  // a title writes as it is typed is part of the change.
+  const slug = path === type.titleField ? type.fields.find((f) => f.kind === "slug")?.key : undefined;
+  useLayoutEffect(() => session.trackUndo(slug === undefined ? [path] : [path, slug]), [session, path, slug]);
+  useLayoutEffect(() => () => session.trackUndo(null), [session]);
+  const readOnly = form.readOnly;
+  const changed = !readOnly && session.canUndo;
   const typed = useRef(false);
   const ctx = useMemo((): FormContextValue => {
     const own = (write: () => void) => {
-      const before = session.valueAt(path);
       typed.current = true;
       write();
-      setMine((m) => ({ was: m === null ? before : m.was, last: session.valueAt(path) }));
     };
     return { ...form, set: (at, value, unset) => own(() => form.set(at, value, unset)), op: (op) => own(() => form.op(op)) };
-  }, [form, session, path]);
-  const waiting = session.heldAt().some((h) => isWithin(pathOf(h.change), path)) || session.conflictList().some((c) => isWithin(c.path, path));
-  const changed = waiting || (mine !== null && !same(mine.was, mine.last));
+  }, [form]);
   const undo = () => {
-    // A change that waits for a choice is dropped; where someone else wrote meanwhile, theirs stays.
-    session.discardHeld(path);
-    const theirs = session.conflictList().filter((c) => isWithin(c.path, path));
-    for (const c of theirs) session.takeTheirs(c.path);
-    if (mine !== null && !theirs.some((c) => c.path === path)) {
-      undoChange(path, mine.was, mine.last, {
-        set: (at, value) => {
-          if (theirs.some((c) => isWithin(at, c.path))) return;
-          const field = placed?.rows.find((r) => r.path === at)?.field;
-          form.set(at, value ?? (field ? emptyValue(field) : null), value === undefined);
-          // The page followed the typing: it follows back too.
-          if (typeof value === "string" || value === null || value === undefined) form.syncPage?.(at, value ?? "");
-        },
-        op: form.op,
-      });
+    for (const w of session.undo()) {
+      // The page followed the typing: it follows back too.
+      if (w.kind === "set" && (typeof w.value === "string" || w.value === null)) form.syncPage?.(w.path, w.value ?? "");
     }
-    setMine(null);
     void session.flush();
   };
 
-  // Escape: closes when nothing was changed, else asks; again, the person goes on editing.
-  const [asking, setAsking] = useState(false);
+  // What is typed and isn't a value yet (a number's "12x", a tag not added), which closing would lose.
+  const unfinished = useRef(0);
+  const addUnfinished = useCallback(() => {
+    unfinished.current++;
+    return () => void unfinished.current--;
+  }, []);
+  // A date half filled in says so itself.
+  const isUnfinished = () => unfinished.current > 0 || [...(root.current?.querySelectorAll("input") ?? [])].some((i) => i.validity?.badInput === true);
+
+  // Escape: closes when nothing was changed, else asks; again, the person goes on editing. Done, and every other way out,
+  // asks only over what isn't finished.
+  const [asking, setAsking] = useState<"changes" | "unfinished" | null>(null);
   const askedFrom = useRef<Element | null>(null);
   const close = useCallback(() => {
     void session.flush();
     onClose(true);
   }, [session, onClose]);
+  const ask = (about: "changes" | "unfinished") => {
+    if (asking === null) askedFrom.current = document.activeElement;
+    setAsking(about);
+  };
+  const mayLeave = () => {
+    if (!isUnfinished()) return true;
+    ask("unfinished");
+    return false;
+  };
+  const leave = (go: () => void) => () => {
+    if (mayLeave()) go();
+  };
   const goOn = () => {
-    setAsking(false);
+    setAsking(null);
     const from = askedFrom.current;
     if (from instanceof HTMLElement && from.isConnected && root.current?.contains(from)) from.focus();
     else if (root.current) focusField(root.current);
   };
   const escape = () => {
     if (asking) goOn();
-    else if (changed) {
-      askedFrom.current = document.activeElement;
-      setAsking(true);
-    } else close();
+    else if (!mayLeave()) return;
+    else if (changed) ask("changes");
+    else close();
   };
-  useImperativeHandle(control, () => ({ escape }));
+  useImperativeHandle(control, () => ({ escape, mayLeave }));
   const onKeyDown = (event: KeyboardEvent) => {
     const at = event.target as HTMLElement;
     // Something inside that is open takes Escape first: a menu or picker (drawn outside the surface), a list of
@@ -222,7 +232,6 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
   const onNoRoom = useCallback(() => {
     if (!typed.current) setNoRoom(true);
   }, []);
-  const readOnly = form.readOnly;
   // The focus: the field, or the surface itself where nothing can be changed and on a phone (its keyboard would cover the
   // page before the person has seen what opened).
   const [first] = useState(readOnly);
@@ -247,26 +256,33 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
     root,
     titleId,
     title: placed.label,
-    crumb: placed.around ? <Crumb around={placed.around} onWiden={onWiden} /> : null,
-    editor: <Button size="sm" variant="quiet" icon="external" className="field-surface-editor" aria-label={t("fullScreen.field.openEditor")} onPress={onEditor} data-testid="field-surface-editor" />,
+    crumb: placed.around ? <Crumb around={placed.around} onWiden={(at) => leave(() => onWiden(at))()} /> : null,
+    editor: <Button size="sm" variant="quiet" icon="external" className="field-surface-editor" aria-label={t("fullScreen.field.openEditor")} onPress={leave(onEditor)} data-testid="field-surface-editor" />,
     rows: (
-      <Rows
-        ctx={ctx}
-        placed={placed}
-        why={why}
-        onTouch={() => (typed.current = true)}
-        onFocus={() => {
-          if (asking) setAsking(false);
-        }}
-      />
+      <UnfinishedContext.Provider value={addUnfinished}>
+        <Rows
+          ctx={ctx}
+          placed={placed}
+          why={why}
+          onTouch={() => (typed.current = true)}
+          onFocus={() => {
+            if (asking) setAsking(null);
+          }}
+        />
+      </UnfinishedContext.Provider>
     ),
     question: asking ? (
       <Question
+        about={asking}
         onKeep={close}
-        onUndo={() => {
-          undo();
-          onClose(true);
-        }}
+        onUndo={
+          changed
+            ? () => {
+                undo();
+                onClose(true);
+              }
+            : null
+        }
         onGoOn={goOn}
       />
     ) : null,
@@ -278,7 +294,7 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
           root.current?.focus({ preventScroll: true });
         }
       : null,
-    done: close,
+    done: leave(close),
     wide: placed.rows.some((r) => WIDE.has(r.field.kind)),
   };
   return (
@@ -340,24 +356,34 @@ function Saving({ state, said }: { state: "saving" | "saved" | "unsaved" | "atte
   );
 }
 
-/** What Escape asks when something was changed, in place of the surface's buttons: the changes are in the draft already. */
-export function Question({ onKeep, onUndo, onGoOn }: { onKeep: () => void; onUndo: () => void; onGoOn: () => void }) {
+/**
+ * What closing asks, in place of the surface's buttons: after Escape with changes (they are in the draft already), and over
+ * something typed that isn't finished (it isn't, so going on is the first answer). `onUndo` is null with nothing to undo.
+ */
+export function Question({ about, onKeep, onUndo, onGoOn }: { about: "changes" | "unfinished"; onKeep: () => void; onUndo: (() => void) | null; onGoOn: () => void }) {
   const { t } = useI18n();
-  const keep = useRef<HTMLButtonElement>(null);
-  useEffect(() => keep.current?.focus(), []);
+  const first = useRef<HTMLButtonElement>(null);
+  useEffect(() => first.current?.focus(), [about]);
+  const unfinished = about === "unfinished";
+  const goOn = (
+    <Button ref={unfinished ? first : null} size="sm" variant={unfinished ? "primary" : "quiet"} onPress={onGoOn} data-testid="field-surface-go-on">
+      {t("fullScreen.field.goOn")}
+    </Button>
+  );
   return (
     <div className="field-surface-question" role="group" aria-labelledby="field-surface-question" data-testid="field-surface-question">
-      <p id="field-surface-question">{t("fullScreen.field.ask")}</p>
+      <p id="field-surface-question">{t(unfinished ? "fullScreen.field.unfinished" : "fullScreen.field.ask")}</p>
       <div className="field-surface-answers">
-        <Button ref={keep} size="sm" variant="primary" onPress={onKeep} data-testid="field-surface-keep">
-          {t("fullScreen.field.keep")}
+        {unfinished ? goOn : null}
+        <Button ref={unfinished ? null : first} size="sm" variant={unfinished ? "secondary" : "primary"} onPress={onKeep} data-testid="field-surface-keep">
+          {t(unfinished ? "fullScreen.field.without" : "fullScreen.field.keep")}
         </Button>
-        <Button size="sm" onPress={onUndo} data-testid="field-surface-undo-close">
-          {t("fullScreen.field.undo")}
-        </Button>
-        <Button size="sm" variant="quiet" onPress={onGoOn} data-testid="field-surface-go-on">
-          {t("fullScreen.field.goOn")}
-        </Button>
+        {onUndo ? (
+          <Button size="sm" onPress={onUndo} data-testid="field-surface-undo-close">
+            {t("fullScreen.field.undo")}
+          </Button>
+        ) : null}
+        {unfinished ? null : goOn}
       </div>
     </div>
   );

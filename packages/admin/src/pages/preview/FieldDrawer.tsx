@@ -76,6 +76,8 @@ export function FieldDrawer({ root, titleId, title, crumb, editor, rows, questio
   };
   const end = (event: PointerEvent<HTMLElement>) => {
     const by = event.type === "pointerup" ? (drag.current?.by ?? 0) : 0;
+    // Only a press on the handle is followed by its click, which a drag isn't.
+    if (event.type !== "pointerup" || !(event.target as Element).closest(".field-drawer-handle")) dragged.current = false;
     drag.current = null;
     shift(null);
     if (by < -UP) setTall(true);

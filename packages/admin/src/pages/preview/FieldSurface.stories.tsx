@@ -65,7 +65,6 @@ function Surface({ path: first, rect, why }: SurfaceProps) {
         {({ type, target }) => (
           <Locked locked={why !== null}>
             <FieldSurface
-              key={path}
               open={{ key: SAMPLE_ID, path, region: { path: first, locale: "en", rect }, from: "page" }}
               type={type}
               target={target}
@@ -116,7 +115,7 @@ export const AsADialog: Story = { args: { path: "sections[k:q1]", rect: { x: 0, 
 export const ReadOnly: Story = { args: { why: "Kari Nordmann is editing this, so it can only be read here." } };
 
 /** What each part of a drawer is, without a phone around it. */
-function Drawer({ asking, changed }: { asking: boolean; changed: boolean }) {
+function Drawer({ asking, changed }: { asking: "changes" | "unfinished" | null; changed: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   const nothing = () => undefined;
   return (
@@ -129,7 +128,7 @@ function Drawer({ asking, changed }: { asking: boolean; changed: boolean }) {
           crumb={null}
           editor={null}
           rows={<Row field={type.fields[0]!} />}
-          question={asking ? <Question onKeep={nothing} onUndo={nothing} onGoOn={nothing} /> : null}
+          question={asking ? <Question about={asking} onKeep={nothing} onUndo={changed ? nothing : null} onGoOn={nothing} /> : null}
           saving={null}
           undo={changed ? nothing : null}
           done={nothing}
@@ -150,11 +149,14 @@ function Row({ field }: { field: Parameters<ReturnType<typeof useForm>["renderFi
   );
 }
 
-type DrawerStory = StoryObj<{ asking: boolean; changed: boolean }>;
+type DrawerStory = StoryObj<Parameters<typeof Drawer>[0]>;
 const phone = { viewport: { defaultViewport: "mobile1" } };
 
 /** The drawer on a phone: its handle (drag or tap) makes it taller, a swipe down closes it. */
-export const DrawerOnAPhone: DrawerStory = { render: () => <Drawer asking={false} changed />, parameters: phone };
+export const DrawerOnAPhone: DrawerStory = { render: () => <Drawer asking={null} changed />, parameters: phone };
 
 /** Escape with changes asks in the surface itself. */
-export const KeepYourChanges: DrawerStory = { render: () => <Drawer asking changed />, parameters: phone };
+export const KeepYourChanges: DrawerStory = { render: () => <Drawer asking="changes" changed />, parameters: phone };
+
+/** Something typed that isn't a value yet (a tag not added, "12x" in a number) is in no draft: closing asks first. */
+export const NotFinished: DrawerStory = { render: () => <Drawer asking="unfinished" changed={false} />, parameters: phone };

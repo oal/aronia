@@ -4962,6 +4962,63 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   await until(async () => `Undo changes didn't take the typing back: ${plain((await read()).fields.body)}`, async () => !plain((await read()).fields.body).includes("Put it back on at the top."));
   ok(`formatted text is edited over the page (a ${kindWhileTyping}) and saved; Escape asks with Keep focused, Escape again goes on, Undo changes puts back what it held`);
 
+  // Undo beside another writer: one field of an item each, then both the same one.
+  const own = (await read()).fields.sections.find((s) => s.key === "tester").fields;
+  const tester = async () => (await read()).fields.sections.find((s) => s.key === "tester")?.fields;
+  const unsettled = () => a.surface.getByTestId("field-refused").count();
+  await quote(a).scrollIntoViewIfNeeded();
+  await quote(a).click({ modifiers: ["Alt"] });
+  await until("Alt-click on the quote opened no field", () => a.surface.count().then((n) => n === 1), 20);
+  await a.page.getByTestId("field-surface-widen").click();
+  await until("the whole list didn't open", () => a.named("Sections"), 20);
+  const spoken = a.surface.locator('[data-path="sections[k:tester].text"]').locator("textarea, input").first();
+  if (!(await spoken.isVisible().catch(() => false))) await a.surface.locator('[data-item-path="sections[k:tester]"] button[aria-expanded="false"]').first().click();
+  await spoken.fill("I stopped carrying a spare jacket.");
+  await until("what was typed in the list was never saved", async () => (await tester())?.text === "I stopped carrying a spare jacket.");
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { "sections[k:tester].attribution": "A reader in the north" }, ops: [{ op: "remove", path: "sections", key: "shop" }] });
+  await a.page.getByTestId("field-surface-undo").click();
+  await until(async () => `Undo beside another writer left ${JSON.stringify(await tester())}`, async () => (await tester())?.text === own.text);
+  const left = await read();
+  if ((await tester()).attribution !== "A reader in the north" || left.fields.sections.some((s) => s.key === "shop")) fail(`Undo changed what someone else wrote: ${JSON.stringify(left.fields.sections)}`);
+  if ((await unsettled()) !== 0) fail("Undo beside another writer was refused");
+  await spoken.fill("Mine.");
+  await until("what was typed after Undo was never saved", async () => (await tester())?.text === "Mine.");
+  await a.page.getByTestId("field-surface-undo").waitFor({ timeout: 5_000 });
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { "sections[k:tester].text": "Theirs." } });
+  // The open form reads the draft again every 30 seconds.
+  await until("someone else's text never showed in the open field", async () => (await spoken.inputValue()) === "Theirs.", 180);
+  if ((await a.page.getByTestId("field-surface-undo").count()) !== 0) fail("Undo is offered over someone else's text");
+  await shoot(a.page, "second-writer-en-light-desktop");
+  await a.page.keyboard.press("Escape");
+  await a.gone("Escape asked about someone else's change");
+  if ((await tester()).text !== "Theirs.") fail("closing the field changed someone else's text");
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { sections: values.sections } });
+  ok("Undo takes back the person's own change in a list: what someone else wrote in the same item, and the one they removed, stay; over the same text it isn't offered");
+  await a.page.reload();
+  await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
+  await a.page.getByTestId("fs-edit").and(a.page.locator(":enabled")).waitFor({ timeout: 15_000 });
+  await a.page.waitForTimeout(600);
+
+  // Something typed that isn't a value yet: Done asks, and nothing is lost unasked.
+  const button = a.site.locator(".sections a.button");
+  await button.scrollIntoViewIfNeeded();
+  await button.click({ modifiers: ["Alt"] });
+  await until("Alt-click on the section's link opened no field", () => a.surface.count().then((n) => n === 1), 20);
+  await a.surface.getByRole("radio").last().check();
+  const href = a.surface.locator('input[type="url"]');
+  await href.fill("javascript:");
+  await a.page.getByTestId("field-surface-done").click();
+  await question.waitFor({ timeout: 5_000 }).catch(() => fail("Done dropped what wasn't finished without asking"));
+  await until("going on isn't the first answer", () => a.page.getByTestId("field-surface-go-on").evaluate((el) => el === document.activeElement), 12);
+  await shoot(a.page, "unfinished-en-light-desktop");
+  await check(a.page, a.errors, "the question over what isn't finished (en, light)", { strict: true });
+  await a.page.getByTestId("field-surface-go-on").click();
+  if ((await href.inputValue()) !== "javascript:") fail("going on lost what was typed");
+  await a.page.getByTestId("field-surface-done").click();
+  await a.page.getByTestId("field-surface-keep").click();
+  await a.gone("Close without it didn't close the field");
+  ok("Done asks before it drops something typed that isn't a value yet");
+
   // A list item through its type's fields, its whole list, and an Escape that only closes a menu.
   await quote(a).scrollIntoViewIfNeeded();
   await quote(a).click({ modifiers: ["Alt"] });

@@ -411,6 +411,8 @@ export const en = {
   "fullScreen.field.undo": "Undo changes",
   "fullScreen.field.ask": "Keep your changes?",
   "fullScreen.field.keep": "Keep changes",
+  "fullScreen.field.unfinished": "What you typed isn't finished, so it isn't saved.",
+  "fullScreen.field.without": "Close without it",
   "fullScreen.field.goOn": "Continue editing",
   "fullScreen.field.taller": "Make the drawer taller",
   "fullScreen.field.smaller": "Make the drawer smaller",

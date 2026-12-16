@@ -422,7 +422,7 @@ once something changed) and **Done** (primary). A single field's label isn't rep
   At most half the visible height, or all but 12 px. It slides in 0.2 s, not when it takes another field's place, and not
   with reduced motion.
 - **The question** (`.field-surface-question`): takes the foot's place, never a second dialog; the safe answer is primary and
-  has the focus.
+  has the focus: Keep changes after Escape, Continue editing where what was typed isn't finished.
 
 ## Do's and Don'ts
 

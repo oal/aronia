@@ -420,10 +420,11 @@ export class PreviewChannel {
   ready(features: readonly string[] = []): boolean {
     this.features = new Set(features);
     this.shown.clear();
-    if (this.last !== null) this.post(this.highlightMessage(this.last));
     this.fieldsJson = null;
     if (this.fieldsSent !== null) this.fields(this.fieldsSent);
+    // The open field before the highlight, as when it opens: the page doesn't scroll to a region that shows.
     if (this.openedRef !== null) this.opened(this.openedRef);
+    if (this.last !== null) this.post(this.highlightMessage(this.last));
     // A new page while pointing: it is asked again (an overlay that doesn't point ends it).
     if (!this.isPointing) return false;
     return !this.point(true);

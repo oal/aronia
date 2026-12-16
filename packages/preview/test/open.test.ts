@@ -188,6 +188,15 @@ describe("fields opened over the page (M23)", () => {
     expect(of("aronia:focus")).toHaveLength(1);
   });
 
+  it("selects a tapped link's field again once another region was tapped", () => {
+    const { own, heading } = page();
+    fields("tap");
+    click(own);
+    click(heading);
+    expect(click(own).defaultPrevented).toBe(true);
+    expect(of("aronia:focus").map((f) => f.path)).toEqual(["cta", "heading", "cta"]);
+  });
+
   it("marks the page while the admin takes taps, so what was touched last isn't outlined beside the field offered", () => {
     page();
     const taps = () => document.documentElement.hasAttribute("data-aronia-taps");

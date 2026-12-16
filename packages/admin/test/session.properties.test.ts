@@ -29,7 +29,7 @@ import type { AuthoringClient } from "@aronia-cms/client/authoring";
 import { AroniaError, type JsonValue } from "@aronia-cms/client";
 import { describe, expect, it } from "vitest";
 import { canonical, isObject, type JsonObject } from "../src/model/diff.js";
-import { isWithin, parsePath, pathOf, type Change, type ListOp, type Patch, type Segment, type Shape } from "../src/model/patch.js";
+import { isWithin, parsePath, pathOf, topOf, type Change, type ListOp, type Patch, type Segment, type Shape } from "../src/model/patch.js";
 import { EditorSession, type Entry } from "../src/editor/session.js";
 
 // ---- The model: an article with text, a component list, an object and a single component holding a list and an object.
@@ -517,7 +517,7 @@ type Command =
   | { c: "send" }
   | { c: "answer"; how: "ok" | "lost" | "lostAnswer" }
   | { c: "retry" }
-  | { c: "kari"; what: number; pick: number; value: string }
+  | { c: "kari"; what: number; pick: number; value: string; here?: boolean }
   | { c: "refresh"; back: number }
   | { c: "close"; closed: boolean }
   | { c: "keep"; pick: number }
@@ -529,7 +529,11 @@ type Command =
   | { c: "publish"; what: number; value: string }
   | { c: "pageStart"; pick: number; fresh: boolean }
   | { c: "pageType"; value: string }
-  | { c: "pageEnd"; cancel: boolean };
+  | { c: "pageEnd"; cancel: boolean }
+  | { c: "fieldOpen"; pick: number; widen: boolean }
+  | { c: "fieldUndo" }
+  | { c: "fieldClose" }
+  | { c: "saved" };
 
 const OLA = ["A", "B", "C", "", "BAD", "Kx"];
 const KARI = ["K1", "K2", "A"];
@@ -558,7 +562,30 @@ const command: fc.Arbitrary<Command> = fc.oneof(
   { weight: 2, arbitrary: fc.record({ c: fc.constant("pageStart" as const), pick: fc.nat(40), fresh: fc.boolean() }) },
   { weight: 4, arbitrary: fc.record({ c: fc.constant("pageType" as const), value: fc.constantFrom(...OLA) }) },
   { weight: 2, arbitrary: fc.record({ c: fc.constant("pageEnd" as const), cancel: fc.boolean() }) },
+  { weight: 2, arbitrary: fc.record({ c: fc.constant("fieldOpen" as const), pick: fc.nat(40), widen: fc.boolean() }) },
+  { weight: 3, arbitrary: fc.constant({ c: "fieldUndo" as const }) },
+  { weight: 2, arbitrary: fc.constant({ c: "fieldClose" as const }) },
 );
+
+/** What happens around one field open over the page: the person's changes there and the other writer's, mostly in it too. */
+const inField: fc.Arbitrary<Command> = fc.oneof(
+  { weight: 5, arbitrary: fc.record({ c: fc.constant("type" as const), pick: fc.nat(40), value: fc.constantFrom(...OLA) }) },
+  { weight: 3, arbitrary: fc.record({ c: fc.constant("insert" as const), list: fc.nat(1), anchor: fc.nat(5), value: fc.constantFrom(...OLA) }) },
+  { weight: 3, arbitrary: fc.record({ c: fc.constant("remove" as const), list: fc.nat(1), pick: fc.nat(5) }) },
+  { weight: 3, arbitrary: fc.record({ c: fc.constant("move" as const), list: fc.nat(1), pick: fc.nat(5), to: fc.nat(5) }) },
+  { weight: 1, arbitrary: fc.record({ c: fc.constant("box" as const), value: fc.constantFrom(...OLA) }) },
+  { weight: 6, arbitrary: fc.constant({ c: "saved" as const }) },
+  { weight: 5, arbitrary: fc.constant({ c: "send" as const }) },
+  { weight: 8, arbitrary: fc.record({ c: fc.constant("answer" as const), how: fc.constantFrom("ok" as const, "ok" as const, "ok" as const, "lost" as const, "lostAnswer" as const) }) },
+  { weight: 2, arbitrary: fc.constant({ c: "retry" as const }) },
+  { weight: 5, arbitrary: fc.record({ c: fc.constant("kari" as const), what: fc.nat(10), pick: fc.nat(40), value: fc.constantFrom(...KARI), here: fc.constant(true) }) },
+  { weight: 4, arbitrary: fc.record({ c: fc.constant("refresh" as const), back: fc.constant(0) }) },
+  { weight: 1, arbitrary: fc.record({ c: fc.constantFrom("keep" as const, "theirs" as const, "discardHeld" as const), pick: fc.nat(5) }) },
+  { weight: 1, arbitrary: fc.record({ c: fc.constant("fieldOpen" as const), pick: fc.nat(40), widen: fc.constant(true) }) },
+  { weight: 4, arbitrary: fc.constant({ c: "fieldUndo" as const }) },
+);
+/** A few steps, then a field opened and worked on. */
+const onField = fc.tuple(fc.array(command, { maxLength: 6 }), fc.nat(40), fc.array(inField, { minLength: 6, maxLength: 30 })).map(([before, pick, then]): Command[] => [...before, { c: "fieldClose" }, { c: "fieldOpen", pick, widen: false }, ...then]);
 
 /** The text paths a form over these fields can write (the host's navigation, so the test doesn't trust the admin's): a shared component's are its entry's. */
 function textPaths(fields: JsonObject): string[] {
@@ -588,7 +615,18 @@ function keysAt(fields: JsonObject, list: string): string[] {
   return (Array.isArray(value) ? value : []).flatMap((i) => (isObject(i) && typeof i["key"] === "string" ? [i["key"]] : []));
 }
 
+/** What can be open over the page: a top field, an object or component in one, a list item, a text in any of them. */
+const openable = (fields: JsonObject): string[] => [...placesOf(fields), "sections", ...(isObject(fields["box"]) ? ["box.facts"] : [])];
+
+/** What a list holds, in order, and every text: what Undo is held to. */
+const textsOf = (fields: JsonObject) => new Map(textPaths(fields).map((p) => [p, hostGet(fields, p).value ?? null]));
+
 const pickOf = <T>(items: readonly T[], n: number): T | undefined => (items.length === 0 ? undefined : items[n % items.length]);
+
+type OpenInTest = { path: string; mine: Set<string>; before: Map<string, JsonValue>; start: JsonValue | undefined; others: boolean; waiting: string[]; undone: boolean } | null;
+
+/** How often the property's runs undid something, so the property can't pass by never getting there. */
+const undone = { mine: 0, besideOthers: 0 };
 
 async function run(commands: readonly Command[]): Promise<void> {
   const host = new Host();
@@ -629,6 +667,8 @@ async function run(commands: readonly Command[]): Promise<void> {
     set.add(canonical(value ?? null));
     seen.set(path, set);
   };
+  /** The other side of a conflict over a whole component since the field opened, by text path: Undo goes back to it. */
+  const othersSide = new Map<string, Set<string>>();
   const look = () => {
     const values = session.values;
     for (const path of textPaths(values)) see(path, hostGet(values, path).value);
@@ -636,12 +676,65 @@ async function run(commands: readonly Command[]): Promise<void> {
       if (c.theirs === undefined) continue;
       const placed = hostSet(host.fields, c.path, c.theirs) ?? hostSet(values, c.path, c.theirs);
       if (!placed) continue;
-      for (const path of textPaths(placed)) if (isWithin(path, c.path)) see(path, hostGet(placed, path).value);
+      for (const path of textPaths(placed)) {
+        if (!isWithin(path, c.path)) continue;
+        const { value } = hostGet(placed, path);
+        see(path, value);
+        if (path !== c.path) othersSide.set(path, (othersSide.get(path) ?? new Set()).add(canonical(value ?? null)));
+      }
     }
   };
   host.seen = (path, value) => seen.get(path)?.has(canonical(value ?? null)) === true;
   look();
   let itemKeys = 0;
+  // The field open over the page (as `FieldSurface` has it). Of every text: whether what the form shows there is the
+  // person's since it opened (`mine`), and what it held without that (`before`). `start`: the whole top field then, while
+  // nobody else changed it. `waiting`: the places with something unsaved from before. `undone`: Undo was the last thing
+  // the person did.
+  let field: OpenInTest = null;
+  /** What Kari wrote since the field opened, by text path (null: taken out). */
+  const karis = new Map<string, Set<string>>();
+  const closeField = () => {
+    field = null;
+    session.trackUndo(null);
+  };
+  /** The places the person can get to: those in the open field, while one is. */
+  const reach = (places: string[]): string[] => (field === null ? places : places.filter((p) => isWithin(p, field!.path)));
+  /** Notes whose the changes are between two states of what the form shows. */
+  const note = (was: JsonObject, now: JsonObject, own: boolean) => {
+    if (field === null) return;
+    const [a, b] = [textsOf(was), textsOf(now)];
+    for (const path of new Set([...a.keys(), ...b.keys()])) {
+      if (a.has(path) === b.has(path) && same(a.get(path), b.get(path))) continue;
+      if (own) {
+        field.mine.add(path);
+        continue;
+      }
+      // A value or an item of theirs that isn't saved, shown again: still theirs.
+      const { pending, inflight, held } = session.buffer;
+      const unsaved = [...pending, ...(inflight?.changes ?? []), ...held.map((h) => h.change)];
+      if (unsaved.some((c) => !c.back && (c.kind !== "op" || (c.op.op === "insert" && !field!.before.has(path))) && isWithin(path, pathOf(c)))) {
+        field.mine.add(path);
+        continue;
+      }
+      field.mine.delete(path);
+      if (b.has(path)) field.before.set(path, b.get(path)!);
+      else field.before.delete(path);
+    }
+    // A component back as someone else left it (its removal met theirs), or gone by theirs: what isn't in it, they took out.
+    if (!own && isObject(was["box"]) !== isObject(now["box"])) {
+      const removing = [...session.buffer.pending, ...(session.buffer.inflight?.changes ?? [])].filter((c) => !c.back && c.kind === "op" && c.op.op === "remove");
+      for (const path of [...field.before.keys(), ...field.mine]) {
+        // (Not what the person's own removal, still to be saved, takes out.)
+        if (topOf(path) !== "box" || b.has(path) || removing.some((c) => isWithin(path, pathOf(c)))) continue;
+        field.before.delete(path);
+        field.mine.delete(path);
+      }
+    }
+    const top = topOf(field.path);
+    if (!own && !sameStored(was[top], now[top])) field.others = true;
+    if (own) field.undone = false;
+  };
   /** The edit open on the page (as `usePageEdits` runs it): its place, what it typed last, and what was typed there before. */
   /** Every value the person typed, by path: theirs, whatever the page shows. */
   const ours = new Map<string, Set<string>>();
@@ -657,8 +750,20 @@ async function run(commands: readonly Command[]): Promise<void> {
   const forget = (path: string) => {
     for (const p of [...typed.keys()]) if (isWithin(p, path)) typed.delete(p);
   };
+  /** A value kept whole and changed inside since isn't what it was. */
+  const changeIn = (path: string) => {
+    for (const p of [...typed.keys()]) if (p !== path && isWithin(path, p)) typed.delete(p);
+  };
   const markSaved = () => {
     for (const [path, t] of typed) if (!t.saved && sameStored(hostGet(host.fields, path).value, t.value)) t.saved = true;
+  };
+  /** The form read a draft where someone else had written the same: there is nothing of it left to send. */
+  const markThere = () => {
+    const { server, pending, inflight } = session.buffer;
+    const waits = [...pending, ...(inflight?.changes ?? [])].map(pathOf);
+    for (const [path, t] of typed) {
+      if (!t.saved && !waits.some((w) => isWithin(path, w) || isWithin(w, path)) && sameStored(hostGet(server, path).value, t.value)) t.saved = true;
+    }
   };
   const answer = async (how: "ok" | "lost" | "lostAnswer") => {
     const next = queue.shift();
@@ -690,6 +795,11 @@ async function run(commands: readonly Command[]): Promise<void> {
         host.violations.push({ kind: "falseConflict", detail: `a conflict at ${c.path} (theirs ${canonical(c.theirs ?? null)}, yours ${canonical(c.mine)}) nobody else made` });
       }
     }
+    if (field?.undone && !host.closed) {
+      const at = (path: string) => isWithin(path, field!.path) || isWithin(field!.path, path);
+      const left = [...session.heldAt().filter((h) => at(pathOf(h.change))), ...session.conflictList().filter((c) => at(c.path))];
+      if (left.length > 0) host.violations.push({ kind: "leftByUndo", detail: `waits for the person after Undo: ${JSON.stringify(left)}` });
+    }
     expect(host.violations, JSON.stringify(host.violations) + "\n" + host.trace.join("\n")).toEqual([]);
     expect(session.buffer.revision, "the form went back to an older draft").toBeGreaterThanOrEqual(shown);
     shown = session.buffer.revision;
@@ -697,6 +807,8 @@ async function run(commands: readonly Command[]): Promise<void> {
 
   for (const cmd of commands) {
     const values = session.values;
+    /** What `note` saw last, where the command took several steps. */
+    let noted: JsonObject | null = null;
     if (["type", "unset", "ref", "insert", "remove", "move", "box", "keep", "theirs", "retryHeld", "discardHeld", "own"].includes(cmd.c)) {
       offPage();
       // What is sent from here on is (or may be) the form's own typing or choice, made over what the form shows.
@@ -706,11 +818,14 @@ async function run(commands: readonly Command[]): Promise<void> {
       case "pageStart": {
         // The page shows the form's value, or (`fresh`) the draft as it is at the host, which the form may not have read.
         offPage();
+        closeField();
         const path = pickOf(textPaths(values), cmd.pick);
         if (!path) break;
         const at = hostGet(cmd.fresh ? host.fields : values, path);
         if (!at.found || typeof at.value !== "string") break;
         see(path, at.value);
+        // Opened again before what was typed there is sent: the page shows this too.
+        host.onPage.get(path)?.add(canonical(at.value));
         onPage = { path, last: null, saw: new Set([canonical(at.value), canonical(hostGet(session.buffer.server, path).value ?? null), ...(ours.get(path) ?? [])]), before: typed.get(path) };
         session.openPlace(path, at.value);
         break;
@@ -720,6 +835,7 @@ async function run(commands: readonly Command[]): Promise<void> {
         if (session.placeMoved) session.collide(cmd.value);
         else session.set(onPage.path, cmd.value);
         onPage.last = cmd.value;
+        changeIn(onPage.path);
         onPage.saw.add(canonical(cmd.value));
         host.onPage.set(onPage.path, onPage.saw);
         typed.set(onPage.path, { value: cmd.value, saved: !session.placeMoved && sameStored(hostGet(host.fields, onPage.path).value, cmd.value) });
@@ -742,13 +858,18 @@ async function run(commands: readonly Command[]): Promise<void> {
         break;
       }
       case "type": {
-        const path = pickOf(textPaths(values), cmd.pick);
+        const path = pickOf(reach(textPaths(values)), cmd.pick);
         if (!path) break;
         session.set(path, cmd.value);
-        typed.set(path, { value: cmd.value, saved: sameStored(hostGet(host.fields, path).value, cmd.value) });
+        changeIn(path);
+        // Typed back to what it held as the field opened: nothing changed, so nothing of it can be lost.
+        const back = field !== null && field.before.has(path) && same(field.before.get(path), cmd.value);
+        if (back) typed.delete(path);
+        else typed.set(path, { value: cmd.value, saved: sameStored(hostGet(host.fields, path).value, cmd.value) });
         break;
       }
       case "unset": {
+        if (reach(["summary"]).length === 0) break;
         session.set("summary", null, true);
         typed.set("summary", { value: null, saved: sameStored(hostGet(host.fields, "summary").value, null) });
         break;
@@ -757,6 +878,7 @@ async function run(commands: readonly Command[]): Promise<void> {
         // A reference chosen in the picker: what the form sends is `{ id, type }`; reads return the stub.
         const id = AUTHORS[cmd.pick % AUTHORS.length]!;
         const value: JsonValue = id === null ? null : { id, type: "author" };
+        if (reach(["author"]).length === 0) break;
         session.set("author", value);
         typed.set("author", { value, saved: sameStored(hostGet(host.fields, "author").value, value) });
         break;
@@ -769,44 +891,52 @@ async function run(commands: readonly Command[]): Promise<void> {
         break;
       }
       case "insert": {
-        const list = pickOf(listsOf(values), cmd.list)!;
+        const list = pickOf(reach(listsOf(values)), cmd.list);
+        if (!list) break;
         const existing = keysAt(values, list);
         const anchor = pickOf(existing, cmd.anchor);
         const key = `n${++itemKeys}`;
         const value: JsonObject =
           list === "sections" ? { key, type: cmd.anchor % 2 === 0 ? "hero" : "quote", fields: cmd.anchor % 2 === 0 ? { headline: cmd.value } : { text: cmd.value } } : { key, fields: { text: cmd.value } };
+        changeIn(`${list}[k:${key}]`);
         session.op({ op: "insert", path: list, value, ...(anchor ? { after: anchor } : {}) });
         const field = list === "sections" ? (cmd.anchor % 2 === 0 ? "headline" : "text") : "text";
         typed.set(`${list}[k:${key}].${field}`, { value: cmd.value, saved: false });
         break;
       }
       case "remove": {
-        const list = pickOf(listsOf(values), cmd.list)!;
+        const list = pickOf(reach(listsOf(values)), cmd.list);
+        if (!list) break;
         const key = pickOf(keysAt(values, list), cmd.pick);
         if (!key) break;
+        changeIn(`${list}[k:${key}]`);
         session.op({ op: "remove", path: list, key });
         forget(`${list}[k:${key}]`);
         break;
       }
       case "move": {
-        const list = pickOf(listsOf(values), cmd.list)!;
+        const list = pickOf(reach(listsOf(values)), cmd.list);
+        if (!list) break;
         const existing = keysAt(values, list);
         const key = pickOf(existing, cmd.pick);
         const others = existing.filter((k) => k !== key);
         const anchor = pickOf(others, cmd.to);
         if (!key || !anchor) break;
+        changeIn(`${list}[k:${key}]`);
         session.op({ op: "move", path: list, key, ...(cmd.to % 2 === 0 ? { before: anchor } : { after: anchor }) });
         break;
       }
       case "box": {
         // The single component: removed when there is one, chosen (with a title) when there isn't.
+        if (reach(["box"]).length === 0) break;
         if (isObject(values["box"])) {
           session.set("box", null);
           forget("box");
         } else {
-          session.set("box", { key: `b${++itemKeys}`, type: "factBox", fields: { title: cmd.value, facts: [], source: { name: "S" } } });
+          session.set("box", { key: `own${++itemKeys}`, type: "factBox", fields: { title: cmd.value, facts: [], source: { name: "S" } } });
           forget("box");
           typed.set("box.title", { value: cmd.value, saved: false });
+          mine("box.source.name", "S");
         }
         break;
       }
@@ -819,12 +949,96 @@ async function run(commands: readonly Command[]): Promise<void> {
       case "retry":
         if (session.state === "unsaved") void session.retry();
         break;
+      case "fieldOpen": {
+        offPage();
+        const wider = cmd.widen && field !== null ? field.path.replace(/(\[k:[^\]]+\]|\.\w+)(\.\w+)?$/, "") : null;
+        if (field !== null && wider !== null && wider !== field.path) {
+          field.path = wider;
+          session.trackUndo([wider]);
+          break;
+        }
+        closeField();
+        const path = pickOf(openable(values), cmd.pick);
+        if (!path || !hostGet(values, path).found) break;
+        const { pending, inflight, held, conflicts } = session.buffer;
+        session.trackUndo([path]);
+        karis.clear();
+        // Written before it opened and not read yet: Kari's as much.
+        for (const [path, value] of textsOf(host.fields)) if (!same(hostGet(session.buffer.server, path).value, value)) karis.set(path, new Set([canonical(value)]));
+        othersSide.clear();
+        field = {
+          path,
+          mine: new Set(),
+          before: textsOf(values),
+          start: values[topOf(path)],
+          others: false,
+          waiting: [...[...pending, ...(inflight?.changes ?? []), ...held.map((h) => h.change)].map(pathOf), ...conflicts.keys()],
+          undone: false,
+        };
+        break;
+      }
+      case "saved":
+        // Everything sent and answered, and the draft read again: what Kari wrote shows.
+        if (host.closed) break;
+        for (let i = 0; i < 20 && (session.dirty || queue.length > 0); i++) {
+          const before = session.values;
+          if (queue.length > 0) await answer("ok");
+          else if (session.state === "unsaved") void session.retry();
+          else void session.flush();
+          await settle();
+          note(before, session.values, false);
+          noted = session.values;
+          look();
+          markThere();
+        }
+        session.refreshed(host.entry(host.fields, host.revision));
+        break;
+      case "fieldClose":
+        closeField();
+        break;
+      case "fieldUndo": {
+        if (field === null) break;
+        offPage();
+        const f = field as NonNullable<OpenInTest>;
+        const offered = session.canUndo;
+        session.undo();
+        const [was, now] = [textsOf(values), textsOf(session.values)];
+        const sameBox = isObject(f.start) && isObject(values["box"]) && f.start["key"] === values["box"]["key"];
+        for (const path of new Set([...was.keys(), ...now.keys(), ...f.before.keys()])) {
+          if (f.waiting.some((w) => isWithin(path, w) || isWithin(w, path))) continue;
+          const kept = was.has(path) === now.has(path) && same(was.get(path), now.get(path));
+          // What the person changed holds what Kari wrote there (the same value, maybe): that may stand.
+          if (f.mine.has(path) && karis.get(path)?.has(canonical(now.get(path) ?? null))) continue;
+          if (f.mine.has(path) && now.has(path) && othersSide.get(path)?.has(canonical(now.get(path)!))) continue;
+          if (f.mine.has(path) ? kept : !kept) {
+            const back = f.before.has(path) === now.has(path) && same(f.before.get(path), now.get(path));
+            // A component chosen in place of another is one value: with someone else's change in it, it stays.
+            if (back || (kept && topOf(path) === "box" && !sameBox && f.others)) continue;
+            host.violations.push({ kind: f.mine.has(path) ? "notUndone" : "undoneOthers", detail: `${path}: ${canonical(was.get(path) ?? null)} -> ${canonical(now.get(path) ?? null)}, which held ${canonical(f.before.get(path) ?? null)}` });
+          } else if (f.mine.has(path) && (f.before.has(path) !== now.has(path) || !same(f.before.get(path), now.get(path)))) {
+            host.violations.push({ kind: "undoneWrong", detail: `${path}: back to ${canonical(now.get(path) ?? null)}, which held ${canonical(f.before.get(path) ?? null)}` });
+          }
+        }
+        if (!f.others && f.waiting.length === 0 && ![...karis.keys()].some((p) => topOf(p) === topOf(f.path))) {
+          expect(sameStored(session.values[topOf(f.path)], f.start), `Undo alone gave ${canonical(session.values[topOf(f.path)] ?? null)}, which was ${canonical(f.start ?? null)}`).toBe(true);
+        }
+        expect(session.canUndo, "Undo is still offered after it").toBe(false);
+        if (offered) undone[f.others ? "besideOthers" : "mine"]++;
+        forget(topOf(f.path));
+        field = { ...f, mine: new Set(), before: now, start: session.values[topOf(f.path)], others: false, undone: f.waiting.length === 0 && !host.closed };
+        break;
+      }
       case "kari": {
         // Kari writes straight to the host, against its current revision.
         const f = host.fields;
-        const lists = listsOf(f);
+        // `here`: in the field open in the form, where it has such a place.
+        const near = (places: string[]) => {
+          const some = cmd.here && field !== null ? places.filter((p) => isWithin(p, topOf(field!.path))) : [];
+          return some.length > 0 ? some : places;
+        };
+        const lists = near(listsOf(f));
         let patch: Patch;
-        if (cmd.what <= 4) patch = { set: { [pickOf(textPaths(f), cmd.pick)!]: cmd.value } };
+        if (cmd.what <= 4) patch = { set: { [pickOf(near(textPaths(f)), cmd.pick)!]: cmd.value } };
         else if (cmd.what === 5) {
           const list = pickOf(lists, cmd.pick)!;
           const key = `kari${++itemKeys}`;
@@ -846,6 +1060,10 @@ async function run(commands: readonly Command[]): Promise<void> {
         } else if (cmd.what === 9) patch = { set: { seo: { title: cmd.value } } };
         else patch = { set: { author: { id: cmd.pick % 2 === 0 ? "A1" : "A2" } } };
         host.external(patch);
+        const [b, a] = [textsOf(f), textsOf(host.fields)];
+        for (const path of new Set([...b.keys(), ...a.keys()])) {
+          if (b.has(path) !== a.has(path) || !same(b.get(path), a.get(path))) karis.set(path, (karis.get(path) ?? new Set()).add(canonical(a.get(path) ?? null)));
+        }
         markSaved();
         break;
       }
@@ -856,10 +1074,12 @@ async function run(commands: readonly Command[]): Promise<void> {
       }
       case "close":
         host.closed = cmd.closed;
+        if (cmd.closed && field !== null) field.undone = false;
         break;
       case "keep": {
         const c = pickOf(session.conflictList(), cmd.pick);
         if (!c) break;
+        if (reach([c.path]).length === 0) break;
         session.keepMine(c.path);
         // Yours set again whole (or removed again): what was typed inside since goes with the choice.
         if (!c.gone) forget(c.path);
@@ -894,6 +1114,7 @@ async function run(commands: readonly Command[]): Promise<void> {
         const h = pickOf(session.heldAt(), cmd.pick);
         if (!h) break;
         const at = pathOf(h.change);
+        if (reach([at]).length === 0) break;
         session.discardHeld(at);
         forget(at);
         if (h.change.kind === "op") forget(h.change.op.path);
@@ -901,8 +1122,13 @@ async function run(commands: readonly Command[]): Promise<void> {
       }
     }
     for (const [path, t] of typed) mine(path, t.value);
+    const after = session.values;
+    const byPerson = ["type", "unset", "ref", "insert", "remove", "move", "box", "keep", "theirs", "retryHeld", "discardHeld", "fieldOpen", "fieldUndo"].includes(cmd.c);
+    if (byPerson && cmd.c !== "fieldOpen" && cmd.c !== "fieldUndo") note(values, after, true);
     await settle();
+    note(noted ?? (byPerson ? after : values), session.values, false);
     look();
+    markThere();
     check();
   }
 
@@ -914,6 +1140,7 @@ async function run(commands: readonly Command[]): Promise<void> {
     else void session.flush();
     await settle();
     look();
+    markThere();
     check();
   }
   expect(session.dirty, "the form still had changes waiting after the host answered everything").toBe(false);
@@ -941,6 +1168,18 @@ describe("saving under concurrent edits (property)", () => {
         fc.asyncProperty(fc.array(command, { minLength: 1, maxLength: 40 }), (commands) => run(commands)),
         { numRuns: iterations, ...(seed !== undefined ? { seed } : {}) },
       );
+    },
+    Math.max(120_000, iterations * 5),
+  );
+
+  it(
+    "Undo in a field open over the page takes back the person's changes only, whoever else writes there, and nothing it writes is refused",
+    async () => {
+      undone.mine = undone.besideOthers = 0;
+      await fc.assert(fc.asyncProperty(onField, (commands) => run(commands)), { numRuns: iterations, ...(seed !== undefined ? { seed } : {}) });
+      // It was tried, alone and with another writer in the same field.
+      expect(undone.mine).toBeGreaterThan(iterations / 20);
+      expect(undone.besideOthers).toBeGreaterThan(iterations / 50);
     },
     Math.max(120_000, iterations * 5),
   );
@@ -973,5 +1212,16 @@ describe("saving under concurrent edits (property)", () => {
       { c: "type", pick: 29, value: "A" },
       { c: "refresh", back: 0 },
     ]);
+  });
+
+  it("keeps what is typed in an item Undo puts back while its removal is on its way, should someone else have removed it", async () => {
+    const ok: Command = { c: "answer", how: "ok" };
+    const type: Command = { c: "type", pick: 0, value: "C" };
+    await run([{ c: "fieldOpen", pick: 16, widen: false }, type, { c: "saved" }, { c: "kari", what: 6, pick: 0, value: "K1" }, { c: "remove", list: 0, pick: 0 }, { c: "send" }, { c: "fieldUndo" }, type, ok, ok, { c: "saved" }]);
+  });
+
+  it("asks nothing about text edited on the page in an item its own batch put in", async () => {
+    const page = (value: string): Command => ({ c: "pageType", value });
+    await run([{ c: "insert", list: 0, anchor: 1, value: "A" }, { c: "pageStart", pick: 23, fresh: false }, page(""), { c: "send" }, { c: "answer", how: "ok" }, page("A"), { c: "send" }]);
   });
 });

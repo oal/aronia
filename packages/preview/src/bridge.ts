@@ -574,6 +574,11 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       // page can edit, the admin waits out the double-click time itself and drops the focus when an edit starts
       // (M17-C3; before, the frame waited, and the admin could find the click no longer counting by then). A
       // double-click's second click sends nothing. Alt-click opens the field, where the admin opens fields over the page.
+      // Another region takes a tapped link's place: the next tap on that link selects its field again.
+      if (tapped !== null && link !== tapped) {
+        hoveredLink = tapped = null;
+        drawLinkHint();
+      }
       if (event.detail <= 1 || event.altKey) postFocus(ref, regionAt(event.target as Element, event), event.altKey);
       if (link !== null && link === tapped) {
         drawLinkHint();

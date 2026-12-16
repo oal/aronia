@@ -80,6 +80,40 @@ describe("the edit buffer", () => {
 });
 
 describe("rebasing after a conflict", () => {
+  it("settles a conflict inside an item with the item: removed here, or by someone else since", () => {
+    const start = () => {
+      const buffer = new EditBuffer(fields(), 1, keys);
+      buffer.set("sections[k:a1].headline", "Mine");
+      const now = setAt(fields(), "sections[k:a1].headline", "Theirs");
+      expect(buffer.refresh(now, 2)).toHaveLength(1);
+      return { buffer, now };
+    };
+    const here = start().buffer;
+    here.op({ op: "remove", path: "sections", key: "a1" });
+    expect([...here.conflicts]).toEqual([]);
+    const { buffer, now } = start();
+    buffer.refresh({ ...now, sections: (now["sections"] as never[]).slice(1) }, 3);
+    expect(buffer.conflicts.get("sections[k:a1].headline")).toMatchObject({ mine: "Mine", gone: true });
+    // Nothing can be written there any more: yours stays to be read, not sent into nothing.
+    buffer.keepMine("sections[k:a1].headline");
+    expect(buffer.pending).toEqual([]);
+    expect(buffer.conflicts.size).toBe(1);
+  });
+
+  it("keeps where an item inserted here was moved to, and places nothing beside an insert taken out again", () => {
+    const buffer = new EditBuffer(fields(), 1, keys);
+    buffer.op({ op: "insert", path: "sections", value: { key: "c3", type: "hero", fields: {} } });
+    buffer.op({ op: "move", path: "sections", key: "c3", before: "a1" });
+    buffer.take();
+    expect(buffer.conflicted({ ...fields(), heading: "Theirs" }, 2)).toEqual([]);
+    expect((buffer.local()["sections"] as { key: string }[]).map((i) => i.key)).toEqual(["c3", "a1", "b2"]);
+    const other = new EditBuffer(fields(), 1, keys);
+    other.op({ op: "insert", path: "sections", value: { key: "c3", type: "hero", fields: {} }, after: "b2" });
+    other.op({ op: "move", path: "sections", key: "a1", after: "c3" });
+    other.op({ op: "remove", path: "sections", key: "c3" });
+    expect(toPatch(other.take()!.changes).ops).toEqual([{ op: "move", path: "sections", key: "a1", after: "b2" }]);
+  });
+
   it("sends a value again when its path still holds what it was based on", () => {
     const changes: Change[] = [{ kind: "set", path: "sections[k:a1].headline", value: "Mine", base: "First" }];
     // Someone else changed the other component of the same list.

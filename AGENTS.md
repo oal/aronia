@@ -82,10 +82,13 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   instead (keep those in the environment, never in a file).
 - **Any field in full screen (M23, [13](docs/spec/13-admin.md#editing-fields-in-full-screen),
   [07](docs/spec/07-frontend.md#fields-opened-over-the-page), done).** `pages/preview/FieldSurface.tsx` opens a field of the page
-  over it with the form's own rows, on the page's session (`PageSessions`' `field`/`setField`), as a popover
+  over it with the form's own rows, on the page's session (`PageSessions`' `field`/`setField`/`changeField`), as a popover
   (`FieldPopover`, placed by `fieldPlacement.ts`), a dialog without room, or a phone's drawer (`FieldDrawer`; `useDrawer` is
-  the rule). `placeField` finds what a path opens, `undoChange` writes Undo as the person's own changes only. It holds no rule
-  and never writes another way; which surface it is never changes once `typed`. An editor that takes Escape for something of
+  the rule). `placeField` finds what a path opens. Undo is the session's (`EditorSession.trackUndo`/`canUndo`/`undo`): one three-way
+  merge (`model/undo.ts`) keeps what the field would hold without the person's changes, so others' stay; never compute it
+  in the surface. It holds no rule and never writes another way; which surface it is never changes once `typed`. An editor
+  whose text can be something that isn't a value yet says so with `useUnfinished` (`editor/unfinished.ts`), or closing
+  loses it unasked. An editor that takes Escape for something of
   its own prevents the event's default, or the surface asks its question (ProseMirror prevents every Escape, so its text is
   the exception there). The overlay's side is the `open` feature (additive, version 2 stays): `aronia:opened`,
   `aronia:region` and `open`/`rect` on `aronia:focus`, sent only when the other side named it, so older packages on sites keep
@@ -171,7 +174,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   The app never imports `demo/`;
   `pnpm test` typechecks it. A change to an operation the editor or review page calls may need its answer there too.
 - The editor's saving (`packages/admin/src/model/patch.ts`'s `EditBuffer`, `src/editor/session.ts`) has a fast-check
-  model test, `test/session.properties.test.ts`: a simulated host with the core's patch semantics and a second writer.
+  model test, `test/session.properties.test.ts`: a simulated host with the core's patch semantics and a second writer,
+  and a second property for Undo in a field open over the page (it never changes what the other writer wrote, and nothing it writes is refused).
   A change to `entries.update`'s patch rules (ops, paths, refusals, conflicts) changes its host too; extend its
   commands when the editor gains a way to change content. `ARONIA_PROPERTY_ITERATIONS`/`ARONIA_PROPERTY_SEED` work
   there as in the .NET suites.

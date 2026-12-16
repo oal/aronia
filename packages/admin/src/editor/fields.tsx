@@ -14,6 +14,7 @@ import { useI18n } from "../i18n/i18n.js";
 import { canonical, isObject, isReference, isRichText } from "../model/diff.js";
 import { enumLabel, typeLabel, type FieldDef, type FormModel } from "../model/form.js";
 import { slugify } from "../model/slug.js";
+import { useUnfinished } from "./unfinished.js";
 import { hostOf, originOf } from "../model/site.js";
 import { useForm } from "./context.js";
 import type { FieldEditorProps } from "./registry.js";
@@ -138,6 +139,7 @@ export function NumberEditor(p: FieldEditorProps) {
   const whole = p.field.format === "int32" || p.field.format === "int64";
   const trimmed = text.trim().replace(",", ".");
   const bad = trimmed.length > 0 && (!NUMBER.test(trimmed) || (whole && !Number.isInteger(Number(trimmed))));
+  useUnfinished(bad);
   return (
     <>
       <input
@@ -169,6 +171,7 @@ export function DecimalEditor(p: FieldEditorProps) {
   const errorId = useId();
   const trimmed = text.trim().replace(",", ".");
   const bad = trimmed.length > 0 && !DECIMAL.test(trimmed);
+  useUnfinished(bad);
   return (
     <>
       <input
@@ -419,6 +422,7 @@ export function ListEditor(p: FieldEditorProps) {
   const items = Array.isArray(p.value) ? p.value : [];
   const kind = p.field.item?.kind ?? "text";
   const [adding, setAdding] = useState("");
+  useUnfinished(adding.trim().length > 0);
   const addId = useId();
   const add = () => {
     const value = listItem(kind, adding);
@@ -530,6 +534,8 @@ export function GeoEditor(p: FieldEditorProps) {
   const a = parse(lat, 90);
   const b = parse(lng, 180);
   const bad = a === undefined || b === undefined;
+  // Half a position isn't one.
+  useUnfinished(bad || (a === null) !== (b === null));
   const send = (latText: string, lngText: string) => {
     const x = parse(latText, 90);
     const y = parse(lngText, 180);
@@ -587,6 +593,7 @@ export function JsonEditor(p: FieldEditorProps) {
   const outside = p.value === null || p.value === undefined ? "" : JSON.stringify(p.value, null, 2);
   const [text, setText] = useDraftText(outside);
   const [error, setError] = useState<string | null>(null);
+  useUnfinished(error !== null);
   const errorId = useId();
   return (
     <>

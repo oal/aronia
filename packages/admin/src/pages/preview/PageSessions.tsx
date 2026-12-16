@@ -90,6 +90,8 @@ interface PageSessionsValue {
   field: OpenField | null;
   /** Opens a field over the page shown, in place of the one open, or closes it (null). */
   setField: (field: Omit<OpenField, "key" | "switched"> | null) => void;
+  /** Changes the open field as it is now (its region moved, it is widened), or closes it; nothing with none open. */
+  changeField: (change: (open: OpenField) => OpenField | null) => void;
   /** The open field's surface, for what is pressed on the page. */
   surface: RefObject<SurfaceControl | null>;
 }
@@ -185,6 +187,7 @@ export function PageSessions({ channel, children, onEditor, onClosed }: { channe
   const setField = useCallback((next: Omit<OpenField, "key" | "switched"> | null) => {
     setOpened((before) => (next === null || shownRef.current === null ? null : { ...next, key: shownRef.current, switched: before !== null }));
   }, []);
+  const changeField = useCallback((change: (open: OpenField) => OpenField | null) => setOpened((before) => (before === null ? null : change(before))), []);
   // The page was left: its field closes with it (what was changed is in the draft).
   useEffect(() => setOpened((before) => (before !== null && before.key !== shown ? null : before)), [shown]);
   const field = opened !== null && opened.key === shown ? opened : null;
@@ -196,8 +199,8 @@ export function PageSessions({ channel, children, onEditor, onClosed }: { channe
       const view = p.key === shown ? undefined : views.get(p.key);
       return view?.kept ? [view] : [];
     });
-    return { page, kept, show, discard, toShared, field, setField, surface };
-  }, [open, shown, views, page, show, discard, toShared, field, setField]);
+    return { page, kept, show, discard, toShared, field, setField, changeField, surface };
+  }, [open, shown, views, page, show, discard, toShared, field, setField, changeField]);
   return (
     <PageSessionsContext.Provider value={value}>
       {children}
@@ -335,7 +338,7 @@ function PageSession({
   const pageLocale = type.localized ? target.locale : null;
   const { defaultLocale } = useSiteLocales(session.sys);
   const [said, setSaid] = useState("");
-  const { field: openField, setField, surface } = usePageSessions();
+  const { field: openField, setField, changeField, surface } = usePageSessions();
   const field = current ? openField : null;
   const ctx = useFormValue({
     session,
@@ -361,8 +364,9 @@ function PageSession({
     onStart: (onPage) => {
       setEdited(true);
       setEditing(onPage.label);
-      // One place at a time: the field open over the page gives way to the one edited in place.
-      setField(null);
+      // One place at a time: the field open over the page gives way to the one edited in place (unless something typed
+      // there isn't finished: it asks, and stays).
+      if (surface.current?.mayLeave() ?? true) setField(null);
     },
     onEnd: () => setEditing(null),
   });
@@ -429,7 +433,7 @@ function PageSession({
   return (
     <FormContext.Provider value={ctx}>
       <FieldSurface
-        key={field.path}
+        key={field.region.path}
         open={field}
         type={type}
         target={target}
@@ -437,7 +441,7 @@ function PageSession({
         why={heldBy !== null ? t("fullScreen.heldBy", { name: heldBy }) : readOnly ? t("fullScreen.field.readOnly") : null}
         said={said}
         control={surface}
-        onWiden={(path) => setField({ ...field, path })}
+        onWiden={(path) => changeField((open) => ({ ...open, path }))}
         onEditor={() => onEditor.current?.(field.path)}
         onClose={(back) => {
           setField(null);

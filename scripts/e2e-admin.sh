@@ -126,7 +126,8 @@
 #  21. Since M23 (scripts/admin-shots.mjs m23Flow, in the main pass): the page's fields opened over the full-screen preview.
 #      On a desktop: the lead image double-clicked opens its field beside it (its outline measured), the popover
 #      following as the page scrolls, another region on one click, formatted text saved from it, Escape asking (Keep,
-#      Undo, going on), an Escape that only closes a menu, a list item widened to its list, a dialog where there is no
+#      Undo, going on), Undo beside a second writer (in the same item, and the same text), the
+#      question over what isn't finished, an Escape that only closes a menu, a list item widened to its list, a dialog where there is no
 #      room, an entry someone else has open read-only. On a phone, by touch: the tap's offer, the drawer, one tap to another
 #      field, a simulated on-screen keyboard, the handle tapped and dragged, a swipe down, a link selected before it is
 #      followed; a phone on its side; Norwegian and dark. Screenshots in artifacts/admin-shots/m23/. E2E_ONLY=m23.

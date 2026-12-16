@@ -12,8 +12,12 @@ export interface Visible {
 
 export function readVisible(): Visible {
   const view = window.visualViewport;
-  // Pinched in, the visual viewport is small without a keyboard.
-  if (!view || view.scale > 1.05) return { top: 0, height: window.innerHeight, under: 0 };
+  if (!view) return { top: 0, height: window.innerHeight, under: 0 };
+  if (view.scale > 1.05) {
+    // Pinched in, the visual viewport is a small part of the page: what its height at no zoom leaves is the keyboard's.
+    const under = Math.max(0, Math.round(window.innerHeight - view.height * view.scale));
+    return { top: 0, height: window.innerHeight - under, under };
+  }
   return { top: Math.round(view.offsetTop), height: Math.round(view.height), under: Math.max(0, Math.round(window.innerHeight - view.height - view.offsetTop)) };
 }
 

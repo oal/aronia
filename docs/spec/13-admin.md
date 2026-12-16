@@ -431,7 +431,9 @@ M12-B (as built below). Decisions the sections here leave open:
   titles, shared fields), and a "publish" command changes those titles and fields without a write; its refusals are the
   core's (`not_found` with no pointer, `badPath` at `/ops/{i}/path`, a taken key at `/ops/{i}/value/key`, validation at
   `/fields/...` in the patched view); it checks that a refusal holds exactly the changes it names and that every
-  conflict is at a path the other writer changed. 10 000 runs by default (about 2.5 s; 100 000 in about 20 s);
+  conflict is at a path the other writer changed. *M23*: a second property has a field open over the page, widened, undone
+  and closed among the rest: Undo takes back what the person changed there and nothing the other writer wrote, and leaves
+  nothing refused or in conflict. 10 000 runs each by default (a few seconds; 100 000 in about half a minute each);
   `ARONIA_PROPERTY_ITERATIONS` and `ARONIA_PROPERTY_SEED` as for the .NET suites.
 - **Validation.** A write's warnings are for the whole entry, so each write replaces the warnings shown. Problem
   pointers are index-based (`/fields/sections/0/fields/headline`) and placed on the item by its key. The problems
@@ -1019,12 +1021,20 @@ conflicts, history and permissions are the form's and nothing is written any oth
   the keyboard doesn't cover the page before the person has seen what opened. A tap outside every region leaves the
   drawer open: it may be meant for the page.
 - **Closing keeps the changes.** Done, a click elsewhere, a press outside the dialog and the swipe down leave what was
-  changed; it is in the draft already. **Undo changes**, there once something was changed, puts back what the field held
-  as the person began: only their own changes, so in a list, item by item, what someone else wrote meanwhile stays.
+  changed; it is in the draft already. **Undo changes**, there while something of the person's can be taken back, leaves
+  the field as it would be without what they changed since it opened. What someone else wrote meanwhile stays: field by
+  field in an object, item by item in a list, and in one and the same value the later of the two, so over someone else's
+  text it isn't offered. A change that was refused or in conflict goes with it. Widened to its list, a field keeps what
+  can be undone. While the entry turns out to be someone else's Undo isn't offered, and is again when they are done.
 - **Escape** closes it when nothing was changed. Otherwise it asks in place of the buttons, with no second dialog: "Keep
   your changes?", with **Keep changes** (focused), **Undo changes** and **Continue editing**; Escape again goes on editing.
-  An Escape that closes something inside (a menu, a picker, a suggestion list) doesn't count. Escape on the page does
+  Read-only, it closes without asking. An Escape that closes something inside (a menu, a picker, a suggestion list) doesn't count. Escape on the page does
   the same as in the surface. Escape while plain text is edited in place cancels that edit, as before.
+- **What isn't finished** ("12x" in a number, half a position, a tag typed and not added) is no value, so it isn't saved and
+  no Keep could keep it. Every way out of the field then asks first: Escape, Done, the swipe down, a press outside, another
+  region, the whole list, Open in the editor, an edit in place. "What you typed isn't finished, so it isn't saved.", with **Continue
+  editing** (focused), **Close without it** (what was saved stays) and, when there is something to undo, **Undo changes**.
+  A link followed on the page is the exception: the page is gone before the admin hears of it.
 - **What can't be changed** is shown read-only with why: someone else is editing the entry, or the person may not. No
   lease is taken for it. Another entry's region, a shared component's and a hidden field's offer the editor, as before.
 - **The assistant.** Its window stays usable beside a popover (the popover is drawn over it where they must meet) and
@@ -1034,14 +1044,15 @@ conflicts, history and permissions are the form's and nothing is written any oth
   (on a phone, and where it is read-only, to the surface), and on closing back to the page or the bar's button. Every drag
   has a press that does the same: the handle's tap and Done. With reduced motion nothing slides.
 
-*As built (M23)*: `PageSessions` holds the open field (`field`, `setField`) and draws `FieldSurface` in `pages/preview` on the
-page's session: `placeField` (`fieldPlace.ts`) finds what a path opens from the model, `undoChange` (`undoChanges.ts`)
-what Undo writes, `fieldPlacement.ts` where a popover goes; `FieldPopover` and `FieldDrawer` are two of the surfaces and the
+*As built (M23)*: `PageSessions` holds the open field (`field`, `setField`, `changeField`) and draws `FieldSurface` in `pages/preview` on the
+page's session: `placeField` (`fieldPlace.ts`) finds what a path opens from the model, the session
+(`trackUndo`, `canUndo`, `undo`) with `model/undo.ts` what Undo writes, as one three-way merge, `editor/unfinished.ts` what
+isn't finished, `fieldPlacement.ts` where a popover goes; `FieldPopover` and `FieldDrawer` are two of the surfaces and the
 dialog is in `FieldSurface`. `useDrawer` is the rule for a phone: under 760 px wide, or at most 480 px high with a coarse
 pointer. The drawer sets `data-field-drawer` and `--field-drawer` on `<html>`, which the frame's height follows. What the
 page and the admin say to each other is in [07](07-frontend.md#fields-opened-over-the-page); with a site whose overlay
 doesn't name `open`, the full screen is M22-A's. The editor's own pane is unchanged: the form is beside it. Tests:
-`test/field-surface.test.tsx`, `@aronia-cms/preview`'s `test/open.test.ts`, `FieldSurface.stories.tsx`, and `m23Flow` in
+`test/field-surface.test.tsx`, `test/session.properties.test.ts` (Undo beside a second writer), `@aronia-cms/preview`'s `test/open.test.ts`, `FieldSurface.stories.tsx`, and `m23Flow` in
 `scripts/admin-shots.mjs` (`E2E_ONLY=m23`), screenshots in `artifacts/admin-shots/m23/`.
 
 ## The assistant (M22)

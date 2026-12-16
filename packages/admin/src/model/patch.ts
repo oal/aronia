@@ -7,6 +7,7 @@
 // held, until they are sent again or discarded. Pure state, no React, no calls.
 import type { JsonValue } from "@aronia-cms/client";
 import { canonical, isObject, type JsonObject } from "./diff.js";
+import { writesTo, type Write } from "./undo.js";
 
 /** One step of a path: a field (of an entry, an object, a component or an item) or a list item by its key. */
 export type Segment = { field: string } | { key: string };
@@ -61,10 +62,11 @@ export function isInside(path: string, parent: string): boolean {
   return path !== parent && isWithin(path, parent);
 }
 
-/** What the path functions know of a field: its kind, and its object type for `object` and `objects`. */
+/** What the path functions know of a field: its kind, its object type for `object` and `objects`, and whether it can hold null. */
 export interface FieldShape {
   kind: string;
   object: string | null;
+  nullable?: boolean;
 }
 
 /** Where a field is looked up: an entry or component type's fields, or a plain object's. */
@@ -80,14 +82,15 @@ export interface Shape {
   field(scope: Scope, key: string): FieldShape | undefined;
 }
 
-interface Position {
+/** Where a walk through the fields is, in the model. */
+export interface Position {
   scope: Scope | null;
   /** The value keeps its fields under `fields` (an item, or a single component). */
   wrapped: boolean;
   field: FieldShape | undefined;
 }
 
-function rootOf(shape: Shape | undefined): Position {
+export function rootOf(shape: Shape | undefined): Position {
   return { scope: shape?.root ?? null, wrapped: false, field: undefined };
 }
 
@@ -95,14 +98,14 @@ function typeScope(value: JsonValue | undefined): Scope | null {
   return isObject(value) && typeof value["type"] === "string" ? { type: value["type"] } : null;
 }
 
-function intoField(shape: Shape | undefined, at: Position, key: string, value: JsonValue | undefined): Position {
+export function intoField(shape: Shape | undefined, at: Position, key: string, value: JsonValue | undefined): Position {
   const field = shape && at.scope ? shape.field(at.scope, key) : undefined;
   if (field?.kind === "component") return { field, wrapped: true, scope: typeScope(value) };
   if (field?.kind === "object") return { field, wrapped: false, scope: field.object ? { object: field.object } : null };
   return { field, wrapped: false, scope: null };
 }
 
-function intoItem(at: Position, item: JsonValue | undefined): Position {
+export function intoItem(at: Position, item: JsonValue | undefined): Position {
   const scope = at.field?.kind === "objects" ? (at.field.object ? { object: at.field.object } : null) : typeScope(item);
   return { field: undefined, wrapped: true, scope };
 }
@@ -177,14 +180,17 @@ export type ListOp =
 
 /**
  * An unsent change: a value set (or unset) at a path, with the value it was based on, or a list operation (a removal
- * with the item as it was when removed, so removing an item someone else changed meanwhile is a conflict too).
+ * with the item as it was when removed, so removing an item someone else changed meanwhile is a conflict too). `back`:
+ * Undo wrote it, so where someone else changed the place first, theirs stays and nothing is asked.
  */
-export type Change =
+export type Change = (
   | { kind: "set"; path: string; value: JsonValue; base: JsonValue | undefined }
   | { kind: "unset"; path: string; value: JsonValue; base: JsonValue | undefined }
-  | { kind: "op"; op: ListOp; base?: JsonValue | undefined };
+  | { kind: "op"; op: ListOp; base?: JsonValue | undefined }
+) & { back?: true };
 
-function keyOf(item: JsonValue | undefined): string | null {
+/** A list item's key. */
+export function keyOf(item: JsonValue | undefined): string | null {
   return isObject(item) && typeof item["key"] === "string" ? item["key"] : null;
 }
 
@@ -335,7 +341,7 @@ export function same(a: JsonValue | undefined, b: JsonValue | undefined): boolea
  * normalised it, and becomes the base. A list operation goes on while its keys are there (an insert whose anchor went
  * goes to the end, a move whose anchor went stays where it is); a removal of an item someone else changed is a conflict.
  */
-function rebaseOne(change: Change, now: JsonObject, shape: Shape | undefined, adopt: boolean, baseView: JsonObject = now): { keep?: Change; conflict?: FieldConflict } {
+function rebaseOne(change: Change, now: JsonObject, shape: Shape | undefined, adopt: boolean): { keep?: Change; conflict?: FieldConflict } {
   if (change.kind === "op") {
     const op = change.op;
     const item = itemPath(op.path, opKey(op));
@@ -353,7 +359,7 @@ function rebaseOne(change: Change, now: JsonObject, shape: Shape | undefined, ad
       if (!adopt && change.base !== undefined && !same(current, change.base)) {
         return { conflict: { path: item, mine: null, theirs: current, op } };
       }
-      return { keep: { kind: "op", op, base: baseView === now ? current : getAt(baseView, item, shape) } };
+      return { keep: { kind: "op", op, base: current } };
     }
     if (op.op === "move" && !keys.has(op.key)) return {};
     const anchorGone = (op.after !== undefined && !keys.has(op.after)) || (op.before !== undefined && !keys.has(op.before));
@@ -364,19 +370,24 @@ function rebaseOne(change: Change, now: JsonObject, shape: Shape | undefined, ad
   const unset = change.kind === "unset" ? { unset: true } : {};
   if (!reachable(now, change.path, shape)) return { conflict: { path: change.path, mine: change.value, theirs: undefined, gone: true, ...unset } };
   const current = getAt(now, change.path, shape);
-  if (adopt || same(current, change.base)) return { keep: { ...change, base: baseView === now ? current : getAt(baseView, change.path, shape) } };
+  // What Undo takes back didn't land: nothing to write.
+  if (change.back && same(current, change.value)) return {};
+  if (adopt || same(current, change.base)) return { keep: { ...change, base: current } };
   if (same(current, change.value)) return {};
   return { conflict: { path: change.path, mine: change.value, theirs: current, ...unset } };
 }
+
+/** Whether a change names other items, which may be ones the changes before it insert. */
+const placing = (change: Change) => change.kind === "op" && change.op.op !== "remove";
 
 /** Rebases changes on a newer state of the draft (see `rebaseOne`): what still applies, and the conflicts. */
 export function rebase(changes: readonly Change[], now: JsonObject, shape?: Shape, adopt: (change: Change) => boolean = () => false): Rebased {
   const resend: Change[] = [];
   const conflicts: FieldConflict[] = [];
   for (const change of changes) {
-    const { keep, conflict } = rebaseOne(change, now, shape, adopt(change));
-    if (keep) resend.push(keep);
-    if (conflict) conflicts.push(conflict);
+    const { keep, conflict } = rebaseOne(change, placing(change) ? applyChanges(now, resend, shape) : now, shape, adopt(change));
+    if (keep) resend.push(change.back ? { ...keep, back: true } : keep);
+    if (conflict && !change.back) conflicts.push(conflict);
   }
   return { resend, conflicts };
 }
@@ -409,6 +420,15 @@ export interface Held {
   refusal: Refusal;
 }
 
+/** A list operation placed beside an item whose insert isn't (or won't be) in the draft: it goes where that was to go. */
+function withoutAnchor(change: Change, insert: Change): Change {
+  if (change.kind !== "op" || change.op.op === "remove" || insert.kind !== "op" || insert.op.op !== "insert") return change;
+  const { after: a, before: b, ...op } = change.op;
+  if (op.path !== insert.op.path || (a ?? b) !== opKey(insert.op)) return change;
+  const { after, before } = insert.op;
+  return { ...change, op: { ...op, ...(after !== undefined ? { after } : before !== undefined ? { before } : {}) } };
+}
+
 /**
  * Adds a change to a list of unsent changes so the list stays one patch the core accepts: a value set again replaces
  * the earlier one (keeping what it was based on); a value or a list operation inside an item an earlier insert adds, or
@@ -429,10 +449,12 @@ function add(list: readonly Change[], change: Change, base: JsonObject, shape: S
     const container = list[holder]!;
     const after = applyChange(view, change, shape);
     const value = getAt(after, pathOf(container), shape);
+    const { back: _, ...rest } = container;
+    const own: Change = change.back ? container : rest;
     const folded: Change =
-      container.kind === "op"
-        ? { ...container, op: { ...(container.op as Extract<ListOp, { op: "insert" }>), value: isObject(value) ? value : (container.op as Extract<ListOp, { op: "insert" }>).value } }
-        : { kind: "set", path: container.path, value: value ?? null, base: container.base };
+      own.kind === "op"
+        ? { ...own, op: { ...(own.op as Extract<ListOp, { op: "insert" }>), value: isObject(value) ? value : (own.op as Extract<ListOp, { op: "insert" }>).value } }
+        : { ...own, kind: "set", value: value ?? null };
     return list.map((c, i) => (i === holder ? folded : c));
   }
   if (change.kind !== "op") {
@@ -444,9 +466,9 @@ function add(list: readonly Change[], change: Change, base: JsonObject, shape: S
   const op = change.op;
   if (op.op === "remove") {
     const item = itemPath(op.path, op.key);
-    const insertedHere = list.some((c) => c.kind === "op" && c.op.op === "insert" && pathOf(c) === item);
+    const inserted = list.find((c) => c.kind === "op" && c.op.op === "insert" && pathOf(c) === item);
     const kept = list.filter((c) => !isWithin(pathOf(c), item));
-    if (insertedHere) return kept;
+    if (inserted) return kept.map((c) => withoutAnchor(c, inserted));
     // Like a value set whole: over the form's own changes inside the item, the removal is based on the draft's item.
     return [...kept, kept.length < list.length ? { ...change, base: getAt(base, item, shape) } : change];
   }
@@ -473,6 +495,8 @@ export class EditBuffer {
   inflight: Batch | null = null;
   held: Held[] = [];
   conflicts = new Map<string, FieldConflict>();
+  /** What Undo took back of the batch on its way, where, and what the form showed after it. */
+  private undone: { sent: ReadonlySet<Change>; paths: readonly string[]; shown: JsonObject } | null = null;
   readonly shape: Shape | undefined;
   private readonly newKey: () => string;
   /**
@@ -488,9 +512,78 @@ export class EditBuffer {
     this.shape = shape;
   }
 
+  /**
+   * The batch on its way doesn't land, and Undo took back some of it since: that was never written, so it is dropped, and
+   * what the form shows there (the undoing, and anything typed since) is worked out again from the draft. Returns what
+   * is left of the batch.
+   */
+  private notLanded(): { change: Change; index: number }[] {
+    const sent = (this.inflight?.changes ?? []).map((change, index) => ({ change, index }));
+    if (this.undone === null) return sent;
+    const { sent: taken, paths, shown: after } = this.undone;
+    const at = (c: Change) => paths.some((p) => isWithin(pathOf(c), p) || ((c.kind !== "op" || c.op.op === "remove") && isInside(p, pathOf(c))));
+    const shown = this.local();
+    const typed = this.pending.filter((c) => !c.back && at(c));
+    const rest = sent.filter(({ change }) => !taken.has(change));
+    this.undone = null;
+    if (this.inflight) this.inflight = { ...this.inflight, changes: rest.map((r) => r.change) };
+    this.pending = this.pending.filter((c) => !at(c));
+    const own = (path: string) => typed.some((c) => isWithin(pathOf(c), path) || isWithin(path, pathOf(c)));
+    for (const top of Object.keys(shown)) {
+      for (const w of writesTo(this.shape, top, this.local()[top], shown[top])) this.write(w, !own(w.kind === "op" ? itemPath(w.op.path, opKey(w.op)) : w.path));
+    }
+    // Typed as the draft had it: still the person's, should someone else have written there.
+    // (Typed in an item Undo had put back, it is in that insert.)
+    const inside = (c: Change): Change[] => {
+      const top = topOf(pathOf(c));
+      return writesTo(this.shape, top, after[top], shown[top]).flatMap((w) => (w.kind === "set" && isInside(w.path, pathOf(c)) ? [{ kind: w.unset ? "unset" : "set", path: w.path, value: w.value, base: undefined }] : []));
+    };
+    for (const c of typed.flatMap((t): Change[] => (t.kind === "op" && t.op.op === "insert" ? inside(t) : [t]))) {
+      if (c.kind !== "op" && !this.pending.some((p) => isWithin(c.path, pathOf(p))) && reachable(this.local(), c.path, this.shape)) this.push({ ...c, base: getAt(this.sentView(), c.path, this.shape) });
+    }
+    return rest;
+  }
+
   /** What the form shows. */
   local(): JsonObject {
     return applyChanges(this.server, [...(this.inflight?.changes ?? []), ...this.held.map((h) => h.change), ...this.pending], this.shape);
+  }
+
+  /** What the form shows without these refused changes. */
+  withoutHeld(dropped: ReadonlySet<Held>): JsonObject {
+    const held = this.held.filter((h) => !dropped.has(h)).map((h) => h.change);
+    return applyChanges(this.server, [...(this.inflight?.changes ?? []), ...held, ...this.pending], this.shape);
+  }
+
+  /**
+   * Undo, at or inside these paths: what isn't saved goes (unsent, refused, in conflict), and these writes go out. Values
+   * on their way that `was` doesn't hold are taken back too: should they not land, nothing is asked about them. `before`:
+   * the places with something unsaved from before what is undone, which stays where `was` still holds it.
+   */
+  undo(paths: readonly string[], was: JsonObject, before: ReadonlySet<string>, writes: () => readonly Write[]): void {
+    const at = (path: string) => paths.some((p) => isWithin(path, p));
+    const earlier = (c: Change): boolean => {
+      if (!before.has(pathOf(c))) return false;
+      const value = getAt(was, pathOf(c), this.shape);
+      if (c.kind !== "op") return same(value, c.value);
+      if (c.op.op === "remove") return value === undefined;
+      const anchor = c.op.after ?? c.op.before;
+      return c.op.op === "insert" && same(value, c.op.value) && (anchor === undefined || getAt(was, itemPath(c.op.path, anchor), this.shape) !== undefined);
+    };
+    this.pending = this.pending.filter((c) => !at(pathOf(c)) || earlier(c));
+    this.held = this.held.filter((h) => !at(pathOf(h.change)));
+    for (const path of [...this.conflicts.keys()]) if (at(path)) this.conflicts.delete(path);
+    if (this.inflight) {
+      const taken = this.inflight.changes.filter((c) => at(pathOf(c)) && !earlier(c));
+      this.undone = { sent: new Set([...(this.undone?.sent ?? []), ...taken]), paths: [...(this.undone?.paths ?? []), ...paths], shown: {} };
+    }
+    for (const write of writes()) this.write(write, true);
+    if (this.undone) this.undone = { ...this.undone, shown: this.local() };
+  }
+
+  private write(write: Write, back: boolean): void {
+    if (write.kind === "op") this.op(write.op, back);
+    else this.set(write.path, write.value, write.unset, back);
   }
 
   /** Whether anything is waiting to be sent (or on its way). */
@@ -508,7 +601,13 @@ export class EditBuffer {
     return applyChanges(this.server, this.inflight?.changes ?? [], this.shape);
   }
 
-  private push(change: Change): void {
+  /** A list operation placed beside an item the core refused goes where that item was to go: the draft doesn't have it. */
+  private placed(change: Change): Change {
+    return this.held.reduceRight((c, h) => withoutAnchor(c, h.change), change);
+  }
+
+  private push(made: Change): void {
+    const change = this.placed(made);
     this.pending = add(this.pending, change, this.sentView(), this.shape);
   }
 
@@ -521,18 +620,19 @@ export class EditBuffer {
   }
 
   /** Sets (or unsets) a value. The lists are replaced, never changed in place, so what the form shows can be cached by identity. */
-  set(path: string, value: JsonValue, unset = false): void {
+  set(path: string, value: JsonValue, unset = false, back = false): void {
     for (const key of [...this.conflicts.keys()]) if (isWithin(key, path)) this.conflicts.delete(key);
     this.release(path);
-    this.push({ kind: unset ? "unset" : "set", path, value, base: getAt(this.sentView(), path, this.shape) });
+    this.push({ kind: unset ? "unset" : "set", path, value, base: getAt(this.sentView(), path, this.shape), ...(back ? { back } : {}) });
   }
 
   /** Queues a list operation (a removal remembers the item as it was). */
-  op(op: ListOp): void {
+  op(op: ListOp, back = false): void {
     const item = itemPath(op.path, opKey(op));
-    this.conflicts.delete(item);
+    // Removing an item settles the conflicts inside it too.
+    for (const key of [...this.conflicts.keys()]) if (key === item || (op.op === "remove" && isWithin(key, item))) this.conflicts.delete(key);
     this.release(item);
-    this.push(op.op === "remove" ? { kind: "op", op, base: getAt(this.sentView(), item, this.shape) } : { kind: "op", op });
+    this.push({ kind: "op", op, ...(op.op === "remove" ? { base: getAt(this.sentView(), item, this.shape) } : {}), ...(back ? { back } : {}) });
   }
 
   /** Starts sending: the unsent changes become the batch on its way (null when there is nothing, or a batch is out). */
@@ -545,6 +645,14 @@ export class EditBuffer {
 
   /** Records conflicts (a later one at a path replaces an earlier one: its `mine` is the latest typed) and returns them, one per path. */
   private note(conflicts: readonly FieldConflict[]): FieldConflict[] {
+    // One open already whose item is gone from the draft since can't be answered with yours any more.
+    const shown = this.local();
+    for (const [path, c] of this.conflicts) {
+      if (c.gone || reachable(shown, path, this.shape)) continue;
+      const { theirs: _, op, ...mine } = c;
+      if (op) this.conflicts.delete(path);
+      else this.conflicts.set(path, { ...mine, theirs: undefined, gone: true });
+    }
     const byPath = new Map<string, FieldConflict>();
     for (const c of conflicts) byPath.set(c.path, c);
     for (const c of byPath.values()) this.conflicts.set(c.path, c);
@@ -552,23 +660,11 @@ export class EditBuffer {
   }
 
   /** Unsent and held changes rebased on a newer state of the draft; `adopt` marks those inside what the form itself just wrote. */
-  private rebaseRest(now: JsonObject, adopt: (change: Change) => boolean, lost: readonly Change[] = [], server: JsonObject = now): FieldConflict[] {
-    const one = (change: Change) =>
-      // A value set whole (or an item removed) over changes of the batch that won't land is compared with the draft
-      // as those would have made it (its base holds them), and is then based on the draft itself.
-      lost.some((l) => covers(change, l))
-        ? rebaseOne(change, applyChanges(now, lost.filter((l) => covers(change, l)), this.shape), this.shape, adopt(change), server)
-        : rebaseOne(change, now, this.shape, adopt(change));
-    const resend: Change[] = [];
+  private rebaseRest(now: JsonObject, adopt: (change: Change) => boolean): FieldConflict[] {
+    const { resend, conflicts } = rebase(this.pending, now, this.shape, adopt);
     const held: Held[] = [];
-    const conflicts: FieldConflict[] = [];
-    for (const c of this.pending) {
-      const r = one(c);
-      if (r.keep) resend.push(r.keep);
-      if (r.conflict) conflicts.push(r.conflict);
-    }
     for (const h of this.held) {
-      const r = one(h.change);
+      const r = rebaseOne(h.change, now, this.shape, adopt(h.change));
       if (r.keep) held.push({ ...h, change: r.keep });
       if (r.conflict) conflicts.push(r.conflict);
     }
@@ -590,6 +686,7 @@ export class EditBuffer {
     const sent = (this.inflight?.changes ?? []).flatMap((c) => (c.kind !== "op" || c.op.op === "insert" ? [pathOf(c)] : []));
     const unchanged = (c: Change) => fields === answer || same(getAt(fields, pathOf(c), this.shape), getAt(answer, pathOf(c), this.shape));
     this.inflight = null;
+    this.undone = null;
     this.server = fields;
     this.revision = Math.max(this.revision, revision);
     return this.note(this.rebaseRest(fields, (c) => sent.some((s) => isWithin(pathOf(c), s)) && unchanged(c)));
@@ -602,16 +699,17 @@ export class EditBuffer {
    */
   conflicted(read: JsonObject, readAt: number): FieldConflict[] {
     const { fields: now, revision } = this.newest(read, readAt);
-    const sent = this.inflight?.changes ?? [];
+    const sent = this.notLanded().map((s) => s.change);
     this.inflight = null;
     this.server = now;
     this.revision = Math.max(this.revision, revision);
     const first = rebase(sent, now, this.shape);
-    const lost = sent.filter((c) => rebaseOne(c, now, this.shape, false).keep === undefined);
-    const view = applyChanges(now, first.resend, this.shape);
-    const rest = this.rebaseRest(view, () => false, lost, now);
+    // Written over whole (or removed) since: the collision is with that, which is what the form shows.
+    const collisions = first.conflicts.filter((c) => !this.pending.some((p) => (p.kind !== "op" || p.op.op === "remove") && isInside(c.path, pathOf(p))));
+    // Theirs is what the draft holds, without what of the batch is sent again.
+    const rest = this.rebaseRest(applyChanges(now, first.resend, this.shape), () => false).map((c) => (c.gone ? c : { ...c, theirs: getAt(now, c.path, this.shape) }));
     this.pending = normalise([...first.resend, ...this.pending], now, this.shape);
-    return this.note([...first.conflicts, ...rest]);
+    return this.note([...collisions, ...rest]);
   }
 
   /**
@@ -644,16 +742,23 @@ export class EditBuffer {
    * with their values still shown; the rest go back to be sent first.
    */
   refuse(named: ReadonlySet<number>, refusalOf: (change: Change, index: number) => Refusal): Held[] {
-    const sent = this.inflight?.changes ?? [];
+    const sent = this.notLanded();
     this.inflight = null;
     const all = named.size === 0;
-    let held = sent.flatMap((change, i) => (all || named.has(i) ? [{ change, refusal: refusalOf(change, i) }] : []));
-    const rest = sent.filter((_, i) => !all && !named.has(i));
+    let held = sent.flatMap(({ change, index }) => (all || named.has(index) ? [{ change, refusal: refusalOf(change, index) }] : []));
+    const rest = sent.flatMap(({ change, index }) => (all || named.has(index) ? [] : [change]));
     // What was typed since at a refused change's place: a value set again there replaces it (based on what the draft
     // holds), and changes inside it (a value in a refused insert's item) go into it.
     let pending = this.pending;
     held = held.flatMap((h) => {
       const at = pathOf(h.change);
+      // A refused insert taken out again since, or a refused move of an item moved again: nothing is left of it.
+      const op = h.change.kind === "op" ? h.change.op.op : null;
+      const since = op === null ? undefined : pending.find((c) => c.kind === "op" && c.op.op === (op === "insert" ? "remove" : "move") && pathOf(c) === at);
+      if (since) {
+        if (op === "insert") pending = pending.filter((c) => c !== since);
+        return [];
+      }
       const again = h.change.kind === "op" ? undefined : pending.find((c) => c.kind !== "op" && c.path === at);
       if (again) {
         pending = pending.map((c) => (c === again ? { ...again, base: (h.change as Extract<Change, { kind: "set" | "unset" }>).base } : c));
@@ -669,7 +774,7 @@ export class EditBuffer {
     // A value set whole (or an item removed) since, over a refused change, is based on the draft without it.
     pending = pending.map((c) => (held.some((h) => covers(c, h.change)) ? { ...c, base: getAt(this.server, pathOf(c), this.shape) } : c));
     this.held = [...this.held, ...held];
-    this.pending = normalise([...rest, ...pending], this.server, this.shape);
+    this.pending = normalise([...rest, ...pending].map((c) => this.placed(c)), this.server, this.shape);
     this.prune();
     // A newer state read while the batch was out is taken now, as a refresh would have been.
     const later = this.later;

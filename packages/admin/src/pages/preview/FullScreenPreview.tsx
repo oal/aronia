@@ -228,7 +228,9 @@ function FullScreen({
   const phone = useMediaQuery(PHONE_QUERY);
   const [folded, setFolded] = useState(readFolded);
   const drawer = useDrawer();
-  const { page: open, kept, show, discard, toShared, field, setField, surface } = usePageSessions();
+  const { page: open, kept, show, discard, toShared, field, setField, changeField, surface } = usePageSessions();
+  /** Whether the field open may close for something else (it asks over what isn't finished in it). */
+  const mayLeave = () => surface.current?.mayLeave() ?? true;
   // A region clicked in the frame: offered as Edit {field} for the page's own (it opens over the page), else as Edit
   // {title} (it opens the editor at that field).
   const [offer, setOffer] = useState<FocusRequest | null>(null);
@@ -262,6 +264,7 @@ function FullScreen({
     onFocus: (focus) => {
       // The one open: a click on its own region changes nothing.
       if (field !== null && focus.entry === pageRef.current?.entry && focus.path === field.region.path) return;
+      if (!mayLeave()) return;
       if (opens(focus) !== null && (focus.open || field !== null)) {
         // On a phone the bar, hidden by the drawer, keeps offering the field: closing it goes back there.
         setOffer(drawer ? focus : null);
@@ -276,8 +279,10 @@ function FullScreen({
       if (region.ended === "escape") surface.current?.escape();
       // A tap beside the fields on a phone may be meant for the page: there the drawer closes by its own means.
       else if (region.ended === "away") {
-        if (!drawer) setField(null);
-      } else setField({ ...field, region: { ...field.region, rect: region.rect } });
+        if (!drawer && mayLeave()) changeField((open) => (open.region.path === region.path ? null : open));
+      }
+      // The region moved: only that, of the field open now (it may have closed, or another opened, since this was drawn).
+      else changeField((open) => (open.region.path === region.path ? { ...open, region: { ...open.region, rect: region.rect } } : open));
     },
     onShowing: (shown) => {
       setOffer(null);
@@ -402,7 +407,7 @@ function FullScreen({
   };
   const offered = (() => {
     if (offer === null) return null;
-    if (ownOffer !== null) return { title: ownOffer, onPress: () => openField(offer, "bar") };
+    if (ownOffer !== null) return { title: ownOffer, onPress: () => (mayLeave() ? openField(offer, "bar") : undefined) };
     return offerTitle !== null ? { title: offerTitle, onPress: () => editAt({ entry: offer.entry, locale: offer.locale, field: offer.path }) } : null;
   })();
   const exit = () => {
