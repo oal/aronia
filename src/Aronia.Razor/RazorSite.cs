@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json.Nodes;
@@ -139,11 +140,15 @@ public sealed class RazorSiteOptions
 /// <summary>Adds the Razor front end to a host.</summary>
 public static class RazorSiteExtensions
 {
+    private const string NoNativeAot = "The Razor front end finds templates by reflection and doesn't run trimmed or as native AOT. Publish this host without PublishAot.";
+
     /// <summary>
     /// Renders the host's site with Razor components (docs/spec/07-frontend.md#the-razor-front-end-m19): the templates and
     /// component views in <typeparamref name="TApp"/>'s project, inside <typeparamref name="TApp"/>, the site's document.
     /// <c>MapAronia()</c> maps it behind every other endpoint of the app, so a page never hides one.
     /// </summary>
+    [RequiresUnreferencedCode(NoNativeAot)]
+    [RequiresDynamicCode(NoNativeAot)]
     public static AroniaBuilder AddRazorSite<TApp>(this AroniaBuilder builder, Action<RazorSiteOptions>? configure = null) where TApp : Microsoft.AspNetCore.Components.IComponent
     {
         ArgumentNullException.ThrowIfNull(builder);
