@@ -139,17 +139,35 @@ internal sealed partial class PostgresContentStore
         """;
 
     /// <summary>
-    /// The title of a changeset's draft that has no draft document: one part of an entry whose other part is neither
-    /// published nor drafted there (a variant of an entry never published, without its shared fields). It is the first of
-    /// the type's title fields with a value, as EntryLoader.Title reads them from the same drafts for the row.
+    /// In a changeset's view, the title in <paramref name="locale"/> of an entry the changeset drafts but has no draft
+    /// document of there: it drafts one part, and the other is neither published nor drafted (a variant of an entry never
+    /// published, without its shared fields). As the row reads it (PartState.RawCurrent, EntryLoader.Title): the first of
+    /// the type's title fields with a value, each from the variant, else the invariant part; the draft's value when the
+    /// draft changed the field, else the published or last published version's.
     /// </summary>
-    private static string FindUnprojectedTitle(string locales) => $"""
-        SELECT d.data ->> tf.field FROM drafts d
-        JOIN unnest($24::text[], $25::text[]) WITH ORDINALITY AS tf(type, field, n) ON tf.type = e.type
-        WHERE d.entry_id = e.id AND d.changeset_id = $5 AND {locales}
-          AND jsonb_typeof(d.data -> tf.field) = 'string' AND btrim(d.data ->> tf.field, E' \t\n\r') <> ''
-          AND NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = $5 AND dd.entry_id = e.id AND (d.locale = '' OR dd.locale = d.locale))
+    private static string FindUnprojectedTitle(string locale) => $"""
+        SELECT tv.value FROM unnest($24::text[], $25::text[]) WITH ORDINALITY AS tf(type, field, n)
+        CROSS JOIN LATERAL (
+            SELECT held.data ->> tf.field AS value, jsonb_typeof(held.data -> tf.field) AS kind FROM parts tp
+            LEFT JOIN drafts td ON td.entry_id = tp.entry_id AND td.locale = tp.locale AND td.changeset_id = $5
+            CROSS JOIN LATERAL (
+                SELECT CASE WHEN tf.field = ANY (td.changed_fields) THEN td.data
+                            WHEN tp.published_version_id IS NOT NULL THEN (SELECT tv.data FROM versions tv WHERE tv.id = tp.published_version_id)
+                            ELSE (SELECT tv.data FROM versions tv WHERE tv.entry_id = tp.entry_id AND tv.locale = tp.locale AND tv.kind = 'published'
+                                  ORDER BY tv.number DESC LIMIT 1) END AS data
+            ) held
+            WHERE tp.entry_id = e.id AND tp.locale IN ({locale}, '') AND held.data ? tf.field
+            ORDER BY tp.locale DESC LIMIT 1
+        ) tv
+        WHERE tf.type = e.type AND tv.kind = 'string' AND btrim(tv.value, E' \t\n\r') <> ''
+          AND EXISTS (SELECT 1 FROM drafts td WHERE td.entry_id = e.id AND td.changeset_id = $5)
+          AND NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = $5 AND dd.entry_id = e.id AND ({locale} = '' OR dd.locale = {locale}))
         ORDER BY tf.n LIMIT 1
+        """;
+
+    /// <summary>Whether a part the changeset drafts of an entry is titled so (<c>$4</c>) without a draft document there: as draft documents are matched, in any of its locales.</summary>
+    private static readonly string FindUnprojectedMatch = $"""
+        EXISTS (SELECT 1 FROM drafts ud WHERE ud.entry_id = e.id AND ud.changeset_id = $5 AND ({FindUnprojectedTitle("ud.locale")}) ILIKE $4)
         """;
 
     /// <summary>
@@ -165,17 +183,17 @@ internal sealed partial class PostgresContentStore
             (SELECT dd.doc -> 'sys' ->> 'title' FROM draft_documents dd
              WHERE {FindReadsShared("e.id")} AND dd.layer_id = $21 AND dd.entry_id = e.id AND dd.locale = l.locale AND NOT dd.tombstone
              ORDER BY dd.site_id LIMIT 1),
-            ({FindUnprojectedTitle("d.locale IN (l.locale, '')")}))), ''), 200) AS key
+            ({FindUnprojectedTitle("l.locale")}))), ''), 200) AS key
         FROM (SELECT coalesce((SELECT s.d FROM unnest($18::text[], $19::text[]) AS s(id, d) WHERE s.id = e.site_id), $20) AS locale) dl
         CROSS JOIN LATERAL (SELECT coalesce($17, ({FindFirstLocale}), dl.locale) AS locale) l
         """;
 
     /// <summary>The filters on what an entry holds (its id is <paramref name="id"/>): a title text, who last edited it, an asset's media type.</summary>
-    private static string FindContentFilters(string id, bool editedBy = true, string unprojected = "NULL") => $"""
+    private static string FindContentFilters(string id, bool editedBy = true, string unprojected = "false") => $"""
         AND ($4::text IS NULL
              OR EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = {id} AND d.doc -> 'sys' ->> 'title' ILIKE $4)
              OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.entry_id = {id} AND d.layer_id IN ($21, coalesce($5, $21)) AND d.doc -> 'sys' ->> 'title' ILIKE $4)
-             OR ({unprojected}) ILIKE $4)
+             OR {unprojected})
         AND ({(editedBy ? "" : "true OR ")}$10::text IS NULL
              OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = {id} AND d.changeset_id IS NOT DISTINCT FROM $5 AND d.updated_by ->> 'id' = $10)
              OR EXISTS (SELECT 1 FROM parts p JOIN versions v ON v.id = p.published_version_id
@@ -309,7 +327,7 @@ internal sealed partial class PostgresContentStore
                               WHERE d.entry_id = e.id AND c.state = 'scheduled' AND ($7::text IS NULL OR d.locale IN ($7, '')))
                    OR EXISTS (SELECT 1 FROM changes ch JOIN changesets c ON c.id = ch.changeset_id
                               WHERE ch.entry_id = e.id AND c.state = 'scheduled' AND ($7::text IS NULL OR ch.locale IS NULL OR ch.locale = $7)))
-              {FindContentFilters("e.id", unprojected: FindUnprojectedTitle("true"))}
+              {FindContentFilters("e.id", unprojected: FindUnprojectedMatch)}
               AND {position}
             ORDER BY {key} {direction}{nulls}, e.id {direction}
             LIMIT $16

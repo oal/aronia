@@ -816,7 +816,8 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
   The sort keys agree: the keys' published view, which a changeset's listing reads for the entries it doesn't touch,
   takes such an entry's titles from its shared draft document, and the walk over the changeset's own
   entries does the same for one it holds only a structural change of. One the changeset drafts only a part of (a variant,
-  without the shared fields) has no draft document there, so its title key and `q` read the draft's own title fields;
+  without the shared fields) has no draft document there, so its title key and `q` read the title fields the row reads: the draft's where it
+  changed them, else those last published;
   `mediaType` reads the shared draft's file, and
   `q` always searched the shared draft documents' titles. Once the changeset holds a draft of the entry
   (`changesets.addEntry`, or a write there), the row is the changeset's own and `layer` is absent. `entries.search`,
