@@ -495,8 +495,10 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 {
                     break;
                 }
+                // Before the model resolves them: it clears the draft's markers, which the request names.
+                var body = ResolveBody(r, draft, changesets);
                 var reason = model.Write(m => m.Resolve(r.Slot, r.Entry, r.Part, r.Mine), out var leased);
-                await ExpectAsync(HttpMethod.Post, $"entries/{entries[r.Entry]}/conflicts", ResolveBody(r, draft, changesets), reason, leased);
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[r.Entry]}/conflicts", body, reason, leased);
                 break;
             }
             case AbandonChangeset a:

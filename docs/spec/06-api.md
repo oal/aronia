@@ -815,7 +815,10 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
   (`asset`), locales, statuses and parent as the shared draft has them (`lastEdit` stays the layer's: its creation).
   The sort keys agree: the keys' published view, which a changeset's listing reads for the entries it doesn't touch,
   takes such an entry's titles from its shared draft document, and the walk over the changeset's own
-  entries does the same for one it holds only a structural change of; `mediaType` reads the shared draft's file, and
+  entries does the same for one it holds only a structural change of. One the changeset drafts only a part of (a variant,
+  without the shared fields) has no draft document there, so its title key and `q` read the title fields the row reads: the draft's where it
+  changed them, else those last published;
+  `mediaType` reads the shared draft's file, and
   `q` always searched the shared draft documents' titles. Once the changeset holds a draft of the entry
   (`changesets.addEntry`, or a write there), the row is the changeset's own and `layer` is absent. `entries.search`,
   `sites.tree` and where used summarise such entries the same way (below). The admin marks them "Shared draft only"
