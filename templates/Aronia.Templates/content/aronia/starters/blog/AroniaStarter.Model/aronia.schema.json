@@ -1,0 +1,677 @@
+{
+  "formatVersion": 1,
+  "hash": "sha256:4a7c30048ec8f01a797f8869058b0bcd95873adc0100f3f9a9b7db163adc2864",
+  "sites": [
+    {
+      "id": "main",
+      "locales": ["en"],
+      "defaultLocale": "en",
+      "urlStrategy": "singleLocale"
+    }
+  ],
+  "types": [
+    {
+      "key": "author",
+      "name": "Author",
+      "kind": "entry",
+      "localized": false,
+      "titleField": "name",
+      "route": null,
+      "label": "Author",
+      "fields": [
+        {
+          "key": "name",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 80
+          },
+          "builtIn": false
+        },
+        {
+          "key": "bio",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 300
+          },
+          "builtIn": false,
+          "multiLine": true
+        }
+      ]
+    },
+    {
+      "key": "box",
+      "name": "Box",
+      "kind": "component",
+      "localized": false,
+      "titleField": "title",
+      "route": null,
+      "standalone": false,
+      "label": "Box",
+      "description": "A list or a note, set apart from the text.",
+      "fields": [
+        {
+          "key": "title",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 80
+          },
+          "builtIn": false
+        },
+        {
+          "key": "text",
+          "kind": "richText",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": []
+          },
+          "constraints": {},
+          "builtIn": false,
+          "label": "Text"
+        }
+      ]
+    },
+    {
+      "key": "category",
+      "name": "Category",
+      "kind": "page",
+      "localized": true,
+      "titleField": "heading",
+      "route": {
+        "tokens": ["parent", "slug"],
+        "tree": true
+      },
+      "leaf": true,
+      "label": "Category",
+      "description": "A section of the blog. Every post is in one.",
+      "fields": [
+        {
+          "key": "slug",
+          "kind": "slug",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": true
+        },
+        {
+          "key": "heading",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 60
+          },
+          "builtIn": false
+        },
+        {
+          "key": "intro",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 300
+          },
+          "builtIn": false,
+          "label": "Introduction",
+          "multiLine": true
+        }
+      ]
+    },
+    {
+      "key": "frontPage",
+      "name": "FrontPage",
+      "kind": "page",
+      "localized": true,
+      "titleField": "name",
+      "route": {
+        "tokens": ["parent", "slug"],
+        "tree": true
+      },
+      "label": "Front page",
+      "description": "The blog's name, and the newest posts.",
+      "fields": [
+        {
+          "key": "slug",
+          "kind": "slug",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": true
+        },
+        {
+          "key": "name",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 60
+          },
+          "builtIn": false,
+          "label": "Name",
+          "description": "What the blog is called, in the header and in search results."
+        },
+        {
+          "key": "heading",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 120
+          },
+          "builtIn": false
+        },
+        {
+          "key": "intro",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 300
+          },
+          "builtIn": false,
+          "label": "Introduction",
+          "multiLine": true
+        }
+      ]
+    },
+    {
+      "key": "image",
+      "name": "Image",
+      "kind": "asset",
+      "localized": true,
+      "titleField": "alt",
+      "route": null,
+      "assetKind": "image",
+      "fields": [
+        {
+          "key": "blob",
+          "kind": "blob",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "alt",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Alt text"
+        },
+        {
+          "key": "caption",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        }
+      ]
+    },
+    {
+      "key": "menu",
+      "name": "Menu",
+      "kind": "entry",
+      "localized": true,
+      "titleField": "key",
+      "route": null,
+      "singleton": true,
+      "singletonKey": "key",
+      "fields": [
+        {
+          "key": "key",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "builtIn": false
+        },
+        {
+          "key": "items",
+          "kind": "components",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": true,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["menuItem"]
+        }
+      ]
+    },
+    {
+      "key": "menuItem",
+      "name": "MenuItem",
+      "kind": "component",
+      "localized": false,
+      "titleField": null,
+      "route": null,
+      "standalone": false,
+      "fields": [
+        {
+          "key": "label",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "link",
+          "kind": "link",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "items",
+          "kind": "components",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["menuItem"]
+        }
+      ]
+    },
+    {
+      "key": "page",
+      "name": "Page",
+      "kind": "page",
+      "localized": true,
+      "titleField": "heading",
+      "route": {
+        "tokens": ["parent", "slug"],
+        "tree": true
+      },
+      "label": "Page",
+      "description": "A page of text, such as About.",
+      "fields": [
+        {
+          "key": "slug",
+          "kind": "slug",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": true
+        },
+        {
+          "key": "heading",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 120
+          },
+          "builtIn": false
+        },
+        {
+          "key": "summary",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 300
+          },
+          "builtIn": false,
+          "multiLine": true
+        },
+        {
+          "key": "body",
+          "kind": "richText",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": true,
+          "default": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": []
+          },
+          "constraints": {},
+          "builtIn": false,
+          "label": "Text"
+        }
+      ]
+    },
+    {
+      "key": "post",
+      "name": "Post",
+      "kind": "page",
+      "localized": true,
+      "titleField": "heading",
+      "route": {
+        "tokens": ["literal:posts", "slug"],
+        "tree": false
+      },
+      "label": "Post",
+      "fields": [
+        {
+          "key": "slug",
+          "kind": "slug",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": true
+        },
+        {
+          "key": "heading",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 120
+          },
+          "builtIn": false
+        },
+        {
+          "key": "summary",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 300
+          },
+          "builtIn": false,
+          "searchable": "B",
+          "label": "Summary",
+          "description": "A sentence or two, for lists, search results and the feed.",
+          "multiLine": true
+        },
+        {
+          "key": "hero",
+          "kind": "asset",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["image"],
+          "label": "Photo",
+          "description": "Optional. A post without one shows its summary in lists instead."
+        },
+        {
+          "key": "body",
+          "kind": "richText",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": true,
+          "default": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": []
+          },
+          "constraints": {},
+          "builtIn": false,
+          "components": ["box"],
+          "searchable": "B",
+          "label": "Text"
+        },
+        {
+          "key": "publishedOn",
+          "kind": "date",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "filterable": true,
+          "sortable": true,
+          "label": "Published on",
+          "group": "Details"
+        },
+        {
+          "key": "category",
+          "kind": "ref",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["category"],
+          "filterable": true,
+          "label": "Category",
+          "group": "Details"
+        },
+        {
+          "key": "tags",
+          "kind": "refs",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": [],
+          "constraints": {
+            "maxItems": 8
+          },
+          "builtIn": false,
+          "targets": ["tag"],
+          "filterable": true,
+          "label": "Tags",
+          "group": "Details"
+        },
+        {
+          "key": "author",
+          "kind": "ref",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["author"],
+          "label": "Author",
+          "group": "Details"
+        }
+      ]
+    },
+    {
+      "key": "redirect",
+      "name": "Redirect",
+      "kind": "entry",
+      "localized": false,
+      "titleField": "from",
+      "route": null,
+      "redirects": true,
+      "fields": [
+        {
+          "key": "from",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 2048
+          },
+          "builtIn": false
+        },
+        {
+          "key": "to",
+          "kind": "link",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "status",
+          "kind": "number",
+          "format": "int32",
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "min": 301,
+            "max": 308
+          },
+          "builtIn": false
+        },
+        {
+          "key": "fromLocale",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 35
+          },
+          "builtIn": false
+        }
+      ]
+    },
+    {
+      "key": "tag",
+      "name": "Tag",
+      "kind": "page",
+      "localized": true,
+      "titleField": "label",
+      "route": {
+        "tokens": ["literal:tags", "slug"],
+        "tree": false
+      },
+      "label": "Tag",
+      "fields": [
+        {
+          "key": "slug",
+          "kind": "slug",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": true
+        },
+        {
+          "key": "label",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 40
+          },
+          "builtIn": false
+        }
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "name": "photo",
+      "width": 1200,
+      "height": 800,
+      "fit": "cover",
+      "formats": ["webp", "jpeg"]
+    }
+  ]
+}

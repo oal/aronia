@@ -1,0 +1,32 @@
+@* The tags in use: the bigger the word, the more posts it has. It asks for one count per tag, which is fine on a page or two for
+   some dozens of tags; it isn't in the layout, so that other pages don't pay for it. *@
+@inherits SiteComponent
+
+@if (_tags.Count > 0)
+{
+    <section class="wrap tag-cloud">
+        <h2>Tags</h2>
+        <ul class="row cloud">
+            @foreach (var (tag, count) in _tags)
+            {
+                <li><a class="s@(Math.Min(count, 4))" href="@UrlOf(tag)" title="@(count == 1 ? "1 post" : $"{count} posts")">@tag.Entry.Label</a></li>
+            }
+        </ul>
+    </section>
+}
+
+@code {
+    private readonly List<(EntryRead<Tag> Tag, int Count)> _tags = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        foreach (var tag in await Site.Query<Tag>().OrderBy("title").Take(50).ToListAsync())
+        {
+            var posts = await Site.Query<Post>().WhereContains(p => p.Tags, new Ref<Tag>(tag.Id)).Take(1).WithTotal().ToPageAsync();
+            if (posts.Total is > 0 and var count)
+            {
+                _tags.Add((tag, count));
+            }
+        }
+    }
+}

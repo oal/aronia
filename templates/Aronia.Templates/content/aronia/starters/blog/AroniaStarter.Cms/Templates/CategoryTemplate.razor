@@ -1,0 +1,12 @@
+@* A category and its posts. *@
+@inherits PageTemplate<Category>
+
+<PageHead Description="@Entry.Intro" />
+<header class="wrap intro">
+    <h1 @attributes="Edit(c => c.Heading)">@Entry.Heading</h1>
+    @if (Entry.Intro is not null)
+    {
+        <p @attributes="Edit(c => c.Intro)">@Entry.Intro</p>
+    }
+</header>
+<PostPages Query="Site.Query<Post>().Where(p => p.Category, new Ref<Category>(Page!.Page.Id))" />

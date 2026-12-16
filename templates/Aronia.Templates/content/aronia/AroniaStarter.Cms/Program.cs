@@ -50,7 +50,11 @@ builder.AddAronia(cms => cms
 //#if (razor)
     .AddAdmin()
     // The site, on every address that isn't the CMS's own (/admin, /api, /mcp and the rest, where no page can be published).
+//#if (blog)
+    .AddRazorSite<App>(site => site.SiteName = "Loose Ends"));
+//#else
     .AddRazorSite<App>(site => site.SiteName = "AroniaStarter"));
+//#endif
 //#else
     .AddAdmin());
 //#endif
@@ -93,6 +97,9 @@ if (recoveryLink)
 }
 //#if (razor)
 app.MapStaticAssets();
+//#endif
+//#if (blog)
+app.MapBlog();
 //#endif
 app.MapAronia();
 app.Run();

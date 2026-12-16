@@ -1,0 +1,91 @@
+using System.Text.Json.Nodes;
+using Aronia;
+using Aronia.Jobs;
+using Aronia.Razor;
+using Aronia.Testing;
+using AroniaStarter.Cms;
+using AroniaStarter.Cms.Reactions;
+using AroniaStarter.Model;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace AroniaStarter.Tests;
+
+/// <summary>
+/// Integration tests on a real Postgres (Testcontainers; rootless Podman works too) with a database cloned per test
+/// (docs/spec/11-dx-testing.md#net-aroniatesting).
+/// </summary>
+public sealed class SiteTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task A_post_is_on_the_front_page_and_in_its_category_and_tag_only()
+    {
+        await using var host = await AroniaTestHost.StartAsync<StarterModel>(cms => cms.AddSite<MainSite>().AddRazorSite<App>());
+        var home = await PublishAsync(host, new FrontPage { Name = "Test blog" }, "home");
+        var kitchen = await PublishAsync(host, new Category { Heading = "Kitchen" }, "kitchen", home);
+        await PublishAsync(host, new Category { Heading = "Garden" }, "garden", home);
+        var bread = await PublishAsync(host, new Tag { Label = "Bread" }, "bread");
+        await PublishAsync(host, new Tag { Label = "Soup" }, "soup");
+        await PublishAsync(host, new Post { Heading = "A loaf", Summary = "It rises.", PublishedOn = new(2027, 2, 1), Category = kitchen, Tags = [bread] }, "a-loaf");
+
+        const string link = "<a href=\"/posts/a-loaf\">A loaf</a>";
+        foreach (var path in new[] { "/", "/kitchen", "/tags/bread" })
+        {
+            Assert.Contains(link, await GetAsync(host, path), StringComparison.Ordinal);
+        }
+        foreach (var path in new[] { "/garden", "/tags/soup" })
+        {
+            Assert.DoesNotContain(link, await GetAsync(host, path), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task A_post_is_rendered_by_its_template()
+    {
+        await using var host = await AroniaTestHost.StartAsync<StarterModel>(cms => cms.AddSite<MainSite>().AddRazorSite<App>());
+        var home = await PublishAsync(host, new FrontPage { Name = "Test blog" }, "home");
+        var kitchen = await PublishAsync(host, new Category { Heading = "Kitchen" }, "kitchen", home);
+        await PublishAsync(host, new Post { Heading = "A loaf", Summary = "It rises.", PublishedOn = new(2027, 2, 1), Category = kitchen }, "a-loaf");
+
+        var page = await GetAsync(host, "/posts/a-loaf");
+        Assert.Contains("<h1>A loaf</h1>", page, StringComparison.Ordinal);
+        Assert.Contains("<a href=\"/kitchen\">Kitchen</a>", page, StringComparison.Ordinal);
+        Assert.Contains("<time datetime=\"2027-02-01\">1 February 2027</time>", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Publishing_a_post_queues_the_announcement_job_with_its_paths()
+    {
+        await using var host = await AroniaTestHost.StartAsync<StarterModel>(cms => cms.AddSite<MainSite>()
+            .AddEventHandler<OnPagePublished>()
+            .AddJob<AnnouncePage, AnnouncePageInput>());
+        var home = await PublishAsync(host, new FrontPage { Name = "Test blog" }, "home");
+        var kitchen = await PublishAsync(host, new Category { Heading = "Kitchen" }, "kitchen", home);
+        var post = await PublishAsync(host, new Post { Heading = "A loaf", Summary = "It rises.", PublishedOn = new(2027, 2, 1), Category = kitchen }, "a-loaf");
+
+        // Test hosts run the web role only: run the handlers and the jobs as the worker would.
+        await host.RunEventHandlersAsync(cancellationToken: Ct);
+        await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
+
+        // One run: the handler reacts to posts, not to the pages around them.
+        var job = JsonNode.Parse(await host.Authoring.GetStringAsync(new Uri("jobs/pages.announce", UriKind.Relative), Ct))!;
+        var run = Assert.Single(job["runs"]!.AsArray())!;
+        Assert.Equal("succeeded", (string?)run["state"]);
+        Assert.Equal(post.ToString(), (string?)run["input"]!["entry"]);
+        Assert.Equal("/posts/a-loaf", (string?)run["input"]!["paths"]![0]);
+    }
+
+    private static async Task<Guid> PublishAsync<T>(AroniaTestHost host, T value, string slug, Guid? parent = null) where T : class
+    {
+        var created = await host.CreateAsync(value, slug: slug, parent: parent, site: MainSite.Definition);
+        await host.PublishAsync(created.Entry.Id);
+        return created.Entry.Id;
+    }
+
+    private static async Task<string> GetAsync(AroniaTestHost host, string path)
+    {
+        using var visitor = new HttpClient(host.CreateHandler()) { BaseAddress = new Uri("http://localhost/") };
+        return await visitor.GetStringAsync(new Uri(path, UriKind.Relative), Ct);
+    }
+}

@@ -32,6 +32,7 @@ JavaScript front end.
 ```sh
 dotnet new install Aronia.Templates@0.1.0-preview.8
 dotnet new aronia -n Example --frontend razor    # or tanstack (the default), astro or none; --skill adds a skill for coding agents
+# or a finished blog to change, in Razor: dotnet new aronia -n Example --starter blog
 cd Example && aspire run                         # or: dotnet aronia dev
 ```
 

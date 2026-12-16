@@ -24,10 +24,21 @@
         { "choice": "none", "description": "No front end: the host, the model and the tests." }
       ]
     },
-    "tanstack": { "type": "computed", "value": "(frontend == \"tanstack\")" },
-    "astro": { "type": "computed", "value": "(frontend == \"astro\")" },
-    "razor": { "type": "computed", "value": "(frontend == \"razor\")" },
-    "web": { "type": "computed", "value": "(frontend == \"tanstack\" || frontend == \"astro\")" },
+    "starter": {
+      "type": "parameter",
+      "datatype": "choice",
+      "defaultValue": "minimal",
+      "description": "What the project starts with.",
+      "choices": [
+        { "choice": "minimal", "description": "One page type, two pages and hardly any styling: a place to build from." },
+        { "choice": "blog", "description": "A finished blog: posts with photos, categories, tags, search, a feed and example content. Rendered with Razor, whatever --frontend says." }
+      ]
+    },
+    "blog": { "type": "computed", "value": "(starter == \"blog\")" },
+    "tanstack": { "type": "computed", "value": "(frontend == \"tanstack\" && !blog)" },
+    "astro": { "type": "computed", "value": "(frontend == \"astro\" && !blog)" },
+    "razor": { "type": "computed", "value": "(frontend == \"razor\" || blog)" },
+    "web": { "type": "computed", "value": "(tanstack || astro)" },
     "projectIdentifier": {
       "type": "derived",
       "valueSource": "name",
@@ -90,13 +101,31 @@
   "sources": [
     {
       "modifiers": [
+        { "exclude": ["starters/**"] },
+        { "condition": "(blog)", "exclude": ["AroniaStarter.Model/*.cs", "AroniaStarter.Model/aronia.*", "AroniaStarter.Cms/**/*.razor", "AroniaStarter.Cms/wwwroot/**", "AroniaStarter.Tests/*.cs", "seed/**", ".claude/**"] },
         { "condition": "(!tanstack)", "exclude": ["web/**"] },
         { "condition": "(!astro)", "exclude": ["web-astro/**"] },
         { "condition": "(astro)", "rename": { "web-astro/": "web/" } },
         { "condition": "(!razor)", "exclude": ["AroniaStarter.Cms/**/*.razor", "AroniaStarter.Cms/wwwroot/**"] },
         { "condition": "(!skill)", "exclude": [".claude/**"] }
       ]
+    },
+    {
+      "condition": "(blog)",
+      "source": "./starters/blog/",
+      "target": "./",
+      "modifiers": [
+        { "condition": "(!skill)", "exclude": [".claude/**"] }
+      ]
     }
   ],
-  "postActions": []
+  "postActions": [
+    {
+      "condition": "(blog && frontend != \"razor\")",
+      "description": "Say which front end the blog has.",
+      "manualInstructions": [{ "text": "The blog is rendered by the host itself, with Razor: there is no web/ folder, and --frontend has no effect with --starter blog." }],
+      "actionId": "AC1156F7-BB77-4DB8-B28F-24EEBCCA1E5C",
+      "continueOnError": true
+    }
+  ]
 }

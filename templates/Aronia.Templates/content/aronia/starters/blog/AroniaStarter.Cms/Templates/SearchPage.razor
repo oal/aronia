@@ -1,0 +1,38 @@
+@* Search, at /search?q=: a page of the app's own rather than an entry (BlogEndpoints maps it), kept out of search engines. *@
+@inherits SiteComponent
+
+<PageHead Title="Search" NoIndex />
+<header class="wrap intro">
+    <h1>Search</h1>
+    <form action="/search" role="search">
+        <input type="search" name="q" value="@Query" maxlength="100" aria-label="Search posts" />
+        <button>Search</button>
+    </form>
+    @if (_posts is not null)
+    {
+        <p role="status">@(_posts.Count switch { 0 => "Nothing matches that. Try another word, or a tag.", 1 => "1 post found.", var n => $"{n} posts found." })</p>
+    }
+</header>
+@if (_posts is { Count: > 0 })
+{
+    <PostList Posts="_posts" />
+}
+<TagCloud />
+
+@code {
+    private IReadOnlyList<EntryRead<Post>>? _posts;
+
+    /// <summary>What to search for: the address's <c>q</c>.</summary>
+    [Parameter]
+    public string? Query { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Query = Query?.Trim();
+        if (!string.IsNullOrEmpty(Query))
+        {
+            // Best match first: headings weigh more than the [Searchable] fields.
+            _posts = [.. (await Site.Search<Post>(Query.Length > 100 ? Query[..100] : Query).Take(12).ToListAsync()).Select(hit => hit.Entry)];
+        }
+    }
+}

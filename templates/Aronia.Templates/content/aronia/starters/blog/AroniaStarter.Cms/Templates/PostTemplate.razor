@@ -1,0 +1,88 @@
+@* A post. [Include] reads the author whole, for the bio; every other reference has its title and URL without it. *@
+@inherits PageTemplate<Post>
+@attribute [Include(nameof(Post.Author))]
+
+<PageHead Description="@Entry.Summary">
+    <meta property="og:type" content="article" />
+    <meta property="og:title" content="@Entry.Heading" />
+    <meta property="og:description" content="@Entry.Summary" />
+    @if (Request.AbsoluteUrl(Entry.Hero?.File?.Url) is { } image)
+    {
+        <meta property="og:image" content="@image" />
+    }
+</PageHead>
+<article>
+    <header class="text intro">
+        <p class="meta">
+            <a href="@UrlOf(Entry.Category)">@Entry.Category.Title</a> · <PostDate Value="Entry.PublishedOn" />
+            @if (Entry.Author is not null)
+            {
+                <text> · @Entry.Author.Title</text>
+            }
+            · @Minutes min read
+        </p>
+        <h1 @attributes="Edit(p => p.Heading)">@Entry.Heading</h1>
+        <p @attributes="Edit(p => p.Summary)">@Entry.Summary</p>
+    </header>
+    @if (Entry.Hero is not null)
+    {
+        <figure class="wrap hero" @attributes="Edit(p => p.Hero)">
+            <Picture Source="Entry.Hero" Preset="photo" Sizes="(min-width: 60rem) 57.5rem, 100vw" Priority />
+        </figure>
+    }
+    <RichTextView Value="Entry.Body" Field="@nameof(Post.Body)" Class="text body" />
+    <footer class="text">
+        @if (Entry.Tags.Count > 0)
+        {
+            <p class="row tags">
+                Tagged
+                @foreach (var tag in Entry.Tags)
+                {
+                    <a href="@UrlOf(tag)">@tag.Title</a>
+                }
+            </p>
+        }
+        @if (Entry.Author?.Entry?.Bio is { } bio)
+        {
+            <p class="author">@bio</p>
+        }
+    </footer>
+</article>
+@if (_next.Count > 0)
+{
+    <section>
+        <h2 class="wrap next-title">Read next</h2>
+        <PostList Posts="_next" />
+    </section>
+}
+
+@code {
+    private IReadOnlyList<EntryRead<Post>> _next = [];
+
+    /// <summary>At 220 words a minute, rounded up.</summary>
+    private int Minutes => 1 + Entry.Body.ToPlainText().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length / 220;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // The newest others in the category.
+        var posts = await Site.Query<Post>().Where(p => p.Category, Entry.Category).OrderByDescending(p => p.PublishedOn).Take(4).ToListAsync();
+        _next = [.. posts.Where(p => p.Id != Page!.Page.Id).Take(3)];
+    }
+
+    /// <summary>What the page is about, for search engines: only what it shows. Empty values are left out.</summary>
+    protected override IEnumerable<JsonObject?> JsonLd(JsonLdContext context) =>
+    [
+        new()
+        {
+            ["@type"] = "BlogPosting",
+            ["headline"] = Entry.Heading,
+            ["description"] = Entry.Summary,
+            ["datePublished"] = Entry.PublishedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ["dateModified"] = Page!.Page.PublishedAt,
+            ["author"] = new JsonObject { ["@type"] = "Person", ["name"] = Entry.Author?.Title },
+            ["image"] = context.Absolute(Entry.Hero?.File?.Url),
+            ["articleSection"] = Entry.Category.Title,
+            ["keywords"] = new JsonArray([.. Entry.Tags.Select(t => (JsonNode?)t.Title)]),
+        },
+    ];
+}

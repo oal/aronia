@@ -1,0 +1,32 @@
+@* What is around every page. The menu is the site's tree: the front page gives the blog its name, the pages under it are the links. *@
+@inherits LayoutComponentBase
+@inject SiteRequest Request
+
+<header class="wrap row site-header">
+    <a class="brand" href="/">@_name</a>
+    <nav class="row" aria-label="Main">
+        @foreach (var item in _menu)
+        {
+            <a href="@Request.UrlOf(item.Url, item.UrlLocale)" aria-current="@(item.Id == Request.Page?.Page.Id ? "page" : null)">@item.Title</a>
+        }
+        <a href="/search">Search</a>
+    </nav>
+</header>
+<main>
+    @Body
+</main>
+<footer class="site-footer">
+    <p class="wrap row muted"><span>@_name is made with Aronia.</span> <a href="/feed.xml">Feed</a></p>
+</footer>
+
+@code {
+    private string _name = "Blog";
+    private IReadOnlyList<TreeItem> _menu = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var tree = await Request.Site.TreeAsync(depth: 1);
+        _name = tree.Items.FirstOrDefault()?.Title ?? _name;
+        _menu = [.. tree.Items.Skip(1)];
+    }
+}

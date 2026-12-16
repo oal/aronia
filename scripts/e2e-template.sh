@@ -26,11 +26,15 @@
 #      aronia dev: the seeded page, a 404, preview (the handshake, the cookie, the draft, exit) and a publish seen on
 #      the next request; its `dotnet publish` output in Production over the same database; then under its own AppHost.
 #      ARONIA_E2E_TPL_ONLY=razor runs this pass alone (while iterating, never as the gate).
-#  10. Tear everything down: the AppHost (which stops its containers and processes), the data volume, user secrets.
+#  10. The blog starter (`--starter blog`, rendered with Razor): built with zero warnings and a current manifest and skill,
+#      tested, then under aronia dev: the seeded front page with its photos and older posts, a post with its box, a
+#      category, a tag, search, the feed and the 404 page, with no error in the host's log.
+#      ARONIA_E2E_TPL_ONLY=blog runs this pass alone.
+#  11. Tear everything down: the AppHost (which stops its containers and processes), the data volume, user secrets.
 #
 # Needs: podman (or docker), dotnet, node, npm, pnpm, curl. The ports the template uses (5180, 5181, 15180, 19180,
 # 20180) and the Astro production server's (5182) must be free; ARONIA_E2E_TPL_{CMS,WEB,DASHBOARD,ASTRO}_PORT move them. ARONIA_E2E_SKIP_TESTS=1 skips the project's
-# tests. ARONIA_E2E_UPDATE=1 writes the starter's skill back into the template when it changed. ARONIA_E2E_ASPIRE names
+# tests. ARONIA_E2E_UPDATE=1 writes the starters' skills, and the blog's manifest, back into the template when they changed. ARONIA_E2E_ASPIRE names
 # an Aspire CLI (`dotnet tool install Aspire.Cli --tool-path …`): the AppHost then starts with `aspire run --detach` and
 # stops with `aspire stop`; without it, the built AppHost runs directly (what `aspire run` and `dotnet run` start).
 set -euo pipefail
@@ -58,6 +62,7 @@ DEV_PID=""
 DEV_CONTAINER="aronia-dev-example"
 ASTRO_CONTAINER="aronia-dev-astrosite"
 RAZOR_CONTAINER="aronia-dev-acme-web"
+BLOG_CONTAINER="aronia-dev-acme-blog"
 PUBLISHED_PID=""
 ASTRO_PROD_PID=""
 ONLY="${ARONIA_E2E_TPL_ONLY:-}"
@@ -129,7 +134,7 @@ cleanup() {
   fi
   [[ -n "$PUBLISHED_PID" ]] && kill "$PUBLISHED_PID" 2>/dev/null && wait "$PUBLISHED_PID" 2>/dev/null
   [[ -n "$ASTRO_PROD_PID" ]] && kill "$ASTRO_PROD_PID" 2>/dev/null && wait "$ASTRO_PROD_PID" 2>/dev/null
-  for c in "$DEV_CONTAINER" "$ASTRO_CONTAINER" "$RAZOR_CONTAINER"; do
+  for c in "$DEV_CONTAINER" "$ASTRO_CONTAINER" "$RAZOR_CONTAINER" "$BLOG_CONTAINER"; do
     "$CONTAINER_CLI" rm -f "$c" >/dev/null 2>&1
     "$CONTAINER_CLI" volume rm -f "$c-pgdata" >/dev/null 2>&1
   done
@@ -166,6 +171,7 @@ done
 "$CONTAINER_CLI" container exists "$ASTRO_CONTAINER" 2>/dev/null && fail "the container $ASTRO_CONTAINER exists already"
 "$CONTAINER_CLI" volume exists "$RAZOR_VOLUME" 2>/dev/null && fail "the volume $RAZOR_VOLUME exists already"
 "$CONTAINER_CLI" container exists "$RAZOR_CONTAINER" 2>/dev/null && fail "the container $RAZOR_CONTAINER exists already"
+"$CONTAINER_CLI" container exists "$BLOG_CONTAINER" 2>/dev/null && fail "the container $BLOG_CONTAINER exists already"
 
 rm -rf "$WORK"
 mkdir -p "$WORK/feed" "$WORK/npm" "$WORK/hive"
@@ -176,7 +182,7 @@ for project in src/Aronia src/Aronia.Abstractions src/Aronia.Core src/Aronia.Pos
   src/Aronia.Aspire.Hosting src/Aronia.Cli templates/Aronia.Templates; do
   env -u NUGET_PACKAGES dotnet pack "$project" -nologo -v q -o "$WORK/feed" -p:Version="$VERSION" >>"$WORK/pack.log" 2>&1 || { cat "$WORK/pack.log" >&2; fail "packing $project failed"; }
 done
-[[ "$ONLY" == razor ]] || {
+[[ "$ONLY" == razor || "$ONLY" == blog ]] || {
 pnpm install --frozen-lockfile --silent
 pnpm --filter "./packages/*" build >/dev/null
 node scripts/pack-npm.mjs "$VERSION" "$WORK/npm" || fail "packing the npm packages failed"
@@ -369,6 +375,117 @@ razor_pass() {
   ok "the AppHost stopped its containers and processes"
 }
 
+# check_skill PROJECT NAME STARTER_SKILL: the project's skill is what aronia skill writes for its model; STARTER_SKILL is
+# where the template has it.
+check_skill() {
+  local project="$1" name="$2" target="$ROOT/templates/Aronia.Templates/content/aronia/$3" file key
+  (cd "$project" && dotnet aronia skill print) >"$WORK/skill.json" || fail "aronia skill print failed"
+  for file in SKILL.md reference.md; do
+    key="$( [[ $file == SKILL.md ]] && echo skill || echo reference )"
+    node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).data[process.argv[1]]))' "$key" <"$WORK/skill.json" >"$WORK/$file"
+    if ! diff -q "$project/.claude/skills/aronia/$file" "$WORK/$file" >/dev/null; then
+      if [[ "${ARONIA_E2E_UPDATE:-}" == "1" ]]; then
+        sed "s/${name//./\\.}/AroniaStarter/g; s/^aronia-skill-version: .*/aronia-skill-version: 0.0.0-aronia/" "$WORK/$file" >"$target/$file"
+        ok "wrote $3/$file into the template (it was stale)"
+      else
+        diff "$project/.claude/skills/aronia/$file" "$WORK/$file" | head -20 >&2
+        fail "the template's $3/$file is stale (ARONIA_E2E_UPDATE=1 rewrites it)"
+      fi
+    fi
+  done
+  ok "the template's skill is current"
+}
+
+# expect_status STATUS PATH FILE: the page at PATH, saved to FILE.
+expect_status() {
+  local status
+  status="$(curl -sS -o "$3" -w '%{http_code}' "$CMS$2")"
+  [[ "$status" == "$1" ]] || { head -c 2000 "$3" >&2; fail "$2 answered $status, not $1"; }
+}
+
+blog_pass() {
+  step "dotnet new aronia -n Acme.Blog --starter blog --skill: the blog starter"
+  local project="$WORK/Acme.Blog" file next image blog="$ROOT/templates/Aronia.Templates/content/aronia/starters/blog"
+  dotnet new aronia -n Acme.Blog --starter blog --skill --cms-port "$CMS_PORT" -o "$project" --debug:custom-hive "$WORK/hive" >"$WORK/new-blog.log" 2>&1 || { cat "$WORK/new-blog.log" >&2; fail "dotnet new aronia --starter blog failed"; }
+  expect_contains "$WORK/new-blog.log" "rendered by the host itself, with Razor" "--starter blog without --frontend razor says what renders it"
+  for file in Acme.Blog.Cms/BlogEndpoints.cs Acme.Blog.Cms/Templates/PostTemplate.razor Acme.Blog.Cms/wwwroot/site.css Acme.Blog.Model/Post.cs seed/files/loaf.jpg seed/texts/loaf.md .claude/skills/aronia/SKILL.md; do
+    [[ -f "$project/$file" ]] || fail "the blog has no $file"
+  done
+  [[ ! -e "$project/starters" && ! -e "$project/web" && ! -e "$project/web-astro" ]] || fail "the blog has the template's other folders"
+  cp "$WORK/nuget.config" "$project/nuget.config"
+  (cd "$project" && dotnet tool restore) >>"$WORK/tool.log" 2>&1 || { cat "$WORK/tool.log" >&2; fail "dotnet tool restore failed (blog)"; }
+  if [[ "${ARONIA_E2E_UPDATE:-}" == "1" ]]; then
+    build_in "$project" "$WORK/build-blog-model.log" Acme.Blog.Model -nologo || { tail -40 "$WORK/build-blog-model.log" >&2; fail "the blog's model didn't build"; }
+    for file in aronia.schema.json aronia.graphql; do sed 's/Acme\.Blog/AroniaStarter/g' "$project/Acme.Blog.Model/$file" >"$blog/AroniaStarter.Model/$file"; done
+    ok "wrote the blog's aronia.schema.json and aronia.graphql into the template"
+  fi
+  build_in "$project" "$WORK/build-blog.log" Acme.Blog.slnx -nologo -p:AroniaVerifyManifest=true || { tail -40 "$WORK/build-blog.log" >&2; fail "the blog didn't build"; }
+  grep -q " 0 Warning(s)" "$WORK/build-blog.log" || { grep -i "warning" "$WORK/build-blog.log" | sort -u >&2; fail "the blog's build has warnings"; }
+  ok "Acme.Blog builds with zero warnings, and the committed manifest is current"
+  if [[ "${ARONIA_E2E_SKIP_TESTS:-}" != "1" ]]; then
+    (cd "$project" && dotnet test Acme.Blog.Tests) >"$WORK/test-blog.log" 2>&1 || { tail -40 "$WORK/test-blog.log" >&2; fail "the blog's tests failed"; }
+    ok "Acme.Blog.Tests passes"
+  fi
+
+  step "The blog under aronia dev: lists, a post, search, the feed"
+  (cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 40255)) --text) >"$WORK/dev-blog.log" 2>&1 &
+  DEV_PID=$!
+  for _ in $(seq 1 300); do
+    curl -fsS -o "$WORK/blog.html" "$CMS/" 2>/dev/null && grep -q "The loaf that survives" "$WORK/blog.html" && break
+    kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev-blog.log" >&2; fail "aronia dev exited (blog)"; }
+    sleep 1
+  done
+  expect_contains "$WORK/blog.html" "<h1>Weekend projects, finished or not</h1>" "the front page is seeded"
+  expect_contains "$WORK/blog.html" "<a href=\"/about\">About</a>" "the menu is the site's tree"
+  [[ "$(grep -o '<article class="post' "$WORK/blog.html" | wc -l)" == 7 && "$(grep -o 'class="post lead"' "$WORK/blog.html" | wc -l)" == 1 ]] || fail "the front page doesn't have seven posts, one of them the lead"
+  grep -qE 'class="s4" href="/tags/beginners" title="5 posts"' "$WORK/blog.html" || { grep -o '<a class="s[^>]*>' "$WORK/blog.html" >&2; fail "the tag cloud doesn't count Beginners' posts"; }
+  ok "the front page has a lead post, six more and the tag cloud with its counts"
+  image="$(grep -oE "$CMS/[^\" ]*preset=photo[^\" ]*" "$WORK/blog.html" | head -1 | sed 's/&amp;/\&/g')"
+  [[ -n "$image" ]] && curl -fsS -o "$WORK/blog-image" -w '%{content_type}' "$image" | grep -q '^image/' || fail "a seeded photo isn't served ($image)"
+  ok "the seeded photos are served in the preset's crop"
+  next="$(grep -oE 'href="\?after=[^"]+"' "$WORK/blog.html" | head -1 | sed 's/^href="//; s/"$//')"
+  expect_status 200 "/$next" "$WORK/blog-older.html"
+  [[ "$(grep -o '<article class="post' "$WORK/blog-older.html" | wc -l)" == 3 ]] || fail "the older posts aren't the other three"
+  expect_contains "$WORK/blog-older.html" "/posts/a-bench-from-one-plank" "older posts are a cursor away, a post without a photo among them"
+  expect_status 404 "/?after=nonsense" "$WORK/blog-cursor.html"
+  expect_status 200 /posts/the-loaf-that-survives-a-busy-week "$WORK/blog-post.html"
+  expect_contains "$WORK/blog-post.html" "500 g strong flour" "a post renders, with the box in its text"
+  expect_contains "$WORK/blog-post.html" "alt=\"Flour-dusted loaves in a basket\"" "its photo has its text alternative"
+  expect_contains "$WORK/blog-post.html" "\"@type\":\"BlogPosting\"" "its head has its structured data"
+  expect_contains "$WORK/blog-post.html" "/posts/three-soups-from-one-pumpkin" "its category's other post is under Read next"
+  expect_status 200 /kitchen "$WORK/blog-category.html"
+  [[ "$(grep -o '<article class="post' "$WORK/blog-category.html" | wc -l)" == 2 ]] || fail "the category doesn't list its two posts"
+  expect_status 200 /tags/walks "$WORK/blog-tag.html"
+  [[ "$(grep -o '<article class="post' "$WORK/blog-tag.html" | wc -l)" == 3 ]] || fail "the tag doesn't list its three posts"
+  ok "a category and a tag list their own posts"
+  for _ in $(seq 1 60); do expect_status 200 "/search?q=sourdough" "$WORK/blog-search.html"; grep -q "1 post found" "$WORK/blog-search.html" && break; sleep 1; done
+  expect_contains "$WORK/blog-search.html" "/posts/the-loaf-that-survives-a-busy-week" "search finds a post by its text"
+  expect_status 200 /search "$WORK/blog-search-empty.html"
+  expect_status 200 /about "$WORK/blog-about.html"
+  expect_status 404 /no-such-page "$WORK/blog-missing.html"
+  expect_contains "$WORK/blog-missing.html" "<h1>Page not found</h1>" "a missing path is a 404 rendered by NotFoundPage"
+  expect_status 200 /feed.xml "$WORK/blog-feed.xml"
+  [[ "$(grep -c "<item>" "$WORK/blog-feed.xml")" == 10 ]] || fail "the feed doesn't have the ten posts"
+  expect_contains "$WORK/blog-feed.xml" "<link>$CMS/posts/the-loaf-that-survives-a-busy-week</link>" "the feed has the posts, with absolute links"
+  (cd "$project" && dotnet aronia login) >"$WORK/login-blog.json" || fail "aronia login failed (blog)"
+  check_skill "$project" Acme.Blog starters/blog/.claude/skills/aronia
+  if [[ -n "${ARONIA_E2E_TPL_HOLD:-}" ]]; then echo "  (holding the blog at $CMS until $ARONIA_E2E_TPL_HOLD is gone)"; while [[ -e "$ARONIA_E2E_TPL_HOLD" ]]; do sleep 1; done; fi
+  kill -TERM "$DEV_PID"
+  for _ in $(seq 1 60); do kill -0 "$DEV_PID" 2>/dev/null || break; sleep 1; done
+  kill -0 "$DEV_PID" 2>/dev/null && fail "aronia dev didn't stop (blog)"
+  DEV_PID=""
+  ! grep -qE "^(fail|crit):| fail: " "$WORK/dev-blog.log" || { grep -E -A4 "^(fail|crit):| fail: " "$WORK/dev-blog.log" | head -40 >&2; fail "the host logged errors (blog)"; }
+  ok "nothing failed in the host's log"
+  "$CONTAINER_CLI" rm -f "$BLOG_CONTAINER" >/dev/null 2>&1
+  "$CONTAINER_CLI" volume rm -f "$BLOG_CONTAINER-pgdata" >/dev/null 2>&1 || true
+}
+
+if [[ "$ONLY" == blog ]]; then
+  blog_pass
+  printf '\n\033[32mThe blog pass of the template E2E passed (the other passes were skipped).\033[0m\n'
+  exit 0
+fi
+
 if [[ "$ONLY" == razor ]]; then
   razor_pass
   printf '\n\033[32mThe Razor pass of the template E2E passed (the other passes were skipped).\033[0m\n'
@@ -474,23 +591,7 @@ curl -fsS -o "$WORK/about.html" "$WEB/about"
 expect_contains "$WORK/about.html" "<h1>About</h1>" "a page under the front page renders through the catch-all route"
 
 step "The skill (--skill) is the one aronia skill writes for this project"
-aronia login >"$WORK/login.json"
-aronia skill print >"$WORK/skill.json"
-for file in SKILL.md reference.md; do
-  key="$( [[ $file == SKILL.md ]] && echo skill || echo reference )"
-  node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).data[process.argv[1]]))' "$key" <"$WORK/skill.json" >"$WORK/$file"
-  if ! diff -q <(cat "$PROJECT/.claude/skills/aronia/$file") "$WORK/$file" >/dev/null; then
-    if [[ "${ARONIA_E2E_UPDATE:-}" == "1" ]]; then
-      sed 's/Example/AroniaStarter/g; s/^aronia-skill-version: .*/aronia-skill-version: 0.0.0-aronia/' "$WORK/$file" \
-        >"$ROOT/templates/Aronia.Templates/content/aronia/.claude/skills/aronia/$file"
-      echo "  updated the template's $file"
-    else
-      diff <(cat "$PROJECT/.claude/skills/aronia/$file") "$WORK/$file" | head -20 >&2
-      fail "the template's .claude/skills/aronia/$file is stale (ARONIA_E2E_UPDATE=1 rewrites it)"
-    fi
-  fi
-done
-ok "the template's skill is current"
+check_skill "$PROJECT" Example .claude/skills/aronia
 
 step "Preview: a draft in a changeset, seen only through the front end's preview"
 CHANGESET="$(aronia cs new "Preview check" | json '$.data.id ?? $.data.changeset.id')"
@@ -708,5 +809,6 @@ for _ in $(seq 1 30); do [[ -z "$(containers)" ]] && break; sleep 1; done
 ok "the Astro AppHost stopped its containers and processes"
 
 razor_pass
+blog_pass
 
-printf '\n\033[32mThe template E2E passed: dotnet new aronia gives a working, previewable site that revalidates on publish, with TanStack Start, Astro or Razor.\033[0m\n'
+printf '\n\033[32mThe template E2E passed: dotnet new aronia gives a working, previewable site that revalidates on publish, with TanStack Start, Astro or Razor, and a blog.\033[0m\n'

@@ -7,7 +7,7 @@
   <PropertyGroup>
     <PackageType>Template</PackageType>
     <PackageId>Aronia.Templates</PackageId>
-    <Description>dotnet new aronia: an Aronia host, content model, integration tests, Aspire AppHost, seed plan and a TanStack Start, Astro or Razor front end with preview.</Description>
+    <Description>dotnet new aronia: an Aronia host, content model, integration tests, Aspire AppHost, seed plan and a TanStack Start, Astro or Razor front end with preview; or a finished blog (--starter blog).</Description>
     <PackageTags>aronia;cms;template;aspire;tanstack;astro;razor</PackageTags>
     <!-- What dotnet new writes becomes the user's own code: MIT-0 (LICENSE here), not Aronia' MPL-2.0. -->
     <PackageLicenseExpression>MIT-0</PackageLicenseExpression>
@@ -28,6 +28,7 @@
     <_TemplateStamped Include="content/aronia/web/package.json" StampTo="aronia/web/package.json" />
     <_TemplateStamped Include="content/aronia/web-astro/package.json" StampTo="aronia/web-astro/package.json" />
     <_TemplateStamped Include="content/aronia/.claude/skills/aronia/SKILL.md" StampTo="aronia/.claude/skills/aronia/SKILL.md" />
+    <_TemplateStamped Include="content/aronia/starters/blog/.claude/skills/aronia/SKILL.md" StampTo="aronia/starters/blog/.claude/skills/aronia/SKILL.md" />
   </ItemGroup>
 
   <Target Name="AroniaStampTemplate" AfterTargets="_GetPackageFiles" BeforeTargets="GenerateNuspec">

@@ -117,7 +117,7 @@ jobs:
       - name: Aspire CLI (into a tool path, for aspire run in the template E2E)
         run: dotnet tool install Aspire.Cli --version 13.6.5 --tool-path "$RUNNER_TEMP/aspire"
 
-      - name: M6 end to end (dotnet new aronia from packed packages, aspire run, preview, revalidation, aronia dev; the Astro starter under aronia dev)
+      - name: M6 end to end (dotnet new aronia from packed packages, aspire run, preview, revalidation, aronia dev; the Astro, Razor and blog starters)
         env:
           ARONIA_E2E_ASPIRE: ${{ runner.temp }}/aspire/aspire
           ASPIRE_CLI_TELEMETRY_OPTOUT: "true"

@@ -12,7 +12,7 @@ Aronia is **pre-release**: APIs may change without notice before 1.0.
 
 ```sh
 dotnet new install Aronia.Templates
-dotnet new aronia -o MySite
+dotnet new aronia -o MySite                    # or a finished blog: --starter blog
 ```
 
 The template makes a host, a content model, integration tests, an Aspire AppHost, a seed plan and a front end: Razor
