@@ -232,6 +232,36 @@ public sealed class TransactionTests
     }
 
     [Fact]
+    public async Task Writers_waiting_their_turn_keep_neither_the_writer_nor_readers_from_a_connection()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var page = await host.PageAsync("one");
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Begun before the writer's session, so that they aren't inside it; more of them than there are connections.
+        var waiting = Enumerable.Range(0, 40).Select(i => Task.Run(async () =>
+        {
+            await started.Task;
+            await host.RunAsync(Tag($"Tag {i}"));
+        }, Ct)).ToList();
+
+        await using (var writer = await host.Storage.BeginAsync(Ct))
+        {
+            await writer.Content.LockEntryAsync(page, Ct);
+            started.SetResult();
+            await Task.Delay(500, Ct);
+            Assert.Equal("one", await host.HeadingAsync("/one").WaitAsync(TimeSpan.FromSeconds(5), Ct));
+            await using (var inner = await host.Storage.BeginAsync(Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct))
+            {
+                await inner.Content.LockEntryAsync(page, Ct);
+                await inner.CommitAsync(Ct);
+            }
+            await writer.CommitAsync(Ct);
+        }
+        await Task.WhenAll(waiting).WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        Assert.Equal(40, await host.CountAsync(Tags));
+    }
+
+    [Fact]
     public async Task A_session_that_is_not_committed_leaves_nothing_and_lets_the_next_writer_in()
     {
         await using var host = await SqliteHost.StartAsync();

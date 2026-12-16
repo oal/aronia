@@ -256,6 +256,18 @@ CREATE TABLE draft_routes (
     CONSTRAINT draft_routes_site_id_fkey FOREIGN KEY (site_id) REFERENCES sites(id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 
+-- Which draft documents the search indexer has seen. The text itself comes with full-text search (docs/plans/sqlite.md, phase 3).
+CREATE TABLE draft_search_documents (
+    layer_id TEXT NOT NULL,
+    site_id TEXT,
+    entry_id TEXT NOT NULL,
+    locale TEXT NOT NULL,
+    type TEXT NOT NULL,
+    indexed_at TEXT NOT NULL,
+    CONSTRAINT draft_search_documents_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+    CONSTRAINT draft_search_documents_site_id_fkey FOREIGN KEY (site_id) REFERENCES sites(id) DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
 CREATE TABLE drafts (
     entry_id TEXT NOT NULL,
     locale TEXT NOT NULL,
@@ -857,6 +869,8 @@ CREATE TABLE webhooks (
 
 CREATE UNIQUE INDEX changes_key ON changes (changeset_id, entry_id, kind, coalesce(locale, ''));
 CREATE UNIQUE INDEX draft_documents_key ON draft_documents (layer_id, coalesce(site_id, ''), entry_id, locale);
+CREATE UNIQUE INDEX draft_search_documents_key ON draft_search_documents (layer_id, coalesce(site_id, ''), entry_id, locale);
+CREATE INDEX draft_search_documents_entry ON draft_search_documents (entry_id);
 CREATE UNIQUE INDEX draft_leases_part ON draft_leases (entry_id, locale, coalesce(changeset_id, ''));
 CREATE UNIQUE INDEX drafts_part_changeset ON drafts (entry_id, locale, coalesce(changeset_id, ''));
 CREATE UNIQUE INDEX published_documents_key ON published_documents (coalesce(site_id, ''), entry_id, locale);

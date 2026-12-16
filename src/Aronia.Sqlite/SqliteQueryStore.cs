@@ -133,6 +133,25 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections) : 
         return ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<ReferencedRow>>([]) : ReadAsync(db => Referenced.Read(db, siteId, locales, ids, urls), ct);
     }
 
+    public ValueTask<IReadOnlyList<LocaleUrlRow>> GetUrlsInLocaleAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, ReadLocaleUrls urls, CancellationToken ct)
+    {
+        DocumentSql.EnsurePublished(source);
+        return ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<LocaleUrlRow>>([])
+            : ReadAsync<IReadOnlyList<LocaleUrlRow>>(db => [.. ids.Select(id => Referenced.InLocale(db, id, siteId, urls)).OfType<LocaleUrlRow>()], ct);
+    }
+
+    public ValueTask<IReadOnlyList<DocumentHit>> GetDocumentsInLocalesAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, IReadOnlyList<string> locales,
+        CancellationToken ct)
+    {
+        DocumentSql.EnsurePublished(source);
+        return ids.Count == 0 || locales.Count == 0 ? ValueTask.FromResult<IReadOnlyList<DocumentHit>>([])
+            : ReadAsync<IReadOnlyList<DocumentHit>>(db => db.List(
+                """
+                SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc FROM published_documents d
+                WHERE d.entry_id IN (SELECT value FROM json_each($1)) AND d.locale IN (SELECT value FROM json_each($2)) AND (d.site_id = $3 OR d.site_id IS NULL)
+                """, MapHit, Sql.UuidArray(ids), Sql.TextArray(locales), Sql.Text(siteId)), ct);
+    }
+
     public ValueTask<DocumentPage> QueryDocumentsAsync(DocumentQuery query, CancellationToken ct)
     {
         var (page, count, parameters) = QuerySql.Compile(query);
@@ -173,11 +192,57 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections) : 
             Sql.Text(siteId), Sql.Text(locale ?? after?.Locale), Seen(visibility), Sql.Uuid(after?.EntryId), Sql.Int(limit)), ct);
     }
 
-    // The spike's schema has no search documents: the indexer's loop has nothing to do, and a search says it isn't written.
-    public ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now, CancellationToken ct) =>
-        ValueTask.CompletedTask;
+    /// <summary>One statement or more as the process's writer, in a transaction of its own.</summary>
+    private async ValueTask WriteAsync(Action<SqliteDb> write, CancellationToken ct)
+    {
+        await connections.Writer.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var db = await connections.RentAsync(ct).ConfigureAwait(false);
+            var done = false;
+            try
+            {
+                db.Run("BEGIN IMMEDIATE");
+                write(db);
+                db.Run("COMMIT");
+                done = true;
+            }
+            finally
+            {
+                // Closing the connection rolls back what a failure left.
+                connections.Return(db, broken: !done);
+            }
+        }
+        finally
+        {
+            connections.Writer.Release();
+        }
+    }
 
-    public ValueTask PruneDraftSearchDocumentsAsync(IReadOnlyCollection<Guid> layers, CancellationToken ct) => ValueTask.CompletedTask;
+    private const string StaleDraftSearch = """
+        DELETE FROM draft_search_documents AS s WHERE NOT EXISTS (
+            SELECT 1 FROM draft_documents d WHERE d.layer_id = s.layer_id AND d.site_id IS s.site_id AND d.entry_id = s.entry_id AND d.locale = s.locale AND NOT d.tombstone)
+        """;
+
+    // Only which draft documents there are is kept so far: published documents' search documents, and any text, aren't written,
+    // and a search says so.
+    public ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now, CancellationToken ct) =>
+        WriteAsync(db =>
+        {
+            const string these = "($1 IS NULL OR entry_id IN (SELECT value FROM json_each($1)))";
+            SqliteParameter Ids() => ids is null ? Sql.NullTextArray() : Sql.UuidArray(ids);
+            db.Execute(
+                $"""
+                INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, indexed_at)
+                SELECT layer_id, site_id, entry_id, locale, type, $2 FROM draft_documents WHERE NOT tombstone AND {these}
+                ON CONFLICT (layer_id, coalesce(site_id, ''), entry_id, locale) DO UPDATE SET type = excluded.type, indexed_at = excluded.indexed_at
+                """, Ids(), Sql.Time(now));
+            db.Execute($"{StaleDraftSearch} AND {these}", Ids());
+        }, ct);
+
+    public ValueTask PruneDraftSearchDocumentsAsync(IReadOnlyCollection<Guid> layers, CancellationToken ct) =>
+        layers.Count == 0 ? ValueTask.CompletedTask : WriteAsync(db =>
+            db.Execute($"{StaleDraftSearch} AND layer_id IN (SELECT value FROM json_each($1))", Sql.UuidArray(layers)), ct);
 
     public ValueTask<bool> RebuildSearchIfConfigurationChangedAsync(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now, CancellationToken ct) =>
         ValueTask.FromResult(false);

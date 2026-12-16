@@ -608,6 +608,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public async ValueTask DeleteChangesetContentAsync(Guid changesetId, CancellationToken ct)
     {
         await WriteAsync("DELETE FROM reference_index WHERE draft AND from_changeset_id = $1", ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM draft_search_documents WHERE layer_id = $1", ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
         await WriteAsync("DELETE FROM draft_documents WHERE layer_id = $1", ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
         await WriteAsync("DELETE FROM draft_routes WHERE layer_id = $1", ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
         await WriteAsync("DELETE FROM drafts WHERE changeset_id = $1", ct, Sql.Uuid(changesetId)).ConfigureAwait(false);

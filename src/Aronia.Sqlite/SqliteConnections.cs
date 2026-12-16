@@ -145,32 +145,50 @@ internal sealed class SqliteDb : IDisposable
 /// <summary>
 /// The process's connections to the database file, and the one right to write to it. SQLite has one writer at a time:
 /// instead of letting writers meet in the file's lock (where the loser polls and then fails), they queue here.
+/// <para>
+/// The writer must never wait for a connection: the sessions that have them may all be waiting for the writer. So sessions
+/// have a limit of their own, a session begun inside another doesn't count against it, and what runs outside a session (a
+/// read, one write that already has the right to it) has another limit, whose holders wait for nothing.
+/// </para>
 /// </summary>
 internal sealed class SqliteConnections(string connectionString, int maxConnections) : IDisposable
 {
     private readonly ConcurrentBag<SqliteDb> _free = [];
-    private readonly SemaphoreSlim _slots = new(maxConnections, maxConnections);
     private readonly ConcurrentDictionary<string, byte> _claims = new(StringComparer.Ordinal);
 
     public SemaphoreSlim Writer { get; } = new(1, 1);
 
+    /// <summary>The limit on sessions that aren't inside another.</summary>
+    public SemaphoreSlim Sessions { get; } = new(maxConnections, maxConnections);
+
+    private readonly SemaphoreSlim _direct = new(maxConnections, maxConnections);
+
     public SqliteWakeSignals Signals { get; } = new();
 
-    public async ValueTask<SqliteDb> RentAsync(CancellationToken ct)
+    /// <summary>A connection for work outside a session, which must give it back without waiting for anything.</summary>
+    public ValueTask<SqliteDb> RentAsync(CancellationToken ct) => RentAsync(_direct, ct);
+
+    public void Return(SqliteDb db, bool broken = false) => Return(db, _direct, broken);
+
+    /// <summary>A connection for a session; <paramref name="limit"/> is null for one inside another.</summary>
+    public async ValueTask<SqliteDb> RentAsync(SemaphoreSlim? limit, CancellationToken ct)
     {
-        await _slots.WaitAsync(ct).ConfigureAwait(false);
+        if (limit is not null)
+        {
+            await limit.WaitAsync(ct).ConfigureAwait(false);
+        }
         try
         {
             return _free.TryTake(out var db) ? db : new SqliteDb(connectionString);
         }
         catch
         {
-            _slots.Release();
+            limit?.Release();
             throw;
         }
     }
 
-    public void Return(SqliteDb db, bool broken = false)
+    public void Return(SqliteDb db, SemaphoreSlim? limit, bool broken)
     {
         if (broken)
         {
@@ -180,7 +198,7 @@ internal sealed class SqliteConnections(string connectionString, int maxConnecti
         {
             _free.Add(db);
         }
-        _slots.Release();
+        limit?.Release();
     }
 
     /// <summary>
@@ -198,6 +216,7 @@ internal sealed class SqliteConnections(string connectionString, int maxConnecti
             db.Dispose();
         }
         Writer.Dispose();
-        _slots.Dispose();
+        Sessions.Dispose();
+        _direct.Dispose();
     }
 }

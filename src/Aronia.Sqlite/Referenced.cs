@@ -83,7 +83,7 @@ internal static class Referenced
     /// An entry's URL on a locale's host: its canonical route there when the first document of the locale's chain is the
     /// locale's own, else its fallback route; nothing when the reader doesn't see the document that URL serves.
     /// </summary>
-    private static LocaleUrlRow? InLocale(SqliteDb db, Guid id, string site, ReadLocaleUrls urls)
+    public static LocaleUrlRow? InLocale(SqliteDb db, Guid id, string site, ReadLocaleUrls urls)
     {
         var rows = db.List(
             """

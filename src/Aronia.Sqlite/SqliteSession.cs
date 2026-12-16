@@ -22,6 +22,7 @@ internal sealed class SqliteSession : IStorageSession
     private readonly HashSet<string> _claims = new(StringComparer.Ordinal);
     private readonly HashSet<string> _signals = new(StringComparer.Ordinal);
     private SqliteDb? _own;
+    private SemaphoreSlim? _limit;
     private SqliteSession? _joined;
     private string? _savepoint;
     private int _savepoints;
@@ -67,7 +68,8 @@ internal sealed class SqliteSession : IStorageSession
 
     public async ValueTask OpenAsync(CancellationToken ct)
     {
-        _own = await _connections.RentAsync(ct).ConfigureAwait(false);
+        _limit = _outer is { _own: not null } ? null : _connections.Sessions;
+        _own = await _connections.RentAsync(_limit, ct).ConfigureAwait(false);
         if (_readOnly)
         {
             // The first read fixes the snapshot; a writer's commits go to the log and leave it alone.
@@ -253,7 +255,7 @@ internal sealed class SqliteSession : IStorageSession
             finally
             {
                 _own = null;
-                _connections.Return(own, _broken);
+                _connections.Return(own, _limit, _broken);
                 foreach (var claim in _claims)
                 {
                     _connections.Release(claim);

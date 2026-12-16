@@ -13,7 +13,7 @@ public sealed class SqliteStorageOptions
     /// <summary>The database file.</summary>
     public string Path { get; set; } = "";
 
-    /// <summary>The most connections open at once; each keeps a page cache of up to 2 MB.</summary>
+    /// <summary>The most sessions at once, and the most reads outside one; each has a connection, with a page cache of up to 2 MB.</summary>
     public int MaxConnections { get; set; } = 16;
 }
 
