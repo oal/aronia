@@ -45,7 +45,7 @@ public sealed class DevCommandTests
         await using var host = await SampleHost.StartAsync();
         using var cli = new CliSession(host);
         await cli.LoginAsync();
-        (await cli.RunAsync("skill", "install", "--repo")).Ok();
+        (await cli.RunAsync("skill", "install")).Ok();
         var folder = Path.Combine(cli.Home, ".claude", "skills", "aronia");
         var skillPath = Path.Combine(folder, "SKILL.md");
         var referencePath = Path.Combine(folder, "reference.md");
@@ -73,8 +73,49 @@ public sealed class DevCommandTests
         File.WriteAllText(skillPath, current + "\nMy own notes.\n");
         Assert.Equal("edited", await DevCommand.RefreshSkillAsync(context, log, connection, folder, root, TestContext.Current.CancellationToken));
         Assert.EndsWith("My own notes.\n", File.ReadAllText(skillPath), StringComparison.Ordinal);
-        Assert.Contains("aronia skill install --repo --force", stderr.ToString(), StringComparison.Ordinal);
+        Assert.Contains("aronia skill install --force", stderr.ToString(), StringComparison.Ordinal);
         Assert.Equal("", stdout.ToString());
+    }
+
+    [Fact]
+    public async Task Skill_install_writes_beside_aronia_json_and_to_the_users_skills_only_when_asked_or_without_a_project()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var project = Path.Combine(cli.Home, "project");
+        var user = Path.Combine(cli.Home, "user");
+        Directory.CreateDirectory(project);
+        Directory.CreateDirectory(user);
+        File.Move(Path.Combine(cli.Home, "aronia.json"), Path.Combine(project, "aronia.json"));
+        cli.Variables["HOME"] = user;
+        static string Skill(string root) => Path.Combine(root, ".claude", "skills", "aronia", "SKILL.md");
+
+        cli.WorkingDirectory = project;
+        (await cli.RunAsync("skill", "install")).Ok();
+        Assert.True(File.Exists(Skill(project)));
+        Assert.False(File.Exists(Skill(user)));
+
+        File.AppendAllText(Skill(project), "\nMy own notes.\n");
+        var edited = await cli.RunAsync("skill", "install");
+        Assert.Equal(("skillEdited", "aronia skill install --force"), ((string?)edited.Problem["reason"], (string?)edited.Problem["fix"]!["command"]));
+        (await cli.RunAsync("skill", "install", "--user")).Ok();
+        Assert.True(File.Exists(Skill(user)));
+
+        // Agents prefer the user's copy over the project's: installing and doctor say to remove it, never to refresh it.
+        var both = await cli.RunAsync("skill", "install", "--force");
+        Assert.Contains("agents read it instead", both.Ok().Envelope["meta"]!["warnings"]!.ToJsonString(), StringComparison.Ordinal);
+        var doctor = await cli.RunAsync("doctor");
+        Assert.Contains("agents read it instead", doctor.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("skill install --user", doctor.Out, StringComparison.Ordinal);
+        Assert.Equal("usage", (string?)(await cli.RunAsync("skill", "install", "--user", "--repo")).Problem["code"]);
+
+        // Without a project there is only the user's folder: --repo says so instead of writing there.
+        cli.WorkingDirectory = user;
+        File.Delete(Skill(user));
+        Assert.Equal("noConfig", (string?)(await cli.RunAsync("skill", "install", "--repo", "--env", "http://localhost")).Problem["reason"]);
+        (await cli.RunAsync("skill", "install", "--env", "http://localhost")).Ok();
+        Assert.True(File.Exists(Skill(user)));
     }
 
     private static string WithHash(string skillMd, string reference)

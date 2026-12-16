@@ -11,26 +11,41 @@ internal static class SkillCommands
 {
     public static Command Create(CliContext context, Func<CliOutput> output, Func<Command> root)
     {
-        var repo = new Option<bool>("--repo") { Description = "Install into this repository's .claude/skills/aronia (beside aronia.json) instead of your user skills (~/.claude/skills/aronia)." };
+        var user = new Option<bool>("--user") { Description = "Install into your user skills (~/.claude/skills/aronia), for every project, instead of .claude/skills/aronia beside aronia.json." };
+        var repo = new Option<bool>("--repo") { Description = "Install beside aronia.json, as without it, but fail when there is none." };
         var force = new Option<bool>("--force") { Description = "Overwrite an installed copy that has local edits." };
-        var install = new Command("install", "Write the agent skill (SKILL.md and reference.md, from the host's catalog and this project's schema). An installed copy with local edits is kept unless --force.")
+        var install = new Command("install", "Write the agent skill (SKILL.md and reference.md, from the host's catalog and this project's schema) into the project's .claude/skills/aronia, beside aronia.json (without one, into your user skills). An installed copy with local edits is kept unless --force.")
         {
-            repo, force,
+            user, repo, force,
         };
+        install.Validators.Add(result =>
+        {
+            if (result.GetValue(user) && result.GetValue(repo))
+            {
+                result.AddError("--user and --repo name different folders: pass one of them.");
+            }
+        });
         Verb.Connected(install, context, output, async (parse, connection, ct) =>
         {
             var skill = await GenerateAsync(connection, root(), ct).ConfigureAwait(false);
-            var folder = Folder(context, connection, parse.GetValue(repo));
+            var folder = parse.GetValue(user) ? UserFolder(context)
+                : ProjectFolder(connection) ?? (parse.GetValue(repo)
+                    ? throw new CliProblemException(new CliProblem("usage", "noConfig", "--repo installs beside aronia.json, and there is none here or above."))
+                    : UserFolder(context));
             var skillPath = Path.Combine(folder, "SKILL.md");
             var state = State(folder, skill);
             if (state == "edited" && !parse.GetValue(force))
             {
                 throw new CliProblemException(new CliProblem("conflict", "skillEdited", $"{context.Display(skillPath)} has local edits, so it wasn't overwritten.",
-                    Hint: "Keep your edits elsewhere and reinstall, or overwrite them.", Fix: Invocation.Fix($"skill install{(parse.GetValue(repo) ? " --repo" : "")} --force")));
+                    Hint: "Keep your edits elsewhere and reinstall, or overwrite them.", Fix: Invocation.Fix($"skill install{(parse.GetValue(user) ? " --user" : "")} --force")));
             }
             Directory.CreateDirectory(folder);
             await File.WriteAllTextAsync(skillPath, skill.SkillMd, ct).ConfigureAwait(false);
             await File.WriteAllTextAsync(Path.Combine(folder, "reference.md"), skill.ReferenceMd, ct).ConfigureAwait(false);
+            if (folder != UserFolder(context) && Overriding(context) is { } overriding)
+            {
+                output().Warnings.Add(overriding);
+            }
             return Exec.Print(output(), new JsonObject { ["path"] = context.Display(folder), ["hash"] = skill.Hash, ["previous"] = state },
                 text: $"Installed the aronia skill in {context.Display(folder)} ({(state == "current" ? "it was current" : state == "missing" ? "new" : "updated")}).");
         });
@@ -53,15 +68,27 @@ internal static class SkillCommands
         return SkillGenerator.Generate(root, catalog.Operations, schema);
     }
 
-    public static string Folder(CliContext context, Connection connection, bool repo)
+    /// <summary>The project's skill folder, beside aronia.json; null without one.</summary>
+    public static string? ProjectFolder(Connection connection) =>
+        connection.Config is { } config ? Path.Combine(config.Directory, ".claude", "skills", "aronia") : null;
+
+    /// <summary>The user's skill folder, which every project's sessions read.</summary>
+    public static string UserFolder(CliContext context)
     {
-        if (repo)
-        {
-            var config = connection.Config ?? throw new CliProblemException(new CliProblem("usage", "noConfig", "--repo installs beside aronia.json, and there is none here or above."));
-            return Path.Combine(config.Directory, ".claude", "skills", "aronia");
-        }
         var home = context.GetEnvironmentVariable("HOME") ?? context.GetEnvironmentVariable("USERPROFILE") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         return Path.Combine(home, ".claude", "skills", "aronia");
+    }
+
+    /// <summary>
+    /// What to say beside a project's copy when the user's skills hold one too: agents prefer the user's copy of a skill
+    /// over a project's of the same name, so they would read another project's model. Null without one.
+    /// </summary>
+    public static string? Overriding(CliContext context)
+    {
+        var folder = UserFolder(context);
+        return File.Exists(Path.Combine(folder, "SKILL.md"))
+            ? $"{context.Display(folder)} holds an aronia skill too, and agents read it instead of this project's. Remove that folder to use the project's."
+            : null;
     }
 
     /// <summary>
