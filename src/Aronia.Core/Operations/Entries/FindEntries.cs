@@ -313,7 +313,8 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
     /// The locale an entry is summarised in when none is asked for: its default locale when it has a variant there in the
     /// layer's view, else the first locale it has, by code (as <see cref="EntrySummary.Locales"/> lists them), so an entry
     /// written in another language only still has its title, status and URL. Null for a type without variants. The title sort's
-    /// keys follow the same rule: <c>refresh_entry_find_keys</c>, and the content store's walk over a changeset's entries.
+    /// keys follow the same rule (<c>refresh_entry_find_keys</c>, and the content store's walk over a changeset's entries),
+    /// except that an entry with nothing in the view has no title to sort by there and comes last.
     /// </summary>
     internal static string? SummaryLocale(OperationContext ctx, LoadedEntry loaded)
     {

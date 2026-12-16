@@ -797,7 +797,8 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
 - **Sorts.** `sort` is `createdAt`, `updatedAt` or `title`, ascending, or descending with a leading `-`; the default is
   `-createdAt`, newest first. `updatedAt` is the last edit (below); `title` is the title in the summary's locale
   (`locale`, else each entry's default locale: its site's, the first site's for a shared entry; an entry not written in
-  that one is summarised in the first locale it has, by code (or, with none in the view, was last published in), and the summary's `locale` says which), case-insensitively
+  that one is summarised in the first locale it has, by code, and one with none in the view in the first it was last
+  published in; the summary's `locale` says which), case-insensitively
   (lower case, its first 200 characters), from the layer's draft document or the published one. Entries without a
   title there come last in either direction, by id in the same direction (M11-A2): a draft without its title field
   (an asset without one goes by its file's name, M14-B2). The entry id, in the same direction, breaks ties. The cursor (`next`) belongs to its sort: one passed with another sort is `badInput`, and
