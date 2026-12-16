@@ -895,7 +895,8 @@ A site can choose a different **fallback-routing mode**:
 As built, a site in `redirect` or `canonical` mode gets a `fallback` route in each of its locales where a page isn't
 live but a locale of the chain is: its path is the one the page's pattern gives in that locale, from the fallback
 locale's values (under the parent's route, or fallback route, in that locale; under the mount there). A canonical
-route always wins over a fallback route at the same path. Resolve answers a `redirect`-mode fallback route with
+route always wins over a fallback route at the same path, and of several pages with the same fallback route (below a
+parent whose own fallback route another page hides) the oldest entry is served. Resolve answers a `redirect`-mode fallback route with
 `{ kind: "redirect", status: 302 }` to the fallback locale's URL, and a `canonical`-mode one with the fallback
 locale's document and `route.canonical` (that URL); `route.locale` is the requested locale.
 

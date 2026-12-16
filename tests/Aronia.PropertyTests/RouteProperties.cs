@@ -1175,7 +1175,10 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 Expect(!live.ContainsKey(entry), $"The page {entry}, live in {locale}, also has a fallback route there ('{path}').");
                 var resolved = await ResolveAsync(path, locale);
                 var shown = (string?)resolved.Json?["entry"]?["id"];
-                Expect(resolved.Status == HttpStatusCode.OK && (shown == entry.ToString() || routes.Any(r => r.Path == path && r.Entry.ToString() == shown)),
+                // Two pages below different parents can get one fallback path (a parent hidden by a page at its own): the older is served.
+                var served = routes.Where(r => r.Path == path).Select(r => r.Entry.ToString()).FirstOrDefault()
+                    ?? fallbacks.Where(f => f.Path == path).Select(f => f.Entry.ToString()).Min(StringComparer.Ordinal);
+                Expect(resolved.Status == HttpStatusCode.OK && shown == served,
                     $"Resolving the fallback route '{path}' of {entry} in {locale} gave {(int)resolved.Status}: {resolved.Json}");
             }
         }

@@ -55,7 +55,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections) : 
             var prefixes = Aronia.Content.RoutePaths.Prefixes(path);
             foreach (var kind in new[] { RouteRow.Canonical, RouteRow.Fallback })
             {
-                var routes = db.List(SqliteContentStore.HoldersSql + " LIMIT 1", SqliteContentStore.MapRoute, Sql.Text(siteId), Sql.Text(locale), Sql.Text(path),
+                var routes = db.List(SqliteContentStore.HoldersSql + " ORDER BY entry_id LIMIT 1", SqliteContentStore.MapRoute, Sql.Text(siteId), Sql.Text(locale), Sql.Text(path),
                     Sql.Text(kind), Sql.TextArray(prefixes));
                 if (routes.Count > 0)
                 {

@@ -39,7 +39,8 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         var prefixes = Aronia.Content.RoutePaths.Prefixes(path);
         foreach (var kind in new[] { RouteRow.Canonical, RouteRow.Fallback })
         {
-            await using var command = new NpgsqlCommand(PostgresContentStore.HoldersSql + " LIMIT 1", connection);
+            // Only canonical paths are unique: of the pages with one fallback path, the oldest (ids sort by time) is served.
+            await using var command = new NpgsqlCommand(PostgresContentStore.HoldersSql + " ORDER BY entry_id LIMIT 1", connection);
             command.Parameters.Add(Sql.Text(siteId));
             command.Parameters.Add(Sql.Text(locale));
             command.Parameters.Add(Sql.Text(path));
