@@ -456,6 +456,15 @@ public sealed class AdminFoundationTests : IDisposable
         (await host.Authoring.PostJson($"entries/{frida}/publish")).Expect(HttpStatusCode.OK);
         host.Clock.Advance(TimeSpan.FromMinutes(1));
         (await host.Authoring.PostJson($"entries/{gro}/locales", new JsonObject { ["locale"] = "nb", ["fields"] = new JsonObject { ["bio"] = "Gro N." } })).Expect(HttpStatusCode.Created);
+        // Articles in Norwegian only (not the default locale): one published, one drafted.
+        JsonObject Norwegian(string slug, string heading)
+        {
+            var article = Entries.Article(slug, heading, anna, parent: home);
+            article["locale"] = "nb";
+            return article;
+        }
+        var fjell = await Step(Entries.CreateAndPublishAsync(host, Norwegian("fjell", "Fjell")));
+        await Step(Entries.CreateAsync(host, Norwegian("dal", "Dal")));
         // A changeset with a draft of a published entry, a variant's, an entry made in it and a delete; a scheduled one.
         var view = await Cs.CreateAsync(host, "View");
         host.Clock.Advance(TimeSpan.FromMinutes(1));
@@ -465,6 +474,10 @@ public sealed class AdminFoundationTests : IDisposable
         var made = Entries.Author("Hilde");
         made["changeset"] = view;
         await Step(Entries.CreateAsync(host, made));
+        var elv = Norwegian("elv", "Elv");
+        elv["changeset"] = view;
+        await Step(Entries.CreateAsync(host, elv));
+        (await Cs.PatchAsync(host, fjell, view, new JsonObject { ["heading"] = "Ås" }, "nb")).Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson($"entries/{gro}/delete", new JsonObject { ["changeset"] = view })).Expect(HttpStatusCode.OK);
         var later = await Cs.CreateAsync(host, "Later");
         (await Cs.PatchAsync(host, bjorn, later, new JsonObject { ["name"] = "Bjørn B." })).Expect(HttpStatusCode.OK);

@@ -33,7 +33,7 @@ public sealed record GetSiteTree : IOperation<SiteTree>, IValidatableOperation
     /// <summary>The changeset whose view to read; the shared drafts' when left out.</summary>
     public Guid? Changeset { get; init; }
 
-    /// <summary>The locale titles and statuses are read in (the site's default when left out or not the page's).</summary>
+    /// <summary>The locale titles and statuses are read in (the site's default when left out or not the page's, else the first locale the page has).</summary>
     public string? Locale { get; init; }
 
     /// <summary>Pages per page: 1 to 200, default 50.</summary>

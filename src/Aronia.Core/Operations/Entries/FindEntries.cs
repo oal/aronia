@@ -32,7 +32,8 @@ public sealed record FindEntries : IOperation<EntryList>, IValidatableOperation
 
     /// <summary>
     /// Only entries in this locale (with a variant in it; an entry without variants, when its site has it), and the
-    /// locale of each summary's title and URL. Without it, every entry, each summarised in its default locale.
+    /// locale of each summary's title and URL. Without it, every entry, each summarised in its default locale, or the
+    /// first locale it has when it isn't written in that one.
     /// </summary>
     public string? Locale { get; init; }
 
@@ -299,11 +300,37 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
     internal static bool TakenDownIn(EntryInputs input, Guid changeset) =>
         input.Changes.Any(c => c.ChangesetId == changeset && c.Kind is Changesets.ChangeKinds.Delete or Changesets.ChangeKinds.Unpublish);
 
-    /// <summary>The locale a summary is read in: the one asked for when the entry has it, else the entry's default.</summary>
+    /// <summary>
+    /// The locale a summary is read in: the one asked for when the entry has it, else the entry's default
+    /// (<see cref="SummaryLocale"/>).
+    /// </summary>
     internal static string? LocaleFor(OperationContext ctx, LoadedEntry loaded, string? requested) =>
-        requested is not null && EntryLoader.EntryLocales(ctx.Schema, loaded.Entry).Contains(requested)
-            ? EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, requested)
-            : EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, null);
+        requested is not null && (loaded.Type.HasVariants ? loaded.VisibleVariant(requested) is not null : EntryLoader.EntryLocales(ctx.Schema, loaded.Entry).Contains(requested))
+            ? requested
+            : SummaryLocale(ctx, loaded);
+
+    /// <summary>
+    /// The locale an entry is summarised in when none is asked for: its default locale when it has a variant there in the
+    /// layer's view, else the first locale it has, by code (as <see cref="EntrySummary.Locales"/> lists them), so an entry
+    /// written in another language only still has its title, status and URL. Null for a type without variants. The title sort's
+    /// keys follow the same rule (<c>refresh_entry_find_keys</c>, and the content store's walk over a changeset's entries),
+    /// except that an entry with nothing in the view has no title to sort by there and comes last.
+    /// </summary>
+    internal static string? SummaryLocale(OperationContext ctx, LoadedEntry loaded)
+    {
+        var standard = EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, null);
+        if (standard is null || loaded.VisibleVariant(standard) is not null)
+        {
+            return standard;
+        }
+        if (loaded.Variants.Values.Where(v => v.Exists).Select(v => v.Locale).Min(StringComparer.Ordinal) is { } first)
+        {
+            return first;
+        }
+        // Nothing of it in this view (unpublished, in a changeset that doesn't draft it): where it was last published.
+        return loaded.Variant(standard)?.LastPublished is not null ? standard
+            : loaded.Variants.Values.Where(v => v.LastPublished is not null).Select(v => v.Locale).Min(StringComparer.Ordinal) ?? standard;
+    }
 
     /// <summary>An entry's summary in a locale, from what was loaded: no reads (the title is a plain field, no references are expanded).</summary>
     internal static EntrySummary Summarize(OperationContext ctx, LoadedEntry loaded, string? locale, IEnumerable<RouteRow> routes)

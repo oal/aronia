@@ -796,7 +796,9 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
   `mediaType`, `image/png` or `image/*` (an asset whose blob field's file, as the layer has it, has that media type).
 - **Sorts.** `sort` is `createdAt`, `updatedAt` or `title`, ascending, or descending with a leading `-`; the default is
   `-createdAt`, newest first. `updatedAt` is the last edit (below); `title` is the title in the summary's locale
-  (`locale`, else each entry's default locale: its site's, the first site's for a shared entry), case-insensitively
+  (`locale`, else each entry's default locale: its site's, the first site's for a shared entry; an entry not written in
+  that one is summarised in the first locale it has, by code, and one with none in the view in the first it was last
+  published in; the summary's `locale` says which), case-insensitively
   (lower case, its first 200 characters), from the layer's draft document or the published one. Entries without a
   title there come last in either direction, by id in the same direction (M11-A2): a draft without its title field
   (an asset without one goes by its file's name, M14-B2). The entry id, in the same direction, breaks ties. The cursor (`next`) belongs to its sort: one passed with another sort is `badInput`, and
@@ -828,7 +830,7 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
   per row, and no reference expansion (a summary needs none). *As built (M11-A2)*: sorted by `updatedAt` or `title`,
   a page reads `entry_find_keys` ([05](05-storage.md)), the sort keys the content store keeps for each
   part an entry has, in two views: as the shared drafts have it, and as published (its status there, its title in the
-  part's locale and in the entry's default locale, the entry's last edit). For one type, with or without `status`
+  part's locale and in the locale the entry is summarised in, the entry's last edit). For one type, with or without `status`
   (`draft`, `published`, `changed`) and `locale`, a page is an index range read in the sort's order until the page is
   full, so its cost is the page plus the rows it steps over, not the type's entries ([docs/perf/v2.md](../perf/v2.md):
   about 1 ms a statement and 3 ms an operation at 100 000 entries, flat from 10 000). In a changeset's view
