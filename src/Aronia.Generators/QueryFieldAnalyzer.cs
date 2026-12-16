@@ -14,6 +14,7 @@ namespace Aronia.Generators;
 /// <c>[Filterable]</c> (or <c>[Sortable]</c>, not a decimal) and take the operator, as <c>QueryPlan</c> requires when the
 /// list is read. For an interface, the types that implement it count: a query fails when a type every site has refuses the
 /// field, or every type does (a type with <c>[AllowedIn]</c> is queried only in its sites, which the build doesn't know).
+/// A system field named by a constant (<c>Where("parent", id)</c>) must be one the engine keeps, and take the operator.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
@@ -47,13 +48,19 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
         var invocation = (IInvocationOperation)context.Operation;
         var method = invocation.TargetMethod;
         if (!SymbolEqualityComparer.Default.Equals(method.ContainingType.OriginalDefinition, query) || method.Parameters.Length == 0 ||
-            method.Parameters[0].Type is not INamedTypeSymbol { Name: "Expression" } ||
+            method.Parameters[0].Type is not INamedTypeSymbol { Name: "Expression" or "String" } ||
             method.ContainingType.TypeArguments[0] is not INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Interface } queried)
         {
             return;
         }
         var arguments = invocation.Arguments.Where(a => a.Parameter is not null).ToDictionary(a => a.Parameter!.Ordinal);
-        if (!arguments.TryGetValue(0, out var lambda) || FieldOf(lambda.Syntax) is not { } field)
+        if (!arguments.TryGetValue(0, out var lambda))
+        {
+            return;
+        }
+        // A system field is named by its key; only a name the build knows is checked.
+        var named = method.Parameters[0].Type.SpecialType == SpecialType.System_String;
+        if ((named ? lambda.Value.ConstantValue is { HasValue: true, Value: string { Length: > 0 } constant } ? constant : null : FieldOf(lambda.Syntax)) is not { } field)
         {
             return;
         }
@@ -91,6 +98,19 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
         var types = model.Value.Where(t => Is(t, queried)).ToList();
         if (types.Count == 0)
         {
+            return;
+        }
+        if (named)
+        {
+            // A sort takes what the API's does: several keys, each with a sign.
+            foreach (var key in sorting ? field.Split(',').Select(k => k.Trim().TrimStart('-', '+')).Where(k => k.Length > 0) : new[] { field })
+            {
+                // The engine reads a key as a content field first, if any of the types has one: that is the model's to say.
+                if (key != "slug" && !types.Any(t => ModelParser.FieldProperties(t).Any(p => Key(p.Name) == key)) && SystemProblem(key, sorting, op, method) is { } system)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(FieldRefused, lambda.Syntax.GetLocation(), method.Name, key, system));
+                }
+            }
             return;
         }
         var problems = types.Select(t => (Type: t, Problem: Problem(t, field, sorting, op))).ToList();
@@ -155,6 +175,42 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
             : $"a {kind} field doesn't take '{op}'" + (operators.Length == 0 ? "" : $"; its operators: {string.Join(", ", operators)}");
     }
 
+    private static readonly string[] SystemSortable = { "publishedAt", "updatedAt", "createdAt", "firstPublishedAt", "title" };
+
+    /// <summary>Why the engine refuses a system field, or null.</summary>
+    private static string? SystemProblem(string name, bool sorting, string? op, IMethodSymbol method)
+    {
+        if (sorting)
+        {
+            return SystemSortable.Contains(name) ? null : $"it isn't a system field you can sort on ({string.Join(", ", SystemSortable)}); name a content field with a lambda";
+        }
+        if (method.Name == "WhereIn")
+        {
+            // One overload takes ids, the other text.
+            var taken = method.Parameters[1].Type is INamedTypeSymbol { TypeArguments: { Length: 1 } item } && item[0].SpecialType == SpecialType.System_String
+                ? new[] { "type", "locale" } : new[] { "id", "parent" };
+            return taken.Contains(name) ? null : $"WhereIn with these values takes the system field {string.Join(" or ", taken)}; name a content field with a lambda";
+        }
+        if (SystemOperatorsOf(name) is not { } operators)
+        {
+            return $"it isn't a system field you can filter on ({string.Join(", ", SystemFilterable)}); name a content field with a lambda";
+        }
+        return op is null || operators.Contains(op) ? null : $"it doesn't take '{op}'; its operators: {string.Join(", ", operators)}";
+    }
+
+    /// <summary>The system fields a filter names; <c>folder</c> is left out, since the engine refuses it until the library has folders.</summary>
+    private static readonly string[] SystemFilterable = { "id", "type", "parent", "ancestor", "publishedAt", "updatedAt", "createdAt", "firstPublishedAt", "locale" };
+
+    /// <summary>The operators a system field takes, as <c>QueryParser.OperatorsOf</c> has them; null for one that can't be filtered on.</summary>
+    private static string[]? SystemOperatorsOf(string name) => name switch
+    {
+        "id" or "type" or "locale" => new[] { "eq", "ne", "in", "nin" },
+        "parent" => new[] { "eq", "ne", "in", "nin", "exists" },
+        "ancestor" => new[] { "eq" },
+        "publishedAt" or "updatedAt" or "createdAt" or "firstPublishedAt" => new[] { "eq", "ne", "gt", "gte", "lt", "lte" },
+        _ => null,
+    };
+
     /// <summary>The operators a field kind takes, as <c>QueryPlan.OperatorsOf</c> has them.</summary>
     private static string[] OperatorsOf(string kind) => kind switch
     {
@@ -190,7 +246,7 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
     private static IPropertySymbol? FieldProperty(INamedTypeSymbol type, string name) =>
         ModelParser.FieldProperties(type).FirstOrDefault(p => p.Name == name);
 
-    private static string Key(string name) => char.ToLowerInvariant(name[0]) + name.Substring(1);
+    private static string Key(string name) => ModelParser.CamelCase(name);
 
     private static bool Has(ISymbol symbol, string attribute) => symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == attribute);
 
