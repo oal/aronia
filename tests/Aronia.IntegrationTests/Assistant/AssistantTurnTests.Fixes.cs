@@ -115,6 +115,14 @@ public sealed partial class AssistantTurnTests
             using var refused = await kari.PostAsync(new Uri("assistant/turns", UriKind.Relative), content, Ct);
             Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
         }
+        // Nor is a byte that isn't UTF-8 (ÿ in Latin-1).
+        foreach (var body in new[] { """{"message":"Hi","ÿ":1}""", """{"message":"Hi","context":{"page":"ÿ"}}""" })
+        {
+            using var content = new ByteArrayContent(Encoding.Latin1.GetBytes(body));
+            content.Headers.ContentType = new("application/json");
+            using var refused = await kari.PostAsync(new Uri("assistant/turns", UriKind.Relative), content, Ct);
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        }
         // A NUL in a history from the browser doesn't break the changeset the conversation makes.
         var history = new JsonArray(
             new JsonObject { ["role"] = "user", ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "Hel\0lo" }) },

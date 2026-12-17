@@ -1,19 +1,25 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Unicode;
 
 namespace Aronia.Json;
 
 /// <summary>
-/// Parses JSON someone sent. <see cref="JsonNode"/> takes half a surrogate pair (<c>"\ud800"</c>) and a property given
-/// twice, and throws only when they are first read: here both are a <see cref="JsonException"/>, as other malformed JSON is.
+/// Parses JSON someone sent. <see cref="JsonNode"/> takes bytes that aren't UTF-8, half a surrogate pair (<c>"\ud800"</c>)
+/// and a property given twice, and throws only when they are first read: here each is a <see cref="JsonException"/>, as
+/// other malformed JSON is.
 /// </summary>
 public static class RequestJson
 {
     /// <summary>The JSON value (null for a JSON null), or a <see cref="JsonException"/>.</summary>
     public static JsonNode? Parse(ReadOnlySpan<byte> utf8Json)
     {
-        // First: looking for duplicates reads the names, and throws something else for half a pair in one.
+        if (!Utf8.IsValid(utf8Json))
+        {
+            throw new JsonException("The text isn't valid UTF-8.");
+        }
+        // Before the parse: looking for duplicates reads the names, and throws something else for half a pair in one.
         CheckSurrogates(utf8Json);
         return JsonNode.Parse(utf8Json, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false });
     }

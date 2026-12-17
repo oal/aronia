@@ -334,6 +334,13 @@ public sealed class ChatClientTests
         var made = Conversation.FromAnswer([call], "default")!;
         Assert.NotNull(made["content"]![0]![Conversation.InputError]);
 
+        // Nor are a property given twice and half a surrogate pair, which would otherwise end the turn.
+        foreach (var input in new[] { """{"type":"a","type":"b"}""", """{"\ud800":1}""" })
+        {
+            var malformed = AnthropicStart + AnthropicTool("toolu_1", input) + AnthropicEnd;
+            Assert.NotNull((await ReadAsync(Anthropic(new FakeHandler(malformed)))).SelectMany(u => u.Contents).OfType<FunctionCallContent>().Single().Exception);
+        }
+
         const string openai = "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_9\",\"function\":{\"name\":\"find_entries\",\"arguments\":\"[1,2]\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n";
         Assert.NotNull((await ReadAsync(OpenAI(new FakeHandler(openai)))).SelectMany(u => u.Contents).OfType<FunctionCallContent>().Single().Exception);
     }

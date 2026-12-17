@@ -29,6 +29,13 @@ public sealed class RequestJsonTests
     }
 
     [Theory]
+    [InlineData("{\"a\":\"x\u00ff\"}")]
+    [InlineData("{\"\u00ff\":1}")]
+    [InlineData("{\"a\":\"\\u0061\u00ff\"}")]
+    public void Bytes_that_arent_UTF_8_are_malformed(string latin1) =>
+        Assert.Equal("The text isn't valid UTF-8.", Assert.Throws<JsonException>(() => RequestJson.Parse(Encoding.Latin1.GetBytes(latin1))).Message);
+
+    [Theory]
     [InlineData("""{"a":"\ud83d\ude00 and 😀"}""", """{"a":"😀 and 😀"}""")]
     [InlineData("""{"\u0061\ud83d\ude00":1}""", """{"a😀":1}""")]
     [InlineData("""{"a":"\\ud800 \"\n\u00e5"}""", """{"a":"\\ud800 \"\nå"}""")]

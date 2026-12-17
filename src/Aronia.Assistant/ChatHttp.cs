@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.AI;
 using Aronia.AspNetCore;
+using Aronia.Json;
 using Aronia.Webhooks;
 
 namespace Aronia.Assistant;
@@ -352,7 +353,7 @@ public abstract class HttpChatClient : IChatClient
         }
         try
         {
-            if (JsonNode.Parse(input) is JsonObject arguments)
+            if (RequestJson.Parse(input) is JsonObject arguments)
             {
                 return new FunctionCallContent(id, name, Conversation.Arguments(arguments));
             }

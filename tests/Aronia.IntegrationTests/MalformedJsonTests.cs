@@ -8,7 +8,7 @@ using Aronia.Testing;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// Half a surrogate pair and a property given twice in a request's JSON: a bad request as other malformed JSON is, on
+/// Half a surrogate pair, a property given twice and bytes that aren't UTF-8 in a request's JSON: a bad request as other malformed JSON is, on
 /// every surface, and on both storages.
 /// </summary>
 public sealed class MalformedJsonTests
@@ -128,6 +128,30 @@ public sealed class MalformedJsonTests
         })
         {
             Assert.Equal("A", (string?)found["data"]!["landingPages"]!["nodes"]!.AsArray().Single()!["heading"]);
+        }
+    }
+
+    [Fact]
+    public async Task Bytes_that_arent_UTF_8()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddIdentity(), listen: true);
+        using var identity = new HttpClient { BaseAddress = host.Address };
+        identity.DefaultRequestHeaders.Add("Origin", host.Address!.GetLeftPart(UriPartial.Authority));
+        // Each body's ÿ is sent as the byte 0xFF.
+        async Task<(HttpStatusCode Status, string Text)> Send(HttpClient http, string url, string body)
+        {
+            using var content = new ByteArrayContent(Encoding.Latin1.GetBytes(body));
+            content.Headers.ContentType = new("application/json");
+            using var response = await http.PostAsync(new Uri(url, UriKind.Relative), content, Ct);
+            return (response.StatusCode, await response.Content.ReadAsStringAsync(Ct));
+        }
+        Assert.Empty(await WrongAsync(["""{"type":"landingPage","site":"main","fields":{"slug":"a","heading":"ÿ"}}""", """{"ÿ":1}"""],
+            b => Send(host.Authoring, "entries", b), "badInput", "valid UTF-8"));
+        Assert.Empty(await WrongAsync(["""{"x":{"search":{"site":"main","q":"ÿ"}}}""", """{"ÿ":{"entries":{"site":"main"}}}"""], b => Send(host.Query, "batch", b), "badInput", "valid UTF-8"));
+        Assert.Empty(await WrongAsync(["""{"query":"{ ÿ }"}""", """{"query":"{ a }","variables":{"ÿ":1}}"""], b => Send(host.Query, "graphql", b), "badInput", "valid UTF-8"));
+        foreach (var path in new[] { "/oauth/signin/passkey/options", "/oauth/register" })
+        {
+            Assert.Equal(await Send(identity, path, "{"), await Send(identity, path, """{"client_name":"ÿ"}"""));
         }
     }
 
