@@ -406,15 +406,18 @@ internal static class Publisher
     {
         var after = trees.ToDictionary(o => o.After.Entry.Id, o => o.After);
         var stored = await ctx.Content.GetEffectiveVisibilitiesAsync(
-            [.. trees.Select(o => o.After.Placement?.ParentId).OfType<Guid>().Where(id => !after.ContainsKey(id)).Distinct()], ct).ConfigureAwait(false);
+            [.. trees.Select(o => ParentOf(o.After)).OfType<Guid>().Where(id => !after.ContainsKey(id)).Distinct()], ct).ConfigureAwait(false);
         var computed = new Dictionary<Guid, string>();
         return [.. trees.Where(o => Compute(o.After) != o.Before.Entry.EffectiveVisibility).Select(o => o.After.Entry.Id)];
+
+        // A page that will be live is placed under its parent, whether or not it is now (the first time, or again after it was taken down).
+        Guid? ParentOf(LoadedEntry page) => Placed(ctx, page) ? page.CurrentParent : null;
 
         string Compute(LoadedEntry page)
         {
             if (!computed.TryGetValue(page.Entry.Id, out var effective))
             {
-                var parent = page.Placement?.ParentId is not { } id ? null : after.TryGetValue(id, out var above) ? Compute(above) : stored.GetValueOrDefault(id);
+                var parent = ParentOf(page) is not { } id ? null : after.TryGetValue(id, out var above) ? Compute(above) : stored.GetValueOrDefault(id);
                 computed[page.Entry.Id] = effective = Visibilities.Effective(page.Type, page.Entry.Visibility, parent).Encoded;
             }
             return effective;

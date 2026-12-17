@@ -149,4 +149,44 @@ public sealed class DraftVisibilityTests
 
         Assert.Equal("members", await Database.ScalarTextAsync(host, "SELECT visibility FROM aronia.draft_documents WHERE entry_id = $1::uuid", below));
     }
+
+    /// <summary>The same when what it takes is the visibility of the page above it.</summary>
+    [Fact]
+    public async Task Publishing_a_page_for_the_first_time_under_a_narrower_one_reaches_the_drafts_below()
+    {
+        await using var host = await Hosts.StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var members = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("members", "Members", "main", home));
+        await SetAsync(host, members, "members");
+        var section = await DraftedAsync(host, "section", members);
+        var below = await DraftedAsync(host, "below", section);
+
+        (await host.Authoring.PostConfirmed($"entries/{section}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+
+        Assert.Equal("members", await Database.ScalarTextAsync(host, "SELECT visibility FROM aronia.draft_documents WHERE entry_id = $1::uuid", below));
+    }
+
+    /// <summary>A page taken down keeps its drafted place, and takes the visibility above it when it is published again.</summary>
+    [Theory]
+    [InlineData("delete")]
+    [InlineData("unpublish")]
+    public async Task Publishing_a_page_again_reaches_the_drafts_below(string taken)
+    {
+        await using var host = await Hosts.StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var parent = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("parent", "Parent", "main", home));
+        var section = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("section", "Section", "main", parent));
+        var below = await DraftedAsync(host, "below", section);
+
+        (await host.Authoring.PostConfirmed($"entries/{section}/{taken}", new JsonObject())).Expect(HttpStatusCode.OK);
+        await SetAsync(host, parent, "members");
+        if (taken == "delete")
+        {
+            (await host.Authoring.PostConfirmed($"entries/{section}/restore", new JsonObject())).Expect(HttpStatusCode.OK);
+        }
+        (await Cs.PatchAsync(host, section, null, new JsonObject { ["summary"] = "Again" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"entries/{section}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+
+        Assert.Equal("members", await Database.ScalarTextAsync(host, "SELECT visibility FROM aronia.draft_documents WHERE entry_id = $1::uuid", below));
+    }
 }
