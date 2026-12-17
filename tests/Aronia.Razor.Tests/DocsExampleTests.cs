@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -125,5 +126,60 @@ public sealed partial class DocsExampleTests
         var older = Regex.Match((await Send(HttpMethod.Get, "/en/stories")).Text, "rel=\"next\" href=\"([^\"]+)\"").Groups[1].Value;
         Assert.StartsWith("?after=", older, StringComparison.Ordinal);
         Assert.Contains($"<link rel=\"canonical\" href=\"https://www.example.com/en/stories{older}\"", (await Send(HttpMethod.Get, "/en/stories" + older)).Text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("https://cms.example.com", false)]
+    [InlineData("https://www.example.com", true)]
+    [InlineData(null, true)]
+    public async Task The_apps_own_pages_of_the_site_dont_run_on_the_admins_origin_where_the_two_are_apart(string? admin, bool shared)
+    {
+        await using var content = await StartAsync().SeededAsync();
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Public) { ["Aronia:Environment"] = "development", ["Aronia:Roles"] = "web", ["Aronia:Admin:Origin"] = admin });
+        ExampleApp.Services(builder.Services);
+        builder.AddAronia(cms => ExampleApp.Cms(TestDb.Use(cms, content.ConnectionString).AddContentModel<SiteModel>().AddSite<MainSite>().AddSite<HostsSite>()
+            .UseNetVips().UseFileSystemBlobs(Path.Combine(Path.GetTempPath(), "aronia-razor-tests"))));
+        await using var app = builder.Build();
+        // The app's own pages for failures.
+        app.UseExceptionHandler("/oops");
+        app.UseStatusCodePagesWithReExecute("/status/{0}");
+        app.UseRouting();
+        app.MapAronia();
+        ExampleApp.Endpoints(app);
+        app.Map("/oops", () => new SitePageResult<ContactPage>(statusCode: StatusCodes.Status500InternalServerError));
+        app.Map("/status/{code:int}", (int code) => new SitePageResult<ContactPage>(statusCode: code));
+        app.MapGet("/refused", () => Results.StatusCode(StatusCodes.Status401Unauthorized));
+        app.MapGet("/fails", string () => throw new InvalidOperationException("It fails."));
+        app.MapGet("/latest", () => new SiteFragmentResult<MoreStories>());
+        app.MapGet("/ping", () => "pong");
+        await app.StartAsync(TestContext.Current.CancellationToken);
+
+        using var client = new HttpClient(app.GetTestServer().CreateHandler());
+        async Task<(HttpStatusCode Status, string Text)> Get(string url)
+        {
+            var response = await client.GetAsync(new Uri(url), TestContext.Current.CancellationToken);
+            return (response.StatusCode, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        }
+        // A name that is nobody's, such as a load balancer's probe by address, gets the site.
+        foreach (var name in new[] { "https://www.example.com", "http://10.0.0.7:8080" })
+        {
+            Assert.Contains("<h1>Contact us</h1>", (await Get(name + "/contact")).Text, StringComparison.Ordinal);
+            Assert.Contains("Jam", (await Get(name + "/latest")).Text, StringComparison.Ordinal);
+        }
+        foreach (var path in new[] { "/contact", "/latest" })
+        {
+            var there = await Get((admin ?? "https://www.example.com") + path);
+            Assert.Equal((path, shared ? HttpStatusCode.OK : HttpStatusCode.NotFound, !shared), (path, there.Status, there.Text.Length == 0));
+        }
+        // The app's pages for failures leave the failure's status, whether they are shown or not.
+        foreach (var (path, status) in new[] { ("/refused", HttpStatusCode.Unauthorized), ("/fails", HttpStatusCode.InternalServerError) })
+        {
+            var failed = await Get((admin ?? "https://www.example.com") + path);
+            Assert.Equal((path, status, !shared), (path, failed.Status, failed.Text.Length == 0));
+        }
+        // Any other endpoint of the app's is the app's on every name.
+        Assert.Equal((HttpStatusCode.OK, "pong"), await Get((admin ?? "https://www.example.com") + "/ping"));
     }
 }

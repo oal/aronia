@@ -700,7 +700,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   none, the visitor gets a line of text. `sitemap.xml`, `robots.txt` and the preview routes fail with the same statuses and headers, in plain text.
 - **A page of the app's own** (search, a form's answer) is an endpoint that returns `SitePageResult<TComponent>`: the component
   in the site's document, able to read the site as a template does (or alone, with `SiteFragmentResult<TComponent>`). It is `no-store` unless the endpoint sets `Cache-Control`, and so is
-  the 404 or redirect it may turn into.
+  the 404 or redirect it may turn into. Like the site's other pages it is a 404 on the CMS's host name where the site has
+  [another](02-architecture.md#one-process-two-host-names-m19).
 - **Whole pages.** A page is rendered before anything is sent, so the cache tags of every read are in its headers and a
   failure halfway is an error page.
 - **Caching.** `Cache-Tag` holds the tags of every read, trimmed as the Query API trims them. `Cache-Control` is

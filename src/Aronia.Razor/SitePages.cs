@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -171,6 +172,18 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             // The endpoint's handler returned it: the endpoint answers what it says, and fails as the endpoint.
             request.Body = (component, parameters);
             await RenderAsync(context, request, status, bare).ConfigureAwait(false);
+            return;
+        }
+        if (!context.RequestServices.GetRequiredService<HostNames>().On(context).Site)
+        {
+            // The CMS's host name, where the site has another: the site's pages and their scripts never run on the admin's origin.
+            // Where it is the app's page for a failure, that failure stays what the caller is told.
+            var failure = context.Features.Get<IStatusCodeReExecuteFeature>()?.OriginalStatusCode
+                ?? (context.Features.Get<IExceptionHandlerFeature>() is null ? null : status >= StatusCodes.Status400BadRequest ? status : StatusCodes.Status500InternalServerError);
+            context.Response.StatusCode = failure ?? StatusCodes.Status404NotFound;
+            context.Response.Headers.CacheControl = "no-store";
+            context.Response.Headers.Remove("ETag");
+            context.Response.ContentType = null;
             return;
         }
         // What the app puts in it is the app's to call cacheable: it sets Cache-Control itself, before or while it renders.
@@ -613,7 +626,8 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
 /// page (docs/spec/07-frontend.md#page-endpoints). What a page endpoint or an ordinary endpoint returns:
 /// <c>blog.MapPageEndpoint&lt;Blog&gt;("more", (SitePage&lt;Blog&gt; blog, string? after) =&gt; new SiteFragmentResult&lt;MorePosts&gt;(new { After = after }))</c>.
 /// The component reads the site as a template does. From an endpoint of the app's own it is <c>no-store</c> unless the endpoint
-/// or the component sets <c>Cache-Control</c>; from a page endpoint it is cached as the endpoint is.
+/// or the component sets <c>Cache-Control</c>; from a page endpoint it is cached as the endpoint is. It is a 404 on the CMS's host
+/// name where the site has another, as <see cref="SitePageResult{TComponent}"/> is.
 /// </summary>
 /// <typeparam name="TComponent">The component.</typeparam>
 public sealed class SiteFragmentResult<TComponent>(object? parameters = null, int statusCode = StatusCodes.Status200OK) : IResult where TComponent : Microsoft.AspNetCore.Components.IComponent
@@ -630,7 +644,8 @@ public sealed class SiteFragmentResult<TComponent>(object? parameters = null, in
 /// <summary>
 /// A page of the app's own (a search page, a form's answer) in the site's document and layout: what an ordinary endpoint
 /// returns. <c>app.MapMethods("/search", ["GET", "HEAD"], (string? q) => new SitePageResult&lt;SearchPage&gt;(new { Query = q }))</c>. The component reads
-/// the site as a template does. It is <c>no-store</c> unless the endpoint or the page sets <c>Cache-Control</c>.
+/// the site as a template does. It is <c>no-store</c> unless the endpoint or the page sets <c>Cache-Control</c>. Like the site's
+/// other pages it is a 404 on the CMS's host name where the site has another; the endpoint's handler has run by then.
 /// </summary>
 /// <typeparam name="TComponent">The component to show where a page's template would be, in its own <c>@layout</c> or the default one.</typeparam>
 public sealed class SitePageResult<TComponent>(object? parameters = null, int statusCode = StatusCodes.Status200OK) : IResult where TComponent : Microsoft.AspNetCore.Components.IComponent
