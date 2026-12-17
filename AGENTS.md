@@ -564,7 +564,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `[RequiresPermission]` it lacks are stripped from bodies (`DocumentGate`, by the type of each object and by every key a
   field is read from, `FieldSchema.IsReadFrom`; `WebhookFieldRuleTests`), and anything that withholds the document still delivers
   the event with ids only. Each send strips a document again by its reader's rights then (`WebhookDocumentReader.AsReadNowAsync`, in the
-  sender's claim, once per webhook), retries and redeliveries included. Tests: `WebhookDocumentTests` (deliveries read through `webhooks/{id}/deliveries?payloads=true`
+  sender's claim, once per webhook), retries and redeliveries included, and a `visibility: public` webhook's by what the public reads then (the entries' visibilities read once per claim). Tests: `WebhookDocumentTests` (deliveries read through `webhooks/{id}/deliveries?payloads=true`
   after running `WebhookDispatcher.RunAsync`; advance the fake clock after setup, since a webhook gets events at its
   own creation instant).
 - If `dotnet test Aronia.slnx` hangs at the end on such a setup, MSBuild nodes it left behind (orphaned, parent

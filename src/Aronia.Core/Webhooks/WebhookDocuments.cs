@@ -367,15 +367,16 @@ public static class WebhookDocuments
 internal sealed class DocumentGate
 {
     private readonly Actor? _reader;
+    private readonly bool _publicOnly;
     private readonly HashSet<string> _titles = new(StringComparer.Ordinal);
     private readonly HashSet<string> _urls = new(StringComparer.Ordinal);
 
     /// <summary>For no reader: nothing is left out.</summary>
     public static DocumentGate Open { get; } = new(null, null);
 
-    internal DocumentGate(ContentSchema? schema, Actor? reader)
+    internal DocumentGate(ContentSchema? schema, Actor? reader, bool publicOnly = false)
     {
-        (Schema, _reader) = (schema, reader);
+        (Schema, _reader, _publicOnly) = (schema, reader, publicOnly);
         IsOpen = schema is null || !schema.Types.SelectMany(t => t.Fields).Concat(schema.Objects.SelectMany(o => o.Fields)).Any(Hides);
         if (IsOpen)
         {
@@ -407,7 +408,9 @@ internal sealed class DocumentGate
     /// <summary>Whether the reader may see every field there is.</summary>
     public bool IsOpen { get; }
 
-    public bool Hides(FieldSchema field) => _reader is not null && (field.MissingPermission(_reader) is not null || Withholds(field));
+    /// <summary>A field the reader may not see; for what the public reads (a <c>visibility: public</c> webhook), one whose visibility leaves it out.</summary>
+    public bool Hides(FieldSchema field) =>
+        (_reader is not null && (field.MissingPermission(_reader) is not null || Withholds(field))) || (_publicOnly && !field.Admits(Reader.Anonymous));
 
     /// <summary>Whether the field is left out as personal data.</summary>
     public bool Withholds(FieldSchema field) => _reader is { WithholdsPersonalData: true } && field.PersonalData;
@@ -622,17 +625,68 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
     /// <summary>
     /// Claimed deliveries as their webhooks' readers may read them now, for each attempt to send one (a retry and a redelivery
     /// included): a document goes without what its reader may not see any more, and without the document
-    /// (<c>documentWithheld</c>) when the reader reads nothing, as at dispatch. The rights are read once per webhook. The stored
-    /// payload keeps what the reader lost a field's permission for; a withheld document is gone from it.
+    /// (<c>documentWithheld</c>) when the reader reads nothing, as at dispatch. A <c>visibility: public</c> webhook's delivery
+    /// goes by what the public reads now, as at dispatch: ids only for an entry that isn't public any more, and a document
+    /// without the fields whose visibility leaves the public out and the entries in it the public doesn't read. The rights
+    /// are read once per webhook, the visibilities once for the claim. The stored payload keeps what is left out when sent;
+    /// a document withheld for its reader is gone from it.
     /// </summary>
     public async ValueTask<IReadOnlyList<DeliveryRow>> AsReadNowAsync(IStorageSession session, IReadOnlyDictionary<Guid, WebhookRow> webhooks, IReadOnlyList<DeliveryRow> claimed, CancellationToken ct)
     {
         var view = engine.View;
+        bool ForThePublic(DeliveryRow d) => webhooks.TryGetValue(d.WebhookId, out var w) && w.Visibility == WebhookDocuments.Public;
+        var ids = new HashSet<Guid>();
+        foreach (var delivery in claimed.Where(ForThePublic))
+        {
+            if (EntryOfDelivery(delivery) is { } entry)
+            {
+                ids.Add(entry);
+            }
+            Entries(delivery.Payload["data"]?["document"]?["body"], ids);
+        }
+        var visibilities = ids.Count == 0 ? new Dictionary<Guid, string>() : await session.Content.GetEffectiveVisibilitiesAsync(ids, ct).ConfigureAwait(false);
+        // The entry an event is about is public only when known to be, as at dispatch; what a document holds goes only when
+        // known not to be (an id that isn't an entry's is left alone).
+        bool Public(Guid id) => visibilities.TryGetValue(id, out var stored) && Content.VisibilityRule.Parse(stored).IsPublic;
+        bool Hidden(Guid id) => visibilities.TryGetValue(id, out var stored) && !Content.VisibilityRule.Parse(stored).IsPublic;
+        var publicGates = new[] { view.Schema, view.StoredSchema }.Distinct().Select(s => new DocumentGate(s, null, publicOnly: true)).Where(g => !g.IsOpen).ToList();
+
         var readers = new Dictionary<Guid, (bool Reads, IReadOnlyList<DocumentGate> Gates)>();
         var result = new List<DeliveryRow>(claimed.Count);
-        foreach (var delivery in claimed)
+        foreach (var claim in claimed)
         {
-            if (delivery.Payload["data"]?["document"] is not JsonObject || !webhooks.TryGetValue(delivery.WebhookId, out var webhook))
+            var delivery = claim;
+            if (!webhooks.TryGetValue(delivery.WebhookId, out var webhook))
+            {
+                result.Add(delivery);
+                continue;
+            }
+            if (webhook.Visibility == WebhookDocuments.Public && delivery.Payload["data"] is JsonObject)
+            {
+                var payload = (JsonObject)delivery.Payload.DeepClone();
+                var data = (JsonObject)payload["data"]!;
+                if (EntryOfDelivery(delivery) is { } entry && !Public(entry))
+                {
+                    // As at dispatch: ids only, the entry's visibility kept, so the receiver can drop it.
+                    data["payload"] = null;
+                    data["cacheTags"] = new JsonArray();
+                    data["visibility"] = visibilities.TryGetValue(entry, out var now)
+                        ? new JsonArray([.. Content.VisibilityRule.Parse(now).Requirements.Select(r => (JsonNode)new JsonArray([.. r.Select(n => (JsonNode)n)]))])
+                        : null;
+                    data["document"] = null;
+                    data["documentReason"] = WebhookDocuments.Withheld;
+                }
+                else if (data["document"]?["body"] is JsonObject body)
+                {
+                    LeaveOut(body, Hidden);
+                    foreach (var gate in publicGates)
+                    {
+                        WebhookDocuments.Strip(body, gate);
+                    }
+                }
+                delivery = delivery with { Payload = payload };
+            }
+            if (delivery.Payload["data"]?["document"] is not JsonObject)
             {
                 result.Add(delivery);
                 continue;
@@ -645,22 +699,118 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
             if (!reader.Reads)
             {
                 await session.Platform.WithholdDeliveryDocumentsAsync(webhook.Id, delivery.Id, null, ct).ConfigureAwait(false);
-                result.Add(await session.Platform.GetDeliveryAsync(delivery.Id, ct).ConfigureAwait(false) ?? delivery);
+                result.Add(await session.Platform.GetDeliveryAsync(delivery.Id, ct).ConfigureAwait(false) is { } stored ? stored with { Payload = Withheld(stored.Payload, delivery.Payload) } : delivery);
                 continue;
             }
-            if (reader.Gates.Count == 0)
+            if (reader.Gates.Count > 0)
             {
-                result.Add(delivery);
-                continue;
+                var payload = delivery == claim ? (JsonObject)delivery.Payload.DeepClone() : delivery.Payload;
+                foreach (var gate in reader.Gates)
+                {
+                    WebhookDocuments.Strip(payload["data"]!["document"]!["body"], gate);
+                }
+                delivery = delivery with { Payload = payload };
             }
-            var payload = (JsonObject)delivery.Payload.DeepClone();
-            foreach (var gate in reader.Gates)
-            {
-                WebhookDocuments.Strip(payload["data"]!["document"]!["body"], gate);
-            }
-            result.Add(delivery with { Payload = payload });
+            result.Add(delivery);
         }
         return result;
+
+        // A withheld document, beside what the public webhook's reshaping left out of the rest.
+        static JsonObject Withheld(JsonObject stored, JsonObject sent)
+        {
+            var payload = (JsonObject)sent.DeepClone();
+            payload["data"]!["document"] = stored["data"]?["document"]?.DeepClone();
+            payload["data"]!["documentReason"] = stored["data"]?["documentReason"]?.DeepClone();
+            return payload;
+        }
+    }
+
+    /// <summary>The entry an entry event's delivery is about.</summary>
+    private static Guid? EntryOfDelivery(DeliveryRow delivery) =>
+        EventCatalog.IsEntryEvent(delivery.Type) && delivery.Payload["data"] is JsonObject data &&
+        (Id(data["entryId"]) ?? Id(data["payload"]?["entry"])) is { } id ? id : null;
+
+    private static Guid? Id(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var text) && Guid.TryParse(text, out var id) ? id : null;
+
+    /// <summary>The entries a document holds: references' stubs, expanded documents, internal links and shared components.</summary>
+    private static void Entries(JsonNode? node, HashSet<Guid> ids)
+    {
+        switch (node)
+        {
+            case JsonObject o:
+                if (Id(o["id"]) is { } id)
+                {
+                    ids.Add(id);
+                }
+                if (Id(o["sys"]?["ref"]) is { } shared)
+                {
+                    ids.Add(shared);
+                }
+                foreach (var (_, child) in o)
+                {
+                    Entries(child, ids);
+                }
+                break;
+            case JsonArray a:
+                foreach (var child in a)
+                {
+                    Entries(child, ids);
+                }
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Leaves out of a document what is about an entry the public doesn't read, as the shaper does for a reader who doesn't
+    /// see it: a stub, an expanded document, a field's internal link and a shared component go (null, or out of their list); a
+    /// rich-text link keeps its target's id without its title and URL. Returns whether <paramref name="node"/> itself goes.
+    /// </summary>
+    private static bool LeaveOut(JsonNode? node, Func<Guid, bool> hidden)
+    {
+        switch (node)
+        {
+            case JsonObject o:
+                if (Id(o["id"]) is { } id && hidden(id))
+                {
+                    if (o.ContainsKey("type"))
+                    {
+                        return true;
+                    }
+                    if (o["sys"] is JsonObject sys)
+                    {
+                        sys["title"] = null;
+                        sys["url"] = null;
+                        sys["locale"] = null;
+                    }
+                }
+                if (Id(o["sys"]?["ref"]) is { } shared && hidden(shared))
+                {
+                    return true;
+                }
+                if (o["ref"] is JsonObject target && o.ContainsKey("url") && Id(target["id"]) is { } linked && hidden(linked))
+                {
+                    return true; // a field's internal link
+                }
+                foreach (var (key, child) in o.ToList())
+                {
+                    if (LeaveOut(child, hidden))
+                    {
+                        o[key] = null;
+                    }
+                }
+                return false;
+            case JsonArray a:
+                for (var i = a.Count - 1; i >= 0; i--)
+                {
+                    if (LeaveOut(a[i], hidden))
+                    {
+                        a.RemoveAt(i);
+                    }
+                }
+                return false;
+            default:
+                return false;
+        }
     }
 
     /// <summary>Whether the public reads the event's entry now (its effective visibility as dispatched; unknown is no).</summary>

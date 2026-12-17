@@ -276,6 +276,99 @@ public sealed class WebhookFieldRuleTests
         Assert.Equal(WebhookDocuments.Withheld, (string?)without["documentReason"]);
     }
 
+    private static async Task<string> PublicWebhookAsync(HttpClient client, string url)
+    {
+        var body = new JsonObject
+        {
+            ["name"] = $"public {Guid.NewGuid():N}", ["url"] = url, ["events"] = new JsonArray("entry.published"), ["types"] = new JsonArray("article"),
+            ["include"] = "document", ["select"] = "*,author{*},tags{*}", ["visibility"] = "public",
+        };
+        return (string)(await client.PostJson("webhooks", body)).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
+    }
+
+    private static async Task<JsonObject> SentAsync(AroniaTestHost host, FakeReceiver receiver)
+    {
+        await host.Services.GetRequiredService<WebhookSender>().RunAsync(Ct);
+        Assert.True(receiver.Requests.TryDequeue(out var sent), "it is sent");
+        Assert.Empty(receiver.Requests);
+        return (JsonObject)Json(sent.Body)["data"]!;
+    }
+
+    [Fact]
+    public async Task Each_attempt_of_a_public_webhook_goes_by_what_the_public_reads_at_that_time()
+    {
+        await using var receiver = await FakeReceiver.StartAsync();
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var webhook = await PublicWebhookAsync(host.Authoring, receiver.Url());
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var (open, closed) = (await TagAsync(host, "Hiking"), await TagAsync(host, "Members corner"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("root", "Root", author, extra: new JsonObject { ["tags"] = new JsonArray(open, closed) }));
+        await BodiesAsync(host, host.Authoring, webhook, 1);
+
+        receiver.Status = 500;
+        var first = await SentAsync(host, receiver);
+        Assert.Equal(["Hiking", "Members corner"], first["document"]!["body"]!["fields"]!["tags"]!.AsArray().Select(t => (string?)t!["fields"]!["label"]));
+        Assert.NotNull(first["payload"]);
+
+        // The sender's own retry, once a tag is for members only: the article goes without it.
+        (await host.Authoring.PostConfirmed($"entries/{closed}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") })).Expect(HttpStatusCode.OK);
+        host.Clock.Advance(TimeSpan.FromMinutes(2));
+        var retried = await SentAsync(host, receiver);
+        var fields = retried["document"]!["body"]!["fields"]!.AsObject();
+        Assert.Equal("Root", (string?)fields["heading"]);
+        Assert.Equal([open], fields["tags"]!.AsArray().Select(t => (string?)t!["id"]));
+        Assert.DoesNotContain("corner", retried.ToJsonString(), StringComparison.Ordinal);
+
+        // Sent again by hand, once the article itself is for members only: ids only, as at dispatch.
+        receiver.Status = 204;
+        (await host.Authoring.PostConfirmed($"entries/{root}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") })).Expect(HttpStatusCode.OK);
+        var delivery = (string)(await host.Authoring.GetJson($"webhooks/{webhook}/deliveries")).Expect(HttpStatusCode.OK).Json["items"]![0]!["id"]!;
+        (await host.Authoring.PostJson($"webhooks/deliveries/{delivery}/redeliver")).Expect(HttpStatusCode.OK);
+        var withheld = await SentAsync(host, receiver);
+        Assert.Equal(root, (string?)withheld["entryId"]);
+        Assert.Null(withheld["document"]);
+        Assert.Equal(WebhookDocuments.Withheld, (string?)withheld["documentReason"]);
+        Assert.Null(withheld["payload"]);
+        Assert.Empty(withheld["cacheTags"]!.AsArray());
+        Assert.Equal("[[\"members\"]]", withheld["visibility"]!.ToJsonString());
+
+        // What is stored is what dispatch made.
+        var stored = (await host.Authoring.GetJson($"webhooks/{webhook}/deliveries?payloads=true")).Expect(HttpStatusCode.OK).Json["items"]![0]!["payload"]!["data"]!;
+        Assert.Equal(2, stored["document"]!["body"]!["fields"]!["tags"]!.AsArray().Count);
+
+        static async Task<string> TagAsync(AroniaTestHost host, string label) =>
+            await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = label } });
+    }
+
+    [Fact]
+    public async Task Each_attempt_of_a_public_webhook_goes_by_the_fields_visibility_at_that_time()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, Skip);
+        await using var receiver = await FakeReceiver.StartAsync();
+        await using var first = await AroniaTestHost.StartAsync<Versioned>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var webhook = await PublicWebhookAsync(first.Authoring, receiver.Url());
+        first.Clock.Advance(TimeSpan.FromSeconds(1));
+        var author = await Entries.CreateAndPublishAsync(first, Entries.Author("Kari"));
+        await Entries.CreateAndPublishAsync(first, Entries.Article("root", "Root", author, extra: new JsonObject { ["summary"] = "For everyone, once" }));
+        await BodiesAsync(first, first.Authoring, webhook, 1);
+        receiver.Status = 500;
+        Assert.Equal("For everyone, once", (string?)(await SentAsync(first, receiver))["document"]!["body"]!["fields"]!["summary"]);
+
+        // A host whose model gives the field (and the author's name) a visibility that leaves the public out.
+        await using var host = await Versioned.StartAsync(first, "sha256:visible", manifest =>
+        {
+            Field(manifest, "article", "summary")["visibility"] = new JsonArray("members");
+            Field(manifest, "author", "name")["visibility"] = new JsonArray("members");
+        });
+        host.Clock.Advance(TimeSpan.FromMinutes(2));
+        var retried = (JsonObject)(await SentAsync(host, receiver))["document"]!["body"]!["fields"]!;
+        Assert.Equal("Root", (string?)retried["heading"]);
+        Assert.False(retried.ContainsKey("summary"));
+        Assert.False(retried["author"]!["fields"]!.AsObject().ContainsKey("name"));
+        Assert.DoesNotContain("Kari", retried.ToJsonString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_stored_delivery_names_the_personal_data_it_is_shown_without()
     {

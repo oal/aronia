@@ -303,7 +303,14 @@ requirements (`[]` public, `[["members"]]`), read when the event is dispatched (
 `visibility: "public"` needs `include` and refuses a `where` on a field with a visibility; `""` on update removes it. Since
 M20-D it withholds draft documents too (events whose document is a draft's go out with ids only): the public reads no draft.
 Since the M20 review "ids only" is literal: such an event's `payload` is `null` and its `cacheTags` empty (they named the
-page's routes, moved paths and changed fields), for every event of an entry the public doesn't read when it is dispatched.
+page's routes, moved paths and changed fields), for every event of an entry the public doesn't read when it is dispatched. Each
+attempt to send such a webhook's delivery (the sender's retries and a redelivery alike) goes by what the public reads at that
+time, with the entries' effective visibilities read once for the claimed deliveries in the claim's transaction: the event of
+an entry that isn't public any more goes out with ids only (`documentWithheld`, its `visibility` as it is then), and a document
+goes without the fields whose visibility leaves the public out in the model the host runs or the applied one, and without what
+it holds of entries the public doesn't read (a reference's stub or expanded document and a field's internal link are `null` or
+left out of their list, a shared component is left out, a rich-text link keeps its target's id without its title and URL). The
+stored delivery keeps what dispatch made.
 Without it a webhook reads every field, `Visibility.Nobody` ones included.
 
 ## Jobs
