@@ -1185,7 +1185,8 @@ or a category menu with numbers, in one query:
   renamed or unpublished tag purges the answer.
 - **Cost:** it reads every entry the query matches, as `count=exact` does, with no index to shorten it. That suits some
   thousands of entries on any page; on a type with a hundred thousand, keep it behind a cache.
-- In a `batch` it is the `counts` kind, with the same parameters. GraphQL has no counts yet.
+- In a `batch` it is the `counts` kind, with the same parameters. In [GraphQL](#graphql) each type that has a field to count by
+  has a root field for it, `articleCounts`.
 
 Against the sample site:
 
@@ -1195,6 +1196,23 @@ GET /api/query/v1/entries/counts?site=main&type=article&by=tags&limit=3
 
 GET /api/query/v1/entries/counts?site=main&type=article&by=heading
 # => 400 "reason":"notFilterable"
+```
+
+The same tag cloud in GraphQL:
+
+```graphql aronia-test
+query TagCloud($first: Int) {
+  articleCounts(site: "main", by: tags, first: $first) {
+    items {
+      count
+      value { __typename ... on CountedEntry { id title url } }
+    }
+    more
+  }
+}
+# variables: { "first": 1 }
+# => $.data.articleCounts.items[0].value.__typename = "CountedEntry"
+# => $.data.articleCounts.more = true
 ```
 
 ### Trees
@@ -1474,8 +1492,9 @@ query ArticlePage($path: String!) {
   - component lists are unions;
   - `Ref<IInterface>` becomes an interface;
   - listings are cursor connections (`articles(where:, sort:, first:, after:)`);
+  - a type with a field to count by also has `articleCounts(by:, where:, first:)` ([Counts](#counts));
   - `where` and `sort` input types contain only `[Filterable]` and `[Sortable]` fields.
-- **The root fields mirror the REST endpoints:** `resolve`, `entry`, one listing field per type, `tree`, `singleton`
+- **The root fields mirror the REST endpoints:** `resolve`, `entry`, one listing field per type and its counts, `tree`, `singleton`
   and `search`. `resolve` returns a union, `EntryRoute | Redirect`.
 - **Read-only.** There are no mutations. Changes go through operations on the Authoring API.
 - **Persisted operations.**
@@ -1509,13 +1528,22 @@ and M9-B's plan), and since M9-B1 served:
   whose name is taken gets `Entry`, or `Component` for a component type: the built-in `redirect` type is
   `RedirectEntry`), enums (`…Enum` when taken), plain objects (`…Object`), interfaces (the C# name without its `I`, or
   the C# name when that is taken: `IImage` beside the `image` type). Names derived from those (`ArticleWhere`,
-  `ArticleSort`, `ArticleConnection`, a filter input per enum, a component field's union) and root fields (the fixed
-  ones, `plural(camel(key))` per listable type, or the type's declared `Plural` (`[Entry("person", Plural = "people")]`), `camel(key)` per singleton) that would name two things fail the build
-  (`ARN0027`), as does a field key its type uses itself.
+  `ArticleSort`, `ArticleConnection`, `ArticleCountBy`, a filter input per enum, a component field's union) and root fields (the fixed
+  ones, `plural(camel(key))` per listable type, or the type's declared `Plural` (`[Entry("person", Plural = "people")]`), `camel(key)` per singleton,
+  `camel(key)` and `Counts` per type with a field to count by: `personCounts`, whatever its plural) that would name two things fail the build
+  (`ARN0027`), as does a field key its type uses itself. The types every count returns (`ValueCounts`, `ValueCount`, `CountedValue`,
+  `CountedEntry`, `CountedString`, `CountedNumber`, `CountedBoolean`) are in the schema only when the model has a field to count by, and a
+  model type that has one of their names then fails the build too, rather than being renamed. So does a field to count by whose key is
+  `true`, `false` or `null`, which no GraphQL enum can have.
 - **Roots:** `resolve(site, path)` → `EntryRoute | Redirect`; `entry(id, site, locale)` → `Entry`; `entries(site,
   locale, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first, after)` across types (the system fields
   only); a listing per listable type (`articles(where:, sort:, first:, after:)`, its `[Filterable]` and `[Sortable]`
-  fields); `tree(site, root, depth, locale, first, after)` → `TreeConnection { nodes: [TreeItem { entry depth hasChildren }]
+  fields); for a listable type with a field to count by, `articleCounts(site, locale, by: ArticleCountBy!, where: ArticleWhere, first)` →
+  `ValueCounts { items { count value } more }`, the engine's [counts](#counts) (`first` its `limit`): `ArticleCountBy` has exactly the fields
+  the engine counts by, and `value` is the union `CountedValue`: `CountedEntry { id type title url }` for a reference (its stub: the target's own
+  fields aren't there to select), `CountedString { string }` (an enum's member is its key, and a list's decimals are strings, as in a listing), `CountedNumber { number }` or
+  `CountedBoolean { boolean }`. A field the reader doesn't get is in the enum, and refused when it is read (`fieldHidden`), as in `where`;
+  `tree(site, root, depth, locale, first, after)` → `TreeConnection { nodes: [TreeItem { entry depth hasChildren }]
   pageInfo treeVersion }`, a page of the REST tree's walk (`first` its `limit`, `after` its cursor); `search(site, locale, q, types, mode, prefix, first, after)` → `SearchConnection` (`nodes`, `hits { node snippet }`,
   `pageInfo`); a field
   per singleton type (`siteSettings(site, key?, locale)`); `__typename` is `Query`. Every root compiles to the REST
@@ -1581,7 +1609,9 @@ and M9-B's plan), and since M9-B1 served:
   expansion depth (the engine's checks) and a **cost budget** (10 000) summed over the root fields: each costs the
   entries it may return (1 for `resolve`, `entry` and a singleton; `first` or the default page size for a listing or
   search, or a tree's page) times what each expands (1, plus each expanded reference's own cost, times 10 for a
-  list of references or components). `GraphQLLimitTests` times an adversarial set against them. Shared with REST and
+  list of references or components). A count costs 1 000 plus the values it may return (`first` or the default page size): it reads every entry its
+  filter matches, however few values come back, and that number isn't known before it runs. 1 000 is two of the largest plain
+  pages, so a page's listings have room for a few counts beside them, and ten counts in one operation are refused. `GraphQLLimitTests` times an adversarial set against them. Shared with REST and
   batch (M9-B2): a `where` has at most `Aronia:Query:MaxWhereTerms` terms (1 000: conditions, the `and`/`or`/`not`
   holding them and the values of `in`, `nin` and `contains`), counted in the engine before it is parsed, and a Query API
   POST body (a batch, a GraphQL request) at most `Aronia:Query:MaxRequestBytes` (64 KiB); both `usage`/`tooComplex`.

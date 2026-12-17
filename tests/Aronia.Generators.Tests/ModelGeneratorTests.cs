@@ -242,6 +242,11 @@ public sealed class ModelGeneratorTests
     // GraphQL names (M9-B1): a derived name another type takes, a root field two types would share.
     [InlineData("ARN0027", """[Entry("article")] public sealed partial record A : IEntry; [Entry("articleConnection")] public sealed partial record B : IEntry;""")]
     [InlineData("ARN0027", """[Entry("tree")] public sealed partial record T : IEntry { } [Singleton, Entry("search")] public sealed partial record S : IEntry;""")]
+    // The names counts by a field's values take (#156): their root field, their enum, and the types every count returns.
+    [InlineData("ARN0027", """[Entry("post")] public sealed partial record A : IEntry { [Filterable] public bool? Featured { get; init; } } [Entry("postCount")] public sealed partial record B : IEntry;""")]
+    [InlineData("ARN0027", """[Entry("post")] public sealed partial record A : IEntry { [Filterable] public bool? Featured { get; init; } } [Component("postCountBy")] public sealed partial record B : IComponent;""")]
+    [InlineData("ARN0027", """[Entry("post")] public sealed partial record A : IEntry { [Filterable] public bool? Featured { get; init; } } [Entry("countedValue")] public sealed partial record B : IEntry;""")]
+    [InlineData("ARN0027", """[Entry("post")] public sealed partial record A : IEntry { [Filterable] public bool? Null { get; init; } }""")]
     public void Reports_errors_for_the_new_kinds(string id, string declaration) => Reports_model_errors(id, declaration);
 
     [Fact]
@@ -296,6 +301,68 @@ public sealed class ModelGeneratorTests
             [Entry("person", Plural = "the people")] public sealed partial record Person : IEntry;
             """);
         Assert.Contains(bad.GeneratorDiagnostics, d => d.Id == "ARN0008");
+    }
+
+    [Fact]
+    public void A_type_with_fields_to_count_by_gets_a_counts_field_and_an_enum_of_exactly_those()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            using System.Collections.Generic;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            public enum Level { Easy, Hard }
+            [Entry("person", Plural = "people")] public sealed partial record Person : IEntry
+            {
+                [Filterable] public Ref<Tag>? Home { get; init; }
+                [Filterable] public Refs<Tag> Tags { get; init; } = [];
+                [Filterable] public IReadOnlyList<int> Scores { get; init; } = [];
+                [Filterable] public Level? Level { get; init; }
+                [Filterable] public bool? Active { get; init; }
+                [Filterable] public string? Name { get; init; }
+                [Filterable] public int? Age { get; init; }
+                [Filterable] public System.DateOnly? Born { get; init; }
+                public bool? Hidden { get; init; }
+            }
+            [Entry("tag")] public sealed partial record Tag : IEntry { [Filterable] public string? Label { get; init; } }
+            [Singleton, Entry("settings")] public sealed partial record Settings : IEntry { [Filterable] public bool? Open { get; init; } }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        var sdl = run.Source("aronia.graphql.g.cs").ReplaceLineEndings("\n");
+        Assert.Contains("enum PersonCountBy {\n  home\n  tags\n  scores\n  level\n  active\n}\n", sdl, StringComparison.Ordinal);
+        // Named after the type, as the rest of its names are, not after its plural.
+        Assert.Contains("  personCounts(site: String, locale: String, by: PersonCountBy!, where: PersonWhere, first: Int): ValueCounts\n", sdl, StringComparison.Ordinal);
+        Assert.DoesNotContain("tagCounts", sdl, StringComparison.Ordinal);
+        Assert.DoesNotContain("settingsCounts", sdl, StringComparison.Ordinal);
+
+        // A model with nothing to count by has none of it, and may use the names.
+        var none = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            [Entry("valueCount")] public sealed partial record Count : IEntry { [Filterable] public string? Label { get; init; } }
+            """);
+        Assert.Empty(none.GeneratorDiagnostics);
+        Assert.DoesNotContain("CountedValue", none.Source("aronia.graphql.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_type_that_has_a_name_counts_return_is_where_the_collision_is_reported()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            [Entry("article")] public sealed partial record Article : IEntry { [Filterable] public bool? Featured { get; init; } }
+            [Entry("countedEntry")] public sealed partial record Counted : IEntry;
+            """);
+        var error = Assert.Single(run.GeneratorDiagnostics);
+        Assert.Equal("ARN0027", error.Id);
+        Assert.Contains("'CountedEntry' would name both the content type 'countedEntry'", error.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(5, error.Location.GetLineSpan().StartLinePosition.Line);
     }
 
     [Fact]

@@ -497,11 +497,11 @@ public static class QueryParser
 
     /// <summary>
     /// The field a count goes by: <c>[Filterable]</c> in every queried type, and of a kind whose values make groups
-    /// (references, enums, booleans, and lists, except of points).
+    /// (<see cref="CountableFields"/>: references, enums, booleans, and lists, except of points).
     /// </summary>
     public static QueryField ParseCountBy(string? by, IReadOnlyList<ContentTypeSchema> types)
     {
-        bool Groups(FieldSchema f) => f.Manifest.Filterable && f.Kind is FieldKind.Ref or FieldKind.Refs or FieldKind.List or FieldKind.Enum or FieldKind.Boolean && f.Item?.Kind != FieldKind.Geo;
+        static bool Groups(FieldSchema f) => CountableFields.Contains(f.Manifest.Filterable, f.Manifest.Kind, f.Manifest.Item?.Kind);
         bool SameItems(FieldSchema f) => types.All(t => t.FindField(f.Key)?.Item?.Kind == f.Item?.Kind);
         var allowed = types.Count == 0 ? [] : types[0].Fields.Where(f => Groups(f) && SameItems(f) && ContentField(f.Key, types) is { All: true }).Select(f => f.Key).Order(StringComparer.Ordinal).ToList();
         var hint = allowed.Count == 0 ? "None of these types' fields can be counted by: mark a reference, list, enum or boolean field [Filterable]." : $"Fields to count by here: {string.Join(", ", allowed)}.";
@@ -513,7 +513,7 @@ public static class QueryParser
         var why = content is not { } found ? $"'{by}' isn't a content field of these types"
             : !found.All || !SameItems(found.Field) ? $"'{by}' isn't the same kind of field in every queried type"
             : !found.Field.Manifest.Filterable ? $"'{by}' isn't [Filterable]"
-            : found.Field.Item?.Kind == FieldKind.Geo ? $"'{by}' is a list of points"
+            : CountableFields.IsListOfPoints(found.Field.Manifest.Kind, found.Field.Manifest.Item?.Kind) ? $"'{by}' is a list of points"
             : !Groups(found.Field) ? $"'{by}' isn't a reference, list, enum or boolean field"
             : null;
         return why is null ? new QueryField(by, null, content!.Value.Field)

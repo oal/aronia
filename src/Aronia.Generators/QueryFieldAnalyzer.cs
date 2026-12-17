@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
+using Aronia.Query;
 
 namespace Aronia.Generators;
 
@@ -25,9 +26,6 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
 
     /// <summary>What <c>CountByAsync</c> is here, beside the operators.</summary>
     private const string CountBy = "countBy";
-
-    /// <summary>The kinds a count goes by, as <c>QueryParser.ParseCountBy</c> has them.</summary>
-    private static readonly string[] Countable = { "ref", "refs", "list", "enum", "boolean" };
 
     private static readonly string[] Scalar = { "eq", "ne", "in", "nin", "gt", "gte", "lt", "lte", "exists" };
 
@@ -181,11 +179,10 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
         var kind = KindOf(property.Type);
         if (op == CountBy)
         {
-            if (kind == "list" && property.Type is INamedTypeSymbol { TypeArguments: { Length: 1 } items } && KindOf(items[0]) == "geo")
-            {
-                return "a list of points can't be counted by";
-            }
-            return Countable.Contains(kind) ? null : $"a {kind} field can't be counted by; only {string.Join(", ", Countable)} fields can";
+            var itemKind = kind == "list" && property.Type is INamedTypeSymbol { TypeArguments: { Length: 1 } items } ? KindOf(items[0]) : null;
+            return CountableFields.Contains(true, kind, itemKind) ? null
+                : CountableFields.IsListOfPoints(kind, itemKind) ? "a list of points can't be counted by"
+                : $"a {kind} field can't be counted by; only {string.Join(", ", CountableFields.Kinds)} fields can";
         }
         var operators = OperatorsOf(kind);
         return operators.Contains(op) ? null

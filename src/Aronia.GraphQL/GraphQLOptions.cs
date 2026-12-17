@@ -37,7 +37,8 @@ public sealed class GraphQLOptions
     /// The most work one operation may ask for, summed over its root fields after variables are bound (default 10 000):
     /// each root field costs the entries it may return (1 for <c>resolve</c>, <c>entry</c> and a singleton; <c>first</c>,
     /// or the default page size, for a listing or search; an estimate per level for a tree) times what each entry expands
-    /// (1, plus for each expanded reference its own cost, times 10 for a list of references).
+    /// (1, plus for each expanded reference its own cost, times 10 for a list of references). Counts by a field's values
+    /// cost 1 000 each for reading every entry that matches, plus the values they may return.
     /// </summary>
     public int CostBudget { get; set; } = 10_000;
 

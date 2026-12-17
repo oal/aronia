@@ -14,7 +14,8 @@ namespace Aronia.PropertyTests;
 /// (fields of every kind, references as stubs or expanded, a reference declared with an interface, component unions,
 /// plain objects and lists of them, per-type selections on a root of several types) with random where, sort and paging,
 /// run as REST's <c>select</c> (a batch) and as a GraphQL document, return the same data, the same order, the same next
-/// cursor and the same cache tags, over published content and over a preview stack.
+/// cursor and the same cache tags, over published content and over a preview stack. So do random counts by a field's
+/// values, a field the reader doesn't get and a target they don't see included.
 /// </summary>
 public sealed class GraphQLProperties
 {
@@ -107,8 +108,11 @@ public sealed class GraphQLProperties
         /// <summary>Whether both ask for stega marks (<c>Aronia-Stega: 1</c>; only a preview gets them): both must mark the same values.</summary>
         public bool Stega { get; init; }
 
+        /// <summary>The field counts go by.</summary>
+        public string? By { get; init; }
+
         public override string ToString() =>
-            $"{Kind} {Site} {Type ?? string.Join("+", Types)} where={Where?.ToJsonString()} sort={string.Join(",", Sort)} first={First} target={Target} preview={Preview} stega={Stega} " +
+            $"{Kind} {Site} {Type ?? string.Join("+", Types)} by={By} where={Where?.ToJsonString()} sort={string.Join(",", Sort)} first={First} target={Target} preview={Preview} stega={Stega} " +
             string.Join(" ", PerType.Select(p => $"{p.Type}{{{Describe(p.Fields)}}}"));
 
         private static string Describe(IEnumerable<Sel> sels) => string.Join(",", sels.Select(s => s switch
@@ -146,10 +150,21 @@ public sealed class GraphQLProperties
         (1, Gen.Int[0, content.Authors.Count - 1].Select(a => (JsonObject?)new JsonObject { ["author"] = new JsonObject { ["eq"] = content.Authors[a] } })),
         (1, Gen.Int[0, content.Tags.Count - 1].Select(t => (JsonObject?)new JsonObject { ["tags"] = new JsonObject { ["contains"] = new JsonArray(content.Tags[t]) } })));
 
+    /// <summary>Counts by a field: every kind of it, and fields an anonymous reader doesn't get, to count by and to filter on.</summary>
+    private static Gen<Spec> Counts(Content content) => Gen.Frequency(
+        (2, Gen.Select(Gen.OneOfConst("featured", "status", "keywords", "scores"), LandingWhere, Gen.Int[1, 4], Gen.Bool,
+            (by, where, first, preview) => new Spec("counts", "main", "landingPage", [], [], where, [], first, 0, preview) { By = by })),
+        (3, Gen.Select(Gen.OneOfConst("author", "tags", "tags", "memberPick"), Gen.Frequency(
+                (5, ArticleWhere(content)),
+                (1, Gen.Bool.Select(b => (JsonObject?)new JsonObject { ["memberNote"] = new JsonObject { ["exists"] = b } })),
+                (1, Gen.Bool.Select(b => (JsonObject?)new JsonObject { ["memberPick"] = new JsonObject { ["eq"] = b } }))), Gen.Int[1, 5], Gen.Bool,
+            (by, where, first, preview) => new Spec("counts", "docs", "article", [], [], where, [], first, 0, preview) { By = by })));
+
     private static Gen<string[]> SortOf(params string[] keys) =>
         Gen.Int[0, 2].SelectMany(count => Gen.Shuffle(keys, count)).SelectMany(picked => Gen.Bool.Array[picked.Length].Select(desc => picked.Select((k, i) => desc[i] ? "-" + k : k).ToArray()));
 
     private static Gen<Spec> Specs(Content content) => Gen.Frequency(
+        (3, Counts(content)),
         (3, Gen.Select(LandingFields(), LandingWhere, SortOf("readingMinutes", "title", "summary", "eventStart", "status"), Gen.Int[1, 4], Gen.Bool,
             (fields, where, sort, first, preview) => new Spec("listing", "main", "landingPage", [], [("landingPage", fields)], where, sort, first, 0, preview))),
         (3, Gen.Select(ArticleFields(0), ArticleWhere(content), SortOf("publishedOn", "title"), Gen.Int[1, 4], Gen.Bool,
@@ -224,6 +239,30 @@ public sealed class GraphQLProperties
         };
     }
 
+    /// <summary>A value and its count as both answers carry them: what a reference's stub has, or the value with the union member its kind is.</summary>
+    private static JsonObject Counted(JsonNode? node, bool graphql)
+    {
+        var value = node!["value"]!;
+        static string Kind(JsonNode value) => value is JsonObject ? "CountedEntry" : value.GetValueKind() switch
+        {
+            System.Text.Json.JsonValueKind.String => "CountedString",
+            System.Text.Json.JsonValueKind.Number => "CountedNumber",
+            _ => "CountedBoolean",
+        };
+        var member = graphql ? (string)value["__typename"]! : Kind(value);
+        var result = new JsonObject { ["count"] = node["count"]!.DeepClone(), ["member"] = member };
+        if (member == "CountedEntry")
+        {
+            var sys = graphql ? value : value["sys"]!;
+            (result["id"], result["type"]) = (value["id"]!.DeepClone(), value["type"]!.DeepClone());
+            (result["title"], result["url"]) = (sys["title"]?.DeepClone(), sys["url"]?.DeepClone());
+            return result;
+        }
+        result["value"] = (graphql ? value[member["Counted".Length..].ToLowerInvariant()]! : value).DeepClone();
+        Assert.Equal(member, Kind(result["value"]!));
+        return result;
+    }
+
     private static JsonNode? Value(Sel sel, JsonNode? value, bool graphql)
     {
         static JsonNode? Each(JsonNode? value, bool list, Func<JsonNode?, JsonNode?> one) =>
@@ -271,6 +310,7 @@ public sealed class GraphQLProperties
 
     private const string MemberMarker = "Members-note";
     private const string EditorMarker = "Editors-note";
+    private const string ClosedMarker = "Members tag";
 
     private sealed record Content(List<string> Authors, List<string> Tags, List<(string Id, string Site)> ById, string Token);
 
@@ -291,6 +331,10 @@ public sealed class GraphQLProperties
             }
             tags.Add(await api.CreateAndPublishAsync(new JsonObject { ["type"] = "tag", ["fields"] = fields }));
         }
+        // A tag only members see: left out of every answer an anonymous reader gets, a count's included.
+        var closed = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = ClosedMarker } });
+        await api.SendAsync(HttpMethod.Post, $"entries/{closed}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") }, HttpStatusCode.OK);
+        await api.SendAsync(HttpMethod.Post, $"entries/{closed}/publish", null, HttpStatusCode.OK);
         var root = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "landingPage", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-01-01" } });
         var pages = new List<string> { root };
         string[] words = ["red", "green", "blue"];
@@ -331,7 +375,7 @@ public sealed class GraphQLProperties
                 {
                     ["slug"] = $"article-{i}", ["heading"] = $"Article {(char)('m' - i)}", ["summary"] = i % 2 == 0 ? $"About {i}" : null,
                     ["publishedOn"] = new DateOnly(2027, 1, 1).AddDays(i * 5).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), ["author"] = authors[i % 3],
-                    ["tags"] = new JsonArray([.. tags.Skip(i % 4).Take(i % 3).Select(t => (JsonNode)t)]), ["related"] = i % 3 == 0 ? null : articles[^1],
+                    ["tags"] = new JsonArray([.. tags.Skip(i % 4).Take(i % 3).Concat(i % 2 == 0 ? [closed] : []).Select(t => (JsonNode)t)]), ["related"] = i % 3 == 0 ? null : articles[^1],
                     ["body"] = Paragraphs($"Article {i} says hello."),
                     ["sections"] = new JsonArray(
                         new JsonObject { ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = $"Headline {i}" } },
@@ -341,6 +385,7 @@ public sealed class GraphQLProperties
                         })]) } }),
                     ["seo"] = new JsonObject { ["title"] = $"Seo {i}", ["noIndex"] = i % 2 == 1 },
                     ["memberNote"] = i % 2 == 1 ? $"{MemberMarker} {i}" : null, ["editorNote"] = $"{EditorMarker} {i}",
+                    ["memberPick"] = i % 3 == 2 ? null : i % 2 == 0,
                 },
             }));
         }
@@ -385,6 +430,7 @@ public sealed class GraphQLProperties
         var content = await SeedAsync(api);
         var compared = 0;
         var marked = 0;
+        var (counted, hidden) = (0, 0);
         // Half the previews ask for stega marks (M17-A, docs/spec/07-frontend.md#stega): the engine marks as it shapes, so
         // REST and GraphQL must mark the same values with the same addresses, and the cache tags can't change.
         var specs = Specs(content).SelectMany(spec => Gen.Bool.Select(stega => spec with { Stega = spec.Preview && stega }));
@@ -395,6 +441,11 @@ public sealed class GraphQLProperties
             if (rest.Data is JsonArray { Count: > 0 } || rest.Data is JsonObject entry && !entry.ContainsKey("problem"))
             {
                 Interlocked.Increment(ref compared);
+            }
+            if (spec.By is not null)
+            {
+                Interlocked.Increment(ref rest.Data is JsonObject ? ref hidden : ref counted);
+                Assert.True(rest.Data is JsonArray || !spec.Preview && rest.Data!.ToJsonString().Contains("usage/fieldHidden", StringComparison.Ordinal), $"{spec}\n{rest.Data?.ToJsonString()}");
             }
             if (HasMark(rest.Data))
             {
@@ -407,6 +458,7 @@ public sealed class GraphQLProperties
                 var text = answer?.ToJsonString() ?? "";
                 Assert.False(text.Contains(EditorMarker, StringComparison.Ordinal), $"{spec}\nAn authoring-only value: {text}");
                 Assert.False(!spec.Preview && text.Contains(MemberMarker, StringComparison.Ordinal), $"{spec}\nA members-only value read anonymously: {text}");
+                Assert.False(!spec.Preview && text.Contains(ClosedMarker, StringComparison.Ordinal), $"{spec}\nA members-only entry read anonymously: {text}");
             }
             Assert.True(JsonNode.DeepEquals(rest.Data, graphql.Data), $"{spec}\nREST    {rest.Data?.ToJsonString()}\nGraphQL {graphql.Data?.ToJsonString()}");
             Assert.True(rest.Next == graphql.Next, $"{spec}\nnext: REST {rest.Next} GraphQL {graphql.Next}");
@@ -414,6 +466,7 @@ public sealed class GraphQLProperties
         }, seed: Seed, iter: Iterations, threads: 1, print: s => s.ToString());
         // Most samples compare entries, not empty pages (a where may match nothing).
         Assert.True(compared > Iterations / 2, $"Only {compared} of {Iterations} samples compared entries.");
+        Assert.True(counted > 0 && (hidden > 0 || Iterations < 100), $"Of {Iterations} samples {counted} compared counts and {hidden} counts refused for a hidden field.");
         Assert.True(marked > 0, $"None of {Iterations} samples compared marked values.");
     }
 
@@ -489,6 +542,24 @@ public sealed class GraphQLProperties
                 document = $"{{ r: tree(site: \"{spec.Site}\", depth: {spec.First}, first: {spec.Target}) {{ nodes {{ depth hasChildren entry {{ __typename id ... on LandingPage {{ {GraphQL(fields)} }} }} }} pageInfo {{ endCursor hasNextPage }} }} }}";
                 break;
             }
+            case "counts":
+            {
+                var inner = new JsonObject { ["site"] = spec.Site, ["type"] = spec.Type, ["by"] = spec.By, ["limit"] = spec.First };
+                var arguments = $"site: \"{spec.Site}\", by: $by, first: {spec.First}";
+                var declared = $"$by: {TypeNames[spec.Type!]}CountBy!";
+                variables["by"] = spec.By;
+                if (spec.Where is not null)
+                {
+                    inner["where"] = Reversed(spec.Where);
+                    variables["w"] = spec.Where.DeepClone();
+                    arguments += ", where: $w";
+                    declared += $", $w: {TypeNames[spec.Type!]}Where";
+                }
+                query = new JsonObject { ["q"] = new JsonObject { ["counts"] = inner } };
+                document = $"query Q({declared}) {{ r: {spec.Type}Counts({arguments}) {{ items {{ count value {{ __typename ... on CountedEntry {{ id type title url }} " +
+                    "... on CountedString { string } ... on CountedNumber { number } ... on CountedBoolean { boolean } } } more } }";
+                break;
+            }
             default:
             {
                 var (id, site) = content.ById[spec.Target];
@@ -514,6 +585,12 @@ public sealed class GraphQLProperties
                 new Answer(new JsonObject { ["problem"] = $"{problem["code"]}/{problem["reason"]}" }, null, []));
         }
         Assert.True(sub["code"] is null, $"{spec}\nREST {query.ToJsonString()}\n{sub.ToJsonString()}\nGraphQL {graphqlBody.ToJsonString()}");
+        if (spec.Kind == "counts")
+        {
+            // Whether there are more values is the cursor's place: a count has no pages.
+            return (new Answer(new JsonArray([.. sub["items"]!.AsArray().Select(i => (JsonNode)Counted(i, false))]), sub["more"]!.ToJsonString(), restTags),
+                new Answer(new JsonArray([.. root!["items"]!.AsArray().Select(i => (JsonNode)Counted(i, true))]), root["more"]!.ToJsonString(), graphqlTags));
+        }
         if (spec.Kind == "tree")
         {
             Assert.Equal(root!["pageInfo"]!["hasNextPage"]!.GetValue<bool>(), sub["next"] is not null);

@@ -341,7 +341,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   the same files compile into `Aronia.Generators` (netstandard2.0: no ranges, `GetValueOrDefault`, `TryAdd` or
   `string.Contains(char)` there), which emits `aronia.graphql.g.cs`, and the model build writes `aronia.graphql` beside
   `aronia.schema.json`: commit both after a model change (the starter's too: build a scratch project over its model
-  file, or a generated project). Its names follow 06's naming rule; a collision is `ARN0027`. The endpoint is
+  file, or a generated project). Its names follow 06's naming rule; a collision is `ARN0027`. Which fields a count goes by is one rule,
+  `CountableFields` (`src/Aronia.Core/Query`), compiled into the engine, the schema writer wherever it runs and the analyzer of typed reads. The endpoint is
   `GraphQLEndpoint` in `Aronia.AspNetCore` (in `QueryApi`'s list; `Aronia:GraphQL` options). Test hosts run in
   development, so ad-hoc documents and introspection are on; `Aronia:Environment=test` with
   `Aronia:Authoring:DevelopmentToken` null turns them off. A change to the limits keeps `GraphQLLimitTests`' adversarial

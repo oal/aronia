@@ -43,6 +43,7 @@ type Article = Entry<
     callToAction: Link | null;
     // Fields with a visibility (M20-B): optional in codegen, since a Query API reader may get the entry without them.
     memberNote?: string | null;
+    memberPick?: boolean | null;
     editorNote?: string | null;
     memberFile?: AssetStub<"file"> | null;
   }
@@ -94,6 +95,7 @@ const draft: Draft<Article> = {
     feature: null,
     callToAction: null,
     memberNote: null,
+    memberPick: null,
     editorNote: null,
     memberFile: null,
   },

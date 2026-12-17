@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using HotChocolate.Language;
 using HotChocolate.Validation;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.GraphQL.Sdl;
 using Aronia.Problems;
 using Aronia.Query;
 using Aronia.Schema;
@@ -42,7 +43,7 @@ public sealed record CompiledField(string ResponseKey, string Root, string? Sele
 /// <summary>
 /// Runs read-only GraphQL documents on the query engine (ADR 0017): Hot Chocolate parses and validates the document
 /// against the generated schema, and nothing of its executor runs; each root field compiles to the request REST makes
-/// (<c>resolve</c>, <c>entries/{id}</c>, a listing, <c>tree</c>, <c>search</c>, a singleton) with a <see cref="Selection"/>
+/// (<c>resolve</c>, <c>entries/{id}</c>, a listing, counts, <c>tree</c>, <c>search</c>, a singleton) with a <see cref="Selection"/>
 /// built from the selection set (fragments, inline fragments on unions and interfaces, aliases, variables,
 /// <c>@skip</c>/<c>@include</c>), which the engine checks, plans and shapes exactly as it does REST's <c>select</c>; the
 /// REST-shaped result is then projected into the GraphQL response by the same selection set.
@@ -483,7 +484,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         {
             throw new GraphQLError(
                 $"The operation would cost {cost}, over the budget of {Options.CostBudget} ({string.Join(", ", prepared.Calls.Where(c => c.Run is not null).Select(c => $"{c.Key}: {c.Cost}"))}).",
-                "tooComplex").WithHint("Ask for smaller pages (first), expand fewer references, or split the operation (Aronia:GraphQL:CostBudget).").At(definition.Location);
+                "tooComplex").WithHint("Ask for smaller pages (first), expand fewer references, count by fewer fields, or split the operation (Aronia:GraphQL:CostBudget).").At(definition.Location);
         }
         return prepared;
     }
@@ -748,6 +749,19 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             return new Call(key, root, nodes, site, Cost(schema, select, [listing], PageSize(request.Limit)), select.ToString(),
                 (scope, ct) => _engine.EntriesAsync(scope, request, ct), body => ProjectConnection(operation, nodes, connection, body));
         }
+        if (schema.Counts(root) is { } counted)
+        {
+            var request = new CountsRequest
+            {
+                Type = counted.Key,
+                By = operation.String(field, "by"),
+                Locale = operation.String(field, "locale"),
+                Where = WhereOf(operation, field),
+                Limit = operation.Int(field, "first"),
+            };
+            return new Call(key, root, nodes, site, CountWeight + PageSize(request.Limit), null,
+                (scope, ct) => _engine.CountsAsync(scope, request, ct), body => ProjectCounts(operation, nodes, body));
+        }
         if (schema.Singleton(root) is { } singleton)
         {
             var select = EntrySelection(operation, nodes, [singleton]);
@@ -763,18 +777,28 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
     {
         Type = type,
         Locale = operation.String(field, "locale"),
-        Where = operation.Argument(field, "where") switch
-        {
-            null => null,
-            JsonObject where => where,
-            _ => throw new GraphQLError("The argument 'where' must be an object.", "badInput").At(field.Location),
-        },
+        Where = WhereOf(operation, field),
         Sort = SortOf(operation.Argument(field, "sort")),
         Limit = operation.Int(field, "first"),
         Cursor = operation.String(field, "after"),
         Selection = select,
         Count = count,
     };
+
+    private static JsonObject? WhereOf(Operation operation, FieldNode field) => operation.Argument(field, "where") switch
+    {
+        null => null,
+        JsonObject where => where,
+        _ => throw new GraphQLError("The argument 'where' must be an object.", "badInput").At(field.Location),
+    };
+
+    /// <summary>
+    /// What counting by a field's values costs on top of the values it may return: it reads every entry its filter matches,
+    /// however few values that gives, and how many that is isn't known before it runs. It counts as two of the largest plain
+    /// pages (500 entries each), so a page's listing has room for a few counts beside it, and an operation of nothing but
+    /// counts is refused at ten, which <see cref="GraphQLOptions.MaxRootFields"/> would still let run.
+    /// </summary>
+    private const int CountWeight = 1_000;
 
     /// <summary>What a list of references counts as in the cost budget (its length isn't known before it is read).</summary>
     private const int RefsWeight = 10;
@@ -1049,6 +1073,63 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 "pageInfo" => ProjectPlain(operation, fields, new JsonObject { ["endCursor"] = body["next"]?.DeepClone(), ["hasNextPage"] = body["next"] is not null }, "PageInfo"),
                 _ => null,
             };
+        }
+        return result;
+    }
+
+    /// <summary>Counts by a field's values: each value in the member of the union its kind has.</summary>
+    private static JsonObject ProjectCounts(Operation operation, List<FieldNode> nodes, JsonObject body)
+    {
+        var result = new JsonObject();
+        foreach (var (key, fields) in Collect(operation, Sets(nodes), t => t == SdlWriter.ValueCounts))
+        {
+            result[key] = fields[0].Name.Value switch
+            {
+                "__typename" => SdlWriter.ValueCounts,
+                "items" => new JsonArray([.. (body["items"] as JsonArray ?? []).OfType<JsonObject>().Select(item => (JsonNode)ProjectCount(operation, fields, item))]),
+                "more" => body["more"]?.DeepClone(),
+                _ => null,
+            };
+        }
+        return result;
+    }
+
+    private static JsonObject ProjectCount(Operation operation, List<FieldNode> nodes, JsonObject item)
+    {
+        var result = new JsonObject();
+        foreach (var (key, fields) in Collect(operation, Sets(nodes), t => t == SdlWriter.ValueCount))
+        {
+            result[key] = fields[0].Name.Value switch
+            {
+                "__typename" => SdlWriter.ValueCount,
+                "count" => item["count"]?.DeepClone(),
+                "value" => ProjectCountedValue(operation, fields, item["value"]!),
+                _ => null,
+            };
+        }
+        return result;
+    }
+
+    private static JsonObject ProjectCountedValue(Operation operation, List<FieldNode> nodes, JsonNode value)
+    {
+        var (typeName, values) = value switch
+        {
+            JsonObject stub => (SdlWriter.CountedEntry, new JsonObject
+            {
+                ["id"] = stub["id"]?.DeepClone(), ["type"] = stub["type"]?.DeepClone(), ["title"] = stub["sys"]?["title"]?.DeepClone(), ["url"] = stub["sys"]?["url"]?.DeepClone(),
+            }),
+            _ => value.GetValueKind() switch
+            {
+                System.Text.Json.JsonValueKind.Number => (SdlWriter.CountedNumber, new JsonObject { ["number"] = value.DeepClone() }),
+                System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False => (SdlWriter.CountedBoolean, new JsonObject { ["boolean"] = value.DeepClone() }),
+                _ => (SdlWriter.CountedString, new JsonObject { ["string"] = value.DeepClone() }),
+            },
+        };
+        var result = new JsonObject();
+        foreach (var (key, fields) in Collect(operation, Sets(nodes), t => t == typeName || t == SdlWriter.CountedValue))
+        {
+            var name = fields[0].Name.Value;
+            result[key] = name == "__typename" ? typeName : values[name]?.DeepClone();
         }
         return result;
     }

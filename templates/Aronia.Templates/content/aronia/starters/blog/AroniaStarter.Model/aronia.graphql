@@ -541,6 +541,12 @@ type PostConnection {
   totalCount: Int
 }
 
+"The fields 'post' entries are counted by."
+enum PostCountBy {
+  category
+  tags
+}
+
 "Redirect: the entry type 'redirect'."
 type RedirectEntry implements Entry {
   id: ID!
@@ -729,6 +735,44 @@ enum SearchMode {
   HYBRID
 }
 
+"How many entries have each value of a field."
+type ValueCounts {
+  "The largest counts first."
+  items: [ValueCount!]!
+  "Whether there are more values than first asked for. There are no pages."
+  more: Boolean!
+}
+
+"A value of the field, and how many entries have it."
+type ValueCount {
+  count: Int!
+  value: CountedValue!
+}
+
+"A field's value: an entry for a reference, a string (an enum's is its key), a number or a boolean."
+union CountedValue = CountedEntry | CountedString | CountedNumber | CountedBoolean
+
+"The entry a reference points to, with what a reference carries of it and no more."
+type CountedEntry {
+  id: ID!
+  "Its content type's key."
+  type: String!
+  title: String
+  url: String
+}
+
+type CountedString {
+  string: String!
+}
+
+type CountedNumber {
+  number: Float!
+}
+
+type CountedBoolean {
+  boolean: Boolean!
+}
+
 type Query {
   "The catch-all route: the entry published at a path (in locale, required with a host per locale), or a redirect."
   resolve(site: String, path: String!, locale: String): ResolveResult
@@ -754,6 +798,8 @@ type Query {
   photos(site: String, locale: String, where: PhotoWhere, sort: [PhotoSort!], first: Int, after: String): PhotoConnection
   "A listing of 'post' entries, filtered, sorted and paged."
   posts(site: String, locale: String, where: PostWhere, sort: [PostSort!], first: Int, after: String): PostConnection
+  "How many of the 'post' entries a listing with the same where has for each value of a field, the largest counts first."
+  postCounts(site: String, locale: String, by: PostCountBy!, where: PostWhere, first: Int): ValueCounts
   "A listing of 'redirect' entries, filtered, sorted and paged."
   redirects(site: String, locale: String, where: RedirectEntryWhere, sort: [RedirectEntrySort!], first: Int, after: String): RedirectEntryConnection
   "A listing of 'tag' entries, filtered, sorted and paged."

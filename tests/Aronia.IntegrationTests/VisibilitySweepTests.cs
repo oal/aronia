@@ -245,6 +245,10 @@ public sealed partial class VisibilitySweepTests : IDisposable
 
         await Post("graphql", new JsonObject { ["query"] = AdHocDocument });
         await Get($"graphql?query={Uri.EscapeDataString(AdHocDocument)}");
+        await Post("graphql", new JsonObject
+        {
+            ["query"] = "{ articleCounts(site: \"main\", by: tags) { items { count value { ... on CountedEntry { id title url } } } } }",
+        });
         foreach (var q in new[] { $"{Shared} or {DraftOnly} or {InA} or {InB} or {Retired} or {Members}", "hello or home or planned or draft" })
         {
             await Post("graphql", new JsonObject { ["documentId"] = "sha256:" + w.TrustedId, ["variables"] = new JsonObject { ["q"] = q } });

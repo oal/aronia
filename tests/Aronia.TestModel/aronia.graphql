@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:dc564d35c0ef021faa2bdbc650d0c1d9e495ed4992396e0cf9f3aa2ecb369214). The model build writes it; don't edit it by hand.
+# manifest (sha256:1f7cfbbefa0bf151572ef4d774fc75d1c2920d61cf46c922a92a3b40b92579d4). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -314,6 +314,7 @@ type Article implements Entry & Page {
   feature: Hero
   callToAction: Link
   memberNote: String
+  memberPick: Boolean
   editorNote: String
   memberFile: File
 }
@@ -326,6 +327,7 @@ input ArticleWhere {
   author: IdFilter
   tags: IdsFilter
   memberNote: StringFilter
+  memberPick: BooleanFilter
   id: EntryIdFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
@@ -359,6 +361,13 @@ type ArticleConnection {
   pageInfo: PageInfo!
   "With it selected, the listing counts every match."
   totalCount: Int
+}
+
+"The fields 'article' entries are counted by."
+enum ArticleCountBy {
+  author
+  tags
+  memberPick
 }
 
 "Author: the entry type 'author'."
@@ -675,6 +684,7 @@ input LandingPageWhere {
   eventStart: DateTimeFilter
   status: PageStatusFilter
   keywords: StringsFilter
+  scores: StringsFilter
   alias: StringFilter
   id: EntryIdFilter
   publishedAt: DateTimeFilter
@@ -713,6 +723,14 @@ type LandingPageConnection {
   pageInfo: PageInfo!
   "With it selected, the listing counts every match."
   totalCount: Int
+}
+
+"The fields 'landingPage' entries are counted by."
+enum LandingPageCountBy {
+  featured
+  status
+  keywords
+  scores
 }
 
 "LegalPage: the page type 'legalPage'."
@@ -1121,6 +1139,44 @@ enum SearchMode {
   HYBRID
 }
 
+"How many entries have each value of a field."
+type ValueCounts {
+  "The largest counts first."
+  items: [ValueCount!]!
+  "Whether there are more values than first asked for. There are no pages."
+  more: Boolean!
+}
+
+"A value of the field, and how many entries have it."
+type ValueCount {
+  count: Int!
+  value: CountedValue!
+}
+
+"A field's value: an entry for a reference, a string (an enum's is its key), a number or a boolean."
+union CountedValue = CountedEntry | CountedString | CountedNumber | CountedBoolean
+
+"The entry a reference points to, with what a reference carries of it and no more."
+type CountedEntry {
+  id: ID!
+  "Its content type's key."
+  type: String!
+  title: String
+  url: String
+}
+
+type CountedString {
+  string: String!
+}
+
+type CountedNumber {
+  number: Float!
+}
+
+type CountedBoolean {
+  boolean: Boolean!
+}
+
 type Query {
   "The catch-all route: the entry published at a path (in locale, required with a host per locale), or a redirect."
   resolve(site: String, path: String!, locale: String): ResolveResult
@@ -1134,6 +1190,8 @@ type Query {
   tree(site: String, root: ID, depth: Int, locale: String, first: Int, after: String): TreeConnection
   "A listing of 'article' entries, filtered, sorted and paged."
   articles(site: String, locale: String, where: ArticleWhere, sort: [ArticleSort!], first: Int, after: String): ArticleConnection
+  "How many of the 'article' entries a listing with the same where has for each value of a field, the largest counts first."
+  articleCounts(site: String, locale: String, by: ArticleCountBy!, where: ArticleWhere, first: Int): ValueCounts
   "A listing of 'author' entries, filtered, sorted and paged."
   authors(site: String, locale: String, where: AuthorWhere, sort: [AuthorSort!], first: Int, after: String): AuthorConnection
   "A listing of 'category' entries, filtered, sorted and paged."
@@ -1146,6 +1204,8 @@ type Query {
   images(site: String, locale: String, where: ImageWhere, sort: [ImageSort!], first: Int, after: String): ImageConnection
   "A listing of 'landingPage' entries, filtered, sorted and paged."
   landingPages(site: String, locale: String, where: LandingPageWhere, sort: [LandingPageSort!], first: Int, after: String): LandingPageConnection
+  "How many of the 'landingPage' entries a listing with the same where has for each value of a field, the largest counts first."
+  landingPageCounts(site: String, locale: String, by: LandingPageCountBy!, where: LandingPageWhere, first: Int): ValueCounts
   "A listing of 'legalPage' entries, filtered, sorted and paged."
   legalPages(site: String, locale: String, where: LegalPageWhere, sort: [LegalPageSort!], first: Int, after: String): LegalPageConnection
   "The site's 'menu'."

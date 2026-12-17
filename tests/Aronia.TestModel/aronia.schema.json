@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:dc564d35c0ef021faa2bdbc650d0c1d9e495ed4992396e0cf9f3aa2ecb369214",
+  "hash": "sha256:1f7cfbbefa0bf151572ef4d774fc75d1c2920d61cf46c922a92a3b40b92579d4",
   "sites": [
     {
       "id": "canonical",
@@ -247,6 +247,19 @@
           "filterable": true,
           "sortable": true,
           "searchable": "C",
+          "visibility": ["members"]
+        },
+        {
+          "key": "memberPick",
+          "kind": "boolean",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "filterable": true,
           "visibility": ["members"]
         },
         {
@@ -930,7 +943,8 @@
           "item": {
             "kind": "number",
             "format": "int32"
-          }
+          },
+          "filterable": true
         },
         {
           "key": "history",
