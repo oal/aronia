@@ -261,6 +261,13 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
             ORDER BY chain.key LIMIT 1
             """, MapHit, Sql.Text(siteId), Sql.Text(type), Sql.Text(key), Sql.TextArray(chain)).FirstOrDefault(), ct);
 
+    public ValueTask<IReadOnlyList<ValueCountRow>> CountValuesAsync(ValueCountQuery query, CancellationToken ct) =>
+        ReadAsync<IReadOnlyList<ValueCountRow>>(query.Documents.Source, db =>
+        {
+            var (sql, parameters) = QuerySql.CompileCounts(db, query);
+            return db.List(sql, r => new ValueCountRow(r.GetString(0), r.GetInt64(1)), parameters);
+        }, ct);
+
     public ValueTask<DocumentPage> QueryDocumentsAsync(DocumentQuery query, CancellationToken ct) =>
         ReadAsync(query.Source, db =>
         {

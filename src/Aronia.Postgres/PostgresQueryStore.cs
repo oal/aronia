@@ -243,6 +243,37 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         return await PageAsync(page, count, parameters, query.Sort.Count, ct, QuerySql.WalksStackTree(query) ? "SET LOCAL jit = off" : null).ConfigureAwait(false);
     }
 
+    public async ValueTask<IReadOnlyList<ValueCountRow>> CountValuesAsync(ValueCountQuery query, CancellationToken ct)
+    {
+        var (sql, parameters) = QuerySql.CompileCounts(query);
+        try
+        {
+            await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+            // The number of groups is a guess, and a high one would have the statement compiled for longer than it runs.
+            await using (var settings = new NpgsqlCommand("SET LOCAL jit = off", connection, transaction))
+            {
+                await settings.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            var rows = new List<ValueCountRow>();
+            await using (var command = new NpgsqlCommand(sql, connection, transaction))
+            {
+                command.Parameters.AddRange(parameters.ToArray());
+                await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    rows.Add(new ValueCountRow(reader.GetString(0), reader.GetInt64(1)));
+                }
+            }
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+            return rows;
+        }
+        catch (Exception ex) when (Timeout(ex, ct) is { } problem)
+        {
+            throw problem;
+        }
+    }
+
     private async ValueTask<DocumentPage> PageAsync(string page, string? count, IReadOnlyList<NpgsqlParameter> parameters, int sortValues, CancellationToken ct,
         string? prelude = null)
     {

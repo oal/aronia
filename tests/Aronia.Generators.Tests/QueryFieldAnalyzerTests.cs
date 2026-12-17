@@ -27,6 +27,7 @@ public sealed class QueryFieldAnalyzerTests
             [Filterable] public Refs<Person> Authors { get; init; } = [];
             [Filterable] public Ref<Person>? Editor { get; init; }
             [Filterable] public IReadOnlyList<string> Labels { get; init; } = [];
+            [Filterable] public IReadOnlyList<GeoPoint> Stops { get; init; } = [];
             [Filterable, Sortable] public DateOnly? PublishedOn { get; init; }
             [Filterable] public Tone Tone { get; init; }
             [Filterable, Sortable] public string SKU { get; init; } = "";
@@ -123,6 +124,30 @@ public sealed class QueryFieldAnalyzerTests
         ], await RunAsync("""
             site.Query<Article>().Where(a => a.Rank, 3).WhereExists(a => a.Rank).OrderBy(a => a.Featured).OrderByDescending(a => a.Price);
             """, modelApart));
+    }
+
+    [Fact]
+    public async Task Counts_go_by_filterable_references_lists_enums_and_booleans()
+    {
+        Assert.Equal([], await RunAsync("""
+            site.Query<Article>().CountByAsync(a => a.Authors);
+            site.Query<Article>().CountByAsync(a => a.Editor, 10);
+            site.Query<Article>().CountByAsync(a => a.Labels);
+            site.Query<Article>().CountByAsync(a => a.Tone);
+            site.Query<Article>().Where(a => a.Featured, true).CountByAsync(a => a.Featured);
+            """));
+        Assert.Equal(
+        [
+            "ARN0038 Error CountByAsync on 'rank' fails whenever the query is read: it isn't [Filterable] on Article; mark the field [Filterable] [a.Rank]",
+            "ARN0038 Error CountByAsync on 'price' fails whenever the query is read: a decimal field can't be counted by; only ref, refs, list, enum, boolean fields can [a.Price]",
+            "ARN0038 Error CountByAsync on 'publishedOn' fails whenever the query is read: a date field can't be counted by; only ref, refs, list, enum, boolean fields can [a.PublishedOn]",
+            "ARN0038 Error CountByAsync on 'stops' fails whenever the query is read: a list of points can't be counted by [a.Stops]",
+        ], await RunAsync("""
+            site.Query<Article>().CountByAsync(a => a.Rank);
+            site.Query<Article>().CountByAsync(a => a.Price);
+            site.Query<Article>().CountByAsync(a => a.PublishedOn);
+            site.Query<Article>().CountByAsync(a => a.Stops);
+            """));
     }
 
     [Fact]

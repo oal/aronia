@@ -120,60 +120,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         // locale's document.
         foreach (var group in nodes.Where(n => n.Type is not null).GroupBy(n => (n.Locale, UrlLocale: Site.PathsNameLocale ? null : n.ReadLocale)))
         {
-            var chain = Site.FallbackChain(group.Key.Locale);
-            await ReferenceExpander.ExpandAllAsync(Schema, [.. group.Select(n => ((IFieldSet)n.Type!, n.Fields))], async (ids, token) =>
-            {
-                var rows = await LoadReferencedAsync(chain, UrlsIn(group.Key.UrlLocale), ids, token).ConfigureAwait(false);
-                var known = new Dictionary<Guid, ReferencedEntry>();
-                foreach (var row in rows)
-                {
-                    // The document is the same whichever locale's URL the row carries.
-                    loaded[(group.Key.Locale, row.Id)] = row;
-                    if (row.DocumentJson is { } referenced && scope.Reader.Sees(row.Visibility) && JsonNode.Parse(referenced) is JsonObject target)
-                    {
-                        if (target["fields"] is JsonObject targetFields)
-                        {
-                            // A stub's values (an asset's alt) follow the target's field visibility too.
-                            HideFields(Schema.FindType(row.Type), targetFields);
-                        }
-                        known[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)target["sys"]?["title"], row.Url ?? (string?)target["sys"]?["url"], true, target["fields"] as JsonObject,
-                            row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale };
-                        if (row.Visibility != Reader.PublicVisibility)
-                        {
-                            Restricted = true;
-                        }
-                        if (row.AnchorRouteId is { } anchor)
-                        {
-                            // The URL hangs off an anchor: moving the anchor changes it without a publish of the entry.
-                            _tags.Add($"a:{anchor}");
-                        }
-                        if (group.Key.UrlLocale is { } readLocale && row.Locale != readLocale)
-                        {
-                            // A document from another locale than the one read in: its URL is (or may become) the reading
-                            // locale's route, which moves with that locale's routes (a fallback route appearing, the
-                            // reading locale's variant published or hidden), not with a publish of this document, and
-                            // routing purges the entry's tag when it does.
-                            _tags.Add($"e:{row.Id}");
-                        }
-                        if (row.UrlInReadLocale && row.UrlVisibility is { } urlVisibility && urlVisibility != Reader.PublicVisibility)
-                        {
-                            // The URL serves a document only some readers see (they see it, or it wouldn't be here).
-                            Restricted = true;
-                        }
-                        if (Schema.FindType(row.Type) is { IsComponent: true })
-                        {
-                            // A shared component's fields are part of the response, so its changes must purge it.
-                            _tags.Add($"e:{row.Id}");
-                        }
-                    }
-                    else
-                    {
-                        // Not live in the chain, or hidden from this reader: an optional reference comes back null.
-                        known[row.Id] = new ReferencedEntry(row.Id, row.Type, null, null, false, null);
-                    }
-                }
-                return known;
-            }, new ExpandOptions(DropNotLive: true, scope.AssetUrls ?? engine.AssetUrls) { RestrictedAssets = scope.RestrictedAssets }, ct).ConfigureAwait(false);
+            await ExpandAsync([.. group.Select(n => ((IFieldSet)n.Type!, n.Fields))], group.Key.Locale, group.Key.UrlLocale, loaded).ConfigureAwait(false);
         }
 
         // Nested projection, presets, and the references selected for expansion.
@@ -234,6 +181,94 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 sys["requestedLocale"] = node.RequestedLocale;
             }
         }
+    }
+
+    /// <summary>
+    /// Expands the references in several values read in one locale (stubs, links, shared components), keeping the documents
+    /// loaded for them in <paramref name="loaded"/>. With <paramref name="urlLocale"/> (a site with a host per locale),
+    /// URLs are that locale's where it has one.
+    /// </summary>
+    private async ValueTask ExpandAsync(IReadOnlyList<(IFieldSet Set, JsonObject Values)> targets, string locale, string? urlLocale,
+        Dictionary<(string Locale, Guid Id), ReferencedRow> loaded)
+    {
+        var chain = Site.FallbackChain(locale);
+        await ReferenceExpander.ExpandAllAsync(Schema, targets, async (ids, token) =>
+        {
+            var rows = await LoadReferencedAsync(chain, UrlsIn(urlLocale), ids, token).ConfigureAwait(false);
+            var known = new Dictionary<Guid, ReferencedEntry>();
+            foreach (var row in rows)
+            {
+                // The document is the same whichever locale's URL the row carries.
+                loaded[(locale, row.Id)] = row;
+                if (row.DocumentJson is { } referenced && scope.Reader.Sees(row.Visibility) && JsonNode.Parse(referenced) is JsonObject target)
+                {
+                    if (target["fields"] is JsonObject targetFields)
+                    {
+                        // A stub's values (an asset's alt) follow the target's field visibility too.
+                        HideFields(Schema.FindType(row.Type), targetFields);
+                    }
+                    known[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)target["sys"]?["title"], row.Url ?? (string?)target["sys"]?["url"], true, target["fields"] as JsonObject,
+                        row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale };
+                    if (row.Visibility != Reader.PublicVisibility)
+                    {
+                        Restricted = true;
+                    }
+                    if (row.AnchorRouteId is { } anchor)
+                    {
+                        // The URL hangs off an anchor: moving the anchor changes it without a publish of the entry.
+                        _tags.Add($"a:{anchor}");
+                    }
+                    if (urlLocale is { } readLocale && row.Locale != readLocale)
+                    {
+                        // A document from another locale than the one read in: its URL is (or may become) the reading
+                        // locale's route, which moves with that locale's routes (a fallback route appearing, the
+                        // reading locale's variant published or hidden), not with a publish of this document, and
+                        // routing purges the entry's tag when it does.
+                        _tags.Add($"e:{row.Id}");
+                    }
+                    if (row.UrlInReadLocale && row.UrlVisibility is { } urlVisibility && urlVisibility != Reader.PublicVisibility)
+                    {
+                        // The URL serves a document only some readers see (they see it, or it wouldn't be here).
+                        Restricted = true;
+                    }
+                    if (Schema.FindType(row.Type) is { IsComponent: true })
+                    {
+                        // A shared component's fields are part of the response, so its changes must purge it.
+                        _tags.Add($"e:{row.Id}");
+                    }
+                }
+                else
+                {
+                    // Not live in the chain, or hidden from this reader: an optional reference comes back null.
+                    known[row.Id] = new ReferencedEntry(row.Id, row.Type, null, null, false, null);
+                }
+            }
+            return known;
+        }, new ExpandOptions(DropNotLive: true, scope.AssetUrls ?? engine.AssetUrls) { RestrictedAssets = scope.RestrictedAssets }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The stubs a reference field shows in a locale, by target; without those not live there or hidden from the reader.
+    /// Each adds its entry's tag: nothing else in the answer is purged when the target's title or URL changes.
+    /// </summary>
+    public async ValueTask<IReadOnlyDictionary<Guid, JsonObject>> StubsAsync(ContentTypeSchema type, FieldSchema field, IReadOnlyList<Guid> ids, string locale)
+    {
+        var refs = field.Kind == FieldKind.Refs;
+        var values = ids.Select(id => (Id: id, Fields: new JsonObject
+        {
+            [field.Key] = refs ? new JsonArray(new JsonObject { ["id"] = id.ToString() }) : new JsonObject { ["id"] = id.ToString() },
+        })).ToList();
+        await ExpandAsync([.. values.Select(v => ((IFieldSet)type, v.Fields))], locale, Site.PathsNameLocale ? null : locale, []).ConfigureAwait(false);
+        var stubs = new Dictionary<Guid, JsonObject>();
+        foreach (var (id, fields) in values)
+        {
+            if ((refs ? (fields[field.Key] as JsonArray)?.FirstOrDefault() : fields[field.Key]) is JsonObject stub)
+            {
+                stubs[id] = (JsonObject)stub.DeepClone();
+                _tags.Add($"e:{id}");
+            }
+        }
+        return stubs;
     }
 
     /// <summary>

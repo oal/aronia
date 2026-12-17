@@ -343,6 +343,24 @@ internal sealed partial class ReadModel(SchemaRegistry registry, ILogger logger)
         });
     }
 
+    /// <summary>A reference's stub as a reference with the target's title and URL; a count has nothing to include the target with.</summary>
+    public Ref<T> ReadStub<T>(string field, JsonObject stub) where T : IEntry =>
+        FieldJson.Read(StubLevel.Instance, new JsonObject { [field] = stub.DeepClone() }, f => FieldJson.ToRef<T>(f, field)!);
+
+    private sealed class StubLevel : ReadLevel
+    {
+        public static StubLevel Instance { get; } = new();
+
+        public override ReadLevel Inside(string field, string? component) => this;
+
+        public override bool Includes(string field) => false;
+
+        public override object? ReadEntry(string field, string type, JsonObject fields) => null;
+
+        public override NotIncludedException NotIncluded(string field) =>
+            new($"Counting by {PropertyName(field)} reads its targets' Title and Url, not their Entry: read the entries by id (EntriesAsync) for their fields.", [PropertyName(field)]);
+    }
+
     private readonly ConcurrentDictionary<(string What, string Name, string Where), bool> _skipped = new();
 
     /// <summary>Content names something the model no longer has: the read goes on without it, and the log says so once.</summary>

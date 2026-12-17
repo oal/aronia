@@ -378,6 +378,95 @@
         }
       }
     },
+    "/entries/counts": {
+      "get": {
+        "operationId": "entries.counts",
+        "summary": "How many entries have each value of one field: { items: [{ value, count }], more }, the largest counts first, over the entries entries.list has with the same type, locale and where. A reference's value is a stub (title and URL); a target the reader can't see, or that isn't live in the locale, is left out. An entry counts once per value, and one without a value isn't counted.",
+        "parameters": [
+          {
+            "name": "site",
+            "in": "query",
+            "required": false,
+            "description": "The site. Optional when the host serves one site.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": true,
+            "description": "A content type (or several, separated by commas).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "required": true,
+            "description": "The [Filterable] field whose values are counted: a reference, a reference list, a list (each item), an enum or a boolean.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "description": "The locale (the site's default when left out). Entries live only in a fallback locale are served in it.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "required": false,
+            "description": "Filters in bracket syntax on system fields (id, type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale) and [Filterable] fields. Operators: eq, ne, in, nin, gt, gte, lt, lte, exists, contains, startsWith.",
+            "schema": {
+              "type": "object"
+            },
+            "style": "deepObject",
+            "explode": true
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "The most values to return, 1 to 500 (default 50). more says whether others were left out.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK. Carries ETag, Cache-Control, the cache tags (Cache-Tag, configurable) and Aronia-Schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValueCounts"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/entries/{id}": {
       "get": {
         "operationId": "entries.get",
@@ -1976,6 +2065,82 @@
           "meta"
         ]
       },
+      "ValueCounts": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Stub"
+                    },
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "count": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "value",
+                "count"
+              ]
+            }
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "cacheTags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "cacheTags"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "more",
+          "meta"
+        ]
+      },
       "SearchHit": {
         "type": "object",
         "properties": {
@@ -2400,7 +2565,7 @@
       },
       "BatchRequest": {
         "type": "object",
-        "description": "Up to 10 named sub-queries: { name: { kind: { parameters } } }, kind one of resolve, resolveUrl, entries, entry, tree, singleton, routes, search, with the endpoint's parameters (where as JSON, sort as a string or a list).",
+        "description": "Up to 10 named sub-queries: { name: { kind: { parameters } } }, kind one of resolve, resolveUrl, entries, counts, entry, tree, singleton, routes, search, with the endpoint's parameters (where as JSON, sort as a string or a list).",
         "maxProperties": 10,
         "minProperties": 1,
         "additionalProperties": {

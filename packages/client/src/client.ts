@@ -15,6 +15,8 @@ import {
 import {
   canonicalJson,
   compileSelect,
+  type CountableOf,
+  type CountedValue,
   type Select,
   type Selected,
   type SelectInput,
@@ -37,6 +39,7 @@ import type {
   SiteOf,
   Tree,
   TreePage,
+  ValueCounts,
   WhereInput,
 } from "./types.js";
 
@@ -73,6 +76,7 @@ export interface QueryArgs {
     select?: string;
     count?: "exact";
   };
+  counts: { site: string; type: string; by: string; locale?: string; where?: WhereInput; limit?: number };
   entry: { site: string; id: string; locale?: string; select?: string };
   tree: { site: string; root?: string; depth?: number; locale?: string; select?: string; limit?: number; cursor?: string };
   singleton: { site: string; type: string; key?: string; locale?: string; select?: string };
@@ -159,6 +163,16 @@ export function buildRequest(query: Query<unknown>): { path: string; params: Rec
       set(params, "count", count);
       if (where !== undefined) flattenWhere(where, "where", params);
       return { path: "/entries", params };
+    }
+    case "counts": {
+      const { site, type, by, locale, where, limit } = query.args;
+      set(params, "site", site);
+      set(params, "type", type);
+      set(params, "by", by);
+      set(params, "locale", locale);
+      set(params, "limit", limit);
+      if (where !== undefined) flattenWhere(where, "where", params);
+      return { path: "/entries/counts", params };
     }
     case "entry": {
       const { site, id, locale, select } = query.args;
@@ -391,6 +405,15 @@ export interface EntriesOptions<S extends SchemaShape, K, X> extends SiteOption<
   count?: "exact";
 }
 
+export interface CountsOptions<S extends SchemaShape, K> extends SiteOption<S> {
+  /** The locale to count in, as a listing reads it: with a fallback chain, entries only a later locale has count too. */
+  locale?: S["sites"][keyof S["sites"]]["locales"] & string;
+  /** Which entries count: a listing's `where`. */
+  where?: Where<S, K>;
+  /** The most values, 1 to 500 (default 50). */
+  limit?: number;
+}
+
 export interface EntryOptions<S extends SchemaShape, K, X> extends SiteOption<S> {
   /** The entry's type, when known: it types the result and the selection. */
   type?: K;
@@ -489,6 +512,12 @@ export interface QueryBuilder<S extends SchemaShape> {
     type: K | readonly K[],
     options?: EntriesOptions<S, NoInfer<K>, X>,
   ): Query<EntryList<Selected<S, K, X>>, "entries">;
+  /** How many entries have each value of one `[Filterable]` field, the largest counts first (a tag cloud, a menu with numbers). */
+  counts<K extends TypeKeyOf<S>, F extends CountableOf<S, NoInfer<K>>>(
+    type: K | readonly K[],
+    by: F,
+    options?: CountsOptions<S, NoInfer<K>>,
+  ): Query<ValueCounts<CountedValue<S, K, F>>, "counts">;
   /** One entry by id, in the locale (or the first of its fallback chain where it is live). */
   entry<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
     id: string,
@@ -550,6 +579,16 @@ export interface AroniaClient<S extends SchemaShape> {
     type: K | readonly K[],
     options?: EntriesOptions<S, NoInfer<K>, X> & RequestOptions,
   ): Promise<EntryList<Selected<S, K, X>>>;
+  /**
+   * How many entries have each value of one `[Filterable]` reference, list, enum or boolean field, the largest counts
+   * first: `cms.counts("article", "tags")`. A reference's value is a stub with the target's title and URL, so a tag cloud
+   * needs no other read; targets that aren't live in the locale, or that the reader can't see, are left out.
+   */
+  counts<K extends TypeKeyOf<S>, F extends CountableOf<S, NoInfer<K>>>(
+    type: K | readonly K[],
+    by: F,
+    options?: CountsOptions<S, NoInfer<K>> & RequestOptions,
+  ): Promise<ValueCounts<CountedValue<S, K, F>>>;
   entry<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
     id: string,
     options?: EntryOptions<S, K, X> & RequestOptions,
@@ -773,6 +812,11 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
         kind: "entries",
         args: args<QueryArgs["entries"]>({ site: siteFor(options?.site), type: types.join(","), select: select(types, options?.select) }, options, ["select"]),
       };
+    },
+    counts(type, by, options) {
+      const types: string[] = typeof type === "string" ? [type] : [...(type as readonly string[])];
+      if (types.length === 0) throw new TypeError("counts needs at least one type.");
+      return { kind: "counts", args: args<QueryArgs["counts"]>({ site: siteFor(options?.site), type: types.join(","), by }, options) };
     },
     entry(id, options) {
       const types = options?.type !== undefined ? [options.type] : allTypes();
@@ -1059,6 +1103,9 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
     },
     entries(type, options) {
       return run(q.entries(type, options), options);
+    },
+    counts(type, by, options) {
+      return run(q.counts(type, by, options), options);
     },
     entry(id, options) {
       return run(q.entry(id, options), options);

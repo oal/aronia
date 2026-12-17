@@ -434,6 +434,15 @@ export interface EntryList<E> {
   total?: number;
 }
 
+/**
+ * `counts`: how many entries have each value of a field, the largest counts first. `more` says that values were left out
+ * at the limit.
+ */
+export interface ValueCounts<V> {
+  items: { value: V; count: number }[];
+  more: boolean;
+}
+
 /** A search result page: entries, best match first, each with `meta.snippet` when the search asked for snippets. */
 export interface SearchList<E> {
   items: SearchHit<E>[];

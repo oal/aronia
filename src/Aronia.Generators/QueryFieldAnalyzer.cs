@@ -10,7 +10,7 @@ using Microsoft.CodeAnalysis.Operations;
 namespace Aronia.Generators;
 
 /// <summary>
-/// Checks a <c>SiteQuery&lt;T&gt;</c>'s filters and sorts on a field (docs/spec/04-schema.md#analyzers): the field must be
+/// Checks a <c>SiteQuery&lt;T&gt;</c>'s filters, sorts and counts on a field (docs/spec/04-schema.md#analyzers): the field must be
 /// <c>[Filterable]</c> (or <c>[Sortable]</c>, not a decimal) and take the operator, as <c>QueryPlan</c> requires when the
 /// list is read. For an interface, the types that implement it count: a query fails when a type every site has refuses the
 /// field, or every type does (a type with <c>[AllowedIn]</c> is queried only in its sites, which the build doesn't know).
@@ -20,8 +20,14 @@ namespace Aronia.Generators;
 public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
 {
     public static readonly DiagnosticDescriptor FieldRefused = new(
-        "ARN0038", "A query filters or sorts on a field the engine refuses", "{0} on '{1}' fails whenever the query is read: {2}",
+        "ARN0038", "A query filters, sorts or counts on a field the engine refuses", "{0} on '{1}' fails whenever the query is read: {2}",
         "Aronia.Reading", DiagnosticSeverity.Error, true);
+
+    /// <summary>What <c>CountByAsync</c> is here, beside the operators.</summary>
+    private const string CountBy = "countBy";
+
+    /// <summary>The kinds a count goes by, as <c>QueryParser.ParseCountBy</c> has them.</summary>
+    private static readonly string[] Countable = { "ref", "refs", "list", "enum", "boolean" };
 
     private static readonly string[] Scalar = { "eq", "ne", "in", "nin", "gt", "gte", "lt", "lte", "exists" };
 
@@ -87,6 +93,9 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
                 break;
             case "WhereExists":
                 op = "exists";
+                break;
+            case "CountByAsync":
+                op = CountBy;
                 break;
             case "OrderBy" or "OrderByDescending":
                 op = null;
@@ -170,6 +179,14 @@ public sealed class QueryFieldAnalyzer : DiagnosticAnalyzer
             return null;
         }
         var kind = KindOf(property.Type);
+        if (op == CountBy)
+        {
+            if (kind == "list" && property.Type is INamedTypeSymbol { TypeArguments: { Length: 1 } items } && KindOf(items[0]) == "geo")
+            {
+                return "a list of points can't be counted by";
+            }
+            return Countable.Contains(kind) ? null : $"a {kind} field can't be counted by; only {string.Join(", ", Countable)} fields can";
+        }
         var operators = OperatorsOf(kind);
         return operators.Contains(op) ? null
             : $"a {kind} field doesn't take '{op}'" + (operators.Length == 0 ? "" : $"; its operators: {string.Join(", ", operators)}");

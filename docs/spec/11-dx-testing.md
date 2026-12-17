@@ -51,8 +51,7 @@ Example/
   - In the template, `starters/blog/` holds the files that differ and is laid over the rest, which the two share (the AppHost, `Program.cs`,
     the configuration, the event handler); conditions on `blog` mark the few differing lines in shared files. Its `web/` and `web-astro/` go
     over the minimal front ends, `web-shared/` over both, and the stylesheet and font are kept once, in the Razor host's `wwwroot/`.
-  - The tag cloud asks for one count per tag (`WithTotal()`), since the engine has no count by field (#118). It is on the front page and the
-    search page only, so other pages don't pay for it.
+  - The tag cloud is one [count](06-api.md#counts) of the posts by tag. It is on the front page and the search page.
   - The seed's photos are CC0; `seed/files/CREDITS.md` names their sources. The font, Instrument Sans, is under the Open Font License,
     whose text is beside it.
   - A project whose name ends in one of the model's types (`Acme.Post`, `Acme.Tag`, `Category`, `Page`) doesn't compile, as its namespace
