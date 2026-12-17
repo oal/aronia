@@ -43,6 +43,16 @@ public sealed record EntryPage<T>(IReadOnlyList<EntryRead<T>> Items, string? Nex
     public int? Total { get; init; }
 }
 
+/// <summary>How many entries have a value.</summary>
+/// <param name="Value">The value: for a reference, one with the target's <see cref="Ref{T}.Title"/> and <see cref="Ref{T}.Url"/>.</param>
+/// <param name="Count">How many of the query's entries have it.</param>
+public sealed record ValueCount<TValue>(TValue Value, int Count);
+
+/// <summary>What <c>CountByAsync</c> reads.</summary>
+/// <param name="Items">The values, the largest counts first.</param>
+/// <param name="More">Whether there are values beyond the limit, with counts no larger than the last one's.</param>
+public sealed record ValueCounts<TValue>(IReadOnlyList<ValueCount<TValue>> Items, bool More);
+
 /// <summary>
 /// A list of a site's entries. It says no more than the query engine can do: filters on <c>[Filterable]</c> fields, sorts
 /// on <c>[Sortable]</c> ones, each field with its kind's operators, and the engine's limits; anything else is refused with
@@ -169,19 +179,16 @@ public sealed class SiteQuery<T> where T : class
     /// <summary>Reads the entries, and where the next page starts.</summary>
     public async Task<EntryPage<T>> ToPageAsync(CancellationToken cancellationToken = default)
     {
-        // A type a pending schema plan hasn't made yet has no entries to read.
-        var types = _types.Select(t => (Type: t, Key: _reader.Model.ReadKey(t))).Where(t => t.Key is not null).ToList();
+        var types = Types();
         if (types.Count == 0)
         {
             _reader.TrackList(_types);
             return new EntryPage<T>([], null) { Total = _total ? 0 : null };
         }
-        string Key(string key, bool system) => system ? key : _types.Select(t => t.FindField(key) is { } f ? _reader.Model.ReadKey(t, f) : null).FirstOrDefault(k => k is not null) ?? key;
-        var where = _where.Select(w => new JsonObject { [Key(w.Key, w.System)] = new JsonObject { [w.Operator] = w.Operand?.DeepClone() } }).ToList();
         var request = new EntriesRequest
         {
-            Type = string.Join(",", types.Select(t => t.Key)),
-            Where = where.Count switch { 0 => null, 1 => where[0], _ => new JsonObject { ["and"] = new JsonArray([.. where]) } },
+            Type = string.Join(",", types),
+            Where = WhereOf(),
             Sort = _sort.Count == 0 ? null : string.Join(",", _sort.Select(s => (s.Descending ? "-" : "") + Key(s.Key, s.System))),
             Limit = _limit,
             Cursor = _cursor,
@@ -195,6 +202,83 @@ public sealed class SiteQuery<T> where T : class
         {
             _reader.TrackList(_types);
         }
+    }
+
+    /// <summary>
+    /// How many of the query's entries have each target of a reference list, the largest counts first:
+    /// <c>.CountByAsync(p =&gt; p.Tags)</c>, for a tag cloud or a menu with numbers. The filters hold; the sort, <see cref="Take"/>,
+    /// <see cref="After"/> and <see cref="Include"/> don't count. Targets the reader can't see, or that aren't live in the
+    /// locale, are left out. It reads every entry the query matches, in one query.
+    /// </summary>
+    /// <param name="field">A <c>[Filterable]</c> field.</param>
+    /// <param name="limit">The most values: 1 to the Query API's largest page (500). Null reads its default page (50).</param>
+    /// <param name="cancellationToken">Stops the read.</param>
+    public Task<ValueCounts<Ref<TTarget>>> CountByAsync<TTarget>(Expression<Func<T, Refs<TTarget>>> field, int? limit = null, CancellationToken cancellationToken = default)
+        where TTarget : IEntry => CountAsync(PlanValues.KeyOf(field), limit, ReadReference<TTarget>, cancellationToken);
+
+    /// <summary>How many of the query's entries have each target of a reference, the largest counts first: <c>.CountByAsync(p =&gt; p.Category)</c>.</summary>
+    /// <inheritdoc cref="CountByAsync{TTarget}(Expression{Func{T, Refs{TTarget}}}, int?, CancellationToken)"/>
+    public Task<ValueCounts<Ref<TTarget>>> CountByAsync<TTarget>(Expression<Func<T, Ref<TTarget>?>> field, int? limit = null, CancellationToken cancellationToken = default)
+        where TTarget : IEntry => CountAsync(PlanValues.KeyOf(field), limit, ReadReference<TTarget>, cancellationToken);
+
+    /// <summary>How many of the query's entries have each item of a list, the largest counts first. An entry counts once per item.</summary>
+    /// <inheritdoc cref="CountByAsync{TTarget}(Expression{Func{T, Refs{TTarget}}}, int?, CancellationToken)"/>
+    public Task<ValueCounts<TItem>> CountByAsync<TItem>(Expression<Func<T, IReadOnlyList<TItem>>> field, int? limit = null, CancellationToken cancellationToken = default)
+        where TItem : notnull => CountAsync(PlanValues.KeyOf(field), limit, ReadValue<TItem>, cancellationToken);
+
+    /// <summary>How many of the query's entries have each value of an enum or boolean, the largest counts first.</summary>
+    /// <inheritdoc cref="CountByAsync{TTarget}(Expression{Func{T, Refs{TTarget}}}, int?, CancellationToken)"/>
+    public Task<ValueCounts<TValue>> CountByAsync<TValue>(Expression<Func<T, TValue>> field, int? limit = null, CancellationToken cancellationToken = default)
+        where TValue : struct => CountAsync(PlanValues.KeyOf(field), limit, ReadValue<TValue>, cancellationToken);
+
+    /// <summary>How many of the query's entries have each value of an optional enum or boolean, the largest counts first; those without one aren't counted.</summary>
+    /// <inheritdoc cref="CountByAsync{TTarget}(Expression{Func{T, Refs{TTarget}}}, int?, CancellationToken)"/>
+    public Task<ValueCounts<TValue>> CountByAsync<TValue>(Expression<Func<T, TValue?>> field, int? limit = null, CancellationToken cancellationToken = default)
+        where TValue : struct => CountAsync(PlanValues.KeyOf(field), limit, ReadValue<TValue>, cancellationToken);
+
+    private async Task<ValueCounts<TValue>> CountAsync<TValue>(string field, int? limit, Func<string, JsonNode, (bool Known, TValue Value)> read, CancellationToken cancellationToken)
+        where TValue : notnull
+    {
+        try
+        {
+            // A field a pending schema plan hasn't made yet has no values to count.
+            if (Types() is not { Count: > 0 } types || (_types.Any(t => t.FindField(field) is not null) && !_types.Any(t => t.FindField(field) is { } f && _reader.Model.ReadKey(t, f) is not null)))
+            {
+                return new ValueCounts<TValue>([], false);
+            }
+            var body = await _reader.CountsAsync(new CountsRequest { Type = string.Join(",", types), By = Key(field, false), Where = WhereOf(), Limit = limit }, cancellationToken).ConfigureAwait(false);
+            var items = new List<ValueCount<TValue>>();
+            foreach (var item in body["items"]!.AsArray())
+            {
+                // Content may still hold a member the code's enum no longer has: a typed read leaves it out.
+                if (read(field, item!["value"]!) is (true, var value))
+                {
+                    items.Add(new ValueCount<TValue>(value, (int)(long)item["count"]!));
+                }
+            }
+            return new ValueCounts<TValue>(items, (bool)body["more"]!);
+        }
+        finally
+        {
+            _reader.TrackList(_types);
+        }
+    }
+
+    private (bool Known, Ref<TTarget> Value) ReadReference<TTarget>(string field, JsonNode value) where TTarget : IEntry => (true, _reader.Model.ReadStub<TTarget>(field, (JsonObject)value));
+
+    private static (bool Known, TValue Value) ReadValue<TValue>(string field, JsonNode value) where TValue : notnull =>
+        PlanValues.TryRead(value, out TValue? read) ? (true, read!) : (false, default!);
+
+    /// <summary>The keys the engine reads the types by; none for a type a pending schema plan hasn't made yet, which has no entries to read.</summary>
+    private List<string> Types() => [.. _types.Select(_reader.Model.ReadKey).OfType<string>()];
+
+    private string Key(string key, bool system) =>
+        system ? key : _types.Select(t => t.FindField(key) is { } f ? _reader.Model.ReadKey(t, f) : null).FirstOrDefault(k => k is not null) ?? key;
+
+    private JsonObject? WhereOf()
+    {
+        var where = _where.Select(w => new JsonObject { [Key(w.Key, w.System)] = new JsonObject { [w.Operator] = w.Operand?.DeepClone() } }).ToList();
+        return where.Count switch { 0 => null, 1 => where[0], _ => new JsonObject { ["and"] = new JsonArray([.. where]) } };
     }
 
     private SiteQuery<T> Add(string key, bool system, Is comparison, object? value)

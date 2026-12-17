@@ -232,6 +232,33 @@ public static class PlanValues
         _ => throw new NotSupportedException($"A {value.GetType().Name} can't be set on its own; use Replace with the whole entry."),
     };
 
+    /// <summary>A scalar's wire form (<see cref="ToJson"/>) as <typeparamref name="T"/>; false for an enum member <typeparamref name="T"/> doesn't have.</summary>
+    internal static bool TryRead<T>(JsonNode value, [MaybeNullWhen(false)] out T read)
+    {
+        object? result = null;
+        if (typeof(T).IsEnum)
+        {
+            var key = value.GetValue<string>();
+            result = Enum.GetNames(typeof(T)).Select(name => (Enum)Enum.Parse(typeof(T), name)).FirstOrDefault(member => EnumKey(member) == key);
+        }
+        else
+        {
+            result = typeof(T) == typeof(string) ? FieldJson.ItemString(value)
+                : typeof(T) == typeof(bool) ? FieldJson.ItemBoolean(value)
+                : typeof(T) == typeof(int) ? FieldJson.ItemInt32(value)
+                : typeof(T) == typeof(long) ? FieldJson.ItemInt64(value)
+                : typeof(T) == typeof(double) ? FieldJson.ItemDouble(value)
+                : typeof(T) == typeof(decimal) ? FieldJson.ItemDecimal(value)
+                : typeof(T) == typeof(DateOnly) ? FieldJson.ItemDate(value)
+                : typeof(T) == typeof(TimeOnly) ? FieldJson.ItemTime(value)
+                : typeof(T) == typeof(DateTimeOffset) ? FieldJson.ItemInstant(value)
+                : typeof(T) == typeof(Slug) ? new Slug(FieldJson.ItemString(value))
+                : throw new NotSupportedException($"Values can't be read as {typeof(T).Name}.");
+        }
+        read = result is null ? default : (T)result;
+        return result is not null;
+    }
+
     /// <summary>An enum member's key, by the manifest's rule: its <c>[EnumKey]</c>, else its name in camelCase.</summary>
     [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Trimming keeps the fields of an enum type that is used.")]
     private static string EnumKey(Enum member)

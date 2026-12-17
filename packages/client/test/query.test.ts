@@ -30,6 +30,7 @@ import {
   type RefStub,
   type Tree,
   type TreePage,
+  type ValueCounts,
 } from "../src/index.js";
 import type { ComponentLike, RichText } from "@aronia-cms/richtext";
 
@@ -250,6 +251,40 @@ describe("component selects", () => {
   it("refuses component types the field doesn't allow, and rich text without components, at runtime", () => {
     expect(() => compileSelect(schema, ["article"], { sections: { faq: true } })).toThrow(/faq isn't a component type/);
     expect(() => compileSelect(schema, ["article"], { note: { quote: true } })).toThrow(/embeds no components/);
+  });
+});
+
+describe("counts by a field's values", () => {
+  it("asks for the counts with the listing's where, typed by the field", async () => {
+    const tag = { id: "t1", type: "tag", sys: { title: "Hiking", url: null, locale: "en" } };
+    const { impl, calls } = fakeFetch([() => json({ items: [{ value: tag, count: 12 }], more: false, meta: { cacheTags: ["l:main:article:en", "l:main:tag:en", "e:t1"] } })]);
+    const tags = createTagCollector();
+    const counted = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl }).withTags(tags);
+
+    const cloud = await counted.counts("article", "tags", { locale: "en", limit: 100, where: { publishedOn: { gte: "2027-01-01" } } });
+
+    const url = new URL(calls[0]!.url);
+    expect(url.pathname).toBe("/api/query/v1/entries/counts");
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ site: "main", type: "article", by: "tags", locale: "en", limit: "100", "where[publishedOn][gte]": "2027-01-01" });
+    expect(cloud.items[0]!.value.sys.title).toBe("Hiking");
+    expect(tags.tags).toContain("e:t1");
+    expectTypeOf(cloud).toEqualTypeOf<ValueCounts<RefStub<"tag">>>();
+  });
+
+  it("counts by references, lists, enums and booleans only", () => {
+    const kinds = cms.q.counts("article", "kind");
+    expect(kinds).toMatchObject({ kind: "counts", args: { site: "main", type: "article", by: "kind" } });
+    expectTypeOf<NonNullable<typeof kinds.__result>>().toEqualTypeOf<ValueCounts<ArticleKind>>();
+    const authors = cms.q.counts("article", "author");
+    expectTypeOf<NonNullable<typeof authors.__result>>().toEqualTypeOf<ValueCounts<RefStub<"author">>>();
+    // @ts-expect-error: a date's values make no groups
+    cms.q.counts("article", "publishedOn");
+    // @ts-expect-error: heading isn't [Filterable]
+    cms.q.counts("article", "heading");
+    // @ts-expect-error: kind is in article only
+    cms.q.counts(["article", "landingPage"], "kind");
+    // @ts-expect-error: every type needs the field
+    expect(() => cms.q.counts([], "kind")).toThrow(TypeError);
   });
 });
 

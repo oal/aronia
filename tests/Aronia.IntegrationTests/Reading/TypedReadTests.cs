@@ -66,7 +66,7 @@ public sealed class TypedReadTests : IDisposable
                 { "create": "byline", "key": "shared", "fields": { "text": "Shared", "person": { "$key": "nora" } } },
                 { "create": "gallery", "key": "home", "site": "main", "locale": "en", "fields": { "slug": "home", "heading": "Home", "curator": { "$key": "nora" } } },
                 { "create": "essay", "key": "ridge", "site": "main", "parent": { "$key": "home" }, "locale": "en", "fields": {
-                    "slug": "ridge", "heading": "The ridge", "summary": "A long day.", "note": "Bring a map.", "kind": "guide", "publishedOn": "2027-03-02",
+                    "slug": "ridge", "heading": "The ridge", "pinned": true, "summary": "A long day.", "note": "Bring a map.", "kind": "guide", "publishedOn": "2027-03-02",
                     "author": { "$key": "kari" }, "editor": { "$key": "nora" }, "topics": [ { "$key": "hiking" }, { "$key": "camping" } ],
                     "related": { "$key": "home" }, "hero": { "$key": "photo" }, "credits": { "publisher": { "$key": "press" } },
                     "more": { "kind": "internal", "ref": { "$key": "home" }, "query": "a=1", "anchor": "top" },
@@ -487,6 +487,49 @@ public sealed class TypedReadTests : IDisposable
     }
 
     [Fact]
+    public async Task Counts_by_a_fields_values_are_the_query_apis_with_the_values_types()
+    {
+        await using var host = await StartAsync();
+
+        async Task<ValueCounts<TValue>> Counts<TValue>(Func<SiteQuery<Essay>, Task<ValueCounts<TValue>>> count, string query)
+        {
+            var site = await OpenAsync(host);
+            var rest = (await host.Query.GetJson("entries/counts?site=main&type=essay&" + query)).Expect(HttpStatusCode.OK);
+            var typed = await count(site.Query<Essay>());
+            Assert.Equal(rest.Json["items"]!.AsArray().Select(i => (int)i!["count"]!), typed.Items.Select(i => i.Count));
+            Assert.Equal((bool)rest.Json["more"]!, typed.More);
+            AssertSameTags(rest, site);
+            return typed;
+        }
+
+        var topics = await Counts(q => q.CountByAsync(e => e.Topics, cancellationToken: Ct), "by=topics");
+        Assert.Equal([("Hiking", Id("hiking"), 2), ("Camping", Id("camping"), 1)], topics.Items.Select(i => (i.Value.Title, i.Value.Id, i.Count)));
+        // The target's fields aren't read with a count, and the reference says so.
+        Assert.Contains("Topics", Assert.Throws<NotIncludedException>(() => topics.Items[0].Value.Entry).Message);
+
+        var kinds = await Counts(q => q.CountByAsync(e => e.Kind, cancellationToken: Ct), "by=kind");
+        Assert.Equal([new(EssayKind.Guide, 2), new(EssayKind.Story, 1)], kinds.Items);
+        var authors = await Counts(q => q.CountByAsync(e => e.Author, limit: 1, Ct), "by=author&limit=1");
+        Assert.Equal(("Nora", 2), (Assert.Single(authors.Items).Value.Title, authors.Items[0].Count));
+        Assert.True(authors.More);
+        // Entries without a value aren't counted, and the query's filters hold.
+        Assert.Equal(["Nora"], (await Counts(q => q.CountByAsync(e => e.Editor, cancellationToken: Ct), "by=editor")).Items.Select(i => i.Value.Title));
+        var stories = await Counts(q => q.Where(e => e.Kind, EssayKind.Guide).CountByAsync(e => e.Author, cancellationToken: Ct), "by=author&where[kind]=guide");
+        Assert.Equal([1, 1], stories.Items.Select(i => i.Count));
+
+        var reader = await OpenAsync(host);
+        await Assert.ThrowsAsync<ProblemException>(() => reader.Query<Essay>().CountByAsync(e => e.Kind, limit: 501, Ct));
+
+        // A field the reader doesn't get isn't counted for them either, and for who does, the answer is theirs alone.
+        (await host.Query.GetJson("entries/counts?site=main&type=essay&by=pinned")).Problem(HttpStatusCode.BadRequest, "usage", "fieldHidden");
+        await Assert.ThrowsAsync<ProblemException>(() => reader.Query<Essay>().CountByAsync(e => e.Pinned, cancellationToken: Ct));
+        Assert.False(reader.Personal);
+        var signedIn = await OpenAsync(host, new ReadRequest { VisitorGroups = [] });
+        Assert.Equal([new(true, 1)], (await signedIn.Query<Essay>().CountByAsync(e => e.Pinned, cancellationToken: Ct)).Items);
+        Assert.True(signedIn.Personal);
+    }
+
+    [Fact]
     public async Task A_list_filters_on_the_entries_ids_as_the_query_api_does()
     {
         await using var host = await StartAsync();
@@ -741,6 +784,8 @@ public sealed class TypedReadTests : IDisposable
             var guides = await site.Query<Essay>().Where(e => e.PublishedOn, Is.AtMost, new DateOnly(2027, 3, 2)).OrderByDescending(e => e.PublishedOn).ToListAsync(Ct);
             Assert.Equal(["The ridge", "The valley"], guides.Select(g => g.Title));
             Assert.Throws<NotIncludedException>(() => guides[0].Entry.Author.Entry);
+            var byAuthor = await site.Query<Essay>().CountByAsync(e => e.Author, cancellationToken: Ct);
+            Assert.Equal([("Nora", 2), ("Kari", 1)], byAuthor.Items.Select(i => (i.Value.Title!, i.Count)));
         }
         finally
         {

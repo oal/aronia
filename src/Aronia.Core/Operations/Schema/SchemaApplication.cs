@@ -589,7 +589,7 @@ internal static class SchemaApplication
         {
             var locales = site is not null ? ctx.Schema.FindSite(site)?.Locales ?? [] : ctx.Schema.Sites.SelectMany(s => s.Locales);
             Visibilities.Emit(ctx, row.EntryId, row.Type, site, null, row.Visibility, effective,
-                Visibilities.Tags(row.EntryId, row.Type, site, type?.IsPage == true, locales, referrers[row.EntryId]));
+                Visibilities.Tags(ctx.Schema, row.EntryId, row.Type, site, type?.IsPage == true, locales, referrers[row.EntryId]));
         }
         // The pages under them, all at once so a page of the type under another one reads its parent's new value.
         foreach (var site in changed.Where(c => type?.IsTreePage == true).GroupBy(c => c.Site))

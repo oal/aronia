@@ -1052,6 +1052,9 @@ public interface IQueryStore
     /// <summary>A listing: the query engine's plan compiled to one SQL query (and one more with <c>count</c>).</summary>
     ValueTask<Query.DocumentPage> QueryDocumentsAsync(Query.DocumentQuery query, CancellationToken cancellationToken);
 
+    /// <summary>How many of a listing's entries have each value of a field, the largest counts first (one more than the limit).</summary>
+    ValueTask<IReadOnlyList<Query.ValueCountRow>> CountValuesAsync(Query.ValueCountQuery query, CancellationToken cancellationToken);
+
     /// <summary>
     /// The entries whose published canonical routes in a site hang off the given anchor rows (a mount or a reference
     /// prefix): what the change feed reports when an anchor moves, since their URLs moved with it. In id order, after

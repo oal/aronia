@@ -946,6 +946,7 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
 | `GET /sites/{site}/resolve?path=/en/news/hello[&locale=]` (or `GET /resolve?url=https://…` to pick the site by host) | **The catch-all route.** Returns `{ kind: "entry", entry, route, breadcrumbs }` or `{ kind: "redirect", location, status }`; a missing route is a 404 problem. `locale` names the locale the path is in: required on a site with a host per locale (`usage`/`missingLocale` without it, since every locale's root is `/`), elsewhere the locale looked in (the path's prefix says it otherwise). A redirect to a path carries `locale` (the locale the path is in), and a page served from its fallback's content `route.canonical` with `route.canonicalLocale`, so a front end puts each on its locale's origin. `breadcrumbs` lists the ancestors' stubs (title and URL) from the tree, or from the anchor for anchored routes. `kind` is an explicit, typed discriminant, so frameworks branch on it. Redirects are returned, not followed, because the front end owns the HTTP response. |
 | `GET /entries/{id}?site=&locale=&select=` | One entry |
 | `GET /entries?site=&type=&locale=&where=&sort=&limit=&cursor=&select=&count=` | Listings |
+| `GET /entries/counts?site=&type=&by=&locale=&where=&limit=` | How many entries have each value of one field ([below](#counts)) |
 | `GET /sites/{site}/tree?root=&depth=&limit=&cursor=&select=` | Navigation trees, a page of a depth-first walk at a time |
 | `GET /sites/{site}/singletons/{type}?locale=&select=` | Settings, header, footer |
 | `GET /sites/{site}/routes?locale=&limit=&cursor=` | Every route with `lastModified` and `alternates`, a sitemap feed for sitemaps and static builds |
@@ -1154,6 +1155,48 @@ restart with new configuration; so may an alias's redirect from `resolve?url=`, 
 The client keeps a `site()` or `sites()` answer for 60 seconds itself. The client reads it with `cms.site()` and `cms.sites()`
 ([07](07-frontend.md#seo-and-i18n-helpers)).
 
+### Counts
+
+`GET /entries/counts?site=main&type=article&by=tags` says how many entries have each value of one field, for a tag cloud
+or a category menu with numbers, in one query:
+
+```json
+{
+  "items": [
+    { "value": { "id": "0195…", "type": "tag", "sys": { "title": "Hiking", "url": "/tags/hiking", "locale": "en" } }, "count": 12 },
+    { "value": { "id": "0195…", "type": "tag", "sys": { "title": "Camping", "url": "/tags/camping", "locale": "en" } }, "count": 3 }
+  ],
+  "more": false,
+  "meta": { "cacheTags": ["e:0195…", "l:main:article:en", "l:main:tag:en"] }
+}
+```
+
+- **What is counted** is what `GET /entries` lists with the same `site`, `type` (one or several, required), `locale` and
+  `where`: each count is the `total` of that listing filtered on the value. An entry counts once for each of its values, so
+  the counts of a list add up to more than the entries, and one without a value isn't counted.
+- **`by`** (required) is one `[Filterable]` field, of the same kind in every queried type: a reference, a reference list, a
+  list (by item, except of points), an enum or a boolean. Other kinds are `usage`/`notFilterable`, and a field whose visibility doesn't
+  admit the reader is `usage`/`fieldHidden`, as in `where`.
+- **A reference's value** is the target's stub, in the requested locale or its fallback. A target that isn't live there or
+  that the reader isn't admitted to is left out before `limit` applies, its id included.
+- **Order:** the largest counts first, then by the value's JSON text (a reference's by id). `limit` is 1–500 (default 50), and `more` says whether values were left
+  out. There are no pages: a listing with `where` reads the entries of a value.
+- **Cache tags** are the listing's, and for a reference also the target types' listings and `e:{id}` for each target shown, so a
+  renamed or unpublished tag purges the answer.
+- **Cost:** it reads every entry the query matches, as `count=exact` does, with no index to shorten it. That suits some
+  thousands of entries on any page; on a type with a hundred thousand, keep it behind a cache.
+- In a `batch` it is the `counts` kind, with the same parameters. GraphQL has no counts yet.
+
+Against the sample site:
+
+```http aronia-test
+GET /api/query/v1/entries/counts?site=main&type=article&by=tags&limit=3
+# => 200 "count":
+
+GET /api/query/v1/entries/counts?site=main&type=article&by=heading
+# => 400 "reason":"notFilterable"
+```
+
 ### Trees
 
 `GET /sites/{site}/tree` pages through a depth-first walk of the site's tree in a locale, so navigation of any size
@@ -1265,8 +1308,8 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   a stack's tree as it does the published one ([Trees](#trees)).
 - **Batch:** `GET /batch?q=<json>` (the batch as JSON with object keys sorted and no insignificant whitespace, so equal
   batches share a cache entry) and `POST /batch` (the same JSON as the body; never stored by shared caches). Up to 10
-  sub-queries, each `{ "name": { "kind": { parameters } } }` with a kind of `resolve`, `resolveUrl`, `entries`, `entry`, `tree`,
-  `singleton`, `routes` or `search` and the endpoint's parameters (`site` per sub-query, `where` as JSON, `sort` as a
+  sub-queries, each `{ "name": { "kind": { parameters } } }` with a kind of `resolve`, `resolveUrl`, `entries`, `counts`, `entry`,
+  `tree`, `singleton`, `routes` or `search` and the endpoint's parameters (`site` per sub-query, `where` as JSON, `sort` as a
   string or a list, `count: "exact"` or `true`). Names are letters, digits, `-` and `_`, and not `meta`. Each name holds
   exactly what its endpoint returns (its body with its own `meta.cacheTags`, or its problem without a `traceId`); an
   unknown kind or parameter fails that sub-query only. The response's `meta.cacheTags` and tag header are the sorted

@@ -207,6 +207,8 @@ public sealed partial class VisibilitySweepTests : IDisposable
             await Get($"entries?site=main&type={type}&limit=100");
         }
         await Get("entries?site=main&limit=100&where[updatedAt][gte]=2000-01-01");
+        await Get("entries/counts?site=main&type=article&by=author");
+        await Get("entries/counts?site=main&type=article&by=tags");
         foreach (var id in new[] { w.Article, w.Home, w.DraftOnly, w.CreatedInB, w.Retired, w.UnpublishedAsset, w.PublishedAsset, w.MembersOnly, w.MembersImage })
         {
             await Get($"entries/{id}?site=main");

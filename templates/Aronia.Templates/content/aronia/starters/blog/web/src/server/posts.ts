@@ -1,4 +1,4 @@
-import { MAX_BATCH, unwrap, type AroniaClient, type Selected } from "@aronia-cms/client";
+import type { AroniaClient, Selected } from "@aronia-cms/client";
 import type { Schema } from "../aronia.gen";
 
 /** What a post shows in a list. Only these fields are read: `select` narrows the answer and its type. */
@@ -21,21 +21,12 @@ export async function newestPosts(client: AroniaClient<Schema>, { where, limit, 
   return { items, next };
 }
 
-/** The tags in use, each with how many posts have it. */
+/** The 50 most used tags, in alphabetical order, each with how many posts have it. One query counts them all. */
 export async function countTags(client: AroniaClient<Schema>) {
-  const { items } = await client.entries("tag", { sort: ["title"], limit: 50, select: { label: true } });
-  const counted = [];
-  // One count per tag, as many to a request as a batch holds.
-  for (let start = 0; start < items.length; start += MAX_BATCH) {
-    const tags = items.slice(start, start + MAX_BATCH);
-    const counts = await client.batch(
-      Object.fromEntries(
-        tags.map((tag, i) => [`tag${i}`, client.q.entries("post", { where: { tags: { contains: tag.id } }, select: { heading: true }, limit: 1, count: "exact" })]),
-      ),
-    );
-    counted.push(...tags.map((tag, i) => ({ tag, count: unwrap(counts[`tag${i}`]!).total ?? 0 })));
-  }
-  return counted.filter(({ count }) => count > 0);
+  const { items } = await client.counts("post", "tags");
+  return items
+    .map(({ value, count }) => ({ tag: value, count }))
+    .sort((a, b) => (a.tag.sys.title ?? "").localeCompare(b.tag.sys.title ?? ""));
 }
 
 export type CountedTag = Awaited<ReturnType<typeof countTags>>[number];

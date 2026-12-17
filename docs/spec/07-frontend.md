@@ -238,7 +238,7 @@ and `AroniaError` (with the failed response's `cacheTags`; a 200 whose body isn'
 The default site is the schema's only site.
 
 **As built (M5-A): the typed query builder.** `cms.q` builds descriptors for every kind: `resolve(path)`,
-`entries(type)`, `entry(id, { type })`, `tree()`, `singleton(type, { key })`, `routes()`, `search(q, { type })`,
+`entries(type)`, `counts(type, field)`, `entry(id, { type })`, `tree()`, `singleton(type, { key })`, `routes()`, `search(q, { type })`,
 `feed()` and `batch({ name: query })`; `cms.resolve`, `cms.entries` … send them, and `cms.pages(query)` iterates a
 paged listing, search, routes or a tree by `next`. `q.tree()` (sent alone or in a batch) is one page of the tree's walk
 (`{ items, next, meta: { treeVersion } }`, each item typed with `depth` and `hasChildren`); `cms.tree()` walks every
@@ -268,6 +268,10 @@ generated `Schema`, with no `any`:
   members, ids for references), the system fields (`id` with `eq ne in nin`, `type`, `locale`, `parent`, `ancestor`, the
   timestamps) and
   `and`/`or`/`not`. `sort` takes `[Sortable]` and system fields, `-` for descending. `locale` is one of the schema's.
+- `counts` is how many entries have each value of a field ([06](06-api.md#counts)): `cms.counts("article", "tags", { where,
+  limit })` is `{ items: [{ value, count }], more }`. The field is a `[Filterable]` reference, reference list, list, enum or
+  boolean that every listed type has (anything else is a compile error), and `value` is typed by it: a reference's stub, with
+  the target's title and URL, or the value itself.
 - `batch` sends one `GET /batch?q=` with the canonical encoding (keys sorted, no whitespace), or a `POST` when the
   URL would pass `batchGetLimit` (default 4 000 characters). Names are letters, digits, `-` and `_`, not `meta` (a
   compile error too), 1 to 10 of them, and the feed isn't batchable. Each name is typed as its query's result or a
@@ -640,6 +644,11 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   default page of 50, and at most 500. `ToPageAsync` also returns `Next`, the engine's cursor, which `After(cursor)` takes to
   read the page that follows, published or in a preview (M19-B), and with `WithTotal()` the number of entries the query matches
   on every page (`EntryPage<T>.Total`, the Query API's `count=exact`: one more query). The engine refuses what it can't do, with the Query API's own problems.
+- **Counts** are `CountByAsync(field, limit)` on a query: `Site.Query<Post>().CountByAsync(p => p.Tags)` is how many of the
+  query's entries have each tag, the largest counts first ([06](06-api.md#counts)), as `ValueCounts<T>`: `Items` (`Value` and
+  `Count`) and `More`. The field is a `[Filterable]` reference, reference list, list, enum or boolean. The query's filters hold;
+  its sort, `Take`, `After` and `Include` don't apply. A reference has its target's `Title` and `Url`, enough for a tag cloud;
+  its `Entry` isn't read, and asking for it throws `NotIncludedException`. An enum member the code no longer has is left out.
 - **Search** (0.1.0-preview.6) is `Search<T>(text)`: the Query API's [search](06-api.md#search) of the entries of a type or
   an interface in the locale, with `AsYouType()` (`prefix=true`), `WithSnippets()`, `Include`, `Take` (1 to 50, 20
   without it), `After(cursor)`, `ToListAsync` and `ToPageAsync`. A hit is a `SearchHit<T>`: the `EntryRead<T>`, and with

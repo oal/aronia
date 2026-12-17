@@ -1,5 +1,4 @@
-@* The tags in use: the bigger the word, the more posts it has. It asks for one count per tag, which is fine on a page or two for
-   some dozens of tags; it isn't in the layout, so that other pages don't pay for it. *@
+@* The tags in use: the bigger the word, the more posts it has. One query counts them all. *@
 @inherits SiteComponent
 
 @if (_tags.Count > 0)
@@ -9,24 +8,19 @@
         <ul class="row cloud">
             @foreach (var (tag, count) in _tags)
             {
-                <li><a class="s@(Math.Min(count, 4))" href="@UrlOf(tag)" title="@(count == 1 ? "1 post" : $"{count} posts")">@tag.Entry.Label</a></li>
+                <li><a class="s@(Math.Min(count, 4))" href="@UrlOf(tag)" title="@(count == 1 ? "1 post" : $"{count} posts")">@tag.Title</a></li>
             }
         </ul>
     </section>
 }
 
 @code {
-    private readonly List<(EntryRead<Tag> Tag, int Count)> _tags = [];
+    private IReadOnlyList<ValueCount<Ref<Tag>>> _tags = [];
 
     protected override async Task OnInitializedAsync()
     {
-        foreach (var tag in await Site.Query<Tag>().OrderBy("title").Take(50).ToListAsync())
-        {
-            var posts = await Site.Query<Post>().WhereContains(p => p.Tags, new Ref<Tag>(tag.Id)).Take(1).WithTotal().ToPageAsync();
-            if (posts.Total is > 0 and var count)
-            {
-                _tags.Add((tag, count));
-            }
-        }
+        // The 50 most used, in alphabetical order.
+        var counts = await Site.Query<Post>().CountByAsync(p => p.Tags);
+        _tags = [.. counts.Items.OrderBy(t => t.Value.Title, StringComparer.CurrentCultureIgnoreCase)];
     }
 }

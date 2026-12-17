@@ -1,25 +1,15 @@
 ---
-// The tags in use: the bigger the word, the more posts it has. It asks for one count per tag, ten to a request, which is fine on
-// a page or two for some dozens of tags; it isn't in the layout, so that other pages don't pay for it.
-import { MAX_BATCH, unwrap } from "@aronia-cms/client";
-
-const { client } = Astro.locals.aronia;
-const { items: tags } = await client.entries("tag", { sort: ["title"], limit: 50, select: { label: true } });
-const key = (tag: { id: string }) => `tag-${tag.id}`;
-const batches = Array.from({ length: Math.ceil(tags.length / MAX_BATCH) }, (_, i) => tags.slice(i * MAX_BATCH, (i + 1) * MAX_BATCH));
-const counted = await Promise.all(batches.map(async (batch) => {
-  const posts = await client.batch(Object.fromEntries(batch.map((tag) =>
-    [key(tag), client.q.entries("post", { where: { tags: { contains: tag.id } }, limit: 1, count: "exact", select: { slug: true } })])));
-  return batch.map((tag) => ({ tag, count: unwrap(posts[key(tag)])?.total ?? 0 }));
-}));
-const used = counted.flat().filter(({ count }) => count > 0);
+// The tags in use: the bigger the word, the more posts it has. One query counts them all.
+const { items } = await Astro.locals.aronia.client.counts("post", "tags");
+// The 50 most used, in alphabetical order.
+const tags = items.sort((a, b) => (a.value.sys.title ?? "").localeCompare(b.value.sys.title ?? ""));
 ---
-{used.length > 0 && (
+{tags.length > 0 && (
   <section class="wrap tag-cloud">
     <h2>Tags</h2>
     <ul class="row cloud">
-      {used.map(({ tag, count }) => (
-        <li><a class={`s${Math.min(count, 4)}`} href={tag.sys.url} title={count === 1 ? "1 post" : `${count} posts`}>{tag.fields.label}</a></li>
+      {tags.map(({ value: tag, count }) => (
+        <li><a class={`s${Math.min(count, 4)}`} href={tag.sys.url} title={count === 1 ? "1 post" : `${count} posts`}>{tag.sys.title}</a></li>
       ))}
     </ul>
   </section>

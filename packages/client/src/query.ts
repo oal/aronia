@@ -126,6 +126,25 @@ export type Where<S extends SchemaShape, K> = {
   };
 
 // ---------------------------------------------------------------------------------------------------------------
+// counts
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The fields entries can be counted by: the `[Filterable]` references, reference lists, lists, enums and booleans every type has. */
+export type CountableOf<S extends SchemaShape, K> = {
+  [F in keyof FiltersOfEvery<S, K>]: FiltersOfEvery<S, K>[F] extends "ref" | "refs" | "list" | "enum" | "boolean" ? F : never;
+}[keyof FiltersOfEvery<S, K>] &
+  string;
+
+/** A value a count goes by: a reference's stub, a list's item, or the field's own value. */
+export type CountedValue<S extends SchemaShape, K, F> = K extends unknown
+  ? F extends keyof FieldsOf<S, K>
+    ? FieldsOf<S, K>[F] extends readonly (infer U)[]
+      ? U
+      : NonNullable<FieldsOf<S, K>[F]>
+    : never
+  : never;
+
+// ---------------------------------------------------------------------------------------------------------------
 // sort
 // ---------------------------------------------------------------------------------------------------------------
 

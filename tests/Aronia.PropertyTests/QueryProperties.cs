@@ -512,6 +512,9 @@ public sealed class QueryProperties
         reads["sorted"] = await PagedAsync(api, "entries?site=main&type=landingPage&sort=readingMinutes,title&select=heading,slug,readingMinutes,summary&limit=2", token);
         reads["filtered"] = await PagedAsync(api, "entries?site=main&type=landingPage&where[readingMinutes][gte]=30&sort=-readingMinutes&select=heading,readingMinutes&limit=3", token);
         reads["summaries"] = await PagedAsync(api, "entries?site=main&type=landingPage&where[summary][exists]=true&sort=summary&select=summary", token);
+        // The counts of the pages' values, with and without a filter.
+        reads["counts"] = Strip(await api.QueryAsync("entries/counts?site=main&type=landingPage&by=status", token));
+        reads["filtered counts"] = Strip(await api.QueryAsync("entries/counts?site=main&type=landingPage&by=featured&where[readingMinutes][gte]=30", token));
         var routes = await PagedAsync(api, "sites/main/routes?limit=3", token);
         reads["routes"] = new JsonArray([.. routes.Select(r => (JsonNode)new JsonObject { ["path"] = r!["path"]!.DeepClone(), ["id"] = r["id"]!.DeepClone() })]);
         // The routed pages again by id, and how many there are, as a front end reads a tree's pages whole.
