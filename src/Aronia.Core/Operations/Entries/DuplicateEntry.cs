@@ -156,10 +156,12 @@ internal sealed class DuplicateEntryHandler : IOperationHandler<DuplicateEntry, 
         foreach (var l in locales)
         {
             var path = await ctx.Content.GetRoutePathAsync(source.Entry.Id, siteId, l, layer, ct).ConfigureAwait(false);
-            var cut = path?.LastIndexOf('/') ?? -1;
-            if (path is not null && cut >= 0 && path[(cut + 1)..] == slug)
+            // An anchored route's path is relative to its anchor, so it may be the slug alone (an empty prefix). The check
+            // below ignores the anchor: the same path under another one only gives a higher number than needed.
+            var cut = (path?.LastIndexOf('/') ?? -1) + 1;
+            if (path is not null && path[cut..] == slug)
             {
-                parents.Add((l, path[..(cut + 1)]));
+                parents.Add((l, path[..cut]));
             }
         }
         for (var n = 1; n <= MaxSlugTries; n++)

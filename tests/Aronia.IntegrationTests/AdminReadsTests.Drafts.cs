@@ -104,6 +104,28 @@ public sealed partial class AdminReadsTests
         (await viewer.PostJson($"entries/{about}/duplicate")).Expect(HttpStatusCode.Forbidden);
     }
 
+    [Fact]
+    public async Task Entries_duplicate_gives_each_copy_its_own_slug_where_the_slug_follows_a_route_anchor()
+    {
+        await using var host = await StartAsync();
+        var bikes = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "category", ["fields"] = new JsonObject { ["name"] = "Bikes", ["slug"] = "bikes" },
+        });
+        var product = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "product", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "roadster", ["name"] = "Roadster", ["category"] = bikes },
+        });
+
+        foreach (var slug in new[] { "roadster-copy", "roadster-copy-2" })
+        {
+            var copy = (await host.Authoring.PostJson($"entries/{product}/duplicate")).Expect(HttpStatusCode.Created).Json["entry"]!;
+            Assert.Equal(slug, (string?)copy["fields"]!["slug"]);
+            await Routes.PublishAsync(host, (string)copy["id"]!);
+            Assert.Equal((string?)copy["id"], await Routes.EntryAtAsync(host, $"/products/bikes/{slug}"));
+        }
+    }
+
     // entries.diff
 
     [Fact]
