@@ -732,7 +732,7 @@ layer's draft route, M15-B). A page
 - **The device widths** are full width, tablet (768 px) and phone (390 px), a toggle group remembered per browser; a
   narrower device is drawn at its width and scaled down to fit the pane when the pane is narrower (CSS variables set
   from a `ResizeObserver`, since the CSP allows no inline style). **Reload** loads the link again.
-- **Focus from the preview** (`aronia:focus` from the frame's window and the preview URL's origin, version 1, else
+- **Focus from the preview** (`aronia:focus` from the frame's window and the preview URL's origin, version 2, else
   ignored): the same entry and locale reveals the field (collapsed items opened, scrolled into view, its input, its own rich
   text (never a list item's inside it) or a node view's field focused, or, for an editor that is a group (a list, references, a choice, sections), the
   group itself, named by its label; a path the form has no row for falls back to its closest parent) and marks it, as
