@@ -175,6 +175,31 @@ public sealed class McpStdioTests
         var live = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", ct))!;
         Assert.Equal("Confirmed through elicitation.", (string?)live["entry"]!["fields"]!["summary"]);
 
+        // An answer that can't be read ends the call, not the server, and gets no answer of its own.
+        var third = await mcp.CallAsync("update_entry", new JsonObject { ["entry"] = id, ["set"] = new JsonObject { ["summary"] = "Not published." } }, ct);
+        var publish = new JsonObject { ["name"] = "publish_changeset", ["arguments"] = new JsonObject { ["changeset"] = (string)third["target"]!["changeset"]!["id"]! } };
+        call = await mcp.StartRequestAsync("tools/call", publish.DeepClone().AsObject(), ct);
+        question = await mcp.ReadServerRequestAsync("elicitation/create", ct);
+        var ended = await mcp.AnswerToAsync($$$"""{"jsonrpc":"2.0","id":{{{question["id"]!.ToJsonString()}}},"result":{"action":"accept","content":{"confirm":true,"note":"\ud800"} } }""", ct);
+        Assert.Equal(call, (int?)ended["id"]);
+        Assert.True((bool)ended["result"]!["isError"]!, ended.ToJsonString());
+        Assert.Contains("/result/content/note", (string)ended["result"]!["content"]![0]!["text"]!, StringComparison.Ordinal);
+
+        // A cancellation whose reason was cut inside a character still cancels: the call's id is free again once it has ended.
+        call = await mcp.StartRequestAsync("tools/call", publish, ct);
+        await mcp.ReadServerRequestAsync("elicitation/create", ct);
+        await mcp.WriteLineAsync($$$"""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":{{{call}}},"reason":"\ud83d"} }""", ct);
+        for (var i = 0; ; i++)
+        {
+            var answer = await mcp.AnswerToAsync($$$"""{"jsonrpc":"2.0","id":{{{call}}},"method":"ping"}""", ct);
+            if (answer.ContainsKey("result"))
+            {
+                break;
+            }
+            Assert.True(i < 100, answer.ToJsonString());
+            await Task.Delay(50, ct);
+        }
+
         // A question nobody answers: closing stdin ends the server anyway.
         var second = await mcp.CallAsync("update_entry", new JsonObject { ["entry"] = id, ["set"] = new JsonObject { ["summary"] = "Never published." } }, ct);
         await mcp.StartRequestAsync("tools/call", new JsonObject { ["name"] = "publish_changeset", ["arguments"] = new JsonObject { ["changeset"] = (string)second["target"]!["changeset"]!["id"]! } }, ct);
@@ -259,6 +284,8 @@ public sealed class McpStdioTests
             Assert.Equal("badInput", (string?)error["reason"]);
             Assert.Equal($"The arguments aren't valid JSON: {problem}", (string?)error["message"]);
         }
+        var list = await mcp.ReadResponseAsync(await mcp.StartRawCallAsync("whoami", "[1]", ct), ct);
+        Assert.Contains("The arguments must be an object.", (string)list["content"]![0]!["text"]!, StringComparison.Ordinal);
         Assert.Equal(0, await mcp.CloseAsync(ct));
     }
 
@@ -414,7 +441,7 @@ public sealed class McpStdioTests
 
         private Task WriteAsync(JsonObject message, CancellationToken ct) => WriteLineAsync(message.ToJsonString(), ct);
 
-        private async Task WriteLineAsync(string line, CancellationToken ct)
+        public async Task WriteLineAsync(string line, CancellationToken ct)
         {
             await _process.StandardInput.WriteLineAsync(line.AsMemory(), ct);
             await _process.StandardInput.FlushAsync(ct);

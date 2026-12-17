@@ -158,12 +158,12 @@ internal sealed class McpTools
     });
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "A tool's failure is its result (isError), never a dead server.")]
-    public async Task<JsonObject> CallAsync(string name, JsonObject args, CancellationToken cancellationToken)
+    public async Task<JsonObject> CallAsync(string name, JsonNode? arguments, CancellationToken cancellationToken)
     {
         var tool = _tools.FirstOrDefault(t => t.Name == name) ?? throw new McpToolNotFoundException($"There is no tool '{name}'.");
         try
         {
-            CheckArguments(args);
+            var args = CheckArguments(arguments);
             var result = await tool.Call(args, cancellationToken).ConfigureAwait(false);
             if (name == "request_review" && (string?)result["review"]?["approvalPath"] is { } path)
             {
@@ -197,11 +197,16 @@ internal sealed class McpTools
         }
     }
 
-    private static void CheckArguments(JsonObject args)
+    private static JsonObject CheckArguments(JsonNode? arguments)
     {
+        if (arguments is not (null or JsonObject))
+        {
+            throw new CliProblemException(new CliProblem("usage", "badInput", "The arguments must be an object."));
+        }
         try
         {
-            RequestJson.Check(args);
+            RequestJson.Check(arguments);
+            return arguments as JsonObject ?? [];
         }
         catch (JsonException e)
         {
