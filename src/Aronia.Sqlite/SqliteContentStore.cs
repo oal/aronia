@@ -1205,6 +1205,12 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         await ListAsync("SELECT DISTINCT entry_id FROM draft_documents WHERE layer_id = $1 AND doc -> 'sys' ->> 'parent' = $2 AND NOT tombstone ORDER BY entry_id",
             r => r.GetGuid(0), ct, Sql.Uuid(layerId), Sql.Uuid(parentId)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken ct) =>
+        parentIds.Count == 0
+            ? []
+            : await ListAsync("SELECT DISTINCT entry_id FROM draft_documents WHERE doc -> 'sys' ->> 'parent' IN (SELECT value FROM json_each($1)) ORDER BY entry_id",
+                r => r.GetGuid(0), ct, Sql.UuidArray(parentIds)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<Guid>> GetDraftedEntriesAsync(Guid? layerId, IReadOnlyCollection<string> types, CancellationToken ct) =>
         await ListAsync("SELECT DISTINCT entry_id FROM draft_documents WHERE ($1 IS NULL OR layer_id = $1) AND type IN (SELECT value FROM json_each($2)) AND NOT tombstone ORDER BY entry_id",
             r => r.GetGuid(0), ct, Sql.Uuid(layerId), Sql.TextArray(types)).ConfigureAwait(false);

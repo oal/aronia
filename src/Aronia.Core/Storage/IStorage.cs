@@ -820,6 +820,9 @@ public interface IContentStore
     /// <summary>The pages a layer drafts under a parent (their draft documents' <c>sys.parent</c>).</summary>
     ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(Guid layerId, Guid parentId, CancellationToken cancellationToken);
 
+    /// <summary>The pages any layer drafts under one of these parents.</summary>
+    ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken cancellationToken);
+
     /// <summary>The entries of some types with a draft document in a layer (in any layer when null).</summary>
     ValueTask<IReadOnlyList<Guid>> GetDraftedEntriesAsync(Guid? layerId, IReadOnlyCollection<string> types, CancellationToken cancellationToken);
 

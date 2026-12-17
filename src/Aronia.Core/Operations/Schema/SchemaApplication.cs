@@ -370,9 +370,10 @@ internal static class SchemaApplication
         }
         try
         {
+            var narrowed = new SortedSet<Guid>();
             foreach (var action in actions.Where(a => !Reroutes(a)))
             {
-                await RunAsync(ctx, action, tags, ct).ConfigureAwait(false);
+                await RunAsync(ctx, action, tags, narrowed, ct).ConfigureAwait(false);
             }
             var reroutes = actions.Where(Reroutes).ToList();
             await RerouteAsync(ctx, reroutes, tags, ct).ConfigureAwait(false);
@@ -396,6 +397,12 @@ internal static class SchemaApplication
                 {
                     await ForEachBatchAsync(ctx, type, EntryScope.Active, id => DraftProjection.RefreshAsync(ctx, id, ct), ct).ConfigureAwait(false);
                 }
+            }
+            // A draft document's visibility follows its type's minimum and its parent's effective visibility, whatever its own type.
+            narrowed.UnionWith(await ctx.Content.GetDraftedChildrenAsync(narrowed, ct).ConfigureAwait(false));
+            foreach (var batch in narrowed.Chunk(BatchSize))
+            {
+                await DraftProjection.RefreshAsync(ctx, batch, ct).ConfigureAwait(false);
             }
         }
         finally
@@ -462,10 +469,11 @@ internal static class SchemaApplication
                     break;
                 case SchemaActionKind.RecomputeVisibility:
                 {
-                    // The type's entries and the placed pages under them (their effective visibility follows).
-                    var own = await AllAsync(ctx, renamed.GetValueOrDefault(action.Type!, action.Type!), EntryScope.All, ct).ConfigureAwait(false);
+                    // The type's entries and the placed pages under them (their effective visibility follows), and the pages drafted under any of these.
+                    var own = new HashSet<Guid>(await AllAsync(ctx, renamed.GetValueOrDefault(action.Type!, action.Type!), EntryScope.All, ct).ConfigureAwait(false));
+                    own.UnionWith((await ctx.Content.GetVisibilityTreeAsync(own, ct).ConfigureAwait(false)).Select(r => r.EntryId));
                     ids.UnionWith(own);
-                    ids.UnionWith((await ctx.Content.GetVisibilityTreeAsync(own, ct).ConfigureAwait(false)).Select(r => r.EntryId));
+                    ids.UnionWith(await ctx.Content.GetDraftedChildrenAsync(own, ct).ConfigureAwait(false));
                     break;
                 }
                 default:
@@ -491,7 +499,7 @@ internal static class SchemaApplication
         }
     }
 
-    private static async ValueTask RunAsync(OperationContext ctx, SchemaAction action, List<string> tags, CancellationToken ct)
+    private static async ValueTask RunAsync(OperationContext ctx, SchemaAction action, List<string> tags, ISet<Guid> narrowed, CancellationToken ct)
     {
         switch (action.Kind)
         {
@@ -542,7 +550,7 @@ internal static class SchemaApplication
                 await RenameGroupAsync(ctx, action.From!, action.Group!, tags, ct).ConfigureAwait(false);
                 break;
             case SchemaActionKind.RecomputeVisibility:
-                await RecomputeVisibilityAsync(ctx, action.Type!, ct).ConfigureAwait(false);
+                narrowed.UnionWith(await RecomputeVisibilityAsync(ctx, action.Type!, ct).ConfigureAwait(false));
                 break;
             case SchemaActionKind.PurgeType:
                 // Every site's responses, and the type's listings.
@@ -589,8 +597,9 @@ internal static class SchemaApplication
     /// <summary>
     /// A type's minimum visibility changed: its entries' effective visibility is recomputed (own, the new minimum, the
     /// parent's), written to their documents, and the placed pages under those that changed follow, as publishing does.
+    /// Returns every entry whose effective visibility changed.
     /// </summary>
-    private static async ValueTask RecomputeVisibilityAsync(OperationContext ctx, string typeKey, CancellationToken ct)
+    private static async ValueTask<IReadOnlyCollection<Guid>> RecomputeVisibilityAsync(OperationContext ctx, string typeKey, CancellationToken ct)
     {
         var type = ctx.Schema.FindType(typeKey);
         var rows = await ctx.Content.GetVisibilityRowsAsync(typeKey, ct).ConfigureAwait(false);
@@ -615,11 +624,13 @@ internal static class SchemaApplication
             Visibilities.Emit(ctx, row.EntryId, row.Type, site, null, row.Visibility, effective,
                 Visibilities.Tags(ctx.Schema, row.EntryId, row.Type, site, type?.IsPage == true, locales, referrers[row.EntryId]));
         }
+        var followed = new List<Guid>();
         // The pages under them, all at once so a page of the type under another one reads its parent's new value.
         foreach (var site in changed.Where(c => type?.IsTreePage == true).GroupBy(c => c.Site))
         {
-            await Visibilities.CascadeAsync(ctx, [.. site.Select(c => c.Row.EntryId)], known, new HashSet<Guid>(), site.Key, null, ct).ConfigureAwait(false);
+            followed.AddRange((await Visibilities.CascadeAsync(ctx, [.. site.Select(c => c.Row.EntryId)], known, new HashSet<Guid>(), site.Key, null, ct).ConfigureAwait(false)).Changed);
         }
+        return [.. changed.Select(c => c.Row.EntryId), .. followed];
     }
 
     /// <summary>Works through a type's entries a batch at a time (the seam where a resumable run, M3, commits between batches).</summary>

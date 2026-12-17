@@ -701,7 +701,8 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
   keys and visibility; then the published documents, projected again once per type; then the routes, recomputed from all
   of that through the publishing pipeline, with their events; and last the same types' drafts, in every layer, whose
   routes follow from what is published: entries without routes, then tree pages, then the layers' own mounts, then the pages
-  below them. Actions over entries work through
+  below them. Drafts whose visibility follows a changed minimum, or the page above them, whatever their type,
+  are projected again after those. Actions over entries work through
   them in batches of 500, the seam where M3's resumable runs split a plan across transactions. The routes are the exception:
   every type and site the plan reroutes goes in one publish, so only the end state counts. A page may take a path another
   one leaves in the same plan, and two types may swap paths; each old URL redirects to its page unless another page is there

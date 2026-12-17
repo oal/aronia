@@ -924,7 +924,9 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   listings, and `r:` for routed pages; since the M20 review also the referrers' `e:`), and the feed reports the readers'
   `upsert` or `remove`.
 - **Effective visibility** is the own visibility, the type's minimum and, for a placed tree page, its parent's
-  effective visibility; publishing a change or a move recomputes the subtree (`Visibilities.CascadeAsync`). A preview
+  effective visibility; publishing a change or a move recomputes the subtree (`Visibilities.CascadeAsync`). A draft
+  document's `visibility` is the entry's own in the layer, its type's minimum and its parent's effective one, so the drafts of
+  those pages, and of pages drafted under them, are projected again too. A preview
   stack's documents show the stack's own value with the type's minimum and the parent's *published* effective value:
   a stack that changes an ancestor's visibility shows its descendants as published until it publishes.
 - **The required-reference rule** checks both ways at publish: a referrer whose required reference's target fewer

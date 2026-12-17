@@ -134,7 +134,7 @@ public sealed partial class SchemaPlanComparisonTests
         foreach (var (table, sql) in new[]
         {
             ("document", "SELECT CAST(entry_id AS text), site_id, locale, type, visibility, CAST(doc AS text) FROM aronia.published_documents"),
-            ("draft document", "SELECT CAST(layer_id AS text), CAST(entry_id AS text), site_id, locale, type, CAST(doc AS text) FROM aronia.draft_documents"),
+            ("draft document", "SELECT CAST(layer_id AS text), CAST(entry_id AS text), site_id, locale, type, visibility, CAST(doc AS text) FROM aronia.draft_documents"),
             ("draft", "SELECT CAST(changeset_id AS text), CAST(entry_id AS text), locale, CAST(data AS text) FROM aronia.drafts"),
             ("reference", "SELECT CAST(from_changeset_id AS text), CAST(from_entry_id AS text), from_locale, field_path, CAST(to_entry_id AS text), CAST(CASE WHEN draft THEN 1 ELSE 0 END AS text), CAST(CASE WHEN published THEN 1 ELSE 0 END AS text) " +
                 "FROM aronia.reference_index WHERE draft OR published"),
