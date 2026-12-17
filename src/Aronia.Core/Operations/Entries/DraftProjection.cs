@@ -294,6 +294,10 @@ internal static class DraftProjection
         await ctx.Content.DeleteDraftDocumentsAsync(entryId, keep, ct).ConfigureAwait(false);
     }
 
+    /// <summary>The path a page's values in <paramref name="loaded"/> give it in a layer; null when it has none there.</summary>
+    internal static async ValueTask<string?> PathAsync(OperationContext ctx, Guid layerId, LoadedEntry loaded, SiteDefinition site, string locale, CancellationToken ct) =>
+        (await DraftRouteAsync(ctx, layerId, loaded, site, locale, loaded.CurrentFields(locale), null, null, ct).ConfigureAwait(false))?.Path;
+
     /// <summary>
     /// A page's route in a layer, from its values there: a tree page under its parent's route in the layer (or its
     /// published route); a mounted page under the layer's mount (or the published one); a reference prefix from the
