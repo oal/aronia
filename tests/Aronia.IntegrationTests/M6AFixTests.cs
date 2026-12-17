@@ -74,7 +74,7 @@ public sealed class M6AFixTests : IDisposable
         // The collector, which found the blob unreferenced, tries to delete it: it waits for the write...
         var storage = host.Services.GetRequiredService<IStorage>();
         await using var collector = await storage.BeginAsync(Ct);
-        var deleting = collector.Platform.DeleteUnreferencedBlobAsync(sha, Ct).AsTask();
+        var deleting = collector.Platform.DeleteUnreferencedBlobAsync(sha, host.Clock.GetUtcNow().AddDays(1), host.Clock.GetUtcNow(), Ct).AsTask();
         await Task.Delay(300, Ct);
         Assert.False(deleting.IsCompleted);
         await write.CommitAsync(Ct);
@@ -243,6 +243,6 @@ public sealed class M6AFixTests : IDisposable
         var stored = (string)(await MediaTests.UploadAsync(host, gps, "gps.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!["sha256"]!;
         Assert.NotEqual(original, stored);
         Assert.Equal(stored, (string?)(await host.Authoring.GetJson($"uploads/{original}")).Expect(HttpStatusCode.OK).Json["sha256"]);
-        Assert.False(new NetVipsImageProcessor().Probe(Path.Combine(_blobs, "blobs", stored[..2], stored[2..4], stored)).HasLocation);
+        Assert.False(new NetVipsImageProcessor().Probe(Assert.Single(MediaTests.StoredFiles(_blobs, stored))).HasLocation);
     }
 }

@@ -298,7 +298,7 @@ public sealed class SyncTests : IDisposable
 
         // The blob is recorded with where it came from; its bytes aren't copied up front.
         Assert.Equal("prod", await Database.ScalarTextAsync(target, "SELECT metadata -> 'fallthrough' ->> 'source' FROM aronia.blobs WHERE sha256 = $1", sha));
-        var key = Media.BlobKeys.Blob(sha);
+        var key = (await Database.ScalarTextAsync(target, "SELECT storage_key FROM aronia.blobs WHERE sha256 = $1", sha))!;
         Assert.False(File.Exists(Path.Combine(_targetBlobs, key)));
 
         // The first request fetches them from the source (checked by their SHA-256) and keeps them.
@@ -343,7 +343,7 @@ public sealed class SyncTests : IDisposable
 
         // Slower than the timeout: not found (and logged), not a server error; nothing is kept.
         Assert.Equal(HttpStatusCode.NotFound, (await target.Query.GetAsync(url, Ct)).StatusCode);
-        Assert.False(File.Exists(Path.Combine(_targetBlobs, Media.BlobKeys.Blob(sha))));
+        Assert.False(File.Exists(Path.Combine(_targetBlobs, (await Database.ScalarTextAsync(target, "SELECT storage_key FROM aronia.blobs WHERE sha256 = $1", sha))!)));
 
         // Within it: five requests at once share one fetch.
         flaky.FileDelay = TimeSpan.FromMilliseconds(300);

@@ -176,11 +176,34 @@ public interface IPlatformStore
     /// <summary>Records a blob; false when it was there already (content-addressed: the same bytes are stored once).</summary>
     ValueTask<bool> InsertBlobAsync(BlobRow blob, CancellationToken ct);
 
-    /// <summary>Blobs created before <paramref name="before"/> that no version, draft or change of any entry references.</summary>
+    /// <summary>
+    /// Notes that a blob's bytes were uploaded again, which starts its grace period over, and keeps the collector from it until
+    /// the transaction ends; false when the collector removed it meanwhile (no blob has this file any more).
+    /// </summary>
+    ValueTask<bool> TouchBlobAsync(string sha256, string storageKey, DateTimeOffset at, CancellationToken ct);
+
+    /// <summary>Blobs last uploaded before <paramref name="before"/> that no version, draft or change of any entry references.</summary>
     ValueTask<IReadOnlyList<BlobRow>> ListUnreferencedBlobsAsync(DateTimeOffset before, int limit, CancellationToken ct);
 
-    /// <summary>Removes a blob's row (and its cached transforms) when it is still unreferenced; false when something references it now.</summary>
-    ValueTask<bool> DeleteUnreferencedBlobAsync(string sha256, CancellationToken ct);
+    /// <summary>
+    /// Removes a blob's row and its cached transforms', and records their files as removed (<see cref="ListRemovedFilesAsync"/>),
+    /// when the blob is still unreferenced and last uploaded before <paramref name="before"/>; false otherwise.
+    /// </summary>
+    ValueTask<bool> DeleteUnreferencedBlobAsync(string sha256, DateTimeOffset before, DateTimeOffset at, CancellationToken ct);
+
+    // Removed files
+
+    /// <summary>Records a file no row names (any more), for the next job that deletes removed files.</summary>
+    ValueTask AddRemovedFileAsync(string sha256, string storageKey, DateTimeOffset at, CancellationToken ct);
+
+    /// <summary>
+    /// Files waiting to be deleted from the blob store, by storage key after <paramref name="after"/>. One that a blob or a
+    /// transform has now is forgotten instead: only a host from before storage keys were unique takes a key again.
+    /// </summary>
+    ValueTask<IReadOnlyList<string>> ListRemovedFilesAsync(string after, int limit, CancellationToken ct);
+
+    /// <summary>Forgets removed files that are gone from the blob store.</summary>
+    ValueTask ForgetRemovedFilesAsync(IReadOnlyCollection<string> storageKeys, CancellationToken ct);
 
     /// <summary>
     /// An asset's published <c>file</c> value (the same in every locale: the field is invariant), with the entry's type and
@@ -193,21 +216,26 @@ public interface IPlatformStore
 
     ValueTask<TransformRow?> GetTransformAsync(string sha256, string paramsHash, CancellationToken ct);
 
-    ValueTask InsertTransformAsync(TransformRow transform, CancellationToken ct);
+    /// <summary>
+    /// Records a render and returns the storage key the cache has for it: the render's own, another's when one was kept before
+    /// it, or null when its blob is gone (nothing is recorded).
+    /// </summary>
+    ValueTask<string?> InsertTransformAsync(TransformRow transform, CancellationToken ct);
+
+    /// <summary>Gives a cached transform whose file is missing another file; false when it isn't there with <paramref name="missing"/> any more.</summary>
+    ValueTask<bool> ReplaceTransformFileAsync(string sha256, string paramsHash, string missing, string storageKey, CancellationToken ct);
 
     /// <summary>Marks a cached transform used (only when its last use is older than <paramref name="olderThan"/>, so hits stay cheap).</summary>
     ValueTask TouchTransformAsync(string sha256, string paramsHash, DateTimeOffset at, DateTimeOffset olderThan, CancellationToken ct);
 
-    /// <summary>Cached transforms unused since <paramref name="before"/>, oldest first, except pregenerated ones.</summary>
-    ValueTask<IReadOnlyList<TransformRow>> ListTransformsUnusedSinceAsync(DateTimeOffset before, int limit, CancellationToken ct);
+    /// <summary>
+    /// Removes up to <paramref name="limit"/> cached transforms unused since <paramref name="before"/>, oldest first, except
+    /// pregenerated ones, and records their files as removed; returns how many.
+    /// </summary>
+    ValueTask<int> DeleteTransformsUnusedSinceAsync(DateTimeOffset before, int limit, DateTimeOffset at, CancellationToken ct);
 
     /// <summary>Marks these cached renders pregenerated (a preset's: kept by the cleanup).</summary>
     ValueTask MarkTransformsPregeneratedAsync(IReadOnlyCollection<(string Sha256, string ParamsHash)> renders, CancellationToken ct);
-
-    ValueTask DeleteTransformAsync(string sha256, string paramsHash, CancellationToken ct);
-
-    /// <summary>Every cached transform of a blob.</summary>
-    ValueTask<IReadOnlyList<TransformRow>> ListTransformsOfAsync(string sha256, CancellationToken ct);
 
     /// <summary>Which of these renders (blob and params hash) are in the transform cache, as <c>{sha256}/{paramsHash}</c>.</summary>
     ValueTask<IReadOnlySet<string>> GetCachedTransformsAsync(IReadOnlyCollection<(string Sha256, string ParamsHash)> renders, CancellationToken ct);

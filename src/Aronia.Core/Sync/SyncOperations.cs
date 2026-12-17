@@ -830,7 +830,7 @@ internal static class SyncApplier
             await PlanExecutor.LockAsync(ctx, plan, key => throw Fail.Usage(UsageReason.BadInput, $"A sync plan has no keys ('{key}')."), ct).ConfigureAwait(false);
             foreach (var (blob, asset) in absent)
             {
-                await ctx.Platform.InsertBlobAsync(new BlobRow(blob.Sha256, blob.Size, blob.MediaType, Media.BlobKeys.Blob(blob.Sha256), blob.Width, blob.Height, blob.Duration,
+                await ctx.Platform.InsertBlobAsync(new BlobRow(blob.Sha256, blob.Size, blob.MediaType, Media.BlobKeys.NewBlob(blob.Sha256), blob.Width, blob.Height, blob.Duration,
                     new JsonObject
                     {
                         ["name"] = blob.Name,

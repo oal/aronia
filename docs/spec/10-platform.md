@@ -595,8 +595,9 @@ As built (M6-A, the v0 subset: WebP, JPEG and PNG, a basic pixel cap; M10-A adde
 decompression-bomb checks):
 
 - **Blob store.** `IBlobStore` with the built-in `FileSystemBlobStore` (`cms.UseFileSystemBlobs("./data/blobs")`):
-  keys `blobs/ab/cd/<sha256>` and `transforms/ab/<sha256>/<params hash>.<ext>`, written to a temporary file and moved
-  into place. A store that doesn't take a file (a folder that isn't writable, a bucket or container out of
+  keys `blobs/ab/cd/<sha256>.<id>` and `transforms/ab/<sha256>/<params hash>.<id>.<ext>`, written to a temporary file and moved
+  into place. The id is new each time a file is stored ([removing files](#removing-files)), so a file is found by its row's
+  `storage_key`, never by its hash alone; files stored by earlier versions have keys without one, and keep them. A store that doesn't take a file (a folder that isn't writable, a bucket or container out of
   reach) fails the upload as `unavailable`/`blobStoreUnavailable` (503; the blob row rolls back, the cause goes to the
   host's log, not the answer), while what it holds is still served; a transform it can't keep is served anyway,
   uncached, and rendered again next time (the AVIF job lets the failure stand, so its run retries).
@@ -625,7 +626,7 @@ decompression-bomb checks):
     `UseFileSystemBlobs(…)` with `UseS3Blobs()` or `UseAzureBlobs()`, configured in `appsettings` or user secrets.
     The sample host references `Aronia.Blobs.S3` and uses it when `Aronia:Blobs:S3:Bucket` is set (the production
     rehearsal runs it on MinIO that way, configured through environment variables only).
-    Blobs already stored move with any copy tool, since keys are the same in every store.
+    Blobs already stored move with any copy tool: a file's key is in its row, and is the same in every store.
 - **Uploads.** `uploads.create` (`POST /api/authoring/v1/uploads`, multipart/form-data with one part named `file`,
   permission `assets.upload`) is the catalog operation whose endpoint streams: `BlobUploads` stages the part in a
   temporary file (in `Aronia:Media:StagingDirectory`, default a `aronia-uploads` folder in the system's temp folder;
@@ -638,8 +639,9 @@ decompression-bomb checks):
   can't read can't be checked for a location, so it is refused (`usage`/`badUpload`): HEIC, since `NetVips.Native` has
   no HEVC decoder. The endpoint checks the scope and permission before it reads the file, and probing and stripping
   share the transform concurrency cap. The blob is recorded once per SHA-256 (`created: false` for bytes already
-  there). `uploads.get` answers whether a SHA-256 is uploaded, by the stored hash or the uploaded file's
-  (`sourceSha256`), so clients upload only what is missing (applying a plan with `$asset` again uploads nothing).
+  there, which starts the blob's grace period over, and puts its file again if it has gone missing: one existence check per such upload,
+  a `HEAD` request on S3 and Azure). `uploads.get` answers whether a SHA-256 is uploaded, by the stored hash or the uploaded file's
+  (`sourceSha256`), and `not_found` for one whose file has gone missing (the same check; not for a blob a sync fetches when it is needed), so clients upload only what is missing (applying a plan with `$asset` again uploads nothing).
   Stored names keep the upload's name with an extension that matches the sniffed type (`photo.png` holding a JPEG is
   `photo.jpg`). Uploads from a URL and ffprobe metadata are not built in v0.
 - **Assets.** An asset type's bytes are its invariant `blob` field (kind `blob`, C# `AssetBlob`):
@@ -647,6 +649,22 @@ decompression-bomb checks):
   and fits the asset's kind (an image asset holds an image; `usage`/`badUpload` otherwise), and fills in `mediaType`,
   `size`, `width`, `height` and `duration` from `blobs`. A blob is referenced by any version, draft or conflict marker
   that names its hash, which is what `blobs.collect` checks.
+- <a id="removing-files"></a>**Removing files.** A blob store and the database can't commit together, so `blobs.collect` and `transforms.cleanup`
+  remove rows first and files after. The transaction that removes a row writes its storage key to `removed_files`; after it,
+  and in no transaction, the job deletes the files listed there and then forgets them. **A storage key is never used twice**, so
+  nothing that is stored meanwhile, on this host or another, can be what a late delete removes: an upload or a render of the same bytes
+  has a key of its own. The jobs hold no lock while the blob store deletes. What follows:
+  - An upload that answered has its file. It either stored one under its own key, or found the blob's row, checked its file and
+    then locked the row by noting the upload (`last_uploaded_at`); the collector, which asks for the age and the references
+    again once it has the row, leaves it for another grace period. If the collector had the row first, the upload starts over as a new one.
+  - A run that stops part way leaves rows in `removed_files`, and the next run of either job finishes them. A file that can't be
+    deleted keeps no other from going, and the run fails with its reason.
+  - A render is stored before it is recorded. When its blob was collected meanwhile, or another request recorded the same
+    render first, its file is written to `removed_files`; when the recorded one's file is missing, it takes its place.
+  - A host that dies between storing a file and committing its row (or an upload whose transaction rolls back after that)
+    leaves a file no row names. It takes room and nothing else.
+  - While a host of a version before this one still runs on the same database, its uploads use keys without an id, and can lose their
+    file to a collector as they could before. Uploading the file again repairs it.
 - **Serving.** `GET /api/query/v1/assets/{id}/{name}?v=<sha256[..12]>` serves a published asset's file (an
   unpublished asset is `not_found`/`asset`, as is a `v` that isn't the current blob) with range requests, a strong
   ETag, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, `Cross-Origin-Resource-Policy:

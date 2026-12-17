@@ -974,7 +974,7 @@ svg text { font-family: var(--font-body); }
     <div class="store r"><h3>Read model</h3><span class="sub">Derived and rebuildable. Shaped for one lookup. Draft documents and routes per layer are written with every draft write. Shared entries have one row per locale (<code>site_id</code> null).</span>
       <div class="tables"><code>published_documents</code><code>routes</code><code>draft_documents</code><code>draft_routes</code><code>search_documents</code></div></div>
     <div class="store p"><h3>Platform</h3><span class="sub">Events written in the same transaction as the change. <code>audit</code> events are kept forever, <code>draft</code> events for 90 days.</span>
-      <div class="tables"><code>events</code><code>consumers</code><code>webhooks</code><code>webhook_deliveries</code><code>jobs</code><code>job_runs</code><code>idempotency_keys</code><code>schema_revisions</code><code>blobs</code><code>transform_cache</code><code>data_protection_keys</code></div></div>
+      <div class="tables"><code>events</code><code>consumers</code><code>webhooks</code><code>webhook_deliveries</code><code>jobs</code><code>job_runs</code><code>idempotency_keys</code><code>schema_revisions</code><code>blobs</code><code>transform_cache</code><code>removed_files</code><code>data_protection_keys</code></div></div>
     <div class="store i"><h3>Identity</h3><span class="sub">Users and their grants, passkeys, OIDC logins, invitation and recovery links, sessions, connections and OAuth grants (our own OAuth 2.1 server). Roles are configuration.</span>
       <div class="tables"><code>users</code><code>passkeys</code><code>grants</code><code>user_links</code><code>user_sessions</code><code>authorizations</code><code>api_tokens</code></div></div>
   </div>

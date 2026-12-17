@@ -124,8 +124,9 @@ request's time, so preview reads of an unchanged stack agree and sort by `update
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `blobs` | `sha256` (lowercase hex), `size`, `media_type` (sniffed), `storage_key`, `width`, `height`, `duration`, `metadata` (the upload's name, `locationStripped`), `created_at`, `created_by` | Content-addressed. Garbage-collected (`blobs.collect`) when no version, draft or conflict marker names it and it is older than the grace period. |
+| `blobs` | `sha256` (lowercase hex), `size`, `media_type` (sniffed), `storage_key`, `width`, `height`, `duration`, `metadata` (the upload's name, `locationStripped`), `created_at`, `created_by`, `last_uploaded_at` (when the same bytes were last uploaded again) | Content-addressed. Garbage-collected (`blobs.collect`) when no version, draft or conflict marker names it and it was last uploaded longer ago than the grace period. |
 | `transform_cache` | `blob_sha256`, `params_hash`, `params` (the canonical render), `storage_key`, `media_type`, `size`, `created_at`, `last_used_at`, `pregenerated` (M10-B) | Optional, when transforms aren't delegated to a CDN. Cleaned up by last use (`transforms.cleanup`), except pregenerated AVIF preset renders; removed with its blob. |
+| `removed_files` | `storage_key`, `blob_sha256`, `removed_at` | Files whose row (a blob's or a transform's) is gone: written in the transaction that removed it, deleted from the blob store after it, then forgotten ([10](10-platform.md#removing-files)). |
 | `transform_queue` (M10-A) | `blob_sha256`, `params_hash`, `params`, `request` (the render), `queued_at`, `attempts`, `preset` (M10-B) | AVIF renders waiting for the background: queued when the AVIF budget was full (the request got WebP) or by `transforms.avif`'s preset sweep, rendered and removed by that job (after three failed attempts, dropped), requests' before the sweep's; at most `Aronia:Media:MaxQueuedTransforms` rows (the sweep fills half). |
 
 ### Identity and access
@@ -273,7 +274,7 @@ by the destructive `versions.prune` (daily) after `Aronia:Retention:DraftCheckpo
 published version names as its parent, a part's newest version, and a layer's newest checkpoint while the layer has a
 draft of the part (two statements: lock the candidates `FOR UPDATE SKIP LOCKED`, then delete those still prunable on a
 fresh snapshot). `blobs.collect` (destructive)
-removes unreferenced blobs and `transforms.cleanup` unused cached transforms. `system.reset` clears content and what is
+removes unreferenced blobs and `transforms.cleanup` unused cached transforms, rows first and files after ([10](10-platform.md#removing-files)). `system.reset` clears content and what is
 derived from it or names it (search documents, the event log and consumers' cursors, runs, idempotency keys, content
 migrations' records, which name their changesets, and the sync state in `sync_sources`, `sync_entries` and
 `sync_pending_bases`), drops webhook deliveries not yet sent, and starts the event log again with `content.reset`; not

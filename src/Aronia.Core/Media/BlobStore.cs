@@ -19,7 +19,6 @@ public interface IBlobStore
     Task DeleteAsync(string key, CancellationToken cancellationToken);
 }
 
-/// <summary>Storage keys: blobs by their SHA-256 (<c>blobs/ab/cd/abcd…</c>), transforms beside them by blob and parameters.</summary>
 /// <summary>
 /// Fetches a blob's bytes from where a sync recorded it came from (blob fall-through, docs/spec/11-dx-testing.md#environment-sync):
 /// true when they are in the blob store afterwards.
@@ -29,11 +28,18 @@ public interface IBlobFallthrough
     Task<bool> FetchAsync(Storage.BlobRow blob, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// Storage keys: blobs by their SHA-256 (<c>blobs/ab/cd/abcd….&lt;id&gt;</c>), transforms beside them by blob and parameters.
+/// Each call makes a key nothing had before, and only the row that names a file says where it is: the jobs delete a file after
+/// the transaction that removed its row, so a key used again could be deleted under the row that has it now. (Files stored
+/// by earlier versions have keys without the id.)
+/// </summary>
 public static class BlobKeys
 {
-    public static string Blob(string sha256) => $"blobs/{sha256[..2]}/{sha256[2..4]}/{sha256}";
+    public static string NewBlob(string sha256) => $"blobs/{sha256[..2]}/{sha256[2..4]}/{sha256}.{Guid.NewGuid():N}";
 
-    public static string Transform(string sha256, string paramsHash, string extension) => $"transforms/{sha256[..2]}/{sha256}/{paramsHash}.{extension}";
+    public static string NewTransform(string sha256, string paramsHash, string extension) =>
+        $"transforms/{sha256[..2]}/{sha256}/{paramsHash}.{Guid.NewGuid():N}.{extension}";
 }
 
 /// <summary>The built-in blob store: files under a root folder (<c>UseFileSystemBlobs("./data/blobs")</c>).</summary>
