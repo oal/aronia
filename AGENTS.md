@@ -672,7 +672,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   at a request's host; the core asks it through `ISharedAddresses`. Compare host names in ASCII only (`SiteOrigins.Parse`, `IdnHost`):
   `Request.Host` has them decoded. An endpoint of the CMS carries
   `CmsSurface`, one of the rendered site `SiteSurface` (`HostNamesPolicy` takes the others out of routing); what a module maps
-  through `IAroniaEndpoints` is the CMS's. `ReservedAddresses` refuses a page at the CMS's addresses, from route planning in
+  through `IAroniaEndpoints` is the CMS's. An app's own endpoint answers on every name, so what renders the site from one
+  (`SitePages.ComponentAsync`) asks `On` itself. `ReservedAddresses` refuses a page at the CMS's addresses, from route planning in
   `Routing`: a new top-level path the host serves joins `ReservedAddresses.Cms`.
 - A site-only host (`Aronia:Roles=site`) writes nothing: `SiteOnlyStartup` replaces migration and schema plans, and
   `SiteOnlyService` is its only loop. A new background loop must not run there, and a startup task that readers need overrides

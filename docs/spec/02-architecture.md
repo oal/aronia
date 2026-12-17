@@ -96,7 +96,9 @@ metadata are at the issuer's name, so the CMS answers there as well when it is a
   it, and every other host name is its site's alone.
 - **Any other name**, such as the IP address a load balancer probes, gets the site's pages and the health checks (`/health`). It gets
   the CMS's APIs only where a site shares an address with the CMS.
-- The app's own endpoints and static files answer on every host name.
+- The app's own endpoints and static files answer on every host name, except that what an endpoint renders as the site's (a
+  `SitePageResult` or `SiteFragmentResult`) is a 404 on the CMS's where the site has another. The endpoint's handler has run by
+  then; one that must not run there at all takes ASP.NET Core's `RequireHost`.
 
 The host goes by the `Host` header, so a proxy in front must pass it on. An internationalized name may be configured in either form
 (`blåbær.example.com` or `xn--…`). In development, the local developer signs in at
