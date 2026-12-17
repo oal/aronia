@@ -811,6 +811,9 @@ public interface IContentStore
     /// <summary>The layers (and sites) whose own mounts are at any of these pages.</summary>
     ValueTask<IReadOnlyList<(Guid Layer, string Site)>> GetMountLayersAsync(IReadOnlyCollection<Guid> pageIds, CancellationToken cancellationToken);
 
+    /// <summary>The layers (and sites) with a draft document of each of these entries.</summary>
+    ValueTask<IReadOnlyList<(Guid Entry, Guid Layer, string Site)>> GetLayersDraftingAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
     /// <summary>The layers (and sites) with a draft document of an entry of some types.</summary>
     ValueTask<IReadOnlyList<(Guid Layer, string Site)>> GetDraftedLayersAsync(IReadOnlyCollection<string> types, CancellationToken cancellationToken);
 

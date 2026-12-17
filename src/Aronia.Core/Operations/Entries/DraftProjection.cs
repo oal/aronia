@@ -33,10 +33,12 @@ internal static class DraftProjection
         if (!loaded.AllParts.Any(p => p.Draft is not null) && changes.Count == 0)
         {
             await ctx.Content.ReplaceDraftDocumentsAsync(layerId, entry.Id, [], [], loaded.Layer, source, ct).ConfigureAwait(false);
-            if (IsReferencePrefixSource(ctx.Schema, type))
+            if (type.IsTreePage || IsReferencePrefixSource(ctx.Schema, type))
             {
                 await ctx.Content.ReplaceDerivedDraftRoutesAsync(layerId, entry.Id, [], ct).ConfigureAwait(false);
             }
+            // Undone, the settings or a page give the layer no mount of its own any more.
+            await SyncDroppedAsync(ctx, loaded, ct).ConfigureAwait(false);
             return;
         }
 
@@ -164,6 +166,9 @@ internal static class DraftProjection
         return Visibilities.Effective(loaded.Type, loaded.Visibility, parent).Encoded;
     }
 
+    /// <summary>A page's route from its own draft in the layer; not one derived from a drafted page above it, nor the layer's mount at it.</summary>
+    private static bool IsOwn(DraftRouteRow route) => route.DerivedFrom is null && route.Kind == RouteRow.Canonical;
+
     /// <summary>Whether entries of a type give other pages a path prefix (a route pattern's reference segment points at it, such as a category's slug).</summary>
     private static bool IsReferencePrefixSource(ContentSchema schema, ContentTypeSchema type) =>
         schema.Types.Any(t => t.Route?.Reference is { } reference && t.FindField(reference.Field!) is { } field && field.Targets.Contains(type.Key));
@@ -215,7 +220,7 @@ internal static class DraftProjection
             }
             foreach (var route in group)
             {
-                if ((await ctx.Content.GetDraftRoutesAsync(layerId, route.EntryId, ct).ConfigureAwait(false)).Any(r => r.DerivedFrom is null)
+                if ((await ctx.Content.GetDraftRoutesAsync(layerId, route.EntryId, ct).ConfigureAwait(false)).Any(IsOwn)
                     || await ctx.Content.HasLayerDocumentAsync(layerId, route.EntryId, ct).ConfigureAwait(false))
                 {
                     // Drafted in the layer: its own projection decides its path.
@@ -243,16 +248,13 @@ internal static class DraftProjection
     }
 
     /// <summary>
-    /// Reprojects an entry in every layer that has a draft of it or a structural change to it, and removes it from the
-    /// layers that no longer do: what a publish (or abandoning a changeset) does after writing.
-    /// </summary>
-    /// <summary>
     /// <see cref="RefreshAsync(OperationContext, Guid, CancellationToken)"/> for many entries, in the order given, with
     /// what each reads loaded for all of them at once (the publishing pipeline's refresh).
     /// </summary>
     public static async ValueTask RefreshAsync(OperationContext ctx, IReadOnlyList<Guid> entryIds, CancellationToken ct)
     {
         var inputs = await ctx.Content.GetEntryInputsAsync([.. entryIds.Distinct()], ct).ConfigureAwait(false);
+        var mounts = await MountRefresh.StartAsync(ctx, [.. inputs.Values.Select(i => i.Entry)], ct).ConfigureAwait(false);
         foreach (var entryId in entryIds.Distinct())
         {
             var keep = new List<Guid>();
@@ -271,16 +273,22 @@ internal static class DraftProjection
                 }
             }
             await ctx.Content.DeleteDraftDocumentsAsync(entryId, keep, ct).ConfigureAwait(false);
+            mounts?.Keep(entryId, keep);
         }
-        await SyncMountsAtAsync(ctx, [.. entryIds.Distinct()], ct).ConfigureAwait(false);
+        await SyncMountsAsync(ctx, mounts, ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Reprojects an entry in every layer that has a draft of it or a structural change to it, and removes it from the
+    /// layers that no longer do: what a publish, or discarding a draft, does after writing.
+    /// </summary>
     public static async ValueTask RefreshAsync(OperationContext ctx, Guid entryId, CancellationToken ct)
     {
         var drafts = await ctx.Content.GetDraftsAsync(entryId, ct).ConfigureAwait(false);
         var changes = await ctx.Content.GetEntryChangesAsync(entryId, ct).ConfigureAwait(false);
         var layers = drafts.Select(d => d.ChangesetId).Concat(changes.Select(c => (Guid?)c.ChangesetId)).Distinct().ToList();
         var entry = await ctx.Content.GetEntryAsync(entryId, ct).ConfigureAwait(false);
+        var mounts = entry is null ? null : await MountRefresh.StartAsync(ctx, [entry], ct).ConfigureAwait(false);
         var keep = new List<Guid>();
         foreach (var layer in layers)
         {
@@ -293,18 +301,72 @@ internal static class DraftProjection
             keep.Add(layer ?? ChangesetRules.SharedLayer);
         }
         await ctx.Content.DeleteDraftDocumentsAsync(entryId, keep, ct).ConfigureAwait(false);
-        await SyncMountsAtAsync(ctx, [entryId], ct).ConfigureAwait(false);
+        mounts?.Keep(entryId, keep);
+        await SyncMountsAsync(ctx, mounts, ct).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// The mounts that layers of their own have at these pages, recomputed: a page may have moved in published state, in a
-    /// layer that doesn't draft it.
+    /// The layers whose own mounts refreshing some entries can change: the ones with a mount at one of the pages (it may have
+    /// moved in published state), the ones that stop drafting mount settings or a tree page (the mount goes with the draft),
+    /// and, when a mount's settings are among the entries, every layer that drafts a page the published ones may point to now.
     /// </summary>
-    private static async ValueTask SyncMountsAtAsync(OperationContext ctx, IReadOnlyCollection<Guid> pageIds, CancellationToken ct)
+    private sealed class MountRefresh(IReadOnlyCollection<Guid> ids, IReadOnlyCollection<string> settingsSites, ILookup<Guid, (Guid Layer, string Site)> before)
     {
-        if (pageIds.Count > 0 && ctx.Schema.Types.Any(t => t.Route?.Mount is not null))
+        private readonly HashSet<(Guid Layer, string Site)> _dropped = [];
+
+        public IReadOnlyCollection<Guid> Ids => ids;
+
+        /// <summary>The sites whose mounts' settings are refreshed.</summary>
+        public IReadOnlyCollection<string> SettingsSites => settingsSites;
+
+        public IReadOnlyCollection<(Guid Layer, string Site)> Dropped => _dropped;
+
+        /// <summary>Reads what the layers draft before the refresh; null when none of the entries can have to do with a mount.</summary>
+        public static async ValueTask<MountRefresh?> StartAsync(OperationContext ctx, IReadOnlyList<EntryRow> entries, CancellationToken ct)
         {
-            await SyncLayerMountsAsync(ctx, await ctx.Content.GetMountLayersAsync(pageIds, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+            var settings = MountSettings(ctx.Schema);
+            var related = settings.Count == 0 ? [] : entries.Where(e => e.SiteId is not null && (settings.Contains(e.Type) || ctx.Schema.FindType(e.Type) is { IsTreePage: true })).ToList();
+            if (related.Count == 0)
+            {
+                return null;
+            }
+            List<Guid> ids = [.. related.Select(e => e.Id)];
+            var before = await ctx.Content.GetLayersDraftingAsync(ids, ct).ConfigureAwait(false);
+            return new MountRefresh(ids, [.. related.Where(e => settings.Contains(e.Type)).Select(e => e.SiteId!).Distinct(StringComparer.Ordinal)],
+                before.ToLookup(b => b.Entry, b => (b.Layer, b.Site)));
+        }
+
+        /// <summary>The layers that still draft an entry: the others dropped it.</summary>
+        public void Keep(Guid entryId, IReadOnlyCollection<Guid> keep) => _dropped.UnionWith(before[entryId].Where(b => !keep.Contains(b.Layer)));
+    }
+
+    private static HashSet<string> MountSettings(ContentSchema schema) =>
+        schema.Types.Select(t => t.Route?.Mount?.SettingsType).OfType<string>().ToHashSet(StringComparer.Ordinal);
+
+    private static async ValueTask SyncMountsAsync(OperationContext ctx, MountRefresh? refresh, CancellationToken ct)
+    {
+        if (refresh is null)
+        {
+            return;
+        }
+        var layers = new HashSet<(Guid Layer, string Site)>(refresh.Dropped);
+        layers.UnionWith(await ctx.Content.GetMountLayersAsync(refresh.Ids, ct).ConfigureAwait(false));
+        if (refresh.SettingsSites.Count > 0)
+        {
+            layers.UnionWith((await MountingLayersAsync(ctx, ct).ConfigureAwait(false)).Where(l => refresh.SettingsSites.Contains(l.Site)));
+        }
+        await SyncLayerMountsAsync(ctx, [.. layers.OrderBy(l => l.Layer).ThenBy(l => l.Site, StringComparer.Ordinal)], ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A layer has nothing of an entry any more (its edit undone, or the entry it made removed): its mounts that came from
+    /// the entry's draft go, and the pages it drafts below them are projected again.
+    /// </summary>
+    public static async ValueTask SyncDroppedAsync(OperationContext ctx, LoadedEntry dropped, CancellationToken ct)
+    {
+        if (dropped.Entry.SiteId is { } siteId && ctx.Schema.FindSite(siteId) is { } site && (dropped.Type.IsTreePage || dropped.Type.IsSingleton))
+        {
+            await SyncLayerMountsAsync(ctx, dropped.Layer ?? ChangesetRules.SharedLayer, site, ct).ConfigureAwait(false);
         }
     }
 
@@ -315,13 +377,15 @@ internal static class DraftProjection
     /// </summary>
     public static async ValueTask SyncLayerMountsAsync(OperationContext ctx, CancellationToken ct)
     {
-        var settings = ctx.Schema.Types.Select(t => t.Route?.Mount?.SettingsType).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
-        if (settings.Count > 0)
+        if (MountSettings(ctx.Schema).Count > 0)
         {
-            var types = settings.Concat(ctx.Schema.Types.Where(t => t.IsTreePage).Select(t => t.Key)).ToList();
-            await SyncLayerMountsAsync(ctx, await ctx.Content.GetDraftedLayersAsync(types, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+            await SyncLayerMountsAsync(ctx, await MountingLayersAsync(ctx, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
         }
     }
+
+    /// <summary>The layers that can have a mount of their own: the ones that draft a mount's settings or a tree page.</summary>
+    private static ValueTask<IReadOnlyList<(Guid Layer, string Site)>> MountingLayersAsync(OperationContext ctx, CancellationToken ct) =>
+        ctx.Content.GetDraftedLayersAsync([.. MountSettings(ctx.Schema), .. ctx.Schema.Types.Where(t => t.IsTreePage).Select(t => t.Key)], ct);
 
     private static async ValueTask SyncLayerMountsAsync(OperationContext ctx, IReadOnlyList<(Guid Layer, string Site)> layers, CancellationToken ct)
     {
@@ -428,7 +492,7 @@ internal static class DraftProjection
                 {
                     continue;
                 }
-                if ((await ctx.Content.GetDraftRoutesAsync(layerId, descendant.EntryId, ct).ConfigureAwait(false)).Any(r => r.DerivedFrom is null))
+                if ((await ctx.Content.GetDraftRoutesAsync(layerId, descendant.EntryId, ct).ConfigureAwait(false)).Any(IsOwn))
                 {
                     // A drafted descendant computes its own path (and its subtree's) from its parent's in the layer.
                     drafted.Add(descendant.Path);
@@ -444,7 +508,7 @@ internal static class DraftProjection
         foreach (var child in await ctx.Content.GetDraftedChildrenAsync(layerId, entryId, ct).ConfigureAwait(false))
         {
             var childRoutes = await ctx.Content.GetDraftRoutesAsync(layerId, child, ct).ConfigureAwait(false);
-            if (own.Any(r => !childRoutes.Any(c => c.DerivedFrom is null && c.Locale == r.Locale && c.Path.StartsWith(r.Path == "/" ? "/" : r.Path + "/", StringComparison.Ordinal)))
+            if (own.Any(r => !childRoutes.Any(c => IsOwn(c) && c.Locale == r.Locale && c.Path.StartsWith(r.Path == "/" ? "/" : r.Path + "/", StringComparison.Ordinal)))
                 && ctx.ReprojectedChildren.Add((layerId, child)))
             {
                 reproject.Add(child);

@@ -956,7 +956,9 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   under the layer's mount). A tree page whose path in a layer differs from its published one writes derived routes for
   its descendants in that layer (drafted descendants are projected again), and a layer that moves a mount (the
   singleton's reference, or the mount page's path) records its own `mount` row, so preview (M4) can resolve
-  draft-only paths and pages below a moved mount.
+  draft-only paths and pages below a moved mount. The row lasts as long as the layer moves the mount: once the settings, or the page
+  the mount is at or one above it, aren't drafted there any more (discarded, undone, taken out of the changeset,
+  published), it goes, and the pages the layer drafts below it are projected again under the published mount.
 
 ## Invariants (summary)
 
