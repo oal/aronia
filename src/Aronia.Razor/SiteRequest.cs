@@ -82,8 +82,16 @@ public sealed class SiteRequest
     /// <summary>The request and its response.</summary>
     public HttpContext HttpContext => _context ?? throw Unopened();
 
-    /// <summary>The page's canonical URL, with the endpoint's name after it in a page endpoint; null on a page without one.</summary>
-    public string? CanonicalUrl => Page is { } page ? AtEndpoint(SeoRules.Canonical(Urls(page), page.Path, page.Canonical, page.CanonicalLocale, Address)) : null;
+    /// <summary>
+    /// The page's canonical URL, with the endpoint's name after it in a page endpoint; null on a page without one. Where the
+    /// page's <see cref="PageHead"/> gives one (<see cref="PageHead.Canonical"/>), that is the one from when the head is
+    /// rendered: in the head's own content, for <c>og:url</c>, and in the structured data.
+    /// </summary>
+    public string? CanonicalUrl => SeoRules.Given(Head?.Canonical, OwnCanonicalUrl,
+        Address.OriginOf(Page is { } page ? SeoRules.CanonicalLocale(Urls(page), page.Canonical, page.CanonicalLocale) : Locale));
+
+    /// <summary>The canonical URL of the page itself, whatever its head gives.</summary>
+    internal string? OwnCanonicalUrl => Page is { } page ? AtEndpoint(SeoRules.Canonical(Urls(page), page.Path, page.Canonical, page.CanonicalLocale, Address)) : null;
 
     /// <summary>The page in each of its locales, for <c>hreflang</c> links and a language menu; in a page endpoint, the endpoint's in each.</summary>
     /// <param name="xDefault">The locale to name as <c>x-default</c> too.</param>

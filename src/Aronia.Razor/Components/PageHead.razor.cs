@@ -26,6 +26,14 @@ public sealed partial class PageHead : ComponentBase
     [Parameter]
     public bool NoIndex { get; set; }
 
+    /// <summary>
+    /// The page's canonical URL in place of its own: a path with its query, or a query alone after the page's own path
+    /// (<c>?after=…</c> on a paged list), made absolute on the site's origin and otherwise written as it is, so escape what
+    /// goes in it (docs/spec/07-frontend.md#the-canonical-url-of-a-paged-list). Null or empty: the page's own.
+    /// </summary>
+    [Parameter]
+    public string? Canonical { get; set; }
+
     /// <summary>The locale that visitors of no listed language should get, as <c>hreflang="x-default"</c>.</summary>
     [Parameter]
     public string? XDefault { get; set; }

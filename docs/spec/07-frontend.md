@@ -282,8 +282,8 @@ generated `Schema`, with no `any`:
   site's locales, URL strategy, `origin` (and `origins` per locale) and `indexable` as the host configures them in this
   environment ([06](06-api.md#sites)); not batchable.
 - SEO helpers: `alternateLinks(entry, { site, baseUrl, xDefault })` (hreflang links from `sys.url` and
-  `sys.alternates`), `canonicalUrl(entryOrResolved, { site, baseUrl })` (a resolved route's `canonical`, else the
-  page's URL), `sitemap(routes, { site, baseUrl })` (sitemaps.org XML with `xhtml:link` alternates from `routes`),
+  `sys.alternates`), `canonicalUrl(entryOrResolved, { site, baseUrl, canonical })` (a resolved route's `canonical`, else the
+  page's URL; `canonical` is [one the page gives](#the-canonical-url-of-a-paged-list) instead), `sitemap(routes, { site, baseUrl })` (sitemaps.org XML with `xhtml:link` alternates from `routes`),
   `robots(site, { sitemap })` and `localeFromPath(path, site)` under the site's URL strategy. URLs are made absolute on
   the site's origin for their locale (`siteOrigin(site, locale)`: `origins[locale]`, else `origin`); an explicit
   `baseUrl` wins. A sitemap needs an origin (or `baseUrl`) and says so when there is none.
@@ -343,7 +343,7 @@ seeded content on its first run.
 packages. Its client-safe entry re-exports `@aronia-cms/react` (`RichText`, `Image`, `defineTemplates`, `PageTemplate`,
 `pageHead`, `useEditable`, `usePreview`) and adds `AroniaPreview` (provides the preview session and, in preview, mounts
 the badge, the overlay and the bridge, whose refresh is `router.invalidate()`) and `seoHead(page, { title, description,
-site, baseUrl, xDefault, noIndex })` (TanStack Router's `head()`: title, description, canonical, `hreflang` alternates,
+site, baseUrl, canonical, xDefault, noIndex })` (TanStack Router's `head()`: title, description, canonical, `hreflang` alternates,
 absolute on the site's origin; `noindex` in preview and for a site that isn't `indexable`).
 `@aronia-cms/tanstack-start/server` is for server functions and the server entry only:
 
@@ -550,7 +550,7 @@ app.Run();
   URL, its alternates (a language menu), the preview session and `UrlOf`. A template, a component view and any component with
   `@inherits SiteComponent` have `Site`, `Page`, `UrlOf` and `Edit` as members. Write links with `UrlOf(...)`: with a host per
   locale it makes a link to another locale absolute.
-- **The head.** `PageHead` takes a title, a description, `NoIndex`, `XDefault` and, as its content, any other tags (Open
+- **The head.** `PageHead` takes a title, a description, `Canonical` ([a paged list's](#the-canonical-url-of-a-paged-list)), `NoIndex`, `XDefault` and, as its content, any other tags (Open
   Graph, JSON-LD). It adds the canonical URL, `hreflang`, and `noindex` where [`seoHead`](#seo-and-i18n-helpers) does. Every
   page has one with the entry's title; the last one rendered counts, whole.
 - **Structured data** is written by `SiteHead` when the page has finished rendering, so it has the title and description the
@@ -1871,6 +1871,77 @@ timing out, a 5xx, a 429) it keeps using the last answer for up to a day (`SITE_
 a site no longer served): sites change only when the host restarts, so a blip neither renders pages `noindex` nor leaves
 a site with a host per locale without its locales. A page rendered with no site at all (the first read failed) is
 `noindex` and sent `Cache-Control: no-store`, so the page cache and a CDN never keep it past the blip.
+
+### The canonical URL of a paged list
+
+A page's canonical URL is its path without a query, which is right for a query that doesn't change what the page is (a
+campaign's parameters). The older pages of a paged list aren't copies of the first, so each gives its own: `Canonical` on
+`PageHead` in Razor, `canonical` in both adapters' `seoHead` (and in `canonicalUrl` and `jsonLd`). Name only the parameters
+that make the page what it is, never the request's whole query.
+
+```razor example=StoryPages.razor
+@inherits SiteComponent
+@* Ten stories a page, at ?after=… for the pages after the first: each is a page of its own to search engines. *@
+<PageHead Canonical="@(After is null ? null : $"?after={Uri.EscapeDataString(After)}")" />
+<ul>
+    @foreach (var story in _stories?.Items ?? [])
+    {
+        <li><a href="@UrlOf(story)">@story.Entry.Heading</a></li>
+    }
+</ul>
+@if (_stories?.Next is { } next)
+{
+    <a rel="next" href="?after=@Uri.EscapeDataString(next)">Older stories</a>
+}
+
+@code {
+    private EntryPage<Story>? _stories;
+
+    private string? After => Request.HttpContext.Request.Query["after"];
+
+    protected override async Task OnInitializedAsync() =>
+        _stories = await Site.Query<Story>().OrderBy(s => s.Rank).After(After).Take(10).ToPageAsync();
+}
+```
+
+```tsx
+// TanStack Start: the route has validateSearch and loaderDeps for `after`.
+head: ({ loaderData, match }) => {
+  if (!loaderData) return {};
+  const { after } = match.search;
+  return seoHead(loaderData.page, { site: loaderData.site, canonical: after && `?after=${encodeURIComponent(after)}` });
+},
+```
+
+```astro
+---
+const after = Astro.url.searchParams.get("after");
+const head = seoHead(page, { site, canonical: after && `?after=${encodeURIComponent(after)}` });
+---
+```
+
+| Value | Canonical URL |
+|---|---|
+| null or empty | the page's own, as before |
+| `?after=x` | the page's own with the query after it (in a Razor page endpoint, the endpoint's) |
+| `/news?after=x`, `news?after=x` | the path on the origin the page's own is on |
+| `https://docs.example.org/news` | as it is (`http` and `https` only) |
+| `//docs.example.org/news` | a path like any other, `/docs.example.org/news`: the request's path can start with two slashes, and must not name another host |
+| anything with a `#fragment` | without it; a fragment alone is empty |
+
+- **Nothing is escaped or decoded**, as in the page's own URL, so escape what goes into the query
+  (`Uri.EscapeDataString`, `encodeURIComponent`). Stega marks are removed.
+- It wins over the route's own canonical (a page served from its fallback locale's content). A query alone goes after that
+  one, on its origin, so prefer it to a whole path. The content model has no canonical field of its own; a template that
+  reads one from a field passes it here.
+- The structured data follows it: the page's `url` and `@id`, the last breadcrumb, and `url` in the template's `jsonLd`.
+  The site's and the organization's ids stay on the site's origin. `og:url` is the front end's own tag: write it from
+  `Request.CanonicalUrl` inside `PageHead` in Razor, where it is the URL given, or from `head.canonical` in Astro.
+- `hreflang` alternates stay the pages without a query: a cursor of one locale's list means nothing in another's.
+- A page of a Razor app's own has no URL of its own in the CMS, so a query alone gives it no canonical URL and a whole
+  path does.
+
+The rule is in `tests/fixtures/seo/cases.json` (`given`) and, for the structured data, `tests/fixtures/jsonld/cases.json`.
 
 **Aliases** on a site whose paths name the locale (or that has one) redirect in the adapters too: a request on a host
 that isn't the site's origin (outside preview, not a probe host) is resolved by its full URL first (`resolve?url=`), and

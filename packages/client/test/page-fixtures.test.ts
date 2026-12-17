@@ -20,6 +20,7 @@ interface SeoCases {
     entry: { locale: string; sys: { url: string | null; locale: string | null; alternates: Record<string, string> } };
     route: { path: string; canonical?: string; canonicalLocale?: string };
     origins: boolean;
+    given?: string;
     xDefault?: string;
     canonical: string;
     alternates: { hreflang: string; href: string }[];
@@ -38,9 +39,9 @@ describe("the shared image cases", () => {
 describe("the shared head cases", () => {
   const seo = read<SeoCases>("seo");
   const none = { origin: null, origins: {} };
-  it.each(seo.pages)("$name", ({ entry, route, origins, xDefault, canonical, alternates }) => {
+  it.each(seo.pages)("$name", ({ entry, route, origins, given, xDefault, canonical, alternates }) => {
     const site = origins ? seo.site : none;
-    expect(canonicalUrl({ entry, route }, { site })).toBe(canonical);
+    expect(canonicalUrl({ entry, route }, { site, canonical: given })).toBe(canonical);
     expect(alternateLinks(entry, { site, ...(xDefault ? { xDefault } : {}) })).toEqual(alternates);
   });
   it.each(seo.links)("links: $name", ({ url, locale, from, to }) => expect(urlOf({ url, locale }, { site: seo.site, locale: from })).toBe(to));

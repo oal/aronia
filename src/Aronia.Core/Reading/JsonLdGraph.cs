@@ -49,6 +49,9 @@ public sealed record JsonLdOptions
     /// <summary>Who publishes the site, as schema.org describes an <c>Organization</c> (or a <c>Person</c>).</summary>
     public JsonObject? Organization { get; init; }
 
+    /// <summary>The absolute canonical URL the page gives in place of its own, such as a paged list's with its query; null for its own.</summary>
+    public string? CanonicalUrl { get; init; }
+
     /// <summary>What the page is about: the nodes it adds to its graph, the main one first.</summary>
     public Func<JsonLdContext, IEnumerable<JsonObject?>>? Nodes { get; init; }
 }
@@ -66,7 +69,7 @@ public static class JsonLdGraph
     /// about (<c>mainEntityOfPage</c>); a node with the <c>@id</c> of another is merged into it, its properties winning.
     /// </summary>
     /// <param name="page">The page, as it was resolved.</param>
-    /// <param name="canonicalUrl">The page's canonical URL. There is no graph unless it is absolute.</param>
+    /// <param name="canonicalUrl">The page's own canonical URL, which says where the site is. There is no graph unless it is absolute.</param>
     /// <param name="address">Where the site is public, for breadcrumbs in another locale.</param>
     /// <param name="options">What the front end knows.</param>
     /// <returns>The graph, or null for a page without an absolute URL (the site has no origin in this environment).</returns>
@@ -75,11 +78,12 @@ public static class JsonLdGraph
         ArgumentNullException.ThrowIfNull(page);
         ArgumentNullException.ThrowIfNull(address);
         ArgumentNullException.ThrowIfNull(options);
-        if (canonicalUrl is not { } url || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+        if (canonicalUrl is null || !Uri.TryCreate(canonicalUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
         {
             return null;
         }
         var entry = page.Page;
+        var url = options.CanonicalUrl ?? canonicalUrl;
         var origin = uri.GetLeftPart(UriPartial.Authority);
         var ids = new JsonLdIds(url, origin + "/#website", origin + "/#organization", url + "#breadcrumbs");
         // A crumb on a site with a host per locale may be in another locale than the page, on that locale's origin.

@@ -27,6 +27,12 @@ export function seoHead(
     description?: string | null;
     baseUrl?: string;
     /**
+     * The canonical URL in place of the page's own: a path with its query, or a query alone after the page's own path
+     * (`?after=…` on a paged list), made absolute on the site's origin (docs/spec/07-frontend.md#the-canonical-url-of-a-paged-list).
+     * The structured data follows it, the alternates don't. Null or empty: the page's own.
+     */
+    canonical?: string | null | undefined;
+    /**
      * The site (`cms.site()`): absolute URLs from its origin, and `noindex` when it isn't indexable. `null` (the site
      * couldn't be read) is `noindex` too: a page is indexable only when the site says so, or when no site is passed.
      */
@@ -52,10 +58,11 @@ export function seoHead(
     title,
     description,
     noIndex,
-    canonical: canonicalUrl(page, baseOptions),
+    canonical: canonicalUrl(page, { ...baseOptions, canonical: options.canonical }),
     alternates: alternateLinks(page.entry, { ...baseOptions, ...(options.xDefault !== undefined ? { xDefault: options.xDefault } : {}) }),
     jsonLd: options.jsonLd === false ? null : jsonLd(page, {
       ...baseOptions,
+      canonical: options.canonical,
       title,
       description,
       ...(options.siteName !== undefined ? { siteName: options.siteName } : {}),

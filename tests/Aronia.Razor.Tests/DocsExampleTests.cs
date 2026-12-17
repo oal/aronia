@@ -25,7 +25,7 @@ public sealed partial class DocsExampleTests
         var folder = Path.Combine(FixtureTests.Root(), "tests", "Aronia.Razor.Tests", "Examples");
         var app = File.ReadAllText(Path.Combine(folder, "ExampleApp.cs"));
         var shown = Examples().Matches(File.ReadAllText(Path.Combine(FixtureTests.Root(), "docs", "spec", "07-frontend.md")));
-        Assert.Equal(["visitor-services", "visitor-groups", "ContactPage.razor", "form", "page-endpoints", "MoreStories.razor"], shown.Select(m => m.Groups[1].Value));
+        Assert.Equal(["visitor-services", "visitor-groups", "ContactPage.razor", "form", "page-endpoints", "MoreStories.razor", "StoryPages.razor"], shown.Select(m => m.Groups[1].Value));
         foreach (Match example in shown)
         {
             var name = example.Groups[1].Value;
@@ -39,7 +39,8 @@ public sealed partial class DocsExampleTests
     [Fact]
     public async Task Visitors_who_sign_in_get_their_pages_and_forms_are_the_apps_own()
     {
-        await using var content = await StartAsync().SeededAsync(Page("plain", "form", "home", "Form"));
+        await using var content = await StartAsync().SeededAsync([Page("plain", "form", "home", "Form"),
+            .. Enumerable.Range(1, 10).Select(i => Page("story", $"more-{i}", "home", $"More {i}", $"\"rank\": {i + 100}"))]);
         await content.SqlAsync($"UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = '{Id("jam")}'");
 
         // An app as a Program.cs makes it, over the same content.
@@ -52,6 +53,7 @@ public sealed partial class DocsExampleTests
         await using var app = builder.Build();
         app.MapAronia();
         ExampleApp.Endpoints(app);
+        app.MapPageEndpoint<Home>("stories", () => new SitePageResult<StoryPages>());
         await app.StartAsync(TestContext.Current.CancellationToken);
 
         async Task<Reply> Send(HttpMethod method, string path, string? cookie = null, params (string Name, string Value)[] form)
@@ -109,5 +111,11 @@ public sealed partial class DocsExampleTests
         var more = await Send(HttpMethod.Get, "/en/more");
         Assert.StartsWith("<li><a href=\"/en/chutney\">Chutney</a></li>", more.Text.TrimStart(), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.NotFound, (await Send(HttpMethod.Get, "/en/more?after=made-up")).Status);
+
+        // A paged list: the first page's canonical URL is its own, the next one's has its cursor.
+        Assert.Contains("<link rel=\"canonical\" href=\"https://www.example.com/en/stories\"", (await Send(HttpMethod.Get, "/en/stories")).Text, StringComparison.Ordinal);
+        var older = Regex.Match((await Send(HttpMethod.Get, "/en/stories")).Text, "rel=\"next\" href=\"([^\"]+)\"").Groups[1].Value;
+        Assert.StartsWith("?after=", older, StringComparison.Ordinal);
+        Assert.Contains($"<link rel=\"canonical\" href=\"https://www.example.com/en/stories{older}\"", (await Send(HttpMethod.Get, "/en/stories" + older)).Text, StringComparison.Ordinal);
     }
 }

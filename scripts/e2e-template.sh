@@ -512,6 +512,7 @@ blog_pass() {
   expect_status 200 "$site/$next" "$WORK/blog-older.html"
   [[ "$(grep -o '<article class="post' "$WORK/blog-older.html" | wc -l)" == 3 ]] || fail "the older posts aren't the other three"
   expect_contains "$WORK/blog-older.html" "/posts/a-bench-from-one-plank" "older posts are a cursor away, a post without a photo among them"
+  grep -oE '<link [^>]*rel="canonical"[^>]*>' "$WORK/blog-older.html" | grep -qF "/$next\"" || { grep -oE '<link [^>]*rel="canonical"[^>]*>' "$WORK/blog-older.html" >&2; fail "the older posts' canonical URL isn't their own (/$next)"; }
   expect_status 404 "$site/?after=nonsense" "$WORK/blog-cursor.html"
   expect_status 200 "$site/posts/the-loaf-that-survives-a-busy-week" "$WORK/blog-post.html"
   # Without scripts (TanStack Start sends what it loaded in one too) and React's comments between texts: what is rendered.

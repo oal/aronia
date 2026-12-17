@@ -44,8 +44,26 @@ internal static class SeoRules
 
     /// <summary>The canonical URL of a resolved page: the route's own canonical path (a fallback locale's content), else the page's URL.</summary>
     public static string Canonical(PageUrls page, string path, string? canonical, string? canonicalLocale, SiteAddress address) =>
-        canonical is not null ? SiteAddress.Absolute(canonical, address.OriginOf(canonicalLocale ?? page.Locale))
-        : SiteAddress.Absolute(page.Url ?? path, address.OriginOf(page.Url is null ? page.Locale : page.UrlLocale ?? page.Locale));
+        canonical is not null ? SiteAddress.Absolute(canonical, address.OriginOf(CanonicalLocale(page, canonical, canonicalLocale)))
+        : SiteAddress.Absolute(page.Url ?? path, address.OriginOf(CanonicalLocale(page, canonical, canonicalLocale)));
+
+    /// <summary>The locale whose origin a page's own canonical URL is on.</summary>
+    public static string CanonicalLocale(PageUrls page, string? canonical, string? canonicalLocale) =>
+        canonical is not null ? canonicalLocale ?? page.Locale : page.Url is null ? page.Locale : page.UrlLocale ?? page.Locale;
+
+    /// <summary>
+    /// The canonical URL a page gives in place of its <paramref name="own"/>: a path on the same <paramref name="origin"/>, or a
+    /// query alone, which goes after its own. Written as it is, without a fragment; an <c>http</c> or <c>https</c> URL stays
+    /// one, and anything else is a path, so two slashes never name another host. Null or empty: the page's own.
+    /// </summary>
+    public static string? Given(string? given, string? own, string? origin)
+    {
+        var value = Stega.Clean(given ?? "").Split('#')[0];
+        return value.Length == 0 ? own
+            : value.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? value
+            : value[0] == '?' ? own is null ? null : own + value
+            : SiteAddress.Absolute("/" + value.TrimStart('/', '\\'), origin);
+    }
 
     /// <summary>
     /// Where a link to something in <paramref name="locale"/> goes from a page in <paramref name="from"/>: its path, or on a

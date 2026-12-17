@@ -60,7 +60,7 @@ export { jsonLd, jsonLdText } from "./jsonld.js";
 export type { JsonLdContext, JsonLdGraph, JsonLdIds, JsonLdInput, JsonLdNode, JsonLdOptions, JsonLdPieces } from "./jsonld.js";
 export { nestTree } from "./navigation.js";
 export { isDevelopment } from "./env.js";
-export type { AlternateLink, BaseOptions, SiteOrigin, SitemapOptions } from "./seo.js";
+export type { AlternateLink, BaseOptions, CanonicalOptions, SiteOrigin, SitemapOptions } from "./seo.js";
 export { AroniaError, RestrictedError, isAroniaError, isRestrictedError, problemError, toProblem, codeForStatus } from "./errors.js";
 export type { JsonValue, ProblemCode, ProblemDetails, ProblemError, ProblemFix } from "./errors.js";
 export type * from "./types.js";

@@ -1,0 +1,22 @@
+@inherits SiteComponent
+@* Ten stories a page, at ?after=… for the pages after the first: each is a page of its own to search engines. *@
+<PageHead Canonical="@(After is null ? null : $"?after={Uri.EscapeDataString(After)}")" />
+<ul>
+    @foreach (var story in _stories?.Items ?? [])
+    {
+        <li><a href="@UrlOf(story)">@story.Entry.Heading</a></li>
+    }
+</ul>
+@if (_stories?.Next is { } next)
+{
+    <a rel="next" href="?after=@Uri.EscapeDataString(next)">Older stories</a>
+}
+
+@code {
+    private EntryPage<Story>? _stories;
+
+    private string? After => Request.HttpContext.Request.Query["after"];
+
+    protected override async Task OnInitializedAsync() =>
+        _stories = await Site.Query<Story>().OrderBy(s => s.Rank).After(After).Take(10).ToPageAsync();
+}
