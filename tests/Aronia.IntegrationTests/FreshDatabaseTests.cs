@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Microsoft.AspNetCore.DataProtection;
+using Aronia.Admin;
 using Aronia.AspNetCore;
 using Aronia.Blobs.S3;
 using Aronia.Postgres;
@@ -66,6 +67,17 @@ public sealed class FreshDatabaseTests
         // A hash of its own, so this test makes the template instead of finding another test's.
         var model = new ContentModel(TestModel.TestModel.Model.ManifestJson, "sha256:" + Guid.NewGuid().ToString("N"), TestModel.TestModel.Model.Types, TestModel.TestModel.Model.Sites);
         await using var database = await server.CreateDatabaseAsync(model, cms => cms.AddContentModel<TestModel.TestModel>().AddSite<MainSite>().UseS3Blobs(),
+            TestContext.Current.CancellationToken);
+        Assert.StartsWith("aronia_test_", database.Name, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_template_database_is_made_for_a_host_with_sign_in_and_the_admin()
+    {
+        // Whichever test comes first makes the template, so every test's modules have to start there.
+        var server = await AroniaPostgres.GetSharedAsync();
+        var model = new ContentModel(TestModel.TestModel.Model.ManifestJson, "sha256:" + Guid.NewGuid().ToString("N"), TestModel.TestModel.Model.Types, TestModel.TestModel.Model.Sites);
+        await using var database = await server.CreateDatabaseAsync(model, cms => cms.AddContentModel<TestModel.TestModel>().AddSite<MainSite>().AddAdmin(),
             TestContext.Current.CancellationToken);
         Assert.StartsWith("aronia_test_", database.Name, StringComparison.Ordinal);
     }
