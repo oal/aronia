@@ -47,28 +47,67 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
     private const string NamesFile = "instr(v.data, '\"sha256\"') > 0";
     private const string Hash = "t.type = 'text' AND (t.key = 'sha256' OR (typeof(t.key) = 'integer' AND t.path GLOB '*.sha256'))";
 
+    // created_at is never after last_uploaded_at, and has the index.
+    private const string Old = "created_at < $1 AND coalesce(last_uploaded_at, created_at) < $1";
+
     // One pass over what names a file, not one for each blob.
     internal const string Unreferenced = $"""
         WITH used (sha256) AS MATERIALIZED (
             SELECT t.atom FROM versions v, json_tree(v.data) t WHERE {NamesFile} AND {Hash}
             UNION SELECT t.atom FROM drafts d, json_tree(d.data) t WHERE {Hash}
             UNION SELECT t.atom FROM drafts d, json_tree(d.conflicts) t WHERE {Hash})
-        SELECT {BlobColumns} FROM blobs WHERE created_at < $1 AND sha256 NOT IN (SELECT sha256 FROM used) ORDER BY created_at LIMIT $2
+        SELECT {BlobColumns} FROM blobs WHERE {Old} AND sha256 NOT IN (SELECT sha256 FROM used) ORDER BY created_at LIMIT $2
         """;
 
     public async ValueTask<IReadOnlyList<BlobRow>> ListUnreferencedBlobsAsync(DateTimeOffset before, int limit, CancellationToken ct) =>
         await ListAsync(Unreferenced, MapBlob, ct, Sql.Time(before), Sql.Int(limit)).ConfigureAwait(false);
 
+    public async ValueTask<bool> TouchBlobAsync(string sha256, string storageKey, DateTimeOffset at, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE blobs SET last_uploaded_at = $3 WHERE sha256 = $1 AND storage_key = $2", ct, Sql.Text(sha256), Sql.Text(storageKey), Sql.Time(at))
+            .ConfigureAwait(false) == 1;
+
     // Asked again by the one writer: a write that references the blob has committed, or comes after and finds it gone. The
     // texts are searched before any is parsed, since nobody else writes meanwhile.
-    public async ValueTask<bool> DeleteUnreferencedBlobAsync(string sha256, CancellationToken ct) =>
-        await ExecuteAsync($"""
-            DELETE FROM blobs WHERE sha256 = $1
-                AND NOT EXISTS (SELECT 1 FROM versions v WHERE {NamesFile} AND instr(v.data, $1) > 0
-                    AND EXISTS (SELECT 1 FROM json_tree(v.data) t WHERE t.atom = $1 AND {Hash}))
-                AND NOT EXISTS (SELECT 1 FROM drafts d WHERE instr(d.data, $1) > 0 AND EXISTS (SELECT 1 FROM json_tree(d.data) t WHERE t.atom = $1 AND {Hash}))
-                AND NOT EXISTS (SELECT 1 FROM drafts d WHERE instr(d.conflicts, $1) > 0 AND EXISTS (SELECT 1 FROM json_tree(d.conflicts) t WHERE t.atom = $1 AND {Hash}))
-            """, ct, Sql.Text(sha256)).ConfigureAwait(false) == 1;
+    public async ValueTask<bool> DeleteUnreferencedBlobAsync(string sha256, DateTimeOffset before, DateTimeOffset at, CancellationToken ct)
+    {
+        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        var transforms = await ListAsync("SELECT storage_key FROM transform_cache WHERE blob_sha256 = $1", r => r.GetString(0), ct, Sql.Text(sha256)).ConfigureAwait(false);
+        var gone = await WriteListAsync($"""
+            DELETE FROM blobs WHERE sha256 = $2 AND {Old}
+                AND NOT EXISTS (SELECT 1 FROM versions v WHERE {NamesFile} AND instr(v.data, $2) > 0
+                    AND EXISTS (SELECT 1 FROM json_tree(v.data) t WHERE t.atom = $2 AND {Hash}))
+                AND NOT EXISTS (SELECT 1 FROM drafts d WHERE instr(d.data, $2) > 0 AND EXISTS (SELECT 1 FROM json_tree(d.data) t WHERE t.atom = $2 AND {Hash}))
+                AND NOT EXISTS (SELECT 1 FROM drafts d WHERE instr(d.conflicts, $2) > 0 AND EXISTS (SELECT 1 FROM json_tree(d.conflicts) t WHERE t.atom = $2 AND {Hash}))
+            RETURNING storage_key
+            """, r => r.GetString(0), ct, Sql.Time(before), Sql.Text(sha256)).ConfigureAwait(false);
+        if (gone.Count == 0)
+        {
+            return false;
+        }
+        foreach (var key in gone.Concat(transforms))
+        {
+            await AddRemovedFileAsync(sha256, key, at, ct).ConfigureAwait(false);
+        }
+        return true;
+    }
+
+    public async ValueTask AddRemovedFileAsync(string sha256, string storageKey, DateTimeOffset at, CancellationToken ct) =>
+        await ExecuteAsync("INSERT INTO removed_files (storage_key, blob_sha256, removed_at) VALUES ($1, $2, $3) ON CONFLICT (storage_key) DO NOTHING",
+            ct, Sql.Text(storageKey), Sql.Text(sha256), Sql.Time(at)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<string>> ListRemovedFilesAsync(string after, int limit, CancellationToken ct)
+    {
+        await ExecuteAsync("""
+            DELETE FROM removed_files
+            WHERE EXISTS (SELECT 1 FROM blobs b WHERE b.sha256 = removed_files.blob_sha256 AND b.storage_key = removed_files.storage_key)
+               OR EXISTS (SELECT 1 FROM transform_cache t WHERE t.blob_sha256 = removed_files.blob_sha256 AND t.storage_key = removed_files.storage_key)
+            """, ct).ConfigureAwait(false);
+        return await ListAsync("SELECT storage_key FROM removed_files WHERE storage_key > $1 ORDER BY storage_key LIMIT $2", r => r.GetString(0), ct,
+            Sql.Text(after), Sql.Int(limit)).ConfigureAwait(false);
+    }
+
+    public async ValueTask ForgetRemovedFilesAsync(IReadOnlyCollection<string> storageKeys, CancellationToken ct) =>
+        await ExecuteAsync("DELETE FROM removed_files WHERE storage_key IN (SELECT value FROM json_each($1))", ct, Sql.TextArray(storageKeys)).ConfigureAwait(false);
 
     private const string TransformColumns = "blob_sha256, params_hash, params, storage_key, media_type, size, created_at, last_used_at, pregenerated";
 
@@ -78,15 +117,20 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
     public ValueTask<TransformRow?> GetTransformAsync(string sha256, string paramsHash, CancellationToken ct) =>
         SingleAsync($"SELECT {TransformColumns} FROM transform_cache WHERE blob_sha256 = $1 AND params_hash = $2", MapTransform, ct, Sql.Text(sha256), Sql.Text(paramsHash));
 
-    public async ValueTask InsertTransformAsync(TransformRow t, CancellationToken ct) =>
-        await ExecuteAsync(
+    public async ValueTask<string?> InsertTransformAsync(TransformRow t, CancellationToken ct) =>
+        (await WriteListAsync(
             """
             INSERT INTO transform_cache (blob_sha256, params_hash, params, storage_key, media_type, size, created_at, last_used_at, pregenerated)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            SELECT sha256, $2, $3, $4, $5, $6, $7, $8, $9 FROM blobs WHERE sha256 = $1
             ON CONFLICT (blob_sha256, params_hash) DO UPDATE SET pregenerated = transform_cache.pregenerated OR excluded.pregenerated
+            RETURNING storage_key
             """,
-            ct, Sql.Text(t.BlobSha256), Sql.Text(t.ParamsHash), Sql.Text(t.Params), Sql.Text(t.StorageKey), Sql.Text(t.MediaType), Sql.Long(t.Size), Sql.Time(t.CreatedAt), Sql.Time(t.LastUsedAt),
-            Sql.Bool(t.Pregenerated)).ConfigureAwait(false);
+            r => r.GetString(0), ct, Sql.Text(t.BlobSha256), Sql.Text(t.ParamsHash), Sql.Text(t.Params), Sql.Text(t.StorageKey), Sql.Text(t.MediaType), Sql.Long(t.Size),
+            Sql.Time(t.CreatedAt), Sql.Time(t.LastUsedAt), Sql.Bool(t.Pregenerated)).ConfigureAwait(false)).FirstOrDefault();
+
+    public async ValueTask<bool> ReplaceTransformFileAsync(string sha256, string paramsHash, string missing, string storageKey, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE transform_cache SET storage_key = $4 WHERE blob_sha256 = $1 AND params_hash = $2 AND storage_key = $3",
+            ct, Sql.Text(sha256), Sql.Text(paramsHash), Sql.Text(missing), Sql.Text(storageKey)).ConfigureAwait(false) == 1;
 
     // Every request for a cached image comes here: it looks before it waits for the right to write.
     public async ValueTask TouchTransformAsync(string sha256, string paramsHash, DateTimeOffset at, DateTimeOffset olderThan, CancellationToken ct)
@@ -98,9 +142,19 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         }
     }
 
-    public async ValueTask<IReadOnlyList<TransformRow>> ListTransformsUnusedSinceAsync(DateTimeOffset before, int limit, CancellationToken ct) =>
-        await ListAsync($"SELECT {TransformColumns} FROM transform_cache WHERE last_used_at < $1 AND NOT pregenerated ORDER BY last_used_at LIMIT $2", MapTransform, ct,
-            Sql.Time(before), Sql.Int(limit)).ConfigureAwait(false);
+    public async ValueTask<int> DeleteTransformsUnusedSinceAsync(DateTimeOffset before, int limit, DateTimeOffset at, CancellationToken ct)
+    {
+        var gone = await WriteListAsync("""
+            DELETE FROM transform_cache WHERE (blob_sha256, params_hash) IN (
+                SELECT blob_sha256, params_hash FROM transform_cache WHERE last_used_at < $1 AND NOT pregenerated ORDER BY last_used_at LIMIT $2)
+            RETURNING blob_sha256, storage_key
+            """, r => (Sha256: r.GetString(0), StorageKey: r.GetString(1)), ct, Sql.Time(before), Sql.Int(limit)).ConfigureAwait(false);
+        foreach (var file in gone)
+        {
+            await AddRemovedFileAsync(file.Sha256, file.StorageKey, at, ct).ConfigureAwait(false);
+        }
+        return gone.Count;
+    }
 
     private static SqliteParameter Renders(IReadOnlyCollection<(string Sha256, string ParamsHash)> renders) =>
         Sql.Jsonb(new JsonArray([.. renders.Select(r => new JsonArray(r.Sha256, r.ParamsHash))]));
@@ -110,12 +164,6 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
             UPDATE transform_cache SET pregenerated = true
             WHERE (blob_sha256, params_hash) IN (SELECT value ->> 0, value ->> 1 FROM json_each($1)) AND NOT pregenerated
             """, ct, Renders(renders)).ConfigureAwait(false);
-
-    public async ValueTask DeleteTransformAsync(string sha256, string paramsHash, CancellationToken ct) =>
-        await ExecuteAsync("DELETE FROM transform_cache WHERE blob_sha256 = $1 AND params_hash = $2", ct, Sql.Text(sha256), Sql.Text(paramsHash)).ConfigureAwait(false);
-
-    public async ValueTask<IReadOnlyList<TransformRow>> ListTransformsOfAsync(string sha256, CancellationToken ct) =>
-        await ListAsync($"SELECT {TransformColumns} FROM transform_cache WHERE blob_sha256 = $1", MapTransform, ct, Sql.Text(sha256)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlySet<string>> GetCachedTransformsAsync(IReadOnlyCollection<(string Sha256, string ParamsHash)> renders, CancellationToken ct) =>
         (await ListAsync("""

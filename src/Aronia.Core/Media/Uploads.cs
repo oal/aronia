@@ -19,6 +19,9 @@ public sealed class StagedUpload(string path, string sha256, long size, string m
 
     public string Sha256 { get; } = sha256;
 
+    /// <summary>Where the blob store will keep it, when its bytes are new. The same when the operation is tried again, so a file put before is found.</summary>
+    public string StorageKey { get; } = BlobKeys.NewBlob(sha256);
+
     public long Size { get; } = size;
 
     public string MediaType { get; } = mediaType;
@@ -249,47 +252,85 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
         return (Convert.ToHexStringLower(hash), file.Length);
     }
 
-    /// <summary>Records the staged blob (when new) and puts its bytes in the blob store (not on a dry run). Returns the blob and whether it was new.</summary>
+    /// <summary>
+    /// Records the staged blob (when new) and puts its bytes in the blob store (not on a dry run). Returns the blob and whether
+    /// it was new. A blob that is there already counts as uploaded now, so the collector leaves it alone for the grace period,
+    /// and a file that has gone missing is put again.
+    /// </summary>
     public async Task<(BlobRow Blob, bool Created)> CommitAsync(OperationContext ctx, StagedUpload staged, CancellationToken cancellationToken)
     {
         if (store is null)
         {
             throw NoStore();
         }
-        if (await ctx.Platform.GetBlobAsync(staged.Sha256, cancellationToken).ConfigureAwait(false) is { } existing)
+        while (true)
         {
-            return (existing, false);
-        }
-        var metadata = new JsonObject { ["name"] = staged.FileName };
-        if (staged.LocationStripped)
-        {
-            metadata["locationStripped"] = true;
-        }
-        if (staged.SourceSha256 is { } source)
-        {
-            metadata["sourceSha256"] = source;
-        }
-        var row = new BlobRow(staged.Sha256, staged.Size, staged.MediaType, BlobKeys.Blob(staged.Sha256), staged.Width, staged.Height, null, metadata, ctx.Now, ctx.Actor.ToRef());
-        await ctx.Platform.InsertBlobAsync(row, cancellationToken).ConfigureAwait(false);
-        if (!ctx.DryRun)
-        {
-            await using var file = File.OpenRead(staged.Path);
-            try
+            if (await ctx.Platform.GetBlobAsync(staged.Sha256, cancellationToken).ConfigureAwait(false) is { } existing)
             {
-                await store.PutAsync(row.StorageKey, file, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not ProblemException and not OperationCanceledException)
-            {
-                // The store's failure (a folder that isn't writable, a bucket out of reach), not the upload's: the blob row
-                // rolls back with the transaction, and the same upload works once the store takes files again.
-                if (logger is not null)
+                if (ctx.DryRun)
                 {
-                    LogStoreFailed(logger, ex, row.StorageKey);
+                    return (existing, false);
                 }
-                throw StoreUnavailable();
+                // Asked before the row is written, so nothing waits for the store's answer. It still holds afterwards: a file
+                // is only deleted once no row names it, and this row does until the commit.
+                var stored = await InStoreAsync(existing.StorageKey, () => store.ExistsAsync(existing.StorageKey, cancellationToken)).ConfigureAwait(false);
+                if (!await ctx.Platform.TouchBlobAsync(existing.Sha256, existing.StorageKey, ctx.Now, cancellationToken).ConfigureAwait(false))
+                {
+                    // The collector removed it meanwhile: it is new again.
+                    continue;
+                }
+                if (!stored)
+                {
+                    await PutAsync(existing.StorageKey, staged, cancellationToken).ConfigureAwait(false);
+                }
+                return (existing, false);
             }
+            var metadata = new JsonObject { ["name"] = staged.FileName };
+            if (staged.LocationStripped)
+            {
+                metadata["locationStripped"] = true;
+            }
+            if (staged.SourceSha256 is { } source)
+            {
+                metadata["sourceSha256"] = source;
+            }
+            var row = new BlobRow(staged.Sha256, staged.Size, staged.MediaType, staged.StorageKey, staged.Width, staged.Height, null, metadata, ctx.Now, ctx.Actor.ToRef());
+            if (!await ctx.Platform.InsertBlobAsync(row, cancellationToken).ConfigureAwait(false))
+            {
+                // Another upload of the same bytes committed first: its file is the blob's.
+                continue;
+            }
+            if (!ctx.DryRun)
+            {
+                await PutAsync(row.StorageKey, staged, cancellationToken).ConfigureAwait(false);
+            }
+            return (row, true);
         }
-        return (row, true);
+    }
+
+    private Task<bool> PutAsync(string key, StagedUpload staged, CancellationToken cancellationToken) => InStoreAsync(key, async () =>
+    {
+        await using var file = File.OpenRead(staged.Path);
+        await store!.PutAsync(key, file, cancellationToken).ConfigureAwait(false);
+        return true;
+    });
+
+    private async Task<bool> InStoreAsync(string key, Func<Task<bool>> call)
+    {
+        try
+        {
+            return await call().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not ProblemException and not OperationCanceledException)
+        {
+            // The store's failure (a folder that isn't writable, a bucket out of reach), not the upload's: the blob row
+            // rolls back with the transaction, and the same upload works once the store takes files again.
+            if (logger is not null)
+            {
+                LogStoreFailed(logger, ex, key);
+            }
+            throw StoreUnavailable();
+        }
     }
 
     internal static ProblemException StoreUnavailable() => Fail.Unavailable(UnavailableReason.BlobStoreUnavailable,

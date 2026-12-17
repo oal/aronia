@@ -127,7 +127,7 @@ public abstract class BlobStoreContract
         return copy.ToArray();
     }
 
-    private static string Key(byte[] content) => BlobKeys.Blob(Convert.ToHexStringLower(SHA256.HashData(content)));
+    private static string Key(byte[] content) => BlobKeys.NewBlob(Convert.ToHexStringLower(SHA256.HashData(content)));
 
     [Fact]
     public async Task A_put_file_reads_back_whole_and_seekable()
@@ -181,13 +181,13 @@ public abstract class BlobStoreContract
     public async Task A_missing_key_reads_as_null_and_deletes_are_idempotent()
     {
         var store = await CreateAsync();
-        var key = BlobKeys.Blob(new string('a', 64));
+        var key = BlobKeys.NewBlob(new string('a', 64));
         Assert.Null(await store.OpenReadAsync(key, Ct));
         Assert.False(await store.ExistsAsync(key, Ct));
         await store.DeleteAsync(key, Ct);
 
         var content = Bytes(10, 5);
-        var stored = BlobKeys.Transform(Convert.ToHexStringLower(SHA256.HashData(content)), new string('b', 64), "webp");
+        var stored = BlobKeys.NewTransform(Convert.ToHexStringLower(SHA256.HashData(content)), new string('b', 64), "webp");
         await store.PutAsync(stored, new MemoryStream(content), Ct);
         await store.DeleteAsync(stored, Ct);
         Assert.False(await store.ExistsAsync(stored, Ct));
@@ -195,7 +195,7 @@ public abstract class BlobStoreContract
         await store.DeleteAsync(stored, Ct);
 
         // An empty file is a file.
-        var empty = BlobKeys.Blob(Convert.ToHexStringLower(SHA256.HashData([])));
+        var empty = BlobKeys.NewBlob(Convert.ToHexStringLower(SHA256.HashData([])));
         await store.PutAsync(empty, new MemoryStream(), Ct);
         await using var read = await store.OpenReadAsync(empty, Ct);
         Assert.Equal(0, read!.Length);
@@ -261,7 +261,7 @@ public sealed class S3BlobStoreTests : BlobStoreContract
         var options = BlobEmulators.S3Options(await BlobEmulators.MinioUrlAsync());
         options.CreateBucket = false;
         using var store = new S3BlobStore(options);
-        await Assert.ThrowsAnyAsync<Amazon.S3.AmazonS3Exception>(() => store.PutAsync(BlobKeys.Blob(new string('c', 64)), new MemoryStream([1, 2, 3]), Ct));
+        await Assert.ThrowsAnyAsync<Amazon.S3.AmazonS3Exception>(() => store.PutAsync(BlobKeys.NewBlob(new string('c', 64)), new MemoryStream([1, 2, 3]), Ct));
         Assert.Throws<InvalidOperationException>(() => new S3BlobStore(new S3BlobStoreOptions { ServiceUrl = "http://localhost:1" }));
     }
 
@@ -272,7 +272,7 @@ public sealed class S3BlobStoreTests : BlobStoreContract
         var options = BlobEmulators.S3Options(url);
         options.Prefix = "/site-a/";
         using var store = new S3BlobStore(options);
-        var key = BlobKeys.Blob(new string('d', 64));
+        var key = BlobKeys.NewBlob(new string('d', 64));
         await store.PutAsync(key, new MemoryStream([1, 2, 3]), Ct);
         using var client = new Amazon.S3.AmazonS3Client(new Amazon.Runtime.BasicAWSCredentials(BlobEmulators.MinioUser, BlobEmulators.MinioPassword),
             new Amazon.S3.AmazonS3Config { ServiceURL = url, ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
@@ -345,7 +345,7 @@ public sealed class CloudBlobStoreHostTests
             ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["alt"] = "A lake at dawn" },
         });
         var blobs = host.Services.GetRequiredService<IBlobStore>();
-        Assert.True(await blobs.ExistsAsync(BlobKeys.Blob(sha), Ct));
+        Assert.True(await blobs.ExistsAsync((await Database.ScalarTextAsync(host, "SELECT storage_key FROM aronia.blobs WHERE sha256 = $1", sha))!, Ct));
 
         // The original, whole and as a range.
         using (var original = await host.Query.GetAsync($"/api/query/v1/assets/{asset}/lake.jpg?v={sha[..12]}", Ct))

@@ -35,7 +35,7 @@ public sealed class PlatformTests
     private static Task<bool> CollectAsync(IStorage storage, string sha) => ApartAsync(async () =>
     {
         var deleted = false;
-        await InAsync(storage, async session => deleted = await session.Platform.DeleteUnreferencedBlobAsync(sha, Ct));
+        await InAsync(storage, async session => deleted = await session.Platform.DeleteUnreferencedBlobAsync(sha, Now.AddDays(1), Now, Ct));
         return deleted;
     });
 
@@ -78,7 +78,7 @@ public sealed class PlatformTests
                 var before = session.Db.List($"SELECT {column} FROM {table} LIMIT 1", r => r.GetString(0))[0];
                 Assert.NotEqual(0, session.Db.Execute($"UPDATE {table} SET {column} = $1", Sql.Text(data)));
                 Assert.Equal(kept ? 0 : 1, (await session.Platform.ListUnreferencedBlobsAsync(Now.AddDays(1), 10, Ct)).Count);
-                Assert.Equal(!kept, await session.Platform.DeleteUnreferencedBlobAsync(Sha, Ct));
+                Assert.Equal(!kept, await session.Platform.DeleteUnreferencedBlobAsync(Sha, Now.AddDays(1), Now, Ct));
                 session.Db.Execute($"UPDATE {table} SET {column} = $1", Sql.Text(before));
             });
         }

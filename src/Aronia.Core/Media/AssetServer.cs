@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Aronia.Jobs;
@@ -313,7 +314,7 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
             _memory.Keep(row.Sha256, hash, bytes);
             return bytes;
         }
-        var key = BlobKeys.Transform(row.Sha256, hash, render.Format);
+        var key = BlobKeys.NewTransform(row.Sha256, hash, render.Format);
         try
         {
             await using var stream = new MemoryStream(bytes, writable: false);
@@ -329,16 +330,61 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
             }
             return bytes;
         }
-        var now = clock.GetUtcNow();
-        await using (var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+        await KeepAsync(new TransformRow(row.Sha256, hash, canonical, key, ImageTransform.MediaTypeOf(render.Format), bytes.Length, clock.GetUtcNow(), clock.GetUtcNow())
         {
-            await session.Platform.InsertTransformAsync(new TransformRow(row.Sha256, hash, canonical, key, ImageTransform.MediaTypeOf(render.Format), bytes.Length, now, now)
-            {
-                Pregenerated = pregenerated,
-            }, cancellationToken).ConfigureAwait(false);
-            await session.CommitAsync(cancellationToken).ConfigureAwait(false);
-        }
+            Pregenerated = pregenerated,
+        }).ConfigureAwait(false);
         return bytes;
+    }
+
+    /// <summary>
+    /// Records a render whose file is stored. When its blob was collected meanwhile, or another request kept the same render
+    /// first, the file is one too many and goes with the removed files. A request that ends now doesn't stop this: the
+    /// file's key is written nowhere else.
+    /// </summary>
+    private async Task KeepAsync(TransformRow render)
+    {
+        string? kept = null;
+        await InTransactionAsync(async platform => kept = await platform.InsertTransformAsync(render, CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+        if (kept == render.StorageKey)
+        {
+            return;
+        }
+        var replaced = false;
+        if (kept is not null && await IsMissingAsync(kept).ConfigureAwait(false))
+        {
+            await InTransactionAsync(async platform =>
+                replaced = await platform.ReplaceTransformFileAsync(render.BlobSha256, render.ParamsHash, kept, render.StorageKey, CancellationToken.None).ConfigureAwait(false))
+                .ConfigureAwait(false);
+        }
+        if (!replaced)
+        {
+            await InTransactionAsync(platform => platform.AddRemovedFileAsync(render.BlobSha256, render.StorageKey, clock.GetUtcNow(), CancellationToken.None)).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<bool> IsMissingAsync(string key)
+    {
+        try
+        {
+            return !await store!.ExistsAsync(key, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // The store doesn't say; the render there is stays, and this one was served.
+            if (logger is not null)
+            {
+                LogKeepFailed(logger, ex, key);
+            }
+            return false;
+        }
+    }
+
+    private async Task InTransactionAsync(Func<IPlatformStore, ValueTask> work)
+    {
+        await using var session = await storage.BeginAsync(CancellationToken.None).ConfigureAwait(false);
+        await work(session.Platform).ConfigureAwait(false);
+        await session.CommitAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>Queues a render for the background job (<c>transforms.avif</c>), and wakes it.</summary>
@@ -598,6 +644,66 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
 }
 
 /// <summary>
+/// Deletes the files whose rows the jobs below removed (<c>removed_files</c>), after the transaction that removed them and
+/// outside any other. Nothing written since can name one (<see cref="BlobKeys"/>), so it doesn't matter how late a delete
+/// comes or how often; whatever a run leaves, the next one finishes.
+/// </summary>
+internal static class RemovedFiles
+{
+    private const int Page = 100;
+
+    public static async Task DeleteAsync(JobContext context, IBlobStore? store, CancellationToken cancellationToken)
+    {
+        if (store is null)
+        {
+            return;
+        }
+        ExceptionDispatchInfo? failure = null;
+        var after = "";
+        while (true)
+        {
+            IReadOnlyList<string> files;
+            await using (var session = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+            {
+                files = await session.Platform.ListRemovedFilesAsync(after, Page, cancellationToken).ConfigureAwait(false);
+                await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            if (files.Count == 0)
+            {
+                break;
+            }
+            after = files[^1];
+            var deleted = new List<string>();
+            foreach (var key in files)
+            {
+                try
+                {
+                    await store.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
+                    deleted.Add(key);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // One file that can't go doesn't keep the others; the run fails with its reason afterwards.
+                    failure ??= ExceptionDispatchInfo.Capture(ex);
+                }
+            }
+            if (deleted.Count == 0)
+            {
+                // The store is out of reach: no use asking it about the rest.
+                break;
+            }
+            await using (var session = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+            {
+                await session.Platform.ForgetRemovedFilesAsync(deleted, cancellationToken).ConfigureAwait(false);
+                await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            await context.HeartbeatAsync(cancellationToken).ConfigureAwait(false);
+        }
+        failure?.Throw();
+    }
+}
+
+/// <summary>
 /// <c>blobs.collect</c> (destructive): removes blobs that no version, draft or conflict marker references, once they are
 /// older than the grace period (an upload waits for the entry that will reference it), with their cached transforms.
 /// </summary>
@@ -629,27 +735,12 @@ public sealed class BlobCollectJob(MediaOptions options, IBlobStore? store = nul
             var progress = 0;
             foreach (var blob in candidates)
             {
-                IReadOnlyList<TransformRow> transforms;
-                bool deleted;
-                await using (var session = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+                await using var session = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+                if (await session.Platform.DeleteUnreferencedBlobAsync(blob.Sha256, before, context.Clock.GetUtcNow(), cancellationToken).ConfigureAwait(false))
                 {
-                    transforms = await session.Platform.ListTransformsOfAsync(blob.Sha256, cancellationToken).ConfigureAwait(false);
-                    deleted = await session.Platform.DeleteUnreferencedBlobAsync(blob.Sha256, cancellationToken).ConfigureAwait(false);
-                    await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    progress++;
                 }
-                if (!deleted)
-                {
-                    continue;
-                }
-                progress++;
-                if (store is not null)
-                {
-                    await store.DeleteAsync(blob.StorageKey, cancellationToken).ConfigureAwait(false);
-                    foreach (var transform in transforms)
-                    {
-                        await store.DeleteAsync(transform.StorageKey, cancellationToken).ConfigureAwait(false);
-                    }
-                }
+                await session.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
             removed += progress;
             await context.HeartbeatAsync(cancellationToken).ConfigureAwait(false);
@@ -658,6 +749,7 @@ public sealed class BlobCollectJob(MediaOptions options, IBlobStore? store = nul
                 break;
             }
         }
+        await RemovedFiles.DeleteAsync(context, store, cancellationToken).ConfigureAwait(false);
         return new JsonObject { ["blobs"] = removed };
     }
 }
@@ -678,25 +770,15 @@ public sealed class TransformCleanupJob(MediaOptions options, IBlobStore? store 
         while (!cancellationToken.IsCancellationRequested)
         {
             await using var session = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false);
-            var stale = await session.Platform.ListTransformsUnusedSinceAsync(before, 500, cancellationToken).ConfigureAwait(false);
-            foreach (var transform in stale)
-            {
-                await session.Platform.DeleteTransformAsync(transform.BlobSha256, transform.ParamsHash, cancellationToken).ConfigureAwait(false);
-            }
+            var stale = await session.Platform.DeleteTransformsUnusedSinceAsync(before, 500, context.Clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
             await session.CommitAsync(cancellationToken).ConfigureAwait(false);
-            if (store is not null)
-            {
-                foreach (var transform in stale)
-                {
-                    await store.DeleteAsync(transform.StorageKey, cancellationToken).ConfigureAwait(false);
-                }
-            }
-            removed += stale.Count;
-            if (stale.Count < 500)
+            removed += stale;
+            if (stale < 500)
             {
                 break;
             }
         }
+        await RemovedFiles.DeleteAsync(context, store, cancellationToken).ConfigureAwait(false);
         return new JsonObject { ["transforms"] = removed };
     }
 }

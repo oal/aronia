@@ -504,6 +504,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `FakeReceiver` on a loopback port). A host that takes uploads needs a blob store: `cms.UseFileSystemBlobs(dir)`, plus
   `UseNetVips()` for dimensions and transforms (the CLI integration tests share one temp folder; blobs are
   content-addressed). NetVips loads libvips from `NetVips.Native`; nothing needs installing.
+- Files and rows ([10](docs/spec/10-platform.md#removing-files)): a storage key is never used twice (`BlobKeys.NewBlob`, `NewTransform`), and a file is found by its
+  row's `storage_key`. Code that removes a row with a file writes the key to `removed_files` in the same transaction, and only `RemovedFiles` calls
+  `IBlobStore.DeleteAsync`, outside any transaction. A new way to store a file makes a key of its own. `BlobCollectTests` holds the interleavings.
 - Blob stores: `BlobStoreContract` (in `tests/Aronia.IntegrationTests/BlobStoreTests.cs`) is what every `IBlobStore`
   must do; it runs against the file system store, `S3BlobStore` on MinIO and `AzureBlobStore` on Azurite, which
   `BlobEmulators` starts once per run with Testcontainers (MinIO no longer publishes images: the default is

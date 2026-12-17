@@ -102,6 +102,11 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    through the cascade, after its entry lock. A take whose entry was purged meanwhile (the foreign key fails) answers
    `not_found`, never a 500.
 
+7. Blob rows, then their cached transforms' rows, then `removed_files` ([10](../spec/10-platform.md#removing-files)). A write that references a blob locks its row
+   (`FOR KEY SHARE`) after its entry locks; an upload of bytes that are there updates it, which the first doesn't wait for. `blobs.collect` takes one blob
+   at a time (`FOR UPDATE`), its transforms after it, and no lock above; `transforms.cleanup` takes transforms only, skipping those someone holds.
+   No lock is held while a job calls the blob store.
+
 A deadlock or serialization failure is still possible between unrelated orders the database chooses (two writers
 upgrading the same changeset lock, say): the executor retries the operation, and the authorization server retries a
 token request or a consent decision once and then answers with an OAuth error (`temporarily_unavailable`), never a 500.

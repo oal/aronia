@@ -37,6 +37,12 @@ public sealed class MediaTests : IDisposable
         AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(_blobs).UseNetVips(),
             configuration: configuration);
 
+    /// <summary>The files the blob store holds of a blob.</summary>
+    private string[] StoredFiles(string sha) => StoredFiles(_blobs, sha);
+
+    internal static string[] StoredFiles(string root, string sha) => Directory.Exists(Path.Combine(root, "blobs", sha[..2], sha[2..4]))
+        ? Directory.GetFiles(Path.Combine(root, "blobs", sha[..2], sha[2..4]), sha + "*") : [];
+
     /// <summary>A JPEG of <paramref name="width"/>×<paramref name="height"/>: a gradient, so crops differ.</summary>
     internal static byte[] Jpeg(int width = 1200, int height = 800, bool gps = false)
     {
@@ -107,7 +113,7 @@ public sealed class MediaTests : IDisposable
         var sha = (string)first["blob"]!["sha256"]!;
         Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(jpeg)), sha);
         Assert.False((bool)(await UploadAsync(host, jpeg, "again.jpg")).Expect(HttpStatusCode.Created).Json["created"]!);
-        Assert.True(File.Exists(Path.Combine(_blobs, "blobs", sha[..2], sha[2..4], sha)));
+        Assert.Single(StoredFiles(sha));
         (await host.Authoring.GetJson($"uploads/{sha}")).Expect(HttpStatusCode.OK);
         (await host.Authoring.GetJson($"uploads/{new string('0', 64)}")).Problem(HttpStatusCode.NotFound, "not_found", "blob");
         (await host.Authoring.PostJson("uploads", new JsonObject())).Problem(HttpStatusCode.BadRequest, "usage", "badUpload");
@@ -269,7 +275,7 @@ public sealed class MediaTests : IDisposable
         var uploaded = (await UploadAsync(host, gps, "gps.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!;
         var sha = (string)uploaded["sha256"]!;
         Assert.NotEqual(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(gps)), sha);
-        Assert.False(processor.Probe(Path.Combine(_blobs, "blobs", sha[..2], sha[2..4], sha)).HasLocation);
+        Assert.False(processor.Probe(Assert.Single(StoredFiles(sha))).HasLocation);
         Assert.Equal(600, (int)uploaded["width"]!);
 
         // SVG is stored, never transformed, and served as an attachment.
@@ -302,8 +308,9 @@ public sealed class MediaTests : IDisposable
         await scheduler.RunPendingAsync(Ct);
         Assert.Equal(1, (int)(await host.Authoring.GetJson($"jobs/runs/{run["id"]}")).Expect(HttpStatusCode.OK).Json["result"]!["blobs"]!);
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.blobs WHERE sha256 = $1", orphan));
-        Assert.False(File.Exists(Path.Combine(_blobs, "blobs", orphan[..2], orphan[2..4], orphan)));
-        Assert.True(File.Exists(Path.Combine(_blobs, "blobs", used[..2], used[2..4], used)));
+        Assert.Empty(StoredFiles(orphan));
+        Assert.Single(StoredFiles(used));
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.removed_files"));
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.transform_cache"));
     }
 
