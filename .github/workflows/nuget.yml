@@ -1,15 +1,25 @@
 name: NuGet
 
-# Packs every Aronia NuGet package (the library packages, the Aronia.Cli tool and the Aronia.Templates template) at one
-# version and pushes them to nuget.org with trusted publishing: the publish job trades the workflow's OIDC token for a
-# short-lived API key (NuGet/login), so no NuGet key is stored anywhere. Setup, once, on nuget.org: a trusted publishing
-# policy for owner `oal`, repository `aronia`, workflow `nuget.yml`, environment `nuget`; and here: the repository
-# variable NUGET_USER (the nuget.org account name) and the `nuget` environment (add yourself as a required reviewer so
-# a push waits for a click).
+# Packs every Aronia NuGet package (the library packages, the Aronia.Cli tool and the Aronia.Templates template) and the
+# @aronia-cms/* npm packages at one version, and publishes npm's first: the template pins them at its own version, so
+# NuGet gets nothing while npm lacks one. (`aronia-cms`, the CLI's npm wrapper, belongs to release.yml.)
+#
+# Both registries use trusted publishing: the publish job trades the workflow's OIDC token for short-lived access, so no
+# key is stored anywhere. Both know this workflow by its file name: renaming it breaks publishing. Setup, once:
+#   - nuget.org: a trusted publishing policy for owner `oal`, repository `aronia`, workflow `nuget.yml`, environment `nuget`.
+#   - npmjs.com: for each package, a trusted publisher with the same values that may `npm publish`:
+#       npm trust github @aronia-cms/client --file nuget.yml --repo oal/aronia --env nuget --allow-publish
+#     (npm 11.15 or later, two-factor on the account). Add it right before a release: npm drops one that hasn't published
+#     within two days. A new package's first version goes up by hand before that.
+#   - here: the repository variable NUGET_USER (the nuget.org account name) and the `nuget` environment (add yourself as a
+#     required reviewer so a publish waits for a click).
+#
+# Before a release, set the new version in README.md's install command on main; the run stops when it isn't there.
 #
 # Manual only: Actions tab → NuGet → Run workflow, or
 #   gh workflow run nuget.yml -f version=0.1.0-preview.1
-# A version nuget.org already has is skipped (--skip-duplicate), so a failed run can be run again.
+# A version a registry already has is skipped, so a failed run can be run again ("Re-run failed jobs"). A change to the
+# code needs a new version: the run stops when npm has the version with other contents.
 on:
   workflow_dispatch:
     inputs:
@@ -41,6 +51,7 @@ jobs:
       - name: Check the version
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { printf "'%s' isn't a SemVer version\n" "$VERSION"; exit 1; }
+          grep -qxF "dotnet new install Aronia.Templates@$VERSION" README.md || { printf "README.md doesn't install version %s: set it there first\n" "$VERSION"; exit 1; }
 
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
@@ -52,6 +63,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 26
+
+      - name: Build and pack the npm packages
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter "./packages/*" build
+          node scripts/pack-npm.mjs "$VERSION" npm
 
       - name: Restore (locked)
         run: dotnet restore Aronia.slnx
@@ -68,12 +85,18 @@ jobs:
           done
 
       - name: List the packages
-        run: ls -l nupkgs
+        run: ls -l nupkgs npm
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: nupkgs
           path: nupkgs/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: npm
+          path: npm/
           if-no-files-found: error
 
   publish:
@@ -85,10 +108,26 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: nupkgs
           path: nupkgs
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: npm
+          path: npm
+
+      # Its npm signs in with the OIDC token by itself (11.5.1 or later).
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 26
+
+      # First: when this fails, nothing goes to nuget.org.
+      - name: Publish to npm
+        run: node scripts/publish-npm.mjs "$VERSION" npm
 
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
@@ -101,7 +140,7 @@ jobs:
           user: ${{ vars.NUGET_USER }}
 
       # The .snupkg symbol packages go up with their .nupkg.
-      - name: Push
+      - name: Push to nuget.org
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: >

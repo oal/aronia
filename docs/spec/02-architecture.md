@@ -344,7 +344,9 @@ As built (M6-B): `@aronia-cms/client`, `@aronia-cms/richtext`, `@aronia-cms/prev
 `@aronia-cms/astro` (the Astro adapter and components, [07](07-frontend.md#per-framework)) and `@aronia-cms/testing` (Playwright
 fixtures, [11](11-dx-testing.md#front-end-aronia-cmstesting)); `pnpm pack` stamps them like the others. `Aronia.Aspire.Hosting` (on Aspire 13.6) and `Aronia.Templates` ship with the other NuGet packages, all at one
 version: `dotnet pack` with `-p:Version=` stamps every package, and the template pins that version in the project it
-writes (its `Directory.Packages.props`, local tool manifest, `package.json` and skill). Nothing is published yet;
+writes (its `Directory.Packages.props`, local tool manifest, `package.json` and skill). The NuGet workflow
+(`.github/workflows/nuget.yml`, run by hand) packs both kinds and publishes npm's first (`scripts/publish-npm.mjs`), so the template is
+never out before the npm packages it pins;
 `scripts/e2e-template.sh` packs everything into a local feed and npm tarballs; `node scripts/pack-npm.mjs <version>
 <folder>` packs the npm packages at the NuGet packages' version (each `workspace:*` dependency becomes that version).
 As built (M10-C2): the `aronia` wrapper (`packages/aronia-cms`) resolves `@aronia-cms/cli-<platform>-<arch>` among its installed

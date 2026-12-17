@@ -32,7 +32,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   library and the Ctrl/Cmd-K palette; M15 the changeset workflow, publishing from the editor, People and the
   accessibility sweep (WCAG 2.2 AA). Each phase's verification fixes went into the next
   phase (`*FixTests` classes). Open decisions before anything is published: the Homebrew and winget names (npm's
-  `@aronia-cms` and `aronia-cms` and NuGet's `Aronia.*` are decided; `.github/workflows/nuget.yml` publishes) and code signing ([12](docs/spec/12-roadmap.md#open-decisions)). The licence is MPL-2.0, and MIT-0 for the template's
+  `@aronia-cms` and `aronia-cms` and NuGet's `Aronia.*` are decided; `.github/workflows/nuget.yml` publishes both at one version, npm's first, once README.md's install command names it) and code signing ([12](docs/spec/12-roadmap.md#open-decisions)). The licence is MPL-2.0, and MIT-0 for the template's
   content (ADR 0027): keep starter code that users are meant to copy in the template.
 - **After v2 (M18, [12](docs/spec/12-roadmap.md#reacting-to-events-m18)):** M18-A event handlers on the event log
   (a handler decides, a job does) and jobs with typed input queued from code, with `handlers.*` and the CLI's
