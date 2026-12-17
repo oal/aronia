@@ -247,13 +247,14 @@ public sealed class TestDatabase : IAsyncDisposable
     internal static Func<ContentModel, Action<AroniaBuilder>, Task<TestDatabase>>? Replacement { get; set; }
 
     /// <summary>
-    /// Gives a template's services what a host has and they lack: a configuration (empty), and in place of the host's blob store
-    /// one in a folder, since a template stores no files and the host's may be set up in its configuration only.
+    /// Gives a template's services what a host has and they lack: a configuration (empty), and in place of a blob store the host
+    /// makes when it is first asked for (S3, Azure) one in a folder, since a template stores no files and the host's may be set up in its configuration only.
     /// </summary>
     internal static void PrepareTemplate(IServiceCollection services)
     {
         services.TryAddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
-        if (services.Any(s => s.ServiceType == typeof(IBlobStore)))
+        // A store that was made already (a folder's) needs nothing.
+        if (services.LastOrDefault(s => s.ServiceType == typeof(IBlobStore)) is { ImplementationInstance: null })
         {
             services.Replace(ServiceDescriptor.Singleton<IBlobStore>(new FileSystemBlobStore(Path.Combine(Path.GetTempPath(), "aronia-template-blobs"))));
         }
