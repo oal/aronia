@@ -87,7 +87,7 @@ public sealed class SiteRequest
     /// page's <see cref="PageHead"/> gives one (<see cref="PageHead.Canonical"/>), that is the one from when the head is
     /// rendered: in the head's own content, for <c>og:url</c>, and in the structured data.
     /// </summary>
-    public string? CanonicalUrl => SeoRules.Given(Head?.Canonical, OwnCanonicalUrl,
+    public string? CanonicalUrl => string.IsNullOrEmpty(Head?.Canonical) ? OwnCanonicalUrl : SeoRules.Given(Head.Canonical, OwnCanonicalUrl,
         Address.OriginOf(Page is { } page ? SeoRules.CanonicalLocale(Urls(page), page.Canonical, page.CanonicalLocale) : Locale));
 
     /// <summary>The canonical URL of the page itself, whatever its head gives.</summary>

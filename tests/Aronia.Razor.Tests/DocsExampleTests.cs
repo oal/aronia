@@ -54,6 +54,7 @@ public sealed partial class DocsExampleTests
         app.MapAronia();
         ExampleApp.Endpoints(app);
         app.MapPageEndpoint<Home>("stories", () => new SitePageResult<StoryPages>());
+        app.MapGet("/bare", () => new Microsoft.AspNetCore.Http.HttpResults.RazorComponentResult<BarePage>());
         await app.StartAsync(TestContext.Current.CancellationToken);
 
         async Task<Reply> Send(HttpMethod method, string path, string? cookie = null, params (string Name, string Value)[] form)
@@ -112,8 +113,15 @@ public sealed partial class DocsExampleTests
         Assert.StartsWith("<li><a href=\"/en/chutney\">Chutney</a></li>", more.Text.TrimStart(), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.NotFound, (await Send(HttpMethod.Get, "/en/more?after=made-up")).Status);
 
+        // A page the site didn't open has a head all the same.
+        var bare = await Send(HttpMethod.Get, "/bare");
+        Assert.Equal(HttpStatusCode.OK, bare.Status);
+        Assert.Contains("<title>Bare</title>", bare.Text, StringComparison.Ordinal);
+
         // A paged list: the first page's canonical URL is its own, the next one's has its cursor.
         Assert.Contains("<link rel=\"canonical\" href=\"https://www.example.com/en/stories\"", (await Send(HttpMethod.Get, "/en/stories")).Text, StringComparison.Ordinal);
+        // An empty cursor reads the first page, so it is no page of its own.
+        Assert.Contains("<link rel=\"canonical\" href=\"https://www.example.com/en/stories\"", (await Send(HttpMethod.Get, "/en/stories?after=")).Text, StringComparison.Ordinal);
         var older = Regex.Match((await Send(HttpMethod.Get, "/en/stories")).Text, "rel=\"next\" href=\"([^\"]+)\"").Groups[1].Value;
         Assert.StartsWith("?after=", older, StringComparison.Ordinal);
         Assert.Contains($"<link rel=\"canonical\" href=\"https://www.example.com/en/stories{older}\"", (await Send(HttpMethod.Get, "/en/stories" + older)).Text, StringComparison.Ordinal);

@@ -1882,7 +1882,7 @@ that make the page what it is, never the request's whole query.
 ```razor example=StoryPages.razor
 @inherits SiteComponent
 @* Ten stories a page, at ?after=… for the pages after the first: each is a page of its own to search engines. *@
-<PageHead Canonical="@(After is null ? null : $"?after={Uri.EscapeDataString(After)}")" />
+<PageHead Canonical="@(string.IsNullOrEmpty(After) ? null : $"?after={Uri.EscapeDataString(After)}")" />
 <ul>
     @foreach (var story in _stories?.Items ?? [])
     {
@@ -1930,7 +1930,7 @@ const head = seoHead(page, { site, canonical: after && `?after=${encodeURICompon
 | anything with a `#fragment` | without it; a fragment alone is empty |
 
 - **Nothing is escaped or decoded**, as in the page's own URL, so escape what goes into the query
-  (`Uri.EscapeDataString`, `encodeURIComponent`). Stega marks are removed.
+  (`Uri.EscapeDataString`, `encodeURIComponent`). Stega marks, tabs and line breaks are removed.
 - It wins over the route's own canonical (a page served from its fallback locale's content). A query alone goes after that
   one, on its origin, so prefer it to a whole path. The content model has no canonical field of its own; a template that
   reads one from a field passes it here.

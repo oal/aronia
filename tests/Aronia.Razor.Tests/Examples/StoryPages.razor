@@ -1,6 +1,6 @@
 @inherits SiteComponent
 @* Ten stories a page, at ?after=… for the pages after the first: each is a page of its own to search engines. *@
-<PageHead Canonical="@(After is null ? null : $"?after={Uri.EscapeDataString(After)}")" />
+<PageHead Canonical="@(string.IsNullOrEmpty(After) ? null : $"?after={Uri.EscapeDataString(After)}")" />
 <ul>
     @foreach (var story in _stories?.Items ?? [])
     {

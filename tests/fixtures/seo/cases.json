@@ -670,6 +670,42 @@
       "given": "?after=x",
       "canonical": "https://example.com/x?after=x",
       "alternates": []
+    },
+    {
+      "name": "the page gives a path with a tab between two slashes, on a site without an origin",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": null,
+          "locale": null,
+          "alternates": {}
+        }
+      },
+      "route": {
+        "path": "/x"
+      },
+      "origins": false,
+      "given": "/\t/evil.example/x",
+      "canonical": "/evil.example/x",
+      "alternates": []
+    },
+    {
+      "name": "the page gives a path with line breaks before two slashes, on a site without an origin",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": null,
+          "locale": null,
+          "alternates": {}
+        }
+      },
+      "route": {
+        "path": "/x"
+      },
+      "origins": false,
+      "given": "\r\n//evil.example/x",
+      "canonical": "/evil.example/x",
+      "alternates": []
     }
   ],
   "links": [

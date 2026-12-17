@@ -58,7 +58,8 @@ internal static class SeoRules
     /// </summary>
     public static string? Given(string? given, string? own, string? origin)
     {
-        var value = Stega.Clean(given ?? "").Split('#')[0];
+        // A browser drops tabs and line breaks in a URL, which could otherwise stand between two slashes.
+        var value = string.Concat(Stega.Clean(given ?? "").Split('#')[0].Where(c => c is not ('\t' or '\r' or '\n')));
         return value.Length == 0 ? own
             : value.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? value
             : value[0] == '?' ? own is null ? null : own + value

@@ -100,7 +100,8 @@ export function canonicalUrl(
   const base = baseFor(options, locale);
   const own = path === null ? null : absolute(path, base);
   // The same rule as Aronia.Razor's SeoRules.Given (tests/fixtures/seo/cases.json).
-  const given = withoutMarks(options.canonical ?? "").replace(/#.*$/s, "");
+  // A browser drops tabs and line breaks in a URL, which could otherwise stand between two slashes.
+  const given = withoutMarks(options.canonical ?? "").replace(/#.*$/s, "").replace(/[\t\r\n]/g, "");
   if (given === "") return own;
   if (/^https?:\/\//i.test(given)) return given;
   if (given.startsWith("?")) return own === null ? null : own + given;

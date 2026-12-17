@@ -1,7 +1,7 @@
 @inherits PageTemplate<Home>
 @inject NavigationManager Navigation
 
-<PageHead Canonical="@(Request.HttpContext.Request.Query["after"].FirstOrDefault() is { } after ? $"?after={Uri.EscapeDataString(after)}" : null)">
+<PageHead Canonical="@(Request.HttpContext.Request.Query["after"].FirstOrDefault() is { Length: > 0 } after ? $"?after={Uri.EscapeDataString(after)}" : null)">
     <meta property="og:url" content="@Request.CanonicalUrl" />
 </PageHead>
 <h1 @attributes="Edit(h => h.Heading)">@Entry.Heading</h1>
