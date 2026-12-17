@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Cli.Host;
+using Aronia.Cli.Json;
 using Aronia.Cli.Output;
 
 namespace Aronia.Cli.Mcp;
@@ -70,7 +71,20 @@ internal sealed class McpServer(Connection connection, TextReader input, TextWri
                 await SendAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = null, ["error"] = Error(-32600, "Invalid Request: a message is one JSON object.") }, cancellationToken).ConfigureAwait(false);
                 continue;
             }
-            var id = message["id"] is JsonValue idValue && idValue.GetValueKind() is JsonValueKind.String or JsonValueKind.Number ? idValue.DeepClone() : null;
+            if (Malformed(message, out var id) is { } malformed)
+            {
+                if (id is not null && !message.ContainsKey("method") && (message.ContainsKey("result") || message.ContainsKey("error")))
+                {
+                    // An answer to the server's question: whoever waits for it hears that it can't be read, and the host gets no answer to its answer.
+                    if (_pending.TryRemove(id.ToJsonString(), out var asked))
+                    {
+                        asked.TrySetException(new InvalidOperationException($"The host's answer can't be read: {malformed}"));
+                    }
+                    continue;
+                }
+                await SendAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["error"] = Error(-32700, $"Parse error: {malformed}") }, cancellationToken).ConfigureAwait(false);
+                continue;
+            }
             if (message.ContainsKey("method"))
             {
                 if (message["method"] is not JsonValue methodValue || methodValue.GetValueKind() != JsonValueKind.String)
@@ -88,12 +102,19 @@ internal sealed class McpServer(Connection connection, TextReader input, TextWri
                 }
                 var method = methodValue.GetValue<string>();
                 var parameters = message["params"] as JsonObject ?? [];
-                if (method == "notifications/cancelled")
+                if (method == Cancelled)
                 {
                     // The client gave up on a request: stop its work, and send no response for it (MCP cancellation).
                     if (parameters["requestId"] is JsonValue requestId && _inflight.TryGetValue(requestId.ToJsonString(), out var cancel))
                     {
-                        await cancel.CancelAsync().ConfigureAwait(false);
+                        try
+                        {
+                            await cancel.CancelAsync().ConfigureAwait(false);
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            // The request ended just now.
+                        }
                     }
                     continue;
                 }
@@ -150,6 +171,52 @@ internal sealed class McpServer(Connection connection, TextReader input, TextWri
 
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _inflight = new();
 
+    private const string Cancelled = "notifications/cancelled";
+
+    /// <summary>
+    /// The message's id, and what can't be read in it: <see cref="JsonNode"/> takes a repeated property and half a surrogate pair, and throws when they are
+    /// read. A tool call's arguments are left to <see cref="McpTools"/>, whose answer the agent sees, and a cancellation needs its request's id only.
+    /// </summary>
+    private static string? Malformed(JsonObject message, out JsonNode? id)
+    {
+        id = null;
+        try
+        {
+            RequestJson.Check(message["id"], "id");
+            id = message["id"] is JsonValue given && given.GetValueKind() is JsonValueKind.String or JsonValueKind.Number ? given.DeepClone() : null;
+            RequestJson.Check(message["method"], "method");
+            if (message["method"] is JsonValue method && method.GetValueKind() == JsonValueKind.String && method.GetValue<string>() == Cancelled && message["params"] is JsonObject cancelled)
+            {
+                RequestJson.Check(cancelled["requestId"], "params", "requestId");
+                return null;
+            }
+            foreach (var (name, value) in message)
+            {
+                if (name != "params" || value is not JsonObject parameters)
+                {
+                    RequestJson.Check(value, name);
+                    continue;
+                }
+                foreach (var (parameter, argument) in parameters)
+                {
+                    if (parameter != "arguments")
+                    {
+                        RequestJson.Check(argument, "params", parameter);
+                    }
+                }
+            }
+            return null;
+        }
+        catch (JsonException e)
+        {
+            return e.Message;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            return "The message has a property given twice, or a property name with half of a surrogate pair.";
+        }
+    }
+
     private Task SendInvalidAsync(JsonNode? id, string message, CancellationToken cancellationToken) =>
         SendAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["error"] = Error(-32600, message) }, cancellationToken);
 
@@ -201,7 +268,7 @@ internal sealed class McpServer(Connection connection, TextReader input, TextWri
                         break;
                     }
                     var all = await ToolsAsync(cancellationToken).ConfigureAwait(false);
-                    result = await all.CallAsync(toolName.GetValue<string>(), parameters["arguments"] as JsonObject ?? [], cancellationToken).ConfigureAwait(false);
+                    result = await all.CallAsync(toolName.GetValue<string>(), parameters["arguments"], cancellationToken).ConfigureAwait(false);
                     break;
                 case "notifications/initialized":
                     return;

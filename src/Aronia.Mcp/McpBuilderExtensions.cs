@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -9,6 +11,7 @@ using ModelContextProtocol.Server;
 using Aronia.AspNetCore;
 using Aronia.Hosting;
 using Aronia.Identity;
+using Aronia.Json;
 using Aronia.Operations;
 using Aronia.Operations.Tokens;
 using Aronia.Problems;
@@ -36,6 +39,7 @@ public sealed class AroniaMcpBuilder(IMcpServerBuilder server)
 public static class McpBuilderExtensions
 {
     internal const string ActorItem = "aronia.mcp.actor";
+    private const string MalformedItem = "aronia.mcp.malformed";
 
     /// <summary>
     /// Adds the remote MCP server (docs/spec/08-agents.md#mcp-server): Streamable HTTP at <c>/mcp</c>, mapped by
@@ -70,6 +74,21 @@ public static class McpBuilderExtensions
                     return Task.CompletedTask;
                 };
             })
+            // The SDK reads a call's arguments before any call filter and answers half a surrogate pair with an internal error, so
+            // they are checked on the message. The call goes on without them, and the call filter answers for every tool,
+            // the SDK's own (WithTools) included.
+            .WithMessageFilters(filters => filters.AddIncomingFilter(next => (context, cancellationToken) =>
+            {
+                if (context.JsonRpcMessage is JsonRpcRequest { Method: RequestMethods.ToolsCall, Params: JsonObject parameters } && TakeMalformed(parameters) is { } problem)
+                {
+                    context.Items[MalformedItem] = problem;
+                }
+                return next(context, cancellationToken);
+            }))
+            .WithRequestFilters(filters => filters.AddCallToolFilter(next => (request, cancellationToken) =>
+                request.Items.TryGetValue(MalformedItem, out var problem)
+                    ? ValueTask.FromResult(McpToolset.BadInput((string)problem!))
+                    : next(request, cancellationToken)))
             .WithListToolsHandler((request, _) =>
                 ValueTask.FromResult(new ListToolsResult { Tools = [.. request.Services!.GetRequiredService<McpToolset>().Tools] }))
             .WithCallToolHandler(async (request, cancellationToken) =>
@@ -83,6 +102,36 @@ public static class McpBuilderExtensions
             });
         configure?.Invoke(new AroniaMcpBuilder(server));
         return builder;
+    }
+
+    /// <summary>What is wrong with a call's arguments, which are then emptied; null when they can be read.</summary>
+    private static string? TakeMalformed(JsonObject parameters)
+    {
+        JsonNode? arguments;
+        try
+        {
+            arguments = parameters["arguments"];
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            // The message around the arguments is malformed: the SDK's to answer.
+            return null;
+        }
+        try
+        {
+            if (arguments is not (null or JsonObject))
+            {
+                parameters["arguments"] = new JsonObject();
+                return "The arguments must be an object.";
+            }
+            RequestJson.Check(arguments);
+            return null;
+        }
+        catch (JsonException ex)
+        {
+            parameters["arguments"] = new JsonObject();
+            return $"The arguments aren't valid JSON: {ex.Message}";
+        }
     }
 
     /// <summary>Maps the remote MCP server on its own (<c>MapAronia()</c> maps it when <c>AddMcp()</c> was called).</summary>

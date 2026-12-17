@@ -610,4 +610,81 @@ public sealed partial class RemoteMcpTests
         Assert.Equal("hihi", (string?)echoed["message"]);
         Assert.Equal("kari@example.com", (string?)echoed["actor"]);
     }
+
+    /// <summary>Sends a message as raw bytes and reads the answer: the SDK's client can't write malformed JSON.</summary>
+    private static async Task<(string? Session, JsonObject? Message)> SendRawAsync(Setup setup, string token, string latin1, string? session)
+    {
+        using var http = new HttpClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(setup.Host.Address!, "/mcp")) { Content = new ByteArrayContent(Encoding.Latin1.GetBytes(latin1)) };
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Accept.ParseAdd("application/json");
+        request.Headers.Accept.ParseAdd("text/event-stream");
+        if (session is not null)
+        {
+            request.Headers.Add("Mcp-Session-Id", session);
+            request.Headers.Add("MCP-Protocol-Version", "2025-11-25");
+        }
+        using var response = await http.SendAsync(request, Ct);
+        var text = await response.Content.ReadAsStringAsync(Ct);
+        Assert.True(response.IsSuccessStatusCode, $"{(int)response.StatusCode}: {text}");
+        var data = text.Split('\n').LastOrDefault(l => l.StartsWith("data: {", StringComparison.Ordinal))?["data: ".Length..];
+        return (response.Headers.TryGetValues("Mcp-Session-Id", out var ids) ? ids.First() : session, data is null ? null : JsonNode.Parse(data)!.AsObject());
+    }
+
+    [Fact]
+    public async Task Malformed_arguments_are_a_badInput_tool_error_for_every_tool()
+    {
+        await using var setup = await StartAsync(configure: cms => cms.AddMcp(mcp => mcp.WithTools<GreetingTools>()));
+        using var browser = new Browser();
+        var (tokens, _, _) = await SignInAsync(setup, browser);
+        var token = (string)tokens["access_token"]!;
+        var (session, _) = await SendRawAsync(setup, token, """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}""", null);
+        await SendRawAsync(setup, token, """{"jsonrpc":"2.0","method":"notifications/initialized"}""", session);
+
+        async Task<(bool IsError, string Text)> CallAsync(string tool, string arguments)
+        {
+            var (_, message) = await SendRawAsync(setup, token, $$$"""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"{{{tool}}}","arguments":{{{arguments}}}}}""", session);
+            Assert.True(message?["result"] is JsonObject, $"{tool} {arguments}: {message?.ToJsonString()}");
+            var result = message!["result"]!;
+            return ((bool?)result["isError"] ?? false, (string)result["content"]![0]!["text"]!);
+        }
+
+        // Catalog tools, composite ones and the SDK's own (which never reach Aronia's handler).
+        foreach (var (tool, arguments, problem) in new[]
+        {
+            ("find_entries", """{"q":"\ud800"}""", "The text at '/q' holds half of a surrogate pair."),
+            ("find_entries", """{"\ud800":"a"}""", "A property name in the object at the top level holds half of a surrogate pair."),
+            ("create_entry", """{"type":"article","fields":{"heading":["\udc00"]}}""", "The text at '/fields/heading/0' holds half of a surrogate pair."),
+            ("create_entry", """{"type":"article","fields":{"\ud800":"a"}}""", "A property name in the object at '/fields' holds half of a surrogate pair."),
+            ("create_entry", """{"type":"article","fields":{"heading":"a","heading":"b"}}""", "The object at '/fields' has a property given twice."),
+            // Latin-1 bytes: the library reads them as U+FFFD.
+            ("create_entry", """{"type":"article","fields":{"heading":"ÿ"}}""", "The text at '/fields/heading' isn't valid UTF-8."),
+            ("whoami", """{"a":{"b":1,"b":2}}""", "The object at '/a' has a property given twice."),
+            ("describe_schema", """{"type":"\ud800"}""", "The text at '/type' holds half of a surrogate pair."),
+            ("describe_schema", """{"type":"article","type":"article"}""", "The object at the top level has a property given twice."),
+            ("preview_link", """{"changesets":["\ud800"]}""", "The text at '/changesets/0' holds half of a surrogate pair."),
+            ("greet", """{"name":"\ud800"}""", "The text at '/name' holds half of a surrogate pair."),
+            ("greet", """{"name":{"a":1,"a":2}}""", "The object at '/name' has a property given twice."),
+        })
+        {
+            var (isError, text) = await CallAsync(tool, arguments);
+            Assert.True(isError, $"{tool} {arguments}: {text}");
+            var error = JsonNode.Parse(text)!["error"]!;
+            Assert.Equal("usage", (string?)error["code"]);
+            Assert.Equal("badInput", (string?)error["reason"]);
+            Assert.Equal($"The arguments aren't valid JSON: {problem}", (string?)error["message"]);
+        }
+
+        foreach (var arguments in new[] { "[]", "\"x\"", "1" })
+        {
+            var (isError, text) = await CallAsync("describe_schema", arguments);
+            Assert.True(isError, $"{arguments}: {text}");
+            Assert.Equal("The arguments must be an object.", (string?)JsonNode.Parse(text)!["error"]!["message"]);
+        }
+
+        // A whole pair is a character like any other, and the session goes on.
+        Assert.Equal((false, "Hello, 😀"), await CallAsync("greet", """{"name":"\ud83d\ude00"}"""));
+        Assert.False((await CallAsync("describe_schema", """{"type":"article"}""")).IsError);
+    }
 }

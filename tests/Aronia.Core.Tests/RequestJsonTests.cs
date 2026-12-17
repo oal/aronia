@@ -35,6 +35,43 @@ public sealed class RequestJsonTests
     public void Bytes_that_arent_UTF_8_are_malformed(string latin1) =>
         Assert.Equal("The text isn't valid UTF-8.", Assert.Throws<JsonException>(() => RequestJson.Parse(Encoding.Latin1.GetBytes(latin1))).Message);
 
+    /// <summary>An MCP message is parsed by the library that receives it: the same rules, on what it parsed.</summary>
+    [Theory]
+    [InlineData("""{"a":"\ud800"}""", "The text at '/a' holds half of a surrogate pair.")]
+    [InlineData("""{"a":[{"b/~":["\u00e5","\udc00"]}]}""", "The text at '/a/0/b~1~0/1' holds half of a surrogate pair.")]
+    [InlineData("""{"\ud800":1}""", "A property name in the object at the top level holds half of a surrogate pair.")]
+    [InlineData("""{"a":{"\ud800":1}}""", "A property name in the object at '/a' holds half of a surrogate pair.")]
+    [InlineData("\"\\ud800\"", "The text at the top level holds half of a surrogate pair.")]
+    [InlineData("""{"a":1,"a":1}""", "The object at the top level has a property given twice.")]
+    [InlineData("""{"a":[{"b":1,"\u0062":2}]}""", "The object at '/a/0' has a property given twice.")]
+    [InlineData("{\"a\":\"x\u00ff\"}", "The text at '/a' isn't valid UTF-8.")]
+    [InlineData("{\"a\":{\"\u00ff\":1}}", "A property name in the object at '/a' isn't valid UTF-8.")]
+    public void JSON_parsed_elsewhere_is_checked_by_the_same_rules(string latin1, string message) =>
+        Assert.Equal(message, Assert.Throws<JsonException>(() => RequestJson.Check(JsonNode.Parse(Encoding.Latin1.GetBytes(latin1)))).Message);
+
+    [Fact]
+    public void Long_names_cost_a_check_nothing_and_are_cut_in_its_message()
+    {
+        var name = new string('a', 100_000);
+        var items = string.Join(',', Enumerable.Repeat("1", 100_000));
+        var node = JsonNode.Parse($$"""{"{{name}}":[{{items}},"\ud800"]}""");
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var message = Assert.Throws<JsonException>(() => RequestJson.Check(node)).Message;
+        // Naming each item's place on the way would take 20 GB.
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 100_000_000);
+        Assert.Equal($"The text at '/{new string('a', 199)}…' holds half of a surrogate pair.", message);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("""{"a":[1,true,null,"\ud83d\ude00 \\ud800"],"b":{"a":1.5e3},"\u0063\ud83d\ude00":{"a":""}}""")]
+    public void Well_formed_JSON_parsed_elsewhere_passes_unchanged(string json)
+    {
+        var node = JsonNode.Parse(json);
+        RequestJson.Check(node);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(json), node));
+    }
+
     [Theory]
     [InlineData("""{"a":"\ud83d\ude00 and 😀"}""", """{"a":"😀 and 😀"}""")]
     [InlineData("""{"\u0061\ud83d\ude00":1}""", """{"a😀":1}""")]

@@ -175,6 +175,31 @@ public sealed class McpStdioTests
         var live = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", ct))!;
         Assert.Equal("Confirmed through elicitation.", (string?)live["entry"]!["fields"]!["summary"]);
 
+        // An answer that can't be read ends the call, not the server, and gets no answer of its own.
+        var third = await mcp.CallAsync("update_entry", new JsonObject { ["entry"] = id, ["set"] = new JsonObject { ["summary"] = "Not published." } }, ct);
+        var publish = new JsonObject { ["name"] = "publish_changeset", ["arguments"] = new JsonObject { ["changeset"] = (string)third["target"]!["changeset"]!["id"]! } };
+        call = await mcp.StartRequestAsync("tools/call", publish.DeepClone().AsObject(), ct);
+        question = await mcp.ReadServerRequestAsync("elicitation/create", ct);
+        var ended = await mcp.AnswerToAsync($$$"""{"jsonrpc":"2.0","id":{{{question["id"]!.ToJsonString()}}},"result":{"action":"accept","content":{"confirm":true,"note":"\ud800"} } }""", ct);
+        Assert.Equal(call, (int?)ended["id"]);
+        Assert.True((bool)ended["result"]!["isError"]!, ended.ToJsonString());
+        Assert.Contains("/result/content/note", (string)ended["result"]!["content"]![0]!["text"]!, StringComparison.Ordinal);
+
+        // A cancellation whose reason was cut inside a character still cancels: the call's id is free again once it has ended.
+        call = await mcp.StartRequestAsync("tools/call", publish, ct);
+        await mcp.ReadServerRequestAsync("elicitation/create", ct);
+        await mcp.WriteLineAsync($$$"""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":{{{call}}},"reason":"\ud83d"} }""", ct);
+        for (var i = 0; ; i++)
+        {
+            var answer = await mcp.AnswerToAsync($$$"""{"jsonrpc":"2.0","id":{{{call}}},"method":"ping"}""", ct);
+            if (answer.ContainsKey("result"))
+            {
+                break;
+            }
+            Assert.True(i < 100, answer.ToJsonString());
+            await Task.Delay(50, ct);
+        }
+
         // A question nobody answers: closing stdin ends the server anyway.
         var second = await mcp.CallAsync("update_entry", new JsonObject { ["entry"] = id, ["set"] = new JsonObject { ["summary"] = "Never published." } }, ct);
         await mcp.StartRequestAsync("tools/call", new JsonObject { ["name"] = "publish_changeset", ["arguments"] = new JsonObject { ["changeset"] = (string)second["target"]!["changeset"]!["id"]! } }, ct);
@@ -229,6 +254,66 @@ public sealed class McpStdioTests
         var approve = (await cli.RunAsync("cs", "approve", changeset, "--no-browser", "--env", address, "--json")).Ok();
         Assert.Contains($"{address}/admin/changesets/{changeset}", approve.Out, StringComparison.Ordinal);
         Assert.Contains("\"opened\":false", approve.Out.Replace(" ", "", StringComparison.Ordinal), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Malformed_arguments_are_a_badInput_tool_error()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await SampleHost.StartAsync(listen: true);
+        var address = host.Address!.ToString().TrimEnd('/');
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        (await cli.RunAsync("login", "--env", address)).Ok();
+        File.WriteAllText(Path.Combine(cli.Home, "aronia.json"), new JsonObject { ["environments"] = new JsonObject { ["local"] = new JsonObject { ["url"] = address } } }.ToJsonString());
+        await using var mcp = McpProcess.Start(cli.Home, cli.ConfigDirectory);
+        await mcp.RequestAsync("initialize", new JsonObject { ["protocolVersion"] = "2025-11-25", ["capabilities"] = new JsonObject(), ["clientInfo"] = new JsonObject { ["name"] = "t", ["version"] = "1" } }, ct);
+
+        foreach (var (tool, arguments, problem) in new[]
+        {
+            ("find_entries", """{"q":"\ud800"}""", "The text at '/q' holds half of a surrogate pair."),
+            ("create_entry", """{"type":"article","fields":{"heading":"a","heading":"b"}}""", "The object at '/fields' has a property given twice."),
+            ("whoami", """{"a":{"\ud800":1}}""", "A property name in the object at '/a' holds half of a surrogate pair."),
+            ("describe_schema", """{"type":"article","type":"article"}""", "The object at the top level has a property given twice."),
+        })
+        {
+            var result = await mcp.ReadResponseAsync(await mcp.StartRawCallAsync(tool, arguments, ct), ct);
+            var text = (string)result["content"]![0]!["text"]!;
+            Assert.True((bool)result["isError"]!, $"{tool} {arguments}: {text}");
+            var error = JsonNode.Parse(text)!["error"]!;
+            Assert.Equal("usage", (string?)error["code"]);
+            Assert.Equal("badInput", (string?)error["reason"]);
+            Assert.Equal($"The arguments aren't valid JSON: {problem}", (string?)error["message"]);
+        }
+        var list = await mcp.ReadResponseAsync(await mcp.StartRawCallAsync("whoami", "[1]", ct), ct);
+        Assert.Contains("The arguments must be an object.", (string)list["content"]![0]!["text"]!, StringComparison.Ordinal);
+        Assert.Equal(0, await mcp.CloseAsync(ct));
+    }
+
+    [Fact]
+    public async Task A_malformed_message_is_a_parse_error_and_the_server_goes_on()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await SampleHost.StartAsync(listen: true);
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        var local = new JsonObject { ["url"] = host.Address!.ToString().TrimEnd('/') };
+        File.WriteAllText(Path.Combine(cli.Home, "aronia.json"), new JsonObject { ["environments"] = new JsonObject { ["local"] = local } }.ToJsonString());
+        await using var mcp = McpProcess.Start(cli.Home, cli.ConfigDirectory);
+
+        foreach (var (line, id) in new (string, int?)[]
+        {
+            ("""{"jsonrpc":"2.0","id":"\ud800","method":"ping"}""", null),
+            ("""{"jsonrpc":"2.0","id":71,"id":72,"method":"ping"}""", null),
+            ("""{"jsonrpc":"2.0","id":73,"method":"\ud800"}""", 73),
+            ("""{"jsonrpc":"2.0","id":74,"method":"tools/call","params":{"name":"\ud800","arguments":{}}}""", 74),
+            ("""{"jsonrpc":"2.0","id":75,"method":"tools/call","params":{"name":"whoami","name":"whoami"}}""", 75),
+        })
+        {
+            var answer = await mcp.AnswerToAsync(line, ct);
+            Assert.True((int?)answer["error"]?["code"] == -32700, $"{line}: {answer.ToJsonString()}");
+            Assert.Equal(id, (int?)answer["id"]);
+        }
+        await mcp.RequestAsync("ping", [], ct);
+        Assert.Equal(0, await mcp.CloseAsync(ct));
     }
 
     /// <summary>The aronia CLI's <c>mcp</c> command as a process, spoken to line by line.</summary>
@@ -303,6 +388,21 @@ public sealed class McpStdioTests
             return id;
         }
 
+        /// <summary>Sends a tool call whose arguments are written as they are, malformed or not.</summary>
+        public async Task<int> StartRawCallAsync(string tool, string arguments, CancellationToken ct)
+        {
+            var id = ++_id;
+            await WriteLineAsync($$$"""{"jsonrpc":"2.0","id":{{{id}}},"method":"tools/call","params":{"name":"{{{tool}}}","arguments":{{{arguments}}}}}""", ct);
+            return id;
+        }
+
+        /// <summary>Sends a line as it is, and reads the next message that is an answer.</summary>
+        public async Task<JsonObject> AnswerToAsync(string line, CancellationToken ct)
+        {
+            await WriteLineAsync(line, ct);
+            return await ReadUntilAsync(m => m.ContainsKey("error") || m.ContainsKey("result"), ct);
+        }
+
         /// <summary>Reads lines until the server sends a request with <paramref name="method"/>.</summary>
         public Task<JsonObject> ReadServerRequestAsync(string method, CancellationToken ct) => ReadUntilAsync(m => (string?)m["method"] == method, ct);
 
@@ -339,9 +439,11 @@ public sealed class McpStdioTests
 
         public Task NotifyAsync(string method, CancellationToken ct) => WriteAsync(new JsonObject { ["jsonrpc"] = "2.0", ["method"] = method }, ct);
 
-        private async Task WriteAsync(JsonObject message, CancellationToken ct)
+        private Task WriteAsync(JsonObject message, CancellationToken ct) => WriteLineAsync(message.ToJsonString(), ct);
+
+        public async Task WriteLineAsync(string line, CancellationToken ct)
         {
-            await _process.StandardInput.WriteLineAsync(message.ToJsonString().AsMemory(), ct);
+            await _process.StandardInput.WriteLineAsync(line.AsMemory(), ct);
             await _process.StandardInput.FlushAsync(ct);
         }
 
