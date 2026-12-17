@@ -105,25 +105,55 @@ public sealed partial class AdminReadsTests
     }
 
     [Fact]
-    public async Task Entries_duplicate_gives_each_copy_its_own_slug_where_the_slug_follows_a_route_anchor()
+    public async Task Entries_duplicate_gives_each_copy_its_own_slug_below_a_route_anchor()
     {
         await using var host = await StartAsync();
-        var bikes = await Entries.CreateAndPublishAsync(host, new JsonObject
+        async Task<string> Create(string type, string? site, JsonObject fields)
         {
-            ["type"] = "category", ["fields"] = new JsonObject { ["name"] = "Bikes", ["slug"] = "bikes" },
-        });
-        var product = await Entries.CreateAndPublishAsync(host, new JsonObject
+            var body = new JsonObject { ["type"] = type, ["fields"] = fields };
+            if (site is not null)
+            {
+                body["site"] = site;
+            }
+            return await Entries.CreateAndPublishAsync(host, body);
+        }
+        async Task<(string Id, string Slug)> Duplicate(string id, string? changeset = null)
         {
-            ["type"] = "product", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "roadster", ["name"] = "Roadster", ["category"] = bikes },
-        });
+            var entry = (await host.Authoring.PostJson($"entries/{id}/duplicate", changeset is null ? new JsonObject() : new JsonObject { ["changeset"] = changeset }))
+                .Expect(HttpStatusCode.Created).Json["entry"]!;
+            return ((string)entry["id"]!, (string)entry["fields"]!["slug"]!);
+        }
+        var bikes = await Create("category", null, new JsonObject { ["name"] = "Bikes", ["slug"] = "bikes" });
+        var cars = await Create("category", null, new JsonObject { ["name"] = "Cars", ["slug"] = "cars" });
+        JsonObject Product(string slug, string category) => new() { ["slug"] = slug, ["name"] = slug, ["category"] = category };
 
+        // The earlier copy published: its route is stored relative to the anchor. The same path under another anchor is free.
+        await Create("product", "main", Product("roadster-copy", cars));
+        var roadster = await Create("product", "main", Product("roadster", bikes));
         foreach (var slug in new[] { "roadster-copy", "roadster-copy-2" })
         {
-            var copy = (await host.Authoring.PostJson($"entries/{product}/duplicate")).Expect(HttpStatusCode.Created).Json["entry"]!;
-            Assert.Equal(slug, (string?)copy["fields"]!["slug"]);
-            await Routes.PublishAsync(host, (string)copy["id"]!);
-            Assert.Equal((string?)copy["id"], await Routes.EntryAtAsync(host, $"/products/bikes/{slug}"));
+            var copy = await Duplicate(roadster);
+            Assert.Equal(slug, copy.Slug);
+            await Routes.PublishAsync(host, copy.Id);
+            Assert.Equal(copy.Id, await Routes.EntryAtAsync(host, $"/products/bikes/{slug}"));
         }
+
+        // The earlier copy still a draft: its route is stored as the full path.
+        var tandem = await Create("product", "main", Product("tandem", bikes));
+        var first = await Duplicate(tandem);
+        var second = await Duplicate(tandem);
+        Assert.Equal(("tandem-copy", "tandem-copy-2"), (first.Slug, second.Slug));
+        await Routes.PublishAsync(host, first.Id);
+        await Routes.PublishAsync(host, second.Id);
+
+        // The original with draft changes, and the copies in a changeset.
+        var gravel = await Create("product", "main", Product("gravel", bikes));
+        await Routes.PublishAsync(host, (await Duplicate(gravel)).Id);
+        (await host.Authoring.PatchJson($"entries/{gravel}", new JsonObject { ["set"] = new JsonObject { ["name"] = "Gravel, edited" } })).Expect(HttpStatusCode.OK);
+        Assert.Equal("gravel-copy-2", (await Duplicate(gravel)).Slug);
+        var changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Copies" })).Expect(HttpStatusCode.Created).Json["id"]!;
+        Assert.Equal("gravel-copy-3", (await Duplicate(gravel, changeset)).Slug);
+        Assert.Equal("gravel-copy-4", (await Duplicate(gravel, changeset)).Slug);
     }
 
     // entries.diff

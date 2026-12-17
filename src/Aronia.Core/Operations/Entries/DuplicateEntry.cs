@@ -155,13 +155,14 @@ internal sealed class DuplicateEntryHandler : IOperationHandler<DuplicateEntry, 
         var parents = new List<(string Locale, string Prefix)>();
         foreach (var l in locales)
         {
-            var path = await ctx.Content.GetRoutePathAsync(source.Entry.Id, siteId, l, layer, ct).ConfigureAwait(false);
-            // An anchored route's path is relative to its anchor, so it may be the slug alone (an empty prefix). The check
-            // below ignores the anchor: the same path under another one only gives a higher number than needed.
-            var cut = (path?.LastIndexOf('/') ?? -1) + 1;
-            if (path is not null && path[cut..] == slug)
+            // The full path as the layer has it: drafted in the layer, else in the shared drafts, else published.
+            var path = (layer is { } own ? await ctx.Content.GetDraftRouteAsync(own, siteId, l, source.Entry.Id, ct).ConfigureAwait(false) : null)
+                ?? await ctx.Content.GetDraftRouteAsync(ChangesetRules.SharedLayer, siteId, l, source.Entry.Id, ct).ConfigureAwait(false)
+                ?? (await ctx.Content.GetCanonicalRouteAsync(siteId, l, source.Entry.Id, ct).ConfigureAwait(false))?.Path;
+            var cut = path?.LastIndexOf('/') ?? -1;
+            if (path is not null && cut >= 0 && path[(cut + 1)..] == slug)
             {
-                parents.Add((l, path[..cut]));
+                parents.Add((l, path[..(cut + 1)]));
             }
         }
         for (var n = 1; n <= MaxSlugTries; n++)
@@ -169,7 +170,10 @@ internal sealed class DuplicateEntryHandler : IOperationHandler<DuplicateEntry, 
             var taken = false;
             foreach (var (l, prefix) in parents)
             {
-                taken = taken || await ctx.Content.IsRouteTakenAsync(siteId, l, prefix + Candidate(n), layer, ct).ConfigureAwait(false);
+                // Published routes below an anchor are stored relative to it, so only the second finds those by full path.
+                var path = prefix + Candidate(n);
+                taken = taken || await ctx.Content.IsRouteTakenAsync(siteId, l, path, layer, ct).ConfigureAwait(false)
+                    || (await ctx.Content.FindRouteHoldersAsync(siteId, l, path, ct).ConfigureAwait(false)).Count > 0;
             }
             if (!taken)
             {
