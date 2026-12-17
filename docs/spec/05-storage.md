@@ -242,7 +242,7 @@ request's time, so preview reads of an unchanged stack agree and sort by `update
 - A change to the system schema is a migration in **both** providers: the next file in `src/Aronia.Postgres/Migrations` and in
   `src/Aronia.Sqlite/Migrations`. What follows is Postgres's; SQLite's are numbered by `user_version`, and the host copies the file before it applies one.
 - Plain SQL files embedded in `Aronia.Postgres` (`Migrations/0001_initial.sql`, …), numbered, and applied at startup under an advisory lock. The migrations made while the system was built were squashed into one baseline, `0001_initial.sql`, before the first public release: a fresh database records version 1. From here on migrations are append-only: a change is a new numbered file, never an edit of an applied one. Applied versions are recorded in `system_migrations`. The migrations run with `search_path` set to the Aronia schema, so table names in SQL are unqualified. They are
-  forward-only and each one runs in a transaction. There are no down migrations. Backups are the rollback. An index a
+  forward-only and each one runs in a transaction. There are no down migrations. Backups are the rollback, and a version that finds a migration it doesn't know refuses to start ([02](02-architecture.md#rolling-back-aronia)). An index a
   migration builds is therefore never `CONCURRENTLY`: it holds writes to its table while it reads it, at startup, before
   the host serves (one replica in v1). A migration that builds one on a large table (`events`, `versions`) says so in its
   row above, with what the build reads.

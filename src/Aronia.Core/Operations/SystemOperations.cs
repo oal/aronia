@@ -58,7 +58,7 @@ public sealed record SystemStatus(
     /// <summary>The connections this process may open beside the database's limit (null where storage keeps no pools).</summary>
     public Storage.ConnectionBudget? Connections { get; init; }
 
-    /// <summary>The storage provider's findings on its own database (null where it has none to give, as on Postgres).</summary>
+    /// <summary>The storage provider's findings on its own database (null where it has none to give).</summary>
     public Storage.StorageStatus? Storage { get; init; }
 }
 

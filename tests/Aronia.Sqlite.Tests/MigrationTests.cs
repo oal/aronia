@@ -107,6 +107,37 @@ public sealed class MigrationTests : IDisposable
         Assert.Contains("a backup", message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_host_starts_on_a_database_a_newer_version_upgraded_only_with_the_setting()
+    {
+        await using (await SqliteHost.StartAsync(path: Database))
+        {
+        }
+        var schema = Migration.All.Count;
+        // The newer version's upgrade has left a copy, and so has one of its own that was cut off.
+        Tool(Database, $"PRAGMA user_version = {schema + 2}");
+        string[] copies = [Copies.PathOf(schema, schema + 2), Copies.PathOf(schema + 1, schema + 3)];
+        foreach (var copy in copies)
+        {
+            await File.WriteAllTextAsync(copy, "a copy", Ct);
+        }
+        Tool(Database, "DELETE FROM system_keys");
+
+        var refused = await Assert.ThrowsAsync<AroniaStartupException>(() => SqliteHost.StartAsync(path: Database));
+        Assert.Contains($"its schema has version {schema + 2}, and this version knows up to version {schema}.", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Aronia:Storage:AllowNewerDatabase", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(0L, Tool(Database, "SELECT count(*) FROM system_keys"));
+
+        await using var host = await SqliteHost.StartAsync(path: Database, settings: [new("Aronia:Storage:AllowNewerDatabase", "true")]);
+        await host.RunAsync(new CreateEntry { Type = "landingPage", Site = "main", Fields = new JsonObject { ["slug"] = "one", ["heading"] = "One" } });
+        Assert.True(await host.Storage.IsMigratedAsync(Ct));
+        var finding = Assert.Single((await host.Storage.GetStatusAsync(Ct))!.Findings, f => f.Check == "systemSchema");
+        Assert.Equal("warning", finding.Status);
+        Assert.Contains($"version {schema + 2}", finding.Message, StringComparison.Ordinal);
+        Assert.Equal(schema + 2L, Tool(Database, "PRAGMA user_version"));
+        Assert.All(copies, copy => Assert.True(File.Exists(copy)));
+    }
+
     private const string One = "CREATE TABLE one (n INTEGER); INSERT INTO one VALUES (1);", Two = "CREATE TABLE two (n INTEGER);", Fails = "SELECT nonsense;";
 
     [Theory]

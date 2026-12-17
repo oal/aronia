@@ -7,6 +7,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Aronia.AspNetCore;
+using Aronia.Hosting;
 using Aronia.Media.NetVips;
 using Aronia.Postgres;
 using Aronia.Razor.Tests.Examples;
@@ -50,13 +51,13 @@ public sealed class SiteOnlyDatabaseTests
     }
 
     /// <summary>The docs' example app as a site-only host, over a host's content.</summary>
-    private static async Task<WebApplication> StartAsync(AroniaTestHost host, string connectionString, string environment = "development")
+    private static async Task<WebApplication> StartAsync(AroniaTestHost host, string connectionString, string environment = "development", bool newer = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseTestServer();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Cms)
         {
-            ["Aronia:Environment"] = environment, ["Aronia:Roles"] = "site",
+            ["Aronia:Environment"] = environment, ["Aronia:Roles"] = "site", ["Aronia:Storage:AllowNewerDatabase"] = newer ? "true" : null,
         });
         builder.Services.AddSingleton<TimeProvider>(host.Clock);
         ExampleApp.Services(builder.Services);
@@ -212,6 +213,46 @@ public sealed class SiteOnlyDatabaseTests
         finally
         {
             await host.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_database_a_newer_version_upgraded_is_refused_at_startup_only()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests.A_site_only_host_is_refused_everywhere).");
+        const string upgrade = "INSERT INTO aronia.system_migrations (version, name) VALUES (9999, '9999_newer')";
+        await using var host = await SiteHost.StartAsync(configuration: Cms).SeededAsync();
+        var user = await ReadOnlyUserAsync(host);
+        await using var running = await StartAsync(host, user);
+        // One that waits for a database this version doesn't know yet, and finds it past this version.
+        await host.SqlAsync("DELETE FROM aronia.system_migrations WHERE version = 12");
+        await using var waiting = await StartAsync(host, user, "test");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await SendAsync(waiting, "/en/jam")).Status);
+        await host.SqlAsync("INSERT INTO aronia.system_migrations (version, name) VALUES (12, '0012_summary_locale')");
+        await host.SqlAsync(upgrade);
+
+        var refused = await Assert.ThrowsAsync<AroniaStartupException>(() => StartAsync(host, user));
+        Assert.Contains("9999_newer", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Aronia:Storage:AllowNewerDatabase", refused.Message, StringComparison.Ordinal);
+
+        await using var started = await StartAsync(host, user, newer: true);
+        await OkAsync(started, "/en/jam");
+        Assert.Equal("Healthy", (await OkAsync(started, "/__aronia/health/ready")).Text);
+        for (var i = 0; i < 10; i++)
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(11));
+            await Task.Delay(50, Ct);
+        }
+        await OkAsync(running, "/en/jam");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await SendAsync(waiting, "/en/jam")).Status);
+
+        // It goes on asking: a backup from before the upgrade, put back, is one it can read.
+        await host.SqlAsync("DELETE FROM aronia.system_migrations WHERE version = 9999");
+        for (var i = 0; (await SendAsync(waiting, "/en/jam")).Status != HttpStatusCode.OK; i++)
+        {
+            Assert.True(i < 200);
+            host.Clock.Advance(TimeSpan.FromSeconds(3));
+            await Task.Delay(50, Ct);
         }
     }
 

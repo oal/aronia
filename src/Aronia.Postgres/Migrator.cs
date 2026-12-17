@@ -1,25 +1,31 @@
 using System.Reflection;
 using Npgsql;
+using Aronia.Storage;
 
 namespace Aronia.Postgres;
 
 /// <summary>
 /// Applies the embedded, numbered SQL migrations of the system schema at startup. Forward-only; each runs in its
-/// own transaction; a session-level advisory lock lets many replicas start at once.
+/// own transaction; a session-level advisory lock lets many replicas start at once. A database with a migration this build
+/// doesn't know was upgraded by a newer version: <see cref="NewerDatabase"/> says whether to start on it.
 /// </summary>
-internal static class Migrator
+internal sealed class Migrator(NpgsqlDataSource dataSource, string schema, NewerDatabase newer)
 {
     private const string Prefix = "Aronia.Postgres.Migrations.";
 
     public static IReadOnlyList<(int Version, string Name, string Sql)> Migrations { get; } = Load();
 
-    public static async Task MigrateAsync(NpgsqlDataSource dataSource, string schema, CancellationToken cancellationToken)
+    public async Task MigrateAsync(CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var lockKey = LockKey("aronia:migrate:" + schema);
         await ExecuteAsync(connection, null, $"SELECT pg_advisory_lock({lockKey})", cancellationToken).ConfigureAwait(false);
         try
         {
+            // Under the lock, as a newer version may be at it right now, and before anything is written.
+            var applied = await AppliedAsync(connection, cancellationToken).ConfigureAwait(false);
+            Check(connection, applied);
+
             await ExecuteAsync(connection, null, $"""
                 CREATE SCHEMA IF NOT EXISTS "{schema}";
                 CREATE TABLE IF NOT EXISTS "{schema}".system_migrations (
@@ -29,19 +35,9 @@ internal static class Migrator
                 );
                 """, cancellationToken).ConfigureAwait(false);
 
-            var applied = new HashSet<int>();
-            await using (var command = new NpgsqlCommand($"SELECT version FROM \"{schema}\".system_migrations", connection))
-            await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
-            {
-                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                {
-                    applied.Add(reader.GetInt32(0));
-                }
-            }
-
             foreach (var (version, name, sql) in Migrations)
             {
-                if (applied.Contains(version))
+                if (applied.ContainsKey(version))
                 {
                     continue;
                 }
@@ -63,20 +59,53 @@ internal static class Migrator
         }
     }
 
-    public static async Task<bool> IsMigratedAsync(NpgsqlDataSource dataSource, string schema, CancellationToken cancellationToken)
+    /// <summary>Whether the database has every migration this build knows. It only reads, so a site-only host's user may ask.</summary>
+    public async Task<bool> IsMigratedAsync(CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var applied = await AppliedAsync(connection, cancellationToken).ConfigureAwait(false);
+        Check(connection, applied);
+        return Migrations.All(m => applied.ContainsKey(m.Version));
+    }
+
+    /// <summary>What <c>aronia doctor</c> says when the database has migrations this build doesn't know.</summary>
+    public async Task<StorageFinding?> FindNewerAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var unknown = Unknown(await AppliedAsync(connection, cancellationToken).ConfigureAwait(false));
+        return unknown.Count > 0 ? NewerDatabase.Finding(unknown, Migrations[^1].Name) : null;
+    }
+
+    private void Check(NpgsqlConnection connection, SortedDictionary<int, string> applied)
+    {
+        if (Unknown(applied) is { Count: > 0 } unknown)
+        {
+            newer.Check(connection.Database, unknown, Migrations[^1].Name);
+        }
+    }
+
+    private static List<string> Unknown(SortedDictionary<int, string> applied) =>
+        [.. applied.Where(a => Migrations.All(m => m.Version != a.Key)).Select(a => a.Value)];
+
+    /// <summary>The migrations the database has recorded, by version; none where it has no system schema yet.</summary>
+    private async Task<SortedDictionary<int, string>> AppliedAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        var applied = new SortedDictionary<int, string>();
         await using (var exists = new NpgsqlCommand("SELECT to_regclass($1) IS NOT NULL", connection))
         {
             exists.Parameters.Add(new NpgsqlParameter { Value = $"\"{schema}\".system_migrations" });
             if (await exists.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
             {
-                return false;
+                return applied;
             }
         }
-        await using var command = new NpgsqlCommand($"SELECT count(*) FROM \"{schema}\".system_migrations WHERE version = ANY($1)", connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = Migrations.Select(m => m.Item1).ToArray() });
-        return (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))! == Migrations.Count;
+        await using var command = new NpgsqlCommand($"SELECT version, name FROM \"{schema}\".system_migrations", connection);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            applied.Add(reader.GetInt32(0), reader.GetString(1));
+        }
+        return applied;
     }
 
     private static async Task ExecuteAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string sql, CancellationToken cancellationToken)
