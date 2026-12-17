@@ -40,9 +40,9 @@ public sealed class SearchIndexer(IStorage storage, SchemaRegistry registry, Tim
             {
                 return processed;
             }
-            if (batch.Events.Any(e => e.Event.Type == EventTypes.SchemaApplied.Name) && storage.IsShared && follower is not null)
+            if (storage.IsShared && follower is not null)
             {
-                // Another host's plan, which this one may not have seen yet: what is indexed from here on goes by its model.
+                // Another host may have applied a plan this one hasn't seen yet: what is indexed goes by the applied model.
                 await follower.FollowAsync(cancellationToken).ConfigureAwait(false);
                 if (!registry.AcceptsWork)
                 {

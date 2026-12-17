@@ -196,7 +196,7 @@ public static class WebhookPayloads
 /// a batch processed again after a crash adds nothing twice. Deliveries are then sent by <see cref="WebhookSender"/>.
 /// </summary>
 public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, TimeProvider clock, Hosting.EnvironmentState? environment = null,
-    Query.QueryEngine? engine = null, Operations.Access.AccessOptions? access = null, Schema.SchemaRegistry? registry = null)
+    Query.QueryEngine? engine = null, Operations.Access.AccessOptions? access = null, Schema.SchemaRegistry? registry = null, Hosting.SchemaFollower? follower = null)
 {
     private readonly WebhookDocumentReader? _documents = engine is null ? null : new WebhookDocumentReader(storage, engine, access ?? new Operations.Access.AccessOptions());
 
@@ -219,6 +219,15 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
             if (batch is null || batch.Events.Count == 0)
             {
                 return processed;
+            }
+            if (storage.IsShared && follower is not null)
+            {
+                // Another host may have applied a plan this one hasn't seen yet: deliveries carry documents by the applied model.
+                await follower.FollowAsync(cancellationToken).ConfigureAwait(false);
+                if (registry?.AcceptsWork == false)
+                {
+                    return processed;
+                }
             }
             IReadOnlyList<WebhookRow> webhooks;
             IReadOnlyDictionary<Guid, string> visibilities = new Dictionary<Guid, string>();

@@ -158,6 +158,30 @@ public sealed class RunningHostTests
         Assert.Equal(page, (string?)Assert.Single(found)!["id"]);
     }
 
+    [Theory]
+    [InlineData(SearchIndexer.Consumer)]
+    [InlineData(WebhookDispatcher.Consumer)]
+    public async Task A_host_looks_for_the_applied_model_before_it_takes_events(string consumer)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, Skip);
+        await using var host = await StartAsync();
+        Task<int> RunAsync(AroniaTestHost on) => consumer == SearchIndexer.Consumer
+            ? on.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct) : on.Services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct);
+        var page = await HomeAsync(host);
+        await using var newer = await Versioned.StartAsync(host, "sha256:newer", m => Remove(m, "landingPage", "tagline"));
+        (await newer.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+        // The other host takes every event so far, the plan's among them (handling events waits until they can be read).
+        await newer.RunEventHandlersAsync(cancellationToken: Ct);
+        Assert.True(await RunAsync(newer) > 0);
+
+        (await SetAsync(newer, page, "heading", "Then")).Expect(HttpStatusCode.OK);
+        (await newer.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
+        await newer.RunEventHandlersAsync(cancellationToken: Ct);
+        Assert.Equal(0, await RunAsync(host));
+        Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsOutdated);
+        Assert.True(await RunAsync(newer) > 0, "The events are left for the other host.");
+    }
+
     [Fact]
     public async Task A_host_whose_plan_waits_goes_on_once_another_has_applied_it()
     {

@@ -446,8 +446,8 @@ one process and nobody else to apply a model, so nothing looks.
   A caller of the Query API is told `usage`/`fieldHidden`, as on any host.
 - These 503 answers carry `Retry-After: 10`, and nothing caches them.
 
-For up to ten seconds after a plan is applied, a running host may not have seen it yet. The search indexers look at once when they reach the event of an applied plan,
-and index by the applied model, not the host's own.
+For up to ten seconds after a plan is applied, a running host may not have seen it yet. The search indexers and the webhook dispatcher look
+each time they take events, and go by the applied model, not the host's own.
 
 ### Rolling back Aronia
 

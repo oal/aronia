@@ -54,16 +54,17 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
             {
                 return processed;
             }
-            if (batch.Events.Any(e => e.Event.Type == EventTypes.SchemaApplied.Name) && storage.IsShared && follower is not null)
+            var built = await store.IsBuiltAsync(cancellationToken).ConfigureAwait(false);
+            if ((!built || batch.Events.Count > 0) && storage.IsShared && follower is not null)
             {
-                // Another host's plan, which this one may not have seen yet: what is indexed from here on goes by its model.
+                // Another host may have applied a plan this one hasn't seen yet: what is indexed goes by the applied model.
                 await follower.FollowAsync(cancellationToken).ConfigureAwait(false);
                 if (!registry.AcceptsWork)
                 {
                     return processed;
                 }
             }
-            if (!await store.IsBuiltAsync(cancellationToken).ConfigureAwait(false))
+            if (!built)
             {
                 // The build reads every published document after the claimed events committed: they are covered.
                 await RebuildAsync(cancellationToken).ConfigureAwait(false);
