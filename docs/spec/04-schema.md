@@ -555,6 +555,7 @@ applied manifest and the code's manifest.
 | Add required field | `addField` + default | Needs a default (applied when reading old versions) or a content migration that backfills it | Safe |
 | Make an optional field required | `require` | Publishing validates it from then on. Existing published values may still be null until a migration backfills them. | Breaking |
 | Rename a field (`[RenamedFrom]`) | `rename` | The type's published and draft documents are projected again under the new key, so filters, sorts and the field's index (which read the current key) see documents published before; drafts and versions are read through the key history. | Safe while `[RenamedFrom]` stays: the old key is served as a deprecated alias (nested fields of objects and components too). Removing the attribute is breaking; that `alterField` step rewrites drafts and documents under the new key, and versions stay readable through the history. |
+| Rename an enum member (`[RenamedFrom]`) | `rename` | The documents of each type with a field, a list or a computed value of the enum are projected again, once per type, so filters, sorts and counts find entries published before under the new key; drafts and versions are read through the key history. Members inside components and plain objects, which nothing filters on, are read through it too. | Breaking: responses carry the new member, with no alias for the old one, and a filter on the old one is refused. Input may still name it while `[RenamedFrom]` stays. An older host can't run beside it. |
 | Rename a type (`[RenamedFrom]`) | `rename` | Entries, documents and anchor keys move to the new key, and its field indexes are recreated. A component type's embedded instances are rewritten in drafts and read through the history in versions. | Breaking: documents, reference stubs and embedded components carry the type key. Input may name the old key while `[RenamedFrom]` stays. |
 | Any kind change (`string → richText`, `Ref → Refs`, split, merge) | Add a new field, a `ContentMigration`, then `retire` the old one | New drafts in a migration changeset. Lossless kind changes may become automatic read-time conversions after v1. | Safe, if done as expand/contract |
 | `invariant → localized` | `localize` | Reads fall back to the invariant value (published, and an unpublished draft change) until a variant sets its own. When the type gains its first localized field, every entry gets a variant per locale holding the values, published where the entry is (`createVariants`) | Safe |
@@ -709,7 +710,8 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
     embeds them. Stored values are detected with SQL/JSON paths over every version and draft. It re-indexes the
     drafts' and published versions' references, so a pruned nested reference leaves the reference index. Schema
     actions that project published documents again (`pruneField`, `rebuildDocuments`, `createVariants`) name every
-    re-projected entry (`e:{id}`) in the `schema.applied` event's cache tags.
+    re-projected entry (`e:{id}`) in the `schema.applied` event's cache tags; the first two also name the type's listings
+    (`l:{site}:{type}:{locale}`), which a response of counts has alone.
   - `createVariants` and `rewriteDrafts` rewrite drafts in every layer, scheduled changesets included, without
     changing what they publish; their content hash changes. (Relevant to v1 approvals, which bind to that hash: a
     schema apply drops approvals of the changesets it rewrote.)

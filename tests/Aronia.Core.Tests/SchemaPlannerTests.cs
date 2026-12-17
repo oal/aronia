@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Aronia.Schema;
 
 namespace Aronia.Core.Tests;
@@ -148,5 +149,69 @@ public sealed class SchemaPlannerTests
         Assert.Equal(2, plan.Steps.Count);
         Assert.All(plan.Steps, s => Assert.Equal(SchemaStepKind.AlterField, s.Kind));
         Assert.All(plan.Steps, s => Assert.True(s.ConsumerSafe));
+    }
+
+    /// <summary>The test manifest with two enums, in every place one can sit; <paramref name="renamed"/> once a member of each is renamed.</summary>
+    private static ContentSchema WithEnums(bool renamed, bool ownFields = true)
+    {
+        static string Field(string key, string rest) =>
+            $$"""{ "key": "{{key}}", {{rest}}, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }""";
+        const string Status = "\"kind\": \"enum\", \"enum\": \"Status\"";
+        var own = ownFields
+            ? $"{Field("status", Status)}, {Field("history", "\"kind\": \"list\", \"item\": { " + Status + " }")}, {Field("tone", "\"kind\": \"enum\", \"enum\": \"Tone\"")}, "
+            : "";
+        return TestSchemas.With(renamed ? "sha256:newer" : "sha256:older",
+            ("""{ "key": "summary",""", $$"""{{own}}{{Field("card", "\"kind\": \"component\", \"components\": [\"card\"]")}}, {{Field("seo", "\"kind\": \"object\", \"object\": \"Seo\"")}}, { "key": "summary","""),
+            ("""
+                  ]
+                }
+              ]
+            """, $$"""
+                  ],
+                  "computed": [ { "key": "effective", {{Status}}, "nullable": true } ]
+                },
+                { "key": "card", "name": "Card", "kind": "component", "localized": false, "titleField": null, "route": null, "standalone": false, "fields": [ {{Field("status", Status)}} ] }
+              ],
+              "objects": [ { "name": "Seo", "fields": [ {{Field("status", Status)}} ] } ],
+              "enums": [
+                { "name": "Status", "values": ["draft", "{{(renamed ? "published" : "live")}}"]{{(renamed ? ", \"renamedFrom\": { \"published\": [\"live\"] }" : "")}} },
+                { "name": "Tone", "values": ["{{(renamed ? "calm" : "quiet")}}"]{{(renamed ? ", \"renamedFrom\": { \"calm\": [\"quiet\"] }" : "")}} }
+              ]
+            """));
+    }
+
+    [Fact]
+    public void Renamed_enum_members_rebuild_a_types_documents_once()
+    {
+        var plan = SchemaPlanner.Plan(WithEnums(renamed: false), WithEnums(renamed: true));
+
+        var renames = plan.Steps.Where(s => s.Kind == SchemaStepKind.Rename).ToList();
+        Assert.Equal([("article", "status", "live"), ("article", "history", "live"), ("article", "tone", "quiet"), ("article", "effective", "live"), ("card", "status", "live")],
+            renames.Select(s => (s.Type!, s.Field!, s.From!)));
+        Assert.All(renames, s => Assert.False(s.ConsumerSafe || s.ExpandCompatible || s.Destructive));
+        // Nothing filters, sorts or counts by a value inside a component or an object, so those are only read through the rename.
+        var action = Assert.Single(plan.Steps.SelectMany(s => s.Actions));
+        Assert.Equal((SchemaActionKind.RebuildDocuments, "article"), (action.Kind, action.Type));
+    }
+
+    [Fact]
+    public void A_computed_enum_alone_rebuilds_the_documents()
+    {
+        // A document's computed values are served as stored, so a renamed member needs them computed again.
+        var plan = SchemaPlanner.Plan(WithEnums(renamed: false, ownFields: false), WithEnums(renamed: true, ownFields: false));
+
+        var step = plan.Steps.Single(s => s.Type == "article");
+        Assert.Equal((SchemaStepKind.Rename, "effective", "live"), (step.Kind, step.Field, step.From));
+        Assert.Equal([(SchemaActionKind.RebuildDocuments, "article")], step.Actions.Select(a => (a.Kind, a.Type!)));
+    }
+
+    [Fact]
+    public void Members_renamed_inside_components_and_objects_read_as_their_current_keys()
+    {
+        var article = WithEnums(renamed: true).FindType("article")!;
+
+        Assert.Equal("""{"key":"c1","type":"card","fields":{"status":"published"}}""",
+            article.FindField("card")!.UpgradeValue(JsonNode.Parse("""{ "key": "c1", "type": "card", "fields": { "status": "live" } }"""))!.ToJsonString());
+        Assert.Equal("""{"status":"published"}""", article.FindField("seo")!.UpgradeValue(JsonNode.Parse("""{ "status": "live" }"""))!.ToJsonString());
     }
 }

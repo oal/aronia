@@ -56,5 +56,7 @@ The same rules let replicas on different code versions run side by side during a
   history.
 - A type rename is classified consumer-breaking: documents, reference stubs and embedded components carry the type
   key, and there is no alias for a discriminator. Input still accepts the old key while `[RenamedFrom]` stays.
+- A renamed enum member is consumer-breaking and not expand-compatible for the same reason: a value has no alias, and
+  an older replica doesn't know the new member.
 - Deprecated aliases are served for nested fields (plain objects and components) as codegen declares them.
 
