@@ -159,6 +159,43 @@ public sealed class LeaseTests
     }
 
     [Fact]
+    public async Task A_claim_that_waited_doesnt_take_a_run_that_wasnt_due_when_it_asked()
+    {
+        await using var host = await StartAsync();
+        async Task<Guid> QueueAsync(string key)
+        {
+            var accepted = await host.RunAsync(new ApplyPlan
+            {
+                Plan = new PlanDocument
+                {
+                    Namespace = Guid.Parse("3f0b5c8e-6a2d-4c1e-9b7a-1d2e3f4a5b6c"),
+                    Steps = [.. Enumerable.Range(0, 5).Select(i => new PlanStep { Create = "author", Key = $"{key}{i}", Fields = new JsonObject { ["name"] = $"Author {i}" } })],
+                },
+            });
+            return accepted.Run!.Id;
+        }
+        async Task<Guid?> ClaimAsync()
+        {
+            await using var session = await host.Storage.BeginAsync(Ct);
+            var run = await session.Operations.ClaimRunAsync(_clock, RunProcessor.Lease, Ct);
+            await session.CommitAsync(Ct);
+            return run?.Id;
+        }
+        var first = await QueueAsync("a");
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        var second = await QueueAsync("b");
+        Assert.Equal(first, await ClaimAsync());
+
+        // Its worker's heartbeat may wait behind the claim that comes now for the second run.
+        var publish = await OtherWriter.QueueAsync(host);
+        var claim = await ApartAsync(ClaimAsync);
+        _clock.Advance(2 * RunProcessor.Lease);
+        await publish.EndAsync();
+        Assert.Equal(second, await claim.WaitAsync(TimeSpan.FromSeconds(20), Ct));
+        Assert.Equal(1, (await RunAsync(host, first)).Attempts);
+    }
+
+    [Fact]
     public async Task A_run_is_leased_from_when_its_claim_its_checkpoint_and_its_heartbeat_got_to_write()
     {
         await using var host = await StartAsync();
