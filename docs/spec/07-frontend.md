@@ -1204,9 +1204,12 @@ admin's origin and the site must let the admin frame it.
   path, active)` in `@aronia-cms/preview`, with `FieldPath<T>` typing the path by the entry or component passed in. Whether
   a page is in preview comes from the request, not the entry, so React reads it from context: `const editable =
   useEditable()`, then `editable(entry, "heading")` and `editable.component(entry, "sections", section, "headline")`
-  (component paths need the entry and field the component sits in). A shared component's fields are its own entry's:
+  (component paths need the entry and field the component sits in: a list's component is addressed by its key,
+  `sections[k:7Hq2].headline`, a field's only component without one, `factBox.title`). A shared component's fields are its own entry's:
   `editable.component` addresses them there, from its root (`{sys.ref}:{sys.locale}:headline`, the entry's locale when the
-  read doesn't carry one), so the admin opens the shared entry. Clicking a region in the admin's iframe posts
+  read doesn't carry one), so the admin opens the shared entry. `entryScope` and `componentScope` are that rule for components
+  in components and in rich text, for code that builds an address itself; the engine's marks, Razor's `ViewOf.ScopeOf` and
+  these run the same fixture (`tests/fixtures/addresses`). Clicking a region in the admin's iframe posts
   `aronia:focus` to the admin origin the handshake confirmed (since M13-B; before, the referrer's); standing alone, or
   framed without a confirmed origin, Alt-click copies `aronia get <id> --locale <l> --path <p>` (regions outline on hover only
   in the admin's pane, or there while Alt is held, so a preview tab of its own looks like the site); the overlay's

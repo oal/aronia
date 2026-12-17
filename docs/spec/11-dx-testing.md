@@ -548,7 +548,7 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
 `tests/Aronia.Razor.Tests` (M19-B) has a small site of its own, a model with its templates, and asks it for pages over HTTP on
 `AroniaTestHost`. Rules written in both C# and TypeScript run the same fixtures in both test suites, as Markdown and stega do:
 `tests/fixtures/preview` (the handshake, slots and cookies), `images` (URLs and `srcset`), `seo` (the head's links, the sitemap,
-robots) and `richtext` (the HTML). The TypeScript tests are beside the packages the rules come from.
+robots), `addresses` (where a component's fields are edited) and `richtext` (the HTML). The TypeScript tests are beside the packages the rules come from.
 
 The sample site is rendered twice, by `samples/web` (TanStack Start) and by `samples/Example.Razor`, from the same model and
 content. `scripts/e2e-razor.sh` (M19-B) starts both on one host and compares them: every page of the sitemap in both locales and
