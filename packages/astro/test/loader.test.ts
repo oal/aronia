@@ -170,6 +170,23 @@ describe("a static Astro build over the loader", () => {
     });
   const html = (path: string) => readFileSync(join(root, "dist", path, "index.html"), "utf8");
 
+  const asset = (name: string) => readFileSync(join(root, "dist", "_astro", name), "utf8");
+  /** The JavaScript a page loads: its module scripts, inline or not, and everything they import statically. */
+  const scriptsOf = (page: string) => {
+    const loaded = new Map<string, string>();
+    const follow = (code: string): string => {
+      for (const [, name] of code.matchAll(/(?:from|import)\s*["'`]\.\/([^"'`]+)["'`]/g)) {
+        if (loaded.has(name!)) continue;
+        loaded.set(name!, "");
+        loaded.set(name!, follow(asset(name!)));
+      }
+      return code;
+    };
+    const own = [...page.matchAll(/<script type="module"(?: src="\/_astro\/([^"]+)")?[^>]*>(.*?)<\/script>/gs)].map(([, src, code]) => follow(src ? asset(src) : code!));
+    expect(own).not.toHaveLength(0);
+    return [...own, ...loaded.values()].join("\n");
+  };
+
   it("builds a page per route, then rebuilds from the change feed", async () => {
     rmSync(join(root, "node_modules"), { recursive: true, force: true });
     const listening = await cms.listen();
@@ -188,6 +205,14 @@ describe("a static Astro build over the loader", () => {
     expect(html("")).toMatch(/<img class="[^"]*" data-aronia="fixture:en:hero"|<img data-aronia="fixture:en:hero"/);
     expect(html("about")).toContain("<h1>About</h1>");
     expect(html("old")).toContain("<h1>Old news</h1>");
+
+    // Without a preview session the page loads a small script; the overlay is a chunk only a dynamic import reaches.
+    expect(html("")).not.toContain("<aronia-preview");
+    const sent = scriptsOf(html(""));
+    expect(sent.includes("aronia-preview-badge")).toBe(false);
+    expect(sent.length).toBeLessThan(3000);
+    const lazy = [...sent.matchAll(/import\(\s*["'`]\.\/([^"'`]+)["'`]\s*\)/g)].map((m) => asset(m[1]!));
+    expect(lazy.some((chunk) => chunk.includes("aronia-preview-badge"))).toBe(true);
 
     cms.requests.length = 0;
     cms.put({ id: "0195-about", path: "/about", heading: "About us" });
