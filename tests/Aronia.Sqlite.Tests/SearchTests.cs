@@ -80,6 +80,47 @@ public sealed class SearchTests(ITestOutputHelper output)
     [InlineData("english", "cafe", "Café", false)]
     public void A_search_means_what_it_does_on_Postgres(string config, string query, string text, bool matches) => Assert.Equal(matches, Matches(config, query, text));
 
+    /// <summary>The ranks are Postgres 18's for the same texts, a title weighted A and the other text D.</summary>
+    [Theory]
+    // Two words with one stem are each looked for.
+    [InlineData("english", "house houses", "The house", "Houses by the lake, a house", 1.2)]
+    [InlineData("simple", "house house", "house house", "house", 2.1)]
+    // A phrase counts where its words do, one after another.
+    [InlineData("english", "\"house houses\"", "The house", "Houses by the lake", 0.18181819)]
+    [InlineData("english", "\"lake house\" or boat", "A lake house", "The boat at the lake house by the lake", 1.2)]
+    [InlineData("english", "\"lake road\" -\"road lake\"", "Lake road", "A lake and a lake road", 1.1)]
+    // What must not be there adds nothing, and alone gives nothing to rank by.
+    [InlineData("english", "lake -boat", "The lake", "A lake and a road", 1.1)]
+    [InlineData("english", "lake -boat or boat -lake", "The boat", "A road", 1.0)]
+    [InlineData("english", "-boat or lake", "The lake", "A road by a lake", 1.1)]
+    [InlineData("english", "-boat", "The lake", "A road", 0.0)]
+    // Words count for less the further apart they are.
+    [InlineData("english", "lake road house", "Lake", "A house far away from the road and another house by a road", 0.023809524)]
+    // A number is one word with its points.
+    [InlineData("english", "3.14 or 1.2.3", "Release 1.2.3", "Pi is 3.14, not 3 or 14", 1.1)]
+    [InlineData("english", "14", "Pi is 3.14", "And 14 is 14", 0.2)]
+    [InlineData("english", "3", "Pi is 3.14", "Release 1.2.3", null)]
+    public void A_rank_is_the_one_Postgres_gives(string config, string query, string title, string text, double? rank)
+    {
+        var document = new JsonObject { ["sys"] = new JsonObject { ["title"] = title }, ["fields"] = new JsonObject { ["body"] = text } };
+        var given = new SearchTerms(config, query).Rank(SearchText.Vector(document, [new SearchField("body", "D", false)], config), null);
+        Assert.Equal((float?)rank, (float?)given);
+    }
+
+    /// <summary>The longest search there may be, over a long text: what either costs doesn't grow with the two multiplied.</summary>
+    [Fact]
+    public void A_long_search_of_repeated_words_is_read_once_and_quickly()
+    {
+        var vector = SearchText.Vector(new JsonObject { ["sys"] = new JsonObject { ["title"] = string.Concat(Enumerable.Repeat("a b c d e ", 5_000)) } }, [], "simple");
+        var watch = Stopwatch.StartNew();
+        foreach (var query in new[] { string.Concat(Enumerable.Repeat("a ", 128)), string.Concat(Enumerable.Repeat("a or ", 51)) + "b", string.Concat(Enumerable.Repeat("a b c d e ", 25)), string.Concat(Enumerable.Repeat("\"a b\" ", 42)) })
+        {
+            var terms = new SearchTerms("simple", query);
+            Assert.True(terms.Rank(vector, null) > 0);
+        }
+        Assert.InRange(watch.Elapsed.TotalSeconds, 0, 5);
+    }
+
     [Theory]
     [InlineData(null, "-car", 1)]
     [InlineData(null, "car", 0)]

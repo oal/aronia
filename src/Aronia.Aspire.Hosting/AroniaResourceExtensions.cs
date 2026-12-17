@@ -175,9 +175,13 @@ public static class AroniaResourceExtensions
         int? web = json.TryGetProperty("dev", out var dev) && dev.ValueKind == JsonValueKind.Object
             && dev.TryGetProperty("webPort", out var webPort) && webPort.TryGetInt32(out var value)
                 ? value : null;
-        var sqlite = dev.ValueKind == JsonValueKind.Object && dev.TryGetProperty("storage", out var storage) && storage.ValueKind == JsonValueKind.String
-            && storage.GetString() == "sqlite";
-        return (cms, web, sqlite);
+        var storage = dev.ValueKind == JsonValueKind.Object && dev.TryGetProperty("storage", out var named) && named.ValueKind != JsonValueKind.Null ? named.ToString() : "postgres";
+        // As aronia dev does: a misspelt sqlite would otherwise start a database the host never opens.
+        if (storage is not ("postgres" or "sqlite"))
+        {
+            throw new InvalidOperationException($"'{file}' has \"dev.storage\": \"{storage}\", which is neither \"postgres\" nor \"sqlite\".");
+        }
+        return (cms, web, storage == "sqlite");
     }
 
     /// <summary>

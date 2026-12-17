@@ -10,8 +10,9 @@ namespace Aronia.Sqlite;
 /// Query API reads. Each runs in one snapshot on its own connection, so a writer neither waits for it nor is seen halfway
 /// by it. A preview stack is read through temporary tables and views of the connection (<see cref="PreviewStack"/>).
 /// </summary>
+/// <param name="begin">Begins a session, inside the one the caller is in.</param>
 /// <param name="timeLimit">How long a read may take (<see cref="QueryOptions.StatementTimeout"/>); null for no limit.</param>
-internal sealed partial class SqliteQueryStore(SqliteConnections connections, TimeSpan? timeLimit) : IQueryStore
+internal sealed partial class SqliteQueryStore(SqliteConnections connections, Func<CancellationToken, ValueTask<IStorageSession>> begin, TimeSpan? timeLimit) : IQueryStore
 {
     private ValueTask<T> ReadAsync<T>(ReadSource source, Func<SqliteDb, T> read, CancellationToken ct) => source is not StackSource stack ? ReadAsync(read, ct)
         : ReadAsync(db =>
@@ -377,23 +378,16 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Ti
         {
             return found;
         }
-        await connections.Writer.WaitAsync(ct).ConfigureAwait(false);
-        try
+        // In a session, which joins the caller's: an event handler that has written would wait for itself. A key made there goes with a handler that fails; what was
+        // signed with it meanwhile isn't verified after a restart.
+        await using var session = (SqliteSession)await begin(ct).ConfigureAwait(false);
+        await session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        var key = session.Write(db =>
         {
-            var db = await connections.RentAsync(ct).ConfigureAwait(false);
-            try
-            {
-                db.Execute("INSERT INTO system_keys (name, value) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING", Sql.Text(name), Sql.Bytes(RandomNumberGenerator.GetBytes(32)));
-            }
-            finally
-            {
-                connections.Return(db);
-            }
-        }
-        finally
-        {
-            connections.EndWrite();
-        }
-        return (await FindSystemKeyAsync(name, ct).ConfigureAwait(false))!;
+            db.Execute("INSERT INTO system_keys (name, value) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING", Sql.Text(name), Sql.Bytes(RandomNumberGenerator.GetBytes(32)));
+            return db.List("SELECT value FROM system_keys WHERE name = $1", r => r.GetBytes(0), Sql.Text(name))[0];
+        });
+        await session.CommitAsync(ct).ConfigureAwait(false);
+        return key;
     }
 }

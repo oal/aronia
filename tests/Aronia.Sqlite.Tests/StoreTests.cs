@@ -124,6 +124,65 @@ public sealed class StoreTests
         await holder;
     }
 
+    /// <summary>What a claim guards can't be seen before the outer session commits, so nobody outside may have it until then.</summary>
+    [Fact]
+    public async Task A_claim_of_a_session_inside_another_is_kept_until_the_outer_one_has_committed()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        async Task<bool> IsFreeAsync()
+        {
+            await using var other = (SqliteSession)await host.Storage.BeginAsync(Ct);
+            return other.TryClaim("sync:source");
+        }
+        // A flow without a session around it.
+        Task<bool> ElsewhereAsync()
+        {
+            using (ExecutionContext.SuppressFlow())
+            {
+                return Task.Run(IsFreeAsync, Ct);
+            }
+        }
+        await using (var outer = (SqliteSession)await host.Storage.BeginAsync(Ct))
+        {
+            await outer.BecomeWriterAsync(Ct);
+            async Task InsideAsync(bool commit)
+            {
+                await using var inner = (SqliteSession)await host.Storage.BeginAsync(Ct);
+                await inner.ClaimAsync("sync:source", Ct);
+                await inner.BecomeWriterAsync(Ct);
+                if (commit)
+                {
+                    await inner.CommitAsync(Ct);
+                }
+            }
+            await InsideAsync(commit: false);
+            Assert.True(await ElsewhereAsync());
+            await InsideAsync(commit: true);
+            Assert.False(await ElsewhereAsync());
+            // The next operation of the same handler takes it as it would if the one before had committed on its own.
+            await InsideAsync(commit: true).WaitAsync(TimeSpan.FromSeconds(5), Ct);
+            Assert.False(await ElsewhereAsync());
+            await outer.CommitAsync(Ct);
+        }
+        Assert.True(await ElsewhereAsync());
+    }
+
+    [Fact]
+    public async Task A_system_key_is_made_inside_a_session_that_has_the_right_to_write()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        byte[] key;
+        await using (var outer = await host.Storage.BeginAsync(Ct))
+        {
+            await outer.Content.LockEntryAsync(host.Home, Ct);
+            key = await host.Storage.Query.GetSystemKeyAsync("test.key", Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct);
+            Assert.Equal(key, await host.Storage.Query.GetSystemKeyAsync("test.key", Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct));
+            await outer.CommitAsync(Ct);
+        }
+        Assert.Equal(32, key.Length);
+        Assert.Equal(key, await host.Storage.Query.GetSystemKeyAsync("test.key", Ct));
+    }
+
     [Theory]
     [InlineData(true, true)]
     [InlineData(false, false)]

@@ -221,7 +221,7 @@ search.
 #### Where the file lives
 
 Give the database a folder of its own, on a local disk, outside the web root. Beside `aronia.db` come `aronia.db-wal` (the log: the newest commits are in it),
-`-shm`, `-lock`, `-before-upgrade` and `backups/`. Network file systems (NFS, SMB) aren't supported: their locks don't hold, and `aronia doctor` warns.
+`-shm`, `-lock`, `-before-upgrade-…` and `backups/`. Network file systems (NFS, SMB) aren't supported: their locks don't hold, and `aronia doctor` warns.
 
 In a container, **mount the folder, not the file** (a file mounted alone is refused), keep the uploads in it too, and run one container:
 
@@ -243,11 +243,16 @@ the file, then gives up. What opens the database by itself, such as the sample's
   It is on by default outside development. A copy on the same disk helps against mistakes, not against losing the disk: copy the backup folder and
   the uploads (`blobs/`) to another machine as well. Don't copy `aronia.db` itself while the host runs: the newest commits are in the log. A
   snapshot of the whole file system at one moment is fine.
-- **Restore.** Stop the host, copy a backup to `aronia.db`, start the host. Remove `aronia.db-wal` and `aronia.db-shm` first; if you forget, the host
-  moves the old log aside (to `aronia.db-wal-replaced`) when the file is a copy it made. In an environment other than the one it was made in, the
-  copy starts in [restored mode](11-dx-testing.md#environment-sync).
-- **Upgrade.** A new version of Aronia changes the schema when it first starts, and copies the database to `aronia.db-before-upgrade` first. To go back,
-  stop the host, put that copy back as `aronia.db` and start the old version. What was published in between is lost. A file from a newer version is refused.
+- **Restore.** Stop the host, copy a backup to `aronia.db`, start the host. Remove `aronia.db-wal`, `aronia.db-shm` and `aronia.db-journal` first, whichever are there: they belong to the
+  database you replace, and can ruin the copy. If you forget the first two, the host moves the old log aside (to `aronia.db-wal-replaced`, kept for 30 days) when the
+  file is a copy it made. A journal, which only another tool or a first start that was cut off leaves, it can't tell from the copy's own. In an environment other than the one
+  it was made in, the copy starts in [restored mode](11-dx-testing.md#environment-sync).
+- **Deleted people.** A backup holds what the database held that night, so a person's deletion reaches the backups only as they rotate (`Backup:Keep`). `storage.backup` also
+  removes what an upgrade or a restore left beside the database once it is 30 days old. Copies elsewhere are yours to remove; after a restore, delete again who was deleted since.
+- **Upgrade.** A new version of Aronia changes the schema when it first starts, and copies the database first, to a file named after the two versions of the schema
+  (`aronia.db-before-upgrade-3-to-5`). An upgrade that fails on the way keeps its copy when it is started again. To go back, stop the host, put that copy back as
+  `aronia.db` (as under Restore) and start the old version. What was published in between is lost. One copy is kept, for at most 30 days while `storage.backup` runs. Without room for a copy,
+  the host upgrades without one and says so in its log. A file from a newer version is refused.
 - **Doctor.** `aronia doctor` reports the newest backup, the size of the file and its log, the room on the disk, and a network file system.
 
 #### Moving to Postgres, or back
@@ -257,7 +262,8 @@ source, and run `aronia sync pull`. `scripts/e2e-sqlite.sh` does it both ways an
 
 1. On the old host: make a role with `sync.readPersonalData`, grant it to the person whose token the new host uses, and set
    `Aronia:Sync:RequireScrub=false`. Otherwise personal data arrives scrubbed.
-2. On the new host: `Aronia:Sync:Sources:old:Url` and `Token`. Whoever pulls needs `content.backdate`, or every page counts as first published today.
+2. On the new host: `Aronia:Sync:Sources:old:Url` and `Token`, and `AllowPrivateNetworks=true` when the old host is on the same machine or a private network
+   (outside development only public addresses are asked). Whoever pulls needs `content.backdate`, or every page counts as first published today.
 3. `aronia sync pull --from old`, until it says there is nothing more.
 4. Copy the folder of uploads. Sync fetches a file from the old site when it is first asked for, and the old site will be gone.
 

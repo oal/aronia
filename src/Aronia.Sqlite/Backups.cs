@@ -33,6 +33,11 @@ internal sealed class Backups(string database, string folder, int keep)
             throw new IOException($"No room for a backup: it takes {room.Needed >> 20} MB and {room.Free >> 20} MB are free in the backup folder. Free some, keep fewer ({SqliteStorageOptions.Section}:Backup:Keep) or use another disk ({SqliteStorageOptions.Section}:Backup:Folder).");
         }
         DatabaseCopy.Write(db, path, cancellationToken);
+        // What a killed host was writing, with its journal. Not one being written now.
+        foreach (var partial in Directory.EnumerateFiles(folder, _prefix + "*.db" + DatabaseCopy.Partial + "*").Where(p => File.GetLastWriteTimeUtc(p) < now.UtcDateTime.AddDays(-1)))
+        {
+            File.Delete(partial);
+        }
         var copies = List();
         foreach (var (old, _) in copies.Skip(keep))
         {

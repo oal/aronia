@@ -9,6 +9,9 @@ namespace Aronia.Sqlite;
 /// </summary>
 internal static class DatabaseCopy
 {
+    /// <summary>What a copy's name ends with until it is whole.</summary>
+    public const string Partial = ".partial";
+
     /// <summary>The space a copy takes, with some to spare for what the site writes meanwhile, and what is free where it goes.</summary>
     public static (long Needed, long Free) Room(SqliteDb db, string path)
     {
@@ -19,7 +22,7 @@ internal static class DatabaseCopy
     /// <summary>Writes the copy under another name, checks it and puts it on the disk before it takes its name: what has that name is whole.</summary>
     public static void Write(SqliteDb db, string path, CancellationToken cancellationToken)
     {
-        var partial = path + ".partial";
+        var partial = path + Partial;
         File.Delete(partial);
         try
         {
@@ -35,6 +38,7 @@ internal static class DatabaseCopy
                 RandomAccess.FlushToDisk(file);
             }
             File.Move(partial, path, overwrite: true);
+            DatabaseFile.Flush(Path.GetDirectoryName(path)!);
         }
         catch
         {

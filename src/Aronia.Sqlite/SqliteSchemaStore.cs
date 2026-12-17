@@ -108,15 +108,23 @@ internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteCon
         var scalar = method != "gin";
         var columns = scalar ? $"site_id, locale, {DocumentSql.Scalar(field, "doc")}, entry_id, visibility" : "site_id, locale";
         await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
-        Session.Db.Run($"CREATE INDEX IF NOT EXISTS \"{name}\" ON published_documents ({columns}) WHERE type = {DocumentSql.Literal(type)}");
-        Statistics.Add(Session.Db, "published_documents", name, Statistics.OfField(scalar));
+        Session.Write(db =>
+        {
+            db.Run($"CREATE INDEX IF NOT EXISTS \"{name}\" ON published_documents ({columns}) WHERE type = {DocumentSql.Literal(type)}");
+            Statistics.Add(db, "published_documents", name, Statistics.OfField(scalar));
+            return true;
+        });
         Session.Wrote = true;
     }
 
     public async ValueTask DropFieldIndexAsync(string name, CancellationToken ct)
     {
         await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
-        Session.Db.Run($"DROP INDEX IF EXISTS \"{name}\"");
+        Session.Write(db =>
+        {
+            db.Run($"DROP INDEX IF EXISTS \"{name}\"");
+            return true;
+        });
         Session.Wrote = true;
     }
 

@@ -254,6 +254,6 @@ internal sealed partial class SqliteContentStore
     public ValueTask<IReadOnlyList<EntrySearchRow>> SearchEntriesAsync(EntrySearchQuery query, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        return ValueTask.FromResult(SearchSql.Entries(Session.Db, query));
+        return ValueTask.FromResult(Session.Read(db => SearchSql.Entries(db, query), ct));
     }
 }

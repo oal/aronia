@@ -228,8 +228,12 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
             "in" => In(e, Sql.Jsonb(Array(c.Values))),
             "nin" => $"NOT coalesce({In(e, Sql.Jsonb(Array(c.Values)))}, false)",
             "exists" => (bool)c.Values[0]! ? $"{e} IS NOT NULL" : $"{e} IS NULL",
-            "startsWith" => StartsWith(e, (string?)c.Values[0] ?? ""),
-            "match" => $"text_matches({e}, (SELECT l.fts_config FROM locales l WHERE l.code = d.locale), {Param(Sql.Text((string?)c.Values[0]))})",
+            "match" => $"text_matches({e}, (SELECT l.fts_config FROM locales l WHERE l.code = d.locale), {Param(Sql.Text((string?)c.Values[0] ?? ""))})",
+            // JSON's null comes before every other value on Postgres. A field without a value is none.
+            "ne" when c.Values[0] is null => "true",
+            "gt" or "gte" when c.Values[0] is null => $"{e} IS NOT NULL",
+            "eq" or "lt" or "lte" or "startsWith" when c.Values[0] is null => "false",
+            "startsWith" => StartsWith(e, (string)c.Values[0]!),
             _ => $"{e} {Operator(c.Operator)} {Json(c.Values[0])}",
         };
     }

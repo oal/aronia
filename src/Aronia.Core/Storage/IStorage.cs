@@ -11,6 +11,12 @@ public interface IStorage
     /// <summary>Whether the database has every system migration this build knows, without applying any.</summary>
     ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Whether the storage works in the caller's thread, so that its calls return only when they are done. Site code that uses it then may not return to
+    /// whoever watches its deadline before it has finished: that one starts it on a thread of its own.
+    /// </summary>
+    bool KeepsCallersThread => false;
+
     /// <summary>Opens a transaction. Everything an operation writes goes through one session.</summary>
     ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken);
 

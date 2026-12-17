@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.Data.Sqlite;
 using Aronia.Hosting;
 
@@ -78,15 +79,60 @@ internal static class DatabaseFile
         }
     }
 
-    /// <summary>Moves a log that belongs to another database out of the way, rather than deleting what might be wanted.</summary>
+    /// <summary>The log that was found beside a copy put back, which isn't its own.</summary>
+    public static string ReplacedLog(string path) => path + "-wal-replaced";
+
+    /// <summary>
+    /// Moves a log that belongs to another database out of the way, rather than deleting what might be wanted. A rollback journal (<c>-journal</c>) left by another database
+    /// can't be told from the file's own, which SQLite needs: this provider leaves none behind, and the instructions for putting back a copy name it.
+    /// </summary>
     private static void SetAsideLog(string path)
     {
         File.Delete(path + "-shm");
         if (File.Exists(path + "-wal"))
         {
-            File.Move(path + "-wal", path + "-wal-replaced", overwrite: true);
+            File.Move(path + "-wal", ReplacedLog(path), overwrite: true);
+            // From when it is kept (StorageBackupJob), not from when it was last written.
+            File.SetLastWriteTimeUtc(ReplacedLog(path), DateTime.UtcNow);
         }
     }
+
+    /// <summary>
+    /// Puts a folder's names on the disk, where the system has a way to: a file that was renamed may otherwise have its old name, or none, after a power cut.
+    /// </summary>
+    public static void Flush(string folder)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        try
+        {
+            if (open(folder, 0) is >= 0 and var handle)
+            {
+                // Some file systems refuse it, and need it as little.
+                _ = fsync(handle);
+                _ = close(handle);
+            }
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            // Nothing to ask.
+        }
+    }
+
+    // .NET opens no folders.
+    [DllImport("libc")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+
+    [DllImport("libc")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int fsync(int handle);
+
+    [DllImport("libc")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int close(int handle);
 
     /// <summary>
     /// Refuses a file mounted by itself into a container: SQLite keeps what was committed last in a file beside it, which would

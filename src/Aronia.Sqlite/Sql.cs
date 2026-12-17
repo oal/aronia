@@ -143,7 +143,7 @@ internal abstract class SqliteStoreBase(SqliteSession session)
     protected async ValueTask<int> ExecuteAsync(string sql, CancellationToken ct, params SqliteParameter[] parameters)
     {
         await session.BecomeWriterAsync(ct).ConfigureAwait(false);
-        var changed = session.Db.Execute(sql, parameters);
+        var changed = session.Write(db => db.Execute(sql, parameters));
         session.Wrote |= changed > 0;
         return changed;
     }
@@ -155,7 +155,7 @@ internal abstract class SqliteStoreBase(SqliteSession session)
     protected async ValueTask<List<T>> WriteListAsync<T>(string sql, Func<SqliteDataReader, T> map, CancellationToken ct, params SqliteParameter[] parameters)
     {
         await session.BecomeWriterAsync(ct).ConfigureAwait(false);
-        var rows = session.Db.List(sql, map, parameters);
+        var rows = session.Write(db => db.List(sql, map, parameters));
         session.Wrote |= rows.Count > 0;
         return rows;
     }

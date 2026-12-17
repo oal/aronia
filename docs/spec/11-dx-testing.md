@@ -83,7 +83,7 @@ Example/
   ([07](07-frontend.md#the-razor-front-end-m19)), so there is one project to run and deploy and no Node: `App.razor` (the document),
   `Layouts/MainLayout.razor`, `Templates/` (the page type's template, the 404 page and the error page), `wwwroot/site.css`, and
   `AddRazorSite<App>()` and `MapStaticAssets()` in `Program.cs`. `aronia.json` names the preview URL on the host's port and no codegen; `aronia
-  dev` and the AppHost start Postgres and the host; `Example.Tests` also asks for a published page. The project sets
+  dev` and the AppHost start Postgres (not with `--storage sqlite`) and the host; `Example.Tests` also asks for a published page. The project sets
   `RequiresAspNetWebAssets` to false, as the SDK would otherwise add Blazor's script package. A content type without a template
   is `ARN0034`, an error under the template's warnings as errors. `tanstack` stays the default.
 
@@ -143,7 +143,7 @@ The template and the Aronia repository share the same build settings:
 
 `aspire run` (or `aronia dev` for those without Aspire) starts:
 
-1. Postgres in a container, with a persistent volume.
+1. Postgres in a container, with a persistent volume. With SQLite storage there is none to start: the host opens its own file.
 2. The host under `dotnet watch`.
 3. The front-end dev server, with `ARONIA_URL` and a read token injected.
 
@@ -224,7 +224,7 @@ As built (M6-B):
   `/__aronia/revalidate`; development allows loopback targets). `aspire run` (the Aspire CLI) or `dotnet run --project
   Example.AppHost` starts it; with Podman, set `ASPIRE_CONTAINER_RUNTIME=podman`. The AppHost turns `ASPIRE010` off: DCP
   and the dashboard come from NuGet, so the Aspire CLI's bundle isn't needed.
-- **`aronia dev`** does the same without Aspire: (unless `dev.storage` is `sqlite`) Postgres 18 in a container (`aronia-dev-{project}`, volume
+- **`aronia dev`** does the same without Aspire: with `dev.storage` `sqlite` no container, otherwise Postgres 18 in one (`aronia-dev-{project}`, volume
   `aronia-dev-{project}-pgdata`, `--pg-port`, default 55432; a container from a run on another port or network is
   recreated, keeping the volume; Podman or Docker, `ARONIA_CONTAINER_CLI` overrides, and a missing one is
   `usage`/`noContainerRuntime`; on Linux with rootless Podman it runs on the host's network with `-c port=… -c

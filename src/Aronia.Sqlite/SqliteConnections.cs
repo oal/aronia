@@ -35,14 +35,14 @@ internal sealed class SqliteDb : IDisposable
         try
         {
             _connection.Open();
-            Register(_connection);
+            Register(_connection, ThrowIfOver);
             Run("""
                 PRAGMA foreign_keys = ON;
                 PRAGMA trusted_schema = OFF;
                 PRAGMA cell_size_check = ON;
                 """);
             SQLitePCL.raw.sqlite3_busy_timeout(_connection.Handle, BusySeconds * 1000);
-            SQLitePCL.raw.sqlite3_progress_handler(_connection.Handle, StepsPerLook, static state => ((SqliteDb)state)._limits is { } limits && limits.Over ? 1 : 0, this);
+            SQLitePCL.raw.sqlite3_progress_handler(_connection.Handle, StepsPerLook, static state => ((SqliteDb)state).IsOver ? 1 : 0, this);
         }
         catch
         {
@@ -50,6 +50,23 @@ internal sealed class SqliteDb : IDisposable
             throw;
         }
     }
+
+    /// <summary>Lets another thread stop what one session runs. It belongs to the session, so it never reaches the connection's next one, as <c>sqlite3_interrupt</c> might.</summary>
+    public sealed class Stop
+    {
+        private volatile bool _asked;
+
+        public bool Asked
+        {
+            get => _asked;
+            set => _asked = value;
+        }
+    }
+
+    /// <summary>What stops the statements of the session that has this connection.</summary>
+    public Stop? StopsWith { get; set; }
+
+    private bool IsOver => _limits is { Over: true } || StopsWith is { Asked: true };
 
     /// <summary>What the statements run on this connection now may not go past.</summary>
     private sealed record Limits(long? Deadline, CancellationToken Cancelled)
@@ -103,7 +120,8 @@ internal sealed class SqliteDb : IDisposable
     public long Number(string sql) => List(sql, r => r.GetInt64(0))[0];
 
     /// <summary>Adds the functions the schema and the statements use to a connection.</summary>
-    public static void Register(SqliteConnection connection)
+    /// <param name="throwIfOver">Throws when the statement should stop: a few long texts take longer than the steps between two looks.</param>
+    public static void Register(SqliteConnection connection, Action? throwIfOver = null)
     {
         // The schema's defaults name it, so it has to be marked harmless (SQLITE_INNOCUOUS) for a connection that doesn't trust the schema.
         SQLitePCL.raw.sqlite3_create_function(connection.Handle, "uuidv7", 0, SQLitePCL.raw.SQLITE_UTF8 | 0x200000, null,
@@ -113,7 +131,11 @@ internal sealed class SqliteDb : IDisposable
         // SQLite's own lower() knows ASCII only.
         connection.CreateFunction("fold", (string? text) => text?.ToLowerInvariant(), isDeterministic: true);
         connection.CreateFunction("stored_path_exists", (string? json, string path) => json is not null && StoredPath.Parse(path).Exists(JsonNode.Parse(json)), isDeterministic: true);
-        connection.CreateFunction("text_matches", (string? text, string? config, string query) => SearchSql.Matches(text ?? "", config, query), isDeterministic: true);
+        connection.CreateFunction("text_matches", (string? text, string? config, string query) =>
+        {
+            throwIfOver?.Invoke();
+            return SearchSql.Matches(text ?? "", config, query);
+        }, isDeterministic: true);
         connection.CreateFunction("time_text", (string? text) => text is null ? null : Sql.TimeText(Sql.ReadTime(text)), isDeterministic: true);
     }
 
@@ -166,6 +188,8 @@ internal sealed class SqliteDb : IDisposable
             var rows = new List<T>();
             while (reader.Read())
             {
+                // What is made of a row may take longer than finding it.
+                ThrowIfOver();
                 rows.Add(map(reader));
             }
             return rows;
@@ -183,9 +207,6 @@ internal sealed class SqliteDb : IDisposable
             Keep(sql, command);
         }
     }
-
-    /// <summary>Stops the statement running on another thread, if any.</summary>
-    public void Interrupt() => SQLitePCL.raw.sqlite3_interrupt(_connection.Handle);
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Statements are the provider's own; values are parameters.")]
     private SqliteCommand Take(string sql, SqliteParameter[] parameters)
@@ -372,15 +393,21 @@ internal sealed partial class SqliteConnections(string path, SqliteStorageOption
 
     public void Return(SqliteDb db, SemaphoreSlim? limit, bool broken)
     {
-        if (broken || _disposed)
+        try
         {
-            db.Dispose();
+            if (broken || _disposed)
+            {
+                db.Dispose();
+            }
+            else
+            {
+                _free.Add(db);
+            }
         }
-        else
+        finally
         {
-            _free.Add(db);
+            limit?.Release();
         }
-        limit?.Release();
     }
 
     /// <summary>

@@ -193,6 +193,30 @@ public sealed class FileTests : IDisposable
         Assert.Equal(["next"], check.List("SELECT filler FROM test_rows", r => r.GetString(0)));
     }
 
+    /// <summary>A savepoint outside a transaction begins one, which its release would commit.</summary>
+    [Fact]
+    public async Task A_session_begun_after_the_outer_ones_transaction_was_undone_writes_nothing()
+    {
+        using var storage = Open(o => o.MaxPages = 600);
+        await storage.MigrateAsync(Ct);
+        await storage.Connections.WriteAsync(db => { db.Run("CREATE TABLE test_rows (filler BLOB)"); return 0; }, Ct);
+        await using (var outer = (SqliteSession)await storage.BeginAsync(Ct))
+        {
+            await outer.BecomeWriterAsync(Ct);
+            Assert.Throws<SqliteException>(() => outer.Write(db => db.Execute("INSERT INTO test_rows VALUES (zeroblob(4000000))")));
+            await using var inner = (SqliteSession)await storage.BeginAsync(Ct);
+            await Assert.ThrowsAnyAsync<Exception>(async () =>
+            {
+                await inner.BecomeWriterAsync(Ct);
+                inner.Write(db => db.Execute("INSERT INTO test_rows VALUES ('inner')"));
+                await inner.CommitAsync(Ct);
+            });
+        }
+        using var check = storage.Connections.Connect();
+        Assert.Equal(0, check.Number("SELECT count(*) FROM test_rows"));
+        await storage.Connections.WriteAsync(db => db.Execute("INSERT INTO test_rows VALUES ('next')"), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct);
+    }
+
     [Fact]
     public async Task A_damaged_database_is_refused()
     {

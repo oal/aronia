@@ -572,7 +572,8 @@ public sealed partial class EventHandlers(
         // Real time, not the host's clock: a handler's duration is the database's concern (its transaction is open).
         timeout.CancelAfter(definition.Timeout);
         var started = Stopwatch.GetTimestamp();
-        var work = instance.HandleAsync(context, e, timeout.Token);
+        // A handler over a storage that keeps its thread would come back here when it is done, however long that takes.
+        var work = storage.KeepsCallersThread ? Task.Run(() => instance.HandleAsync(context, e, timeout.Token), CancellationToken.None) : instance.HandleAsync(context, e, timeout.Token);
         using (var waits = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
         {
             var deadline = Task.Delay(definition.Timeout, waits.Token);

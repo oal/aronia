@@ -22,7 +22,7 @@ internal static class SearchText
     /// What is indexed for a text, with the stemmers it was made with: when either changes, the indexer builds every search
     /// document again. Count the number up for a change here.
     /// </summary>
-    public static string Version { get; } = "2/" + WordForms.Version;
+    public static string Version { get; } = "3/" + WordForms.Version;
 
     private const string English = "english";
     public const string Simple = "simple";
@@ -36,12 +36,21 @@ internal static class SearchText
          "by for with about against between into through during before after above below to from up down in out on off over under again further then once here there when where " +
          "why how all any both each few more most other some such no nor not only own same so than too very s t can will just don should now").Split(' '), StringComparer.Ordinal);
 
-    /// <summary>The words of a text: its runs of letters and digits, with the marks that combine with them.</summary>
+    /// <summary>The point inside a number in the index, which takes a <c>.</c> for a space.</summary>
+    private const char Point = '·';
+
+    /// <summary>The words of a text: its runs of letters and digits, with the marks that combine with them. Digits with points between them (3.14, 1.2.3) are one word.</summary>
     public static IEnumerable<(int Start, int End)> Words(string text)
     {
         var start = -1;
         for (var i = 0; i < text.Length;)
         {
+            if (start < 0 && Number(text, i) is > 0 and var number)
+            {
+                yield return (i, i + number);
+                i += number;
+                continue;
+            }
             var length = Rune.DecodeFromUtf16(text.AsSpan(i), out var rune, out var read) == System.Buffers.OperationStatus.Done && IsOfWord(rune) ? read : 0;
             if (length > 0 && start < 0)
             {
@@ -60,17 +69,40 @@ internal static class SearchText
         }
     }
 
+    /// <summary>How long a number with a point is that begins here, or 0.</summary>
+    private static int Number(string text, int start)
+    {
+        var (end, at) = (0, start);
+        while (at < text.Length && char.IsAsciiDigit(text[at]))
+        {
+            while (at < text.Length && char.IsAsciiDigit(text[at]))
+            {
+                at++;
+            }
+            end = end == 0 ? -at : at;
+            if (at == text.Length || text[at] != '.')
+            {
+                break;
+            }
+            at++;
+        }
+        return end > 0 ? end - start : 0;
+    }
+
     private static bool IsOfWord(Rune rune) => Rune.IsLetterOrDigit(rune)
         || Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark;
 
-    public static bool IsStopWord(string config, string term) => config == English && term[^1] == StopMark;
+    public static bool IsStopWord(string config, string term) => config == English && IsMarked(term);
+
+    /// <summary>Whether a term of a document is a stop word.</summary>
+    public static bool IsMarked(ReadOnlySpan<char> term) => term[^1] == StopMark;
 
     /// <summary>What a word is looked up as.</summary>
     public static string Term(string config, string word)
     {
         var lower = word.ToLowerInvariant();
         return config == English && StopWords.Contains(lower) ? lower + StopMark
-            : lower.Any(char.IsDigit) ? lower : WordForms.Stem(config, lower);
+            : lower.Any(char.IsDigit) ? lower.Replace('.', Point) : WordForms.Stem(config, lower);
     }
 
     /// <summary>

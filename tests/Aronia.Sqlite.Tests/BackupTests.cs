@@ -104,6 +104,35 @@ public sealed class BackupTests
         }
     }
 
+    /// <summary>They still have whoever was deleted since.</summary>
+    [Fact]
+    public async Task What_an_upgrade_or_a_restore_left_goes_after_thirty_days()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var storage = host.Services.GetRequiredService<SqliteStorage>();
+        var copies = new UpgradeCopies(host.Path);
+        var now = DateTimeOffset.UtcNow;
+        string[] left = [copies.PathOf(1, 2), copies.PathOf(2, 3) + ".partial", DatabaseFile.ReplacedLog(host.Path)];
+        void Age(int days) => Array.ForEach(left, p => File.SetLastWriteTimeUtc(p, now.UtcDateTime.AddDays(-days)));
+        foreach (var path in left)
+        {
+            await File.WriteAllTextAsync(path, "x", Ct);
+        }
+        Age(29);
+        await storage.BackupAsync(now, Ct);
+        Assert.All(left, p => Assert.True(File.Exists(p)));
+        Age(31);
+        var abandoned = Path.Combine(Path.GetDirectoryName(host.Path)!, "backups", "aronia-20260101T024500Z.db.partial");
+        string[] killed = [abandoned, abandoned + "-journal"];
+        foreach (var path in killed)
+        {
+            await File.WriteAllTextAsync(path, "x", Ct);
+            File.SetLastWriteTimeUtc(path, now.UtcDateTime.AddDays(-2));
+        }
+        await storage.BackupAsync(now.AddSeconds(1), Ct);
+        Assert.All(left.Concat(killed), p => Assert.False(File.Exists(p)));
+    }
+
     [Fact]
     public async Task A_stopped_backup_leaves_nothing()
     {
@@ -151,7 +180,7 @@ public sealed class BackupTests
             }
             Assert.Equal("ok", Ask<string>(database, "PRAGMA integrity_check"));
             // Moved, not deleted: it may be the only trace of those writes.
-            Assert.True(File.Exists(database + "-wal-replaced"));
+            Assert.InRange(File.GetLastWriteTimeUtc(database + "-wal-replaced"), DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(1));
         }
         finally
         {

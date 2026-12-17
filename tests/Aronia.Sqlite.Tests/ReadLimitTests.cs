@@ -105,6 +105,21 @@ public sealed class ReadLimitTests
         Assert.Equal(1, db.Number("SELECT 1"));
     }
 
+    /// <summary>Reading a long text is one step of SQLite's, so the function itself looks whether the time is up.</summary>
+    [Fact]
+    public async Task A_filter_over_long_texts_is_stopped_between_them()
+    {
+        await using var host = await StartAsync();
+        var text = string.Join(' ', Enumerable.Range(0, 20_000).Select(i => "word" + i));
+        await using var session = (SqliteSession)await host.Storage.BeginQueryReadAsync(Ct);
+        var started = Stopwatch.GetTimestamp();
+        // Minutes, if it went on to the end.
+        var stopped = Assert.Throws<SqliteException>(() => session.Read(db => db.List(
+            "WITH n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000) SELECT count(*) FROM n WHERE text_matches($1 || i, 'english', 'absent')", r => r.GetInt64(0), Sql.Text(text)), Ct));
+        Assert.True(host.Storage.IsStatementTimeout(stopped));
+        Assert.InRange(Stopwatch.GetElapsedTime(started).TotalSeconds, 0.25, 10);
+    }
+
     [Fact]
     public async Task Only_the_query_apis_sessions_have_the_limit_and_a_writers_statements_are_never_stopped()
     {

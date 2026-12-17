@@ -188,8 +188,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   fails while it is stale).
 - CI (`.github/workflows/ci.yml`) runs exactly this with `ContinuousIntegrationBuild=true`: locked restore, build,
   test, `aronia codegen --check` in `samples/`, `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
-  `build-storybook`, the admin demonstration's screenshots, the
-  suites and the template's E2E again on SQLite, and the E2E scripts (`e2e-m1.sh`, `e2e-sqlite.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`). Run the same locally before a large change.
+  `build-storybook`, the admin demonstration's screenshots, in a job of its own the
+  suites and the template's E2E on SQLite with `e2e-sqlite.sh`, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`). Run the same locally before a large change.
   It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited), so the local run is the gate.
 - Restore uses nuget.org only (`DisableImplicitLibraryPacksFolder`): a source-built SDK (Fedora's, for one) carries `library-packs` copies of
   `Microsoft.NET.ILLink.Tasks`/`Microsoft.DotNet.ILCompiler` that hash differently, which
@@ -222,6 +222,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   - A change to the system schema is a new file in both `Migrations` folders. A new or changed index on SQLite is also a row in `Statistics.cs`. A change to an invariant
     in `Invariants.cs` is a change to `SqliteChecks.cs`, and an answer both storages must give alike can be a fixture
     (`tests/fixtures/entries-find`, written on Postgres with `ARONIA_UPDATE_SNAPSHOTS=1`).
+  - What is written once per provider, and changes in both: what a content store makes at commit (`refresh_entry_find_keys`; `SqliteContentStore`'s
+    `FindKeyEntries` and `InsertFindKeys`), who a visibility admits (`visibility_admits`; `SqliteDb.Admits`), a field's value and comparisons in SQL
+    (`DocumentSql` and `QuerySql`), published and preview relations and routes (`QuerySql`, `RouteSql`), the tree's walk (`TreeSql`; `TreeWalk`), and full-text search: Postgres' own
+    functions against `SearchText`, `SearchTerms` and `WordForms`. A change to what `SearchText` makes of a text raises `SearchText.Version`.
   - On SQLite a session inside another joins its transaction, and whoever writes is the only writer: do slow work (HTTP, files, email) before the first write or
     after the commit.
   - A site's tests use `AroniaSqlite.UseInTests()` (`Aronia.Testing`); `dev.storage` in `aronia.json` tells `aronia dev` and the AppHost to start no
@@ -250,7 +254,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   see ADR 0022's lock order). A new revoking path must call it too; never purge a revoked token's row that stored work
   still names (`PostgresOperationStore.PruneOAuthTokensSql`).
 - `entries.find`'s sort keys (`entry_find_keys`, M11-A2) are derived: `refresh_entry_find_keys` is
-  their one definition, and the content store calls it at commit for the entries a transaction wrote. A new writer of
+  their definition on Postgres, `SqliteContentStore.FindKeyEntries`/`InsertFindKeys` on SQLite, and the content store calls it at commit for the entries a transaction wrote. A new writer of
   entries, parts, drafts, versions or documents must reach that bookkeeping (go through the store's write paths); the
   property suite's `FindKeysSql` invariant fails otherwise. `EntryFindBenchmark` (`ARONIA_PERF=1`) measures it
   (docs/perf/v2.md).
@@ -413,7 +417,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `QueryEngine.CheckHidden`; `FieldVisibilityTests` and `GraphQLProperties` (which fails on a hidden value in either
   answer) are the checks. A new field kind or index that holds values must leave fields with a visibility out of search.
 - Visibility (M20-A): a stored visibility is `VisibilityRule`'s text form (`public`, or requirements joined by `&`, each
-  names joined by `|`); `visibility_admits` in SQL and `Reader.Sees` are the same rule, and a read path filters with
+  names joined by `|`); `visibility_admits` in SQL (on SQLite `SqliteDb.Admits`) and `Reader.Sees` are the same rule, and a read path filters with
   `visibility_admits` (`SearchSql.VisibilityFilter` writes the clause) or `Reader.Sees`, never a plain `= ANY` alone. `entries.effective_visibility` is written by
   publishing (`Publisher`, `Visibilities.CascadeAsync` for the subtree after a visibility change or a move) and schema
   actions only; a new way to place or publish a tree page keeps it in step (the route programs' invariant fails

@@ -522,7 +522,10 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
         try
         {
             await using var scope = services.CreateAsyncScope();
-            var result = await job.Invoke(scope.ServiceProvider, new JobContext(run, clock, storage, Heartbeat, scope.ServiceProvider), timeout.Token).ConfigureAwait(false);
+            var context = new JobContext(run, clock, storage, Heartbeat, scope.ServiceProvider);
+            // On a storage that keeps its caller's thread, a job would otherwise keep the scheduler from starting the next one beside it.
+            var result = await (storage.KeepsCallersThread ? Task.Run(() => job.Invoke(scope.ServiceProvider, context, timeout.Token), CancellationToken.None)
+                : job.Invoke(scope.ServiceProvider, context, timeout.Token)).ConfigureAwait(false);
             await beating.CancelAsync().ConfigureAwait(false);
             await beater.ConfigureAwait(false);
             await FinishAsync(run, JobRunStates.Succeeded, result, null, null, cancellationToken).ConfigureAwait(false);

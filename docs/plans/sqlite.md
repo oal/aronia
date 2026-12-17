@@ -15,6 +15,12 @@ and Query API reads hold a snapshot (WAL) and never wait.
   undone with it if the handler fails. Code must not rely on either. Joined sessions end innermost first; a session that commits while one inside it is open, or goes on
   after the outer one ended, throws. Sessions begun one after the other in the same flow count as nested, so a test of two workers gives each a flow
   of its own. A storage decorator must not make `BeginAsync` an `async` method: the session it begins would be lost to those inside it.
+- **Whoever ends a session may not be who uses it.** A worker gives up on an event handler past its timeout, and the handler's thread goes on. Every statement, and every end of a
+  session, therefore holds the gate of the session whose connection it is, and looks there whether the session is still alive. Gates are taken from the inner session to the
+  outer ones, and nobody waits for the right to write while holding one. A statement under way is asked to stop by a flag of the session's, which its progress handler reads, and its connection is
+  closed instead of pooled. An operation that the handler begins after that is on its own, as on Postgres.
+- **A handler and a job run on a thread of their own**, since calls here come back only when they are done: otherwise the worker couldn't watch the handler's deadline (`IStorage.KeepsCallersThread`).
+- **A joined session's claims go to the outer one**, like its signals: what they guard can't be seen until that one commits. Sessions inside the same one may still take them.
 - **The writer never waits for a connection**, because those who have one may wait for the writer. Sessions have a limit of their own, a nested
   session doesn't count, and reads outside a session have another limit.
 - **What is held while something slow happens is never the right to write.** A sync pull holds its source's lock while it reads over HTTP: here that is a
@@ -48,7 +54,9 @@ worker's loops themselves.
   the session checks those rows (`deferred_checks`) before it commits.
 - **Migrations** are `Migrations/NNNN_name.sql`, and `user_version` is the last one applied. Each runs in a transaction with its number, foreign keys off as SQLite's way
   of remaking a table needs, then checked. A released script never changes. A file from a newer version, or that isn't Aronia's (`application_id`), is refused. Without room
-  for the copy before an upgrade, the upgrade goes on with a warning: a full disk undoes a script too.
+  for the copy before an upgrade, the upgrade goes on with a warning: a full disk undoes a script too. A copy's name has the version it holds and the one the upgrade goes to: with the
+  database between the two, the upgrade was cut off and its copy is kept. The file is switched to a write-ahead log before the scripts run, so that an upgrade cut off leaves
+  no rollback journal: SQLite would play that back into a backup put in the file's place.
 - **What depends on the code and not on a script** is checked at every start: the planner's statistics (`Statistics.cs`) and the search documents (`SearchText.Version`).
 - **The log** is moved into the file every 1 000 pages, but begins again only when nobody reads from it, which under constant reads is never. Past 16 MB it is cut back: the writers' turn
   is held for up to 250 ms while readers leave; past 64 MB new reads wait too. It is tried again after 16 MB more, or 5 s.
@@ -82,14 +90,16 @@ does, ranks and excerpts. A query never reaches FTS5 as its own syntax.
 
 - **The index can't drift unseen.** It is an external-content table, and triggers on the search documents are its only writers. FTS5's integrity check compares the two after every
   step of the property programs and after every kill in the stress harness.
-- **Rank** is Postgres's `ts_rank_cd` written again. FTS5's `bm25` counts every document, so a rank, and the cursor made from it, would say something of documents the
+- **Rank** is Postgres's `ts_rank_cd` written again: over 120 000 random searches with phrases and excluded words the same match and the same rank as Postgres 18 gives, stop words
+  in phrases apart (below). FTS5's `bm25` counts every document, so a rank, and the cursor made from it, would say something of documents the
   reader may not see.
 - **Stems** come from Snowball's own C# (`libstemmer.net`, MIT) for 28 languages. Compared with Postgres 18 word by word: Norwegian the same for all 401 588 words, English for
   all but 13 of 125 315, 20 other languages without a difference, German (1.0 %) and Romanian (1.6 %) a little different, Estonian without a stemmer. A stemmer isn't safe to
   share between threads. Changing it needs the index built again, which `SearchText.Version` does at startup.
 - **Stop words** are English's only. Letters with diacritics are letters of their own, as on Postgres.
-- **Other differences:** an address, a file name or a hyphenated word is its separate words (Postgres also has it whole); text that looks like a tag (`<App>`) can be found; a phrase
-  matches its stop words too; text split by formatting inside a word is one word.
+- **Other differences:** an address, a file name or a hyphenated word is its separate words (Postgres also has it whole, which also moves the words after it and so their rank); a
+  number is one word with its points (`3.14`, `1.2.3`), but without a sign in front of it, which Postgres keeps; text that looks like a tag (`<App>`) can be found; a phrase
+  matches its stop words too, where Postgres takes any word in their place; text split by formatting inside a word is one word.
 
 ## Other differences from Postgres
 

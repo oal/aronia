@@ -161,6 +161,17 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     internal async ValueTask RefreshFindKeysAsync(CancellationToken ct)
     {
+        if (HasFindKeysToRefresh)
+        {
+            await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+            RefreshFindKeys();
+        }
+    }
+
+    private bool HasFindKeysToRefresh => _findKeysTouched.Count > 0 || _findKeyTitlesTouched.Count > 0 || _findKeySitesTouched.Count > 0 || _findKeyTreeTypesTouched.Count > 0;
+
+    internal void RefreshFindKeys()
+    {
         var ids = _findKeysTouched.Concat(_findKeyTitlesTouched.Where(id => _heldEntries.Contains(id) || _createdEntries.Contains(id))).Distinct().ToArray();
         if (ids.Length == 0 && _findKeySitesTouched.Count == 0 && _findKeyTreeTypesTouched.Count == 0)
         {
@@ -172,8 +183,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         _findKeySitesTouched.Clear();
         _findKeyTreeTypesTouched.Clear();
         SqliteParameter[] parameters = [Sql.UuidArray(ids), Sql.TextArray(types), Sql.TextArray(sites), Sql.Bool(sites.Length > 0)];
-        await WriteAsync($"DELETE FROM entry_find_keys WHERE entry_id IN ({FindKeyEntries})", ct, parameters).ConfigureAwait(false);
-        await WriteAsync(InsertFindKeys, ct, parameters).ConfigureAwait(false);
+        Session.Write(db => db.Execute($"DELETE FROM entry_find_keys WHERE entry_id IN ({FindKeyEntries})", parameters) + db.Execute(InsertFindKeys, parameters));
     }
 
     // Every lock of the core is the one right to write: whoever has it is alone, so the locks' order can't deadlock and the
@@ -426,7 +436,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     }
 
     public ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
-        ValueTask.FromResult(Referenced.Read(Session.Db, Aronia.Query.ReadSource.Published, siteId, locales, ids, null));
+        ValueTask.FromResult(Session.Read(db => Referenced.Read(db, Aronia.Query.ReadSource.Published, siteId, locales, ids, null), ct));
 
     private const string ReferenceColumns = "from_entry_id, from_locale, from_version_id, from_changeset_id, draft, published, field_path, to_entry_id, kind, required";
 

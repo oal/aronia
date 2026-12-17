@@ -82,7 +82,7 @@ public sealed class SqliteStorage : IStorage, IDisposable
         _connections = new SqliteConnections(_path, options, _logger);
         _migrator = new Migrator(_path, options.Migrations, _logger);
         _backups = new Backups(_path, Path.GetFullPath(options.Backup.Folder ?? Path.Combine(Path.GetDirectoryName(_path)!, "backups")), options.Backup.Keep);
-        Query = new SqliteQueryStore(_connections, _readLimit);
+        Query = new SqliteQueryStore(_connections, BeginAsync, _readLimit);
         EventLog = new SqliteEventLog(_connections);
     }
 
@@ -119,11 +119,13 @@ public sealed class SqliteStorage : IStorage, IDisposable
             try
             {
                 using var db = _connections.Connect();
-                _migrator.Run(db, cancellationToken);
+                _migrator.Check(db);
+                // Before the scripts, so that an upgrade cut off in the middle leaves no rollback journal, which would ruin a copy put back over the file.
                 if (db.List("PRAGMA journal_mode = WAL", r => r.GetString(0))[0] != "wal")
                 {
                     throw new AroniaStartupException($"Aronia: SQLite can't keep a write-ahead log for '{_path}': its file system lacks the shared memory that takes. Put the file on a local disk.");
                 }
+                _migrator.Run(db, cancellationToken);
             }
             finally
             {
@@ -165,6 +167,19 @@ public sealed class SqliteStorage : IStorage, IDisposable
         }
     }
 
+    /// <summary>How long what an upgrade or a restore left beside the database is kept. A person deleted since is still in it.</summary>
+    private static readonly TimeSpan KeepLeftovers = TimeSpan.FromDays(30);
+
+    private void RemoveLeftovers(DateTimeOffset olderThan)
+    {
+        new UpgradeCopies(_path).RemoveOlder(olderThan);
+        var log = DatabaseFile.ReplacedLog(_path);
+        if (File.Exists(log) && File.GetLastWriteTimeUtc(log) < olderThan.UtcDateTime)
+        {
+            File.Delete(log);
+        }
+    }
+
     /// <summary>Copies the database to the backup folder while others read and write, and removes the oldest copies (the <c>storage.backup</c> job).</summary>
     public async Task<SqliteBackup> BackupAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
@@ -173,7 +188,9 @@ public sealed class SqliteStorage : IStorage, IDisposable
         return await Task.Factory.StartNew(() =>
         {
             using var db = _connections.Connect();
-            return _backups.Make(db, now, cancellationToken);
+            var made = _backups.Make(db, now, cancellationToken);
+            RemoveLeftovers(now - KeepLeftovers);
+            return made;
         }, cancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
     }
 
@@ -187,6 +204,8 @@ public sealed class SqliteStorage : IStorage, IDisposable
             .. DatabaseFile.IsOnNetwork(_path) ? (StorageFinding[])[StorageFindings.Network] : [],
         ]);
     }
+
+    public bool KeepsCallersThread => true;
 
     // Not async, so that the session set here is the caller's ambient session when this returns.
     public ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken) => Begin(readOnly: false, null, cancellationToken);

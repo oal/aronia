@@ -275,17 +275,25 @@ internal static class SearchSql
 
     // --- The match operator
 
-    [ThreadStatic]
-    private static (string Config, string Text, SearchTerms Terms)? _asked;
+    /// <summary>How many queries a thread keeps read: more than a listing's <c>where</c> asks in the locales of its chain, as a rule.</summary>
+    private const int MaxAsked = 32;
 
-    /// <summary>Whether one text matches a web search (<c>where[field][match]</c>). A statement asks the same of every row, so the last query read is kept.</summary>
+    [ThreadStatic]
+    private static Dictionary<(string Config, string Text), SearchTerms>? _asked;
+
+    /// <summary>Whether one text matches a web search (<c>where[field][match]</c>). A statement asks the same few of every row, so they are kept as read.</summary>
     public static bool Matches(string text, string? config, string query)
     {
         config ??= SearchText.Simple;
-        if (_asked is not { } asked || asked.Config != config || asked.Text != query)
+        _asked ??= [];
+        if (!_asked.TryGetValue((config, query), out var terms))
         {
-            _asked = asked = (config, query, new SearchTerms(config, query));
+            if (_asked.Count == MaxAsked)
+            {
+                _asked.Clear();
+            }
+            _asked[(config, query)] = terms = new SearchTerms(config, query);
         }
-        return asked.Terms.Rank(SearchText.Vector(new JsonObject { ["sys"] = new JsonObject { ["title"] = text } }, [], config), null) is not null;
+        return !terms.IsEmpty && terms.Rank(SearchText.Vector(new JsonObject { ["sys"] = new JsonObject { ["title"] = text } }, [], config), null) is not null;
     }
 }

@@ -14,6 +14,15 @@ namespace Aronia.Sqlite;
 /// the outer one commits: work started in a session and not awaited, or sessions side by side in one, are refused rather
 /// than left to write outside a transaction.
 /// </para>
+/// <para>
+/// <b>Threads.</b> A session is used by one flow at a time, but may be ended by another while that one goes on: a worker gives up
+/// on an event handler past its timeout, and the handler still runs. So whatever touches a connection, and whatever ends a session,
+/// does it holding the gate of the session the connection belongs to, and looks whether the session is still alive once it has the gate.
+/// Nothing can then run on a connection that has gone back to the pool or on to the next transaction.
+/// A session that joined another takes its own gate and then those of the sessions around it, never the other way, and nobody waits for the
+/// right to write, or for anything else but a statement to finish, while holding one: so gates can't deadlock, with each other or with the writer's
+/// turn. Ending a session asks its statement to stop first, so that it isn't waited for long.
+/// </para>
 /// </summary>
 internal sealed class SqliteSession : IStorageSession
 {
@@ -22,7 +31,10 @@ internal sealed class SqliteSession : IStorageSession
     private readonly SqliteSession? _outer;
     private readonly bool _readOnly;
     private readonly TimeSpan? _timeLimit;
+    private readonly Lock _gate = new();
+    private readonly SqliteDb.Stop _stop = new();
     private readonly HashSet<string> _claims = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _handed = new(StringComparer.Ordinal);
     private readonly HashSet<string> _signals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _reliesOn = new(StringComparer.Ordinal);
     private readonly HashSet<string> _changed = new(StringComparer.Ordinal);
@@ -32,8 +44,9 @@ internal sealed class SqliteSession : IStorageSession
     private readonly List<SqliteSession> _inner = [];
     private string? _savepoint;
     private int _savepoints;
-    private bool _writing;
-    private bool _completed;
+    private volatile bool _writing;
+    private volatile bool _completed;
+    private bool _disposed;
     private bool _broken;
 
     /// <param name="timeLimit">For a read session: how long each of its statements may run.</param>
@@ -69,7 +82,8 @@ internal sealed class SqliteSession : IStorageSession
 
     public IIdentityStore Identity => _identity.Value;
 
-    public SqliteDb Db => _joined?.Db ?? _own ?? throw new ObjectDisposedException(nameof(SqliteSession));
+    /// <summary>The connection this session's statements run on. The stores reach it through <see cref="Read"/> and <see cref="Write"/>, which hold the gate.</summary>
+    public SqliteDb Db => Root._own ?? throw new ObjectDisposedException(nameof(SqliteSession));
 
     /// <summary>Whether this session changed a row. Entry locks come before that (ADR 0022).</summary>
     public bool Wrote { get; set; }
@@ -83,68 +97,140 @@ internal sealed class SqliteSession : IStorageSession
     /// Runs a read of this session, which ends when its request does. Not once the session writes: a stopped statement could undo
     /// the transaction.
     /// </summary>
-    public List<T> Read<T>(Func<SqliteDb, List<T>> read, CancellationToken ct)
+    public T Read<T>(Func<SqliteDb, T> read, CancellationToken ct)
     {
-        if (_writing)
+        lock (_gate)
         {
-            return read(Db);
+            if (_joined is not null)
+            {
+                lock (Root._gate)
+                {
+                    return read(Db);
+                }
+            }
+            if (_writing)
+            {
+                return read(Db);
+            }
+            var db = Db;
+            using (db.Limit(_timeLimit, ct))
+            {
+                return read(db);
+            }
         }
-        using (Db.Limit(_timeLimit, ct))
+    }
+
+    /// <summary>Runs a write of this session, which has the right to (<see cref="BecomeWriterAsync"/>) and may have lost it since.</summary>
+    public T Write<T>(Func<SqliteDb, T> write)
+    {
+        lock (_gate)
         {
-            return read(Db);
+            ObjectDisposedException.ThrowIf(_completed || !_writing, this);
+            lock (Root._gate)
+            {
+                EnsureJoined();
+                EnsureInTransaction();
+                return write(Db);
+            }
         }
     }
 
     public async ValueTask OpenAsync(CancellationToken ct)
     {
         _limit = _outer is { _own: not null } ? null : _connections.Sessions;
-        _own = await _connections.RentAsync(_limit, ct).ConfigureAwait(false);
-        if (_readOnly)
+        var own = await _connections.RentAsync(_limit, ct).ConfigureAwait(false);
+        try
         {
-            // The first read fixes the snapshot; a writer's commits go to the log and leave it alone.
-            _own.Run("BEGIN");
+            if (_readOnly)
+            {
+                // The first read fixes the snapshot; a writer's commits go to the log and leave it alone.
+                own.Run("BEGIN");
+            }
         }
+        catch
+        {
+            _connections.Return(own, _limit, broken: true);
+            throw;
+        }
+        own.StopsWith = _stop;
+        _own = own;
     }
 
     /// <summary>Takes the right to write (waiting for whoever has it) and begins the transaction, unless this session has it.</summary>
     public async ValueTask BecomeWriterAsync(CancellationToken ct)
     {
-        ObjectDisposedException.ThrowIf(_completed, this);
-        if (_writing)
+        lock (_gate)
         {
-            EnsureJoined();
-            EnsureInTransaction();
-            return;
-        }
-        if (_readOnly)
-        {
-            throw new InvalidOperationException("A read session can't lock or write.");
-        }
-        for (var outer = _outer; outer is not null; outer = outer._outer)
-        {
-            if (outer.HoldsWriter)
+            ObjectDisposedException.ThrowIf(_completed, this);
+            if (_writing)
             {
-                _savepoint = $"nested_{outer.NextSavepoint()}";
-                outer.Db.Run("SAVEPOINT " + _savepoint);
-                _joined = outer;
-                Root._inner.Add(this);
-                _writing = true;
-                EnsureUnchanged();
+                lock (Root._gate)
+                {
+                    EnsureJoined();
+                    EnsureInTransaction();
+                }
+                return;
+            }
+            if (_readOnly)
+            {
+                throw new InvalidOperationException("A read session can't lock or write.");
+            }
+            if (Join())
+            {
                 return;
             }
         }
         await _connections.Writer.WaitAsync(ct).ConfigureAwait(false);
+        var begun = false;
         try
         {
-            _own!.Run("BEGIN IMMEDIATE");
-            _writing = true;
+            lock (_gate)
+            {
+                // It may have been ended while it waited.
+                ObjectDisposedException.ThrowIf(_completed, this);
+                _own!.Run("BEGIN IMMEDIATE");
+                _writing = begun = true;
+                EnsureUnchanged();
+            }
         }
-        catch
+        finally
         {
-            _connections.Writer.Release();
-            throw;
+            if (!begun)
+            {
+                _connections.Writer.Release();
+            }
         }
-        EnsureUnchanged();
+    }
+
+    /// <summary>Joins the transaction of the session around this one that has the right to write, if one has.</summary>
+    private bool Join()
+    {
+        for (var outer = _outer; outer is not null; outer = outer._outer)
+        {
+            if (!outer.HoldsWriter)
+            {
+                continue;
+            }
+            var root = outer.Root;
+            lock (root._gate)
+            {
+                if (!outer.HoldsWriter)
+                {
+                    // It ended meanwhile.
+                    continue;
+                }
+                // Once SQLite has undone the transaction by itself, a savepoint would begin one of its own, which its release commits.
+                root.EnsureInTransaction();
+                var savepoint = $"nested_{++root._savepoints}";
+                root.Db.Run("SAVEPOINT " + savepoint);
+                (_savepoint, _joined) = (savepoint, outer);
+                root._inner.Add(this);
+                _writing = true;
+                EnsureUnchanged();
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>
@@ -152,13 +238,22 @@ internal sealed class SqliteSession : IStorageSession
     /// name (<see cref="ChangeAsync"/>). When someone has by the time it comes to write, it fails as a deadlock does on
     /// Postgres, and its operation runs again from the start.
     /// </summary>
-    public void RelyOn(string name) => _reliesOn.TryAdd(name, _connections.Changes(name));
+    public void RelyOn(string name)
+    {
+        lock (_gate)
+        {
+            _reliesOn.TryAdd(name, _connections.Changes(name));
+        }
+    }
 
     /// <summary>The exclusive lock to <see cref="RelyOn"/>'s shared one: the right to write, noted as a change once committed.</summary>
     public async ValueTask ChangeAsync(string name, CancellationToken ct)
     {
         await BecomeWriterAsync(ct).ConfigureAwait(false);
-        _changed.Add(name);
+        lock (_gate)
+        {
+            _changed.Add(name);
+        }
     }
 
     private void EnsureUnchanged()
@@ -171,8 +266,6 @@ internal sealed class SqliteSession : IStorageSession
             }
         }
     }
-
-    private int NextSavepoint() => _joined?.NextSavepoint() ?? ++_savepoints;
 
     /// <summary>Refuses a session whose outer transaction went on without it: its savepoint is gone.</summary>
     private void EnsureJoined()
@@ -196,7 +289,34 @@ internal sealed class SqliteSession : IStorageSession
     }
 
     /// <summary>Claims a name until the session ends.</summary>
-    public bool TryClaim(string name) => _claims.Contains(name) || (_connections.TryClaim(name) && _claims.Add(name));
+    public bool TryClaim(string name)
+    {
+        lock (_gate)
+        {
+            // Nobody would give up a claim made after that.
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _claims.Contains(name) || IsHanded(name) || (_connections.TryClaim(name) && _claims.Add(name));
+        }
+    }
+
+    /// <summary>
+    /// Whether a session that was inside one of those around this, and has ended, left them the claim: it would be free again if it had
+    /// committed on its own.
+    /// </summary>
+    private bool IsHanded(string name)
+    {
+        for (var outer = _outer; outer is not null; outer = outer._outer)
+        {
+            lock (outer._gate)
+            {
+                if (outer._handed.Contains(name))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
 
     /// <summary>
     /// Claims a name, waiting for whoever has it. A handler that has the claim comes to write, so the right to write isn't
@@ -231,46 +351,81 @@ internal sealed class SqliteSession : IStorageSession
     private static SqliteException ClaimedElsewhere(string name) => new($"'{name}' was claimed elsewhere while this session was the writer.", 5);
 
     /// <summary>Wakes the loops of a channel once what the session wrote is committed.</summary>
-    public void Signal(string channel) => _signals.Add(channel);
-
-    public async ValueTask CommitAsync(CancellationToken cancellationToken)
+    public void Signal(string channel)
     {
-        if (_writing)
+        lock (_gate)
         {
-            EnsureJoined();
-            EnsureInTransaction();
-            var root = Root;
-            if (root._inner.Count > 0 && root._inner[^1] != this)
-            {
-                throw new InvalidOperationException("A session begun inside this one is still open. Await the work a session starts, one piece at a time, before ending it.");
-            }
-            if (_content.IsValueCreated)
-            {
-                await _content.Value.RefreshFindKeysAsync(cancellationToken).ConfigureAwait(false);
-            }
-            CheckDeferred();
+            _signals.Add(channel);
+        }
+    }
+
+    public ValueTask CommitAsync(CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_completed, this);
             if (_joined is { } outer)
             {
-                outer.Db.Run("RELEASE " + _savepoint);
-                outer._signals.UnionWith(_signals);
-                outer._changed.UnionWith(_changed);
-                root._inner.Remove(this);
-                _completed = true;
-                return;
+                lock (outer._gate)
+                {
+                    lock (Root._gate)
+                    {
+                        CommitInto(outer);
+                    }
+                }
+                return ValueTask.CompletedTask;
             }
-            // A foreign key broken at this point fails the commit and leaves the transaction open: the dispose rolls it back.
-            _own!.Run("COMMIT");
-            foreach (var name in _changed)
+            if (_writing)
             {
-                _connections.Changed(name);
+                BeforeCommit();
+                // A foreign key broken at this point fails the commit and leaves the transaction open: the dispose rolls it back.
+                _own!.Run("COMMIT");
+                foreach (var name in _changed)
+                {
+                    _connections.Changed(name);
+                }
             }
+            _completed = true;
+            EndTransaction();
         }
-        _completed = true;
-        EndTransaction();
         foreach (var channel in _signals)
         {
             _connections.Signals.Signal(channel);
         }
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>
+    /// Ends a joined session: what it wrote, and what follows from that once others see it, is the outer one's from here on. So are its claims,
+    /// which would otherwise be free while what they guard can't be seen yet.
+    /// </summary>
+    private void CommitInto(SqliteSession outer)
+    {
+        BeforeCommit();
+        Db.Run("RELEASE " + _savepoint);
+        outer._signals.UnionWith(_signals);
+        outer._changed.UnionWith(_changed);
+        outer._claims.UnionWith(_claims);
+        outer._handed.UnionWith(_claims);
+        _claims.Clear();
+        Root._inner.Remove(this);
+        _completed = true;
+    }
+
+    private void BeforeCommit()
+    {
+        EnsureJoined();
+        EnsureInTransaction();
+        var inner = Root._inner;
+        if (inner.Count > 0 && inner[^1] != this)
+        {
+            throw new InvalidOperationException("A session begun inside this one is still open. Await the work a session starts, one piece at a time, before ending it.");
+        }
+        if (_content.IsValueCreated)
+        {
+            _content.Value.RefreshFindKeys();
+        }
+        CheckDeferred();
     }
 
     /// <summary>The unique rules Postgres checks at commit, for the rows written since the transaction began (the triggers on routes and placements).</summary>
@@ -322,82 +477,147 @@ internal sealed class SqliteSession : IStorageSession
         {
             return;
         }
-        _completed = true;
-        _inner.Clear();
-        if (_joined is { } outer)
+        // Whatever runs for this session on its own connection now is undone anyway, and the connection then closed: what stopped isn't known to be whole.
+        _stop.Asked = true;
+        var waited = !_gate.TryEnter();
+        if (waited)
         {
-            // Going back to this savepoint undoes the ones after it too.
-            var inner = Root._inner;
-            if (inner.IndexOf(this) is >= 0 and var at)
+            _gate.Enter();
+        }
+        try
+        {
+            if (_completed)
             {
-                inner.RemoveRange(at, inner.Count - at);
-                if (outer.Db.InTransaction)
-                {
-                    outer.Db.Run("ROLLBACK TO " + _savepoint);
-                    outer.Db.Run("RELEASE " + _savepoint);
-                }
+                return;
             }
+            _completed = true;
+            _broken |= waited;
+            if (_joined is not null)
+            {
+                lock (Root._gate)
+                {
+                    RollbackJoined();
+                }
+                return;
+            }
+            _own!.StopsWith = null;
+            _inner.Clear();
+            EndTransaction();
+        }
+        finally
+        {
+            _gate.Exit();
+        }
+    }
+
+    private void RollbackJoined()
+    {
+        // Going back to this savepoint undoes the ones after it too.
+        var root = Root;
+        if (root._inner.IndexOf(this) is not (>= 0 and var at))
+        {
             return;
         }
-        if (_writing)
+        root._inner.RemoveRange(at, root._inner.Count - at);
+        if (!root.Db.InTransaction)
         {
-            try
+            return;
+        }
+        try
+        {
+            root.Db.Run("ROLLBACK TO " + _savepoint);
+            root.Db.Run("RELEASE " + _savepoint);
+        }
+        catch
+        {
+            // Nothing of it may be committed with the outer session, which then finds no transaction either.
+            root.Db.RollBack();
+            throw;
+        }
+    }
+
+    /// <summary>Ends what transaction there still is, and gives up the right to write whatever happens: without it nobody would write until a restart.</summary>
+    private void EndTransaction()
+    {
+        var undone = false;
+        try
+        {
+            if (_readOnly || _writing)
             {
                 _own!.RollBack();
             }
-            catch (SqliteException)
+            undone = true;
+        }
+        catch (SqliteException)
+        {
+            // Closing the connection rolls back what is left.
+        }
+        finally
+        {
+            _broken |= !undone;
+            if (_broken)
             {
-                // Closing the connection rolls back what is left.
-                _broken = true;
+                // Before anyone else may write: its transaction has the file's lock.
+                GiveBack();
+            }
+            if (_writing)
+            {
+                _writing = false;
+                _connections.EndWrite();
             }
         }
-        EndTransaction();
     }
 
-    /// <summary>Ends a read session's transaction and gives up the right to write.</summary>
-    private void EndTransaction()
+    private void GiveBack()
     {
-        if (_readOnly && _own is not null)
+        if (_own is { } own)
         {
-            _own.RollBack();
-        }
-        else if (_writing)
-        {
-            _writing = false;
-            _connections.EndWrite();
+            _own = null;
+            own.StopsWith = null;
+            _connections.Return(own, _limit, _broken);
         }
     }
 
     public ValueTask AbortAsync()
     {
-        Db.Interrupt();
-        Rollback();
+        try
+        {
+            Rollback();
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _broken = true;
+                GiveBack();
+            }
+        }
         return ValueTask.CompletedTask;
     }
 
     // Not async, so that the caller's ambient session is the outer one again when this returns.
     public ValueTask DisposeAsync()
     {
-        if (_own is { } own)
+        try
         {
-            try
+            Rollback();
+        }
+        finally
+        {
+            lock (_gate)
             {
-                Rollback();
-            }
-            finally
-            {
-                _own = null;
-                _connections.Return(own, _limit, _broken);
+                _disposed = true;
+                GiveBack();
                 foreach (var claim in _claims)
                 {
                     _connections.Release(claim);
                 }
                 _claims.Clear();
             }
-        }
-        if (_ambient.Value == this)
-        {
-            _ambient.Value = _outer;
+            if (_ambient.Value == this)
+            {
+                _ambient.Value = _outer;
+            }
         }
         return ValueTask.CompletedTask;
     }

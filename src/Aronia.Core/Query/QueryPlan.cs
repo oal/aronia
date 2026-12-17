@@ -544,6 +544,10 @@ public static class QueryParser
         {
             throw BadValue(field, pointer, $"'{op}' takes 1 to 100 values");
         }
+        if (op == "match" && raw[0] is JsonValue asked && asked.TryGetValue<string>(out var search) && search.Length > QueryEngine.MaxSearchLength)
+        {
+            throw BadValue(field, pointer, $"at most {QueryEngine.MaxSearchLength} characters of search text, as q is");
+        }
         return new Comparison(field, op, [.. raw.Select(v => Coerce(field, v, pointer))]);
     }
 

@@ -11,8 +11,8 @@ namespace Aronia.Sqlite;
 /// </summary>
 internal sealed class SearchTerms
 {
-    /// <summary>The most places of one term that count in a document's rank, as in a Postgres search vector.</summary>
-    private const int MaxPlaces = 256;
+    /// <summary>The most places of one word that count in a document's rank, and the last position one has, as in a Postgres search vector.</summary>
+    private const int MaxPlaces = 256, LastPosition = 16383;
 
     /// <summary>One thing looked for: a word or a phrase as the index has it, and whether longer words it begins count.</summary>
     private sealed record Term(string[] Words, bool Begins)
@@ -21,12 +21,16 @@ internal sealed class SearchTerms
     }
 
     /// <summary>One side of an <c>or</c>: every term of <paramref name="All"/> and none of <paramref name="None"/> (both index <see cref="_terms"/>).</summary>
-    private sealed record Group(List<int> All, List<int> None);
+    private sealed record Group(HashSet<int> All, HashSet<int> None);
 
     private readonly string _config;
     private readonly List<Term> _terms = [];
     private readonly List<Group> _groups = [];
     private readonly Term? _beginning;
+    private readonly Dictionary<string, List<int>> _words = new(StringComparer.Ordinal);
+
+    /// <summary>The groups each term is in, and whether it must not be there.</summary>
+    private readonly List<(int Group, bool Not)>[] _sides;
 
     /// <param name="config">The locale's text-search configuration.</param>
     /// <param name="text">The text, in web-search syntax.</param>
@@ -36,6 +40,29 @@ internal sealed class SearchTerms
         _config = config;
         _beginning = beginning is null ? null : new Term([beginning.ToLowerInvariant()], true);
         Parse(text);
+        for (var t = 0; t < _terms.Count; t++)
+        {
+            foreach (var word in _terms[t].Words.Distinct(StringComparer.Ordinal).Where(w => !SearchText.IsStopWord(config, w)))
+            {
+                if (!_words.TryGetValue(word, out var of))
+                {
+                    _words[word] = of = [];
+                }
+                of.Add(t);
+            }
+        }
+        _sides = [.. _terms.Select(_ => new List<(int, bool)>())];
+        for (var g = 0; g < _groups.Count; g++)
+        {
+            foreach (var t in _groups[g].All)
+            {
+                _sides[t].Add((g, false));
+            }
+            foreach (var t in _groups[g].None)
+            {
+                _sides[t].Add((g, true));
+            }
+        }
     }
 
     /// <summary>Whether nothing was asked for (only stop words or punctuation): that finds nothing.</summary>
@@ -44,6 +71,7 @@ internal sealed class SearchTerms
     private void Parse(string text)
     {
         var group = new Group([], []);
+        var known = new Dictionary<string, int>(StringComparer.Ordinal);
         var not = false;
         void Operand(string value)
         {
@@ -51,17 +79,12 @@ internal sealed class SearchTerms
             if (words.Any(w => !SearchText.IsStopWord(_config, w)))
             {
                 var term = new Term(words, Begins: false);
-                var index = _terms.FindIndex(t => t.Key == term.Key);
-                if (index < 0)
+                if (!known.TryGetValue(term.Key, out var index))
                 {
-                    index = _terms.Count;
+                    known[term.Key] = index = _terms.Count;
                     _terms.Add(term);
                 }
-                var side = not ? group.None : group.All;
-                if (!side.Contains(index))
-                {
-                    side.Add(index);
-                }
+                (not ? group.None : group.All).Add(index);
             }
             not = false;
         }
@@ -92,14 +115,14 @@ internal sealed class SearchTerms
             {
                 (not, operand, i) = (!not, false, i + 1);
             }
-            else if (char.IsWhiteSpace(text[i]) || "!&|()".Contains(text[i], StringComparison.Ordinal))
+            else if (char.IsWhiteSpace(text[i]) || "!&|():".Contains(text[i], StringComparison.Ordinal))
             {
                 i++;
             }
             else
             {
                 var end = i;
-                while (end < text.Length && !char.IsWhiteSpace(text[end]) && !"!&|()\"".Contains(text[end], StringComparison.Ordinal))
+                while (end < text.Length && !char.IsWhiteSpace(text[end]) && !"!&|():\"".Contains(text[end], StringComparison.Ordinal))
                 {
                     end++;
                 }
@@ -156,7 +179,7 @@ internal sealed class SearchTerms
     /// <summary>
     /// How well a document's vectors match, or null when they don't: Postgres's <c>ts_rank_cd</c>, so the order is the same, and
     /// a rank says nothing of the other documents (FTS5's own <c>bm25</c> counts those the reader may not see). Each shortest
-    /// stretch of the document that has all of the terms adds to it: more for a title, less the more other words are in it.
+    /// stretch of the document that has what is asked for adds to it: more for a title, less the more other words are in it.
     /// </summary>
     /// <param name="vector">The document's words in the locale's configuration.</param>
     /// <param name="written">Its words as written, where they differ; only read for a word being typed.</param>
@@ -165,17 +188,12 @@ internal sealed class SearchTerms
         var rank = 0f;
         if (_groups.Count > 0)
         {
-            var places = Find(vector, _terms);
-            var present = new bool[_terms.Count];
-            foreach (var place in places)
-            {
-                present[place.Term] = true;
-            }
-            if (!_groups.Any(g => g.All.TrueForAll(t => present[t]) && !g.None.Exists(t => present[t])))
+            var (places, phrases, present) = Find(vector);
+            if (!_groups.Exists(g => g.All.All(t => present[t]) && !g.None.Any(t => present[t])))
             {
                 return null;
             }
-            rank = Covers(places, [.. _groups.Where(g => g.All.Count > 0).Select(g => g.All)]);
+            rank = new Covers(_groups, _sides, places, phrases).Rank();
         }
         else if (_beginning is null)
         {
@@ -183,134 +201,316 @@ internal sealed class SearchTerms
         }
         if (_beginning is not null)
         {
-            var places = Find(written ?? vector, [_beginning]);
-            if (places.Count == 0)
+            if (Begun(written ?? vector, _beginning.Words[0]) is not { } begun)
             {
                 return null;
             }
-            rank += Covers(places, [[0]]);
+            rank += begun;
         }
         return rank;
     }
 
-    /// <summary>Where a term is in a document: its first word's position, how many words it has, and the weight there (0 for A).</summary>
-    private readonly record struct Place(int Term, int Position, int Length, int Weight);
+    /// <summary>Where a word asked for is: its position, the weight there (0 for A), and which terms are that word alone.</summary>
+    private readonly record struct Place(int Position, int Weight, int[] Terms);
 
-    private static List<Place> Find(string vector, List<Term> terms)
+    /// <summary>Where a phrase is: the first and the last of its places.</summary>
+    private readonly record struct Phrase(int Term, int First, int Last);
+
+    /// <summary>A word asked for, as a document is read: the terms it is, the phrases it is in, and how often it came.</summary>
+    private sealed class Asked(int[] alone, int[] phrases)
     {
-        var first = new Dictionary<string, List<int>>(StringComparer.Ordinal);
-        var begins = new List<int>();
-        for (var t = 0; t < terms.Count; t++)
+        public int[] Alone => alone;
+
+        public int[] Phrases => phrases;
+
+        public int Count { get; set; }
+
+        public int Last { get; set; } = -1;
+    }
+
+    /// <summary>The words of a vector with their positions and weights.</summary>
+    private ref struct Reader(string vector)
+    {
+        private readonly string _vector = vector;
+        private int _at;
+        private int _kept = -1;
+
+        public ReadOnlySpan<char> Word { get; private set; }
+
+        /// <summary>What comes after the word.</summary>
+        public readonly ReadOnlySpan<char> Rest => _vector.AsSpan(_at);
+
+        public int Position { get; private set; } = -1;
+
+        public int Weight { get; private set; }
+
+        public bool Read()
         {
-            if (terms[t].Begins)
+            for (; _at < _vector.Length; _at++)
             {
-                begins.Add(t);
-            }
-            else if (first.TryGetValue(terms[t].Words[0], out var same))
-            {
-                same.Add(t);
-            }
-            else
-            {
-                first[terms[t].Words[0]] = [t];
-            }
-        }
-        var places = new List<Place>();
-        var counts = new int[terms.Count];
-        var lookup = first.GetAlternateLookup<ReadOnlySpan<char>>();
-        var (position, weight) = (0, 0);
-        for (var i = 0; i < vector.Length;)
-        {
-            if (vector[i] is ' ' or '\n')
-            {
-                i++;
-                continue;
-            }
-            if (SearchText.Weights.IndexOf(vector[i], StringComparison.Ordinal) is >= 0 and var mark)
-            {
-                (weight, i) = (mark, i + 1);
-                continue;
-            }
-            var rest = vector.AsSpan(i);
-            var length = rest.IndexOf(' ');
-            var word = rest[..length];
-            if (lookup.TryGetValue(word, out var candidates))
-            {
-                foreach (var t in candidates)
+                if (_vector[_at] == ' ')
                 {
-                    if (counts[t] < MaxPlaces && Follow(rest[length..], terms[t].Words))
+                    continue;
+                }
+                if (_vector[_at] == '\n')
+                {
+                    // Postgres counts the next text's positions from the last word it kept of this one.
+                    Position = _kept;
+                    continue;
+                }
+                if (SearchText.Weights.IndexOf(_vector[_at], StringComparison.Ordinal) is >= 0 and var mark)
+                {
+                    Weight = mark;
+                    continue;
+                }
+                Word = _vector.AsSpan(_at, _vector.AsSpan(_at).IndexOf(' '));
+                _at += Word.Length;
+                Position++;
+                if (!SearchText.IsMarked(Word))
+                {
+                    _kept = Position;
+                }
+                return true;
+            }
+            return false;
+        }
+    }
+
+    private (List<Place> Places, List<Phrase> Phrases, bool[] Present) Find(string vector)
+    {
+        var asked = _words.ToDictionary(w => w.Key, w => new Asked([.. w.Value.Where(t => _terms[t].Words.Length == 1)], [.. w.Value.Where(t => _terms[t].Words.Length > 1)]), StringComparer.Ordinal);
+        var lookup = asked.GetAlternateLookup<ReadOnlySpan<char>>();
+        var places = new List<Place>();
+        var begins = new List<(int Term, int Position)>();
+        var present = new bool[_terms.Count];
+        var reader = new Reader(vector);
+        while (reader.Read())
+        {
+            if (!lookup.TryGetValue(reader.Word, out var word))
+            {
+                continue;
+            }
+            var position = Math.Min(reader.Position, LastPosition);
+            if (word.Count < MaxPlaces && word.Last != position)
+            {
+                (word.Count, word.Last) = (word.Count + 1, position);
+                places.Add(new Place(position, reader.Weight, word.Alone));
+            }
+            foreach (var t in word.Alone)
+            {
+                present[t] = true;
+            }
+            foreach (var t in word.Phrases)
+            {
+                // Read from its first word that isn't a stop word; those before it are looked for backwards.
+                var words = _terms[t].Words;
+                var first = FirstWord(words);
+                if (reader.Word.SequenceEqual(words[first]) && reader.Position >= first && Follow(reader.Rest, words.AsSpan(first + 1))
+                    && (first == 0 || Precede(vector.AsSpan(0, vector.Length - reader.Rest.Length - reader.Word.Length), words.AsSpan(0, first))))
+                {
+                    present[t] = true;
+                    if (begins.Count < MaxPlaces * _terms.Count)
                     {
-                        counts[t]++;
-                        places.Add(new Place(t, position, terms[t].Words.Length, weight));
+                        begins.Add((t, reader.Position));
                     }
                 }
             }
-            foreach (var t in begins)
-            {
-                if (counts[t] < MaxPlaces && word.StartsWith(terms[t].Words[0], StringComparison.Ordinal))
-                {
-                    counts[t]++;
-                    places.Add(new Place(t, position, 1, weight));
-                }
-            }
-            position++;
-            i += length;
         }
-        return places;
+        var phrases = new List<Phrase>();
+        foreach (var (term, position) in begins)
+        {
+            // A phrase counts where each of its words has a place that counts.
+            var words = _terms[term].Words;
+            var (start, first, last) = (FirstWord(words), -1, -1);
+            for (var w = start; w < words.Length; w++)
+            {
+                if (SearchText.IsStopWord(_config, words[w]))
+                {
+                    continue;
+                }
+                var at = position + w - start;
+                var place = at > LastPosition ? -1 : places.BinarySearch(new Place(at, 0, []), ByPosition);
+                if (place < 0)
+                {
+                    first = -1;
+                    break;
+                }
+                (first, last) = (first < 0 ? place : first, place);
+            }
+            if (first >= 0)
+            {
+                phrases.Add(new Phrase(term, first, last));
+            }
+        }
+        return (places, phrases, present);
     }
 
+    private static readonly Comparer<Place> ByPosition = Comparer<Place>.Create((a, b) => a.Position.CompareTo(b.Position));
+
+    private int FirstWord(string[] words) => Array.FindIndex(words, w => !SearchText.IsStopWord(_config, w));
+
     /// <summary>Whether a phrase's other words come next, also on the next line.</summary>
-    private static bool Follow(ReadOnlySpan<char> rest, string[] words)
+    private static bool Follow(ReadOnlySpan<char> rest, ReadOnlySpan<string> words)
     {
-        for (var w = 1; w < words.Length; w++)
+        foreach (var word in words)
         {
-            rest = rest.TrimStart(" \n" + SearchText.Weights);
-            if (!rest.StartsWith(words[w], StringComparison.Ordinal) || rest[words[w].Length] != ' ')
+            rest = rest.TrimStart(Between);
+            if (!rest.StartsWith(word, StringComparison.Ordinal) || rest[word.Length] != ' ')
             {
                 return false;
             }
-            rest = rest[words[w].Length..];
+            rest = rest[word.Length..];
         }
         return true;
     }
 
-    private static readonly double[] WeightCosts = [1 / 1.0, 1 / 0.4, 1 / 0.2, 1 / 0.1];
-
-    private float Covers(List<Place> places, List<List<int>> groups)
+    /// <summary>Whether a phrase's words end what comes before one of them.</summary>
+    private static bool Precede(ReadOnlySpan<char> before, ReadOnlySpan<string> words)
     {
-        // One pass with two ends: the far one goes on until a group has all its terms, then the near one as far as it still has.
-        var counted = new int[places.Count == 0 ? 0 : places.Max(p => p.Term) + 1];
-        bool Satisfied() => groups.Exists(g => g.TrueForAll(t => t < counted.Length && counted[t] > 0));
-        var wanted = groups.SelectMany(g => g).ToHashSet();
-        places = [.. places.Where(p => wanted.Contains(p.Term))];
-        var (rank, near) = (0.0, 0);
-        for (var far = 0; far < places.Count; far++)
+        for (var w = words.Length - 1; w >= 0; w--)
         {
-            counted[places[far].Term]++;
-            if (!Satisfied())
+            before = before.TrimEnd(Between);
+            if (!before.EndsWith(words[w], StringComparison.Ordinal) || !(before.Length == words[w].Length || Between.Contains(before[^(words[w].Length + 1)], StringComparison.Ordinal)))
+            {
+                return false;
+            }
+            before = before[..^words[w].Length];
+        }
+        return true;
+    }
+
+    private const string Between = " \n" + SearchText.Weights;
+
+    /// <summary>The rank of the words a typed one begins: each place is a stretch of its own. Null when there is none.</summary>
+    private static float? Begun(string vector, string beginning)
+    {
+        var (rank, found) = (0.0, false);
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal).GetAlternateLookup<ReadOnlySpan<char>>();
+        var reader = new Reader(vector);
+        while (reader.Read())
+        {
+            if (!reader.Word.StartsWith(beginning, StringComparison.Ordinal))
             {
                 continue;
             }
-            for (; ; near++)
+            found = true;
+            var count = counts.TryGetValue(reader.Word, out var before) ? before : 0;
+            if (count < MaxPlaces)
             {
-                counted[places[near].Term]--;
-                if (!Satisfied())
+                counts[reader.Word] = count + 1;
+                rank += 1 / Costs[reader.Weight];
+            }
+        }
+        return found ? (float)rank : null;
+    }
+
+    /// <summary>What a word costs by its weight: one over Postgres's <c>{0.1, 0.2, 0.4, 1.0}</c>, which are single-precision.</summary>
+    private static readonly double[] Costs = [1 / 1.0, 1 / (double)0.4f, 1 / (double)0.2f, 1 / (double)0.1f];
+
+    /// <summary>
+    /// The stretches of a document that have what is asked for, as Postgres's <c>calc_rank_cd</c> finds them: on from a place until the query holds for the
+    /// words since, then back from there until it holds again; the next begins after the first word of that one. A word that must not be there counts among those words
+    /// only, so a side of an <c>or</c> can hold before its excluded word comes.
+    /// </summary>
+    private sealed class Covers
+    {
+        private readonly List<Place> _places;
+        private readonly List<Group> _groups;
+        private readonly List<(int Group, bool Not)>[] _sides;
+        private readonly List<(int Term, int Other)>?[]? _begin, _end;
+        private readonly (int All, int None)[] _has;
+        private readonly bool[] _seen;
+        private int _holding;
+
+        public Covers(List<Group> groups, List<(int Group, bool Not)>[] sides, List<Place> places, List<Phrase> phrases)
+        {
+            (_groups, _sides, _places) = (groups, sides, places);
+            (_seen, _has) = (new bool[sides.Length], new (int, int)[groups.Count]);
+            if (phrases.Count > 0)
+            {
+                (_begin, _end) = (new List<(int, int)>?[places.Count], new List<(int, int)>?[places.Count]);
+                foreach (var (term, first, last) in phrases)
+                {
+                    (_begin[first] ??= []).Add((term, last));
+                    (_end[last] ??= []).Add((term, first));
+                }
+            }
+        }
+
+        public float Rank()
+        {
+            var rank = 0.0;
+            for (var from = 0; from < _places.Count; from++)
+            {
+                Clear();
+                var end = from;
+                while (end < _places.Count && !Holds(end, _end?[end], other => other >= from))
+                {
+                    end++;
+                }
+                if (end == _places.Count)
                 {
                     break;
                 }
+                Clear();
+                var last = end;
+                var begin = end;
+                while (begin > from && !Holds(begin, _begin?[begin], other => other <= last))
+                {
+                    begin--;
+                }
+                var cost = 0.0;
+                for (var i = begin; i <= end; i++)
+                {
+                    cost += Costs[_places[i].Weight];
+                }
+                var others = _places[end].Position - _places[begin].Position - (end - begin);
+                rank += (end - begin + 1) / cost / (1 + (others < 0 ? (end - begin) / 2 : others));
+                from = begin;
             }
-            var (words, cost, last) = (0, 0.0, 0);
-            for (var i = near; i <= far; i++)
-            {
-                words += places[i].Length;
-                cost += places[i].Length * WeightCosts[places[i].Weight];
-                last = Math.Max(last, places[i].Position + places[i].Length - 1);
-            }
-            var others = last - places[near].Position - (words - 1);
-            rank += words / cost / (1 + (others < 0 ? (words - 1) / 2 : others));
-            near++;
+            return (float)rank;
         }
-        return (float)rank;
+
+        private void Clear()
+        {
+            Array.Clear(_seen);
+            Array.Clear(_has);
+            _holding = _groups.Count(g => g.All.Count == 0);
+        }
+
+        /// <summary>Takes a place's terms in, and the phrases that have their other end within reach, and tells whether the query holds now.</summary>
+        private bool Holds(int place, List<(int Term, int Other)>? phrases, Func<int, bool> within)
+        {
+            foreach (var term in _places[place].Terms)
+            {
+                See(term);
+            }
+            foreach (var (term, other) in phrases ?? [])
+            {
+                if (within(other))
+                {
+                    See(term);
+                }
+            }
+            return _holding > 0;
+        }
+
+        private void See(int term)
+        {
+            if (_seen[term])
+            {
+                return;
+            }
+            _seen[term] = true;
+            foreach (var (group, not) in _sides[term])
+            {
+                ref var has = ref _has[group];
+                var before = has.All == _groups[group].All.Count && has.None == 0;
+                has = not ? (has.All, has.None + 1) : (has.All + 1, has.None);
+                var after = has.All == _groups[group].All.Count && has.None == 0;
+                _holding += (after ? 1 : 0) - (before ? 1 : 0);
+            }
+        }
     }
 
     /// <summary>

@@ -13,29 +13,37 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
     /// <summary>What says that a SQLite file is Aronia's (<c>application_id</c>: "Arna").</summary>
     public const int ApplicationId = 0x41726E61;
 
-    /// <summary>The copy made before the last upgrade, replaced by the next one's.</summary>
-    public static string CopyOf(string path) => path + "-before-upgrade";
+    private readonly UpgradeCopies _copies = new(path);
 
     public int Latest => migrations[^1].Version;
 
     public static long Version(SqliteDb db) => db.Number("PRAGMA user_version");
 
-    /// <param name="db">A connection of its own, outside a transaction: foreign keys are off on it meanwhile.</param>
-    public void Run(SqliteDb db, CancellationToken cancellationToken)
+    /// <summary>Refuses a file that isn't Aronia's, or that a newer version has upgraded, before anything in it is changed.</summary>
+    public void Check(SqliteDb db)
     {
-        var version = Version(db);
-        var empty = version == 0 && db.Number("SELECT count(*) FROM sqlite_schema") == 0;
-        if (!empty && db.Number("PRAGMA application_id") != ApplicationId)
+        if (!IsEmpty(db) && db.Number("PRAGMA application_id") != ApplicationId)
         {
             throw new AroniaStartupException($"Aronia: '{path}' is a SQLite database, but not one of Aronia's. Give SQLite storage a file of its own.");
         }
-        if (version > Latest)
+        if (Version(db) is var version && version > Latest)
         {
+            var copy = _copies.Before(version, Latest) is { } before ? $"the copy from before the upgrade ('{before.Path}') or a backup" : "a backup from before the upgrade";
             throw new AroniaStartupException(
-                $"Aronia: the database '{path}' was upgraded by a newer version of Aronia (its schema is {version}; this version knows {Latest}). Start that version again, or stop the host and put back a copy from before the upgrade ('{CopyOf(path)}', or a backup).");
+                $"Aronia: the database '{path}' was upgraded by a newer version of Aronia (its schema is {version}; this version knows {Latest}). Start that version again, or stop the host and put back {copy}.");
         }
+    }
+
+    private static bool IsEmpty(SqliteDb db) => Version(db) == 0 && db.Number("SELECT count(*) FROM sqlite_schema") == 0;
+
+    /// <param name="db">A connection of its own, outside a transaction: foreign keys are off on it meanwhile.</param>
+    public void Run(SqliteDb db, CancellationToken cancellationToken)
+    {
+        Check(db);
+        var version = Version(db);
         var pending = migrations.Where(m => m.Version > version).ToList();
-        if (pending.Count > 0 && !empty)
+        var unfinished = _copies.OfUnfinished(version);
+        if (pending.Count > 0 && !IsEmpty(db) && unfinished is null)
         {
             CopyBefore(db, version, cancellationToken);
         }
@@ -56,6 +64,7 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
             }
             LogMigrated(logger, version, Latest);
         }
+        _copies.Finish(unfinished, Latest);
         Statistics.Refresh(db);
     }
 
@@ -81,7 +90,7 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
 
     private void CopyBefore(SqliteDb db, long version, CancellationToken cancellationToken)
     {
-        var copy = CopyOf(path);
+        var copy = _copies.PathOf(version, Latest);
         var room = DatabaseCopy.Room(db, copy);
         if (room.Needed > room.Free)
         {
