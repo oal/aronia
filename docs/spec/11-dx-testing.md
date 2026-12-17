@@ -5,6 +5,7 @@
 ```sh
 dotnet new install Aronia.Templates
 dotnet new aronia -n Example --frontend tanstack   # or astro, razor or none; nuxt, sveltekit, next later
+                                                   # with --starter blog: a finished blog
 cd Example && aspire run                           # or: aronia dev
 ```
 
@@ -23,7 +24,8 @@ Example/
 - The project owns its host, model, tests and front end. Aronia ships as versioned NuGet and npm packages.
   `aronia upgrade` moves every Aronia package (NuGet and npm) to one version together and shows the release notes.
   It never touches project code.
-- Starters are blank by default. `--starter blog|docs|marketing` adds an example model, templates and seed content.
+- Starters are minimal by default. `--starter blog` (as built, below) writes a finished site instead: a model, templates, styles and
+  example content. `docs` and `marketing` are later ([12](12-roadmap.md#after-v1)).
 - As built (M6-B): `dotnet new install Aronia.Templates` then `dotnet new aronia -n Example [--frontend tanstack|astro|razor|none]
   [--skill]` writes the layout above: `Example.slnx`; `Directory.Build.props` and `Directory.Packages.props` with the
   repository's baseline (net10.0, Nullable, TreatWarningsAsErrors, central package management, lock files, locked
@@ -34,11 +36,27 @@ Example/
   `Example.AppHost` (below); `seed/plan.yaml` (the front page and an about page); with `--frontend tanstack` (the
   default) `web/`, the TanStack Start starter (`aronia.gen.ts`, the catch-all route, a template registry, preview and
   revalidation through `@aronia-cms/tanstack-start`; port 5181); and with `--skill` the Aronia skill for this model
-  (`.claude/skills/aronia/`). The blank starter is the only one (`--starter` and `aronia upgrade` come after v1,
-  [12](12-roadmap.md#after-v1)).
+  (`.claude/skills/aronia/`). `aronia upgrade` comes after v1
+  ([12](12-roadmap.md#after-v1)).
   A dotted name works (`-n Acme.Site`: the AppHost names Aspire's `Projects.Acme_Site_Cms`, through a derived symbol
   that turns non-identifier characters into `_`), and `--frontend none` leaves out `web/` and everything in
   `aronia.json` and the AppHost that names it (`codegen`, `preview`, `dev.web`; the AppHost runs no `codegen --watch`).
+- **The blog (`--starter blog`), as built:** the same project with another model, seed, site and tests: posts with a photo, a
+  category, tags and an author, the front page, category and tag pages with cursor paging, a tag cloud with counts, search, an RSS feed
+  and structured data. The menu is the site's tree. One stylesheet of some eighty lines and one font file are all its design.
+  - `--frontend` works as for the minimal starter: the same blog, from one stylesheet, with TanStack Start, Astro or Razor; with `none`
+    the model, the seed and a test of the model. The three are small projects to compare, and each does it its framework's own way.
+  - The photos are an asset type of the model's own, `Photo`, which adds a **credit** to the built-in image's fields. The seed fills it in, and a post
+    shows it under its photo. The credit is read from the photo's entry beside the page, since a reference to an asset carries only its file and alt text.
+  - In the template, `starters/blog/` holds the files that differ and is laid over the rest, which the two share (the AppHost, `Program.cs`,
+    the configuration, the event handler); conditions on `blog` mark the few differing lines in shared files. Its `web/` and `web-astro/` go
+    over the minimal front ends, `web-shared/` over both, and the stylesheet and font are kept once, in the Razor host's `wwwroot/`.
+  - The tag cloud asks for one count per tag (`WithTotal()`), since the engine has no count by field (#118). It is on the front page and the
+    search page only, so other pages don't pay for it.
+  - The seed's photos are CC0; `seed/files/CREDITS.md` names their sources. The font, Instrument Sans, is under the Open Font License,
+    whose text is beside it.
+  - A project whose name ends in one of the model's types (`Acme.Post`, `Acme.Tag`, `Category`, `Page`) doesn't compile, as its namespace
+    hides the type. The front page is `FrontPage` so that `Acme.Blog` does.
 - As built (M10-C1): `--frontend astro` writes `web/` as the Astro starter instead (the template's `web-astro/`,
   renamed): `output: "server"` on `@astrojs/node` (`npm run build && npm start`), `src/middleware.ts` exporting
   `aroniaMiddleware(cms)`, the catch-all `src/pages/[...path].astro` (`resolvePage`, the template registry,
@@ -67,7 +85,7 @@ Example/
 
   As built, `aronia.json` also has `dev`: `{ "host": "Example.Cms", "web": "web", "webPort": 5181 }`, what
   `aronia dev` starts.
-- **Storage.** `--storage sqlite` (default `postgres`), with any `--frontend`, makes a project that keeps its content in
+- **Storage.** `--storage sqlite` (default `postgres`), with any `--frontend` and `--starter`, makes a project that keeps its content in
   `Example.Cms/data/aronia.db`, uploads beside it, ignored by git ([02](02-architecture.md#sqlite-storage)). Nothing in it names or needs Postgres: the host references
   `Aronia.Sqlite` and the packages it uses instead of the metapackage, `aronia.json` has `"dev": { "storage": "sqlite" }`, so the AppHost and `aronia dev`
   start no container, and its tests run on SQLite too.

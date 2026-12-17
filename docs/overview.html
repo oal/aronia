@@ -1019,7 +1019,8 @@ svg text { font-family: var(--font-body); }
   </div>
   <div class="code">
     <div class="cap"><span>Getting started</span><span>Aspire runs Postgres, the host and the front end</span></div>
-<pre>dotnet new aronia -n Example --frontend tanstack   <span class="c-c"># or astro, razor or none; nuxt, sveltekit, next later; --storage sqlite for no database server</span>
+<pre>dotnet new aronia -n Example --frontend tanstack   <span class="c-c"># or astro, razor or none; nuxt, sveltekit, next later</span>
+                                                   <span class="c-c"># --starter blog: a finished blog; --storage sqlite: no database server</span>
 cd Example &amp;&amp; aspire run                           <span class="c-c"># seeded, previewable, types regenerate on save</span></pre>
   </div>
 </section>

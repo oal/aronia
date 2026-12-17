@@ -51,11 +51,12 @@ public sealed partial class CodegenTests
     /// manifest. scripts/e2e-template.sh builds the starter and checks the manifest itself is current.
     /// </summary>
     [Theory]
-    [InlineData("web")]
-    [InlineData("web-astro")]
-    public void The_templates_front_end_module_is_current(string frontEnd)
+    [InlineData("", "web")]
+    [InlineData("", "web-astro")]
+    [InlineData("/starters/blog", "web-shared")]
+    public void The_templates_front_end_module_is_current(string starter, string frontEnd)
     {
-        var root = "templates/Aronia.Templates/content/aronia";
+        var root = "templates/Aronia.Templates/content/aronia" + starter;
         var committed = File.ReadAllText(Repo.PathOf(root, frontEnd, "src", "aronia.gen.ts")).Replace("\r\n", "\n", StringComparison.Ordinal);
         Assert.True(committed == Generate($"{root}/AroniaStarter.Model/aronia.schema.json"),
             $"{root}/{frontEnd}/src/aronia.gen.ts is stale: regenerate it from AroniaStarter.Model/aronia.schema.json (aronia codegen --manifest … --out …).");

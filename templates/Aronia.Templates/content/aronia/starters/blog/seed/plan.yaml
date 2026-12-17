@@ -1,0 +1,264 @@
+# The starter content: a made-up blog. `aspire run` applies it once the host is ready, and `aronia seed` repairs it later:
+# ids are UUIDv5(namespace, key), so applying it again finds every entry and changes only what drifted. The posts' texts are
+# Markdown files in texts/, the photos are in files/ (CREDITS.md there says where they are from).
+version: 1
+namespace: 5d0f7a3e-2c81-4b6a-9e47-8b1f6c3d2a95
+changeset:
+  title: Seed the blog
+publish: true
+steps:
+  # The site's tree: the front page first, then what the menu has, in this order.
+  - create: frontPage
+    key: home
+    site: main
+    locale: en
+    fields:
+      slug: home
+      name: Loose Ends
+      heading: Weekend projects, finished or not
+      intro: Mostly bread, garden beds, old chairs and long walks.
+  - create: category
+    key: kitchen
+    site: main
+    locale: en
+    parent: { $key: home }
+    fields:
+      slug: kitchen
+      heading: Kitchen
+      intro: Bread, soup and things that keep.
+  - create: category
+    key: garden
+    site: main
+    locale: en
+    parent: { $key: home }
+    fields:
+      slug: garden
+      heading: Garden
+      intro: Beds, pots and whatever came up by itself.
+  - create: category
+    key: workshop
+    site: main
+    locale: en
+    parent: { $key: home }
+    fields:
+      slug: workshop
+      heading: Workshop
+      intro: Small repairs and simple furniture, mostly with hand tools.
+  - create: category
+    key: outdoors
+    site: main
+    locale: en
+    parent: { $key: home }
+    fields:
+      slug: outdoors
+      heading: Outdoors
+      intro: Walks, weather and nights under canvas.
+  - create: page
+    key: about
+    site: main
+    locale: en
+    parent: { $key: home }
+    fields:
+      slug: about
+      heading: About
+      summary: Two people, four subjects and a shelf of things that still need glue.
+      body: { $markdown: "@texts/about.md" }
+
+  # Tags and authors.
+  - create: tag
+    key: autumn
+    site: main
+    locale: en
+    fields: { slug: autumn, label: Autumn }
+  - create: tag
+    key: batch-cooking
+    site: main
+    locale: en
+    fields: { slug: batch-cooking, label: Batch cooking }
+  - create: tag
+    key: beginners
+    site: main
+    locale: en
+    fields: { slug: beginners, label: Beginners }
+  - create: tag
+    key: bread
+    site: main
+    locale: en
+    fields: { slug: bread, label: Bread }
+  - create: tag
+    key: hand-tools
+    site: main
+    locale: en
+    fields: { slug: hand-tools, label: Hand tools }
+  - create: tag
+    key: repairs
+    site: main
+    locale: en
+    fields: { slug: repairs, label: Repairs }
+  - create: tag
+    key: summer
+    site: main
+    locale: en
+    fields: { slug: summer, label: Summer }
+  - create: tag
+    key: vegetables
+    site: main
+    locale: en
+    fields: { slug: vegetables, label: Vegetables }
+  - create: tag
+    key: walks
+    site: main
+    locale: en
+    fields: { slug: walks, label: Walks }
+  - create: tag
+    key: winter
+    site: main
+    locale: en
+    fields: { slug: winter, label: Winter }
+  - create: author
+    key: ida
+    fields: { name: Ida Holm, bio: "Ida Holm bakes on weekdays and gardens on weekends." }
+  - create: author
+    key: marcus
+    fields: { name: Marcus Bell, bio: "Marcus Bell repairs things, then goes for a walk." }
+
+  # Posts. A text links to another entry of the plan with aronia:$key, and has a component as a directive (:::box).
+  - create: post
+    key: lake
+    site: main
+    locale: en
+    fields:
+      slug: the-long-way-round-the-lake
+      heading: The long way round the lake
+      summary: "Eleven kilometres, one thermos and nobody else on the path."
+      publishedOn: "2025-12-28"
+      category: { $key: outdoors }
+      author: { $key: marcus }
+      tags: [{ $key: walks }, { $key: winter }]
+      hero: { $asset: "@files/lake.jpg", alt: "Snow on a mountain ridge under moving clouds", credit: "StockSnap", type: photo }
+      body: { $markdown: "@texts/lake.md" }
+  - create: post
+    key: garlic
+    site: main
+    locale: en
+    fields:
+      slug: garlic-before-the-frost
+      heading: Garlic goes in before the frost
+      summary: "Push the cloves in, cover them and forget about them until spring."
+      publishedOn: "2026-09-19"
+      category: { $key: garden }
+      author: { $key: ida }
+      tags: [{ $key: autumn }, { $key: beginners }, { $key: vegetables }]
+      hero: { $asset: "@files/garlic.jpg", alt: "Garlic bulbs and rosemary in a metal bowl", credit: "StockSnap", type: photo }
+      body: { $markdown: "@texts/garlic.md" }
+  - create: post
+    key: tomato
+    site: main
+    locale: en
+    fields:
+      slug: tomatoes-on-a-north-facing-balcony
+      heading: Tomatoes on a north-facing balcony
+      summary: "Small varieties, big pots and lower expectations."
+      publishedOn: "2026-05-09"
+      category: { $key: garden }
+      author: { $key: ida }
+      tags: [{ $key: summer }, { $key: vegetables }]
+      hero: { $asset: "@files/tomato.jpg", alt: "Small tomatoes ripening on the vine", credit: "StockSnap", type: photo }
+      body: { $markdown: "@texts/tomato.md" }
+  - create: post
+    key: chisel
+    site: main
+    locale: en
+    fields:
+      slug: sharpening-a-chisel
+      heading: Sharpening a chisel on the kitchen table
+      summary: "Two stones, a splash of water and a folded towel. You don't need the jig."
+      publishedOn: "2026-11-28"
+      category: { $key: workshop }
+      author: { $key: marcus }
+      tags: [{ $key: beginners }, { $key: hand-tools }]
+      hero: { $asset: "@files/chisel.jpg", alt: "A cluttered workshop lit by two lamps", credit: "StockSnap", type: photo }
+      body: { $markdown: "@texts/chisel.md" }
+  - create: post
+    key: bench
+    site: main
+    locale: en
+    fields:
+      slug: a-bench-from-one-plank
+      heading: A bench from one plank
+      summary: "Five cuts, two angles and an afternoon. It holds two adults and a dog."
+      publishedOn: "2026-05-30"
+      category: { $key: workshop }
+      author: { $key: marcus }
+      tags: [{ $key: beginners }, { $key: hand-tools }]
+      body: { $markdown: "@texts/bench.md" }
+  - create: post
+    key: clouds
+    site: main
+    locale: en
+    fields:
+      slug: reading-clouds
+      heading: Reading clouds from the hilltop
+      summary: "Four shapes that tell you whether to have lunch here or lower down."
+      publishedOn: "2026-08-22"
+      category: { $key: outdoors }
+      author: { $key: marcus }
+      tags: [{ $key: summer }, { $key: walks }]
+      hero: { $asset: "@files/clouds.jpg", alt: "Forested hills fading into haze", credit: "StockSnap", type: photo }
+      body: { $markdown: "@texts/clouds.md" }
+  - create: post
+    key: chair
+    site: main
+    locale: en
+    fields:
+      slug: mending-a-wobbly-chair
+      heading: Mending a wobbly chair without screws
+      summary: "Take the joint apart, clean off the old glue and give it a night under pressure."
+      publishedOn: "2026-09-26"
+      category: { $key: workshop }
+      author: { $key: marcus }
+      tags: [{ $key: hand-tools }, { $key: repairs }]
+      hero: { $asset: "@files/chair.jpg", alt: "A grey cat lying on a wooden chair", credit: "StockSnap", type: photo }
+      body: { $markdown: "@texts/chair.md" }
+  - create: post
+    key: loaf
+    site: main
+    locale: en
+    fields:
+      slug: the-loaf-that-survives-a-busy-week
+      heading: The loaf that survives a busy week
+      summary: "A sourdough that waits for you, with ten minutes of work a day and a fridge that does the rest."
+      publishedOn: "2026-12-12"
+      category: { $key: kitchen }
+      author: { $key: ida }
+      tags: [{ $key: beginners }, { $key: bread }, { $key: winter }]
+      hero: { $asset: "@files/loaf.jpg", alt: "Flour-dusted loaves in a basket", credit: "Markus Spiske, StockSnap", type: photo }
+      body: { $markdown: "@texts/loaf.md" }
+  - create: post
+    key: pumpkin
+    site: main
+    locale: en
+    fields:
+      slug: three-soups-from-one-pumpkin
+      heading: Three soups from one pumpkin
+      summary: "Roast it once on Sunday, then take it in three directions through the week."
+      publishedOn: "2026-10-17"
+      category: { $key: kitchen }
+      author: { $key: ida }
+      tags: [{ $key: autumn }, { $key: batch-cooking }]
+      hero: { $asset: "@files/pumpkin.jpg", alt: "Pumpkin soup with toasted seeds in a square blue bowl", credit: "Alan Levine, Flickr", type: photo }
+      body: { $markdown: "@texts/pumpkin.md" }
+  - create: post
+    key: tent
+    site: main
+    locale: en
+    fields:
+      slug: a-night-out-with-one-small-bag
+      heading: A night out with one small bag
+      summary: "What I carried, what I missed and what I'll leave at home next time."
+      publishedOn: "2026-10-30"
+      category: { $key: outdoors }
+      author: { $key: marcus }
+      tags: [{ $key: autumn }, { $key: beginners }, { $key: walks }]
+      hero: { $asset: "@files/tent.jpg", alt: "A tent lit from outside at dusk, below dark hills", credit: "StockSnap", type: photo }
+      body: { $markdown: "@texts/tent.md" }

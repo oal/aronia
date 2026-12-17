@@ -1,0 +1,31 @@
+---
+// Search, at /search?q=: a page of the site's own rather than an entry, kept out of search engines.
+import { cardSelect } from "../blog";
+import PostList from "../components/PostList.astro";
+import TagCloud from "../components/TagCloud.astro";
+import Layout from "../layouts/Layout.astro";
+
+const maxLength = 100;
+const query = Astro.url.searchParams.get("q")?.trim() ?? "";
+// Nothing the form sends, but an address can have it.
+const impossible = query.length > maxLength || query.includes("\0");
+// Best match first: headings weigh more than the [Searchable] fields.
+const found = query === "" || impossible ? null : await Astro.locals.aronia.client.search(query, { type: "post", limit: 12, select: cardSelect });
+const posts = found?.items ?? [];
+
+let status = posts.length === 1 ? "1 post found." : `${posts.length} posts found.`;
+if (found?.next) status = `The ${posts.length} best matches.`;
+if (posts.length === 0) status = "Nothing matches that. Try another word, or a tag.";
+---
+<Layout head={{ title: "Search", noIndex: true }}>
+  <header class="wrap intro">
+    <h1>Search</h1>
+    <form action="/search" role="search">
+      <input type="search" name="q" value={query} maxlength={maxLength} aria-label="Search posts" />
+      <button>Search</button>
+    </form>
+    {query !== "" && <p role="status">{status}</p>}
+  </header>
+  {posts.length > 0 && <PostList posts={posts} />}
+  <TagCloud />
+</Layout>

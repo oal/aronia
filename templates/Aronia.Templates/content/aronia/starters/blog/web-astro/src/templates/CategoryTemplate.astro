@@ -1,0 +1,17 @@
+---
+// A category and its posts.
+import { editableFor } from "@aronia-cms/astro";
+import type { PageProps } from "../blog";
+import PostPages from "../components/PostPages.astro";
+
+type Props = PageProps<"category">;
+
+const { entry } = Astro.props;
+const { heading, intro } = entry.fields;
+const editable = editableFor(Astro.locals.aronia.preview);
+---
+<header class="wrap intro">
+  <h1 {...editable(entry, "heading")}>{heading}</h1>
+  {intro !== null && <p {...editable(entry, "intro")}>{intro}</p>}
+</header>
+<PostPages where={{ category: entry.id }} />
