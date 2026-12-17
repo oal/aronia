@@ -532,10 +532,7 @@ internal sealed class AbandonChangesetHandler : IOperationHandler<AbandonChanges
         var createdIn = await ctx.Content.GetEntriesCreatedInAsync(changeset.Id, ct).ConfigureAwait(false);
         var entries = drafts.Select(d => d.EntryId).Concat(changes.Select(c => c.EntryId)).Concat(createdIn).Distinct().Order().ToList();
         var created = changes.Where(c => c.Kind == ChangeKinds.Create).Select(c => c.EntryId).Concat(createdIn).ToHashSet();
-        foreach (var id in entries)
-        {
-            await ctx.Content.LockEntryAsync(id, ct).ConfigureAwait(false);
-        }
+        await ctx.Content.LockEntriesAsync(entries, ct).ConfigureAwait(false);
         // Abandoning drops everyone's work in it: grant limits must cover every entry where the changeset has it (ADR 0033).
         if (!EntryLimits.Unlimited(ctx))
         {

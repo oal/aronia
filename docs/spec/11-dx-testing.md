@@ -358,7 +358,8 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
   manifest hash. Since M10-A a second shared server has pgvector, for vector search tests only (the shared server stays
   plain `docker.io/library/postgres:18`, as databases without pgvector are): `AroniaTestHost.StartAsync<TModel>(…, server: await
   AroniaPostgres.GetVectorAsync())`, `docker.io/pgvector/pgvector:pg18` by default (`ARONIA_TEST_PGVECTOR_IMAGE`
-  overrides it, `ARONIA_TEST_PGVECTOR` names a server you run).
+  overrides it, `ARONIA_TEST_PGVECTOR` names a server you run). `AroniaPostgres.StartAsync(settings)` starts a server of its own with other
+  Postgres settings (a small `max_locks_per_transaction`, say), always as a container; the test that starts it disposes it.
 - Helpers:
   - `await cms.Apply(plan)` (as built: `host.Plan(title, ns)` gives the typed builder, `host.ApplyAsync(plan, dryRun)`
     applies it, or a plan document, through `plans.apply`);

@@ -206,6 +206,10 @@ request's time, so preview reads of an unchanged stack agree and sort by `update
   first (serialising the agent's first writes), looks again, and only then locks the entry and creates the changeset,
   so a concurrent first write finds the new changeset and locks it in the usual order. The
   scheduled-publishing worker takes the publish lock, then locks the first due changeset and reads it again.
+- **Very many entries.** Every transaction that locks entries also takes, in the same statement, a share of one lock that covers them all. One
+  that comes to more entries than Postgres' lock table has room for takes that lock exclusively instead of one per entry
+  ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#many-entries-179),
+  [what it means for a deploy](02-architecture.md#very-many-entries-at-once)).
 - **A user's access (M8-B1).** Every write a user makes through the operation executor first takes a shared advisory
   lock on the user (before any other lock or write, so it assigns no transaction id), then checks that the token it came
   with still exists and isn't revoked. `users.delete` takes that lock exclusively before anything else, so it waits for

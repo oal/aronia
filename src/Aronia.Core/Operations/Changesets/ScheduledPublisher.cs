@@ -124,7 +124,7 @@ public sealed partial class ScheduledPublisher(
                 // Anything else is a bug that may happen every time. It must not block the changesets due after this one:
                 // count the attempt, back off, and move on; after MaxAttempts the changeset fails with the error.
                 await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
-                await RecordAttemptAsync(changesetId, descriptor, ex, ct).ConfigureAwait(false);
+                await RecordAttemptAsync(changesetId, descriptor, storage.IsOutOfLocks(ex) ? Fail.LockTableFull() : ex, ct).ConfigureAwait(false);
                 return true;
             }
             await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);

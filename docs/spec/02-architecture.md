@@ -415,6 +415,26 @@ language.
   different: a pending schema plan is applied according to policy, which defaults to non-destructive changes only
   outside development (see [04 Schema](04-schema.md#applying-plans)).
 
+### Very many entries at once
+
+Postgres has room for a fixed number of locks, by its `max_locks_per_transaction`, `max_connections` and `max_prepared_transactions`.
+An operation that writes more entries than about four fifths of the three multiplied (5,120 with Postgres' default settings: 64 × 100) takes one lock over all
+entries instead of one each ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#many-entries-179)). It can be a schema
+plan that recomputes a type's routes or documents, the publish of a large changeset, or a new path or visibility for a page with a large section below it.
+
+- **No setting is needed** for it to work, whatever the number of entries.
+- **Saves wait until it is done**, those of other entries too, and one that waits for 30 seconds answers 503. The site's reads go on, on
+  connections of their own; the admin's can wait too once the waiting saves hold every connection for operations.
+  A plan over 40,000 pages takes about a minute ([numbers](../perf/v2.md#a-plan-over-40000-pages-179)), so deploy such a change when few people edit.
+- **To let editors save meanwhile**, raise `max_locks_per_transaction` on the Postgres server (it takes a restart) until the product above is a quarter
+  more than the entries: 512 for 40,000 with 100 connections.
+- **`unavailable`/`lockTableFull`** means the server had no room for a lock all the same, as other databases and applications on it
+  share the room. Nothing was changed. Try again, or raise the setting.
+- **Upgrade Aronia first, then the model.** A version of Aronia from before this lock doesn't know it, so while such a host still runs, a draft saved on it can be
+  lost to an operation this large. On a site of this size, let every host run the new Aronia before you deploy a model change.
+
+With [SQLite storage](#sqlite-storage) there is one writer at a time, and none of this applies.
+
 ### Hosts on an older model
 
 Another host can apply a newer content model while this one runs: a rolling deploy, or the CMS's host deployed before a site-only one.

@@ -150,6 +150,11 @@ public sealed partial class OperationExecutor(
                 LogRetrying(logger, operation.Name, attempt);
                 await Task.Delay(TimeSpan.FromMilliseconds((10 << attempt) + Random.Shared.Next(10)), cancellationToken).ConfigureAwait(false);
             }
+            catch (Exception ex) when (ex is not ProblemException && storage.IsOutOfLocks(ex))
+            {
+                LogOutOfLocks(logger, ex, operation.Name);
+                throw Fail.LockTableFull();
+            }
         }
     }
 
@@ -311,6 +316,11 @@ public sealed partial class OperationExecutor(
                 LogRetrying(logger, operation.Name, attempt);
                 // Not on the TimeProvider: a test's fake clock would never let the retry run.
                 await Task.Delay(TimeSpan.FromMilliseconds((10 << attempt) + Random.Shared.Next(10)), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not ProblemException && storage.IsOutOfLocks(ex))
+            {
+                LogOutOfLocks(logger, ex, operation.Name);
+                throw Fail.LockTableFull();
             }
         }
     }
@@ -560,6 +570,9 @@ public sealed partial class OperationExecutor(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Retrying {Operation} after a deadlock or serialization failure (attempt {Attempt})")]
     private static partial void LogRetrying(ILogger logger, string operation, int attempt);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "{Operation} was rolled back: the database has no room for more locks (max_locks_per_transaction on the Postgres server)")]
+    private static partial void LogOutOfLocks(ILogger logger, Exception exception, string operation);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Executed {Operation} for {Actor} (dry run: {DryRun})")]
     private static partial void LogExecuted(ILogger logger, string operation, string actor, bool dryRun);

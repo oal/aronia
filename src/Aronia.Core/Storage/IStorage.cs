@@ -75,6 +75,12 @@ public interface IStorage
     /// database is back (surfaces answer <c>unavailable</c>/<c>databaseUnavailable</c>).
     /// </summary>
     bool IsUnavailable(Exception exception) => false;
+
+    /// <summary>
+    /// Whether an exception is the database having no room for another lock (Postgres' <c>max_locks_per_transaction</c>). The
+    /// transaction failed whole; surfaces answer <c>unavailable</c>/<c>lockTableFull</c> (<see cref="Problems.Fail.LockTableFull"/>).
+    /// </summary>
+    bool IsOutOfLocks(Exception exception) => false;
 }
 
 /// <summary>One transaction. Disposing a session that wasn't committed rolls it back.</summary>
@@ -235,7 +241,8 @@ public interface IContentStore
 
     /// <summary>
     /// Takes <see cref="LockEntryAsync"/>'s lock on many entries in one statement, in the order given (callers sort
-    /// the ids, so every caller locks in the same order). Like it, call it before the transaction's first write.
+    /// the ids, so every caller locks in the same order). Like it, call it before the transaction's first write. Over a
+    /// number of entries the provider decides, one lock that covers every entry stands for theirs.
     /// </summary>
     ValueTask LockEntriesAsync(IReadOnlyList<Guid> sortedIds, CancellationToken cancellationToken);
 

@@ -436,7 +436,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 | `validation` | 422 | 5 | `fieldInvalid`, `requiredMissing`, `invariantNotPublished`, `requiredRefNotLive`, `notAllowedChild`, `parentNotLive`, `referenced`, `liveChildren`, `notUnique`, `breaksScheduled`, `entryDeleted`, `crossSite`, `addressReserved` (M19-C, [03](03-content-model.md#reserved-addresses-m19)) |
 | `needs_confirmation` | 428 | 6 | `confirmTokenRequired`, `referencesWillBreak`, `destructiveSteps` |
 | `rate_limited` | 429 | 4 | `tooManyStreams`, `tooManyEmails` (M8-A), `tooManyRequests` (M10-A, [rate limits](#rate-limits)) |
-| `unavailable` | 503 | 4 | `maintenance`, `schemaPending`, `schemaAhead`, `queryTimeout`, `emailUnavailable` (M8-A), `embeddingsUnavailable` (M10-A), `databaseUnavailable`, `blobStoreUnavailable` |
+| `unavailable` | 503 | 4 | `maintenance`, `schemaPending`, `schemaAhead`, `queryTimeout`, `emailUnavailable` (M8-A), `embeddingsUnavailable` (M10-A), `databaseUnavailable`, `lockTableFull` (Postgres had no room for another lock, [02](02-architecture.md#very-many-entries-at-once)), `blobStoreUnavailable` |
 | `internal` | 500 | 1 | – |
 
 Problem-specific values go in extension members at the top level. A `fieldConflict` carries

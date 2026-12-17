@@ -181,6 +181,19 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
         return false;
     }
 
+    public bool IsOutOfLocks(Exception exception)
+    {
+        for (var ex = exception; ex is not null; ex = ex.InnerException)
+        {
+            // 53200 is also a backend out of memory; the lock table's hint names the setting, whatever the server's language.
+            if (ex is PostgresException { SqlState: PostgresErrorCodes.OutOfMemory } postgres)
+            {
+                return postgres.Hint?.Contains("max_locks_per_transaction", StringComparison.Ordinal) == true;
+            }
+        }
+        return false;
+    }
+
     public ValueTask MigrateAsync(CancellationToken cancellationToken) =>
         new(_migrator.MigrateAsync(cancellationToken));
 

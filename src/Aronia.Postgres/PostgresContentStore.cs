@@ -173,36 +173,70 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     /// <summary>The advisory lock between entry writers' find-key refreshes (shared) and a refresh of a site's or tree type's entries (exclusive).</summary>
     internal static long FindKeysLockKey(string lockPrefix) => Migrator.LockKey(lockPrefix + "find-keys");
 
+    /// <summary>
+    /// Whether this transaction holds the covering lock exclusively, and with it every entry's lock (ADR 0022's <i>Many
+    /// entries</i>): no entry lock it takes after that can wait, so none is asked for.
+    /// </summary>
+    private bool _coversEntries;
+
+    /// <summary>
+    /// A transaction that holds no more entry locks than this takes them without asking what the server's lock table
+    /// holds: no server's is so small.
+    /// </summary>
+    internal const int AlwaysOneByOne = 100;
+
+    /// <summary>
+    /// How many entries one transaction locks one by one before it takes the covering lock instead: four fifths of the locks
+    /// the server makes room for (max_locks_per_transaction for each connection and prepared transaction). Postgres takes
+    /// about twice as many before it runs out, so the rest is there for everyone else.
+    /// </summary>
+    internal const string EntriesOneByOne =
+        "current_setting('max_locks_per_transaction')::bigint * (current_setting('max_connections')::bigint + current_setting('max_prepared_transactions')::bigint) * 4 / 5";
+
+    /// <summary>The advisory lock every writer of entries shares, and a transaction over very many entries takes exclusively.</summary>
+    internal static long EntriesLockKey(string lockPrefix) => Migrator.LockKey(lockPrefix + "entries");
+
+    private long EntryLockKey(Guid id) => Migrator.LockKey(_lockPrefix + "entry:" + id.ToString());
+
     public async ValueTask<EntryRow?> LockEntryAsync(Guid id, CancellationToken ct)
     {
-        if (_heldEntries.Add(id))
-        {
-            await AdvisoryLockAsync("entry:" + id.ToString(), exclusive: true, beforeWrites: true, ct).ConfigureAwait(false);
-        }
+        await LockEntriesAsync([id], ct).ConfigureAwait(false);
         return await GetEntryAsync(id, ct).ConfigureAwait(false);
     }
 
     public async ValueTask LockEntriesAsync(IReadOnlyList<Guid> sortedIds, CancellationToken ct)
     {
-        var wanted = sortedIds.Where(id => !_heldEntries.Contains(id)).ToList();
-        if (wanted.Count == 0)
+        var held = _heldEntries.Count;
+        var wanted = sortedIds.Where(_heldEntries.Add).ToList();
+        if (wanted.Count == 0 || _coversEntries)
         {
             return;
         }
-        _heldEntries.UnionWith(wanted);
-        var keys = wanted.Select(id => Migrator.LockKey(_lockPrefix + "entry:" + id.ToString())).ToArray();
-        await using var command = await CommandAsync(ct, 
-            """
-            SELECT pg_current_xact_id_if_assigned() IS NOT NULL,
-                   (SELECT count(pg_advisory_xact_lock(k)) FROM (SELECT k FROM unnest($1::bigint[]) WITH ORDINALITY AS t(k, n) ORDER BY n) s)
-            """,
-            new NpgsqlParameter { Value = keys, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bigint });
+        // The covering lock comes after the entries' own, in the same statement: a writer that waits for an entry's lock
+        // then doesn't hold the covering one, which the entry's holder may be about to take exclusively (a page's move locks
+        // the page, then its subtree). Taking it again is a no-op.
+        const string Each = "(SELECT count(pg_advisory_xact_lock(k)) FROM (SELECT k FROM unnest($1::bigint[]) WITH ORDINALITY AS t(k, n) ORDER BY n) s)";
+        var sql = (held + wanted.Count, wanted.Count) switch
+        {
+            // Most writes: the plain call, which Postgres plans in a third of the time.
+            ( <= AlwaysOneByOne, 1) => "SELECT pg_current_xact_id_if_assigned() IS NOT NULL, false, pg_advisory_xact_lock($1[1]), pg_advisory_xact_lock_shared($2)",
+            ( <= AlwaysOneByOne, _) => $"SELECT pg_current_xact_id_if_assigned() IS NOT NULL, false, {Each}, pg_advisory_xact_lock_shared($2)",
+            _ => $"""
+                SELECT pg_current_xact_id_if_assigned() IS NOT NULL, c.covers, CASE WHEN NOT c.covers THEN {Each} END,
+                       CASE WHEN c.covers THEN pg_advisory_xact_lock($2) ELSE pg_advisory_xact_lock_shared($2) END
+                FROM (SELECT {held + wanted.Count} > {EntriesOneByOne} AS covers) c
+                """,
+        };
+        await using var command = await CommandAsync(ct, sql,
+            new NpgsqlParameter { Value = wanted.Select(EntryLockKey).ToArray(), NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bigint },
+            Sql.Long(EntriesLockKey(_lockPrefix)));
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         await reader.ReadAsync(ct).ConfigureAwait(false);
         if (reader.GetBoolean(0))
         {
             throw new InvalidOperationException("Entry locks were taken after the transaction's first write; take them before any write (ADR 0022).");
         }
+        _coversEntries = reader.GetBoolean(1);
     }
 
     private readonly HashSet<string> _heldPlacements = new(StringComparer.Ordinal);

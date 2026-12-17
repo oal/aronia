@@ -54,7 +54,9 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    transaction waiting for the reset's tables holds a sync source's lock (a sync holding one makes the reset wait before
    it takes them), and the reset takes no advisory lock after them.
 2. The publish lock (advisory), then the changeset lock (advisory; shared for a write into it, exclusive to publish,
-   schedule or review it), then entry locks in id order (advisory, before the first write).
+   schedule or review it), then entry locks in id order (advisory, before the first write), and after them, in the same
+   statement, a share of the **covering lock** (advisory, `entries`). A transaction over very many entries takes the covering
+   lock exclusively instead of a lock per entry ([below](#many-entries-179)).
    After the entry locks, and still before the first write, a write that chooses a tree page's sort key takes the
    placement lock (advisory, exclusive, M14-A3) of the parent's children in that site and layer (`place:{site}:{layer}:{parent}`,
    the layer a changeset or the shared draft): `entries.create`, `entries.move` (and its recorded form),
@@ -110,3 +112,52 @@ Every transaction takes its locks in one order, so two can't each hold what the 
 A deadlock or serialization failure is still possible between unrelated orders the database chooses (two writers
 upgrading the same changeset lock, say): the executor retries the operation, and the authorization server retries a
 token request or a consent decision once and then answers with an OAuth error (`temporarily_unavailable`), never a 500.
+
+## Many entries (#179)
+
+Postgres keeps every advisory lock in one table in shared memory, whose size follows `max_locks_per_transaction` ×
+(`max_connections` + `max_prepared_transactions`): 6,400 locks with the default settings, and in practice 14,000 to 16,000 before
+it answers `out of shared memory`. A lock per entry runs out there. A schema plan that recomputes the routes of 40,000 pages did.
+
+So there is one more lock, which covers every entry. Whoever locks entries takes a share of it, and a transaction that comes to
+more entries than the server has room for takes it exclusively and no more entry locks. It then holds every entry: it waited for
+each writer that had its share, and each later one waits for it. The number is four fifths of the size above (5,120 with the default
+settings), counted over the whole transaction, not per call. Raising `max_locks_per_transaction` therefore raises it, and lets larger
+operations run beside the editors of other entries.
+
+- **The order within the statement is entry locks, then the covering lock.** A publish locks its page, then perhaps its
+  thousands of descendants. A writer waiting for that page must not hold a share meanwhile, or the two wait for each other. With the
+  covering lock first, that happened whenever someone saved a page while its section was published.
+- **Deadlocks.** A transaction that takes the covering lock at once, before any entry lock, waits for the holders of shares and has
+  nothing they still want: they took their changeset and user locks before their entries. So it closes no cycle. One that locked a few entries first
+  (a page, then its descendants) can have an entry that a writer with a share asks for in a later statement of its own. Postgres finds that after
+  `deadlock_timeout` (a second) and the executor runs the loser again, as for the deadlocks named at the end of the lock order. Two transactions
+  that both hold a share and both want the lock exclusively would deadlock too. Changes to published state can't, since they hold the publish
+  lock, and the others (a review, an abandon, a plan of drafts) ask for all their entries in one statement.
+- **Event order holds.** The covering lock is advisory and comes before the first write, as the entry locks do, so it assigns no
+  transaction id. Once a transaction holds it exclusively, no entry lock it asks for can wait, so one asked for after its first
+  write is fine.
+- **An ordinary write pays no round trip**, only one more lock in the same statement. It waits for nobody until someone wants the lock
+  exclusively. From then until that transaction ends, every save waits, whatever entry it is for, instead of only saves of
+  the entries it touches. Reads take no such lock.
+- **Other locks stay few.** Changeset and user locks are a handful per transaction, placement locks one per parent a chunk of a plan
+  (500 steps) places pages under, and row locks aren't in the table.
+- **A full table is a typed problem** all the same (`unavailable`/`lockTableFull`, naming the setting), since other databases and
+  applications share the server's table.
+
+**Beside an older version.** A version of Aronia from before this takes no share, so it doesn't see an exclusive covering lock, and while both
+run (a rolling deploy) one of its draft saves can land in the middle of an operation over very many entries. The save, or what
+the operation did to that draft, can be lost. Publishes can't, since both versions take the publish lock. Nor can anything up to
+the number above, for which both versions take a lock per entry; and over about twice that, the older version failed outright. Nothing the new version does can
+close the rest: the older one has read the entry before it writes anything that could be refused. So the rule is the operator's: let every host
+run the new version before a deploy changes the model of a site that large ([02](../spec/02-architecture.md#very-many-entries-at-once)).
+
+Considered instead:
+
+- **Say to raise `max_locks_per_transaction`.** It needs a restart of a server the operator may not control, and every site finds the limit by
+  hitting it.
+- **Split the operation over transactions.** A plan's routes are one publish (paths trade places, and are checked against each other), so a half-applied one
+  would be live.
+- **One lock per bucket of entries** (by a hash of the id). Bulk operations would take every bucket, and writers of unrelated
+  entries would wait for each other always, not only beside a bulk operation.
+- **Lock the entries' rows.** Rows need no room in shared memory, but a row lock assigns a transaction id, which event order can't have.

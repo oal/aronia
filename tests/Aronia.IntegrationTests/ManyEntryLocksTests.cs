@@ -1,0 +1,420 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Net;
+using System.Text.Json.Nodes;
+using Aronia.Operations.Changesets;
+using Aronia.Operations.Entries;
+using Aronia.Postgres;
+using Aronia.Storage;
+using Aronia.Testing;
+using Aronia.TestModel;
+using Aronia.TestStorage;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>
+/// A Postgres server whose lock table is as small as Postgres allows, started for the first test that needs it: 40 connections of
+/// 10 locks, so a transaction takes the covering lock from 321 entries on, and the server runs out somewhere between 1,000 and 1,400.
+/// </summary>
+public sealed class SmallLockTable : IAsyncDisposable
+{
+    /// <summary>The most entries a transaction locks one by one here (<see cref="PostgresContentStore.EntriesOneByOne"/>).</summary>
+    public const int OneByOne = 40 * 10 * 4 / 5;
+
+    private readonly Lazy<Task<AroniaPostgres>> _server = new(() => AroniaPostgres.StartAsync(new Dictionary<string, string>
+    {
+        ["max_connections"] = "40",
+        ["max_locks_per_transaction"] = "10",
+        ["autovacuum_worker_slots"] = "3",
+        ["max_worker_processes"] = "2",
+        ["max_wal_senders"] = "0",
+        ["wal_level"] = "minimal",
+    }));
+
+    internal async Task<AroniaTestHost> StartAsync() =>
+        await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), server: await _server.Value);
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_server.IsValueCreated)
+        {
+            await (await _server.Value).DisposeAsync();
+        }
+    }
+}
+
+/// <summary>
+/// An operation over very many entries takes one lock that covers them all, where a lock each would fill Postgres' lock table (ADR
+/// 0022's <i>Many entries</i>). Nothing it and the writers of single entries do is lost, in either order, and neither deadlocks.
+/// </summary>
+public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper output) : IClassFixture<SmallLockTable>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static void SkipOnSqlite() =>
+        Assert.SkipWhen(SqliteTestStorage.Selected, "About Postgres' lock table. SQLite has one writer at a time, and no locks to run out of.");
+
+    // What the store takes
+
+    private static ValueTask<IStorageSession> BeginAsync(AroniaTestHost host) => host.Services.GetRequiredService<IStorage>().BeginAsync(Ct);
+
+    private static List<Guid> Ids(int count) => [.. Enumerable.Range(0, count).Select(_ => Guid.CreateVersion7()).Order()];
+
+    /// <summary>The advisory locks held in the host's database: how many, and whether an exclusive covering lock is among them.</summary>
+    private static async Task<(long Held, bool Covering)> HeldAsync(AroniaTestHost host)
+    {
+        const string Here = "FROM pg_locks WHERE locktype = 'advisory' AND granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+        var key = PostgresContentStore.EntriesLockKey("aronia:aronia:").ToString(CultureInfo.InvariantCulture);
+        return (await Database.ScalarAsync(host, "SELECT count(*) " + Here),
+            await Database.ScalarAsync(host, $"SELECT count(*) {Here} AND mode = 'ExclusiveLock' AND ((classid::bigint << 32) | objid::bigint) = {key}") > 0);
+    }
+
+    private static async Task WaitingAsync(AroniaTestHost host, int waiters = 1)
+    {
+        var started = Stopwatch.GetTimestamp();
+        while (await Database.ScalarAsync(host,
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())") < waiters)
+        {
+            Assert.True(Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(20), "Nobody waits for a lock.");
+            await Task.Delay(10, Ct);
+        }
+    }
+
+    [Theory]
+    [InlineData(SmallLockTable.OneByOne, false)]
+    [InlineData(SmallLockTable.OneByOne + 1, true)]
+    [InlineData(5000, true)]
+    public async Task One_lock_covers_the_entries_from_the_number_the_server_has_room_for(int count, bool covering)
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync();
+        await using var session = await BeginAsync(host);
+        var ids = Ids(count);
+
+        await session.Content.LockEntriesAsync(ids, Ct);
+
+        // One by one, each has its lock, beside this transaction's share of the covering one.
+        Assert.Equal((covering ? 1 : count + 1, covering), await HeldAsync(host));
+        // Another writer, of none of them, waits only for the covering lock.
+        await using var other = await BeginAsync(host);
+        var write = other.Content.LockEntryAsync(Guid.CreateVersion7(), Ct).AsTask();
+        if (covering)
+        {
+            await WaitingAsync(host);
+            Assert.False(write.IsCompleted);
+            await session.RollbackAsync(Ct);
+        }
+        await write.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+    }
+
+    [Fact]
+    public async Task Locks_taken_a_few_at_a_time_count_together()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync();
+        await using var session = await BeginAsync(host);
+        var ids = Ids(SmallLockTable.OneByOne + 1);
+        await session.Content.LockEntriesAsync(ids[..200], Ct);
+        await session.Content.LockEntriesAsync(ids[..^1], Ct); // the first 200 again, which count once
+        Assert.Equal((SmallLockTable.OneByOne + 1, false), await HeldAsync(host));
+
+        await session.Content.LockEntryAsync(ids[^1], Ct);
+
+        Assert.True((await HeldAsync(host)).Covering);
+        // Every entry is this transaction's now: another one is no lock to take, so it may come after a write.
+        await WriteAsync(session);
+        await session.Content.LockEntriesAsync(Ids(3), Ct);
+        await session.Content.LockEntryAsync(Guid.CreateVersion7(), Ct);
+    }
+
+    [Fact]
+    public async Task Locks_that_cover_every_entry_come_before_the_first_write_too()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync();
+        await using var session = await BeginAsync(host);
+        await WriteAsync(session);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await session.Content.LockEntriesAsync(Ids(SmallLockTable.OneByOne + 1), Ct));
+    }
+
+    /// <summary>
+    /// A page's move locks the page, then its subtree. A writer who waits for the page meanwhile doesn't hold a share of the
+    /// covering lock, or the two would wait for each other.
+    /// </summary>
+    [Fact]
+    public async Task A_writer_waiting_for_an_entry_doesnt_keep_its_holder_from_the_covering_lock()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync();
+        await using var many = await BeginAsync(host);
+        await using var one = await BeginAsync(host);
+        var page = Guid.CreateVersion7();
+        await many.Content.LockEntryAsync(page, Ct);
+        var waiting = one.Content.LockEntryAsync(page, Ct).AsTask();
+        await WaitingAsync(host);
+
+        await many.Content.LockEntriesAsync(Ids(SmallLockTable.OneByOne), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(20), Ct);
+
+        Assert.False(waiting.IsCompleted);
+        await many.RollbackAsync(Ct);
+        await waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        Assert.Equal(0, await DeadlocksAsync(host));
+    }
+
+    /// <summary>Writers that hold their entries finish first, and take more of them while the covering lock is waited for.</summary>
+    [Fact]
+    public async Task A_transaction_over_many_entries_waits_for_the_writers_before_it()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync();
+        await using var many = await BeginAsync(host);
+        await using var one = await BeginAsync(host);
+        await one.Content.LockEntryAsync(Guid.CreateVersion7(), Ct);
+        var waiting = many.Content.LockEntriesAsync(Ids(SmallLockTable.OneByOne + 1), Ct).AsTask();
+        await WaitingAsync(host);
+
+        await one.Content.LockEntriesAsync(Ids(50), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(20), Ct);
+
+        Assert.False(waiting.IsCompleted);
+        await one.RollbackAsync(Ct);
+        await waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        Assert.Equal(0, await DeadlocksAsync(host));
+    }
+
+    /// <summary>Gives the transaction an id, as its first write does.</summary>
+    private static ValueTask WriteAsync(IStorageSession session) =>
+        session.Content.InsertEntryAsync(new EntryRow(Guid.CreateVersion7(), "author", null, "active", DateTimeOffset.UnixEpoch, Operations.Actor.System.ToRef(), 1), Ct);
+
+    private static Task<long> DeadlocksAsync(AroniaTestHost host) =>
+        Database.ScalarAsync(host, "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()");
+
+    // Operations beside the writers of single entries
+
+    /// <summary>
+    /// Copies a published entry straight into the tables, <paramref name="count"/> times: the same row in every table with its
+    /// own ids, and <paramref name="word"/>, a word of its slug that is nowhere else, numbered.
+    /// </summary>
+    private static async Task<List<Guid>> CopiesAsync(AroniaTestHost host, string entry, string word, int count)
+    {
+        await using var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync(Ct);
+        string Copy(string table) => $$"""
+            INSERT INTO {{table}} SELECT r.* FROM {{table}} x CROSS JOIN copies c
+                CROSS JOIN LATERAL (SELECT to_jsonb(x) || CASE WHEN to_jsonb(x) ->> 'sort_key' IS NULL THEN '{}' ELSE jsonb_build_object('sort_key', (to_jsonb(x) ->> 'sort_key') || lpad(c.n::text, 8, '0') || '1') END AS row) j
+                CROSS JOIN LATERAL jsonb_populate_record(NULL::{{table}},
+                    replace(replace(replace((CASE WHEN '{{table}}' = 'routes' THEN j.row || jsonb_build_object('id', uuidv7()) ELSE j.row END)::text,
+                        '{{entry}}', c.id::text), (SELECT published_version_id::text FROM parts WHERE entry_id = '{{entry}}'), c.version::text), '{{word}}', '{{word}}-' || c.n)::jsonb) r
+                WHERE x.{{(table == "entries" ? "id" : "entry_id")}} = '{{entry}}';
+            """;
+        await using (var command = new NpgsqlCommand($"""
+            SET search_path = aronia;
+            CREATE TEMP TABLE copies AS SELECT n, uuidv7() AS id, uuidv7() AS version FROM generate_series(1, {count}) n;
+            BEGIN;
+            SET LOCAL session_replication_role = replica; -- parts and versions refer to each other
+            {string.Join('\n', new[] { "entries", "parts", "versions", "placements", "published_documents", "routes", "entry_find_keys" }.Select(Copy))}
+            INSERT INTO reference_index (from_entry_id, from_locale, from_version_id, draft, published, field_path, to_entry_id, kind, required)
+                SELECT c.id, x.from_locale, c.version, false, true, x.field_path, x.to_entry_id, x.kind, x.required FROM reference_index x CROSS JOIN copies c
+                WHERE x.from_entry_id = '{entry}' AND x.published;
+            COMMIT;
+            ANALYZE;
+            """, connection) { CommandTimeout = 1200 })
+        {
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+        await using var read = new NpgsqlCommand("SELECT id FROM copies ORDER BY n", connection);
+        await using var reader = await read.ExecuteReaderAsync(Ct);
+        var ids = new List<Guid>(count);
+        while (await reader.ReadAsync(Ct))
+        {
+            ids.Add(reader.GetGuid(0));
+        }
+        return ids;
+    }
+
+    /// <summary>Published products under <c>/shop/bikes</c>, where a plan that moves them all to <c>/products/bikes</c> is about to be applied.</summary>
+    private static async Task<List<Guid>> ProductsToRerouteAsync(AroniaTestHost host, int count)
+    {
+        var bikes = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "category", ["fields"] = new JsonObject { ["name"] = "Bikes", ["slug"] = "bikes" } });
+        var product = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "product", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "roadster", ["name"] = "Bike", ["category"] = bikes },
+        });
+        await Database.ExecuteAsync(host, "UPDATE aronia.routes SET path = '/shop/bikes' WHERE kind = 'anchor' AND anchor_entry_id = $1::uuid", bikes);
+        var products = await CopiesAsync(host, product, "roadster", count);
+        await SchemaPlanTests.PretendAppliedAsync(host, m => SchemaPlanTests.Type(m, "product")["route"]!["tokens"] = new JsonArray("literal:shop", "ref:category:slug", "slug"));
+        return products;
+    }
+
+    /// <summary>Saves one entry after another until the work is done, and answers the last value each entry was given, the saves and the longest of them.</summary>
+    private static async Task<(Dictionary<Guid, string> Saved, int Saves, TimeSpan Longest)> EditAsync(AroniaTestHost host, IReadOnlyList<Guid> entries, string field, Task work)
+    {
+        var saved = new Dictionary<Guid, string>();
+        var longest = TimeSpan.Zero;
+        var n = 0;
+        do
+        {
+            var entry = entries[n % entries.Count];
+            var value = $"Saved {entry} {n++}";
+            var started = Stopwatch.GetTimestamp();
+            (await host.Authoring.PatchJson($"entries/{entry}", new JsonObject { ["set"] = new JsonObject { [field] = value } })).Expect(HttpStatusCode.OK);
+            longest = TimeSpan.FromTicks(Math.Max(longest.Ticks, Stopwatch.GetElapsedTime(started).Ticks));
+            saved[entry] = value;
+        }
+        while (!work.IsCompleted);
+        return (saved, n, longest);
+    }
+
+    private static async Task SavedAsync(AroniaTestHost host, IEnumerable<(Dictionary<Guid, string> Saved, int, TimeSpan)> editors, string field)
+    {
+        foreach (var (entry, value) in editors.SelectMany(e => e.Saved))
+        {
+            var json = (await host.Authoring.GetJson($"entries/{entry}")).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal(value, (string?)json["fields"]![field]);
+        }
+    }
+
+    /// <summary>The plan of #179, over more pages than this server has locks, while editors save some of them.</summary>
+    [Fact]
+    public async Task A_plan_moves_more_pages_than_the_server_has_locks_while_editors_save_them()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync();
+        var products = await ProductsToRerouteAsync(host, 1600);
+
+        var plan = SchemaPlanTests.ApplyAsync(host);
+        var editors = await Task.WhenAll(Enumerable.Range(0, 4).Select(e => EditAsync(host, products[(e * 400)..(e * 400 + 7)], "name", plan)));
+        await plan;
+
+        Assert.Equal(products[41], Guid.Parse((await Routes.EntryAtAsync(host, "/products/bikes/roadster-42"))!));
+        Assert.Equal(("/products/bikes/roadster-1600", 301), await Routes.RedirectAsync(host, "/shop/bikes/roadster-1600"));
+        Assert.Equal(1601, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.published_documents WHERE type = 'product' AND doc -> 'sys' ->> 'url' LIKE '%/products/bikes/%'"));
+        await SavedAsync(host, editors, "name");
+        Assert.Equal(0, await DeadlocksAsync(host));
+    }
+
+    /// <summary>A changeset and the shared drafts write other fields of the same entries: what each wrote is there afterwards.</summary>
+    [Fact]
+    public async Task A_changeset_of_many_entries_and_the_editors_of_their_shared_drafts_lose_nothing()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var first = await Routes.PageAsync(host, "leaflet", root);
+        var pages = await CopiesAsync(host, first, "leaflet", SmallLockTable.OneByOne + 30);
+        var changeset = await host.ExecuteAsync(new CreateChangeset { Title = "Many" });
+        foreach (var page in pages)
+        {
+            await host.ExecuteAsync(new UpdateEntry { Entry = page, Changeset = changeset.Id, Set = new JsonObject { ["summary"] = "From the changeset" } });
+        }
+
+        var publish = host.ExecuteAsync(new PublishChangeset { Changeset = changeset.Id });
+        var editors = await Task.WhenAll(Enumerable.Range(0, 4).Select(e => EditAsync(host, pages[(e * 80)..(e * 80 + 11)], "tagline", publish)));
+        await publish;
+
+        await SavedAsync(host, editors, "tagline");
+        Assert.Equal(pages.Count, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.published_documents WHERE doc -> 'fields' ->> 'summary' = 'From the changeset'"));
+        foreach (var page in editors.SelectMany(e => e.Saved.Keys))
+        {
+            Assert.Equal("From the changeset", (string?)(await host.Authoring.GetJson($"entries/{page}")).Expect(HttpStatusCode.OK).Json["fields"]!["summary"]);
+        }
+        Assert.Equal(0, await DeadlocksAsync(host));
+
+        // Abandoning one locks its entries in one go too.
+        var dropped = await host.ExecuteAsync(new CreateChangeset { Title = "Dropped" });
+        foreach (var page in pages)
+        {
+            await host.ExecuteAsync(new UpdateEntry { Entry = page, Changeset = dropped.Id, Set = new JsonObject { ["summary"] = "Never" } });
+        }
+        (await host.Authoring.PostConfirmed($"changesets/{dropped.Id}/abandon", new JsonObject())).Expect(HttpStatusCode.OK);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.drafts WHERE changeset_id = $1::uuid", dropped.Id.ToString()));
+    }
+
+    /// <summary>A page with many pages below it gets another path while editors save the page itself, which the publish locks before the rest.</summary>
+    [Fact]
+    public async Task A_pages_path_changes_with_its_subtree_while_editors_save_it()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "section", root);
+        var pages = await CopiesAsync(host, await Routes.PageAsync(host, "leaflet", section), "leaflet", SmallLockTable.OneByOne + 30);
+
+        var changes = Task.Run(async () =>
+        {
+            foreach (var slug in new[] { "first", "second", "third" })
+            {
+                (await Routes.SlugAsync(host, section, slug)).Expect(HttpStatusCode.OK);
+                await Routes.PublishAsync(host, section);
+            }
+        }, Ct);
+        var editors = await Task.WhenAll(EditAsync(host, [Guid.Parse(section)], "tagline", changes), EditAsync(host, [Guid.Parse(root)], "tagline", changes));
+        await changes;
+
+        await SavedAsync(host, editors, "tagline");
+        Assert.Equal(pages[41], Guid.Parse((await Routes.EntryAtAsync(host, "/third/leaflet-42"))!));
+        Assert.Equal(0, await DeadlocksAsync(host));
+    }
+
+    [Fact]
+    public async Task A_full_lock_table_is_a_problem_that_names_the_setting()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync();
+        var page = await Routes.PageAsync(host, "home");
+        await using (var other = new NpgsqlConnection(host.ConnectionString + ";Pooling=false"))
+        {
+            await other.OpenAsync(Ct);
+            await using var fill = new NpgsqlCommand("DO $$ BEGIN FOR k IN 1..100000 LOOP PERFORM pg_advisory_lock(k); END LOOP; EXCEPTION WHEN out_of_memory THEN NULL; END $$", other);
+            await fill.ExecuteNonQueryAsync(Ct);
+
+            var refused = await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "No room" } });
+            var problem = refused.Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "lockTableFull");
+            Assert.Contains("max_locks_per_transaction", (string?)problem["detail"]);
+            Assert.Contains("max_locks_per_transaction", (string?)problem["hint"]);
+        }
+        (await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "Room" } })).Expect(HttpStatusCode.OK);
+    }
+
+    // Measurements (ARONIA_PERF=1; docs/perf/v2.md)
+
+    /// <summary>#179 as it was found, on a server with Postgres' own limits (ARONIA_PERF_LOCKS for another max_locks_per_transaction), and what a save and a publish take without it.</summary>
+    [Fact]
+    public async Task A_plan_moves_40000_pages()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to measure a plan over many pages (docs/perf/v2.md).");
+        SkipOnSqlite();
+        var pages = int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PERF_ENTRIES"), CultureInfo.InvariantCulture, out var n) ? n : 40_000;
+        await using var standard = await AroniaPostgres.StartAsync(new Dictionary<string, string>
+        {
+            ["max_connections"] = "100", ["max_locks_per_transaction"] = Environment.GetEnvironmentVariable("ARONIA_PERF_LOCKS") ?? "64",
+        });
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), server: standard);
+        var page = Guid.Parse(await Routes.PageAsync(host, "home"));
+        var saves = new List<double>();
+        var publishes = new List<double>();
+        for (var i = 0; i < 3500; i++)
+        {
+            var started = Stopwatch.GetTimestamp();
+            await host.ExecuteAsync(new UpdateEntry { Entry = page, Set = new JsonObject { ["summary"] = $"Save {i}" } });
+            var saved = Stopwatch.GetTimestamp();
+            await host.ExecuteAsync(new PublishEntry { Entry = page });
+            if (i >= 500)
+            {
+                saves.Add(Stopwatch.GetElapsedTime(started, saved).TotalMilliseconds);
+                publishes.Add(Stopwatch.GetElapsedTime(saved).TotalMilliseconds);
+            }
+        }
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"save p50 {At(saves, 0.5):F2} ms, p95 {At(saves, 0.95):F2}; publish p50 {At(publishes, 0.5):F2} ms, p95 {At(publishes, 0.95):F2}"));
+
+        var products = await ProductsToRerouteAsync(host, pages);
+        var begun = Stopwatch.GetTimestamp();
+        await host.ExecuteAsync(new Operations.Schema.ApplySchema());
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{pages} pages rerouted in {Stopwatch.GetElapsedTime(begun).TotalSeconds:F1} s"));
+        Assert.Equal(products[^1], Guid.Parse((await Routes.EntryAtAsync(host, $"/products/bikes/roadster-{pages}"))!));
+
+        static double At(List<double> values, double share) => values.Order().ElementAt((int)(values.Count * share));
+    }
+}

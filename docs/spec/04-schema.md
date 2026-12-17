@@ -695,7 +695,7 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
   until that apply. While it is pending, the Query API reads with the newest applied manifest (documents keep the
   shape they were stored in, and `Aronia-Schema` names that manifest), not with the code's manifest over data its plan
   hasn't migrated; the readiness signal is `schemaPending` in the Authoring API's `/meta` and the Query API's `/health`. It then takes the publish lock, locks every entry its actions touch in one statement
-  (before its first write), runs the actions, and records the revision with the plan and a `schema.applied` event carrying
+  (before its first write; [very many](02-architecture.md#very-many-entries-at-once) with one lock over all entries, so saves wait), runs the actions, and records the revision with the plan and a `schema.applied` event carrying
   the tags of anchors it moved and of what it rewrote. The actions run in an order of their own, not the steps', since a
   step can name a type another step renames: stored type keys first; then indexes, drafts, prunes, new variants, singleton
   keys and visibility; then the published documents, projected again once per type; then the routes, recomputed from all

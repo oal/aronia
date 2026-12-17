@@ -373,6 +373,9 @@ public enum UnavailableReason
     /// <summary>The database didn't answer: it is restarting, or the connection to it was lost.</summary>
     DatabaseUnavailable,
 
+    /// <summary>The database had no room for another lock (Postgres' <c>max_locks_per_transaction</c>).</summary>
+    LockTableFull,
+
     /// <summary>The blob store didn't take a file (a folder that isn't writable, a bucket or container out of reach).</summary>
     BlobStoreUnavailable,
 
@@ -450,6 +453,12 @@ public static class Fail
 
     public static ProblemException Unavailable(UnavailableReason reason, string detail, string? hint = null) =>
         Create(ProblemCode.Unavailable, reason.ToString(), "The service is unavailable", detail, hint);
+
+    /// <summary>The database had no room for another lock (<see cref="Storage.IStorage.IsOutOfLocks"/>).</summary>
+    public static ProblemException LockTableFull() =>
+        Unavailable(UnavailableReason.LockTableFull,
+            "The database has no room for more locks: Postgres' lock table is full, and its size follows max_locks_per_transaction. Nothing was changed.",
+            "Try again when less is running. If it happens again, raise max_locks_per_transaction (64 by default) on the Postgres server and restart it.");
 
     private static ProblemException Create(
         ProblemCode code, string reason, string title, string detail, string? hint,

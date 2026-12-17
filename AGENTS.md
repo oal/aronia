@@ -264,6 +264,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - Entry and changeset locks are advisory and must be taken before a transaction's first write (the store throws
   otherwise; ADR 0022). Resolve the write target with `WriteTargets.ResolveAsync(..., entry: id)`, which takes the
   locks in order, then load the entry without locking again.
+- Entry locks ([ADR 0022](docs/adr/0022-event-consumers-read-in-transaction-order.md#many-entries-179)): every `LockEntriesAsync` also shares one covering
+  lock, and takes it exclusively, instead of a lock per entry, above a number the server's settings give. Lock many entries with one
+  `LockEntriesAsync`, never in a loop, and take no other advisory lock per entry (Postgres' lock table would run out). `ManyEntryLocksTests` runs
+  on a server of its own with a tiny lock table; its `A_plan_moves_40000_pages` (`ARONIA_PERF=1`) measures a plan over many pages.
 - A model project that uses `JsonElement` on purpose silences `ARN0023` with `NoWarn` (generator diagnostics ignore
   `#pragma`).
 - Every path that revokes tokens calls `ChangesetReviews.VoidRevokedAsync` in its transaction (approvals given with a
