@@ -1892,6 +1892,8 @@ export async function m13bFlow({ browser, host, storageState, out, dev, article,
   if ((await ph.page.getByTestId("preview-pane").count()) !== 0) fail("the editor at phone width made the preview before it was asked for");
   await ph.page.getByTestId("editor-preview-open").click();
   await frameReady(ph.page, "the phone's preview sheet");
+  // The page can be ready before the sheet has slid in.
+  await ph.page.getByTestId("editor-canvas").evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => undefined))));
   const box = await ph.page.getByTestId("editor-canvas").boundingBox();
   if (!box || Math.abs(box.width - 390) > 1 || Math.abs(box.x) > 1) fail(`the phone's preview sheet isn't full width: ${JSON.stringify(box)}`);
   await check(ph.page, ph.errors, "preview sheet (en, light, phone)");
