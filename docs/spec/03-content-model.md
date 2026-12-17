@@ -913,6 +913,8 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   `.Parent().Slug()`; `.MountedAt` comes first; only literals come before a reference segment; a field segment's field
   is required (text, slug, number, enum, or a date with a format of `yyyy`, `MM` and `dd`). Text values become slugs.
   A pattern without an anchor (`.Literal("people").Slug()`) gives full paths.
+  An enum member's segment is its key, so renaming the member (`[RenamedFrom]`) moves the URLs of the pages that have it
+  when the schema plan is applied, with redirects from the old paths ([04](04-schema.md#schema-migrations)).
 - **Mounts.** A mount is the site's singleton of the settings type, live in the locale's fallback chain, whose reference
   field points to a tree page live in the locale; the mount's path is that page's path. Without one, a mounted page can't
   publish in the locale (`mountNotLive`). The mount row is kept in line after every publish that changes a tree page or

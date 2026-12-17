@@ -195,6 +195,26 @@ public sealed class SchemaPlannerTests
     }
 
     [Fact]
+    public void A_renamed_enum_member_reroutes_only_a_type_whose_route_pattern_uses_the_field()
+    {
+        static ContentSchema Routed(bool renamed)
+        {
+            var manifest = System.Text.Json.Nodes.JsonNode.Parse(WithEnums(renamed).Json)!;
+            manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "article")!["route"] =
+                System.Text.Json.Nodes.JsonNode.Parse("""{ "tokens": ["literal:news", "field:status", "slug"], "tree": false }""");
+            return ContentSchema.Parse(manifest.ToJsonString());
+        }
+        var plan = SchemaPlanner.Plan(Routed(renamed: false), Routed(renamed: true));
+
+        // The same enum in a list, a component and a computed value, and another enum: none is in the URL.
+        var step = Assert.Single(plan.Steps, s => s.Actions.Any(a => a.Kind == SchemaActionKind.RerouteType));
+        Assert.Equal(("article", "status", "live"), (step.Type, step.Field, step.From));
+        Assert.Contains("the URLs of pages with 'live' move when the plan is applied (the old paths redirect)", step.Description, StringComparison.Ordinal);
+        Assert.All(plan.Steps.Where(s => s != step), s => Assert.DoesNotContain("URL", s.Description, StringComparison.Ordinal));
+        Assert.Equal([SchemaActionKind.RebuildDocuments, SchemaActionKind.RerouteType], plan.Steps.SelectMany(s => s.Actions).Select(a => a.Kind));
+    }
+
+    [Fact]
     public void A_computed_enum_alone_rebuilds_the_documents()
     {
         // A document's computed values are served as stored, so a renamed member needs them computed again.
