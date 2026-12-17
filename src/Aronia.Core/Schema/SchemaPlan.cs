@@ -649,7 +649,7 @@ public static class SchemaPlanner
         {
             if (previous.Computed.FirstOrDefault(c => c.Key == computed.Key) is { } old)
             {
-                PlanEnumRenames(key, old, computed, steps, ref rebuildForRename);
+                PlanEnumRenames(type, old, computed, steps, ref rebuildForRename);
             }
         }
 
@@ -996,7 +996,7 @@ public static class SchemaPlanner
         {
             changes.Add(field.Manifest.RequiresPermission is { } permission ? $"require the permission {permission}" : "require no permission");
         }
-        PlanEnum(type, old, field, steps, changes, ref safe, ref check, ref rebuild);
+        PlanEnum(owner, old, field, steps, changes, ref safe, ref check, ref rebuild);
         if (old.Object?.Name != field.Object?.Name ||
             (old.Object is not null && field.Object is not null && !SameShape(old.Object, field.Object)))
         {
@@ -1015,7 +1015,7 @@ public static class SchemaPlanner
     }
 
     /// <summary>Enum members: a renamed member is a rename; a removed one is breaking and checked; an added one is breaking for exhaustive consumers.</summary>
-    private static void PlanEnum(string type, FieldSchema old, FieldSchema field, List<SchemaStep> steps, List<string> changes, ref bool safe, ref bool check, ref bool rebuild)
+    private static void PlanEnum(ContentTypeSchema type, FieldSchema old, FieldSchema field, List<SchemaStep> steps, List<string> changes, ref bool safe, ref bool check, ref bool rebuild)
     {
         var before = old.Item?.Kind == FieldKind.Enum ? old.Item : old;
         var after = field.Item?.Kind == FieldKind.Enum ? field.Item : field;
@@ -1047,9 +1047,11 @@ public static class SchemaPlanner
     /// A field's (or a computed value's) renamed enum members. The type's documents are projected again, once per type:
     /// filters, sorts and counts read the value as the document stores it. A member inside a component or a plain object
     /// needs no action, as nothing queries by one and reads go through the rename. Front ends get the new member with no
-    /// alias for the old one, and an older replica doesn't know it.
+    /// alias for the old one, and an older replica doesn't know it. The member is a segment of the URL when the type's
+    /// route pattern uses the field, so the type's routes are recomputed (only this type's: a pattern takes members from
+    /// its own fields, and a segment from a referenced entry is text or a slug).
     /// </summary>
-    private static void PlanEnumRenames(string type, FieldSchema old, FieldSchema field, List<SchemaStep> steps, ref bool rebuild)
+    private static void PlanEnumRenames(ContentTypeSchema type, FieldSchema old, FieldSchema field, List<SchemaStep> steps, ref bool rebuild)
     {
         var before = old.Item ?? old;
         var after = field.Item ?? field;
@@ -1057,14 +1059,21 @@ public static class SchemaPlanner
         {
             return;
         }
+        var routed = type.Route?.Tokens.Any(t => t.Kind == RouteTokenKind.Field && t.Field == field.Key) == true;
         foreach (var member in before.EnumValues.Where(m => !after.EnumValues.Contains(m) && after.EnumRenames.ContainsKey(m)))
         {
+            List<SchemaAction> actions = rebuild ? [new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = type.Key }] : [];
+            if (routed)
+            {
+                actions.Add(new SchemaAction { Kind = SchemaActionKind.RerouteType, Type = type.Key });
+            }
             steps.Add(new SchemaStep
             {
-                Kind = SchemaStepKind.Rename, Type = type, Field = field.Key, From = member, ConsumerSafe = false,
-                Description = $"Rename the member '{member}' of '{type}.{field.Key}' to '{after.EnumRenames[member]}' (stored values read as the new key, and published " +
-                    $"documents are projected again under it; front ends that compare or filter on '{member}' must move)",
-                Actions = rebuild ? [new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = type }] : [],
+                Kind = SchemaStepKind.Rename, Type = type.Key, Field = field.Key, From = member, ConsumerSafe = false,
+                Description = $"Rename the member '{member}' of '{type.Key}.{field.Key}' to '{after.EnumRenames[member]}' (stored values read as the new key, and published " +
+                    $"documents are projected again under it; front ends that compare or filter on '{member}' must move)" +
+                    (routed ? $"; the route pattern of '{type.Key}' uses the field, so the URLs of pages with '{member}' move when the plan is applied (the old paths redirect)" : ""),
+                Actions = actions,
             });
             rebuild = false;
         }
