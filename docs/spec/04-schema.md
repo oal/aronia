@@ -735,7 +735,8 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
   - `rewriteDrafts` saves every draft of a type's entries in the current shape (earlier keys moved, embedded components
     under their current type key, pruned values dropped); it runs, with `rebuildDocuments`, for the contract step of a
     field rename, for a component type's rename, and for prunes of component and object fields in every type that
-    embeds them. Stored values are detected with SQL/JSON paths over every version and draft. It re-indexes the
+    embeds them. An instance counts wherever it is: in a component field, in rich text, or in a component
+    or an object inside either. Stored values are detected with SQL/JSON paths over every version and draft. It re-indexes the
     drafts' and published versions' references, so a pruned nested reference leaves the reference index. Schema
     actions that project published documents again (`pruneField`, `rebuildDocuments`, `createVariants`) name every
     re-projected entry (`e:{id}`) in the `schema.applied` event's cache tags; the first two also name the type's listings

@@ -83,7 +83,8 @@ public sealed partial class SchemaPlanComparisonTests
         async Task Draft(string id, string? changeset, JsonObject set, string? locale = null) =>
             (await Cs.PatchAsync(host, id, changeset, set, locale)).Expect(HttpStatusCode.OK);
         static JsonObject Landing(string slug, string? parent) => Entries.LandingPage(slug, "Heading " + slug, "main", parent,
-            new JsonObject { ["summary"] = "Summary " + slug });
+            new JsonObject { ["summary"] = "Summary " + slug, ["content"] = new JsonObject { ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 }, ["content"] = new JsonArray(Embedded(slug)) } });
+        static JsonObject Embedded(string key) => new() { ["type"] = "component", ["attrs"] = new JsonObject { ["componentType"] = "hero", ["key"] = key, ["fields"] = new JsonObject { ["headline"] = "Hero " + key } } };
         static JsonObject Hero(string key) => new() { ["type"] = "hero", ["key"] = key, ["fields"] = new JsonObject { ["headline"] = "Hero " + key } };
 
         var root = await Publish("home", Landing("home", null));
