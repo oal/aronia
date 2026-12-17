@@ -130,7 +130,7 @@ either order, the CMS's first being the better one, and the only one when the Ar
 |---|---|
 | the applied one | as always |
 | newer (it was deployed first) | read as they were stored, until the CMS's host has applied the plan |
-| older (it wasn't deployed yet) | served; a page of a type it doesn't know answers 503, never 404. If a field it reads was removed, pages aren't cached |
+| older (it wasn't deployed yet) | served, without what only the newer model knows, and each field to the readers both models admit ([04](04-schema.md#applying-plans)); a page of a type it doesn't know answers 503, never 404. If a field it reads was removed, pages aren't cached |
 | of a newer Aronia version, with a system migration the database doesn't have | 503 with `Retry-After` from when it starts, until the CMS's host is deployed: on such an upgrade, deploy that one first |
 | for a database no CMS host has prepared | 503 with `Retry-After`, until one has |
 | of an older Aronia version than has upgraded the database | a running host goes on; one that starts [is refused](#rolling-back-aronia), and one that was still waiting for the database logs why and stays at 503 |

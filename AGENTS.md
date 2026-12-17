@@ -440,7 +440,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - Field visibility (M20-B): a new path that builds documents for a reader goes through `DocumentShaper` (which drops
   fields `FieldSchema.Admits` refuses, references' stubs and aliases included), and a new way to filter or sort runs
   `QueryEngine.CheckHidden`; `FieldVisibilityTests` and `GraphQLProperties` (which fails on a hidden value in either
-  answer) are the checks. A new field kind or index that holds values must leave fields with a visibility out of search.
+  answer) are the checks. `FieldSchema.Visibility` is the rule reads use: on a host running an older model than the applied one,
+  `ContentSchema.Follow` joins the applied model's to it (`Unfollow` ends that); a schema plan compares `DeclaredVisibility`.
+  What only the applied model knows is left out by `DocumentShaper` (`PublishedReads.DropUnknown`, and `HideFields` for an unknown
+  type). `OlderSiteHostTests` and `OlderModelTests` hold it. A new field kind or index that holds values must leave fields with a visibility out of search.
 - Visibility (M20-A): a stored visibility is `VisibilityRule`'s text form (`public`, or requirements joined by `&`, each
   names joined by `|`); `visibility_admits` in SQL (on SQLite `SqliteDb.Admits`) and `Reader.Sees` are the same rule, and a read path filters with
   `visibility_admits` (`SearchSql.VisibilityFilter` writes the clause) or `Reader.Sees`, never a plain `= ANY` alone. `entries.effective_visibility` is written by

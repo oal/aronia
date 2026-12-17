@@ -852,8 +852,8 @@ public static class SchemaPlanner
     /// </summary>
     private static void PlanFieldVisibility(ContentTypeSchema owner, FieldSchema old, FieldSchema field, List<SchemaStep> steps, IReadOnlyDictionary<string, string> groupRenames)
     {
-        var was = old.Visibility?.Rename(groupRenames);
-        var now = field.Visibility;
+        var was = old.DeclaredVisibility?.Rename(groupRenames);
+        var now = field.DeclaredVisibility;
         if (was == now)
         {
             return;

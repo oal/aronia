@@ -973,6 +973,10 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   stubs, field fallback, and a renamed field's deprecated alias. `where`, `sort` and a count's `by` naming it (REST, batch, GraphQL,
   typed queries) are `usage`/`fieldHidden` for a reader it doesn't admit (pointer `/where`, `/sort` or `/by`); a field that
   isn't `[Filterable]`/`[Sortable]` stays `notFilterable`/`notSortable` first.
+- **On a host running an older model** than the applied one ([04](04-schema.md#applying-plans)), a field's rule is both
+  models' rules joined, as requirements of an entry are: a reader needs to be admitted by each. A group only the applied
+  model declares admits the readers who are in it, and `nobody` in either model admits no one. The applied model's field
+  is the one with the same key, or the one it was renamed to. Fields and types the host's model doesn't have are left out.
 - **Search.** A field with a visibility is never in the full-text index, the drafts' index (so `entries.search` doesn't
   find by it either) or the vector index, whatever `[Searchable]` says. Adding, removing or changing a field's
   visibility is an `alterField` step: not consumer-safe when it narrows (front ends must handle the field missing),
@@ -991,7 +995,7 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   (`fieldHidden`). The admin's webhook form has it as "Only what the public may read".
 - **The EF Core bridge** reads whole documents: its reader filters entries, not fields, so `Entry` and `Field` see
   fields with a visibility; code that shows one to a visitor checks the visitor itself (said on `Published<T>`).
-- **Checks.** `FieldVisibilityTests` (every read path anonymously, as a member, as a signed-in visitor in no group and
+- **Checks.** `OlderSiteHostTests` and `OlderModelTests` (a host on an older model), `FieldVisibilityTests` (every read path anonymously, as a member, as a signed-in visitor in no group and
   in a preview; `where`/`sort`; search; the schema step; webhooks), `TypedReadTests`' signed-in field, the generator's
   `VisibilityTests`; `GraphQLProperties` selects the test model's `memberNote` and `editorNote` (also through an
   expanded reference) and checks no authoring-only value, and no members-only value outside a preview, reaches either

@@ -77,6 +77,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             var stored = node.Document["fields"] as JsonObject ?? [];
             if (node.Type is null)
             {
+                // Of a type only the applied model has: its fields are left out below, as nothing here says who reads them.
                 node.Fields = stored;
                 continue;
             }
@@ -123,6 +124,15 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             await ExpandAsync([.. group.Select(n => ((IFieldSet)n.Type!, n.Fields))], group.Key.Locale, group.Key.UrlLocale, loaded).ConfigureAwait(false);
         }
 
+        if (engine.IsOlder)
+        {
+            // Upgrading left out an entry's own fields this model doesn't know; those inside components and objects go here.
+            foreach (var node in nodes.Where(n => n.Type is not null))
+            {
+                PublishedReads.DropUnknown(Schema, node.Type!, node.Fields);
+            }
+        }
+
         // Nested projection, presets, and the references selected for expansion.
         var pending = new List<Pending>();
         foreach (var node in nodes.Where(n => n.Type is not null))
@@ -149,10 +159,11 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             var slots = new List<Pending>();
             foreach (var item in pending)
             {
-                if (loaded.TryGetValue((item.Locale, item.Id), out var row) && row is { DocumentJson: { } json, Locale: { } locale } && scope.Reader.Sees(row.Visibility))
+                if (loaded.TryGetValue((item.Locale, item.Id), out var row) && row is { DocumentJson: { } json, Locale: { } locale } && scope.Reader.Sees(row.Visibility) && Schema.FindType(row.Type) is { } type)
                 {
+                    // An entry of a type only the applied model has stays the stub it is by now.
                     var hit = new DocumentHit(row.Id, row.SiteId, locale, row.Type, row.Visibility, json);
-                    children.Add(new Node(hit, Schema.FindType(row.Type), JsonNode.Parse(json)!.AsObject(), item.Selection.ForEntryType(row.Type), item.Locale, item.ReadLocale));
+                    children.Add(new Node(hit, type, JsonNode.Parse(json)!.AsObject(), item.Selection.ForEntryType(row.Type), item.Locale, item.ReadLocale));
                     slots.Add(item);
                 }
             }
@@ -273,16 +284,18 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
 
     /// <summary>
     /// Leaves out the fields whose visibility doesn't admit the reader (M20-B, docs/spec/09-security.md#visibility):
-    /// omitted, never null, under their earlier keys too. A field with a visibility that the response includes makes it
-    /// personal (<see cref="Restricted"/>).
+    /// omitted, never null, under every other key they are read from too. A field with a visibility that the response
+    /// includes makes it personal (<see cref="Restricted"/>). Of a type this model doesn't know (the applied one is newer)
+    /// every field is left out.
     /// </summary>
     private void HideFields(ContentTypeSchema? type, JsonObject fields)
     {
         if (type is null)
         {
+            fields.Clear();
             return;
         }
-        foreach (var field in type.Fields)
+        foreach (var field in type.Computed.Count == 0 ? type.Fields : type.Fields.Concat(type.Computed))
         {
             if (field.Visibility is null)
             {
@@ -297,11 +310,11 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 continue;
             }
             fields.Remove(field.Key);
-            foreach (var earlier in field.RenamedFrom)
+            foreach (var other in field.ReadKeys)
             {
-                if (type.FindField(earlier) is null)
+                if (type.FindField(other) is null)
                 {
-                    fields.Remove(earlier);
+                    fields.Remove(other);
                 }
             }
         }

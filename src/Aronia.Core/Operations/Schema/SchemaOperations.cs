@@ -162,7 +162,11 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandl
             var repair = await SchemaAnalysis.RepairIndexesAsync(ctx, plan with { Steps = [] }, code, ct).ConfigureAwait(false);
             await SchemaApplication.ApplyAsync(ctx, repair, ct).ConfigureAwait(false);
             await SyncSitesAsync(ctx, code, ct).ConfigureAwait(false);
-            ctx.OnCommitted(() => ctx.Registry.MarkApplied(code.Hash));
+            ctx.OnCommitted(() =>
+            {
+                code.Unfollow();
+                ctx.Registry.MarkApplied(code.Hash);
+            });
             return new SchemaApplyResult(false, latest.Number, code.Hash, plan with { Steps = [] }, ctx.DryRun);
         }
 
@@ -182,7 +186,7 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandl
             }
             ctx.OnCommitted(() =>
             {
-                ReadNewerKeys(code, since);
+                code.Follow(applied, since);
                 ctx.Registry.MarkApplied(latest.Hash);
             });
             return new SchemaApplyResult(false, latest.Number, code.Hash, since with { Steps = [] }, ctx.DryRun);
@@ -206,27 +210,6 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandl
             if (ctx.DryRun)
             {
                 code.AttachHistory(appliedHistory);
-            }
-        }
-    }
-
-    /// <summary>
-    /// Values a newer manifest stores under a renamed field's new key read as the older model's field: an entry type's and a
-    /// component type's, of any kind. <paramref name="since"/> is the plan from the older model to the newer one.
-    /// </summary>
-    internal static void ReadNewerKeys(ContentSchema code, SchemaPlan since)
-    {
-        var newer = new Dictionary<(string Type, string Field), string>();
-        foreach (var rename in since.Steps.Where(s => s.RenamesField))
-        {
-            newer[(rename.Type!, rename.From!)] = rename.Field!;
-        }
-        foreach (var type in code.Types)
-        {
-            foreach (var field in type.Fields)
-            {
-                // Every field is set: a site-only host follows one newer manifest after another.
-                field.NewerKeys = newer.TryGetValue((type.Key, field.Key), out var key) ? [key] : [];
             }
         }
     }
@@ -264,7 +247,11 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandl
         await SyncSitesAsync(ctx, code, ct).ConfigureAwait(false);
 
         ctx.Emit(EventTypes.SchemaApplied, null, new SchemaAppliedPayload(number, plan.FromHash, plan.ToHash, plan.Steps), AroniaJson.Context.SchemaAppliedPayload, tags);
-        ctx.OnCommitted(() => ctx.Registry.MarkApplied(code.Hash));
+        ctx.OnCommitted(() =>
+        {
+            code.Unfollow();
+            ctx.Registry.MarkApplied(code.Hash);
+        });
         return new SchemaApplyResult(true, number, code.Hash, plan, ctx.DryRun);
     }
 

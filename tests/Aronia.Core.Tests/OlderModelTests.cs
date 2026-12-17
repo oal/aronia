@@ -1,10 +1,10 @@
 using System.Text.Json.Nodes;
-using Aronia.Operations.Schema;
+using Aronia.Query;
 using Aronia.Schema;
 
 namespace Aronia.Core.Tests;
 
-/// <summary>What an older model reads of values a newer one stored (<see cref="ApplySchemaHandler.ReadNewerKeys"/>).</summary>
+/// <summary>What an older model reads of values a newer one stored (<see cref="ContentSchema.Follow"/>), and who reads them.</summary>
 public sealed class OlderModelTests
 {
     private const string Cover = "\"kind\": \"enum\", \"enum\": \"Cover\"";
@@ -42,8 +42,10 @@ public sealed class OlderModelTests
 
     private static ContentTypeSchema Read(ContentSchema older, ContentSchema newer)
     {
-        older.AttachHistory(new SchemaHistory(SchemaHistory.Fold(new SchemaHistoryData(), older, newer, 2), new Dictionary<string, int>()));
-        ApplySchemaHandler.ReadNewerKeys(older, SchemaPlanner.Plan(older, newer));
+        var history = new SchemaHistory(SchemaHistory.Fold(new SchemaHistoryData(), older, newer, 2), new Dictionary<string, int>());
+        older.AttachHistory(history);
+        newer.AttachHistory(history);
+        older.Follow(newer, SchemaPlanner.Plan(older, newer));
         return older.FindType("article")!;
     }
 
@@ -112,5 +114,96 @@ public sealed class OlderModelTests
         var article = Read(older, Model("sha256:newest", [Field("lead", Text), Field("image", Text)], Card(Field("strap", Text)), Members));
 
         Assert.Null(article.Upgrade(JsonNode.Parse("""{ "lead": "Led" }""")!.AsObject())["cover"]);
+    }
+
+    private static string Admitting(string field, params string[] names) =>
+        $"{field[..^1]}, \"visibility\": [{string.Join(", ", names.Select(n => $"\"{n}\""))}] }}";
+
+    private static ContentSchema Newer(params string[] fields) => Model("sha256:newer", fields, Card(Field("strap", Text)), Members);
+
+    private static string Admitted(FieldSchema field)
+    {
+        var readers = new (string Name, Reader Reader)[]
+        {
+            ("anyone", Reader.Anonymous), ("signedIn", Reader.WithGroups([])), ("members", Reader.WithGroups(["members"])), ("patrons", Reader.WithGroups(["patrons"])),
+            ("both", Reader.WithGroups(["members", "patrons"])), ("preview", Reader.Preview),
+        };
+        return string.Join(" ", readers.Where(r => field.Admits(r.Reader)).Select(r => r.Name));
+    }
+
+    [Theory]
+    [InlineData("", "", "anyone signedIn members patrons both preview")]
+    [InlineData("", "signedIn", "signedIn members patrons both preview")]
+    [InlineData("", "patrons", "patrons both preview")]
+    [InlineData("", "nobody", "")]
+    [InlineData("members", "", "members both preview")]
+    [InlineData("members", "signedIn", "members both preview")]
+    [InlineData("members", "members,patrons", "members both preview")]
+    [InlineData("members", "patrons", "both preview")]
+    [InlineData("members", "nobody", "")]
+    [InlineData("nobody", "members", "")]
+    public void A_field_admits_the_readers_both_models_admit(string own, string applied, string expected)
+    {
+        static string With(string field, string names) => names.Length == 0 ? field : Admitting(field, names.Split(','));
+        foreach (var (key, from) in new[] { ("cover", (string?)null), ("lead", "cover") })
+        {
+            var article = Read(Older(With(Field("cover", Text), own), Field("image", Text)), Newer(With(Field(key, Text, from), applied), Field("image", Text)));
+            Assert.Equal(expected, Admitted(article.FindField("cover")!));
+            Assert.Null(article.FindField("image")!.Visibility);
+        }
+    }
+
+    [Fact]
+    public void A_field_follows_every_applied_field_whose_values_it_could_read()
+    {
+        // Renamed, with the attribute gone again in the model after it: only the key history says what it was.
+        var older = Older(Field("cover", Text), Field("image", Text, "picture"));
+        var between = Newer(Field("lead", Text, "cover"), Field("image", Text, "picture"));
+        var newest = Model("sha256:newest", [Admitting(Field("lead", Text), "members"), Field("image", Text), Admitting(Field("picture", Text), "patrons")], Card(Field("strap", Text)), Members);
+        var data = SchemaHistory.Fold(SchemaHistory.Fold(new SchemaHistoryData(), older, between, 2), between, newest, 3);
+        var history = new SchemaHistory(data, new Dictionary<string, int>());
+        older.AttachHistory(history);
+        newest.AttachHistory(history);
+        older.Follow(newest, SchemaPlanner.Plan(older, newest));
+
+        Assert.Equal("members both preview", Admitted(older.FindType("article")!.FindField("cover")!));
+        // The key it was renamed from is another field's now.
+        Assert.Equal("patrons both preview", Admitted(older.FindType("article")!.FindField("image")!));
+    }
+
+    [Fact]
+    public void A_search_leaves_out_a_field_the_applied_model_narrows()
+    {
+        static string Searchable(string field) => field[..^1] + ", \"searchable\": \"A\" }";
+        var older = Older(Searchable(Field("cover", Text)), Searchable(Field("image", Text)));
+        Assert.Equal(["cover", "image"], QueryEngine.SearchFields(older)["article"].Select(f => f.Key).Take(2));
+        Read(older, Newer(Admitting(Searchable(Field("cover", Text)), "members"), Searchable(Field("image", Text))));
+        Assert.DoesNotContain("cover", QueryEngine.SearchFields(older)["article"].Select(f => f.Key));
+    }
+
+    [Fact]
+    public void Only_the_model_followed_last_counts_and_none_once_this_one_is_applied()
+    {
+        var older = Older(Field("cover", Text), Field("image", Text));
+        Read(older, Newer(Admitting(Field("lead", Text, "cover"), "members"), Field("image", Text)));
+        Assert.Equal("members both preview", Admitted(older.FindType("article")!.FindField("cover")!));
+        // 'lead' is a field of its own in the next.
+        var article = Read(older, Model("sha256:newest", [Field("cover", Text), Admitting(Field("lead", Text), "patrons"), Admitting(Field("image", Text), "members")], Card(Field("strap", Text)), Members));
+        Assert.Null(article.FindField("cover")!.Visibility);
+        Assert.Equal("members both preview", Admitted(article.FindField("image")!));
+
+        older.Unfollow();
+        Assert.All(article.Fields, f => Assert.Null(f.Visibility));
+        Assert.All(article.Fields, f => Assert.Empty(f.NewerKeys));
+    }
+
+    [Fact]
+    public void A_plan_compares_what_the_models_declare()
+    {
+        var older = Older(Field("cover", Text));
+        var newer = Newer(Admitting(Field("cover", Text), "members"));
+        var steps = SchemaPlanner.Plan(older, newer).Steps.Select(s => s.Description);
+        Read(older, newer);
+        Assert.Equal(steps, SchemaPlanner.Plan(older, newer).Steps.Select(s => s.Description));
     }
 }

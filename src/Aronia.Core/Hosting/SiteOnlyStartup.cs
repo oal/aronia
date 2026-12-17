@@ -12,8 +12,8 @@ namespace Aronia.Hosting;
 /// <list type="bullet">
 /// <item>the same model: pages are read with it;</item>
 /// <item>this host's is newer: pages are read in the shape they were stored in until the other host has applied the plan;</item>
-/// <item>this host's is older: it goes on, reading renamed fields under their new keys; what it can't know is
-/// <c>unavailable</c> and not "not found", and nothing it shows is kept by caches once a field it reads was removed.</item>
+/// <item>this host's is older: it goes on, reading renamed fields under their new keys and giving each field to the readers
+/// both models admit (<see cref="ContentSchema.Follow"/>); what it can't know is <c>unavailable</c> and not "not found", and nothing it shows is kept by caches once a field it reads was removed.</item>
 /// </list>
 /// </summary>
 public sealed partial class SiteOnlyStartup(IStorage storage, SchemaRegistry registry, ILogger<SiteOnlyStartup> logger, IEnumerable<Webhooks.IAroniaStartupTask>? tasks = null)
@@ -57,6 +57,7 @@ public sealed partial class SiteOnlyStartup(IStorage storage, SchemaRegistry reg
             code.AttachHistory(read);
             if (latest.Hash == code.Hash)
             {
+                code.Unfollow();
                 registry.MarkApplied(latest.Hash);
                 registry.IsOutdated = false;
             }
@@ -67,7 +68,7 @@ public sealed partial class SiteOnlyStartup(IStorage storage, SchemaRegistry reg
                 if (await session.Schema.HasRevisionAsync(code.Hash, cancellationToken).ConfigureAwait(false))
                 {
                     var since = SchemaPlanner.Plan(code, applied);
-                    ApplySchemaHandler.ReadNewerKeys(code, since);
+                    code.Follow(applied, since);
                     var changed = since.Steps.Where(s => !SchemaPlanner.IsExpandCompatible(s)).Select(s => s.Description).ToList();
                     registry.IsOutdated = changed.Count > 0;
                     registry.MarkApplied(latest.Hash);

@@ -251,6 +251,9 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// <summary>The schema reads use: the code's, or while a plan is pending the applied one (docs/spec/04-schema.md#applying-plans).</summary>
     public ContentSchema Schema => registry.ReadSchema;
 
+    /// <summary>Whether the database applied a newer model than this host's: documents may hold what <see cref="Schema"/> doesn't know.</summary>
+    internal bool IsOlder => registry.IsOlder;
+
     public QueryOptions Options => options;
 
     /// <summary>
