@@ -1147,7 +1147,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             case "resolve":
                 return await ResolveAsync(scope, Text(args, "path") ?? "", Text(args, "locale"), Text(args, "select"), now, ct).ConfigureAwait(false);
             case "entries":
-                var sort = args["sort"] is JsonArray keys ? string.Join(",", keys.Select(k => (string?)k)) : Text(args, "sort");
+                var sort = args["sort"] is JsonArray keys ? string.Join(",", keys.Select(SortText)) : Text(args, "sort");
                 var count = args["count"] switch
                 {
                     null => false,
@@ -1200,6 +1200,13 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         null => null,
         JsonValue v when v.TryGetValue<string>(out var text) => text.Length == 0 ? null : text,
         var other => throw Fail.Usage(UsageReason.BadInput, $"{name} takes a string.", null, [new ProblemError("/" + name, "badInput", other.ToJsonString())]),
+    };
+
+    private static string? SortText(JsonNode? key, int index) => key switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue<string>(out var text) => text,
+        _ => throw Fail.Usage(UsageReason.BadInput, "sort takes a string or a list of strings.", null, [new ProblemError($"/sort/{index}", "badInput", key.ToJsonString())]),
     };
 
     private static int? Int(JsonObject args, string name) => args[name] switch
