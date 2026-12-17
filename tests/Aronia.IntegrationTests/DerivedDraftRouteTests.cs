@@ -206,4 +206,62 @@ public sealed class DerivedDraftRouteTests
         Assert.True(count > 0, "Npgsql names its database in its activities");
         return Interlocked.Read(ref count);
     }
+
+    /// <summary>
+    /// Renaming a section in a changeset while a page below it is published under a new slug: each derives the page's route
+    /// from what the other changes, so whoever comes second waits for the first to commit (ADR 0022), and neither's is lost.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Renaming_a_section_and_publishing_a_page_below_it_at_once_gives_the_page_one_route(bool publishFirst)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a transaction open with a table lock; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "guides", root);
+        var page = await Routes.PageAsync(host, "setup", section);
+        var other = await Routes.PageAsync(host, "other", section);
+        var changeset = await Cs.CreateAsync(host);
+        (await Routes.SlugAsync(host, section, "manuals", changeset)).Expect(HttpStatusCode.OK);
+        (await Routes.SlugAsync(host, page, "start")).Expect(HttpStatusCode.OK);
+
+        async Task RenameAsync() => (await host.Authoring.PatchJson($"entries/{section}",
+            new JsonObject { ["set"] = new JsonObject { ["slug"] = "handbooks" }, ["changeset"] = changeset }, r => r.Headers.Add("Idempotency-Key", "rename"))).Expect(HttpStatusCode.OK);
+        async Task PublishAsync() => (await host.Authoring.PostJson($"entries/{page}/publish", null, r => r.Headers.Add("Idempotency-Key", "publish"))).Expect(HttpStatusCode.OK);
+
+        Task first, second;
+        await using (var blocker = new NpgsqlConnection(host.ConnectionString))
+        {
+            await blocker.OpenAsync(TestContext.Current.CancellationToken);
+            await using var transaction = await blocker.BeginTransactionAsync(TestContext.Current.CancellationToken);
+            await using (var command = new NpgsqlCommand("LOCK TABLE aronia.idempotency_keys IN SHARE MODE", blocker, transaction))
+            {
+                await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            }
+            // Each stops where it stores its answer, the last thing it does before it commits.
+            first = publishFirst ? PublishAsync() : RenameAsync();
+            await WaitingAsync(host, 1);
+            second = publishFirst ? RenameAsync() : PublishAsync();
+            await WaitingAsync(host, 2);
+            Assert.True(await TestDb.WaitsForLockAsync(host), "the second waits for the first one's draft-routes lock");
+            await transaction.CommitAsync(TestContext.Current.CancellationToken);
+        }
+        await first;
+        await second;
+
+        Assert.Equal("/handbooks", await PathsAsync(host, section, changeset));
+        Assert.Equal("/handbooks/start", await PathsAsync(host, page, changeset));
+        Assert.Equal("/handbooks/other", await PathsAsync(host, other, changeset));
+    }
+
+    private static async Task WaitingAsync(AroniaTestHost host, int transactions)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (await Database.ScalarAsync(host, "SELECT count(DISTINCT pid) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") < transactions)
+        {
+            Assert.True(DateTime.UtcNow < deadline, $"{transactions} of the host's transactions wait for a lock");
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+    }
 }

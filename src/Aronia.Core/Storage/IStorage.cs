@@ -652,7 +652,8 @@ public interface IContentStore
     ValueTask<ChangesetRow?> GetChangesetAsync(Guid id, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Reads a changeset with its row locked (<c>FOR UPDATE</c>): what a write that changed a changeset's content as a
+    /// Reads a changeset with its row locked (<c>FOR NO KEY UPDATE</c>: the key share a draft's
+    /// foreign key holds on it doesn't wait for it, ADR 0022): what a write that changed a changeset's content as a
     /// side effect (a rebase, a schema rewrite), holding no changeset lock, reads it with, so a concurrent approval is
     /// either seen or waits. Unlike <see cref="LockChangesetAsync"/> it may follow writes.
     /// </summary>

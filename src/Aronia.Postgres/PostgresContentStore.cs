@@ -711,7 +711,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         SingleAsync($"SELECT {ChangesetColumns} FROM changesets WHERE id = $1", MapChangeset, ct, Sql.Uuid(id));
 
     public ValueTask<ChangesetRow?> GetChangesetForUpdateAsync(Guid id, CancellationToken ct) =>
-        SingleAsync($"SELECT {ChangesetColumns} FROM changesets WHERE id = $1 FOR UPDATE", MapChangeset, ct, Sql.Uuid(id));
+        SingleAsync($"SELECT {ChangesetColumns} FROM changesets WHERE id = $1 FOR NO KEY UPDATE", MapChangeset, ct, Sql.Uuid(id));
 
     public async ValueTask<ChangesetRow?> LockChangesetAsync(Guid id, bool exclusive, CancellationToken ct)
     {
