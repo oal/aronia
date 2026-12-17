@@ -213,7 +213,7 @@ public sealed record SchemaStep
     /// </summary>
     public bool ExpandCompatible { get; init; }
 
-    /// <summary>The data changes applying the step makes, in order.</summary>
+    /// <summary>The data changes applying the step makes. They run with the other steps' in an order of their own (<c>SchemaApplication.InOrder</c>).</summary>
     public IReadOnlyList<SchemaAction> Actions { get; init; } = [];
 
     /// <summary>Entries the step affects in stored content (the first few), found by the plan's analysis.</summary>

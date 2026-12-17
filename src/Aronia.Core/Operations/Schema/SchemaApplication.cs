@@ -353,7 +353,7 @@ internal static class SchemaApplication
     /// <summary>Applies the plan's actions; returns the cache tags of what changed without an entry's own event (anchors, re-projected documents).</summary>
     public static async ValueTask<IReadOnlyList<string>> ApplyAsync(OperationContext ctx, SchemaPlan plan, CancellationToken ct)
     {
-        var actions = plan.Steps.SelectMany(s => s.Actions).ToList();
+        var actions = InOrder(plan);
         var tags = new List<string>();
         if (actions.Count == 0)
         {
@@ -373,6 +373,19 @@ internal static class SchemaApplication
             {
                 await RunAsync(ctx, action, tags, ct).ConfigureAwait(false);
             }
+            if (actions.Any(a => a.Kind == SchemaActionKind.RerouteType))
+            {
+                // A pattern can name a mount anew (its settings' field renamed) without a live page below it to bring the mount along.
+                await Routing.SyncAnchorsAsync(ctx, [.. ctx.Schema.Sites.Select(s => s.Id)], [], [], ct).ConfigureAwait(false);
+            }
+            // A drafted page's route reads other entries' documents and routes (a mount's settings and page, a category's
+            // slug), so drafts are projected once everything published is in place, and pages after what they hang off.
+            var projected = actions.Where(a => a.Kind is SchemaActionKind.RebuildDocuments or SchemaActionKind.CreateVariants or SchemaActionKind.RerouteType)
+                .Select(a => a.Type!).Distinct(StringComparer.Ordinal);
+            foreach (var type in projected.OrderBy(t => ctx.Schema.FindType(t) is { IsPage: true } ? 1 : 0))
+            {
+                await ForEachBatchAsync(ctx, type, EntryScope.Active, id => DraftProjection.RefreshAsync(ctx, id, ct), ct).ConfigureAwait(false);
+            }
         }
         finally
         {
@@ -380,6 +393,26 @@ internal static class SchemaApplication
         }
         return [.. tags.Distinct(StringComparer.Ordinal)];
     }
+
+    /// <summary>
+    /// The plan's actions in the order they run, which isn't the steps': a step names types other steps change (a
+    /// component's rename, the types that embed it), and the steps follow the manifest's types. Type renames go first, so
+    /// every other action finds its entries under the key it names. Then what changes stored values and keys, and after it
+    /// the documents, projected again once per type from all of that. Routes go last: they are computed from the rewritten
+    /// values and from other entries' documents (a mount's settings, a category's slug). <see cref="ApplyAsync"/> projects
+    /// drafts after them all.
+    /// </summary>
+    internal static List<SchemaAction> InOrder(SchemaPlan plan) =>
+        [.. plan.Steps.SelectMany(s => s.Actions)
+            .SelectMany(a => a.Kind == SchemaActionKind.PruneField ? [a, new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = a.Type }] : new[] { a })
+            .Distinct()
+            .OrderBy(a => a.Kind switch
+            {
+                SchemaActionKind.RenameTypeKey => 0,
+                SchemaActionKind.RebuildDocuments => 2,
+                SchemaActionKind.RerouteType or SchemaActionKind.RerouteSite => 3,
+                _ => 1,
+            })];
 
     private static async ValueTask<SortedSet<Guid>> EntriesToLockAsync(OperationContext ctx, IReadOnlyList<SchemaAction> actions, CancellationToken ct)
     {
@@ -402,6 +435,11 @@ internal static class SchemaApplication
                     if (anchored.Count > 0)
                     {
                         ids.UnionWith(await ctx.Content.GetDraftedEntriesAsync(null, anchored, ct).ConfigureAwait(false));
+                    }
+                    if (action.Type is { } rerouted)
+                    {
+                        // Its pages that aren't live are projected again in the layers that draft them.
+                        ids.UnionWith(await AllAsync(ctx, renamed.GetValueOrDefault(rerouted, rerouted), EntryScope.Active, ct).ConfigureAwait(false));
                     }
                     break;
                 case SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex or SchemaActionKind.DropSearchDocuments or SchemaActionKind.PurgeType:
@@ -452,6 +490,12 @@ internal static class SchemaApplication
                 break;
             case SchemaActionKind.RenameTypeKey:
                 await ctx.Content.RenameTypeKeyAsync(action.From!, action.Type!, ct).ConfigureAwait(false);
+                if (ctx.Schema.FindType(action.Type!) is { CanBeEntry: true })
+                {
+                    // Responses name the type wherever they show its entries, reference stubs and trees included, which carry no tag of theirs.
+                    tags.AddRange(SiteTags(ctx));
+                    tags.AddRange(ListingTags(ctx, action.Type!));
+                }
                 break;
             case SchemaActionKind.RerouteType:
                 await MoveReferencePrefixesAsync(ctx, action.Type!, tags, ct).ConfigureAwait(false);
@@ -490,7 +534,6 @@ internal static class SchemaApplication
                 break;
             case SchemaActionKind.PruneField:
                 await ctx.Content.PruneFieldAsync(action.Type!, action.Field!, ct).ConfigureAwait(false);
-                await RebuildAsync(ctx, action.Type!, tags, ct).ConfigureAwait(false);
                 break;
             case SchemaActionKind.PruneType:
                 await ctx.Content.PruneTypeAsync(action.Type!, ct).ConfigureAwait(false);
@@ -554,10 +597,13 @@ internal static class SchemaApplication
             }
         }
         await ctx.Content.RenameTokenGroupAsync(from, to, ct).ConfigureAwait(false);
-        // Responses read with the old name are stale: what restricted content a site has is everywhere, so purge it all
-        // (s:{site} stands for the whole site in the revalidation contract; its routes and trees are tagged r: on their own).
-        tags.AddRange(ctx.Schema.Sites.SelectMany(s => s.Locales.Select(l => $"r:{s.Id}:{l}").Prepend($"s:{s.Id}")));
+        // Responses read with the old name are stale: what restricted content a site has is everywhere, so purge it all.
+        tags.AddRange(SiteTags(ctx));
     }
+
+    /// <summary>Every site's every response: <c>s:{site}</c> stands for the whole site in the revalidation contract, and its routes and trees are tagged <c>r:</c> on their own.</summary>
+    private static IEnumerable<string> SiteTags(OperationContext ctx) =>
+        ctx.Schema.Sites.SelectMany(s => s.Locales.Select(l => $"r:{s.Id}:{l}").Prepend($"s:{s.Id}"));
 
     /// <summary>
     /// A type's minimum visibility changed: its entries' effective visibility is recomputed (own, the new minimum, the
@@ -701,30 +747,20 @@ internal static class SchemaApplication
         from locale in site.Locales
         select $"l:{site.Id}:{key}:{locale}";
 
-    /// <summary>Projects the published and draft documents of a type's entries again, a batch at a time.</summary>
+    /// <summary>Projects the published documents of a type's entries again, a batch at a time. Their drafts follow (<see cref="ApplyAsync"/>).</summary>
     private static async ValueTask RebuildAsync(OperationContext ctx, string type, List<string> tags, CancellationToken ct)
     {
         // What the documents hold is what listings filter and sort on and counts show, and a count's response names no entry.
         tags.AddRange(ListingTags(ctx, type));
-        for (Guid? after = null; ;)
+        await ForEachBatchAsync(ctx, type, EntryScope.Active, async id =>
         {
-            var batch = await ctx.Content.GetEntryIdsAsync(type, EntryScope.Active, after, BatchSize, ct).ConfigureAwait(false);
-            foreach (var id in batch)
+            var entry = await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false);
+            if (entry is { CreatedIn: null })
             {
-                var entry = await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false);
-                if (entry is { CreatedIn: null })
-                {
-                    // Re-projected published documents can read differently (a pruned value gone): purge the entry's pages.
-                    tags.Add($"e:{id}");
-                    await Publishing.ProjectAsync(ctx, await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
-                }
-                await DraftProjection.RefreshAsync(ctx, id, ct).ConfigureAwait(false);
+                // Re-projected published documents can read differently (a pruned value gone): purge the entry's pages.
+                tags.Add($"e:{id}");
+                await Publishing.ProjectAsync(ctx, await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
             }
-            if (batch.Count < BatchSize)
-            {
-                return;
-            }
-            after = batch[^1];
-        }
+        }, ct).ConfigureAwait(false);
     }
 }

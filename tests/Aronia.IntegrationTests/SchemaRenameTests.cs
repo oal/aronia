@@ -1,0 +1,313 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using Aronia.TestModel;
+using Aronia.Testing;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>
+/// The test model with its manifest edited: a host starts on an older model, and the same database is then started on a
+/// newer one (<see cref="AroniaTestHost.RestartAsync()"/>), as a deploy does. The model is the running test's own.
+/// </summary>
+internal sealed class EditedModel : IContentModel
+{
+    private static readonly AsyncLocal<ContentModel?> Current = new();
+
+    public static ContentModel Model => Current.Value ?? TestModel.TestModel.Model;
+
+    /// <summary>The model hosts the running test starts from now on have.</summary>
+    public static void Use(Action<JsonObject> edit)
+    {
+        var manifest = JsonNode.Parse(TestModel.TestModel.ManifestJson)!.AsObject();
+        edit(manifest);
+        // As the generator writes them: the planner goes through the types in this order.
+        var types = manifest["types"]!.AsArray().Select(t => t!.DeepClone()).OrderBy(t => (string)t["key"]!, StringComparer.Ordinal).ToArray();
+        manifest["types"] = new JsonArray(types);
+        var hash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ToJsonString())));
+        manifest["hash"] = hash;
+        var keys = types.Select(t => (string)t["key"]!).ToHashSet(StringComparer.Ordinal);
+        Current.Value = new ContentModel(manifest.ToJsonString(), hash, [.. TestModel.TestModel.Model.Types.Where(t => keys.Contains(t.Key))], TestModel.TestModel.Model.Sites);
+    }
+
+    public static Task<AroniaTestHost> StartAsync() =>
+        AroniaTestHost.StartAsync<EditedModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+
+    public static JsonObject Field(JsonObject manifest, string type, string key) =>
+        (JsonObject)SchemaPlanTests.Type(manifest, type)["fields"]!.AsArray().Single(f => (string?)f!["key"] == key)!;
+
+    /// <summary>Renames a type wherever the model names it, with <c>[RenamedFrom]</c>.</summary>
+    public static void RenameType(JsonObject manifest, string from, string to)
+    {
+        var type = SchemaPlanTests.Type(manifest, from);
+        type["key"] = to;
+        type["renamedFrom"] = new JsonArray(from);
+        Replace(manifest);
+
+        void Replace(JsonNode? node)
+        {
+            switch (node)
+            {
+                case JsonObject obj:
+                    foreach (var (name, value) in obj.ToList())
+                    {
+                        if (name is "components" or "targets" or "childTypes" or "parentTypes" or "types" or "tokens" && value is JsonArray names)
+                        {
+                            for (var i = 0; i < names.Count; i++)
+                            {
+                                if (names[i] is JsonValue v && v.GetValueKind() == System.Text.Json.JsonValueKind.String && (string?)v is { } text)
+                                {
+                                    names[i] = text == from ? to : text.Replace($"mount:{from}:", $"mount:{to}:", StringComparison.Ordinal);
+                                }
+                            }
+                        }
+                        Replace(value);
+                    }
+                    break;
+                case JsonArray array:
+                    foreach (var item in array)
+                    {
+                        Replace(item);
+                    }
+                    break;
+            }
+        }
+    }
+
+    public static void RenameField(JsonObject manifest, string type, string from, string to)
+    {
+        var field = Field(manifest, type, from);
+        field["key"] = to;
+        field["renamedFrom"] = new JsonArray(from);
+        if ((string?)SchemaPlanTests.Type(manifest, type)["titleField"] == from)
+        {
+            SchemaPlanTests.Type(manifest, type)["titleField"] = to;
+        }
+        foreach (var other in manifest["types"]!.AsArray())
+        {
+            if (other!["route"]?["tokens"] is JsonArray tokens)
+            {
+                for (var i = 0; i < tokens.Count; i++)
+                {
+                    tokens[i] = (string?)tokens[i] == $"mount:{type}:{from}" ? $"mount:{type}:{to}" : (string)tokens[i]!;
+                }
+            }
+        }
+    }
+}
+
+/// <summary>Types, fields and enum members renamed in one plan, whatever order the plan names the types in (docs/spec/04-schema.md#applying-plans).</summary>
+public sealed class SchemaRenameTests
+{
+    /// <summary>The older model: a hero may refer to a tag, and a note has a status.</summary>
+    private static void Older(JsonObject m)
+    {
+        SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Add(JsonNode.Parse(
+            """{ "key": "badge", "kind": "ref", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "targets": ["tag"] }"""));
+        SchemaPlanTests.Type(m, "note")["fields"]!.AsArray().Add(EditedModel.Field(m, "landingPage", "status").DeepClone());
+        var status = (JsonObject)m["enums"]![0]!;
+        status["values"] = new JsonArray("draft", "inReview", "live");
+        status.Remove("renamedFrom");
+    }
+
+    /// <summary>The older model with its enum's <c>live</c> renamed to <c>published</c>.</summary>
+    private static void Newer(JsonObject m)
+    {
+        var status = m["enums"]![0]!.DeepClone();
+        Older(m);
+        m["enums"]![0] = status;
+    }
+
+    private static Task<long> HoldingAsync(AroniaTestHost host, string entry, string table, string text) =>
+        Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.{table} WHERE entry_id = $1::uuid AND CAST({(table is "drafts" or "versions" ? "data" : "doc")} AS text) LIKE $2", entry, "%\"" + text + "\"%");
+
+    private static async Task AssertPurgedAsync(AroniaTestHost host, params string[] tags)
+    {
+        foreach (var tag in tags)
+        {
+            Assert.True(await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'schema.applied' AND $1 = ANY(cache_tags)", tag) == 1, $"'{tag}' isn't purged");
+        }
+    }
+
+    /// <summary>A published note with a hero and a question in an accordion, drafted in the shared draft and in a changeset.</summary>
+    private static async Task<(string Note, string Tag, string Changeset)> NoteAsync(AroniaTestHost host)
+    {
+        var tag = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "Bikes" } });
+        var note = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "note",
+            ["locale"] = "en",
+            ["fields"] = new JsonObject
+            {
+                ["heading"] = "A note",
+                ["summary"] = "In short",
+                ["status"] = "live",
+                ["sections"] = new JsonArray(
+                    new JsonObject { ["type"] = "hero", ["key"] = "h", ["fields"] = new JsonObject { ["headline"] = "Ride", ["badge"] = tag } },
+                    new JsonObject
+                    {
+                        ["type"] = "faq",
+                        ["key"] = "f",
+                        ["fields"] = new JsonObject
+                        {
+                            ["items"] = new JsonArray(new JsonObject { ["type"] = "faqItem", ["key"] = "i", ["fields"] = new JsonObject { ["question"] = "Why?", ["answer"] = new JsonObject { ["$markdown"] = "Because." } } }),
+                        },
+                    }),
+            },
+        });
+        (await Cs.PatchAsync(host, note, null, new JsonObject { ["tagline"] = "Drafted" })).Expect(HttpStatusCode.OK);
+        var changeset = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, note, changeset, new JsonObject { ["tagline"] = "In a changeset" })).Expect(HttpStatusCode.OK);
+        return (note, tag, changeset);
+    }
+
+    /// <summary>The keys components and types are renamed to, before and after the types that embed them in the plan's order.</summary>
+    [Theory]
+    [InlineData("memo", "banner", "accordion", "askedQuestion")]
+    [InlineData("jotting", "splash", "zebraList", "inquiry")]
+    public async Task Nested_components_and_the_type_that_embeds_them_are_renamed_in_one_plan(string note, string hero, string faq, string faqItem)
+    {
+        EditedModel.Use(Older);
+        await using var older = await EditedModel.StartAsync();
+        var (id, tag, changeset) = await NoteAsync(older);
+
+        EditedModel.Use(m =>
+        {
+            Newer(m);
+            EditedModel.RenameField(m, "note", "summary", "blurb");
+            EditedModel.RenameField(m, "faqItem", "question", "prompt");
+            EditedModel.RenameType(m, "note", note);
+            EditedModel.RenameType(m, "hero", hero);
+            EditedModel.RenameType(m, "faq", faq);
+            EditedModel.RenameType(m, "faqItem", faqItem);
+        });
+        await using var host = await older.RestartAsync();
+
+        foreach (var table in new[] { "published_documents", "draft_documents", "drafts" })
+        {
+            foreach (var old in new[] { "note", "hero", "faq", "faqItem", "summary", "question", "live" })
+            {
+                Assert.True(await HoldingAsync(host, id, table, old) == 0, $"{table} still holds '{old}'");
+            }
+            foreach (var now in new[] { hero, faq, faqItem, "prompt" })
+            {
+                Assert.True(await HoldingAsync(host, id, table, now) > 0, $"{table} doesn't hold '{now}'");
+            }
+        }
+        await AssertPurgedAsync(host, $"e:{id}", $"l:main:{note}:en", "l:main:note:en", $"l:docs:{note}:nb");
+
+        // The component's reference stays in the index, and what is served and published next is the renamed shape.
+        var references = (await host.Authoring.GetJson($"entries/{tag}/references")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.Contains(references, r => (string?)r!["from"]!["id"] == id && (string?)r["path"] == "sections[k:h].badge" && (bool)r["published"]!);
+        Assert.Equal(id, (string?)Assert.Single((await host.Query.GetJson($"entries?site=main&type={note}&where[status]=published")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray())!["id"]);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        var fields = (await host.Query.GetJson($"entries/{id}?site=main")).Expect(HttpStatusCode.OK).Json["fields"]!;
+        Assert.Equal([hero, faq], fields["sections"]!.AsArray().Select(s => (string?)s!["type"]));
+        Assert.Equal("Why?", (string?)fields["sections"]![1]!["fields"]!["items"]![0]!["fields"]!["prompt"]);
+        Assert.Equal("In a changeset", (string?)fields["tagline"]);
+    }
+
+    [Fact]
+    public async Task A_component_field_is_pruned_in_the_plan_that_renames_the_component_and_the_type_that_embeds_it()
+    {
+        EditedModel.Use(Older);
+        await using var older = await EditedModel.StartAsync();
+        var (id, tag, _) = await NoteAsync(older);
+
+        EditedModel.Use(m =>
+        {
+            Newer(m);
+            SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Remove(EditedModel.Field(m, "hero", "badge"));
+            EditedModel.RenameType(m, "note", "memo");
+            EditedModel.RenameType(m, "hero", "banner");
+        });
+        await using var host = await older.RestartAsync();
+        await SchemaPlanTests.ApplyAsync(host, allowDestructive: true);
+
+        foreach (var table in new[] { "published_documents", "draft_documents", "drafts" })
+        {
+            Assert.Equal(0, await HoldingAsync(host, id, table, "badge"));
+            Assert.Equal(0, await HoldingAsync(host, id, table, "hero"));
+        }
+        Assert.Empty((await host.Authoring.GetJson($"entries/{tag}/references")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray());
+        await AssertPurgedAsync(host, $"e:{id}");
+    }
+
+    [Fact]
+    public async Task Renaming_an_entry_type_alone_purges_the_responses_that_name_it()
+    {
+        EditedModel.Use(_ => { });
+        await using var older = await EditedModel.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(older);
+        var before = (await older.Query.GetJson($"entries/{root}?site=docs")).Expect(HttpStatusCode.OK);
+        Assert.Equal("author", (string?)before.Json["fields"]!["author"]!["type"]);
+
+        EditedModel.Use(m => EditedModel.RenameType(m, "author", "writer"));
+        await using var host = await older.RestartAsync();
+
+        // The article's response shows the author's type in its stub, and doesn't carry the author's own tag.
+        Assert.Equal("writer", (string?)(await host.Query.GetJson($"entries/{root}?site=docs")).Json["fields"]!["author"]!["type"]);
+        Assert.DoesNotContain($"e:{author}", before.Header("Cache-Tag")!);
+        await AssertPurgedAsync(host, "s:main", "s:docs", "r:docs:nb", "l:docs:author:en", "l:docs:writer:en");
+    }
+
+    [Fact]
+    public async Task A_route_pattern_changes_in_the_plan_that_renames_the_settings_it_is_mounted_by()
+    {
+        EditedModel.Use(m => SchemaPlanTests.Type(m, "story")["route"]!["tokens"] = new JsonArray("mount:settings:newsPage", "slug"));
+        await using var older = await EditedModel.StartAsync();
+        var root = await Routes.PageAsync(older, "home");
+        var news = await Routes.PageAsync(older, "news", root);
+        await Routes.SettingsAsync(older, news);
+        var story = await Entries.CreateAndPublishAsync(older, Routes.Story("hello"));
+        Assert.Equal(story, await Routes.EntryAtAsync(older, "/news/hello"));
+
+        // The settings come after the stories in the plan.
+        EditedModel.Use(m =>
+        {
+            EditedModel.RenameField(m, "settings", "newsPage", "storiesPage");
+            EditedModel.RenameType(m, "settings", "website");
+        });
+        await using var host = await older.RestartAsync();
+
+        Assert.Equal(story, await Routes.EntryAtAsync(host, "/news/2027/hello"));
+        Assert.Equal(("/news/2027/hello", 301), await Routes.RedirectAsync(host, "/news/hello"));
+    }
+
+    [Fact]
+    public async Task Drafted_pages_keep_their_routes_in_the_plan_that_renames_what_they_are_mounted_by()
+    {
+        EditedModel.Use(_ => { });
+        await using var older = await EditedModel.StartAsync();
+        var root = await Routes.PageAsync(older, "home");
+        await Routes.SettingsAsync(older, await Routes.PageAsync(older, "news", root));
+        var drafted = await Entries.CreateAsync(older, Routes.Story("drafted"));
+        // In the changeset, stories are mounted under another page.
+        var other = await Routes.PageAsync(older, "other", root);
+        var changeset = await Cs.CreateAsync(older);
+        var settings = (string)(await older.Authoring.GetJson("singletons/settings?site=main")).Expect(HttpStatusCode.OK).Json["id"]!;
+        (await Cs.PatchAsync(older, settings, changeset, new JsonObject { ["newsPage"] = other })).Expect(HttpStatusCode.OK);
+        var created = Routes.Story("created");
+        created["changeset"] = changeset;
+        var inChangeset = await Entries.CreateAsync(older, created);
+
+        // Both types' documents are projected again, the stories first in the plan.
+        EditedModel.Use(m =>
+        {
+            EditedModel.RenameField(m, "story", "heading", "headline");
+            EditedModel.RenameField(m, "settings", "newsPage", "storiesPage");
+            EditedModel.RenameType(m, "settings", "website");
+        });
+        await using var host = await older.RestartAsync();
+
+        foreach (var (token, entry, path) in new[]
+        {
+            (await PreviewTests.PreviewTokenAsync(host, "main", shared: true), drafted, "/news/2027/drafted"),
+            (await PreviewTests.PreviewTokenAsync(host, "main", shared: false, changeset), inChangeset, "/other/2027/created"),
+        })
+        {
+            Assert.Equal(entry, (string?)(await host.Query.GetJson($"sites/main/resolve?path={path}", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json["entry"]?["id"]);
+        }
+    }
+}
