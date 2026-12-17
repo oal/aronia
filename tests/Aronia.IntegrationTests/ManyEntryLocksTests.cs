@@ -2,8 +2,12 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
+using Aronia.Json;
+using Aronia.Media.NetVips;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
+using Aronia.Operations.Tokens;
+using Aronia.Plans;
 using Aronia.Postgres;
 using Aronia.Storage;
 using Aronia.Testing;
@@ -16,12 +20,12 @@ namespace Aronia.IntegrationTests;
 
 /// <summary>
 /// A Postgres server whose lock table is as small as Postgres allows, started for the first test that needs it: 40 connections of
-/// 10 locks, so a transaction takes the covering lock from 321 entries on, and the server runs out somewhere between 1,000 and 1,400.
+/// 10 locks, so a transaction takes the covering lock from 101 entries on, and the server runs out somewhere between 1,000 and 1,400.
 /// </summary>
 public sealed class SmallLockTable : IAsyncDisposable
 {
     /// <summary>The most entries a transaction locks one by one here (<see cref="PostgresContentStore.EntriesOneByOne"/>).</summary>
-    public const int OneByOne = 40 * 10 * 4 / 5;
+    public const int OneByOne = 40 * 10 / 4;
 
     private readonly Lazy<Task<AroniaPostgres>> _server = new(() => AroniaPostgres.StartAsync(new Dictionary<string, string>
     {
@@ -33,14 +37,21 @@ public sealed class SmallLockTable : IAsyncDisposable
         ["wal_level"] = "minimal",
     }));
 
-    internal async Task<AroniaTestHost> StartAsync() =>
-        await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), server: await _server.Value);
+    private readonly string _blobs = Path.Combine(Path.GetTempPath(), "aronia-locks-" + Guid.NewGuid().ToString("N"));
+
+    internal async Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null) =>
+        await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(_blobs).UseNetVips(),
+            configuration: configuration, server: await _server.Value);
 
     public async ValueTask DisposeAsync()
     {
         if (_server.IsValueCreated)
         {
             await (await _server.Value).DisposeAsync();
+        }
+        if (Directory.Exists(_blobs))
+        {
+            Directory.Delete(_blobs, recursive: true);
         }
     }
 }
@@ -97,16 +108,18 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
 
         // One by one, each has its lock, beside this transaction's share of the covering one.
         Assert.Equal((covering ? 1 : count + 1, covering), await HeldAsync(host));
-        // Another writer, of none of them, waits only for the covering lock.
-        await using var other = await BeginAsync(host);
-        var write = other.Content.LockEntryAsync(Guid.CreateVersion7(), Ct).AsTask();
-        if (covering)
+        // Another writer, of none of them, is kept out only by the covering lock: it gives up at once rather than wait on its
+        // connection (the executor runs its operation again).
+        await using (var other = await BeginAsync(host))
         {
-            await WaitingAsync(host);
-            Assert.False(write.IsCompleted);
-            await session.RollbackAsync(Ct);
+            if (covering)
+            {
+                await Assert.ThrowsAsync<EntriesBusyException>(async () => await other.Content.LockEntryAsync(Guid.CreateVersion7(), Ct));
+                await session.RollbackAsync(Ct);
+            }
         }
-        await write.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        await using var after = await BeginAsync(host);
+        await after.Content.LockEntryAsync(Guid.CreateVersion7(), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(20), Ct);
     }
 
     [Fact]
@@ -116,8 +129,8 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         await using var host = await server.StartAsync();
         await using var session = await BeginAsync(host);
         var ids = Ids(SmallLockTable.OneByOne + 1);
-        await session.Content.LockEntriesAsync(ids[..200], Ct);
-        await session.Content.LockEntriesAsync(ids[..^1], Ct); // the first 200 again, which count once
+        await session.Content.LockEntriesAsync(ids[..50], Ct);
+        await session.Content.LockEntriesAsync(ids[..^1], Ct); // the first 50 again, which count once
         Assert.Equal((SmallLockTable.OneByOne + 1, false), await HeldAsync(host));
 
         await session.Content.LockEntryAsync(ids[^1], Ct);
@@ -164,7 +177,10 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         Assert.Equal(0, await DeadlocksAsync(host));
     }
 
-    /// <summary>Writers that hold their entries finish first, and take more of them while the covering lock is waited for.</summary>
+    /// <summary>
+    /// Writers that hold their entries finish first, and take more of them while the covering lock is waited for. A new one
+    /// gives up meanwhile, so the waiting transaction isn't kept waiting by writers that came after it.
+    /// </summary>
     [Fact]
     public async Task A_transaction_over_many_entries_waits_for_the_writers_before_it()
     {
@@ -177,6 +193,10 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         await WaitingAsync(host);
 
         await one.Content.LockEntriesAsync(Ids(50), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        await using (var late = await BeginAsync(host))
+        {
+            await Assert.ThrowsAsync<EntriesBusyException>(async () => await late.Content.LockEntryAsync(Guid.CreateVersion7(), Ct));
+        }
 
         Assert.False(waiting.IsCompleted);
         await one.RollbackAsync(Ct);
@@ -311,7 +331,7 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         }
 
         var publish = host.ExecuteAsync(new PublishChangeset { Changeset = changeset.Id });
-        var editors = await Task.WhenAll(Enumerable.Range(0, 4).Select(e => EditAsync(host, pages[(e * 80)..(e * 80 + 11)], "tagline", publish)));
+        var editors = await Task.WhenAll(Enumerable.Range(0, 4).Select(e => EditAsync(host, pages[(e * 30)..(e * 30 + 11)], "tagline", publish)));
         await publish;
 
         await SavedAsync(host, editors, "tagline");
@@ -358,6 +378,146 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         Assert.Equal(0, await DeadlocksAsync(host));
     }
 
+    /// <summary>
+    /// While a transaction holds every entry, saves of other entries wait without a pooled connection: more of them than the
+    /// pool has for operations leave reads that need one (a file, a token not yet cached, the admin's reads) unharmed. On the
+    /// shared server: two dozen writers at once would fill the small one's lock table with their tables' locks.
+    /// </summary>
+    [Fact]
+    public async Task Saves_waiting_for_every_entry_leave_the_connections_to_reads()
+    {
+        SkipOnSqlite();
+        var blobs = Path.Combine(Path.GetTempPath(), "aronia-locks-" + Guid.NewGuid().ToString("N"));
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(blobs).UseNetVips());
+        var oneByOne = (int)await Database.ScalarAsync(host, $"SELECT {PostgresContentStore.EntriesOneByOne}");
+        var root = await Routes.PageAsync(host, "home");
+        var pages = await CopiesAsync(host, await Routes.PageAsync(host, "leaflet", root), "leaflet", 24);
+        var sha = (string)(await MediaTests.UploadAsync(host, MediaTests.Jpeg(64, 48), "Dot.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!["sha256"]!;
+        var asset = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "image", ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["alt"] = "A dot" } });
+        var read = (await host.ExecuteAsync(new CreateToken { Name = "Front end", Kind = "read", Site = "main" })).Secret;
+
+        await using var bulk = await BeginAsync(host);
+        await bulk.Content.LockEntriesAsync(Ids(oneByOne + 1), Ct);
+        Assert.True((await HeldAsync(host)).Covering);
+        var saves = pages.Select(page => host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["tagline"] = $"Saved {page}" } })).ToList();
+        await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+
+        var started = Stopwatch.GetTimestamp();
+        (await host.Query.GetAsync(new Uri($"assets/{asset}/Dot.jpg?v={sha[..12]}", UriKind.Relative), Ct)).EnsureSuccessStatusCode();
+        (await host.Query.GetJson($"entries/{root}?site=main", r => r.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", read))).Expect(HttpStatusCode.OK);
+        (await host.Authoring.GetJson($"entries/{pages[0]}")).Expect(HttpStatusCode.OK);
+        Assert.True(Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(5), $"The reads took {Stopwatch.GetElapsedTime(started)}.");
+        Assert.DoesNotContain(saves, s => s.IsCompleted);
+
+        await bulk.RollbackAsync(Ct);
+        foreach (var save in saves)
+        {
+            (await save).Expect(HttpStatusCode.OK);
+        }
+        foreach (var page in pages)
+        {
+            Assert.Equal($"Saved {page}", (string?)(await host.Authoring.GetJson($"entries/{page}")).Expect(HttpStatusCode.OK).Json["fields"]!["tagline"]);
+        }
+        Directory.Delete(blobs, recursive: true);
+    }
+
+    [Fact]
+    public async Task A_save_that_waits_too_long_for_every_entry_is_a_problem_that_says_to_retry()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync(new Dictionary<string, string?> { ["Aronia:Storage:EntriesWait"] = "00:00:01" });
+        var page = await Routes.PageAsync(host, "home");
+        await using (var bulk = await BeginAsync(host))
+        {
+            await bulk.Content.LockEntriesAsync(Ids(SmallLockTable.OneByOne + 1), Ct);
+            var refused = await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "Later" } });
+            refused.Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "entriesBusy");
+            Assert.Equal("5", refused.Header("Retry-After"));
+        }
+        (await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "Now" } })).Expect(HttpStatusCode.OK);
+    }
+
+    private static JsonObject AuthorsPlan(string prefix, int count) => new()
+    {
+        ["plan"] = System.Text.Json.JsonSerializer.SerializeToNode(new PlanDocument
+        {
+            Namespace = Guid.NewGuid(),
+            Changeset = new PlanChangeset { Title = "Authors " + prefix },
+            Steps = [.. Enumerable.Range(0, count).Select(i => new PlanStep { Create = "author", Key = $"{prefix}{i}", Fields = new JsonObject { ["name"] = $"Author {prefix}{i}" } })],
+            Publish = true,
+        }, AroniaJson.Context.PlanDocument),
+    };
+
+    /// <summary>Applies small plans that publish, one after another, until the work is done, and answers how many.</summary>
+    private static async Task<int> PlansAsync(AroniaTestHost host, string loop, Task work)
+    {
+        var n = 0;
+        do
+        {
+            (await host.Authoring.PostJson("plans/apply", AuthorsPlan($"{loop}-{n++}-", 2))).Expect(HttpStatusCode.OK);
+        }
+        while (!work.IsCompleted);
+        return n;
+    }
+
+    /// <summary>
+    /// A plan that publishes takes the publish lock before its entries, as a publish does: otherwise a small one holding its
+    /// share of the covering lock waits for the publish lock while a large publish holding that waits for the covering lock.
+    /// </summary>
+    [Fact]
+    public async Task Plans_that_publish_beside_a_publish_of_many_entries_dont_deadlock()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var pages = await CopiesAsync(host, await Routes.PageAsync(host, "leaflet", root), "leaflet", SmallLockTable.OneByOne + 30);
+        var deadlocks = await DeadlocksAsync(host);
+        for (var round = 0; round < 3; round++)
+        {
+            var changeset = await host.ExecuteAsync(new CreateChangeset { Title = $"Many {round}" });
+            foreach (var page in pages)
+            {
+                await host.ExecuteAsync(new UpdateEntry { Entry = page, Changeset = changeset.Id, Set = new JsonObject { ["summary"] = $"Round {round}" } });
+            }
+
+            var publish = host.ExecuteAsync(new PublishChangeset { Changeset = changeset.Id });
+            var plans = await Task.WhenAll(PlansAsync(host, $"a{round}", publish), PlansAsync(host, $"b{round}", publish));
+            await publish;
+            Assert.All(plans, n => Assert.True(n > 0));
+        }
+
+        Assert.Equal(deadlocks, await DeadlocksAsync(host));
+    }
+
+    /// <summary>The other way around: a plan over many entries that publishes, beside saves and publishes of single entries.</summary>
+    [Fact]
+    public async Task A_plan_of_many_entries_that_publishes_beside_single_publishes_doesnt_deadlock()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var pages = await CopiesAsync(host, await Routes.PageAsync(host, "leaflet", root), "leaflet", 4);
+        var deadlocks = await DeadlocksAsync(host);
+        for (var round = 0; round < 3; round++)
+        {
+            var plan = host.Authoring.PostJson("plans/apply", AuthorsPlan($"many{round}-", SmallLockTable.OneByOne + 30));
+            var editors = await Task.WhenAll(pages.Select(async page =>
+            {
+                var n = 0;
+                do
+                {
+                    (await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["summary"] = $"Round {round} {n++}" } })).Expect(HttpStatusCode.OK);
+                    await Routes.PublishAsync(host, page.ToString());
+                }
+                while (!plan.IsCompleted);
+                return n;
+            }));
+            (await plan).Expect(HttpStatusCode.OK);
+        }
+
+        Assert.Equal(deadlocks, await DeadlocksAsync(host));
+    }
+
     [Fact]
     public async Task A_full_lock_table_is_a_problem_that_names_the_setting()
     {
@@ -374,6 +534,9 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
             var problem = refused.Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "lockTableFull");
             Assert.Contains("max_locks_per_transaction", (string?)problem["detail"]);
             Assert.Contains("max_locks_per_transaction", (string?)problem["hint"]);
+            // Now, not when the server notices the connection is gone: the next test shares the server.
+            await using var unlock = new NpgsqlCommand("SELECT pg_advisory_unlock_all()", other);
+            await unlock.ExecuteNonQueryAsync(Ct);
         }
         (await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "Room" } })).Expect(HttpStatusCode.OK);
     }

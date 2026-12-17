@@ -9,8 +9,23 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     private readonly long _publishLockKey = Migrator.LockKey("aronia:publish:" + schema);
     private readonly string _lockPrefix = "aronia:" + schema + ":";
 
-    public async ValueTask AcquirePublishLockAsync(CancellationToken ct) =>
+    private bool _holdsPublish;
+
+    public async ValueTask AcquirePublishLockAsync(CancellationToken ct)
+    {
+        if (_holdsPublish)
+        {
+            return;
+        }
+        if (_heldEntries.Count > 0)
+        {
+            // An entry's holder waiting for the publish lock while a publish waits for the entry, or for every entry (the
+            // covering lock), is a deadlock (ADR 0022's order).
+            throw new InvalidOperationException("The publish lock was asked for after entry locks; take it before them (ADR 0022).");
+        }
+        _holdsPublish = true;
         await ExecuteAsync($"SELECT pg_advisory_xact_lock({_publishLockKey})", ct).ConfigureAwait(false);
+    }
 
     public void DeferWrites(bool defer = true) => Writes.Deferring = defer;
 
@@ -179,19 +194,23 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     /// </summary>
     private bool _coversEntries;
 
+    /// <summary>Whether this transaction holds a share of the covering lock, which it then never asks for again.</summary>
+    private bool _sharesEntries;
+
     /// <summary>
     /// A transaction that holds no more entry locks than this takes them without asking what the server's lock table
     /// holds: no server's is so small.
     /// </summary>
-    internal const int AlwaysOneByOne = 100;
+    internal const int AlwaysOneByOne = 64;
 
     /// <summary>
-    /// How many entries one transaction locks one by one before it takes the covering lock instead: four fifths of the locks
-    /// the server makes room for (max_locks_per_transaction for each connection and prepared transaction). Postgres takes
-    /// about twice as many before it runs out, so the rest is there for everyone else.
+    /// How many entries one transaction locks one by one before it takes the covering lock instead: a quarter of the locks
+    /// the server makes room for (max_locks_per_transaction for each connection and prepared transaction). The table is the
+    /// server's, not the transaction's: Postgres takes about twice that room before it runs out, so even several such
+    /// transactions at once leave most of it to everyone else.
     /// </summary>
     internal const string EntriesOneByOne =
-        "current_setting('max_locks_per_transaction')::bigint * (current_setting('max_connections')::bigint + current_setting('max_prepared_transactions')::bigint) * 4 / 5";
+        "current_setting('max_locks_per_transaction')::bigint * (current_setting('max_connections')::bigint + current_setting('max_prepared_transactions')::bigint) / 4";
 
     /// <summary>The advisory lock every writer of entries shares, and a transaction over very many entries takes exclusively.</summary>
     internal static long EntriesLockKey(string lockPrefix) => Migrator.LockKey(lockPrefix + "entries");
@@ -214,16 +233,19 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         }
         // The covering lock comes after the entries' own, in the same statement: a writer that waits for an entry's lock
         // then doesn't hold the covering one, which the entry's holder may be about to take exclusively (a page's move locks
-        // the page, then its subtree). Taking it again is a no-op.
+        // the page, then its subtree). A share is only tried for: while a transaction over very many entries has the covering
+        // lock, or waits for it, a writer doesn't wait on a pooled connection but gives it back (EntriesBusyException), and the
+        // executor runs the operation again once it can.
         const string Each = "(SELECT count(pg_advisory_xact_lock(k)) FROM (SELECT k FROM unnest($1::bigint[]) WITH ORDINALITY AS t(k, n) ORDER BY n) s)";
+        var share = _sharesEntries ? "true" : "pg_try_advisory_xact_lock_shared($2)";
         var sql = (held + wanted.Count, wanted.Count) switch
         {
             // Most writes: the plain call, which Postgres plans in a third of the time.
-            ( <= AlwaysOneByOne, 1) => "SELECT pg_current_xact_id_if_assigned() IS NOT NULL, false, pg_advisory_xact_lock($1[1]), pg_advisory_xact_lock_shared($2)",
-            ( <= AlwaysOneByOne, _) => $"SELECT pg_current_xact_id_if_assigned() IS NOT NULL, false, {Each}, pg_advisory_xact_lock_shared($2)",
+            ( <= AlwaysOneByOne, 1) => $"SELECT pg_current_xact_id_if_assigned() IS NOT NULL, false, pg_advisory_xact_lock($1[1]), {share}",
+            ( <= AlwaysOneByOne, _) => $"SELECT pg_current_xact_id_if_assigned() IS NOT NULL, false, {Each}, {share}",
             _ => $"""
                 SELECT pg_current_xact_id_if_assigned() IS NOT NULL, c.covers, CASE WHEN NOT c.covers THEN {Each} END,
-                       CASE WHEN c.covers THEN pg_advisory_xact_lock($2) ELSE pg_advisory_xact_lock_shared($2) END
+                       CASE WHEN c.covers THEN (SELECT true FROM (SELECT pg_advisory_xact_lock($2)) x) ELSE {share} END
                 FROM (SELECT {held + wanted.Count} > {EntriesOneByOne} AS covers) c
                 """,
         };
@@ -237,6 +259,11 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             throw new InvalidOperationException("Entry locks were taken after the transaction's first write; take them before any write (ADR 0022).");
         }
         _coversEntries = reader.GetBoolean(1);
+        if (!_coversEntries && !reader.GetBoolean(3))
+        {
+            throw new EntriesBusyException();
+        }
+        _sharesEntries = true;
     }
 
     private readonly HashSet<string> _heldPlacements = new(StringComparer.Ordinal);

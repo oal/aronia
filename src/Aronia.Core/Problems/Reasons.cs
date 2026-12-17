@@ -376,6 +376,9 @@ public enum UnavailableReason
     /// <summary>The database had no room for another lock (Postgres' <c>max_locks_per_transaction</c>).</summary>
     LockTableFull,
 
+    /// <summary>Another operation writes very many entries and holds every entry's lock, longer than a write waits for it.</summary>
+    EntriesBusy,
+
     /// <summary>The blob store didn't take a file (a folder that isn't writable, a bucket or container out of reach).</summary>
     BlobStoreUnavailable,
 
@@ -459,6 +462,12 @@ public static class Fail
         Unavailable(UnavailableReason.LockTableFull,
             "The database has no room for more locks: Postgres' lock table is full, and its size follows max_locks_per_transaction. Nothing was changed.",
             "Try again when less is running. If it happens again, raise max_locks_per_transaction (64 by default) on the Postgres server and restart it.");
+
+    /// <summary>A write waited too long for an operation over very many entries (<see cref="Storage.IStorage.IsEntriesBusy"/>).</summary>
+    public static ProblemException EntriesBusy() =>
+        Unavailable(UnavailableReason.EntriesBusy,
+            "Another operation is writing very many entries at once (a schema plan, a large publish, a move of a large section), and every entry waits for it. Nothing was changed.",
+            "Try again when it is done (Retry-After). Raising max_locks_per_transaction on the Postgres server lets larger operations run beside other writes.");
 
     private static ProblemException Create(
         ProblemCode code, string reason, string title, string detail, string? hint,

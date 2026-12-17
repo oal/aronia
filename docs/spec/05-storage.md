@@ -206,8 +206,8 @@ request's time, so preview reads of an unchanged stack agree and sort by `update
   first (serialising the agent's first writes), looks again, and only then locks the entry and creates the changeset,
   so a concurrent first write finds the new changeset and locks it in the usual order. The
   scheduled-publishing worker takes the publish lock, then locks the first due changeset and reads it again.
-- **Very many entries.** Every transaction that locks entries also takes, in the same statement, a share of one lock that covers them all. One
-  that comes to more entries than Postgres' lock table has room for takes that lock exclusively instead of one per entry
+- **Very many entries.** Every transaction that locks entries also tries for, in the same statement, a share of one lock that covers them all, and
+  without one gives up and runs again later. One that comes to more entries than a quarter of Postgres' lock table takes that lock exclusively instead of one per entry
   ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#many-entries-179),
   [what it means for a deploy](02-architecture.md#very-many-entries-at-once)).
 - **A user's access (M8-B1).** Every write a user makes through the operation executor first takes a shared advisory

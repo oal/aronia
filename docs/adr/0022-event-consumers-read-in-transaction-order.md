@@ -55,8 +55,9 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    it takes them), and the reset takes no advisory lock after them.
 2. The publish lock (advisory), then the changeset lock (advisory; shared for a write into it, exclusive to publish,
    schedule or review it), then entry locks in id order (advisory, before the first write), and after them, in the same
-   statement, a share of the **covering lock** (advisory, `entries`). A transaction over very many entries takes the covering
-   lock exclusively instead of a lock per entry ([below](#many-entries-179)).
+   statement, a share of the **covering lock** (advisory, `entries`), which it only tries for. A transaction over very many entries takes the covering
+   lock exclusively instead of a lock per entry ([below](#many-entries-179)). Whatever publishes takes the publish lock before its
+   entries, a plan with `publish: true` included; the Postgres store refuses the publish lock after entry locks.
    After the entry locks, and still before the first write, a write that chooses a tree page's sort key takes the
    placement lock (advisory, exclusive, M14-A3) of the parent's children in that site and layer (`place:{site}:{layer}:{parent}`,
    the layer a changeset or the shared draft): `entries.create`, `entries.move` (and its recorded form),
@@ -120,37 +121,50 @@ Postgres keeps every advisory lock in one table in shared memory, whose size fol
 it answers `out of shared memory`. A lock per entry runs out there. A schema plan that recomputes the routes of 40,000 pages did.
 
 So there is one more lock, which covers every entry. Whoever locks entries takes a share of it, and a transaction that comes to
-more entries than the server has room for takes it exclusively and no more entry locks. It then holds every entry: it waited for
-each writer that had its share, and each later one waits for it. The number is four fifths of the size above (5,120 with the default
-settings), counted over the whole transaction, not per call. Raising `max_locks_per_transaction` therefore raises it, and lets larger
-operations run beside the editors of other entries.
+more entries than a quarter of that size (1,600 with the default settings, counted over the whole transaction, not per call)
+takes it exclusively and no more entry locks. It then holds every entry: it waited for each writer that had its share, and
+no later one gets a share until it is done. A quarter, because the table is the server's, not the transaction's: several such
+transactions at once, and everyone else's locks, still fit. Raising `max_locks_per_transaction` raises the number, and lets
+larger operations run beside the writers of other entries.
 
+- **Writers try for their share, and don't wait for it.** While a transaction holds the covering lock exclusively, or waits for it, a
+  writer that finds no share gives up its transaction at once, and the executor runs the operation again after a short pause, without
+  a connection meanwhile, for up to `Aronia:Storage:EntriesWait` (30 seconds), then answers `unavailable`/`entriesBusy` with
+  `Retry-After`. A writer waiting on a pooled connection would leave reads that need one (files, tokens, the admin's reads) none,
+  once more writers wait than the pool has connections for operations. The scheduled publisher leaves its changeset for the next tick.
 - **The order within the statement is entry locks, then the covering lock.** A publish locks its page, then perhaps its
-  thousands of descendants. A writer waiting for that page must not hold a share meanwhile, or the two wait for each other. With the
-  covering lock first, that happened whenever someone saved a page while its section was published.
-- **Deadlocks.** A transaction that takes the covering lock at once, before any entry lock, waits for the holders of shares and has
-  nothing they still want: they took their changeset and user locks before their entries. So it closes no cycle. One that locked a few entries first
-  (a page, then its descendants) can have an entry that a writer with a share asks for in a later statement of its own. Postgres finds that after
-  `deadlock_timeout` (a second) and the executor runs the loser again, as for the deadlocks named at the end of the lock order. Two transactions
-  that both hold a share and both want the lock exclusively would deadlock too. Changes to published state can't, since they hold the publish
-  lock, and the others (a review, an abandon, a plan of drafts) ask for all their entries in one statement.
+  thousands of descendants. A writer waiting for that page must not hold a share meanwhile, or the two wait for each other. So the
+  writers of the entries the transaction locked one by one before it took the covering lock do wait for it, on their connections:
+  a page and the few around it, not every writer.
+- **Deadlocks.** A writer that holds a share waits for nothing that comes after it but the publish lock, and only if it took that lock
+  out of order. Whatever publishes takes the publish lock first, plans with `publish: true` too (they took it only in their last step,
+  so a small plan holding its share waited for it while a large publish holding it waited for the covering lock). The store refuses
+  the publish lock after entry locks, so a new path can't bring that back. A transaction that takes the covering lock at once waits
+  only for holders of shares, which then wait for nothing it holds. One that locked a few entries first (a page, then its descendants)
+  can have an entry a writer with a share asks for in a later statement of its own. Postgres finds that after `deadlock_timeout`
+  (a second) and the executor runs the loser again, as for the deadlocks named at the end of the lock order. Two transactions that both
+  hold a share and both want the lock exclusively would deadlock too: publishes can't, since they hold the publish lock, and the others
+  (a review, an abandon, a plan of drafts) ask for all their entries in one statement.
 - **Event order holds.** The covering lock is advisory and comes before the first write, as the entry locks do, so it assigns no
   transaction id. Once a transaction holds it exclusively, no entry lock it asks for can wait, so one asked for after its first
   write is fine.
-- **An ordinary write pays no round trip**, only one more lock in the same statement. It waits for nobody until someone wants the lock
-  exclusively. From then until that transaction ends, every save waits, whatever entry it is for, instead of only saves of
-  the entries it touches. Reads take no such lock.
+- **An ordinary write pays no round trip**, only one more lock in the same statement. From the moment a transaction wants the lock
+  exclusively until it ends, every write that locks an existing entry (a save, a publish, a move, a write into a changeset; their dry runs
+  too) waits for it instead of only those of the entries it touches. Creating an entry locks no existing one, and reads take no such lock.
+  Before this, an operation between 1,600 and about 14,000 entries kept only the writers of its own entries waiting; now it keeps all of them.
 - **Other locks stay few.** Changeset and user locks are a handful per transaction, placement locks one per parent a chunk of a plan
   (500 steps) places pages under, and row locks aren't in the table.
 - **A full table is a typed problem** all the same (`unavailable`/`lockTableFull`, naming the setting), since other databases and
   applications share the server's table.
 
 **Beside an older version.** A version of Aronia from before this takes no share, so it doesn't see an exclusive covering lock, and while both
-run (a rolling deploy) one of its draft saves can land in the middle of an operation over very many entries. The save, or what
-the operation did to that draft, can be lost. Publishes can't, since both versions take the publish lock. Nor can anything up to
-the number above, for which both versions take a lock per entry; and over about twice that, the older version failed outright. Nothing the new version does can
-close the rest: the older one has read the entry before it writes anything that could be refused. So the rule is the operator's: let every host
-run the new version before a deploy changes the model of a site that large ([02](../spec/02-architecture.md#very-many-entries-at-once)).
+run (a rolling deploy) one of its draft saves can land in the middle of any operation over the number above: a schema plan, the publish of a
+large changeset, a move of a large section. The save, or what the operation did to that draft, can be lost. Publishes can't, since both
+versions take the publish lock. Nor can anything up to the number above, for which both versions take a lock per entry; and over about
+14,000 entries the older version failed outright. Nothing the new version does can close the rest: the older one has read the entry before
+it writes anything that could be refused. So the rule is the operator's: on a site this large, run no such operation until every host runs
+the new version, and deploy a model change that rewrites so many entries only after that
+([02](../spec/02-architecture.md#very-many-entries-at-once)).
 
 Considered instead:
 
@@ -161,3 +175,5 @@ Considered instead:
 - **One lock per bucket of entries** (by a hash of the id). Bulk operations would take every bucket, and writers of unrelated
   entries would wait for each other always, not only beside a bulk operation.
 - **Lock the entries' rows.** Rows need no room in shared memory, but a row lock assigns a transaction id, which event order can't have.
+- **Writers that wait for their share**, on their connections, as the first version of this did. Reads that need a connection for
+  operations then waited as long, and answered 503 once the pool's wait ran out.

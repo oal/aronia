@@ -96,6 +96,7 @@ public sealed partial class OperationExecutor(
         CancellationToken cancellationToken)
     {
         var access = (Access.AccessOptions)services.GetService(typeof(Access.AccessOptions))!;
+        var busy = new EntriesBusy(logger, (services.GetService(typeof(StorageOptions)) as StorageOptions)?.EntriesWait ?? TimeSpan.FromSeconds(30));
         for (var attempt = 1; ; attempt++)
         {
             try
@@ -149,6 +150,12 @@ public sealed partial class OperationExecutor(
             {
                 LogRetrying(logger, operation.Name, attempt);
                 await Task.Delay(TimeSpan.FromMilliseconds((10 << attempt) + Random.Shared.Next(10)), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not ProblemException && storage.IsEntriesBusy(ex))
+            {
+                // Not a deadlock, so not an attempt.
+                attempt--;
+                await busy.WaitAsync(operation.Name, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not ProblemException && storage.IsOutOfLocks(ex))
             {
@@ -305,6 +312,7 @@ public sealed partial class OperationExecutor(
 
         // Deadlocks and serialization failures roll the transaction back; the operation runs again from the start,
         // with a short randomised backoff (docs/spec/05-storage.md#transactions-and-concurrency).
+        var busy = new EntriesBusy(logger, (services.GetService(typeof(StorageOptions)) as StorageOptions)?.EntriesWait ?? TimeSpan.FromSeconds(30));
         for (var attempt = 1; ; attempt++)
         {
             try
@@ -316,6 +324,12 @@ public sealed partial class OperationExecutor(
                 LogRetrying(logger, operation.Name, attempt);
                 // Not on the TimeProvider: a test's fake clock would never let the retry run.
                 await Task.Delay(TimeSpan.FromMilliseconds((10 << attempt) + Random.Shared.Next(10)), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not ProblemException && storage.IsEntriesBusy(ex))
+            {
+                // Not a deadlock, so not an attempt.
+                attempt--;
+                await busy.WaitAsync(operation.Name, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not ProblemException && storage.IsOutOfLocks(ex))
             {
@@ -570,6 +584,32 @@ public sealed partial class OperationExecutor(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Retrying {Operation} after a deadlock or serialization failure (attempt {Attempt})")]
     private static partial void LogRetrying(ILogger logger, string operation, int attempt);
+
+    /// <summary>
+    /// An operation's wait for another that holds every entry's lock (ADR 0022's <i>Many entries</i>): its transaction was
+    /// rolled back, so it waits without a connection, a little longer each time, and answers <c>entriesBusy</c> after
+    /// <see cref="StorageOptions.EntriesWait"/>.
+    /// </summary>
+    private sealed class EntriesBusy(ILogger logger, TimeSpan limit)
+    {
+        private long? _since;
+        private int _tries;
+
+        public Task WaitAsync(string operation, CancellationToken cancellationToken)
+        {
+            _since ??= Stopwatch.GetTimestamp();
+            if (Stopwatch.GetElapsedTime(_since.Value) >= limit)
+            {
+                LogEntriesBusy(logger, operation);
+                throw Fail.EntriesBusy();
+            }
+            // Not on the TimeProvider, as the retries above.
+            return Task.Delay(TimeSpan.FromMilliseconds(Math.Min(20 << Math.Min(_tries++, 5), 500) + Random.Shared.Next(20)), cancellationToken);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation} gave up waiting for an operation over very many entries (entriesBusy)")]
+    private static partial void LogEntriesBusy(ILogger logger, string operation);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "{Operation} was rolled back: the database has no room for more locks (max_locks_per_transaction on the Postgres server)")]
     private static partial void LogOutOfLocks(ILogger logger, Exception exception, string operation);

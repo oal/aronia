@@ -81,6 +81,13 @@ public interface IStorage
     /// transaction failed whole; surfaces answer <c>unavailable</c>/<c>lockTableFull</c> (<see cref="Problems.Fail.LockTableFull"/>).
     /// </summary>
     bool IsOutOfLocks(Exception exception) => false;
+
+    /// <summary>
+    /// Whether an exception is a transaction given up because another one writes very many entries and holds every entry's
+    /// lock (ADR 0022's <i>Many entries</i>). Nothing was written; the operation runs again once it can, without holding a
+    /// connection meanwhile.
+    /// </summary>
+    bool IsEntriesBusy(Exception exception) => false;
 }
 
 /// <summary>One transaction. Disposing a session that wasn't committed rolls it back.</summary>

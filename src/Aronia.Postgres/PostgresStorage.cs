@@ -181,6 +181,18 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
         return false;
     }
 
+    public bool IsEntriesBusy(Exception exception)
+    {
+        for (var ex = exception; ex is not null; ex = ex.InnerException)
+        {
+            if (ex is EntriesBusyException)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public bool IsOutOfLocks(Exception exception)
     {
         for (var ex = exception; ex is not null; ex = ex.InnerException)

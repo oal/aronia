@@ -44497,6 +44497,7 @@
               "emailUnavailable",
               "embeddingsUnavailable",
               "endpoint",
+              "entriesBusy",
               "entry",
               "entryDeleted",
               "entryExists",
@@ -45444,6 +45445,12 @@
             "reason": "lockTableFull",
             "description": "The database had no room for another lock, so the operation was rolled back.",
             "hint": "Try again when less is running; if it happens again, raise max_locks_per_transaction on the Postgres server and restart it."
+          },
+          {
+            "code": "unavailable",
+            "reason": "entriesBusy",
+            "description": "Another operation was writing very many entries at once and held every entry's lock for longer than a write waits. Nothing was changed.",
+            "hint": "Try again when it is done (Retry-After); raising max_locks_per_transaction on the Postgres server lets larger operations run beside other writes."
           },
           {
             "code": "unavailable",
