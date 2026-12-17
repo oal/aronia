@@ -6,7 +6,7 @@ namespace Aronia.Content;
 
 /// <summary>
 /// Helpers for published reads. The query engine (<see cref="Aronia.Query.QueryEngine"/>) shapes documents; this serves
-/// renamed fields under their earlier keys too.
+/// renamed fields under their earlier keys too, and leaves out what an older model doesn't know.
 /// </summary>
 public static class PublishedReads
 {
@@ -33,6 +33,73 @@ public static class PublishedReads
             {
                 fields[earlier] = fields[field.Key]?.DeepClone();
             }
+        }
+    }
+
+    /// <summary>
+    /// Leaves out what <paramref name="values"/> hold at any depth that this model doesn't know (the applied one is newer,
+    /// docs/spec/04-schema.md#applying-plans): fields of components and plain objects, and every field of a component
+    /// whose type is new. Values under a key that a field here is read from stay.
+    /// </summary>
+    internal static void DropUnknown(ContentSchema schema, IFieldSet set, JsonObject values)
+    {
+        foreach (var field in set.Fields)
+        {
+            switch (field.Kind)
+            {
+                case FieldKind.Object when values[field.Key] is JsonObject obj && field.Object is { } objectType:
+                    Known(objectType, obj);
+                    break;
+                case FieldKind.Objects when values[field.Key] is JsonArray items && field.Object is { } itemType:
+                    foreach (var item in items.OfType<JsonObject>())
+                    {
+                        if (item["fields"] is JsonObject itemFields)
+                        {
+                            Known(itemType, itemFields);
+                        }
+                    }
+                    break;
+                case FieldKind.Component when values[field.Key] is JsonObject component:
+                    Component(component);
+                    break;
+                case FieldKind.Components when values[field.Key] is JsonArray components:
+                    foreach (var component in components.OfType<JsonObject>())
+                    {
+                        Component(component);
+                    }
+                    break;
+                case FieldKind.RichText when values[field.Key] is JsonObject doc:
+                    foreach (var (attrs, _, _) in ValueWalker.RichTextComponents(doc, ""))
+                    {
+                        Component(attrs);
+                    }
+                    break;
+            }
+        }
+
+        void Component(JsonObject component)
+        {
+            if (component["fields"] is not JsonObject fields)
+            {
+                return;
+            }
+            if ((string?)(component["componentType"] ?? component["type"]) is { } key && schema.FindTypeOrAlias(key) is { } type)
+            {
+                Known(type, fields);
+            }
+            else
+            {
+                fields.Clear();
+            }
+        }
+
+        void Known(IFieldSet inner, JsonObject fields)
+        {
+            foreach (var key in fields.Select(p => p.Key).Where(k => inner.FindField(k) is null && !inner.Fields.Any(f => f.ReadKeys.Contains(k))).ToList())
+            {
+                fields.Remove(key);
+            }
+            DropUnknown(schema, inner, fields);
         }
     }
 

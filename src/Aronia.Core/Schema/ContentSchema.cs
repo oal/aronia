@@ -58,9 +58,17 @@ public sealed class FieldSchema
 
     /// <summary>
     /// Who reads the field on the Query API (M20-B, docs/spec/09-security.md#visibility), or null for every reader. A
-    /// reader it doesn't admit gets the entry without the field (<see cref="Admits"/>).
+    /// reader it doesn't admit gets the entry without the field (<see cref="Admits"/>). On a host running an older model
+    /// than the applied one, a reader must be admitted by both models (<see cref="ContentSchema.Follow"/>).
     /// </summary>
-    public Content.VisibilityRule? Visibility { get; }
+    public Content.VisibilityRule? Visibility { get; private set; }
+
+    /// <summary>The visibility this manifest declares, whatever model the database has applied: what a schema plan compares.</summary>
+    internal Content.VisibilityRule? DeclaredVisibility { get; }
+
+    /// <summary>Takes in who reads the field in the applied model: the visibilities of the fields there that hold its values.</summary>
+    internal void FollowVisibility(IEnumerable<Content.VisibilityRule> applied) =>
+        Visibility = applied.Aggregate(DeclaredVisibility, (rule, other) => rule?.And(other) ?? other);
 
     /// <summary>
     /// Whether a Query API reader gets the field: every reader when it has no visibility; never with <c>nobody</c> (a
@@ -77,7 +85,8 @@ public sealed class FieldSchema
         Manifest = field;
         Key = field.Key;
         Owner = owner;
-        Visibility = field.Visibility is { Count: > 0 } names ? Content.VisibilityRule.Of(names) : null;
+        DeclaredVisibility = field.Visibility is { Count: > 0 } names ? Content.VisibilityRule.Of(names) : null;
+        Visibility = DeclaredVisibility;
         Kind = field.Kind switch
         {
             "text" => FieldKind.Text,
@@ -602,6 +611,22 @@ public sealed class ContentTypeSchema : IFieldSet
 
     private IReadOnlyList<string>? _titleFields;
 
+    /// <summary>
+    /// Takes in who reads each field (and computed value) in the applied model's type. A field there holds values this
+    /// model's field reads when either has the other's key, now or earlier. Null: this
+    /// model is the applied one, or the applied one has no such type.
+    /// </summary>
+    internal void FollowVisibility(ContentTypeSchema? applied)
+    {
+        foreach (var field in Fields.Concat(Computed))
+        {
+            field.FollowVisibility((applied?.Fields ?? [])
+                .Where(f => f.Key == field.Key || f.EarlierKeys.Contains(field.Key) || field.EarlierKeys.Contains(f.Key))
+                .Select(f => f.DeclaredVisibility).OfType<Content.VisibilityRule>());
+        }
+        _titleFields = null;
+    }
+
     public IReadOnlyList<FieldSchema> Fields { get; }
 
     /// <summary>Values computed from the fields when an entry is published (<c>[Computed]</c>), returned with them.</summary>
@@ -845,6 +870,46 @@ public sealed class ContentSchema
         }
         _typeAliases = TypeAliases(history);
         History = history;
+    }
+
+    /// <summary>
+    /// Reads by the applied model too, on a host whose own is older: values the newer model stores under a renamed field's
+    /// new key read as this one's field (an entry type's and a component type's, of any kind), and a reader gets a field
+    /// when both models admit them. <paramref name="since"/> is the plan from this model to the applied one. Everything is
+    /// set each time, as a site-only host follows one newer model after another; <see cref="Unfollow"/> ends it.
+    /// </summary>
+    internal void Follow(ContentSchema applied, SchemaPlan since)
+    {
+        var newer = new Dictionary<(string Type, string Field), string>();
+        foreach (var rename in since.Steps.Where(s => s.RenamesField))
+        {
+            newer[(rename.Type!, rename.From!)] = rename.Field!;
+        }
+        // Visibility first, then the keys a field is read from.
+        foreach (var type in Types)
+        {
+            type.FollowVisibility(applied.FindTypeOrAlias(type.Key));
+        }
+        foreach (var type in Types)
+        {
+            foreach (var field in type.Fields)
+            {
+                field.NewerKeys = newer.TryGetValue((type.Key, field.Key), out var key) ? [key] : [];
+            }
+        }
+    }
+
+    /// <summary>This model is the applied one (again): it alone says where values are and who reads them.</summary>
+    internal void Unfollow()
+    {
+        foreach (var type in Types)
+        {
+            foreach (var field in type.Fields)
+            {
+                field.NewerKeys = [];
+            }
+            type.FollowVisibility(null);
+        }
     }
 
     private static IReadOnlyList<string> Earlier(FieldSchema field, Dictionary<string, string>? renames, Func<string, bool> free)

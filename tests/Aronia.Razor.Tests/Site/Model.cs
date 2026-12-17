@@ -28,6 +28,7 @@ public sealed partial record Person : IEntry
     public Ref<Person>? Editor { get; init; }
 
     /// <summary>One of its members has the key of another field.</summary>
+    [Filterable]
     public CoverKind? Cover { get; init; }
 
     public string? Image { get; init; }
@@ -61,6 +62,7 @@ public sealed partial record Story : IPage<Story>
     [Title]
     public required string Heading { get; init; }
 
+    [Searchable, Filterable, Sortable]
     public string? Intro { get; init; }
 
     [Invariant, Filterable, Sortable]
