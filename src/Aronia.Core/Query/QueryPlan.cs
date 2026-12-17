@@ -610,6 +610,9 @@ public static class QueryParser
                     ? JsonValue.Create(text) : throw BadValue(field, pointer, $"one of {string.Join(", ", field.Content.EnumValues)}");
             case FieldKind.List when field.Content.Item is { } item:
                 return Coerce(new QueryField(field.Name, null, item), value, pointer);
+            case FieldKind.Text or FieldKind.Slug when value is not null && text is null:
+                // Storage reads these as strings; a null it compares itself.
+                throw BadValue(field, pointer, "a string");
             default:
                 return text is not null ? JsonValue.Create(text) : value?.DeepClone();
         }
