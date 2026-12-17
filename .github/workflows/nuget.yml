@@ -9,7 +9,8 @@ name: NuGet
 #   - nuget.org: a trusted publishing policy for owner `oal`, repository `aronia`, workflow `nuget.yml`, environment `nuget`.
 #   - npmjs.com: for each package, a trusted publisher with the same values that may `npm publish`:
 #       npm trust github @aronia-cms/client --file nuget.yml --repo oal/aronia --env nuget --allow-publish
-#     A new package's first version goes up by hand before that.
+#     (npm 11.15 or later, two-factor on the account). Add it right before a release: npm drops one that hasn't published
+#     within two days. A new package's first version goes up by hand before that.
 #   - here: the repository variable NUGET_USER (the nuget.org account name) and the `nuget` environment (add yourself as a
 #     required reviewer so a publish waits for a click).
 #
@@ -17,7 +18,8 @@ name: NuGet
 #
 # Manual only: Actions tab → NuGet → Run workflow, or
 #   gh workflow run nuget.yml -f version=0.1.0-preview.1
-# A version a registry already has is skipped, so a failed run can be run again.
+# A version a registry already has is skipped, so a failed run can be run again ("Re-run failed jobs"). A change to the
+# code needs a new version: the run stops when npm has the version with other contents.
 on:
   workflow_dispatch:
     inputs:

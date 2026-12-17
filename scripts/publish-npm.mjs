@@ -4,7 +4,8 @@
 //
 //   node scripts/publish-npm.mjs <version> <folder with the tarballs> [--dry-run]
 //
-// - A version npm already has is skipped, so a run that failed halfway can be run again.
+// - A version npm already has is skipped, so a run that failed halfway can be run again. With other contents it stops the
+//   run: NuGet would get the version from other code than npm has.
 // - A package goes up after the ones it depends on.
 // - The CLI's wrapper (`aronia-cms`) is left out: it belongs to the CLI's release, with its platform packages.
 // - The `latest` tag follows the newest version until there is a stable one; from then on a prerelease is `next`. A version
@@ -13,6 +14,7 @@
 // npm signs in with the workflow's OIDC token (trusted publishing, npm 11.5.1 or later), so no npm token is stored, and adds
 // the provenance itself. Trusted publishing can't create a package: a new one's first version goes up by hand.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -63,7 +65,8 @@ export function inOrder(packages) {
 
 /** What npm has of a package, or null when it has none. Anything else than an answer stops the release. */
 async function published(name) {
-  const response = await fetch(`${REGISTRY}/${name.replace("/", "%2f")}`, { headers: { accept: "application/json", "cache-control": "no-cache" } });
+  // npm's cache keeps an answer for minutes whatever the request says: a query of its own gets past it.
+  const response = await fetch(`${REGISTRY}/${name.replace("/", "%2f")}?at=${Date.now()}`, { headers: { accept: "application/json" } });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`npm answered ${response.status} for ${name}.`);
   return await response.json();
@@ -82,10 +85,17 @@ async function main([version, folder, flag]) {
   const problems = [];
   for (const { name } of ordered) {
     const tarball = resolve(join(folder, `${name.replace("@", "").replace("/", "-")}-${version}.tgz`));
-    if (!existsSync(tarball)) problems.push(`${name}: no tarball at ${tarball}`);
+    if (!existsSync(tarball)) {
+      problems.push(`${name}: no tarball at ${tarball}`);
+      continue;
+    }
     const there = await published(name);
     if (!there) problems.push(`${name}: not on npm yet. Publish its first version by hand, then add its trusted publisher.`);
-    else if (there.versions[version]) console.log(`${name}@${version} is on npm already: skipped.`);
+    else if (there.versions[version]) {
+      const ours = `sha512-${createHash("sha512").update(readFileSync(tarball)).digest("base64")}`;
+      if (there.versions[version].dist.integrity === ours) console.log(`${name}@${version} is on npm already: skipped.`);
+      else problems.push(`${name}@${version} is on npm with other contents: release a new version.`);
+    }
     else todo.push({ name, tarball, tag: tagFor(version, there["dist-tags"]?.latest) });
   }
   if (problems.length > 0) {
