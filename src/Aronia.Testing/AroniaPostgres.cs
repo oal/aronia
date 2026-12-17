@@ -1,8 +1,11 @@
 using System.Collections.Concurrent;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Aronia.Hosting;
+using Aronia.Media;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using Aronia.Postgres;
@@ -200,6 +203,7 @@ public sealed class AroniaPostgres : IAsyncDisposable
             cms.UsePostgres(connectionString);
             configure(cms);
         });
+        TestDatabase.PrepareTemplate(services);
         await using (var provider = services.BuildServiceProvider())
         {
             await provider.GetRequiredService<AroniaInitializer>().InitializeAsync(CancellationToken.None).ConfigureAwait(false);
@@ -241,6 +245,19 @@ public sealed class TestDatabase : IAsyncDisposable
 
     /// <summary>Makes the databases of hosts that name no server, instead of the shared Postgres server (<see cref="AroniaSqlite"/>).</summary>
     internal static Func<ContentModel, Action<AroniaBuilder>, Task<TestDatabase>>? Replacement { get; set; }
+
+    /// <summary>
+    /// Gives a template's services what a host has and they lack: a configuration (empty), and in place of the host's blob store
+    /// one in a folder, since a template stores no files and the host's may be set up in its configuration only.
+    /// </summary>
+    internal static void PrepareTemplate(IServiceCollection services)
+    {
+        services.TryAddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        if (services.Any(s => s.ServiceType == typeof(IBlobStore)))
+        {
+            services.Replace(ServiceDescriptor.Singleton<IBlobStore>(new FileSystemBlobStore(Path.Combine(Path.GetTempPath(), "aronia-template-blobs"))));
+        }
+    }
 
     /// <summary>Makes a host use this database.</summary>
     internal Action<AroniaBuilder> Use { get; }
