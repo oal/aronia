@@ -174,13 +174,14 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
     /// <summary>Checks a document as a request's is checked before it runs (parsing, the shape limits, validation) against the read schema.</summary>
     public Aronia.Operations.GraphQL.GraphQLDocumentCheck Check(string document)
     {
-        var (parsed, errors) = ParseAndValidate(document);
+        var content = _engine.Schema;
+        var (parsed, errors) = ParseAndValidate(document, content);
         var operations = parsed?.Definitions.OfType<OperationDefinitionNode>().Select(o => o.Name?.Value ?? "").ToList() ?? [];
         if (parsed is not null && parsed.Definitions.OfType<OperationDefinitionNode>().Any(o => o.Operation != OperationType.Query))
         {
             errors = new JsonArray(new GraphQLError("The Query API is read-only: a trusted document holds queries only.", "notSupported").ToJson());
         }
-        return new Aronia.Operations.GraphQL.GraphQLDocumentCheck(operations, [.. (errors ?? []).Select(e => Located(e))], _engine.Schema.Hash);
+        return new Aronia.Operations.GraphQL.GraphQLDocumentCheck(operations, [.. (errors ?? []).Select(e => Located(e))], content.Hash);
 
         static string Located(JsonNode? error)
         {
@@ -215,12 +216,12 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
     }
 
     /// <summary>A trusted document parsed, within the shape limits and validated against the read schema: once per schema, then cached by id.</summary>
-    private DocumentNode Trusted(string id, string text)
+    private DocumentNode Trusted(string id, string text, ContentSchema content)
     {
-        var key = (id, _engine.Schema.Hash);
+        var key = (id, content.Hash);
         if (!_trusted.TryGetValue(key, out var entry))
         {
-            var (document, errors) = ParseAndValidate(text);
+            var (document, errors) = ParseAndValidate(text, content);
             entry = (document, errors);
             _trusted.Add(key, entry, 4L * text.Length);
         }
@@ -235,7 +236,9 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
     }
 
     /// <summary>Parses, checks the shape and validates a document: the document, or the errors (no data runs).</summary>
-    public (DocumentNode? Document, JsonArray? Errors) ParseAndValidate(string query)
+    public (DocumentNode? Document, JsonArray? Errors) ParseAndValidate(string query) => ParseAndValidate(query, _engine.Schema);
+
+    private (DocumentNode? Document, JsonArray? Errors) ParseAndValidate(string query, ContentSchema content)
     {
         var (document, error) = Parse(query);
         if (document is null)
@@ -250,13 +253,13 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         {
             return (null, new JsonArray(ex.ToJson()));
         }
-        var errors = Validate(document);
+        var errors = Validate(document, content);
         return errors is null ? (document, null) : (null, errors);
     }
 
-    private JsonArray? Validate(DocumentNode document)
+    private JsonArray? Validate(DocumentNode document, ContentSchema content)
     {
-        var result = _validator.Validate(Schema.Definition, document);
+        var result = _validator.Validate(GraphQLSchema.From(content).Definition, document);
         if (!result.HasErrors)
         {
             return null;
@@ -274,16 +277,19 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
 
     /// <summary>
     /// Runs a request. <paramref name="scopeFor"/> gives the read scope for a root field's <c>site</c> argument (null
-    /// where the host serves one site), as for a batch.
+    /// where the host serves one site), as for a batch. The request goes by <paramref name="view"/>: the host's as it is now when null.
     /// </summary>
-    public async ValueTask<GraphQLResponse> ExecuteAsync(GraphQLRequest request, Func<string?, ValueTask<ReadScope>> scopeFor, CancellationToken ct)
+    public async ValueTask<GraphQLResponse> ExecuteAsync(GraphQLRequest request, Func<string?, ValueTask<ReadScope>> scopeFor, CancellationToken ct, SchemaView? view = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(scopeFor);
         Prepared prepared;
+        // One model for the document's checks and every root field's read, though another is applied meanwhile.
+        view ??= _engine.View;
+        view.EnsureReadable();
         try
         {
-            prepared = Prepare(request);
+            prepared = Prepare(request, view.ReadSchema);
         }
         catch (GraphQLError ex)
         {
@@ -320,7 +326,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             {
                 if (!scopes.TryGetValue(call.Site ?? "", out var scope))
                 {
-                    scope = (await scopeFor(call.Site).ConfigureAwait(false)) with { Cache = cache };
+                    scope = (await scopeFor(call.Site).ConfigureAwait(false)) with { Cache = cache, View = view };
                     scopes[call.Site ?? ""] = scope;
                 }
                 sites.Add(scope.Site.Id);
@@ -393,7 +399,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         Prepared prepared;
         try
         {
-            prepared = Prepare(request);
+            prepared = Prepare(request, _engine.Schema);
         }
         catch (GraphQLError ex)
         {
@@ -425,13 +431,13 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         public JsonObject? Introspection { get; set; }
     }
 
-    private Prepared Prepare(GraphQLRequest request)
+    private Prepared Prepare(GraphQLRequest request, ContentSchema content)
     {
         DocumentNode document;
         var validated = false;
         if (request.DocumentId is { } id && request.Query is { } trusted)
         {
-            document = Trusted(id, trusted);
+            document = Trusted(id, trusted, content);
             validated = true;
         }
         else
@@ -440,7 +446,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             document = parsed ?? throw parseError!;
             GraphQLShape.Check(document, Options);
         }
-        var schema = Schema;
+        var schema = GraphQLSchema.From(content);
         var operations = document.Definitions.OfType<OperationDefinitionNode>().ToList();
         var definition = request.OperationName is { } name
             ? operations.FirstOrDefault(o => o.Name?.Value == name) ?? throw new GraphQLError($"The document has no operation '{name}'.", "badDocument")
@@ -458,7 +464,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             prepared.Introspection = GraphQLIntrospection.Run(schema, definition, introspection.Fragments, introspection.Value, introspection.Included);
             return prepared;
         }
-        if (!validated && Validate(document) is { } errors)
+        if (!validated && Validate(document, content) is { } errors)
         {
             throw new GraphQLErrors(errors);
         }

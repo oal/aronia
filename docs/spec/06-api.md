@@ -453,7 +453,9 @@ While Postgres is out of reach (restarting, a connection refused or lost), every
 `unavailable`/`databaseUnavailable` (503, with `Retry-After: 1`) instead of `internal`, and the host reconnects by
 itself (no restart; `/health/ready` answers 503 meanwhile). The same request works once the database is back; a write
 whose connection dropped as it committed may have been applied, so clients retry writes with their `Idempotency-Key`.
-Storage decides what counts (`IStorage.IsUnavailable`: Npgsql's connection, I/O and timeout failures, a wait for a pooled
+A 503 for the content model (`schemaPending`, `schemaAhead`) has `Retry-After: 10`; when a host on another model than the applied one gives it is in
+[02](02-architecture.md#hosts-on-an-older-model).
+Storage decides what counts as out of reach (`IStorage.IsUnavailable`: Npgsql's connection, I/O and timeout failures, a wait for a pooled
 connection that ran out included, and the server's connection-class, shutdown and too-many-connections errors); a scheduled
 publish that meets it stays scheduled without counting an attempt. The background loops (scheduled publishing, runs,
 the indexers, jobs, webhooks, the wake-up listener) log an outage once: a warning when each first meets it, debug while

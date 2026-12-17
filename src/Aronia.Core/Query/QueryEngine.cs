@@ -59,6 +59,21 @@ public sealed record ReadScope(ReadSource Source, SiteDefinition Site, Reader Re
     /// <summary>Whether the response depends on who asks (a token, or a site that needs one): never stored by shared caches.</summary>
     public bool Personal { get; init; }
 
+    /// <summary>
+    /// The host's model beside the applied one that the whole request reads by, though another is applied meanwhile. Null
+    /// takes the one there is when the read begins.
+    /// </summary>
+    public SchemaView? View { get; init; }
+
+    /// <summary>The schema a read that has begun goes by.</summary>
+    internal ContentSchema Schema => View!.ReadSchema;
+
+    /// <summary>
+    /// Whether the site's own code asks, with queries written against this host's model (typed reads, Razor pages): one that names
+    /// a field only the applied model restricts waits for a deploy, and isn't the caller's mistake (<see cref="QueryEngine.CheckHidden"/>).
+    /// </summary>
+    internal bool Typed { get; init; }
+
     /// <summary>The request's reference cache: stubs and expansions loaded once per request, across a batch's sub-queries.</summary>
     public QueryCache Cache { get; init; } = new();
 
@@ -234,25 +249,37 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
 
     private IQueryStore Store => storage.Query;
 
+    /// <summary>The scope with the view it reads by, refused as <c>unavailable</c> while the host can't read content.</summary>
+    private ReadScope Pin(ReadScope scope)
+    {
+        if (scope.View is null)
+        {
+            scope = scope with { View = View };
+        }
+        scope.View!.EnsureReadable();
+        return scope;
+    }
+
     /// <summary>
     /// A stack's overlay for the scope's site, built once per request (a batch's sub-queries share it through the
     /// request's cache): reads then see the overlap merged as publishing the layers in order would (ADR 0013).
     /// </summary>
     private async ValueTask<ReadScope> PrepareAsync(ReadScope scope, CancellationToken ct)
     {
+        scope = Pin(scope);
         if (overlays is null || scope.Source is not StackSource { Overlay: null, Layers.Count: > 1 } stack)
         {
             return scope;
         }
-        var overlay = await scope.Cache.OverlayAsync(scope.Site.Id, stack, () => overlays.BuildAsync(stack, scope.Site, ct)).ConfigureAwait(false);
+        var overlay = await scope.Cache.OverlayAsync(scope.Site.Id, stack, () => overlays.BuildAsync(stack, scope.Site, scope.View!, ct)).ConfigureAwait(false);
         return scope with { Source = stack with { Overlay = overlay } };
     }
 
-    /// <summary>The schema reads use: the code's, or while a plan is pending the applied one (docs/spec/04-schema.md#applying-plans).</summary>
-    public ContentSchema Schema => registry.ReadSchema;
+    /// <summary>The host's model beside the applied one, as they are now: what a request that makes several reads gives them all (<see cref="ReadScope.View"/>).</summary>
+    public SchemaView View => registry.View;
 
-    /// <summary>Whether the database applied a newer model than this host's: documents may hold what <see cref="Schema"/> doesn't know.</summary>
-    internal bool IsOlder => registry.IsOlder;
+    /// <summary>The schema reads use now: the code's, or while a plan is pending the applied one (docs/spec/04-schema.md#applying-plans).</summary>
+    public ContentSchema Schema => View.ReadSchema;
 
     public QueryOptions Options => options;
 
@@ -292,13 +319,13 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     public async ValueTask<QueryResult> EntriesAsync(ReadScope scope, EntriesRequest request, CancellationToken ct)
     {
         scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
-        var schema = Schema;
+        var schema = scope.Schema;
         var site = scope.Site;
         var locale = Locale(site, request.Locale);
         var types = ResolveTypes(schema, request.Type, site);
         var where = QueryParser.ParseWhere(request.Where, types, Options.MaxWhereTerms);
         var sort = QueryParser.ParseSort(request.Sort, types);
-        CheckHidden(where, sort, types, scope.Reader);
+        CheckHidden(where, sort, types, scope);
         var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), schema, types);
         var limit = Limit(request.Limit);
         var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
@@ -346,14 +373,14 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
         var site = scope.Site;
         var locale = Locale(site, request.Locale);
-        var types = ResolveTypes(Schema, request.Type, site);
+        var types = ResolveTypes(scope.Schema, request.Type, site);
         if (types.Count == 0)
         {
             throw Fail.Usage(UsageReason.BadInput, "Counting needs a type: the one whose entries are counted.", "Write type=article&by=tags.", [new ProblemError("/type", "badInput", "missing")]);
         }
         var by = QueryParser.ParseCountBy(request.By, types);
         var where = QueryParser.ParseWhere(request.Where, types, Options.MaxWhereTerms);
-        CheckHidden(where, [], types, scope.Reader, by);
+        CheckHidden(where, [], types, scope, by);
         var limit = Limit(request.Limit);
         var field = by.Content!;
         var rows = await Store.CountValuesAsync(new ValueCountQuery(
@@ -405,18 +432,18 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var requested = Locale(site, locale);
         var rows = await Store.GetReferencedAsync(scope.Source, site.Id, site.FallbackChain(requested), [id], null, ct).ConfigureAwait(false);
         var row = rows.FirstOrDefault();
-        if (row is { DocumentJson: not null, Locale: not null } && !scope.Reader.Sees(row.Visibility) && Schema.FindType(row.Type) is not null)
+        if (row is { DocumentJson: not null, Locale: not null } && !scope.Reader.Sees(row.Visibility) && scope.Schema.FindType(row.Type) is not null)
         {
             // Live, but not for this reader: a direct read says so (docs/spec/09-security.md#visibility).
             return QueryResult.RestrictedRead(scope.Reader, row.Visibility, $"Entry '{id}' in '{site.Id}' ({row.Locale}) is restricted.", [$"e:{id}"]);
         }
-        if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || Schema.FindType(row.Type) is not { } type)
+        if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || scope.Schema.FindType(row.Type) is not { } type)
         {
             // Content that doesn't exist is not found.
             return QueryResult.Failed(Fail.NotFound(NotFoundReason.Entry, $"No entry '{id}' is published in '{site.Id}' ({requested}).").Problem, [$"e:{id}"]);
         }
         // By id, any entry can come back, a standalone component's too.
-        var selection = CheckSelection(select, Schema, [type], [.. Schema.Types.Where(t => t.CanBeEntry)]);
+        var selection = CheckSelection(select, scope.Schema, [type], [.. scope.Schema.Types.Where(t => t.CanBeEntry)]);
         var shaper = new DocumentShaper(this, scope, ct);
         var hit = new DocumentHit(row.Id, row.SiteId, row.Locale, row.Type, row.Visibility, row.DocumentJson);
         var shaped = await shaper.ShapeAsync([new ShapeRequest(hit, selection, requested)]).ConfigureAwait(false);
@@ -433,18 +460,18 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
         var site = scope.Site;
         var requested = Locale(site, locale);
-        var type = Schema.FindType(typeKey);
+        var type = scope.Schema.FindType(typeKey);
         if (type is not { IsSingleton: true })
         {
             throw Fail.Usage(UsageReason.UnknownType, $"'{typeKey}' isn't a singleton type.",
-                $"Singleton types: {string.Join(", ", Schema.Types.Where(t => t.IsSingleton).Select(t => t.Key))}.", [new ProblemError("/type", "unknownType", typeKey)]);
+                $"Singleton types: {string.Join(", ", scope.Schema.Types.Where(t => t.IsSingleton).Select(t => t.Key))}.", [new ProblemError("/type", "unknownType", typeKey)]);
         }
         NoNul(key, "key", UsageReason.BadInput);
         if (type.SingletonKey is not null && key is null)
         {
             throw Fail.Usage(UsageReason.BadInput, $"'{typeKey}' is a keyed singleton; name it with key.", null, [new ProblemError("/key", "badInput", "missing")]);
         }
-        var selection = CheckSelection(select, Schema, [type]);
+        var selection = CheckSelection(select, scope.Schema, [type]);
         var hit = await Store.GetSingletonAsync(scope.Source, site.Id, type.Key, key ?? "", site.FallbackChain(requested), ct).ConfigureAwait(false);
         var tags = new List<string> { $"s:{site.Id}" };
         if (hit is null || !scope.Reader.Sees(hit.Visibility))
@@ -486,8 +513,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             throw Fail.Usage(UsageReason.BadInput, $"depth must be 0 to {MaxTreeDepth}.", null, [new ProblemError("/depth", "badInput", "out of range")]);
         }
         var limit = Limit(request.Limit);
-        var treeTypes = Schema.Types.Where(t => t.IsTreePage).ToList();
-        var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), Schema, treeTypes);
+        var treeTypes = scope.Schema.Types.Where(t => t.IsTreePage).ToList();
+        var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), scope.Schema, treeTypes);
         var key = await CursorKeyAsync(ct).ConfigureAwait(false);
         var fingerprint = TreeCursor.Fingerprint(site.Id, locale, request.Root, depth);
         var after = request.Cursor is { Length: > 0 } cursor ? TreeCursor.Decode(cursor, fingerprint, key, depth) : null;
@@ -592,6 +619,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         {
             throw Fail.Usage(UsageReason.NotSupported, "The feed lists published changes; a preview token has none.", "Read the feed without the preview token.");
         }
+        scope = Pin(scope);
         var site = scope.Site;
         var size = Limit(limit);
         var fingerprint = QueryCursor.Fingerprint(site.Id, "feed");
@@ -660,7 +688,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             {
                 // Another site's entries (and shared ones its types don't allow here) were never in this site's feed.
                 if (!states.TryGetValue(id, out var state) || (state.EntrySiteId is { } owner && owner != site.Id)
-                    || (state.EntrySiteId is null && Schema.FindType(state.Type) is { AllowedSites: { } allowed } && !allowed.Contains(site.Id)))
+                    || (state.EntrySiteId is null && scope.Schema.FindType(state.Type) is { AllowedSites: { } allowed } && !allowed.Contains(site.Id)))
                 {
                     continue;
                 }
@@ -925,21 +953,21 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var site = scope.Site;
         var rows = await Store.GetReferencedAsync(scope.Source, site.Id, [route.Locale], [route.EntryId], null, ct).ConfigureAwait(false);
         var row = rows.FirstOrDefault();
-        if (row is { DocumentJson: not null } && registry.IsOlder && scope.Reader.Sees(row.Visibility) && Schema.FindType(row.Type) is null)
+        if (row is { DocumentJson: not null } && scope.View!.IsOlder && scope.Reader.Sees(row.Visibility) && scope.Schema.FindType(row.Type) is null)
         {
             // A cache would keep a 404 past the deploy that brings the type.
             throw Fail.Unavailable(UnavailableReason.SchemaAhead, $"What is at '{path}' is a '{row.Type}', a type the database's newer model has and this host's doesn't.", "Deploy the newer model to this host.");
         }
-        if (row is { DocumentJson: not null, Locale: not null } && !scope.Reader.Sees(row.Visibility) && Schema.FindType(row.Type) is not null)
+        if (row is { DocumentJson: not null, Locale: not null } && !scope.Reader.Sees(row.Visibility) && scope.Schema.FindType(row.Type) is not null)
         {
             // Live at the path, but not for this reader: the visitor had the URL, so it says so (and what it needs).
             return QueryResult.RestrictedRead(scope.Reader, row.Visibility, $"What is at '{path}' in '{site.Id}' is restricted.", [.. tags, $"e:{route.EntryId}", .. miss]);
         }
-        if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || Schema.FindType(row.Type) is not { } type)
+        if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || scope.Schema.FindType(row.Type) is not { } type)
         {
             return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route, $"Nothing is published at '{path}' in '{site.Id}'.").Problem, miss);
         }
-        selection = CheckSelection(selection, Schema, [type], EntryTypes);
+        selection = CheckSelection(selection, scope.Schema, [type], EntryTypesOf(scope.Schema));
         var shaper = new DocumentShaper(this, scope, ct);
         var hit = new DocumentHit(row.Id, row.SiteId, row.Locale, row.Type, row.Visibility, row.DocumentJson);
         var entry = (await shaper.ShapeAsync([new ShapeRequest(hit, selection, requestedLocale)]).ConfigureAwait(false))[0];
@@ -1039,7 +1067,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             throw Fail.Usage(UsageReason.BadInput, $"q takes the words to search for (1 to {MaxSearchLength} characters).", "Send ?q=hello.", [new ProblemError("/q", "badInput", "missing or too long")]);
         }
         NoNul(text, "q", UsageReason.BadInput);
-        var schema = Schema;
+        var schema = scope.Schema;
         var site = scope.Site;
         var locale = Locale(site, request.Locale);
         var types = ResolveTypes(schema, request.Type, site);
@@ -1326,10 +1354,10 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// filter's types (each must be an entry type: <c>unknownType</c> otherwise), none when it has no filter (then, as in a
     /// listing without a type, <c>where</c> takes system fields only).
     /// </summary>
-    public IReadOnlyList<ContentTypeSchema> DeliveryTypes(IReadOnlyList<string> types)
+    public IReadOnlyList<ContentTypeSchema> DeliveryTypes(IReadOnlyList<string> types, ContentSchema? schema = null)
     {
         ArgumentNullException.ThrowIfNull(types);
-        var schema = Schema;
+        schema ??= Schema;
         return [.. types.Select(key => schema.FindTypeOrAlias(key) is { CanBeEntry: true } type ? type
             : throw Fail.Usage(UsageReason.UnknownType, $"There is no content type '{key}'.",
                 $"Types: {string.Join(", ", schema.Types.Where(t => t.CanBeEntry).Select(t => t.Key))}.", [new ProblemError("/types", "unknownType", key)]))];
@@ -1355,10 +1383,33 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// docs/spec/09-security.md#visibility): <c>usage</c>/<c>fieldHidden</c>, since matching nothing would hide a front
     /// end's bug and the schema says the field exists anyway. A field is hidden when it is on any of the types.
     /// </summary>
-    internal static void CheckHidden(Predicate? where, IReadOnlyList<SortKey> sort, IReadOnlyList<ContentTypeSchema> types, Reader reader, QueryField? by = null)
+    internal static void CheckHidden(Predicate? where, IReadOnlyList<SortKey> sort, IReadOnlyList<ContentTypeSchema> types, Reader reader, QueryField? by = null) =>
+        CheckHidden(where, sort, types, reader, by, ahead: false);
+
+    /// <summary>
+    /// As above, for a request. A query of the site's own code by a field this host's model gives the reader, and only the newer
+    /// applied one doesn't, is <c>unavailable</c>/<c>schemaAhead</c>: it was right for the model it was written against, and is again
+    /// once the host is deployed (docs/spec/02-architecture.md#hosts-on-an-older-model).
+    /// </summary>
+    private static void CheckHidden(Predicate? where, IReadOnlyList<SortKey> sort, IReadOnlyList<ContentTypeSchema> types, ReadScope scope, QueryField? by = null) =>
+        CheckHidden(where, sort, types, scope.Reader, by, ahead: scope.Typed && scope.View!.IsOlder);
+
+    private static void CheckHidden(Predicate? where, IReadOnlyList<SortKey> sort, IReadOnlyList<ContentTypeSchema> types, Reader reader, QueryField? by, bool ahead)
     {
-        bool Hidden(QueryField field) => field.Content is not null &&
-            types.Select(t => t.FindField(field.Name)).Append(field.Content).Any(f => f is { Visibility: not null } && !f.Admits(reader));
+        bool Hidden(QueryField field)
+        {
+            if (field.Content is null)
+            {
+                return false;
+            }
+            var hiding = types.Select(t => t.FindField(field.Name)).Append(field.Content).OfType<FieldSchema>().Where(f => !f.Admits(reader)).ToList();
+            if (ahead && hiding.Count > 0 && hiding.All(f => f.Declares(reader)))
+            {
+                throw Fail.Unavailable(UnavailableReason.SchemaAhead, $"The site queries by '{field.Name}', which the database's newer model doesn't give this reader, though this host's does.",
+                    "Deploy the newer model to this host.");
+            }
+            return hiding.Count > 0;
+        }
         string? InWhere(Predicate? p) => p switch
         {
             AllOf all => all.Items.Select(InWhere).FirstOrDefault(f => f is not null),
@@ -1385,7 +1436,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     }
 
     /// <summary>A webhook's <c>select</c>, parsed and checked (refused as <c>badSelect</c> as the Query API refuses it) against <paramref name="types"/>.</summary>
-    public Selection DeliverySelection(string? select, IReadOnlyList<ContentTypeSchema> types) => CheckSelection(SelectParser.Parse(select), Schema, types);
+    public Selection DeliverySelection(string? select, IReadOnlyList<ContentTypeSchema> types, ContentSchema? schema = null) => CheckSelection(SelectParser.Parse(select), schema ?? Schema, types);
 
     /// <summary>
     /// The documents webhook deliveries carry: these entries' documents in one locale of the scope's site (or shared),
@@ -1578,7 +1629,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     }
 
     /// <summary>Every entry type but the standalone components: what <c>resolve</c> may return.</summary>
-    private List<ContentTypeSchema> EntryTypes => [.. Schema.Types.Where(t => t.CanBeEntry && !t.IsComponent)];
+    private static List<ContentTypeSchema> EntryTypesOf(ContentSchema schema) => [.. schema.Types.Where(t => t.CanBeEntry && !t.IsComponent)];
 
     /// <summary>The image presets the manifest declares.</summary>
     public IReadOnlyCollection<string> Presets => [.. Schema.Manifest.Presets?.Select(p => p.Name) ?? []];

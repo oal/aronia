@@ -130,12 +130,13 @@ either order, the CMS's first being the better one, and the only one when the Ar
 |---|---|
 | the applied one | as always |
 | newer (it was deployed first) | read as they were stored, until the CMS's host has applied the plan |
-| older (it wasn't deployed yet) | served, without what only the newer model knows, and each field to the readers both models admit ([04](04-schema.md#applying-plans)); a page of a type it doesn't know answers 503, never 404. If a field it reads was removed, pages aren't cached |
+| older (it wasn't deployed yet) | served, without what only the newer model knows, and each field to the readers both models admit ([04](04-schema.md#applying-plans)); a page of a type it doesn't know answers 503, never 404, and so does one that [queries by a field](#hosts-on-an-older-model) only the applied model restricts. If a field it reads was removed, pages aren't cached |
+| one this version of Aronia can't read | 503 with `Retry-After`, until it can |
 | of a newer Aronia version, with a system migration the database doesn't have | 503 with `Retry-After` from when it starts, until the CMS's host is deployed: on such an upgrade, deploy that one first |
 | for a database no CMS host has prepared | 503 with `Retry-After`, until one has |
 | of an older Aronia version than has upgraded the database | a running host goes on; one that starts [is refused](#rolling-back-aronia), and one that was still waiting for the database logs why and stays at 503 |
 
-`/__aronia/health/ready` is unhealthy while pages answer 503 for want of the database, and degraded while the model is newer or older; `/__aronia/health/live` is healthy whenever the host runs.
+`/__aronia/health/ready` is unhealthy while pages answer 503 for want of the database or a manifest it can read, and degraded while the model is newer or older; `/__aronia/health/live` is healthy whenever the host runs.
 
 #### A database user that may only read
 
@@ -413,6 +414,40 @@ language.
   reads its key ring when it starts, finds `data_protection_keys` on a fresh database). Content-model changes are
   different: a pending schema plan is applied according to policy, which defaults to non-destructive changes only
   outside development (see [04 Schema](04-schema.md#applying-plans)).
+
+### Hosts on an older model
+
+Another host can apply a newer content model while this one runs: a rolling deploy, or the CMS's host deployed before a site-only one.
+So every host, whatever its roles, looks every ten seconds which model the database has applied (only reading), and goes by it without a
+restart. What that means for content is in [04](04-schema.md#applying-plans). With [SQLite storage](#sqlite-storage) there is
+one process and nobody else to apply a model, so nothing looks.
+
+| The applied model is | Reads | Writes and background work | `/health/ready` |
+|---|---|---|---|
+| the host's own | as always | as always | healthy |
+| newer, every step since expand-compatible | go on, by both models | go on; a renamed field isn't written here | healthy |
+| newer, with a step that isn't | go on, by both models | none | unhealthy (a site-only host: degraded, and its pages aren't cached) |
+| one this version of Aronia can't read | 503 | none | unhealthy |
+| older: the host's own plan waits | by the applied model | writes are refused (`schemaPending`); scheduled publishing and the search indexers wait | unhealthy (a site-only host: degraded) |
+
+- **Not ready** takes the host out of a load balancer, which sends its traffic to the replicas on the newer model. `/health/live` stays
+  healthy: a restart wouldn't help, as a host that starts beside such a model is refused.
+- **No writes and no background work** is what that refusal means for a host that already runs. Every operation that writes is
+  `unavailable`/`schemaAhead` (but `schema.*`, which say what changed), and scheduled publishing, runs, jobs, event handlers, webhooks
+  and the search indexers take nothing new. What is due, queued or halfway waits in the database for a host on the newer
+  model: a scheduled changeset stays scheduled, a run goes on from its last checkpoint once its lease is out, and an event handler's attempt is rolled back
+  without being counted. A job that was already running ends as it does; an operation it calls after that is refused, and the job's own retries apply.
+- **A manifest this version can't read** (it isn't valid here, or has a kind a newer Aronia added) makes content `unavailable`/`schemaAhead`
+  on the Query API, the site's pages, images and files, and the Authoring API's content reads. The host logs why once, tries again every time it looks, and
+  goes on by itself when it can read what is applied.
+- **A read goes by one model from start to end**, a batch, a GraphQL request and a page with all of its reads included, also when another model is applied meanwhile.
+- **The site's own queries** (typed reads, so Razor pages too) that sort, filter or count by a field the host's model gives the reader and only
+  the applied one restricts are `unavailable`/`schemaAhead`, a page 503: the code was right for its model, and is again once it is deployed.
+  A caller of the Query API is told `usage`/`fieldHidden`, as on any host.
+- These 503 answers carry `Retry-After: 10`, and nothing caches them.
+
+For up to ten seconds after a plan is applied, a running host may not have seen it yet. The search indexers look at once when they reach the event of an applied plan,
+and index by the applied model, not the host's own.
 
 ### Rolling back Aronia
 

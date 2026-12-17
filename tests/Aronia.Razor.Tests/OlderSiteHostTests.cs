@@ -1,6 +1,10 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+using Aronia.Hosting;
+using Aronia.Problems;
 using Aronia.Query;
 using Aronia.Razor.Tests.Site;
 using Aronia.Reading;
@@ -58,16 +62,11 @@ public sealed class OlderSiteHostTests
             """);
     }
 
-    /// <summary>Waits until the site-only host reads with the model recorded last.</summary>
+    /// <summary>Has the site-only host check which model is applied, as its loop does: the one recorded last.</summary>
     private static async Task FollowsAsync(AroniaTestHost site, int number)
     {
-        var registry = site.Services.GetRequiredService<Schema.SchemaRegistry>();
-        for (var i = 0; registry.AppliedHash != $"sha256:next{number}"; i++)
-        {
-            Assert.True(i < 200, registry.AppliedHash);
-            site.Clock.Advance(TimeSpan.FromSeconds(11));
-            await Task.Delay(50, Ct);
-        }
+        await site.Services.GetRequiredService<SchemaFollower>().FollowAsync(Ct);
+        Assert.Equal($"sha256:next{number}", site.Services.GetRequiredService<Schema.SchemaRegistry>().AppliedHash);
     }
 
     /// <summary>A read token's header: its reader is signed in, and in <paramref name="groups"/>.</summary>
@@ -316,5 +315,186 @@ public sealed class OlderSiteHostTests
         Assert.DoesNotContain("Unlisted", sections.ToJsonString(), StringComparison.Ordinal);
         Assert.Contains("Sweet", (await site.GetAsync("https://www.example.com/en/jam")).Text, StringComparison.Ordinal);
         Assert.Contains("Lent", (await site.GetAsync("https://www.example.com/en")).Text, StringComparison.Ordinal);
+    }
+
+    private const string Www = "https://www.example.com";
+
+    /// <summary>Outside development, where a page that fails is the site's error page.</summary>
+    private static readonly Dictionary<string, string?> LiveSiteOnly = new(SiteOnly) { ["Aronia:Environment"] = "test", ["Aronia:Authoring:DevelopmentToken"] = null };
+
+    private static string GraphQL(string query) => new JsonObject { ["query"] = query }.ToJsonString();
+
+    private static Task<Reply> PostAsync(AroniaTestHost site, string path, string body, params (string, string)[] headers) =>
+        site.GetAsync(Api + path, HttpMethod.Post, new StringContent(body, System.Text.Encoding.UTF8, "application/json"), headers);
+
+    /// <summary>Holds the published documents, so that a read begun now waits in the database; waits until one does.</summary>
+    private sealed class Held(NpgsqlConnection connection, NpgsqlTransaction transaction) : IAsyncDisposable
+    {
+        public static async Task<Held> StartAsync(AroniaTestHost host)
+        {
+            var connection = new NpgsqlConnection(host.ConnectionString);
+            await connection.OpenAsync(Ct);
+            var transaction = await connection.BeginTransactionAsync(Ct);
+            await using var command = new NpgsqlCommand("LOCK TABLE aronia.published_documents IN ACCESS EXCLUSIVE MODE", connection, transaction);
+            await command.ExecuteNonQueryAsync(Ct);
+            return new Held(connection, transaction);
+        }
+
+        public async Task WaitedForAsync(Task read)
+        {
+            await using var command = new NpgsqlCommand("SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = 'aronia.published_documents'::regclass", connection, transaction);
+            while ((long)(await command.ExecuteScalarAsync(Ct))! == 0)
+            {
+                Assert.False(read.IsCompleted, "The read should wait.");
+                await Task.Yield();
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await transaction.DisposeAsync();
+            await connection.DisposeAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData("rest")]
+    [InlineData("batch")]
+    [InlineData("graphql")]
+    [InlineData("typed")]
+    [InlineData("page")]
+    public async Task A_read_ends_with_the_model_it_began_with(string surface)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, Skip);
+        await using var host = await SeededAsync();
+        await using var site = await host.StartReplicaAsync(SiteOnly);
+        async Task<string> ReadAsync()
+        {
+            switch (surface)
+            {
+                case "rest":
+                    return (await GetOkAsync(site, "entries?site=main&locale=en&type=story&where[rank]=1", Anonymous)).Text;
+                case "batch":
+                    var sub = new JsonObject { ["entry"] = new JsonObject { ["site"] = "main", ["locale"] = "en", ["id"] = Id("jam").ToString() } };
+                    var both = (await PostOkAsync(site, "batch", new JsonObject { ["one"] = sub, ["two"] = sub.DeepClone() }, Anonymous)).Json;
+                    Assert.Equal(both["one"]!["fields"]!.ToJsonString(), both["two"]!["fields"]!.ToJsonString());
+                    return both.ToJsonString();
+                case "graphql":
+                    var field = $$"""entry(site: "main", locale: "en", id: "{{Id("jam")}}") { ... on Story { intro } }""";
+                    var answer = (await PostOkAsync(site, "graphql", new JsonObject { ["query"] = $"{{ one: {field} two: {field} }}" }, Anonymous)).Json["data"]!;
+                    Assert.Equal(answer["one"]!.ToJsonString(), answer["two"]!.ToJsonString());
+                    return answer.ToJsonString();
+                case "typed":
+                    return await TypedIntroAsync(site, null) ?? "";
+                default:
+                    return (await site.GetAsync(Www + "/en/jam")).Text;
+            }
+        }
+        Assert.Contains(Intro, await ReadAsync(), StringComparison.Ordinal);
+
+        await ApplyAsync(host, 2, m => Admit(m, "story", "intro", "signedIn"));
+        Task<string> read;
+        await using (var held = await Held.StartAsync(host))
+        {
+            read = ReadAsync();
+            await held.WaitedForAsync(read);
+            await FollowsAsync(site, 2);
+        }
+        Assert.Contains(Intro, await read, StringComparison.Ordinal);
+        Assert.DoesNotContain(Intro, await ReadAsync(), StringComparison.Ordinal);
+    }
+
+    private sealed class Logged : ILoggerProvider, ILogger
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Lines { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) => Lines.Enqueue(formatter(state, exception));
+
+        public void Dispose()
+        {
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_applied_model_this_version_cannot_read_is_a_503_until_it_can(bool starting)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, Skip);
+        var log = new Logged();
+        await using var host = await SiteHost.StartAsync(configuration: new(Public) { ["Aronia:Admin:Origin"] = "http://localhost:5180" }, more: cms => cms.Services.AddSingleton<ILoggerProvider>(log)).SeededAsync();
+        static void Unknown(JsonObject m) => Field(m, "story", "intro")["kind"] = "hologram";
+        if (starting)
+        {
+            await ApplyAsync(host, 2, Unknown);
+        }
+        await using var site = await host.StartReplicaAsync(LiveSiteOnly);
+        if (!starting)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await site.GetAsync(Www + "/en/jam")).Status);
+            await ApplyAsync(host, 2, Unknown);
+        }
+        var follower = site.Services.GetRequiredService<SchemaFollower>();
+        for (var i = 0; i < 3; i++)
+        {
+            await follower.FollowAsync(Ct);
+        }
+
+        foreach (var reply in new[]
+        {
+            await site.GetAsync(Www + "/en/jam"), await site.GetAsync(Www + "/sitemap.xml"), await site.GetAsync(Api + Entry("jam")), await site.GetAsync(Api + "entries?site=main&locale=en"),
+            await PostAsync(site, "batch", "{}"), await PostAsync(site, "graphql", GraphQL("""{ stories(site: "main", locale: "en", first: 1) { nodes { heading } } }""")),
+        })
+        {
+            Assert.Equal((HttpStatusCode.ServiceUnavailable, "no-store"), (reply.Status, reply.Header("Cache-Control")));
+            Assert.NotNull(reply.Header("Retry-After"));
+        }
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await site.GetAsync(Www + "/__aronia/health/ready")).Status);
+        Assert.Equal(HttpStatusCode.OK, (await site.GetAsync(Www + "/__aronia/health/live")).Status);
+        Assert.Single(log.Lines, l => l.Contains("hologram", StringComparison.Ordinal));
+
+        await ApplyAsync(host, 3, _ => { });
+        await FollowsAsync(site, 3);
+        Assert.Equal(HttpStatusCode.OK, (await site.GetAsync(Www + "/en/jam")).Status);
+        Assert.Equal(Intro, (string?)(await GetOkAsync(site, Entry("jam"), Anonymous)).Json["fields"]!["intro"]);
+    }
+
+    [Fact]
+    public async Task A_sites_own_query_by_a_field_only_the_applied_model_restricts_is_unavailable()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, Skip);
+        await using var host = await SeededAsync();
+        await using var site = await host.StartReplicaAsync(LiveSiteOnly);
+        async Task<ProblemException> RefusedAsync(Func<SiteReader, Task> read)
+        {
+            using var scope = site.Services.CreateScope();
+            var reader = await scope.ServiceProvider.GetRequiredService<SiteReaders>().OpenAsync(new ReadRequest { Site = "main", Locale = "en" }, cancellationToken: Ct);
+            return await Assert.ThrowsAsync<ProblemException>(() => read(reader));
+        }
+        Assert.Equal(HttpStatusCode.OK, (await site.GetAsync(Www + "/en")).Status);
+        await ApplyAsync(host, 2, m => Admit(m, "story", "rank", "signedIn"));
+        await FollowsAsync(site, 2);
+
+        // The front page lists stories by rank.
+        var page = await site.GetAsync(Www + "/en");
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, "no-store"), (page.Status, page.Header("Cache-Control")));
+        Assert.NotNull(page.Header("Retry-After"));
+        foreach (var read in new Func<SiteReader, Task>[]
+        {
+            r => r.Query<Story>().OrderBy(s => s.Rank).ToListAsync(Ct), r => r.Query<Story>().Where(s => s.Rank, 2).ToListAsync(Ct),
+        })
+        {
+            Assert.Equal((ProblemCode.Unavailable, "schemaAhead"), (await RefusedAsync(read) is { Problem: var p } ? p.Code : default, (await RefusedAsync(read)).Problem.Reason));
+        }
+        // Who asks the API names the field, and is told about it.
+        var refused = await site.GetAsync(Api + "entries?site=main&locale=en&type=story&sort=-rank");
+        Assert.Equal((HttpStatusCode.BadRequest, "fieldHidden"), (refused.Status, (string?)refused.Json["reason"]));
+        Assert.Equal(HttpStatusCode.OK, (await site.GetAsync(Www + "/en/jam")).Status);
     }
 }

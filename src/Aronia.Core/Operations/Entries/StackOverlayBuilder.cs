@@ -32,11 +32,11 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
 {
     private IStorage Storage => storage;
 
-    public async ValueTask<StackOverlay> BuildAsync(StackSource stack, SiteDefinition site, CancellationToken ct)
+    public async ValueTask<StackOverlay> BuildAsync(StackSource stack, SiteDefinition site, SchemaView view, CancellationToken ct)
     {
         try
         {
-            return await BuildCoreAsync(stack, site, ct).ConfigureAwait(false);
+            return await BuildCoreAsync(stack, site, view, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (storage.IsStatementTimeout(ex) && !ct.IsCancellationRequested)
         {
@@ -45,7 +45,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
         }
     }
 
-    private async ValueTask<StackOverlay> BuildCoreAsync(StackSource stack, SiteDefinition site, CancellationToken ct)
+    private async ValueTask<StackOverlay> BuildCoreAsync(StackSource stack, SiteDefinition site, SchemaView view, CancellationToken ct)
     {
         var naive = stack with { Overlay = null };
         var overlap = await storage.Query.FindStackOverlapAsync(naive, site.Id, ct).ConfigureAwait(false);
@@ -56,7 +56,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
         var limit = Math.Max(0, options?.OverlayLimit ?? QueryOptions.DefaultOverlayLimit);
         var merged = overlap.Count > limit ? [.. overlap.Take(limit)] : overlap;
         await using var session = await storage.BeginQueryReadAsync(ct).ConfigureAwait(false);
-        var ctx = new OperationContext(catalog.Get(typeof(GetEntry)), Actor.System, dryRun: true, clock, session, registry, changesetPolicy);
+        var ctx = new OperationContext(catalog.Get(typeof(GetEntry)), Actor.System, dryRun: true, clock, session, registry, changesetPolicy, confirmed: false, view);
         var run = new Run(this, ctx, naive, site, [.. merged]);
         await run.PrepareAsync(ct).ConfigureAwait(false);
         foreach (var id in merged)

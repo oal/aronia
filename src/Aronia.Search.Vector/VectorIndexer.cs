@@ -27,7 +27,7 @@ namespace Aronia.Search.Vector;
 /// </summary>
 public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry registry, VectorStore store, VectorState state,
     IEmbeddingGenerator<string, Embedding<float>> generator, VectorSearchOptions options, TimeProvider clock, ILogger<VectorIndexer> logger,
-    Hosting.EnvironmentState? environment = null)
+    Hosting.EnvironmentState? environment = null, Hosting.SchemaFollower? follower = null)
 {
     /// <summary>The consumer's name in <c>consumers</c>.</summary>
     public const string Consumer = "search.vector";
@@ -40,12 +40,12 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
     public async Task<int> RunAsync(CancellationToken cancellationToken = default)
     {
         // A restored database calls no provider until it is adopted (the search falls back to full text meanwhile).
-        if (!registry.IsApplied || !state.Ready || (environment is not null && !await environment.AllowsOutboundAsync(cancellationToken).ConfigureAwait(false)))
+        if (registry.View is not { IsApplied: true, AcceptsWork: true } || !state.Ready || (environment is not null && !await environment.AllowsOutboundAsync(cancellationToken).ConfigureAwait(false)))
         {
             return 0;
         }
         var processed = 0;
-        while (!cancellationToken.IsCancellationRequested)
+        while (!cancellationToken.IsCancellationRequested && registry.AcceptsWork)
         {
             // Everything, the first build included, happens under the consumer's claim: two workers never build at once,
             // so an older build can't overwrite chunks a fresher pass wrote.
@@ -53,6 +53,15 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
             if (batch is null)
             {
                 return processed;
+            }
+            if (batch.Events.Any(e => e.Event.Type == EventTypes.SchemaApplied.Name) && storage.IsShared && follower is not null)
+            {
+                // Another host's plan, which this one may not have seen yet: what is indexed from here on goes by its model.
+                await follower.FollowAsync(cancellationToken).ConfigureAwait(false);
+                if (!registry.AcceptsWork)
+                {
+                    return processed;
+                }
             }
             if (!await store.IsBuiltAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -126,7 +135,7 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
 
     private async Task IndexAsync(IReadOnlyCollection<Guid> entries, IReadOnlyList<PublishedText> rows, bool sweep, CancellationToken cancellationToken)
     {
-        var fields = QueryEngine.SearchFields(registry.ReadSchema);
+        var fields = QueryEngine.SearchFields(registry.View.StoredSchema);
         var pending = new List<(PublishedText Row, int Chunk, string Text, byte[] Hash)>();
         foreach (var row in rows)
         {

@@ -250,7 +250,7 @@ internal sealed class GetSystemStatusHandler(IStorage storage, Jobs.JobOptions j
             host?.Environment ?? "production",
             roles,
             new SchedulerStatus(roles.Contains("worker", StringComparer.Ordinal), roles.Contains("worker", StringComparer.Ordinal) && jobs.Enabled),
-            new SchemaStatus(ctx.Registry.Schema.Hash, ctx.Registry.IsApplied, ctx.Registry.IsPending),
+            new SchemaStatus(ctx.Schema.Hash, ctx.View.IsApplied, ctx.View.IsPending),
             [.. consumers.Select(c => new ConsumerStatus(c.Name, c.Pending, c.OldestPendingAt, c.UpdatedAt))],
             environment is not { Checked: true } ? "notChecked" : !environment.Restored ? "no" : environment.OutboundAllowed ? "restoredOutboundOn" : "restored")
         {

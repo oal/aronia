@@ -12,17 +12,19 @@ namespace Aronia.Reading;
 /// <summary>
 /// Between the model's C# types and the engine: includes as <see cref="Selection"/>s, and shaped documents as instances
 /// made by the generated readers. The code's schema names fields by property; the engine reads with
-/// <see cref="SchemaRegistry.ReadSchema"/>, which differs while a schema plan is pending, so keys are translated on the
-/// way in and documents upgraded on the way out.
+/// <see cref="SchemaView.ReadSchema"/>, which differs while a schema plan is pending, so keys are translated on the
+/// way in and documents upgraded on the way out. It is of one <paramref name="view"/>, as the reads that use it are.
 /// </summary>
-internal sealed partial class ReadModel(SchemaRegistry registry, ILogger logger)
+internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILogger logger)
 {
+    public SchemaView View => view;
+
     private static readonly IReadOnlyDictionary<string, FieldSelection> NoFields = new Dictionary<string, FieldSelection>(StringComparer.Ordinal);
     private static readonly IReadOnlyDictionary<string, Selection> NoFragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
 
-    private readonly Dictionary<string, IContentTypeInfo> _byKey = registry.Model.Types.ToDictionary(t => t.Key, StringComparer.Ordinal);
+    private readonly Dictionary<string, IContentTypeInfo> _byKey = model.Types.ToDictionary(t => t.Key, StringComparer.Ordinal);
 
-    private ContentSchema Code => registry.Schema;
+    private ContentSchema Code => view.Schema;
 
     // ---------------------------------------------------------------------------------------------------------------
     // Types and fields
@@ -61,7 +63,7 @@ internal sealed partial class ReadModel(SchemaRegistry registry, ILogger logger)
     public string? ReadKey(ContentTypeSchema type, FieldSchema field) => ReadType(type) is { } read ? ReadField(read, field)?.Key : null;
 
     private ContentTypeSchema? ReadType(ContentTypeSchema type) =>
-        registry.IsPending ? registry.ReadSchema.FindType(type.Key) ?? type.RenamedFrom.Select(registry.ReadSchema.FindType).FirstOrDefault(t => t is not null) : type;
+        view.IsPending ? view.ReadSchema.FindType(type.Key) ?? type.RenamedFrom.Select(view.ReadSchema.FindType).FirstOrDefault(t => t is not null) : type;
 
     private static FieldSchema? ReadField(IFieldSet read, FieldSchema field) =>
         read.FindField(field.Key) ?? field.EarlierKeys.Select(read.FindField).FirstOrDefault(f => f is not null);
@@ -92,7 +94,7 @@ internal sealed partial class ReadModel(SchemaRegistry registry, ILogger logger)
     /// </summary>
     public Selection Select(SiteDefinition site, Type clr, IReadOnlyList<ContentTypeSchema> types, ReadIncludes includes, bool template, IReadOnlyList<IReadOnlyList<string>> own)
     {
-        var read = registry.ReadSchema;
+        var read = view.ReadSchema;
         if (!_compiled.TryGetValue(includes, out var compiled) || compiled.Schema != read)
         {
             compiled = new Compiled(read);
@@ -378,7 +380,7 @@ internal sealed partial class ReadModel(SchemaRegistry registry, ILogger logger)
     private object Read(ContentTypeSchema type, JsonObject fields, ReadLevel level)
     {
         // While a schema plan is pending the engine serves the applied schema's shape; the generated readers read the code's.
-        var current = registry.IsPending ? type.Upgrade(fields) : fields;
+        var current = view.IsPending ? type.Upgrade(fields) : fields;
         return FieldJson.Read(level, current, _byKey[type.Key].FromFields);
     }
 

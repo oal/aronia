@@ -68,7 +68,11 @@ public sealed record OverlayRoute(string SiteId, string Locale, Guid EntryId, st
 /// <summary>Builds a stack's overlay for a site (the domain core does: the same merge and projection as publishing).</summary>
 public interface IStackOverlayBuilder
 {
-    ValueTask<StackOverlay> BuildAsync(StackSource stack, SiteDefinition site, CancellationToken cancellationToken);
+    /// <param name="stack">The layers.</param>
+    /// <param name="site">The site read.</param>
+    /// <param name="view">The model the request reads by.</param>
+    /// <param name="cancellationToken">Ends the build.</param>
+    ValueTask<StackOverlay> BuildAsync(StackSource stack, SiteDefinition site, Schema.SchemaView view, CancellationToken cancellationToken);
 }
 
 /// <summary>

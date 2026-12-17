@@ -18,7 +18,7 @@ public sealed class OperationContext
     }
 
     internal OperationContext(OperationDescriptor operation, Actor actor, bool dryRun, TimeProvider clock, IStorageSession session, SchemaRegistry schema, IChangesetPolicy changesetPolicy,
-        bool confirmed)
+        bool confirmed, SchemaView? view = null)
     {
         Confirmed = confirmed;
         ChangesetPolicy = changesetPolicy;
@@ -28,6 +28,8 @@ public sealed class OperationContext
         Clock = clock;
         Session = session;
         Registry = schema;
+        View = view ?? schema.View;
+        Schema = View.Schema;
         // Postgres keeps microseconds; truncating here keeps write results equal to later reads.
         var now = clock.GetUtcNow();
         Now = now.AddTicks(-(now.Ticks % 10));
@@ -165,6 +167,9 @@ public sealed class OperationContext
 
     public SchemaRegistry Registry { get; }
 
+    /// <summary>The host's model beside the applied one as the operation began: it goes by this until it ends.</summary>
+    internal SchemaView View { get; }
+
     /// <summary>The environment policy's changeset rules (where untargeted writes go).</summary>
     public IChangesetPolicy ChangesetPolicy { get; }
 
@@ -216,8 +221,8 @@ public sealed class OperationContext
     /// <summary>Drafted children a parent's projection has projected again in this operation (each once, so a cycle of moves ends).</summary>
     internal HashSet<(Guid Layer, Guid Entry)> ReprojectedChildren { get; } = [];
 
-    /// <summary>The content schema the code declares.</summary>
-    public ContentSchema Schema => Registry.Schema;
+    /// <summary>The content schema the code declares. A schema apply works with a copy of its own, which it sets here.</summary>
+    public ContentSchema Schema { get; internal set; }
 
     internal IReadOnlyList<EventRecord> Events => _events;
 

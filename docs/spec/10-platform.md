@@ -906,7 +906,7 @@ var rows = await (
 - **Health:** `/health/live` and `/health/ready`. Readiness covers the database, migrations, the schema status and
   outbox lag above a threshold.
 - As built (M6-A): `MapAronia()` maps `/health/live` (the process answers) and `/health/ready` (startup finished, the
-  schema is applied, the database answers, and no consumer's oldest pending event is older than
+  schema is applied and this host can [work beside it](02-architecture.md#hosts-on-an-older-model), the database answers, and no consumer's oldest pending event is older than
   `Aronia:Health:MaxOutboxLag`, default 10 minutes; since M10-A an advisory consumer's lag, one that waits on something
   outside the host such as vector search's embedding provider (`AdvisoryConsumer`), answers `Degraded`, which stays
   ready). The worker loops trace to the `Aronia.Workers` activity source

@@ -441,9 +441,16 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   fields `FieldSchema.Admits` refuses, references' stubs and aliases included), and a new way to filter or sort runs
   `QueryEngine.CheckHidden`; `FieldVisibilityTests` and `GraphQLProperties` (which fails on a hidden value in either
   answer) are the checks. `FieldSchema.Visibility` is the rule reads use: on a host running an older model than the applied one,
-  `ContentSchema.Follow` joins the applied model's to it (`Unfollow` ends that); a schema plan compares `DeclaredVisibility`.
+  `ContentSchema.Follow` joins the applied model's to it (on a copy, below); a schema plan compares `DeclaredVisibility` (and `DeclaredTitleFields`).
   What only the applied model knows is left out by `DocumentShaper` (`PublishedReads.DropUnknown`, and `HideFields` for an unknown
   type). `OlderSiteHostTests` and `OlderModelTests` hold it. A new field kind or index that holds values must leave fields with a visibility out of search.
+- The applied model while a host runs ([02](docs/spec/02-architecture.md#hosts-on-an-older-model)): `SchemaFollower` (`Hosting/`, driven by `SchemaFollowService` on every host
+  over storage that `IsShared`; tests call `FollowAsync`) puts a new `SchemaView` in the `SchemaRegistry`. A view and the `ContentSchema` in it **never
+  change** once they are there: attach a history or follow a model on a copy (`ContentSchema.With`), then swap. Whatever reads more than one thing of the
+  registry takes `registry.View` once; a read's is pinned on its scope (`ReadScope.View`, `scope.Schema`), an operation's on its context (`ctx.Schema`),
+  and a batch, a GraphQL request and a `SiteReader` give all their reads the same one. A cache of something worked out from a schema is keyed by it
+  (`SiteReaders.ModelOf`). A new worker loop takes new work only while `SchemaRegistry.AcceptsWork`, and leaves what it holds for another host when that
+  ends; what it makes for every host from documents goes by `SchemaView.StoredSchema`. `RunningHostTests` (two hosts with two models) and `OlderSiteHostTests` hold it.
 - Visibility (M20-A): a stored visibility is `VisibilityRule`'s text form (`public`, or requirements joined by `&`, each
   names joined by `|`); `visibility_admits` in SQL (on SQLite `SqliteDb.Admits`) and `Reader.Sees` are the same rule, and a read path filters with
   `visibility_admits` (`SearchSql.VisibilityFilter` writes the clause) or `Reader.Sees`, never a plain `= ANY` alone. `entries.effective_visibility` is written by
@@ -684,8 +691,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   through `IAroniaEndpoints` is the CMS's. An app's own endpoint answers on every name, so what renders the site from one
   (`SitePages.ComponentAsync`) asks `On` itself. `ReservedAddresses` refuses a page at the CMS's addresses, from route planning in
   `Routing`: a new top-level path the host serves joins `ReservedAddresses.Cms`.
-- A site-only host (`Aronia:Roles=site`) writes nothing: `SiteOnlyStartup` replaces migration and schema plans, and
-  `SiteOnlyService` is its only loop. A new background loop must not run there, and a startup task that readers need overrides
+- A site-only host (`Aronia:Roles=site`) writes nothing: `SchemaFollower` replaces migration and schema plans, and
+  `SchemaFollowService` is its only loop. A new background loop must not run there, and a startup task that readers need overrides
   `RunSiteOnlyAsync` without writing. Its database user may have `SELECT` alone: a read path that records something skips that there
   (`HostInfo.SiteOnly`, as `AssetServer` and `TokenAuthenticator` do), and a system key readers need joins `SystemKeys.Shared`, which the
   CMS's host makes at startup. `SiteOnlyDatabaseTests` run one as such a user; add a new read path there. Tests start one with

@@ -23,6 +23,9 @@ public interface IStorage
     /// </summary>
     bool KeepsCallersThread => false;
 
+    /// <summary>Whether hosts in other processes may work on the same database, so that one of them can apply a content model while this one runs.</summary>
+    bool IsShared => true;
+
     /// <summary>Opens a transaction. Everything an operation writes goes through one session.</summary>
     ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken);
 

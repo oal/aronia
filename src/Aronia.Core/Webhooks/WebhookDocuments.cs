@@ -343,7 +343,8 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         {
             return (deliveries, warnings);
         }
-        var schema = engine.Schema;
+        var view = engine.View;
+        var schema = view.ReadSchema;
         IReadOnlyDictionary<Guid, EntryHead> heads;
         var readers = new Dictionary<Guid, ReaderState>();
         await using (var session = await storage.BeginAsync(ct).ConfigureAwait(false))
@@ -449,7 +450,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
                 }
                 continue;
             }
-            var (existing, matching, withheld) = await engine.DeliveryDocumentsAsync(new ReadScope(source, first.Site, Authoring), ids, group.Key.Locale,
+            var (existing, matching, withheld) = await engine.DeliveryDocumentsAsync(new ReadScope(source, first.Site, Authoring) { View = view }, ids, group.Key.Locale,
                 reader.Types.Count > 0 ? reader.Types : null, reader.Where, reader.Selection, shape, ct, reader.PublicOnly ? Reader.Anonymous : null).ConfigureAwait(false);
             foreach (var id in ids)
             {
@@ -544,9 +545,9 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         Selection selection;
         try
         {
-            types = engine.DeliveryTypes(webhook.Types);
+            types = engine.DeliveryTypes(webhook.Types, schema);
             where = engine.DeliveryWhere(webhook.Where, types, webhook.Visibility == WebhookDocuments.Public ? Reader.Anonymous : null);
-            selection = engine.DeliverySelection(webhook.Select, types);
+            selection = engine.DeliverySelection(webhook.Select, types, schema);
         }
         catch (ProblemException problem)
         {
