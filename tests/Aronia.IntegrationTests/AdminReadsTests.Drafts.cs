@@ -117,12 +117,7 @@ public sealed partial class AdminReadsTests
             }
             return await Entries.CreateAndPublishAsync(host, body);
         }
-        async Task<(string Id, string Slug)> Duplicate(string id, string? changeset = null)
-        {
-            var entry = (await host.Authoring.PostJson($"entries/{id}/duplicate", changeset is null ? new JsonObject() : new JsonObject { ["changeset"] = changeset }))
-                .Expect(HttpStatusCode.Created).Json["entry"]!;
-            return ((string)entry["id"]!, (string)entry["fields"]!["slug"]!);
-        }
+        Task<(string Id, string Slug)> Duplicate(string id, string? changeset = null) => DuplicateAsync(host, id, changeset);
         var bikes = await Create("category", null, new JsonObject { ["name"] = "Bikes", ["slug"] = "bikes" });
         var cars = await Create("category", null, new JsonObject { ["name"] = "Cars", ["slug"] = "cars" });
         JsonObject Product(string slug, string category) => new() { ["slug"] = slug, ["name"] = slug, ["category"] = category };
@@ -154,6 +149,100 @@ public sealed partial class AdminReadsTests
         var changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Copies" })).Expect(HttpStatusCode.Created).Json["id"]!;
         Assert.Equal("gravel-copy-3", (await Duplicate(gravel, changeset)).Slug);
         Assert.Equal("gravel-copy-4", (await Duplicate(gravel, changeset)).Slug);
+    }
+
+    /// <summary>A copy's slug is free where a draft moves its path and where the path is now, so the copy and the move publish in either order.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Entries_duplicate_gives_each_copy_its_own_slug_below_a_drafted_mount_move(bool inChangeset, bool moveFirst)
+    {
+        await using var host = await Routes.StartAsync();
+        var news = await Routes.PageAsync(host, "news", await Routes.PageAsync(host, "home"));
+        await Routes.SettingsAsync(host, news);
+        var story = await Entries.CreateAndPublishAsync(host, Routes.Story("u"));
+        var changeset = inChangeset ? await Cs.CreateAsync(host) : null;
+        (await Routes.SlugAsync(host, news, "blog", changeset)).Expect(HttpStatusCode.OK);
+        async Task<string> Draft(JsonObject page) => await Entries.CreateAsync(host, changeset is null ? page : page.With("changeset", changeset));
+
+        // Taken at the published address only (a copy published before the move), then at the drafted address only.
+        await Entries.CreateAndPublishAsync(host, Routes.Story("u-copy"));
+        var year = await Draft(Entries.LandingPage("2027", site: "main", parent: news));
+        await Draft(Entries.LandingPage("u-copy-2", site: "main", parent: year));
+        var first = await DuplicateAsync(host, story, changeset);
+        var second = await DuplicateAsync(host, story, changeset);
+        Assert.Equal(("u-copy-3", "u-copy-4"), (first.Slug, second.Slug));
+        // A changeset that doesn't move the mount still avoids the copies the shared drafts have below the moved one.
+        Assert.Equal(inChangeset ? "u-copy-2" : "u-copy-5", (await DuplicateAsync(host, story, await Cs.CreateAsync(host))).Slug);
+
+        if (changeset is not null)
+        {
+            (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        }
+        else
+        {
+            foreach (var id in moveFirst ? new[] { news, first.Id, second.Id } : [first.Id, second.Id, news])
+            {
+                await Routes.PublishAsync(host, id);
+            }
+        }
+        Assert.Equal(first.Id, await Routes.EntryAtAsync(host, "/blog/2027/u-copy-3"));
+        Assert.Equal(second.Id, await Routes.EntryAtAsync(host, "/blog/2027/u-copy-4"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Entries_duplicate_gives_each_copy_its_own_slug_below_a_drafted_reference_prefix(bool inChangeset)
+    {
+        await using var host = await StartAsync();
+        var category = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "category", ["fields"] = new JsonObject { ["name"] = "Bikes", ["slug"] = "bikes" } });
+        var product = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "product", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "roadster", ["name"] = "Roadster", ["category"] = category },
+        });
+        var changeset = inChangeset ? await Cs.CreateAsync(host) : null;
+        (await Routes.SlugAsync(host, category, "cycles", changeset)).Expect(HttpStatusCode.OK);
+
+        // The first copy is published while the prefix's move is still a draft; the next are drafts below the moved prefix.
+        var published = await DuplicateAsync(host, product);
+        await Routes.PublishAsync(host, published.Id);
+        var first = await DuplicateAsync(host, product, changeset);
+        var second = await DuplicateAsync(host, product, changeset);
+        Assert.Equal(("roadster-copy", "roadster-copy-2", "roadster-copy-3"), (published.Slug, first.Slug, second.Slug));
+        if (changeset is not null)
+        {
+            (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        }
+        else
+        {
+            foreach (var id in new[] { first.Id, category, second.Id })
+            {
+                await Routes.PublishAsync(host, id);
+            }
+        }
+        Assert.Equal(first.Id, await Routes.EntryAtAsync(host, "/products/cycles/roadster-copy-2"));
+        Assert.Equal(second.Id, await Routes.EntryAtAsync(host, "/products/cycles/roadster-copy-3"));
+    }
+
+    [Fact]
+    public async Task Entries_duplicate_checks_the_published_address_when_a_draft_cleared_what_the_path_needs()
+    {
+        await using var host = await Routes.StartAsync();
+        await Routes.SettingsAsync(host, await Routes.PageAsync(host, "news", await Routes.PageAsync(host, "home")));
+        var story = await Entries.CreateAndPublishAsync(host, Routes.Story("u"));
+        await Entries.CreateAndPublishAsync(host, Routes.Story("u-copy"));
+        (await host.Authoring.PatchJson($"entries/{story}", new JsonObject { ["unset"] = new JsonArray("publishedOn") })).Expect(HttpStatusCode.OK);
+
+        Assert.Equal("u-copy-2", (await DuplicateAsync(host, story)).Slug);
+    }
+
+    private static async Task<(string Id, string Slug)> DuplicateAsync(AroniaTestHost host, string id, string? changeset = null)
+    {
+        var entry = (await host.Authoring.PostJson($"entries/{id}/duplicate", changeset is null ? new JsonObject() : new JsonObject { ["changeset"] = changeset }))
+            .Expect(HttpStatusCode.Created).Json["entry"]!;
+        return ((string)entry["id"]!, (string)entry["fields"]!["slug"]!);
     }
 
     // entries.diff
