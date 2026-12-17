@@ -114,14 +114,14 @@ public sealed class PlatformTests
             await scheduler.QueueAsync(session, job, Aronia.Operations.Actor.System.ToRef(), null, Ct);
             await session.CommitAsync(Ct);
         }
-        var now = host.Clock.GetUtcNow();
         await using var first = await storage.BeginAsync(Ct);
-        Assert.NotNull(await first.Platform.ClaimJobRunAsync(now, now.AddMinutes(1), Ct));
+        Assert.NotNull(await first.Platform.ClaimJobRunAsync(host.Clock, TimeSpan.FromMinutes(1), Ct));
         await first.CommitAsync(Ct);
         await using var second = await storage.BeginAsync(Ct);
-        Assert.Null(await second.Platform.ClaimJobRunAsync(now, now.AddMinutes(1), Ct));
+        Assert.Null(await second.Platform.ClaimJobRunAsync(host.Clock, TimeSpan.FromMinutes(1), Ct));
         // When the first run's lease runs out (its worker died), a worker takes it over.
-        Assert.Equal("test.flaky", (await second.Platform.ClaimJobRunAsync(now.AddMinutes(2), now.AddMinutes(3), Ct))?.Job);
+        host.Clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal("test.flaky", (await second.Platform.ClaimJobRunAsync(host.Clock, TimeSpan.FromMinutes(1), Ct))?.Job);
         await second.CommitAsync(Ct);
     }
 

@@ -61,21 +61,24 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
         r.GetObject(6), r.IsDBNull(7) ? null : JsonNode.Parse(r.GetString(7)), r.IsDBNull(8) ? null : r.GetObject(8), r.GetBoolean(9), r.GetInt32(10),
         r.GetTimeOrNull(11), r.GetTime(12), r.GetTime(13), r.GetTimeOrNull(14));
 
-    public async ValueTask<RunRow?> ClaimRunAsync(DateTimeOffset now, DateTimeOffset leaseUntil, CancellationToken ct)
+    public async ValueTask<RunRow?> ClaimRunAsync(TimeProvider clock, TimeSpan lease, CancellationToken ct)
     {
+        var asked = clock.GetUtcNow();
         const string due = "state IN ('queued', 'running') AND (lease_until IS NULL OR lease_until <= $1)";
         // Asked before writing, so an idle worker's polling doesn't queue for the writer.
-        if ((await ListAsync($"SELECT 1 FROM runs WHERE {due} LIMIT 1", r => r.GetInt32(0), ct, Sql.Time(now)).ConfigureAwait(false)).Count == 0)
+        if ((await ListAsync($"SELECT 1 FROM runs WHERE {due} LIMIT 1", r => r.GetInt32(0), ct, Sql.Time(asked)).ConfigureAwait(false)).Count == 0)
         {
             return null;
         }
+        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        var now = clock.GetUtcNow();
         return (await WriteListAsync(
             $"""
-            UPDATE runs SET state = 'running', lease_until = $2, attempts = attempts + 1, updated_at = $1
+            UPDATE runs SET state = 'running', lease_until = $2, attempts = attempts + 1, updated_at = $3
             WHERE id = (SELECT id FROM runs WHERE {due} ORDER BY created_at, id LIMIT 1)
             RETURNING {RunColumns}
             """,
-            MapRun, ct, Sql.Time(now), Sql.Time(leaseUntil)).ConfigureAwait(false)).FirstOrDefault();
+            MapRun, ct, Sql.Time(asked), Sql.Time(now + lease), Sql.Time(now)).ConfigureAwait(false)).FirstOrDefault();
     }
 
     public ValueTask<IdempotencyRow?> GetIdempotencyAsync(string actor, string key, DateTimeOffset now, CancellationToken ct) =>
@@ -146,9 +149,12 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
             ct, Sql.Uuid(run.Id), Sql.Text(run.State), Sql.Jsonb(run.Checkpoint), Sql.Jsonb(run.Progress), Sql.NullableJsonb(run.Result),
             Sql.NullableJsonb(run.Problem), Sql.Time(run.LeaseUntil), Sql.Time(run.UpdatedAt), Sql.Time(run.FinishedAt), Sql.Int(attempts)).ConfigureAwait(false) == 1;
 
-    public async ValueTask<bool> HeartbeatRunAsync(Guid id, int attempts, DateTimeOffset leaseUntil, CancellationToken ct) =>
-        await ExecuteAsync("UPDATE runs SET lease_until = $3 WHERE id = $1 AND attempts = $2 AND state = 'running'",
-            ct, Sql.Uuid(id), Sql.Int(attempts), Sql.Time(leaseUntil)).ConfigureAwait(false) == 1;
+    public async ValueTask<bool> HeartbeatRunAsync(Guid id, int attempts, TimeProvider clock, TimeSpan lease, CancellationToken ct)
+    {
+        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        return await ExecuteAsync("UPDATE runs SET lease_until = $3 WHERE id = $1 AND attempts = $2 AND state = 'running'",
+            ct, Sql.Uuid(id), Sql.Int(attempts), Sql.Time(clock.GetUtcNow() + lease)).ConfigureAwait(false) == 1;
+    }
 
     public async ValueTask<int> CancelRunsOfAsync(string actorId, DateTimeOffset now, CancellationToken ct) =>
         await ExecuteAsync("""

@@ -238,22 +238,29 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         ORDER BY r.not_before, r.id LIMIT 1
         """;
 
-    public async ValueTask<JobRunRow?> ClaimJobRunAsync(DateTimeOffset now, DateTimeOffset leaseUntil, CancellationToken ct)
+    public async ValueTask<JobRunRow?> ClaimJobRunAsync(TimeProvider clock, TimeSpan lease, CancellationToken ct)
     {
-        if ((await ListAsync(Claimable, r => r.GetGuid(0), ct, Sql.Time(now)).ConfigureAwait(false)).Count == 0)
+        var asked = clock.GetUtcNow();
+        if ((await ListAsync(Claimable, r => r.GetGuid(0), ct, Sql.Time(asked)).ConfigureAwait(false)).Count == 0)
         {
             return null;
         }
+        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        var now = clock.GetUtcNow();
         return (await WriteListAsync($"""
-            UPDATE job_runs SET state = 'running', attempts = attempts + 1, lease_until = $2, started_at = coalesce(started_at, $1), heartbeat_at = $1
+            UPDATE job_runs SET state = 'running', attempts = attempts + 1, lease_until = $2, started_at = coalesce(started_at, $3), heartbeat_at = $3
             WHERE id = ({Claimable})
             RETURNING {RunColumns}
-            """, MapRun, ct, Sql.Time(now), Sql.Time(leaseUntil)).ConfigureAwait(false)).FirstOrDefault();
+            """, MapRun, ct, Sql.Time(asked), Sql.Time(now + lease), Sql.Time(now)).ConfigureAwait(false)).FirstOrDefault();
     }
 
-    public async ValueTask<bool> HeartbeatJobRunAsync(Guid id, int attempts, DateTimeOffset at, DateTimeOffset leaseUntil, CancellationToken ct) =>
-        await ExecuteAsync("UPDATE job_runs SET heartbeat_at = $3, lease_until = $4 WHERE id = $1 AND attempts = $2 AND state = 'running'",
-            ct, Sql.Uuid(id), Sql.Int(attempts), Sql.Time(at), Sql.Time(leaseUntil)).ConfigureAwait(false) == 1;
+    public async ValueTask<bool> HeartbeatJobRunAsync(Guid id, int attempts, TimeProvider clock, TimeSpan lease, CancellationToken ct)
+    {
+        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        var now = clock.GetUtcNow();
+        return await ExecuteAsync("UPDATE job_runs SET heartbeat_at = $3, lease_until = $4 WHERE id = $1 AND attempts = $2 AND state = 'running'",
+            ct, Sql.Uuid(id), Sql.Int(attempts), Sql.Time(now), Sql.Time(now + lease)).ConfigureAwait(false) == 1;
+    }
 
     public async ValueTask<bool> FinishJobRunAsync(Guid id, int attempts, string state, JsonNode? result, string? error, DateTimeOffset at, DateTimeOffset? notBefore, CancellationToken ct) =>
         await ExecuteAsync(

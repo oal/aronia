@@ -450,8 +450,7 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
             if (running.Count < max)
             {
                 await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
-                var now = clock.GetUtcNow();
-                run = await session.Platform.ClaimJobRunAsync(now, now + options.Lease, cancellationToken).ConfigureAwait(false);
+                run = await session.Platform.ClaimJobRunAsync(clock, options.Lease, cancellationToken).ConfigureAwait(false);
                 await session.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
             if (run is not null)
@@ -501,8 +500,7 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
             try
             {
                 await using var session = await storage.BeginAsync(ct).ConfigureAwait(false);
-                var now = clock.GetUtcNow();
-                var held = await session.Platform.HeartbeatJobRunAsync(run.Id, run.Attempts, now, now + options.Lease, ct).ConfigureAwait(false);
+                var held = await session.Platform.HeartbeatJobRunAsync(run.Id, run.Attempts, clock, options.Lease, ct).ConfigureAwait(false);
                 await session.CommitAsync(ct).ConfigureAwait(false);
                 if (!held)
                 {

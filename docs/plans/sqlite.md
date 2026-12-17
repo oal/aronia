@@ -31,7 +31,8 @@ and Query API reads hold a snapshot (WAL) and never wait.
   attempt. The OAuth server and the sign-in rules lock rows instead, and a row lock is the right to write, taken **before** the row is read: a code, link or
   refresh token is taken by exactly one of many.
 - Event consumers are claimed in the process and hold no transaction, and a worker looks before it takes the right to write, so an idle one doesn't hold up editors. What
-  Postgres claims with `FOR UPDATE SKIP LOCKED` is claimed by an update that commits at once; the lease in the row survives a killed process on both.
+  Postgres claims with `FOR UPDATE SKIP LOCKED` is claimed by an update that commits at once; the lease in the row survives a killed process on both. A claim or heartbeat of
+  a run or a job reads the clock for its lease once it has the right to write; what is due is decided as of when it asked, since a heartbeat may wait behind it.
 
 An operation that does slow work after its first write holds up every other writer meanwhile, where on Postgres it holds its own rows. Known ones: `uploads.create` stores the
 file after it recorded the blob (quick on a disk, not in a bucket), `users.invite` and `users.recover` send their email before they commit, and a password is hashed after

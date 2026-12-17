@@ -158,8 +158,7 @@ public sealed class CrashFixTests
     private static async Task<RunRow?> ClaimAsync(AroniaTestHost host)
     {
         await using var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct);
-        var now = host.Clock.GetUtcNow();
-        var claimed = await session.Operations.ClaimRunAsync(now, now + RunProcessor.Lease, Ct);
+        var claimed = await session.Operations.ClaimRunAsync(host.Clock, RunProcessor.Lease, Ct);
         await session.CommitAsync(Ct);
         return claimed;
     }
