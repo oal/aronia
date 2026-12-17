@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.AspNetCore;
+using Aronia.Json;
 using Aronia.Problems;
 using Aronia.Storage;
 
@@ -150,7 +151,7 @@ internal static class PreviewRoutes
         {
             try
             {
-                return JsonNode.Parse(text) is JsonObject json ? name => json[name] is JsonValue value && value.TryGetValue<string>(out var s) ? s : null : _ => null;
+                return RequestJson.Parse(text) is JsonObject json ? name => json[name] is JsonValue value && value.TryGetValue<string>(out var s) ? s : null : _ => null;
             }
             catch (JsonException)
             {

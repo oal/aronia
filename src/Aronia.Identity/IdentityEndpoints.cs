@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Aronia.AspNetCore;
+using Aronia.Json;
 using Aronia.Localization;
 using Aronia.Operations.Users;
 
@@ -592,7 +593,7 @@ internal sealed partial class IdentityEndpoints : IAroniaEndpoints
                 }
                 limited.Write(buffer, 0, read);
             }
-            body = JsonNode.Parse(limited.ToArray()) as JsonObject;
+            body = RequestJson.Parse(limited.ToArray()) as JsonObject;
             if (HoldsNul(body))
             {
                 throw new OAuthException("invalid_client_metadata", "The client metadata holds a NUL character.");

@@ -74,6 +74,10 @@ public sealed class PreviewSiteTests
         // A redirect stays on the site, and JSON works as a form does.
         Assert.StartsWith("/?", (await EnterAsync(host, token, "//evil.example.net")).Header("Location"), StringComparison.Ordinal);
         Assert.Equal("/en", (await host.GetAsync("/__aronia/preview", HttpMethod.Post, new StringContent($$"""{"token":"{{token}}","path":"/en"}""", System.Text.Encoding.UTF8, "application/json"))).Header("Location"));
+        foreach (var malformed in new[] { "{", """{"token":"\ud800"}""", """{"token":"a","token":"b"}""", """{"token":"a","\ud800":1}""" })
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, (await host.GetAsync("/__aronia/preview", HttpMethod.Post, new StringContent(malformed, System.Text.Encoding.UTF8, "application/json"))).Status);
+        }
 
         var exit = await host.GetAsync($"/__aronia/preview/exit?path=/en/jam&slot={Slot}", headers: Cookie(entered));
         Assert.Equal((HttpStatusCode.SeeOther, "/en/jam"), (exit.Status, exit.Header("Location")));

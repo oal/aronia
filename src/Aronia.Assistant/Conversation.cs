@@ -167,25 +167,6 @@ internal static class Conversation
         }
     }
 
-    /// <summary>Whether every string in it can be read: JSON may carry half a surrogate pair, which nothing after the host takes.</summary>
-    public static bool IsReadable(JsonNode? node)
-    {
-        try
-        {
-            return node switch
-            {
-                JsonObject obj => obj.All(p => IsReadable(p.Value)),
-                JsonArray array => array.All(IsReadable),
-                JsonValue value when value.GetValueKind() == JsonValueKind.String => value.TryGetValue<string>(out _),
-                _ => true,
-            };
-        }
-        catch (InvalidOperationException)
-        {
-            return false;
-        }
-    }
-
     /// <summary>
     /// JSON for the model: text as it is (non-ASCII unescaped, so a word isn't six characters a letter). It is read by a
     /// model and carried as a string inside other JSON, never embedded in HTML; quotes and control characters are escaped.

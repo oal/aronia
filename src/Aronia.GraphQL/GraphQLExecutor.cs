@@ -161,6 +161,11 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             error.Locations.Add((ex.Line, ex.Column));
             return (null, error);
         }
+        catch (Utf8EncodingException ex)
+        {
+            // A string literal's escape that is no character (half a surrogate pair, say); the parser doesn't say where.
+            return (null, new GraphQLError(ex.Message, "badDocument"));
+        }
     }
 
     int Aronia.Operations.GraphQL.IGraphQLDocumentChecker.MaxDocumentLength => Options.MaxDocumentLength;

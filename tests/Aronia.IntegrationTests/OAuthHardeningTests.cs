@@ -163,6 +163,14 @@ public sealed partial class RemoteMcpTests
             Assert.Equal(HttpStatusCode.BadRequest, page.StatusCode);
             Assert.Contains("application/json", await page.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         }
+        // One that gives a property twice isn't valid JSON, and the page says so.
+        var twiceId = setup.Oidc.Serve("/twice/client.json", JsonNode.Parse("""{"client_name":"a","client_name":"b"}""")!.AsObject());
+        using (var page = await browser.GetAsync(new Uri(setup.Host.Address!,
+            $"/oauth/authorize?response_type=code&client_id={Uri.EscapeDataString(twiceId)}&redirect_uri={Uri.EscapeDataString(setup.RedirectUri)}")))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, page.StatusCode);
+            Assert.Contains("valid JSON", await page.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
 
         await SignInAsync(setup, browser);
         Assert.Equal(1, await Database.ScalarAsync(setup.Host, "SELECT count(*) FROM aronia.client_metadata_cache"));

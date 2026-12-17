@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Aronia.Json;
 using Aronia.Problems;
 
 namespace Aronia.Operations;
@@ -53,7 +54,7 @@ public static class InputBinding
         {
             try
             {
-                return JsonNode.Parse(value);
+                return RequestJson.Parse(value);
             }
             catch (JsonException)
             {

@@ -305,7 +305,7 @@ internal static partial class AuthoringEndpoints
         }
         try
         {
-            return JsonNode.Parse(bytes.Span) switch
+            return RequestJson.Parse(bytes.Span) switch
             {
                 null => [],
                 JsonObject obj => obj,

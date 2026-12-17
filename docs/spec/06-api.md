@@ -685,7 +685,9 @@ The resources and operations below are an outline; the catalog is the authority.
 Request bodies (JSON) are read up to the server's request limit, Kestrel's `MaxRequestBodySize` (30 000 000 bytes by
 default; `Kestrel:Limits:MaxRequestBodySize`), which bounds a rich-text document's size too: rich text has no byte
 limit of its own, but a node limit per part ([Field patches](#field-patches)). A larger body is `usage`/`tooComplex` and a body the server can't read (shorter than its
-`Content-Length`) `usage`/`badInput`, never a 500 (found by the large-content harness). Uploads stream past it to their
+`Content-Length`) `usage`/`badInput`, never a 500 (found by the large-content harness). JSON that isn't
+well formed is `usage`/`badInput` too, for the whole request (a batch's or a GraphQL request's included), and so are bytes that aren't
+UTF-8, half a surrogate pair (`"\ud800"`) in a string or a name, and a property given twice in one object. Uploads stream past it to their
 kind's own limit.
 
 ### Field patches
