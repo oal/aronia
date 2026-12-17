@@ -721,10 +721,12 @@ internal static class Routing
 
     /// <summary>
     /// Writes an entry's routes: removes the ones it no longer has, inserts the new ones, keeps each changed or removed
-    /// canonical path as a redirect for the retention period, and moves a tree page's descendants with it.
+    /// canonical path as a redirect for the retention period, and moves a tree page's descendants with it. With
+    /// <paramref name="earlier"/> (<see cref="EntryPlan.EarlierPaths"/>) the redirect is from where the page was before its
+    /// prefix moved: <paramref name="existing"/> has it below the prefix's new path, where it never was.
     /// </summary>
     public static async ValueTask<RouteChanges> WriteRoutesAsync(OperationContext ctx, LoadedEntry after, IReadOnlyList<RouteRow> planned, IReadOnlyList<RouteRow> existing,
-        CancellationToken ct)
+        CancellationToken ct, IReadOnlyDictionary<(string Site, string Locale), (string Path, bool PrefixTaken)>? earlier = null)
     {
         var entryId = after.Entry.Id;
         static bool Same(RouteRow a, RouteRow b) =>
@@ -749,10 +751,15 @@ internal static class Routing
             var now = planned.Where(r => r.SiteId == key.SiteId && r.Locale == key.Locale).ToList();
             var oldCanonical = before.FirstOrDefault(r => r.Kind == RouteRow.Canonical);
             var newCanonical = now.FirstOrDefault(r => r.Kind == RouteRow.Canonical);
-            if (oldCanonical is not null && oldCanonical.Path != newCanonical?.Path)
+            var left = oldCanonical is not null && oldCanonical.Path != newCanonical?.Path ? oldCanonical.Path : null;
+            if (earlier is not null && earlier.TryGetValue(key, out var was) && (left is not null || was.PrefixTaken))
+            {
+                left = was.Path == newCanonical?.Path ? null : was.Path;
+            }
+            if (left is not null)
             {
                 // Route history: the old URL keeps working (or reports that the page is gone while it isn't live).
-                await ctx.Content.InsertRedirectAsync(new RouteRow(key.SiteId, key.Locale, oldCanonical.Path, entryId, RouteRow.Redirect, ctx.Now)
+                await ctx.Content.InsertRedirectAsync(new RouteRow(key.SiteId, key.Locale, left, entryId, RouteRow.Redirect, ctx.Now)
                 {
                     Status = 301,
                     ExpiresAt = expiry,

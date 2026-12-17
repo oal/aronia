@@ -869,7 +869,9 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   `[Visibility(Visibility.Nobody)]`: the field exists for authoring only.
 - **A required reference's target must be readable by everyone who can read the referrer.** Publishing refuses a
   required reference from an entry to one with a narrower effective visibility (`validation`/`referenceRestricted`), as it
-  refuses one to an entry that isn't live ([03](03-content-model.md#references)). Optional references stay `null` for
+  refuses one to an entry that isn't live ([03](03-content-model.md#references)). A type's new minimum in a schema plan
+  narrows its entries at once and leaves published referrers as they are until they are published again: the reference is
+  left out for readers who can't see its target. Optional references stay `null` for
   readers who can't see the target.
 - **Changing visibility** is `entries.setVisibility` (and `visibility` on `entries.create`), drafted like
   `entries.move`. It needs the permission `content.visibility` (the built-in `editor` and `admin` roles have it, `author`
