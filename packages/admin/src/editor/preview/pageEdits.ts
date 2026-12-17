@@ -74,6 +74,7 @@ export function usePageEdits({ session, model, type, target, readOnly, readOnlyF
         commit: t("preview.edit.commit", { label: "{label}" }),
         cancel: t("preview.edit.cancel"),
         linkHint: t("preview.edit.linkHint", { key: isMac() ? "Option" : "Alt" }),
+        followHint: t("preview.edit.followHint"),
       },
     }),
     [target.entry, pageLocale, listKey, t],

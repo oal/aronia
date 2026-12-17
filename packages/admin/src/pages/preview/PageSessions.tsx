@@ -3,9 +3,10 @@
 // saved keeps its own (its text, its lease) until it is saved, discarded, or the person comes back to it, by whatever
 // way: there is one session for an entry, locale and layer, never two (`partKey`). Leaving the preview, or closing the
 // tab, asks about all of them, as the editor's form does (`useLeaveQuestion`); opening an entry's form hands its session
-// to the editor instead (`handOver`), where what isn't saved is resolved. Holds no rule.
+// to the editor instead (`handOver`), where what isn't saved is resolved. Since M23 a field of the page shown can be open
+// over the page (`field`): its surface (`FieldSurface`) edits it on the same session. Holds no rule.
 import { useBlocker } from "@tanstack/react-router";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { mayRun, useAccess, useAdminClient, useApp, useSessionInfo, useWorkingIn } from "../../app.js";
 import { useAssistantLink } from "../../assistant/AssistantProvider.js";
 import type { PointedSession } from "../../assistant/pointing.js";
@@ -23,6 +24,12 @@ import { EditorSession, REFRESH_MS, type Entry, type EditorTarget, type SaveStat
 import { sessionOptions, useFormValue } from "../../editor/useFormValue.js";
 import type { PageEdit, PageFields, PreviewChannel } from "../../editor/preview/link.js";
 import { usePageEdits } from "../../editor/preview/pageEdits.js";
+import { builtInLabel } from "../../components/fieldLabels.js";
+import { FormContext } from "../../editor/context.js";
+import { useSiteLocales } from "../../editor/locales.js";
+import { fieldLabel } from "../../model/form.js";
+import { placeField } from "./fieldPlace.js";
+import { FieldSurface, type OpenField, type SurfaceControl } from "./FieldSurface.js";
 
 /** Where a page is in the preview: what its address takes to come back to it. */
 export interface PagePlace {
@@ -60,6 +67,8 @@ export interface PageEditing {
   /** The page was left, and what was typed there still isn't saved. */
   kept: boolean;
   retry: () => void;
+  /** The name of what a region's path opens over the page (a field, a list item), or null where its form has nothing there. */
+  nameOf: (path: string) => string | null;
   /** The entry's type, values and title as the session holds them now (a pointed chip's label), and its save before a turn. */
   read: () => PointedSession;
   /** The page's document loaded (it says it listens): the draft is read again, and what isn't saved is drawn on it. */
@@ -77,6 +86,14 @@ interface PageSessionsValue {
   discard: (key: string) => void;
   /** The next form opened is in the shared draft, whatever changeset the tab works in (the layer shown). */
   toShared: () => void;
+  /** The field open over the page shown (M23), or null. */
+  field: OpenField | null;
+  /** Opens a field over the page shown, in place of the one open, or closes it (null). */
+  setField: (field: Omit<OpenField, "key" | "switched"> | null) => void;
+  /** Changes the open field as it is now (its region moved, it is widened), or closes it; nothing with none open. */
+  changeField: (change: (open: OpenField) => OpenField | null) => void;
+  /** The open field's surface, for what is pressed on the page. */
+  surface: RefObject<SurfaceControl | null>;
 }
 
 const PageSessionsContext = createContext<PageSessionsValue | null>(null);
@@ -90,7 +107,7 @@ export function usePageSessions(): PageSessionsValue {
 type Register = (key: string, form: (OpenForm & { target: EditorTarget }) | null) => void;
 
 /** Keeps the sessions and the leave check around the preview (outside the part drawn anew for each layer). */
-export function PageSessions({ channel, children }: { channel: PreviewChannel; children: ReactNode }) {
+export function PageSessions({ channel, children, onEditor, onClosed }: { channel: PreviewChannel; children: ReactNode; onEditor: RefObject<((path: string) => void) | null>; onClosed: RefObject<((field: OpenField) => void) | null> }) {
   const [open, setOpen] = useState<readonly (ShownPage & { key: string })[]>([]);
   const [shown, setShown] = useState<string | null>(null);
   const shownRef = useRef(shown);
@@ -166,19 +183,29 @@ export function PageSessions({ channel, children }: { channel: PreviewChannel; c
     shared.current = true;
   }, []);
 
+  const [opened, setOpened] = useState<OpenField | null>(null);
+  const setField = useCallback((next: Omit<OpenField, "key" | "switched"> | null) => {
+    setOpened((before) => (next === null || shownRef.current === null ? null : { ...next, key: shownRef.current, switched: before !== null }));
+  }, []);
+  const changeField = useCallback((change: (open: OpenField) => OpenField | null) => setOpened((before) => (before === null ? null : change(before))), []);
+  // The page was left: its field closes with it (what was changed is in the draft).
+  useEffect(() => setOpened((before) => (before !== null && before.key !== shown ? null : before)), [shown]);
+  const field = opened !== null && opened.key === shown ? opened : null;
+  const surface = useRef<SurfaceControl | null>(null);
+
   const page = shown !== null ? (views.get(shown) ?? null) : null;
   const value = useMemo((): PageSessionsValue => {
     const kept = open.flatMap((p) => {
       const view = p.key === shown ? undefined : views.get(p.key);
       return view?.kept ? [view] : [];
     });
-    return { page, kept, show, discard, toShared };
-  }, [open, shown, views, page, show, discard, toShared]);
+    return { page, kept, show, discard, toShared, field, setField, changeField, surface };
+  }, [open, shown, views, page, show, discard, toShared, field, setField, changeField]);
   return (
     <PageSessionsContext.Provider value={value}>
       {children}
       {open.map((p) => (
-        <PageSession key={p.key} id={p.key} page={p} current={p.key === shown} channel={channel} register={register} onView={onView} onSaved={onSaved} />
+        <PageSession key={p.key} id={p.key} page={p} current={p.key === shown} channel={channel} register={register} onView={onView} onSaved={onSaved} onEditor={onEditor} onClosed={onClosed} />
       ))}
       {leaving.dialog}
     </PageSessionsContext.Provider>
@@ -212,7 +239,8 @@ function useLatest<A extends unknown[]>(fn: (...args: A) => void): (...args: A) 
  * as patches, as the editor does (leases, history and conflicts the core's), and says what the bar shows. The lease is
  * taken once the person edits on the page (walking the site leases nothing) and kept until the session closes; someone
  * else's lease, no permission or grant limits leave the page with nothing to edit. The draft is read again as the form's
- * is, as the page loads and as an edit starts, so typing is based on what the page shows. Draws nothing.
+ * is, as the page loads and as an edit starts, so typing is based on what the page shows. Draws only the field open over
+ * the page, if any.
  */
 function PageSession({
   id,
@@ -222,6 +250,8 @@ function PageSession({
   register,
   onView,
   onSaved,
+  onEditor,
+  onClosed,
 }: {
   id: string;
   page: ShownPage;
@@ -230,6 +260,8 @@ function PageSession({
   register: Register;
   onView: (key: string, view: PageEditing | null) => void;
   onSaved: (key: string) => void;
+  onEditor: RefObject<((path: string) => void) | null>;
+  onClosed: RefObject<((field: OpenField) => void) | null>;
 }) {
   const { t } = useI18n();
   const { api, session: auth } = useApp();
@@ -304,13 +336,18 @@ function PageSession({
   }, [kept, unsaved, onSaved, id]);
 
   const pageLocale = type.localized ? target.locale : null;
+  const { defaultLocale } = useSiteLocales(session.sys);
+  const [said, setSaid] = useState("");
+  const { field: openField, setField, changeField, surface } = usePageSessions();
+  const field = current ? openField : null;
   const ctx = useFormValue({
     session,
     model,
     type,
     target,
     readOnly,
-    announce: () => undefined,
+    sharedHint: target.locale !== null && defaultLocale !== null && target.locale !== defaultLocale,
+    announce: setSaid,
     patchPage: (path, previous, value) => channel.patch({ entry: target.entry, locale: pageLocale, path, previous, value }),
     syncPage: (path, value) => channel.sync({ entry: target.entry, locale: pageLocale, path, value }),
   });
@@ -324,9 +361,12 @@ function PageSession({
     readOnlyFields: ctx.readOnlyFields,
     set: (path, value) => ctx.set(path, value),
     channel,
-    onStart: (field) => {
+    onStart: (onPage) => {
       setEdited(true);
-      setEditing(field.label);
+      setEditing(onPage.label);
+      // One place at a time: the field open over the page gives way to the one edited in place (unless something typed
+      // there isn't finished: it asks, and stays).
+      if (surface.current?.mayLeave() ?? true) setField(null);
     },
     onEnd: () => setEditing(null),
   });
@@ -354,6 +394,23 @@ function PageSession({
     (): PointedSession => ({ type: type.key, values: session.values, title: titleOf(type, session.values) ?? session.sys.title ?? null, flush: () => session.saved() }),
     [session, type],
   );
+  // A field opened over the page (M23): the lease is taken and the draft read again as it opens, as an edit in place does;
+  // one that can't be changed (someone else has the entry, no permission) shows read-only and takes nothing.
+  const nameOf = useCallback(
+    (path: string) =>
+      placeField(model, type, (at) => session.valueAt(at), path, { label: (owner, def) => fieldLabel(model, owner, def, builtInLabel(t)), item: (position) => t("editor.item.numbered", { position }) })?.label ?? null,
+    [model, type, session, t],
+  );
+  const openPath = field?.path ?? null;
+  const starts = useLatest(() => {
+    setSaid("");
+    if (readOnly) return;
+    setEdited(true);
+    if (!session.dirty) void session.reread();
+  });
+  useEffect(() => {
+    if (openPath !== null) starts();
+  }, [openPath, starts]);
   // The assistant (M22): the entry of the page shown goes into each turn's context, and its writes to it at this layer
   // make the session read the draft again (what is being edited on the page is kept and rebased, as in the form).
   useAssistantLink(current ? { entry: target.entry, type: type.key, locale: target.locale, changeset: target.changeset } : null, () => void session.reread());
@@ -369,8 +426,28 @@ function PageSession({
   useLayoutEffect(() => register(id, { session, model, type, title, target }), [register, id, session, model, type, title, target]);
   useLayoutEffect(() => () => register(id, null), [register, id]);
   useEffect(() => {
-    onView(id, { key: id, entry: target.entry, target, place, fields, onEdit, endEdit, title, editing, state, heldBy, needs, kept, retry, loaded, read });
-  }, [onView, id, target, place, fields, onEdit, endEdit, title, editing, state, heldBy, needs, kept, retry, loaded, read]);
+    onView(id, { key: id, entry: target.entry, target, place, fields, onEdit, endEdit, title, editing, state, heldBy, needs, kept, retry, loaded, read, nameOf });
+  }, [onView, id, target, place, fields, onEdit, endEdit, title, editing, state, heldBy, needs, kept, retry, loaded, read, nameOf]);
   useEffect(() => () => onView(id, null), [onView, id]);
-  return null;
+  if (field === null) return null;
+  return (
+    <FormContext.Provider value={ctx}>
+      <FieldSurface
+        key={field.region.path}
+        open={field}
+        type={type}
+        target={target}
+        channel={channel}
+        why={heldBy !== null ? t("fullScreen.heldBy", { name: heldBy }) : readOnly ? t("fullScreen.field.readOnly") : null}
+        said={said}
+        control={surface}
+        onWiden={(path) => changeField((open) => ({ ...open, path }))}
+        onEditor={() => onEditor.current?.(field.path)}
+        onClose={(back) => {
+          setField(null);
+          if (back) onClosed.current?.(field);
+        }}
+      />
+    </FormContext.Provider>
+  );
 }

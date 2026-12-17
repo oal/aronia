@@ -22,7 +22,7 @@
     </header>
     @if (Entry.Hero is not null)
     {
-        <figure class="lead-image">
+        <figure class="lead-image" @attributes="Edit(a => a.Hero)">
             <Picture Source="Entry.Hero" Preset="card" Sizes="(min-width: 72rem) 70rem, 100vw" Class="hero-image" Priority />
         </figure>
     }

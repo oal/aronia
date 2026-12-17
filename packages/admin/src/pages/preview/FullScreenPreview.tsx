@@ -11,10 +11,13 @@
 // With the assistant (M22-C) the bar has its button, and its panel is a window over the site's corner (a sheet on a
 // phone): its Point points at the page through the frame's channel, each turn says which page is shown and in which
 // layer, and the preview follows the conversation's changeset (a write the assistant makes in another layer than the
-// one shown switches the address's layer to it, so the page shows its changes as they land). Holds no rule.
+// one shown switches the address's layer to it, so the page shows its changes as they land). Since M23 any field of the
+// page's entry can be edited here: plain text in place, the rest over the page (`FieldSurface`) on a double-click, Enter
+// or Alt-click, or from the bar's Edit {field} after a click; on a phone a tap selects, and the bar opens the drawer.
+// A site whose overlay doesn't open fields (an older package) keeps what it had. Holds no rule.
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { mayRun, useAccess, useApp, useSite } from "../../app.js";
 import { Button, EmptyState, Notice } from "../../components/ui.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
@@ -27,6 +30,7 @@ import { layerOf, type FullScreenSearch } from "../../editor/preview/fullScreen.
 import { PreviewStage } from "../../editor/preview/PreviewPane.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { PageSessions, usePageSessions, type ShownPage } from "./PageSessions.js";
+import { useDrawer, type OpenField } from "./FieldSurface.js";
 import { PreviewBar } from "./PreviewBar.js";
 import { AssistantButton, AssistantPanel } from "../../assistant/AssistantPanel.js";
 import { useAssistantIfAny } from "../../assistant/AssistantProvider.js";
@@ -64,6 +68,8 @@ export function FullScreenPreviewPage({ search }: { search: FullScreenSearch }) 
   const template = config.previewUrl;
   const origin = template ? previewOrigin(template) : null;
   const channel = useMemo(() => (origin ? new PreviewChannel(origin) : null), [origin]);
+  const onEditor = useRef<((path: string) => void) | null>(null);
+  const onClosed = useRef<((field: OpenField) => void) | null>(null);
   if (!template || channel === null || !search.site || !mayRun(access.data, "preview.createToken")) {
     return (
       <main className="fs-missing" id="main">
@@ -78,17 +84,23 @@ export function FullScreenPreviewPage({ search }: { search: FullScreenSearch }) 
     );
   }
   return (
-    <PageSessions channel={channel}>
-      <WithAssistant search={search} site={search.site} template={template} channel={channel} />
+    <PageSessions channel={channel} onEditor={onEditor} onClosed={onClosed}>
+      <WithAssistant search={search} site={search.site} template={template} channel={channel} onEditor={onEditor} onClosed={onClosed} />
     </PageSessions>
   );
+}
+
+/** What the surface of an open field asks of the view: the field in the entry's form, and where the focus goes as it closes. */
+interface SurfaceEnds {
+  onEditor: RefObject<((path: string) => void) | null>;
+  onClosed: RefObject<((field: OpenField) => void) | null>;
 }
 
 /**
  * The full screen and, beside it (outside the part drawn anew for each layer, so a switch to the assistant's changeset
  * keeps the conversation's window as it is), the assistant's window with the page shown as its context.
  */
-function WithAssistant({ search, site, template, channel }: { search: FullScreenSearch; site: string; template: string; channel: PreviewChannel }) {
+function WithAssistant({ search, site, template, channel, onEditor, onClosed }: { search: FullScreenSearch; site: string; template: string; channel: PreviewChannel } & SurfaceEnds) {
   const [page, setPage] = useState<JsonObject | null>(null);
   const { t } = useI18n();
   const navigate = useNavigate();
@@ -179,7 +191,7 @@ function WithAssistant({ search, site, template, channel }: { search: FullScreen
     ) : null;
   return (
     <>
-      <FullScreen key={`${site}|${search.layer ?? ""}`} search={search} site={site} template={template} channel={channel} onContext={setPage} onEditing={setEditingOnPage} />
+      <FullScreen key={`${site}|${search.layer ?? ""}`} search={search} site={site} template={template} channel={channel} onContext={setPage} onEditing={setEditingOnPage} onEditor={onEditor} onClosed={onClosed} />
       <AssistantPanel variant="window" {...(page ? { context: page } : {})} banner={banner} onFinished={onFinished} />
     </>
   );
@@ -192,6 +204,8 @@ function FullScreen({
   channel,
   onContext,
   onEditing,
+  onEditor,
+  onClosed,
 }: {
   search: FullScreenSearch;
   site: string;
@@ -200,7 +214,7 @@ function FullScreen({
   onContext: (context: JsonObject | null) => void;
   /** Whether the person is editing on the page now (the assistant's following waits for it). */
   onEditing: (editing: boolean) => void;
-}) {
+} & SurfaceEnds) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api, resolvePreview } = useApp();
@@ -213,8 +227,12 @@ function FullScreen({
   const [device, setDevice] = useState<DeviceWidth>(readDevice);
   const phone = useMediaQuery(PHONE_QUERY);
   const [folded, setFolded] = useState(readFolded);
-  const { page: open, kept, show, discard, toShared } = usePageSessions();
-  // A region clicked in the frame: offered as Edit {title} (it opens the editor at that field).
+  const drawer = useDrawer();
+  const { page: open, kept, show, discard, toShared, field, setField, changeField, surface } = usePageSessions();
+  /** Whether the field open may close for something else (it asks over what isn't finished in it). */
+  const mayLeave = () => surface.current?.mayLeave() ?? true;
+  // A region clicked in the frame: offered as Edit {field} for the page's own (it opens over the page), else as Edit
+  // {title} (it opens the editor at that field).
   const [offer, setOffer] = useState<FocusRequest | null>(null);
 
   // The address follows the frame: a page the person went to (or the site took the frame to) replaces `path`.
@@ -227,6 +245,15 @@ function FullScreen({
   const page = open !== null && open.target.changeset === changeset ? open : null;
   const pageRef = useRef(page);
   pageRef.current = page;
+  const pageFields = page?.fields ?? null;
+  const fields = useMemo(() => (pageFields === null ? null : { ...pageFields, open: drawer ? ("tap" as const) : ("double" as const) }), [pageFields, drawer]);
+  /** What a region's field is called where it opens over the page; null where it doesn't (another entry's, no such field, an older overlay). */
+  const opens = (focus: FocusRequest): string | null => {
+    const now = pageRef.current;
+    if (now === null || !channel.has("open") || focus.entry !== now.entry || (now.target.locale !== null && focus.locale !== now.target.locale)) return null;
+    return now.nameOf(focus.path);
+  };
+  const openField = (focus: FocusRequest, from: "page" | "bar") => setField({ path: focus.path, region: { path: focus.path, locale: focus.locale, rect: focus.rect ?? null }, from });
   const frame = usePreviewFrame({
     channel,
     template,
@@ -234,13 +261,38 @@ function FullScreen({
     changeset,
     linkLocale,
     start: path,
-    onFocus: setOffer,
+    onFocus: (focus) => {
+      // The one open: a click on its own region changes nothing.
+      if (field !== null && focus.entry === pageRef.current?.entry && focus.path === field.region.path) return;
+      if (!mayLeave()) return;
+      if (opens(focus) !== null && (focus.open || field !== null)) {
+        // On a phone the bar, hidden by the drawer, keeps offering the field: closing it goes back there.
+        setOffer(drawer ? focus : null);
+        openField(focus, drawer ? "bar" : "page");
+        return;
+      }
+      setField(null);
+      setOffer(focus);
+    },
+    onRegion: (region) => {
+      if (field === null || region.path !== field.region.path || region.entry !== pageRef.current?.entry) return;
+      if (region.ended === "escape") surface.current?.escape();
+      // A tap beside the fields on a phone may be meant for the page: there the drawer closes by its own means.
+      else if (region.ended === "away") {
+        if (!drawer && mayLeave()) changeField((open) => (open.region.path === region.path ? null : open));
+      }
+      // The region moved: only that, of the field open now (it may have closed, or another opened, since this was drawn).
+      else changeField((open) => (open.region.path === region.path ? { ...open, region: { ...open.region, rect: region.rect } } : open));
+    },
     onShowing: (shown) => {
       setOffer(null);
-      if (!samePath(shown, pathRef.current)) replaceSearch({ path: shown });
+      if (!samePath(shown, pathRef.current)) {
+        setField(null);
+        replaceSearch({ path: shown });
+      }
       else pageRef.current?.loaded();
     },
-    fields: page?.fields ?? null,
+    fields,
     onEdit: (edit, active) => pageRef.current?.onEdit(edit, active),
     onPageLoad: () => pageRef.current?.endEdit(),
     onPoint: (focus) => pointRef.current(focus),
@@ -319,7 +371,7 @@ function FullScreen({
     onContext(context);
   }, [onContext, changeset, site, shownPath, placeLocale, entryId]);
   useEffect(() => () => onContext(null), [onContext]);
-  const editingNow = (page?.editing ?? null) !== null;
+  const editingNow = (page?.editing ?? null) !== null || field !== null;
   useEffect(() => onEditing(editingNow), [onEditing, editingNow]);
   useEffect(() => () => onEditing(false), [onEditing]);
   useDocumentTitle(title ? t("fullScreen.heading", { title }) : t("preview.title"));
@@ -329,6 +381,35 @@ function FullScreen({
     void navigate({ to: "/entries/$id", params: { id: to.entry }, search: { ...(to.locale ? { locale: to.locale } : {}), ...(changeset ? { changeset } : {}), ...(to.field ? { field: to.field } : {}) } });
   };
   const offerTitle = offer === null ? null : offer.entry === entryId ? title : (other.data?.sys.title ?? null);
+  // On a phone the region tapped is outlined until something else is (an open field outlines its own).
+  const ownOffer = offer !== null && frame.ready ? opens(offer) : null;
+  const outlined = drawer && field === null && offer !== null && ownOffer !== null ? offer : null;
+  useEffect(() => {
+    if (outlined === null) return;
+    channel.highlight({ entry: outlined.entry, path: outlined.path });
+    return () => channel.highlight({ entry: null });
+  }, [channel, outlined]);
+  const editing = page?.editing ?? null;
+  useEffect(() => {
+    if (editing !== null) setOffer(null);
+  }, [editing]);
+  onEditor.current = (at) => {
+    if (page) editAt({ entry: page.entry, locale: page.target.locale, field: at });
+  };
+  onClosed.current = (closed) => {
+    // After the bar is drawn again (a drawer hides it).
+    requestAnimationFrame(() => {
+      const at = document.activeElement;
+      if (at !== null && at !== document.body && at !== document.documentElement) return;
+      const button = closed.from === "bar" ? document.querySelector<HTMLElement>("[data-testid=fs-edit-other]") : null;
+      (button ?? channel.element)?.focus();
+    });
+  };
+  const offered = (() => {
+    if (offer === null) return null;
+    if (ownOffer !== null) return { title: ownOffer, onPress: () => (mayLeave() ? openField(offer, "bar") : undefined) };
+    return offerTitle !== null ? { title: offerTitle, onPress: () => editAt({ entry: offer.entry, locale: offer.locale, field: offer.path }) } : null;
+  })();
   const exit = () => {
     if (search.from) void navigate({ href: search.from });
     else void navigate({ to: "/" });
@@ -368,8 +449,8 @@ function FullScreen({
         }}
         onReload={frame.src ? frame.reload : null}
         onEdit={target ? () => editAt({ entry: target.entry, locale: target.locale }) : null}
-        other={offer !== null && offerTitle !== null ? { title: offerTitle, onPress: () => editAt({ entry: offer.entry, locale: offer.locale, field: offer.path }) } : null}
-        editing={page?.editing ?? null}
+        other={offered}
+        editing={editing}
         saving={saving}
         state={page?.state ?? null}
         onRetry={page?.retry ?? null}

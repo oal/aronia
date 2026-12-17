@@ -47,7 +47,7 @@ export function ArticlePage({ entry, page }: TemplateProps<Schema, "article">) {
         </p>
       </header>
       {hero !== null && (
-        <figure className="lead-image">
+        <figure className="lead-image" {...editable(entry, "hero")}>
           {/* The card preset, scaled through the width buckets: unsigned URLs, never larger than the file. */}
           <Image asset={hero} preset={presetOf(schema, "card")} sizes="(min-width: 72rem) 70rem, 100vw" className="hero-image" priority />
         </figure>

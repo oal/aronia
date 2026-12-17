@@ -642,9 +642,9 @@ function orchard(width, height, hue = 0) {
   });
 }
 
-async function upload(host, token, name, bytes) {
+async function upload(host, token, name, bytes, type = "image/png") {
   const form = new FormData();
-  form.append("file", new Blob([bytes], { type: "image/png" }), name);
+  form.append("file", new Blob([bytes], { type }), name);
   const res = await fetch(`${host}/api/authoring/v1/uploads`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
   if (!res.ok) fail(`uploading ${name} answered ${res.status} ${await res.text()}`);
   return (await res.json()).blob;
@@ -3561,8 +3561,8 @@ function flowKit({ browser, host, out, asDev, written }) {
     };
     return { cdp, authenticatorId };
   };
-  const open = async ({ lang = "en", theme = "light", device = "desktop", viewport = null, storageState = undefined, passkeys = null, working = null, reducedMotion = "no-preference" } = {}) => {
-    const size = viewport ? { viewport, deviceScaleFactor: 1 } : VIEWPORTS[device];
+  const open = async ({ lang = "en", theme = "light", device = "desktop", viewport = null, storageState = undefined, passkeys = null, working = null, reducedMotion = "no-preference", touch = false } = {}) => {
+    const size = viewport ? { viewport, deviceScaleFactor: 1, ...(touch ? { isMobile: true, hasTouch: true } : {}) } : VIEWPORTS[device];
     const context = await browser.newContext({ ...size, colorScheme: theme, reducedMotion, locale: lang === "nb" ? "nb-NO" : "en-US", timezoneId: "Europe/Oslo", ...(storageState ? { storageState } : {}) });
     await watch(context);
     if (working) await context.addInitScript((id) => sessionStorage.setItem("aronia:working-in", id), working);
@@ -4361,8 +4361,9 @@ export async function m20dFlow({ browser, host, storageState, out, dev }) {
 
   // 3. The changeset's page: the change as its own row; published, a visitor can't read the pages.
   await a.page.goto(`${host}/admin/changesets/${membersOnly}`);
+  // A pattern, which minds the case: the row shows the group's key until the model's labels are read.
   const narrowRow = a.page.getByTestId("review-visibility");
-  await narrowRow.filter({ hasText: "Everyone → Members" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the changeset's page has no visibility row naming the group: ${await narrowRow.innerText().catch(() => "")}`));
+  await narrowRow.filter({ hasText: /Everyone → Members/ }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the changeset's page has no visibility row naming the group: ${await narrowRow.innerText().catch(() => "")}`));
   const narrowText = await narrowRow.innerText();
   if (!narrowText.includes("Everyone → Members") || !narrowText.includes("4 pages become readable only by Members")) fail(`the narrowing row: ${narrowText}`);
   if ((await narrowRow.getAttribute("data-widens")) !== null) fail("a narrowing is highlighted as a widening");
@@ -4811,6 +4812,426 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   await b.context.close();
 
   await asDev("POST", `changesets/${cs}/abandon`, {});
+  return written;
+}
+
+/**
+ * M23: the page's fields opened over the full-screen preview. On a desktop: the lead image double-clicked opens its field
+ * beside it, its region outlined (the outline measured), following it as the page scrolls; another region on one click;
+ * an Escape that closes a menu isn't the surface's; formatted text edited there and saved as the form would; a list item
+ * widened to its list; Escape asking, Keep, Undo and going on; a region that fills the window in a dialog; someone else's
+ * entry read-only; plain text still in place. On a phone (touch): a tap offers the field in the bar, the drawer takes at
+ * most half the height with the region in view above it, another field on one tap, a link selected before it is followed,
+ * the handle tapped and dragged, a simulated keyboard, and a swipe down. Axe and CSP clean; a phone on its side;
+ * Norwegian, dark and reduced motion. Screenshots in m23.
+ */
+export async function m23Flow({ browser, host, storageState, out, dev }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot } = flowKit({ browser, host, out, asDev, written });
+  const until = async (what, test, tries = 60) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(typeof what === "function" ? await what() : what);
+  };
+
+  // An article of its own, with a photo, formatted text and sections.
+  const about = (await asDev("GET", "entries?type=landingPage&limit=20")).items.find((i) => i.sys?.title?.startsWith("About") || i.title?.startsWith("About"))?.id ?? (await asDev("GET", "entries?type=landingPage&limit=1")).items[0].id;
+  const blob = await upload(host, dev, "autumn-fjord.jpg", readFileSync(join(root, "samples/seed/files/autumn-fjord.jpg")), "image/jpeg");
+  const image = (await asDev("POST", "entries", { type: "image", locale: "en", fields: { blob: { sha256: blob.sha256, name: "autumn-fjord.jpg" }, alt: "Mountains reflected in a still fjord" } })).entry.id;
+  await asDev("POST", `entries/${image}/publish`, {});
+  const values = {
+    slug: `layers-${Date.now().toString(36)}`,
+    heading: "Layering for autumn hikes",
+    summary: "Frost in the shade, sun on the summit and rain on the way down.",
+    body: md("Autumn in the mountains gives you every season in one day.\n\n## Three layers, three jobs\n\nThe **base layer** moves moisture away from your skin. The mid layer keeps the warmth in. The shell stops wind and rain.\n\nStop for a minute before a long climb and take the mid layer off."),
+    publishedOn: "2026-12-14",
+    kind: "guide",
+    hero: image,
+    sections: [
+      { key: "shop", type: "hero", fields: { headline: "Built in layers", text: "Every layer we make is designed to work with the others.", callToAction: { kind: "internal", ref: about } } },
+      { key: "tester", type: "quote", fields: { text: "I stopped carrying a spare jacket the year I learned to layer.", attribution: "A reader from the west coast" } },
+    ],
+  };
+  const article = (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", fields: values })).entry.id;
+  await asDev("POST", `entries/${article}/publish`, {});
+  const read = async () => asDev("GET", `entries/${article}?locale=en`);
+  const at = (await read()).sys.url;
+  const plain = (doc) => JSON.stringify(doc).match(/"text":"[^"]*"/g)?.join(" ") ?? "";
+
+  const start = async (options, keyboard = false) => {
+    const a = await open({ storageState, ...options });
+    // The on-screen keyboard as iOS gives it: only the visual viewport gets smaller.
+    if (keyboard)
+      await a.context.addInitScript(() => {
+        const real = window.visualViewport;
+        let under = 0;
+        const fake = new EventTarget();
+        for (const key of ["width", "offsetLeft", "offsetTop", "pageLeft", "pageTop", "scale"]) Object.defineProperty(fake, key, { get: () => real[key] });
+        Object.defineProperty(fake, "height", { get: () => real.height - under });
+        real.addEventListener("resize", () => fake.dispatchEvent(new Event("resize")));
+        Object.defineProperty(window, "visualViewport", { configurable: true, get: () => fake });
+        window.__keyboard = (px) => {
+          under = px;
+          fake.dispatchEvent(new Event("resize"));
+        };
+      });
+    await a.page.goto(`${host}/admin/preview?site=main&layer=shared&path=${encodeURIComponent(at)}&locale=en`);
+    await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the full-screen preview didn't load"));
+    const site = a.page.frameLocator('[data-testid="preview-frame"]');
+    await site.locator("html[data-aronia-overlay]").waitFor({ timeout: 15_000 }).catch(() => undefined);
+    // The bar names the page once its session is open; the overlay then hears which fields it has.
+    await a.page.getByTestId("fs-edit").and(a.page.locator(":enabled")).waitFor({ timeout: 15_000 }).catch(() => fail("the page's entry never opened"));
+    await a.page.waitForTimeout(600);
+    const surface = a.page.getByTestId("field-surface");
+    const named = async (name) => (await a.page.getByRole("dialog", { name }).count()) === 1;
+    const kind = () => surface.getAttribute("data-surface");
+    const gone = (what) => surface.waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail(what));
+    return { ...a, site, surface, named, kind, gone };
+  };
+  /** Both boxes in the window, and whether the surface leaves the region alone. */
+  const overlap = (a, b) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+  const photo = (v) => v.site.locator("figure.lead-image");
+  const body = (v) => v.site.locator(".article .body");
+  const quote = (v) => v.site.locator("blockquote.quote p");
+
+  // 1. Desktop: the photo's field beside it.
+  const a = await start({});
+  await photo(a).dblclick({ position: { x: 60, y: 60 } });
+  await a.surface.waitFor({ timeout: 10_000 }).catch(() => fail("double-clicking the lead image opened nothing"));
+  ok(`double-clicking the lead image opens its field (${await a.kind()})`);
+  await a.page.waitForTimeout(700);
+  await shoot(a.page, "image-en-light-desktop");
+  const outline = await photo(a).evaluate((el) => ({ style: getComputedStyle(el).outlineStyle, color: getComputedStyle(el).outlineColor, width: getComputedStyle(el).outlineWidth }));
+  if (outline.style === "none" || outline.width === "0px" || /^(transparent|rgba\(.*, 0\)|.*\/ 0\))$/.test(outline.color)) fail(`the open field's region has no outline to see: ${JSON.stringify(outline)}`);
+  ok(`its region is outlined (${outline.width} ${outline.style} ${outline.color})`);
+  await check(a.page, a.errors, "the lead image's field over the page (en, light)", { strict: true });
+  await a.page.getByTestId("field-surface-done").click();
+  await a.gone("Done didn't close the field");
+  await until("Done didn't give the page the focus back", () => a.page.getByTestId("preview-frame").evaluate((el) => el === document.activeElement), 12);
+
+  // A section's link, beside it; the popover follows as the page scrolls.
+  const link = a.site.locator(".sections a.button");
+  await link.scrollIntoViewIfNeeded();
+  await link.click({ modifiers: ["Alt"] });
+  await until("Alt-click on the section's link opened no field", () => a.surface.count().then((n) => n === 1), 20);
+  await a.page.waitForTimeout(500);
+  if ((await a.kind()) !== "popover") fail(`the section's link opened a ${await a.kind()}, not a popover`);
+  const beside = { surface: await a.surface.boundingBox(), region: await link.boundingBox() };
+  if (overlap(beside.surface, beside.region) > 0) fail(`the popover covers its region: ${JSON.stringify(beside)}`);
+  await shoot(a.page, "link-en-light-desktop");
+  await a.site.locator("html").evaluate(() => window.scrollBy(0, -120));
+  await a.page.waitForTimeout(400);
+  const after = { surface: await a.surface.boundingBox(), region: await link.boundingBox() };
+  const moved = { region: Math.round(after.region.y - beside.region.y), surface: Math.round(after.surface.y - beside.surface.y) };
+  if (moved.region === 0) fail("the page didn't scroll");
+  if (overlap(after.surface, after.region) > 0 || (Math.abs(moved.surface - moved.region) > 4 && after.surface.y > 20 && after.surface.y + after.surface.height < 830)) fail(`the popover didn't follow its region: ${JSON.stringify(moved)}`);
+  ok(`the popover sits beside its region and follows it as the page scrolls (${JSON.stringify(moved)})`);
+
+  // One click on the body: its formatted text, with the form's own editor.
+  await body(a).scrollIntoViewIfNeeded();
+  await body(a).locator("p").first().click();
+  await until("one click on the formatted text didn't switch to its field", () => a.named("Text"), 20);
+  const editor = a.surface.locator(".ProseMirror");
+  await editor.waitFor({ timeout: 15_000 });
+  await until("the formatted text's editor didn't get the focus", () => editor.evaluate((el) => el.contains(document.activeElement)), 20);
+  await a.page.waitForTimeout(400);
+  await shoot(a.page, "formatted-text-en-light-desktop");
+  await check(a.page, a.errors, "formatted text over the page (en, light)", { strict: true });
+  await a.page.keyboard.press("Control+End");
+  await a.page.keyboard.type(" Put it back on at the top.", { delay: 15 });
+  await until(async () => `the formatted text typed over the page was never saved: ${plain((await read()).fields.body)}`, async () => plain((await read()).fields.body).includes("Put it back on at the top."));
+  await until("the page didn't show the formatted text saved", async () => (await body(a).textContent())?.includes("Put it back on at the top."), 60);
+  const kindWhileTyping = await a.kind();
+  await a.page.keyboard.press("Escape");
+  const question = a.page.getByTestId("field-surface-question");
+  await question.waitFor({ timeout: 5_000 }).catch(() => fail("Escape with changes didn't ask"));
+  if (!(await a.page.getByTestId("field-surface-keep").evaluate((el) => el === document.activeElement))) fail("Keep changes isn't focused first");
+  if ((await a.page.getByRole("dialog").count()) !== 1) fail("the question opened a second dialog");
+  await shoot(a.page, "escape-asks-en-light-desktop");
+  await check(a.page, a.errors, "Escape's question (en, light)", { strict: true });
+  await a.page.keyboard.press("Escape");
+  await question.waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail("Escape again didn't go back to editing"));
+  await until("going on didn't put the focus back in the text", () => editor.evaluate((el) => el.contains(document.activeElement)), 20);
+  await a.page.keyboard.press("Escape");
+  await a.page.getByTestId("field-surface-undo-close").click();
+  await a.gone("Undo changes in the question didn't close the field");
+  await until(async () => `Undo changes didn't take the typing back: ${plain((await read()).fields.body)}`, async () => !plain((await read()).fields.body).includes("Put it back on at the top."));
+  ok(`formatted text is edited over the page (a ${kindWhileTyping}) and saved; Escape asks with Keep focused, Escape again goes on, Undo changes puts back what it held`);
+
+  // Undo beside another writer: one field of an item each, then both the same one.
+  const own = (await read()).fields.sections.find((s) => s.key === "tester").fields;
+  const tester = async () => (await read()).fields.sections.find((s) => s.key === "tester")?.fields;
+  const unsettled = () => a.surface.getByTestId("field-refused").count();
+  await quote(a).scrollIntoViewIfNeeded();
+  await quote(a).click({ modifiers: ["Alt"] });
+  await until("Alt-click on the quote opened no field", () => a.surface.count().then((n) => n === 1), 20);
+  await a.page.getByTestId("field-surface-widen").click();
+  await until("the whole list didn't open", () => a.named("Sections"), 20);
+  const spoken = a.surface.locator('[data-path="sections[k:tester].text"]').locator("textarea, input").first();
+  if (!(await spoken.isVisible().catch(() => false))) await a.surface.locator('[data-item-path="sections[k:tester]"] button[aria-expanded="false"]').first().click();
+  await spoken.fill("I stopped carrying a spare jacket.");
+  await until("what was typed in the list was never saved", async () => (await tester())?.text === "I stopped carrying a spare jacket.");
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { "sections[k:tester].attribution": "A reader in the north" }, ops: [{ op: "remove", path: "sections", key: "shop" }] });
+  await a.page.getByTestId("field-surface-undo").click();
+  await until(async () => `Undo beside another writer left ${JSON.stringify(await tester())}`, async () => (await tester())?.text === own.text);
+  const left = await read();
+  if ((await tester()).attribution !== "A reader in the north" || left.fields.sections.some((s) => s.key === "shop")) fail(`Undo changed what someone else wrote: ${JSON.stringify(left.fields.sections)}`);
+  if ((await unsettled()) !== 0) fail("Undo beside another writer was refused");
+  await spoken.fill("Mine.");
+  await until("what was typed after Undo was never saved", async () => (await tester())?.text === "Mine.");
+  await a.page.getByTestId("field-surface-undo").waitFor({ timeout: 5_000 });
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { "sections[k:tester].text": "Theirs." } });
+  // The open form reads the draft again every 30 seconds.
+  await until("someone else's text never showed in the open field", async () => (await spoken.inputValue()) === "Theirs.", 180);
+  if ((await a.page.getByTestId("field-surface-undo").count()) !== 0) fail("Undo is offered over someone else's text");
+  await shoot(a.page, "second-writer-en-light-desktop");
+  await a.page.keyboard.press("Escape");
+  await a.gone("Escape asked about someone else's change");
+  if ((await tester()).text !== "Theirs.") fail("closing the field changed someone else's text");
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { sections: values.sections } });
+  ok("Undo takes back the person's own change in a list: what someone else wrote in the same item, and the one they removed, stay; over the same text it isn't offered");
+  await a.page.reload();
+  await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
+  await a.page.getByTestId("fs-edit").and(a.page.locator(":enabled")).waitFor({ timeout: 15_000 });
+  await a.page.waitForTimeout(600);
+
+  // Something typed that isn't a value yet: Done asks, and nothing is lost unasked.
+  const button = a.site.locator(".sections a.button");
+  await button.scrollIntoViewIfNeeded();
+  await button.click({ modifiers: ["Alt"] });
+  await until("Alt-click on the section's link opened no field", () => a.surface.count().then((n) => n === 1), 20);
+  await a.surface.getByRole("radio").last().check();
+  const href = a.surface.locator('input[type="url"]');
+  await href.fill("javascript:");
+  await a.page.getByTestId("field-surface-done").click();
+  await question.waitFor({ timeout: 5_000 }).catch(() => fail("Done dropped what wasn't finished without asking"));
+  await until("going on isn't the first answer", () => a.page.getByTestId("field-surface-go-on").evaluate((el) => el === document.activeElement), 12);
+  await shoot(a.page, "unfinished-en-light-desktop");
+  await check(a.page, a.errors, "the question over what isn't finished (en, light)", { strict: true });
+  await a.page.getByTestId("field-surface-go-on").click();
+  if ((await href.inputValue()) !== "javascript:") fail("going on lost what was typed");
+  await a.page.getByTestId("field-surface-done").click();
+  await a.page.getByTestId("field-surface-keep").click();
+  await a.gone("Close without it didn't close the field");
+  ok("Done asks before it drops something typed that isn't a value yet");
+
+  // A list item through its type's fields, its whole list, and an Escape that only closes a menu.
+  await quote(a).scrollIntoViewIfNeeded();
+  await quote(a).click({ modifiers: ["Alt"] });
+  await until("Alt-click on the quote opened no field", () => a.surface.count().then((n) => n === 1), 20);
+  const widen = a.page.getByTestId("field-surface-widen");
+  await widen.waitFor({ timeout: 5_000 });
+  await a.page.waitForTimeout(300);
+  await shoot(a.page, "list-item-en-light-desktop");
+  await widen.click();
+  await until("the whole list didn't open", () => a.named("Sections"), 20);
+  await a.page.waitForTimeout(500);
+  await shoot(a.page, "whole-list-en-light-desktop");
+  await check(a.page, a.errors, "a whole list over the page (en, light)", { strict: true });
+  const add = a.surface.getByRole("button", { name: /^Add/ }).last();
+  await add.click();
+  const menu = a.page.getByRole("menu");
+  if (await menu.waitFor({ timeout: 3_000 }).then(() => true, () => false)) {
+    await a.page.keyboard.press("Escape");
+    await menu.waitFor({ state: "detached", timeout: 5_000 });
+    if ((await a.surface.count()) !== 1 || (await question.count()) !== 0) fail("an Escape that closed a menu reached the surface");
+    ok("an Escape that closes a menu inside leaves the field open and asks nothing");
+  } else fail("the list's Add opened no menu");
+  await until("closing the menu didn't give the focus back to the list", () => a.surface.evaluate((el) => el.contains(document.activeElement)), 20);
+  await a.page.keyboard.press("Escape");
+  await a.gone("Escape with nothing changed didn't close the field");
+
+  // Plain text stays in place; a click elsewhere on the page closes what is open.
+  const heading = a.site.locator("h1").first();
+  await heading.scrollIntoViewIfNeeded();
+  await heading.dblclick();
+  await until("double-clicking the heading didn't start an edit in place", async () => (await a.site.locator("[data-aronia-editing]").count()) === 1, 20);
+  if ((await a.surface.count()) !== 0) fail("plain text opened over the page on a desktop");
+  await a.page.keyboard.press("Escape");
+  await a.site.locator("[data-aronia-editing]").waitFor({ state: "detached", timeout: 5_000 });
+  await photo(a).dblclick({ position: { x: 60, y: 60 } });
+  await a.surface.waitFor({ timeout: 10_000 });
+  if ((await a.kind()) === "popover") {
+    await a.site.locator(".article-header .byline, header").first().click({ position: { x: 4, y: 4 } });
+    await a.gone("a click elsewhere on the page didn't close the field");
+  } else await a.page.getByTestId("field-surface-done").click();
+  ok("plain text is still edited in place; a click elsewhere on the page closes the field");
+  await cspCheck(a.page, "the field over the page (en, light)", a.errors);
+  await a.context.close();
+
+  // 2. A window without room beside the photo: a dialog.
+  const small = await start({ viewport: { width: 900, height: 620 } });
+  await photo(small).scrollIntoViewIfNeeded();
+  await photo(small).dblclick({ position: { x: 60, y: 60 } });
+  await small.surface.waitFor({ timeout: 10_000 });
+  await until(async () => `a region that fills the window opened a ${await small.kind()}, not a dialog`, async () => (await small.kind()) === "dialog", 20);
+  await small.page.waitForTimeout(500);
+  await shoot(small.page, "dialog-en-light");
+  await check(small.page, small.errors, "a field in a dialog over the page (en, light)", { strict: true });
+  await small.page.keyboard.press("Escape");
+  await small.gone("Escape didn't close the dialog");
+  ok("a region that fills the window opens its field in a dialog");
+  await small.context.close();
+
+  // 3. A phone, by touch.
+  const p = await start({ device: "phone" }, true);
+  const frame = p.page.getByTestId("preview-frame");
+  const offer = p.page.getByTestId("fs-edit-other");
+  await photo(p).scrollIntoViewIfNeeded();
+  await photo(p).tap();
+  await until("a tap on the photo offered nothing in the bar", async () => (await offer.count()) === 1, 20);
+  if ((await p.surface.count()) !== 0) fail("one tap opened a field on a phone");
+  const says = (await offer.textContent())?.trim();
+  await p.page.waitForTimeout(300);
+  await shoot(p.page, "offer-en-light-phone");
+  await check(p.page, p.errors, "the tap's offer on a phone (en, light)", { strict: true });
+  await offer.tap();
+  await p.surface.waitFor({ timeout: 10_000 });
+  if ((await p.kind()) !== "drawer") fail(`a phone opened a ${await p.kind()}`);
+  await p.page.waitForTimeout(700);
+  if (!(await p.surface.evaluate((el) => el === document.activeElement))) fail("the drawer itself doesn't have the focus on opening");
+  const height = p.page.viewportSize().height;
+  const drawer = async () => p.surface.boundingBox();
+  const seen = async (locator, what) => {
+    const [d, r] = [await drawer(), await locator.boundingBox()];
+    if (d.height > height / 2 + 2) fail(`${what}: the drawer is ${d.height} px of ${height}`);
+    const visible = Math.min(r.y + r.height, d.y) - Math.max(r.y, 0);
+    if (visible < Math.min(r.height, 60) - 2) fail(`${what}: the region isn't in view above the drawer (${JSON.stringify({ d, r })})`);
+  };
+  await seen(photo(p), "the photo's drawer");
+  await shoot(p.page, "drawer-en-light-phone");
+  await check(p.page, p.errors, "the drawer on a phone (en, light)", { strict: true });
+  ok(`on a phone a tap offers "${says}", which opens a drawer of at most half the height with the photo in view above it`);
+
+  // Plain text on one tap, its inputs large enough for iOS, and the keyboard.
+  await p.site.locator("p.summary").tap();
+  await until("one tap on the summary didn't switch the drawer to it", () => p.named("Summary"), 20);
+  const input = p.surface.locator("textarea, input").first();
+  const size = await input.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  if (size < 16) fail(`the drawer's input is ${size} px: iOS zooms in on it`);
+  await input.tap();
+  await p.page.evaluate(() => window.__keyboard(320));
+  await p.page.waitForTimeout(500);
+  const standing = await drawer();
+  if (Math.abs(standing.y + standing.height - (height - 320)) > 2) fail(`the drawer doesn't stand on the keyboard: ${JSON.stringify(standing)}`);
+  if (standing.height > (height - 320) / 2 + 2) fail(`with the keyboard the drawer takes ${standing.height} px of ${height - 320}`);
+  await shoot(p.page, "drawer-keyboard-text-en-light-phone");
+  await input.fill("Three layers for every season in one day.");
+  await until("what was typed in the drawer was never saved", async () => (await read()).fields.summary === "Three layers for every season in one day.");
+  await until("the page doesn't show what was typed in the drawer", async () => (await p.site.locator("p.summary").textContent())?.includes("Three layers for every season"), 40);
+  await p.page.keyboard.press("Escape");
+  await p.page.getByTestId("field-surface-question").waitFor({ timeout: 5_000 });
+  await p.page.waitForTimeout(300);
+  await shoot(p.page, "escape-asks-en-light-phone");
+  await p.page.getByTestId("field-surface-undo-close").tap();
+  await p.gone("Undo changes didn't close the drawer");
+  await until("Undo changes in the drawer didn't put the summary back", async () => (await read()).fields.summary === values.summary);
+  await p.page.evaluate(() => window.__keyboard(0));
+  await until("closing the drawer didn't give the focus back to the bar's button", () => offer.evaluate((el) => el === document.activeElement).catch(() => false), 20);
+
+  // Formatted text takes what the keyboard leaves.
+  await body(p).scrollIntoViewIfNeeded();
+  await body(p).locator("p").first().tap();
+  await until("a tap on the formatted text wasn't offered", async () => /Text/.test((await offer.textContent().catch(() => "")) ?? ""), 20);
+  await offer.tap();
+  const text = p.surface.locator(".ProseMirror");
+  await text.waitFor({ timeout: 15_000 });
+  await p.page.waitForTimeout(600);
+  await seen(body(p), "the formatted text's drawer");
+  await shoot(p.page, "drawer-formatted-text-en-light-phone");
+  await text.tap();
+  await p.page.evaluate(() => window.__keyboard(320));
+  await p.page.waitForTimeout(500);
+  const full = await drawer();
+  if (full.height < (height - 320) * 0.9) fail(`with the keyboard formatted text takes only ${full.height} px of ${height - 320}`);
+  await shoot(p.page, "drawer-keyboard-en-light-phone");
+  await check(p.page, p.errors, "formatted text over the keyboard on a phone (en, light)", { strict: true });
+  await p.page.evaluate(() => window.__keyboard(0));
+
+  // The handle: tapped taller and smaller, dragged up, dragged down twice (smaller, closed).
+  const handle = p.page.getByTestId("field-drawer-handle");
+  const tall = async () => (await drawer()).height > height * 0.9;
+  await handle.tap();
+  await until("the handle didn't make the drawer taller", tall, 20);
+  await shoot(p.page, "drawer-tall-en-light-phone");
+  await handle.tap();
+  await until("the handle didn't make the drawer smaller again", async () => !(await tall()), 20);
+  const swipe = async (by) => {
+    const box = await handle.boundingBox();
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    const cdp = await p.context.newCDPSession(p.page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    for (let i = 1; i <= 6; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + (by * i) / 6 }] });
+    // Held still before it lifts: a fling would swallow the next tap.
+    await p.page.waitForTimeout(150);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + by }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await p.page.waitForTimeout(400);
+  };
+  await swipe(-120);
+  if (!(await tall())) fail("dragging the handle up didn't make the drawer taller");
+  await swipe(150);
+  if (await tall()) fail("dragging the handle down didn't make the drawer smaller");
+  await swipe(150);
+  await p.gone("swiping down didn't close the drawer");
+  ok("plain text and formatted text in the drawer, standing on the keyboard; the handle taps and drags it taller, smaller and closed");
+
+  // A link is selected by the first tap and followed by the second.
+  const cta = p.site.locator(".sections a.button");
+  await cta.scrollIntoViewIfNeeded();
+  await cta.tap();
+  await until("a tap on a link offered no field", async () => /Call to action/i.test((await offer.textContent().catch(() => "")) ?? ""), 20);
+  if (new URL(p.page.url()).searchParams.get("path") !== at) fail("the first tap on a link followed it");
+  await p.page.waitForTimeout(300);
+  await shoot(p.page, "link-en-light-phone");
+  await cta.tap();
+  await until("the second tap on a link didn't follow it", async () => new URL(p.page.url()).searchParams.get("path") !== at, 40);
+  ok("a tap on a link selects its field, and the next one follows it");
+  await cspCheck(p.page, "the drawer on a phone (en, light)", p.errors);
+  await p.context.close();
+
+  // 4. Norwegian and dark, with less motion, on both; a phone on its side.
+  const nb = await start({ lang: "nb", theme: "dark", reducedMotion: "reduce" });
+  await quote(nb).scrollIntoViewIfNeeded();
+  await quote(nb).click({ modifiers: ["Alt"] });
+  await nb.surface.waitFor({ timeout: 10_000 });
+  await nb.page.getByTestId("field-surface-widen").click();
+  await nb.page.waitForTimeout(500);
+  await shoot(nb.page, "whole-list-nb-dark-desktop");
+  await check(nb.page, nb.errors, "a list over the page (nb, dark)", { strict: true });
+  await nb.context.close();
+  for (const [name, options] of [["phone", { device: "phone" }], ["phone-side", { viewport: { width: 844, height: 390 } }]]) {
+    const n = name === "phone" ? await start({ lang: "nb", theme: "dark", reducedMotion: "reduce", ...options }, true) : await start({ lang: "nb", theme: "dark", ...options, touch: true }, true);
+    const button = n.page.getByTestId("fs-edit-other");
+    await photo(n).scrollIntoViewIfNeeded();
+    await photo(n).tap();
+    await button.waitFor({ timeout: 10_000 }).catch(() => fail(`a tap offered nothing (${name}, nb, dark)`));
+    await button.tap();
+    await n.surface.waitFor({ timeout: 10_000 });
+    if ((await n.kind()) !== "drawer") fail(`${name}: opened a ${await n.kind()}`);
+    await n.page.waitForTimeout(700);
+    await shoot(n.page, `drawer-nb-dark-${name}`);
+    await check(n.page, n.errors, `the drawer (${name}, nb, dark)`, { strict: true });
+    await n.context.close();
+  }
+  ok("in Norwegian and dark, with reduced motion, and on a phone on its side: axe and CSP clean");
+
+  // 5. Someone else (the local developer; an earlier flow disables Kari) has the article open: its fields show read-only, with why.
+  await asDev("POST", `entries/${article}/leases`, { locale: "en", takeOver: true });
+  const h = await start({ theme: "dark" });
+  await body(h).scrollIntoViewIfNeeded();
+  await body(h).locator("p").first().dblclick();
+  await h.surface.waitFor({ timeout: 10_000 }).catch(() => fail("a held entry's field didn't open to be read"));
+  await h.page.getByTestId("field-surface-why").waitFor({ timeout: 5_000 }).catch(() => fail("a held entry's field doesn't say why it can't be changed"));
+  await h.page.waitForTimeout(400);
+  await shoot(h.page, "held-en-dark-desktop");
+  await check(h.page, h.errors, "a held entry's field (en, dark)", { strict: true });
+  await h.context.close();
+  ok("an entry someone else is editing shows its field read-only, with who has it");
   return written;
 }
 

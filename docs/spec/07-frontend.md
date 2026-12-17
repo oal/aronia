@@ -1381,6 +1381,7 @@ read-only ([13](13-admin.md#on-the-page)).
   Enter, as `aronia:focus`; pointing stays on until a region is chosen, `on: false` or Escape, and Escape also posts `{ type:
   "aronia:point", version: 2, on: false }` to the admin so its state follows (`readPoint` in `bridge.ts`;
   `test/point.test.ts`).
+- **Opening fields (M23)**: [Fields opened over the page](#fields-opened-over-the-page).
 
 *As built (M17-B)*:
 
@@ -1507,6 +1508,43 @@ navigate. Now:
   marked links; the hint and Alt), `edit.test.ts` (Enter follows a link, a double-click doesn't edit it, Alt+Enter
   focuses), `page-fields.test.ts`, and `pageEditFlow`'s links step (a breadcrumb followed and the form following it,
   the hint, Alt-click opening a listed article's Heading through `aronia:focus`).
+
+### Fields opened over the page
+
+*M23.* In the admin's full-screen preview a field that isn't plain text opens over the page, beside its region
+([13](13-admin.md#editing-fields-in-full-screen)). The overlay says what the person asked for and where the region is; the
+admin draws the field and writes. It is a feature of protocol version 2, not a new version: an overlay that does this names
+`open` in `aronia:ready`'s `features`, and an admin that opens fields says so in `aronia:fields`. Without both, each side
+sends exactly what it sent before, so a site on an older package and an admin on an older one both keep working: the click is
+a focus, and the admin offers the editor.
+
+- **The admin offers it** with `open` in `aronia:fields`: `"double"` (a double-click or Enter opens) or `"tap"` (a phone: the
+  admin opens it from its own bar, and `editable` is empty, so nothing is edited in place). `messages.followHint` is the
+  link's hint, below.
+- **The page asks** with `aronia:focus`, which then also carries `rect` (the region in the frame's viewport, `{ x, y, width,
+  height }`, or null) and, when the field is to open at once, `open: true`: a double-click or Enter on a region that isn't
+  edited in place, Alt-click or Alt+Enter on any. The admin takes it as any focus, only while it follows the person's
+  activation in the frame.
+- **The admin says which field is open**: `{ type: "aronia:opened", version, ref: { entry, locale, path } | null }`, sent again
+  after a new `aronia:ready`.
+- **The page says where its region is**: `{ type: "aronia:region", version, entry, locale, path, rect }` at once, and whenever
+  it has moved (scrolling, a resize, a render), with a null `rect` while the page doesn't show it. Of several regions with one
+  address it follows the one the person clicked, or after a render the one nearest to where that was. With `ended: "away"` the
+  person clicked outside every region; with `ended: "escape"` they pressed Escape on the page. The admin decides what either
+  means. A highlight of the open field doesn't scroll the page while its region shows; a frame that gets smaller scrolls it
+  back into view.
+- **Links on a phone.** There is no Alt-click there, so with `open: "tap"` the first tap on a link that holds a field of the
+  page's own entry selects the field, with a hint ("Tap again to follow the link", announced too), and the next tap follows
+  the link. Links holding another entry's fields, or none, are followed at once, so menus and cards work as on the site.
+- **What a front end marks is what opens.** Text finds its field from its [stega mark](#stega); an image, a link, a list or
+  formatted text as a whole needs `editable()` (or `data-aronia`) on an element that has a box. A value nothing marks is
+  reached by its nearest marked text, by **All of {list}**, or in the editor. The samples mark the article's lead image and the
+  banner's link.
+
+*As built*: `bridge.ts` (`PREVIEW_FEATURES`, `readOpened`, `RegionMessage`), `edit.ts` (`readFields`' `open`) and the admin's
+`editor/preview/link.ts`, which change together; `test/open.test.ts`. A highlighted `data-aronia` region is outlined whatever
+the hover rules say (its outline was transparent before), and with `open: "tap"` only the highlight is outlined
+(`data-aronia-taps` on `<html>`), as a touch leaves what it last touched hovered.
 
 ## Rich text
 

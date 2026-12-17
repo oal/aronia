@@ -5074,6 +5074,323 @@ a.editor-layer:hover {
   }
 }
 
+/* A field open over the full-screen preview (M23): the form's rows in a popover beside the region, a dialog where the
+   popover would cover it, or on a phone a drawer the page gives way to. Above the assistant's window, under what they
+   open themselves (pickers, menus). Positions and heights are set through the DOM (the CSP allows no style attribute). */
+.field-surface {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--surface);
+  color: var(--text);
+  outline: none;
+}
+.field-surface:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.field-surface-head {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
+}
+.field-surface-name {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+.field-surface-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-bold);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.field-surface-crumb {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-1);
+  min-height: 24px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: pointer;
+}
+.field-surface-crumb .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.field-surface-crumb:hover {
+  text-decoration: underline;
+}
+.field-surface-crumb:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.field-surface-editor {
+  flex: none;
+  margin-block: -5px;
+}
+.field-surface-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-1) var(--space-4) var(--space-4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.field-surface-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.field-surface-why {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--surface-3);
+  font-size: var(--text-sm);
+}
+.field-surface-why .icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+/* One field: the surface is headed by its label already. What else its head says (shared, who reads it) stays. */
+.field-surface-rows[data-one] > .form-fields > div > .form-field > .form-field-head > .field-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.field-surface-rows[data-one] > .form-fields > div > .form-field > .form-field-head > .field-required-mark {
+  display: none;
+}
+.field-surface-rows[data-one] > .form-fields > div > .form-field > .form-field-head:not(:has(.field-shared, .field-visibility, .field-readonly)) {
+  position: absolute;
+}
+/* Without the label before it, the globe says what it means. */
+.field-surface-rows[data-one] > .form-fields > div > .form-field > .form-field-head > .field-shared {
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: var(--text-xs);
+}
+.field-surface-rows[data-one] > .form-fields > div > .form-field > .form-field-head > .field-shared > .visually-hidden {
+  position: static !important;
+  margin: 0;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip: auto;
+  clip-path: none;
+  white-space: normal;
+}
+.field-surface-rows[data-one] > .form-fields > div > .form-field > .field-shared-hint {
+  display: none;
+}
+.field-surface-foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border);
+}
+.field-surface-saving {
+  flex: 1 1 auto;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+.field-surface-saving.fs-trouble {
+  color: var(--danger);
+}
+.field-surface-question {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.field-surface-question > p {
+  flex: 1 1 auto;
+  margin: 0;
+  font-weight: var(--weight-semibold);
+}
+.field-surface-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.field-popover {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 40;
+  width: min(360px, calc(100vw - 24px));
+  visibility: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+.field-popover-wide {
+  width: min(520px, calc(100vw - 24px));
+}
+/* Placed, it can be seen (and take the focus). */
+.field-popover[data-placed] {
+  visibility: visible;
+}
+.field-popover[data-side="right"]::before,
+.field-popover[data-side="left"]::before {
+  content: "";
+  position: absolute;
+  top: var(--field-arrow);
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  transform: rotate(45deg);
+}
+.field-popover[data-side="right"]::before {
+  left: -7px;
+  border-width: 0 0 1px 1px;
+}
+.field-popover[data-side="left"]::before {
+  right: -7px;
+  border-width: 1px 1px 0 0;
+}
+
+.field-dialog {
+  display: flex;
+  max-width: 520px;
+  overflow: hidden;
+}
+.field-dialog-wide {
+  max-width: 760px;
+}
+.field-dialog-content,
+.field-dialog-content > .field-surface {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  outline: none;
+}
+
+/* The page ends where the drawer starts, and the bar, under it, waits. */
+:root[data-field-drawer] .fs {
+  top: var(--field-drawer-top, 0px);
+  bottom: var(--field-drawer, 0px);
+}
+:root[data-field-drawer] :is(.fs-bar, .fs-handle),
+:root[data-field-drawer] .assistant[data-variant="window"] {
+  display: none;
+}
+.field-drawer {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 40;
+  border-radius: 16px 16px 0 0;
+  box-shadow: 0 -1px 0 var(--border), var(--shadow-lg);
+  animation: field-drawer-in 0.2s ease-out;
+}
+.field-drawer[data-switched] {
+  animation: none;
+}
+@keyframes field-drawer-in {
+  from {
+    translate: 0 60%;
+  }
+}
+.field-drawer-grip {
+  flex: none;
+  touch-action: none;
+  user-select: none;
+}
+.field-drawer-handle {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 16px 16px 0 0;
+  background: none;
+  cursor: grab;
+}
+.field-drawer-handle > span {
+  width: 40px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--control-border);
+}
+.field-drawer-handle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -4px;
+}
+.field-drawer .field-surface-head {
+  align-items: center;
+  padding-top: 0;
+  padding-right: var(--space-4);
+}
+.field-drawer .field-surface-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.field-drawer .field-surface-crumb {
+  min-height: 32px;
+}
+.field-drawer .field-surface-editor {
+  margin-block: 0;
+}
+.field-drawer .field-surface-saving {
+  font-size: var(--text-xs);
+}
+/* The three answers fit a phone's width in one row. */
+.field-drawer .field-surface-answers .button {
+  padding-inline: var(--space-2);
+}
+.field-drawer .field-surface-foot {
+  padding-bottom: calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
+}
+.field-drawer .field-surface-body:last-child {
+  padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+}
+/* iOS zooms the page in on an input whose text is smaller. */
+.field-drawer :is(input, textarea, select, .input, .rt-editor) {
+  font-size: 16px;
+}
+.field-drawer .button-sm {
+  min-height: 40px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-drawer {
+    animation: none;
+  }
+}
+
 /* The narrow arrangement's preview sheet: wide, over the page from the right (the whole screen on a phone). */
 .editor[data-layout="narrow"] .editor-canvas {
   position: fixed;

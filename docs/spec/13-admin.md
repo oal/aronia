@@ -415,7 +415,9 @@ M12-B (as built below). Decisions the sections here leave open:
   what isn't saved (with conflicts that have no field of their own: a changed item someone removed, or one you removed
   that someone changed). Before holding anything, the form reads the draft again: if it moved since the batch's
   revision, the refusal may be about a stale view (an item someone removed), so the batch is rebased as on a conflict.
-  Typing at a held change's place replaces it. *M12-B2*: index-based pointers are read against the draft the core
+  Typing at a held change's place replaces it. No operation names an item that isn't in the draft: one placed beside an
+  item that was refused, or put in and taken out again before it was sent, is placed beside the nearest one left, so the
+  list keeps the order shown. *M12-B2*: index-based pointers are read against the draft the core
   counted in: the server's fields with the refused batch applied as the core applies a patch (ops in order, then
   `set` and `unset` outer paths first: `applyAsPatch`), so a refusal inside an item that an insert moved lands on that
   item. Values are compared by identity (`identityOf`): a reference by its id, a shared component by its `ref`, never by
@@ -426,12 +428,15 @@ M12-B (as built below). Decisions the sections here leave open:
   interleavings of typing, list operations, sends, answers (lost requests and lost responses, retries), the other
   writer's saves, stale and fresh refreshes and the person's choices. It checks that no save of the other writer's is
   ever overwritten unseen, that the form never shows an older state than it showed, that every typed value ends up
-  saved, waiting, held or in a conflict, and that every batch is one the core's grammar accepts. *M12-B2*: the host
+  saved, waiting, held or in a conflict, and that every batch is one the core's grammar accepts and names no item that
+  isn't in the draft it is based on, in the order the form shows. *M12-B2*: the host
   stores references and shared components as the core does (an id, a `ref`) and expands them on reads (stubs with
   titles, shared fields), and a "publish" command changes those titles and fields without a write; its refusals are the
   core's (`not_found` with no pointer, `badPath` at `/ops/{i}/path`, a taken key at `/ops/{i}/value/key`, validation at
   `/fields/...` in the patched view); it checks that a refusal holds exactly the changes it names and that every
-  conflict is at a path the other writer changed. 10 000 runs by default (about 2.5 s; 100 000 in about 20 s);
+  conflict is at a path the other writer changed. *M23*: a second property has a field open over the page, widened, undone
+  and closed among the rest: Undo takes back what the person changed there and nothing the other writer wrote, and leaves
+  nothing refused or in conflict. 10 000 runs each by default (a few seconds; 100 000 in about half a minute each);
   `ARONIA_PROPERTY_ITERATIONS` and `ARONIA_PROPERTY_SEED` as for the .NET suites.
 - **Validation.** A write's warnings are for the whole entry, so each write replaces the warnings shown. Problem
   pointers are index-based (`/fields/sections/0/fields/headline`) and placed on the item by its key. The problems
@@ -900,7 +905,8 @@ admin's own, useful without the assistant.
   gets an editor session without a form, which takes `aronia:edit` through `set` and autosaves as patches, leases,
   history and conflicts included; the bar names the field being edited. Its lease is the person's own, so it doesn't
   stand in the assistant's way ([08](08-agents.md#where-its-writes-go)). A click on another entry's region (Alt-click on
-  a link) offers **Edit {title}**, which opens the editor.
+  a link) offers **Edit {title}**, which opens the editor. Any other field of the page's entry opens over the page since
+  M23 ([below](#editing-fields-in-full-screen)).
 - **Phones.** The bar sits above the system's bottom edge; device widths are hidden (the phone is the device).
 - **Keyboard and accessibility.** Focus starts on the bar's first control, and the bar comes first in the tab order
   (the frame after it); no shortcut is taken from the browser or the site (Escape and F6 included); Exit is always the
@@ -958,7 +964,8 @@ admin's own, useful without the assistant.
   a cancel does (only while it still holds what the page set last), the page is patched back and offered nothing, and
   the bar stops naming the field; the overlay's own cancel, refused by then, changes nothing.
 - **Edit {title}** is offered for any region the person focuses on the page (a single click, or Alt-click on a link):
-  another entry's opens its editor; the page's own opens the editor at that field.
+  another entry's opens its editor; the page's own opens the editor at that field, or since M23, as **Edit {field}**, the
+  field over the page.
 - **Entry points**: the editor's preview toolbar (**Full screen**, at the page the pane shows); a changeset's page
   (**Preview**, for people who may make preview tokens: in the changeset's order, the first of its first 20 entries
   with an address there, its own or its tree place's in the changeset, else the front page of the first of them on a
@@ -989,6 +996,69 @@ admin's own, useful without the assistant.
   changeset's Preview), `test/session.properties.test.ts` (edits on the page), `@aronia-cms/preview`'s `test/point.test.ts`;
   stories for the bar and the page; `m22aFlow` in `scripts/admin-shots.mjs` (`E2E_ONLY=m22a`), screenshots in
   `artifacts/admin-shots/m22-a/`.
+
+### Editing fields in full screen
+
+*M23.* Every field the page marks can be edited in full screen, not only plain text: an image, formatted text, a link, a
+list. The field opens over the page with the form's own editor, on the page's session, so autosave as patches, leases,
+conflicts, history and permissions are the form's and nothing is written any other way.
+
+- **Opening.** On a wide screen a double-click on a region that isn't edited in place, or Enter on one, opens its field;
+  Alt-click (Alt+Enter) opens any region's, plain text and links included. Plain text stays in place
+  ([On the page](#on-the-page)). A single click offers **Edit {field}** on the bar. With a field open, one click on another
+  region switches to that field, and a click on the page outside every region closes it.
+- **Beside the region.** A popover on the first side with room (right, left, below, above) that leaves the region
+  uncovered and, where it can, the assistant's window too. It follows the region as the page scrolls. The region is
+  outlined while its field is open.
+- **In a dialog** when no side has room, or when the popover grows over its region as it opens (an editor's code and
+  previews load late). Which it is settles while nothing has been typed or pressed in it; it never changes afterwards.
+- **A list item** (a component, an object in a list) opens all its fields when its own region was chosen. **All of
+  {list}** widens an item, or a field in one, to the whole list, with the item in view. **Open in the editor** goes to the
+  field in the entry's form.
+- **On a phone**, upright or on its side, nothing is edited in place: a tap outlines the region and the bar offers **Edit
+  {field}**, which opens a drawer from the bottom. It isn't modal. It takes the height its field needs, at most half of what
+  is visible; the page shrinks above it and keeps the region in view, and one tap on another region switches to its field.
+  Its handle, dragged or tapped, takes it to nearly the whole height and back; a swipe down closes it, as Done does. It
+  stands on the on-screen keyboard (the visual viewport), where formatted text and lists take the height that is left.
+  Inputs are at least 16 px, so iOS doesn't zoom in on them, and the drawer takes the focus as it opens, not its input, so
+  the keyboard doesn't cover the page before the person has seen what opened. A tap outside every region leaves the
+  drawer open: it may be meant for the page.
+- **Closing keeps the changes.** Done, a click elsewhere, a press outside the dialog and the swipe down leave what was
+  changed; it is in the draft already. **Undo changes**, there while something of the person's can be taken back, leaves
+  the field as it would be without what they changed since it opened. What someone else wrote meanwhile stays: field by
+  field in an object, item by item in a list, and in one and the same value the later of the two, so over someone else's
+  text it isn't offered. A change that was refused or in conflict goes with it. Widened to its list, a field keeps what
+  can be undone. While the entry turns out to be someone else's Undo isn't offered, and is again when they are done. After
+  it the field's editors start from the value again: no half-typed text or error stays.
+- **Escape** closes it when nothing was changed. Otherwise it asks in place of the buttons, with no second dialog: "Keep
+  your changes?", with **Keep changes** (focused), **Undo changes** and **Continue editing**; Escape again goes on editing.
+  Read-only, it closes without asking. An Escape that closes something inside (a menu, a picker, a suggestion list) doesn't count. Escape on the page does
+  the same as in the surface. Escape while plain text is edited in place cancels that edit, as before.
+- **What isn't finished** ("12x" in a number, half a position, a tag typed and not added) is no value, so it isn't saved and
+  no Keep could keep it. Every way out of the field then asks first: Escape, Done, the swipe down, a press outside, another
+  region, the whole list, Open in the editor, an edit in place. A link with no address or entry yet counts too. "What
+  you typed isn't finished, so it isn't saved.", with **Continue editing** (focused), **Close
+  without it** (what was saved stays) and, when there is something to undo, **Undo changes**.
+  A link followed on the page is the exception: the page is gone before the admin hears of it.
+- **What can't be changed** is shown read-only with why: someone else is editing the entry, or the person may not. No
+  lease is taken for it. Another entry's region, a shared component's and a hidden field's offer the editor, as before.
+- **The assistant.** Its window stays usable beside a popover (the popover is drawn over it where they must meet) and
+  behind a dialog; the drawer hides it while open, since a phone has no room for both. An open field counts as editing: the
+  preview waits with following the assistant's changeset until it closes. Pointing goes to the assistant, not to a field.
+- **Accessibility.** Each surface is a dialog named by its field; only the fallback is modal. The focus goes to the field
+  (on a phone, and where it is read-only, to the surface), and on closing back to the page or the bar's button. Every drag
+  has a press that does the same: the handle's tap and Done. With reduced motion nothing slides.
+
+*As built (M23)*: `PageSessions` holds the open field (`field`, `setField`, `changeField`) and draws `FieldSurface` in `pages/preview` on the
+page's session: `placeField` (`fieldPlace.ts`) finds what a path opens from the model, the session
+(`trackUndo`, `canUndo`, `undo`) with `model/undo.ts` what Undo writes, as one three-way merge, `editor/unfinished.ts` what
+isn't finished, `fieldPlacement.ts` where a popover goes; `FieldPopover` and `FieldDrawer` are two of the surfaces and the
+dialog is in `FieldSurface`. `useDrawer` is the rule for a phone: under 760 px wide, or at most 480 px high with a coarse
+pointer. The drawer sets `data-field-drawer` and `--field-drawer` on `<html>`, which the frame's height follows. What the
+page and the admin say to each other is in [07](07-frontend.md#fields-opened-over-the-page); with a site whose overlay
+doesn't name `open`, the full screen is M22-A's. The editor's own pane is unchanged: the form is beside it. Tests:
+`test/field-surface.test.tsx`, `test/session.properties.test.ts` (Undo beside a second writer), `@aronia-cms/preview`'s `test/open.test.ts`, `FieldSurface.stories.tsx`, and `m23Flow` in
+`scripts/admin-shots.mjs` (`E2E_ONLY=m23`), screenshots in `artifacts/admin-shots/m23/`.
 
 ## The assistant (M22)
 
