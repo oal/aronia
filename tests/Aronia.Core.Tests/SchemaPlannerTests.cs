@@ -206,6 +206,33 @@ public sealed class SchemaPlannerTests
     }
 
     [Fact]
+    public void Actions_run_type_renames_first_then_values_then_documents_once_a_type_then_routes()
+    {
+        static SchemaAction Act(SchemaActionKind kind, string? type = null, string? field = null, string? from = null) => new() { Kind = kind, Type = type, Field = field, From = from };
+        static SchemaStep Step(params SchemaAction[] actions) => new() { Kind = SchemaStepKind.AlterType, Description = "", ConsumerSafe = true, Actions = actions };
+        var plan = new SchemaPlan
+        {
+            ToHash = "sha256:new",
+            Steps =
+            [
+                Step(new SchemaAction { Kind = SchemaActionKind.RerouteSite, Site = "main" }),
+                Step(Act(SchemaActionKind.RenameTypeKey, "banner", from: "hero"), Act(SchemaActionKind.RewriteDrafts, "memo"), Act(SchemaActionKind.RebuildDocuments, "memo")),
+                Step(Act(SchemaActionKind.RerouteType, "memo")),
+                Step(Act(SchemaActionKind.RenameTypeKey, "memo", from: "note"), Act(SchemaActionKind.RewriteDrafts, "memo"), Act(SchemaActionKind.RebuildDocuments, "memo")),
+                Step(Act(SchemaActionKind.PruneField, "memo", "summary")),
+                Step(Act(SchemaActionKind.PruneField, "article", "summary")),
+            ],
+        };
+
+        Assert.Equal(
+            [
+                "RenameTypeKey banner", "RenameTypeKey memo", "RewriteDrafts memo", "PruneField memo", "PruneField article",
+                "RebuildDocuments memo", "RebuildDocuments article", "RerouteSite main", "RerouteType memo",
+            ],
+            Operations.Schema.SchemaApplication.InOrder(plan).Select(a => $"{a.Kind} {a.Type ?? a.Site}"));
+    }
+
+    [Fact]
     public void Members_renamed_inside_components_and_objects_read_as_their_current_keys()
     {
         var article = WithEnums(renamed: true).FindType("article")!;
