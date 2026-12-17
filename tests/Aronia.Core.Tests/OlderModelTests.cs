@@ -40,13 +40,16 @@ public sealed class OlderModelTests
 
     private static ContentSchema Older(params string[] fields) => Model("sha256:older", fields, Card(Field("strap", Text)), Members);
 
-    private static ContentTypeSchema Read(ContentSchema older, ContentSchema newer)
+    private static ContentTypeSchema Read(ContentSchema older, ContentSchema newer) => Followed(older, newer).FindType("article")!;
+
+    /// <summary>The older model as a host goes by it once the newer one is applied.</summary>
+    private static ContentSchema Followed(ContentSchema older, ContentSchema newer)
     {
         var history = new SchemaHistory(SchemaHistory.Fold(new SchemaHistoryData(), older, newer, 2), new Dictionary<string, int>());
-        older.AttachHistory(history);
+        var copy = older.With(history);
         newer.AttachHistory(history);
-        older.Follow(newer, SchemaPlanner.Plan(older, newer));
-        return older.FindType("article")!;
+        copy.Follow(newer, SchemaPlanner.Plan(copy, newer));
+        return copy;
     }
 
     [Theory]
@@ -97,12 +100,12 @@ public sealed class OlderModelTests
     {
         var card = Field("card", "\"kind\": \"component\", \"components\": [\"card\"]");
         var older = Older(Field("cover", Cover), card);
-        var article = Read(older, Model("sha256:newer", [Field("lead", Cover, "cover"), card.Replace("[\"card\"]", "[\"strip\"]", StringComparison.Ordinal)],
+        var followed = Followed(older, Model("sha256:newer", [Field("lead", Cover, "cover"), card.Replace("[\"card\"]", "[\"strip\"]", StringComparison.Ordinal)],
             Card(Field("ribbon", Text, "strap"), "strip", "card"), Members));
 
-        Assert.Equal("\"video\"", article.Upgrade(JsonNode.Parse("""{ "lead": "video" }""")!.AsObject())["cover"]!.ToJsonString());
+        Assert.Equal("\"video\"", followed.FindType("article")!.Upgrade(JsonNode.Parse("""{ "lead": "video" }""")!.AsObject())["cover"]!.ToJsonString());
         // This model has no type 'strip' to read values of.
-        Assert.Empty(older.FindType("card")!.FindField("strap")!.NewerKeys);
+        Assert.Empty(followed.FindType("card")!.FindField("strap")!.NewerKeys);
     }
 
     [Fact]
@@ -162,7 +165,7 @@ public sealed class OlderModelTests
         var newest = Model("sha256:newest", [Admitting(Field("lead", Text), "members"), Field("image", Text), Admitting(Field("picture", Text), "patrons")], Card(Field("strap", Text)), Members);
         var data = SchemaHistory.Fold(SchemaHistory.Fold(new SchemaHistoryData(), older, between, 2), between, newest, 3);
         var history = new SchemaHistory(data, new Dictionary<string, int>());
-        older.AttachHistory(history);
+        older = older.With(history);
         newest.AttachHistory(history);
         older.Follow(newest, SchemaPlanner.Plan(older, newest));
 
@@ -177,33 +180,38 @@ public sealed class OlderModelTests
         static string Searchable(string field) => field[..^1] + ", \"searchable\": \"A\" }";
         var older = Older(Searchable(Field("cover", Text)), Searchable(Field("image", Text)));
         Assert.Equal(["cover", "image"], QueryEngine.SearchFields(older)["article"].Select(f => f.Key).Take(2));
-        Read(older, Newer(Admitting(Searchable(Field("cover", Text)), "members"), Searchable(Field("image", Text))));
-        Assert.DoesNotContain("cover", QueryEngine.SearchFields(older)["article"].Select(f => f.Key));
+        var followed = Followed(older, Newer(Admitting(Searchable(Field("cover", Text)), "members"), Searchable(Field("image", Text))));
+        Assert.DoesNotContain("cover", QueryEngine.SearchFields(followed)["article"].Select(f => f.Key));
     }
 
     [Fact]
-    public void Only_the_model_followed_last_counts_and_none_once_this_one_is_applied()
+    public void Only_the_model_followed_last_counts_and_the_host_keeps_its_own_unchanged()
     {
         var older = Older(Field("cover", Text), Field("image", Text));
-        Read(older, Newer(Admitting(Field("lead", Text, "cover"), "members"), Field("image", Text)));
-        Assert.Equal("members both preview", Admitted(older.FindType("article")!.FindField("cover")!));
+        Assert.Equal("members both preview", Admitted(Read(older, Newer(Admitting(Field("lead", Text, "cover"), "members"), Field("image", Text))).FindField("cover")!));
         // 'lead' is a field of its own in the next.
         var article = Read(older, Model("sha256:newest", [Field("cover", Text), Admitting(Field("lead", Text), "patrons"), Admitting(Field("image", Text), "members")], Card(Field("strap", Text)), Members));
         Assert.Null(article.FindField("cover")!.Visibility);
         Assert.Equal("members both preview", Admitted(article.FindField("image")!));
 
-        older.Unfollow();
-        Assert.All(article.Fields, f => Assert.Null(f.Visibility));
-        Assert.All(article.Fields, f => Assert.Empty(f.NewerKeys));
+        var own = older.FindType("article")!;
+        Assert.All(own.Fields, f => Assert.Null(f.Visibility));
+        Assert.All(own.Fields, f => Assert.Empty(f.NewerKeys));
     }
 
-    [Fact]
-    public void A_plan_compares_what_the_models_declare()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_plan_compares_what_the_models_declare(bool untitled)
     {
-        var older = Older(Field("cover", Text));
-        var newer = Newer(Admitting(Field("cover", Text), "members"));
+        // Without [Title] the title comes from the text fields every reader gets, so those count in a plan too.
+        ContentSchema Titled(ContentSchema model) => untitled
+            ? ContentSchema.Parse(System.Text.RegularExpressions.Regex.Replace(model.Json, "\"titleField\":\\s*\"heading\"", "\"titleField\":null")) : model;
+        var older = Titled(Older(Field("cover", Text)));
+        var newer = Titled(Newer(Admitting(Field("cover", Text), "members")));
+        Assert.Equal(untitled, newer.FindType("article")!.TitleField is null);
         var steps = SchemaPlanner.Plan(older, newer).Steps.Select(s => s.Description);
-        Read(older, newer);
-        Assert.Equal(steps, SchemaPlanner.Plan(older, newer).Steps.Select(s => s.Description));
+        var followed = Followed(older, newer);
+        Assert.Equal(steps, SchemaPlanner.Plan(followed, newer).Steps.Select(s => s.Description));
     }
 }

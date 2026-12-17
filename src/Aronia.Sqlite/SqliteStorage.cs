@@ -220,6 +220,9 @@ public sealed class SqliteStorage : IStorage, IDisposable
 
     public bool KeepsCallersThread => true;
 
+    /// <summary>One process has the database at a time.</summary>
+    public bool IsShared => false;
+
     // Not async, so that the session set here is the caller's ambient session when this returns.
     public ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken) => Begin(readOnly: false, null, cancellationToken);
 

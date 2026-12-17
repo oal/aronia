@@ -312,8 +312,11 @@ public static class WorkerTelemetry
 /// in <c>job_runs</c>.
 /// </summary>
 public sealed partial class JobScheduler(IStorage storage, IServiceProvider services, IEnumerable<JobRegistration> registrations, JobOptions options,
-    TimeProvider clock, ILogger<JobScheduler> logger, Hosting.EnvironmentState? environment = null)
+    TimeProvider clock, ILogger<JobScheduler> logger, Hosting.EnvironmentState? environment = null, Schema.SchemaRegistry? registry = null)
 {
+    /// <summary>Whether runs start here: not beside an applied model this host can't work beside (docs/spec/02-architecture.md#hosts-on-an-older-model).</summary>
+    private bool AcceptsWork => registry?.AcceptsWork != false;
+
     /// <summary>Whether jobs run here now: not on a restored database until it is adopted (docs/spec/11-dx-testing.md#environment-sync).</summary>
     private ValueTask<bool> AllowedAsync(CancellationToken ct) => environment?.AllowsOutboundAsync(ct) ?? ValueTask.FromResult(true);
 
@@ -345,6 +348,10 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
     /// <summary>Queues a run for each job whose schedule came due.</summary>
     public async Task QueueDueAsync(CancellationToken cancellationToken = default)
     {
+        if (!AcceptsWork)
+        {
+            return;
+        }
         var now = clock.GetUtcNow();
         await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
         if (!_ensured)
@@ -447,7 +454,7 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
         while (!cancellationToken.IsCancellationRequested)
         {
             JobRunRow? run = null;
-            if (running.Count < max)
+            if (running.Count < max && AcceptsWork)
             {
                 await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
                 run = await session.Platform.ClaimJobRunAsync(clock, options.Lease, cancellationToken).ConfigureAwait(false);

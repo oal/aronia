@@ -51,6 +51,38 @@ public sealed partial class OperationExecutor(
 
     internal IStorage Storage => storage;
 
+    /// <summary>Whether this host may work now (<see cref="SchemaView.AcceptsWork"/>).</summary>
+    internal bool AcceptsWork => registry.AcceptsWork;
+
+    /// <summary>
+    /// Refuses what the host can't do beside the applied model (docs/spec/04-schema.md#applying-plans): writes while the code's
+    /// schema waits to be applied, writes beside a newer model it can't safely run beside, and reads of content too while it
+    /// can't read the applied manifest at all.
+    /// </summary>
+    private static void EnsureSchema(OperationDescriptor operation, SchemaView view)
+    {
+        var aboutSchema = operation.Name.StartsWith("schema.", StringComparison.Ordinal);
+        if (operation.Metadata.Effect == Effect.Read)
+        {
+            if (operation.Metadata.Scope == Scopes.ContentRead && operation.Name is not ("schema.get" or "system.status" or "access.mine"))
+            {
+                view.EnsureReadable();
+            }
+            return;
+        }
+        if (!aboutSchema || !view.CanRead)
+        {
+            // An outdated host's schema.apply says itself what the newer model changed.
+            view.EnsureAcceptsWork();
+        }
+        if (!view.IsApplied && !aboutSchema)
+        {
+            throw Fail.Unavailable(UnavailableReason.SchemaPending,
+                "The content model's schema hasn't been applied to this database yet.",
+                "Run 'schema.apply', or restart the host so it applies the schema plan at startup.");
+        }
+    }
+
     /// <summary>
     /// Runs work as an operation's transaction outside a call (a chunk of a run): the same context, events and retries
     /// as a call. The run's call was authorized when it started; each transaction checks its actor again first
@@ -76,7 +108,9 @@ public sealed partial class OperationExecutor(
                     await RecordRefusalAsync(operation, current, refusal, cancellationToken).ConfigureAwait(false);
                     throw new ProblemException(refusal);
                 }
-                var context = new OperationContext(operation, current, false, clock, session, registry, changesetPolicy)
+                var view = registry.View;
+                view.EnsureAcceptsWork();
+                var context = new OperationContext(operation, current, false, clock, session, registry, changesetPolicy, confirmed: false, view)
                 {
                     Policy = policy,
                     LimitPermissions = OperationContext.LimitPermissionsOf(operation, input),
@@ -225,6 +259,7 @@ public sealed partial class OperationExecutor(
             await RecordRefusalAsync(operation, actor, refusal, cancellationToken).ConfigureAwait(false);
             throw new ProblemException(refusal);
         }
+        EnsureSchema(operation, registry.View);
     }
 
     private async Task<OperationOutcome> RunCheckedAsync(OperationDescriptor operation, object input, ExecutionOptions options, CancellationToken cancellationToken)
@@ -242,12 +277,7 @@ public sealed partial class OperationExecutor(
         }
 
         var isRead = operation.Metadata.Effect == Effect.Read;
-        if (!isRead && !registry.IsApplied && !operation.Name.StartsWith("schema.", StringComparison.Ordinal))
-        {
-            throw Fail.Unavailable(UnavailableReason.SchemaPending,
-                "The content model's schema hasn't been applied to this database yet.",
-                "Run 'schema.apply', or restart the host so it applies the schema plan at startup.");
-        }
+        EnsureSchema(operation, registry.View);
 
         var call = new Call(operation, input, options, isRead ? null : InputHash(operation, input));
         if (!isRead && !options.DryRun && options.IdempotencyKey is { } key)
@@ -323,7 +353,10 @@ public sealed partial class OperationExecutor(
         await using var session = isRead
             ? await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false)
             : await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
-        var context = new OperationContext(operation, options.Actor, options.DryRun, clock, session, registry, changesetPolicy, call.Confirm is not null)
+        // Checked on the view the operation then goes by: another may have come since the call began (a lock it waited for, a retry).
+        var view = registry.View;
+        EnsureSchema(operation, view);
+        var context = new OperationContext(operation, options.Actor, options.DryRun, clock, session, registry, changesetPolicy, call.Confirm is not null, view)
         {
             Policy = policy,
             LimitPermissions = OperationContext.LimitPermissionsOf(operation, call.Input),

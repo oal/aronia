@@ -26,7 +26,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     /// <summary>Whether the response includes content whose visibility isn't public.</summary>
     public bool Restricted { get; private set; }
 
-    private ContentSchema Schema => engine.Schema;
+    private ContentSchema Schema => scope.Schema;
 
     private SiteDefinition Site => scope.Site;
 
@@ -124,7 +124,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             await ExpandAsync([.. group.Select(n => ((IFieldSet)n.Type!, n.Fields))], group.Key.Locale, group.Key.UrlLocale, loaded).ConfigureAwait(false);
         }
 
-        if (engine.IsOlder)
+        if (scope.View!.IsOlder)
         {
             // Upgrading left out an entry's own fields this model doesn't know; those inside components and objects go here.
             foreach (var node in nodes.Where(n => n.Type is not null))

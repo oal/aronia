@@ -198,7 +198,7 @@ public sealed class AroniaBuilder
         Services.TryAddSingleton<Events.EventHandlers>();
         Services.TryAddSingleton(new StorageOptions());
         Services.TryAddSingleton<NewerDatabase>();
-        Services.TryAddSingleton<SiteOnlyStartup>();
+        Services.TryAddSingleton<SchemaFollower>();
         Services.TryAddEnumerable(ServiceDescriptor.Singleton<Webhooks.IAroniaStartupTask, Events.EventHandlerStartup>());
         Services.TryAddSingleton<IWakeSignals, NoWakeSignals>();
         Services.TryAddSingleton(new Webhooks.WebhookOptions());

@@ -15,7 +15,7 @@ namespace Aronia.Search;
 /// by the indexer's interval. It keeps the draft documents' search documents too (every layer's, for entries.search), from
 /// the same events (a draft write names its entry), so authoring search trails draft writes the same way.
 /// </summary>
-public sealed class SearchIndexer(IStorage storage, SchemaRegistry registry, TimeProvider clock)
+public sealed class SearchIndexer(IStorage storage, SchemaRegistry registry, TimeProvider clock, Hosting.SchemaFollower? follower = null)
 {
     /// <summary>The consumer's name in <c>consumers</c>.</summary>
     public const string Consumer = "search";
@@ -26,21 +26,30 @@ public sealed class SearchIndexer(IStorage storage, SchemaRegistry registry, Tim
     /// <summary>Indexes everything the log has after the consumer's cursor. Returns how many events it processed.</summary>
     public async Task<int> RunAsync(CancellationToken cancellationToken = default)
     {
-        if (!registry.IsApplied)
+        if (registry.View is not { IsApplied: true, AcceptsWork: true })
         {
             return 0;
         }
         // A locale's text-search configuration changed (locales.fts_config): every vector in that locale is stale.
-        await storage.Query.RebuildSearchIfConfigurationChangedAsync(QueryEngine.SearchFields(registry.ReadSchema), clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+        await storage.Query.RebuildSearchIfConfigurationChangedAsync(QueryEngine.SearchFields(registry.View.StoredSchema), clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
         var processed = 0;
-        while (!cancellationToken.IsCancellationRequested)
+        while (!cancellationToken.IsCancellationRequested && registry.AcceptsWork)
         {
             await using var batch = await storage.EventLog.ClaimAsync(Consumer, BatchSize, cancellationToken).ConfigureAwait(false);
             if (batch is null || batch.Events.Count == 0)
             {
                 return processed;
             }
-            var fields = QueryEngine.SearchFields(registry.ReadSchema);
+            if (storage.IsShared && follower is not null)
+            {
+                // Another host may have applied a plan this one hasn't seen yet: what is indexed goes by the applied model.
+                await follower.FollowAsync(cancellationToken).ConfigureAwait(false);
+                if (!registry.AcceptsWork)
+                {
+                    return processed;
+                }
+            }
+            var fields = QueryEngine.SearchFields(registry.View.StoredSchema);
             if (batch.Events.Any(e => e.Event.Type == EventTypes.SchemaApplied.Name))
             {
                 await storage.Query.IndexSearchDocumentsAsync(null, fields, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
@@ -82,5 +91,5 @@ public sealed class SearchIndexer(IStorage storage, SchemaRegistry registry, Tim
 
     /// <summary>Rebuilds every search document from the published documents (after restoring a database, or by hand).</summary>
     public async Task RebuildAsync(CancellationToken cancellationToken = default) =>
-        await storage.Query.IndexSearchDocumentsAsync(null, QueryEngine.SearchFields(registry.ReadSchema), clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+        await storage.Query.IndexSearchDocumentsAsync(null, QueryEngine.SearchFields(registry.View.StoredSchema), clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
 }

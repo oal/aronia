@@ -9,10 +9,10 @@ namespace Aronia.Hosting;
 /// <summary>
 /// Startup: migrates the system schema, then applies the schema plan through the executor. A plan with a step
 /// that can't be applied stops the host with a message naming the step; startup never guesses. A site-only host does none
-/// of it (<see cref="SiteOnlyStartup"/>).
+/// of it (<see cref="SchemaFollower"/>).
 /// </summary>
 public sealed partial class AroniaInitializer(IStorage storage, OperationExecutor executor, ILogger<AroniaInitializer> logger,
-    IEnumerable<Webhooks.IAroniaStartupTask>? tasks = null, HostInfo? host = null, SiteOnlyStartup? siteOnly = null)
+    IEnumerable<Webhooks.IAroniaStartupTask>? tasks = null, HostInfo? host = null, SchemaFollower? siteOnly = null)
 {
     private bool _completed;
 

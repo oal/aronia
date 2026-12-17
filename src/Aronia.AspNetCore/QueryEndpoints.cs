@@ -288,10 +288,13 @@ internal static class QueryEndpoints
     }
 
     /// <summary>The site named in the path (or the only site the host serves), the reader the token allows, and the scope to read in.</summary>
-    internal static Task<ReadScope> ScopeAsync(HttpContext context, string? siteId)
+    internal static async Task<ReadScope> ScopeAsync(HttpContext context, string? siteId)
     {
-        SetSchemaHeader(context, context.RequestServices.GetRequiredService<SchemaRegistry>());
-        return ResolveScopeAsync(context, siteId);
+        SetSchemaHeader(context, context.RequestServices.GetRequiredService<SchemaRegistry>().View);
+        var scope = await ResolveScopeAsync(context, siteId).ConfigureAwait(false);
+        // The model the read goes by, should another have been applied since.
+        SetSchemaHeader(context, scope.View!);
+        return scope;
     }
 
     /// <summary>
@@ -440,7 +443,7 @@ internal static class QueryEndpoints
     {
         var services = context.RequestServices;
         var registry = services.GetRequiredService<SchemaRegistry>();
-        SetSchemaHeader(context, registry);
+        SetSchemaHeader(context, registry.View);
         var options = services.GetRequiredService<QueryOptions>();
         var origins = services.GetRequiredService<SiteOrigins>();
         var access = services.GetRequiredService<IQueryAccess>();
@@ -520,9 +523,9 @@ internal static class QueryEndpoints
     /// <summary>The schema manifest, for codegen in other repositories.</summary>
     internal static async Task SchemaAsync(HttpContext context)
     {
-        var registry = context.RequestServices.GetRequiredService<SchemaRegistry>();
-        SetSchemaHeader(context, registry);
-        var etag = $"\"{registry.Schema.Hash}\"";
+        var view = context.RequestServices.GetRequiredService<SchemaRegistry>().View;
+        SetSchemaHeader(context, view);
+        var etag = $"\"{view.Schema.Hash}\"";
         context.Response.Headers.ETag = etag;
         if (IfNoneMatch(context.Request, etag))
         {
@@ -530,7 +533,7 @@ internal static class QueryEndpoints
             return;
         }
         context.Response.ContentType = "application/json; charset=utf-8";
-        await context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes(registry.Schema.Json), context.RequestAborted).ConfigureAwait(false);
+        await context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes(view.Schema.Json), context.RequestAborted).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -539,14 +542,14 @@ internal static class QueryEndpoints
     /// </summary>
     internal static async Task HealthAsync(HttpContext context)
     {
-        var registry = context.RequestServices.GetRequiredService<SchemaRegistry>();
-        SetSchemaHeader(context, registry);
+        var view = context.RequestServices.GetRequiredService<SchemaRegistry>().View;
+        SetSchemaHeader(context, view);
         context.Response.Headers.CacheControl = "no-store";
         var body = new JsonObject
         {
-            ["status"] = registry.IsPending ? "schemaPending" : "ready",
-            ["schema"] = registry.Schema.Hash,
-            ["readSchema"] = registry.ReadSchema.Hash,
+            ["status"] = view.IsPending ? "schemaPending" : "ready",
+            ["schema"] = view.Schema.Hash,
+            ["readSchema"] = view.ReadSchema.Hash,
         };
         context.Response.ContentType = "application/json; charset=utf-8";
         await context.Response.WriteAsync(body.ToJsonString(), context.RequestAborted).ConfigureAwait(false);
@@ -558,8 +561,8 @@ internal static class QueryEndpoints
         await context.Response.WriteAsync(QueryOpenApi.Build().ToJsonString(OpenApiDocument.WriteOptions), context.RequestAborted).ConfigureAwait(false);
     }
 
-    internal static void SetSchemaHeader(HttpContext context, SchemaRegistry registry) =>
-        context.Response.Headers["Aronia-Schema"] = registry.ReadSchema.Hash;
+    internal static void SetSchemaHeader(HttpContext context, SchemaView view) =>
+        context.Response.Headers["Aronia-Schema"] = view.ReadSchema.Hash;
 }
 
 /// <summary>
@@ -594,7 +597,10 @@ internal static class BatchEndpoint
         var options = services.GetRequiredService<QueryOptions>();
         var engine = services.GetRequiredService<QueryEngine>();
         // Headers are written once, here: the sub-queries run concurrently and never touch the response.
-        QueryEndpoints.SetSchemaHeader(context, services.GetRequiredService<SchemaRegistry>());
+        // Every sub-query reads by one model, and none does while the host can't read content.
+        var view = engine.View;
+        QueryEndpoints.SetSchemaHeader(context, view);
+        view.EnsureReadable();
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         // One scope per site (one token check), shared by the sub-queries that read it.
         var scopes = new Dictionary<string, Task<ReadScope>>(StringComparer.Ordinal);
@@ -605,11 +611,12 @@ internal static class BatchEndpoint
                 var key = site ?? "";
                 if (!scopes.TryGetValue(key, out var scope))
                 {
-                    scopes[key] = scope = QueryEndpoints.ResolveScopeAsync(context, site);
+                    scopes[key] = scope = ResolveAsync(site);
                 }
                 return new ValueTask<ReadScope>(scope);
             }
         }
+        async Task<ReadScope> ResolveAsync(string? site) => await QueryEndpoints.ResolveScopeAsync(context, site).ConfigureAwait(false) with { View = view };
         var items = await engine.BatchAsync(batch, ScopeFor, now, context.RequestAborted).ConfigureAwait(false);
 
         var body = new JsonObject();

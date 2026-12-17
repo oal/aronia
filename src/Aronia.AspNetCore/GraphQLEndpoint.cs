@@ -115,11 +115,10 @@ internal static class GraphQLEndpoint
     /// <summary>The SDL the host serves, which is what the model build commits as <c>aronia.graphql</c>.</summary>
     public static async Task SchemaAsync(HttpContext context)
     {
-        var registry = context.RequestServices.GetRequiredService<SchemaRegistry>();
-        QueryEndpoints.SetSchemaHeader(context, registry);
-        var executor = context.RequestServices.GetRequiredService<GraphQLExecutor>();
-        var sdl = executor.Schema.Sdl;
-        var etag = $"\"{registry.ReadSchema.Hash}\"";
+        var view = context.RequestServices.GetRequiredService<SchemaRegistry>().View;
+        QueryEndpoints.SetSchemaHeader(context, view);
+        var sdl = GraphQLSchema.From(view.ReadSchema).Sdl;
+        var etag = $"\"{view.ReadSchema.Hash}\"";
         context.Response.Headers.ETag = etag;
         context.Response.Headers.CacheControl = "public, max-age=0, s-maxage=60";
         if (context.Request.Headers.IfNoneMatch.ToString().Split(',').Any(t => t.Trim() == etag))
@@ -148,7 +147,10 @@ internal static class GraphQLEndpoint
         var options = services.GetRequiredService<GraphQLOptions>();
         var queryOptions = services.GetRequiredService<QueryOptions>();
         var executor = services.GetRequiredService<GraphQLExecutor>();
-        QueryEndpoints.SetSchemaHeader(context, services.GetRequiredService<SchemaRegistry>());
+        // The whole request goes by one model; while the host can't read content it is a 503, not an error per root field.
+        var view = services.GetRequiredService<SchemaRegistry>().View;
+        QueryEndpoints.SetSchemaHeader(context, view);
+        view.EnsureReadable();
         try
         {
             // A trusted document by id: the GraphQL-over-HTTP persisted documents convention (documentId, sha256:<hex>; GET
@@ -205,7 +207,7 @@ internal static class GraphQLEndpoint
                     stega = true;
                 }
                 return scope;
-            }, context.RequestAborted)
+            }, context.RequestAborted, view)
             .ConfigureAwait(false);
         var mediaType = MediaType(context.Request);
         if (response.RequestError)

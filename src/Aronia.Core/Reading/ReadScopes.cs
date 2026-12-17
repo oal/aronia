@@ -105,7 +105,8 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
     public async ValueTask<ReadScope> CreateAsync(SiteDefinition site, QueryAccess access, bool stega, CancellationToken cancellationToken, IAssetUrls? urls = null)
     {
         ArgumentNullException.ThrowIfNull(access);
-        registry.EnsureReadable();
+        var view = registry.View;
+        view.EnsureReadable();
         var bound = urls;
         RestrictedAssetSigner? restricted = null;
         if (access.PreviewToken is { } grant && (urls ?? assets) is { } own && server is not null)
@@ -120,7 +121,7 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
         }
         return new ReadScope(access.Source, site, access.Reader)
         {
-            Personal = access.Personal, AssetUrls = bound, RestrictedAssets = restricted, Stega = stega && preview?.Stega != false,
+            View = view, Personal = access.Personal, AssetUrls = bound, RestrictedAssets = restricted, Stega = stega && preview?.Stega != false,
         };
     }
 

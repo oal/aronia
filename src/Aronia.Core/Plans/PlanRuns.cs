@@ -250,6 +250,11 @@ internal static class PlanRuns
         {
             // Another worker took the run over (this one's lease ran out), or it ended: this worker's chunk rolled back.
         }
+        catch (ProblemException) when (!executor.AcceptsWork)
+        {
+            // Another host applied a model this one can't write beside: the run goes on from its last checkpoint on a host that has
+            // it, once the lease runs out.
+        }
         catch (ProblemException ex)
         {
             // The changeset keeps what the committed chunks wrote, never published; applying the plan again resumes.
@@ -304,7 +309,7 @@ public sealed partial class RunProcessor(OperationExecutor executor, PlanOptions
     public async Task<int> RunPendingAsync(CancellationToken cancellationToken = default)
     {
         var count = 0;
-        while (!cancellationToken.IsCancellationRequested)
+        while (!cancellationToken.IsCancellationRequested && executor.AcceptsWork)
         {
             RunRow? run;
             await using (var session = await executor.Storage.BeginAsync(cancellationToken).ConfigureAwait(false))
@@ -333,10 +338,10 @@ public sealed partial class RunProcessor(OperationExecutor executor, PlanOptions
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException
-                                       && (executor.Storage.IsTransient(ex) || executor.Storage.IsUnavailable(ex)))
+                                       && (executor.Storage.IsTransient(ex) || executor.Storage.IsUnavailable(ex) || !executor.AcceptsWork))
             {
                 // The database went away under the chunk (a restart, a failover): its transaction rolled back, and the
-                // run stays running from its last checkpoint. Its lease runs out, and the next worker takes it over.
+                // run stays running (as it does when this host may no longer work on it) from its last checkpoint. Its lease runs out, and the next worker takes it over.
                 LogRunInterrupted(logger, ex, run.Id);
                 return count;
             }

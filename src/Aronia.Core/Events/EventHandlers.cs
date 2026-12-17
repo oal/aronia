@@ -263,8 +263,12 @@ public sealed partial class EventHandlers(
     TimeProvider clock,
     ILogger<EventHandlers> logger,
     JobQueue jobs,
-    Hosting.EnvironmentState? environment = null)
+    Hosting.EnvironmentState? environment = null,
+    Schema.SchemaRegistry? registry = null)
 {
+    /// <summary>Whether events are handled here: not beside an applied model this host can't work beside (docs/spec/02-architecture.md#hosts-on-an-older-model).</summary>
+    private bool AcceptsWork => registry?.AcceptsWork != false;
+
     /// <summary>The prefix of handlers' consumer names.</summary>
     public const string ConsumerPrefix = "handler:";
 
@@ -317,8 +321,12 @@ public sealed partial class EventHandlers(
         {
             return 0;
         }
+        if (!AcceptsWork)
+        {
+            return 0;
+        }
         var handled = await ReplayAsync(handler, cancellationToken).ConfigureAwait(false);
-        while (!cancellationToken.IsCancellationRequested)
+        while (!cancellationToken.IsCancellationRequested && AcceptsWork)
         {
             var step = await StepAsync(handler, cancellationToken).ConfigureAwait(false);
             if (step == Step.Handled)
@@ -411,6 +419,12 @@ public sealed partial class EventHandlers(
                 failed = ex;
                 await EndFailedAsync(session).ConfigureAwait(false);
             }
+        }
+        if (!AcceptsWork)
+        {
+            // Another host applied a model this one can't work beside meanwhile: the event waits for a host that has it, with no
+            // attempt counted.
+            return Step.Stop;
         }
         // Recorded after the attempt's session is gone: its claim (and anything a stuck statement held) is released.
         return await FailAsync(handler, from, before, target, failure, failed!, cancellationToken).ConfigureAwait(false);
@@ -522,6 +536,10 @@ public sealed partial class EventHandlers(
                     failed = ex;
                     await EndFailedAsync(session).ConfigureAwait(false);
                 }
+            }
+            if (!AcceptsWork)
+            {
+                break;
             }
             // A replay that fails is parked again, with the new error; replaying it is a person's call again. Recorded as
             // FailAsync records: under the claim again, and only while the row is still the replay this attempt took.

@@ -73,13 +73,15 @@ internal sealed class ContentTypes(SchemaRegistry registry)
     public IEnumerable<IContentTypeInfo> All => _byClr.Values;
 
     /// <summary>The generated reader and the schema reads use (the applied manifest, or the pending view of it).</summary>
-    public (IContentTypeInfo Info, ContentTypeSchema Schema) Find(Type clr)
+    public (IContentTypeInfo Info, ContentTypeSchema Schema) Find(Type clr) => Find(clr, registry.View);
+
+    private (IContentTypeInfo Info, ContentTypeSchema Schema) Find(Type clr, SchemaView view)
     {
         if (!_byClr.TryGetValue(clr, out var info))
         {
             throw new InvalidOperationException($"{clr.Name} isn't a content type of the model this DbContext was configured with.");
         }
-        var schema = registry.ReadSchema.FindType(info.Key)
+        var schema = view.ReadSchema.FindType(info.Key)
             ?? throw new InvalidOperationException($"The content type '{info.Key}' isn't in the applied schema.");
         return (info, schema);
     }
@@ -87,7 +89,8 @@ internal sealed class ContentTypes(SchemaRegistry registry)
     /// <summary>The generated reader and the code's own schema for it: the shape the reader reads, pending plan or not.</summary>
     public (IContentTypeInfo Info, ContentTypeSchema Schema) Current(Type clr)
     {
-        var (info, _) = Find(clr);
-        return (info, registry.Schema.FindType(info.Key)!);
+        var view = registry.View;
+        var (info, _) = Find(clr, view);
+        return (info, view.Schema.FindType(info.Key)!);
     }
 }

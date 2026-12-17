@@ -979,6 +979,8 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   models' rules joined, as requirements of an entry are: a reader needs to be admitted by each. A group only the applied
   model declares admits the readers who are in it, and `nobody` in either model admits no one. The applied model's field
   is the one with the same key, or the one it was renamed to. Fields and types the host's model doesn't have are left out.
+  `where`, `sort` and `by` naming a field only the applied model restricts are `fieldHidden` on the Query API, and
+  `unavailable`/`schemaAhead` for the site's own typed queries ([02](02-architecture.md#hosts-on-an-older-model)).
 - **Search.** A field with a visibility is never in the full-text index, the drafts' index (so `entries.search` doesn't
   find by it either) or the vector index, whatever `[Searchable]` says. Adding, removing or changing a field's
   visibility is an `alterField` step: not consumer-safe when it narrows (front ends must handle the field missing),

@@ -17,6 +17,11 @@ public static class ProblemWriter
         response.StatusCode = problem.Status;
         response.ContentType = "application/problem+json; charset=utf-8";
         response.Headers.CacheControl = "no-store";
+        if (problem.Code == ProblemCode.Unavailable && problem.Reason is "schemaAhead" or "schemaPending" && response.Headers.RetryAfter.Count == 0)
+        {
+            // Until a deploy or a schema plan is done; the host looks for another applied model this often.
+            response.Headers.RetryAfter = "10";
+        }
 
         await using var writer = new Utf8JsonWriter(response.BodyWriter, AroniaJson.WriterOptions);
         Write(writer, problem, Activity.Current?.Id ?? context.TraceIdentifier);

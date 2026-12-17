@@ -242,7 +242,7 @@ public sealed class HostNameTests
         Assert.Equal("Healthy", (await site.GetAsync(Www + "/__aronia/health/ready")).Text);
         var running = site.Services.GetServices<IHostedService>().OfType<BackgroundService>()
             .Where(s => s.GetType().Namespace!.StartsWith("Aronia", StringComparison.Ordinal) && s.ExecuteTask is { IsCompleted: false }).Select(s => s.GetType().Name);
-        Assert.Equal(["SiteOnlyService"], running);
+        Assert.Equal(["SchemaFollowService"], running);
     }
 
     [Fact]

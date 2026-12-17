@@ -208,7 +208,7 @@ public static class AroniaHostingExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Aronia.Webhooks.IAroniaStartupTask, DataProtectionWarmup>());
         services.TryAddSingleton<PreviewStreamLimits>();
         services.AddHostedService<AroniaStartupService>();
-        services.AddHostedService<SiteOnlyService>();
+        services.AddHostedService<SchemaFollowService>();
         services.AddHostedService<ScheduledPublishingService>();
         services.AddHostedService<RunService>();
         services.AddHostedService<SearchIndexService>();
@@ -322,30 +322,31 @@ internal sealed class AroniaStartupService(AroniaInitializer initializer) : IHos
 }
 
 /// <summary>
-/// A site-only host's one loop (the <c>site</c> role): waits for the database, then follows the schema the host with the CMS
-/// applies. It only reads.
+/// Looks for another applied content model, on every host whatever its roles (<see cref="Aronia.Hosting.SchemaFollower"/>): another
+/// host may apply one while this one runs. It is a site-only host's one loop, which also waits for the database with it. It only
+/// reads. A database only this process opens has no other host to follow.
 /// </summary>
-internal sealed partial class SiteOnlyService(
-    Aronia.Hosting.SiteOnlyStartup startup,
+internal sealed partial class SchemaFollowService(
+    Aronia.Hosting.SchemaFollower follower,
     IOptions<AroniaHostOptions> options,
     TimeProvider clock,
     Aronia.Storage.IStorage storage,
-    Microsoft.Extensions.Logging.ILogger<SiteOnlyService> logger) : BackgroundService
+    Microsoft.Extensions.Logging.ILogger<SchemaFollowService> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!options.Value.SiteOnly)
+        if (!storage.IsShared && !options.Value.SiteOnly)
         {
             return;
         }
-        var log = new Aronia.Hosting.LoopLog("The site-only host's schema check", logger, storage, clock);
+        var log = new Aronia.Hosting.LoopLog("The check for another applied content model", logger, storage, clock);
         string? refused = null;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                await Task.Delay(startup.Ready ? TimeSpan.FromSeconds(10) : TimeSpan.FromSeconds(2), clock, stoppingToken).ConfigureAwait(false);
-                await startup.FollowAsync(stoppingToken).ConfigureAwait(false);
+                await Task.Delay(follower.Ready ? TimeSpan.FromSeconds(10) : TimeSpan.FromSeconds(2), clock, stoppingToken).ConfigureAwait(false);
+                await follower.FollowAsync(stoppingToken).ConfigureAwait(false);
                 log.Succeeded();
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -641,7 +642,8 @@ internal sealed partial class WebhookService(
 
 /// <summary>
 /// Readiness (docs/spec/10-platform.md#observability): startup finished (system migrations, configured webhooks, the
-/// schema plan), the database answers, the schema is applied, and no event consumer's oldest pending event is older
+/// schema plan), the database answers, the schema is applied and this host can work beside it (docs/spec/02-architecture.md#hosts-on-an-older-model),
+/// and no event consumer's oldest pending event is older
 /// than <c>Aronia:Health:MaxOutboxLag</c> (default 10 minutes); an advisory consumer's lag (one that waits on something
 /// outside the host, <see cref="Aronia.Events.AdvisoryConsumer"/>) is reported as degraded, which stays ready.
 /// </summary>
@@ -660,9 +662,19 @@ internal sealed class AroniaReadinessCheck(Aronia.Hosting.AroniaInitializer init
         {
             return await SiteOnlyAsync(cancellationToken).ConfigureAwait(false);
         }
-        if (!registry.IsApplied)
+        var view = registry.View;
+        if (!view.CanRead)
+        {
+            return Unreadable();
+        }
+        if (!view.IsApplied)
         {
             return Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Unhealthy("The schema plan isn't applied.");
+        }
+        if (view.IsOutdated)
+        {
+            return Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Unhealthy(
+                "The database has applied a newer content model than this host's, with changes it can't safely run beside.");
         }
         try
         {
@@ -684,6 +696,9 @@ internal sealed class AroniaReadinessCheck(Aronia.Hosting.AroniaInitializer init
         }
     }
 
+    private static Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult Unreadable() =>
+        Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Unhealthy("The database has applied a content model this version of Aronia can't read.");
+
     /// <summary>A site-only host is ready when the database answers: it waits on no worker, and a model that differs is a deploy under way.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Any failure to reach the database makes the host unready.")]
     private async Task<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult> SiteOnlyAsync(CancellationToken cancellationToken)
@@ -697,9 +712,11 @@ internal sealed class AroniaReadinessCheck(Aronia.Hosting.AroniaInitializer init
         {
             return Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Unhealthy("The database doesn't answer.", ex);
         }
-        return !registry.CanRead ? Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Unhealthy("The host with the CMS hasn't prepared the database for this version yet.")
-            : registry.IsPending ? Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Degraded("This host's content model is newer than the one the database has applied.")
-            : registry.IsOlder ? Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Degraded("The database has applied a newer content model than this host's.")
+        var view = registry.View;
+        return view.IsWaiting ? Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Unhealthy("The host with the CMS hasn't prepared the database for this version yet.")
+            : !view.CanRead ? Unreadable()
+            : view.IsPending ? Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Degraded("This host's content model is newer than the one the database has applied.")
+            : view.IsOlder ? Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Degraded("The database has applied a newer content model than this host's.")
             : Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Healthy();
     }
 }
