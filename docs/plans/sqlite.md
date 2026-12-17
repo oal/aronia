@@ -33,6 +33,7 @@ and Query API reads hold a snapshot (WAL) and never wait.
 - Event consumers are claimed in the process and hold no transaction, and a worker looks before it takes the right to write, so an idle one doesn't hold up editors. What
   Postgres claims with `FOR UPDATE SKIP LOCKED` is claimed by an update that commits at once; the lease in the row survives a killed process on both. A claim or heartbeat of
   a run or a job reads the clock for its lease once it has the right to write; what is due is decided as of when it asked, since a heartbeat may wait behind it.
+  A job that ends writes its outcome before its waiting heartbeat is cancelled, so that a claim behind the heartbeat finds the run leased or ended.
 
 An operation that does slow work after its first write holds up every other writer meanwhile, where on Postgres it holds its own rows. Known ones: `uploads.create` stores the
 file after it recorded the blob (quick on a disk, not in a bucket), `users.invite` and `users.recover` send their email before they commit, and a password is hashed after

@@ -488,12 +488,15 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(job.Definition.Timeout);
         var lost = false;
+        // The job has ended: no new beat begins, and one under way may find the outcome written. It isn't cancelled until then,
+        // since it keeps the run's place before a claim that waits behind it (SQLite's one writer).
+        var ended = false;
         // A heartbeat that fails (the database is briefly unreachable) is logged and tried again on the next beat; it
         // never faults the run. Losing the lease is explicit: the row no longer matches this attempt (the lease ran out
         // and another worker took the run over), so the job is cancelled and the other worker records the outcome.
         async Task Heartbeat(CancellationToken ct)
         {
-            if (lost)
+            if (lost || ended)
             {
                 return;
             }
@@ -502,7 +505,7 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
                 await using var session = await storage.BeginAsync(ct).ConfigureAwait(false);
                 var held = await session.Platform.HeartbeatJobRunAsync(run.Id, run.Attempts, clock, options.Lease, ct).ConfigureAwait(false);
                 await session.CommitAsync(ct).ConfigureAwait(false);
-                if (!held)
+                if (!held && !ended)
                 {
                     lost = true;
                     LogLeaseLost(logger, run.Job, run.Id, run.Attempts);
@@ -516,6 +519,7 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
         }
         using var beating = new CancellationTokenSource();
         var beater = BeatAsync(Heartbeat, beating.Token);
+        var succeeded = false;
         string outcome;
         try
         {
@@ -524,15 +528,27 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
             // On a storage that keeps its caller's thread, a job would otherwise keep the scheduler from starting the next one beside it.
             var result = await (storage.KeepsCallersThread ? Task.Run(() => job.Invoke(scope.ServiceProvider, context, timeout.Token), CancellationToken.None)
                 : job.Invoke(scope.ServiceProvider, context, timeout.Token)).ConfigureAwait(false);
-            await beating.CancelAsync().ConfigureAwait(false);
-            await beater.ConfigureAwait(false);
-            await FinishAsync(run, JobRunStates.Succeeded, result, null, null, cancellationToken).ConfigureAwait(false);
+            ended = true;
+            if (!await FinishAsync(run, JobRunStates.Succeeded, result, null, null, cancellationToken).ConfigureAwait(false))
+            {
+                if (!lost)
+                {
+                    LogLeaseLost(logger, run.Job, run.Id, run.Attempts);
+                }
+                return;
+            }
+            succeeded = true;
+            outcome = "succeeded";
+        }
+        catch (Exception ex) when (succeeded)
+        {
+            // What the job used failed to clean up after it: the run is recorded, and stays a success.
+            LogCleanupFailed(logger, ex, run.Job, run.Id);
             outcome = "succeeded";
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            await beating.CancelAsync().ConfigureAwait(false);
-            await beater.ConfigureAwait(false);
+            ended = true;
             if (lost)
             {
                 // Another worker took the run over (this one's lease ran out): it records the outcome.
@@ -541,10 +557,19 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
             var message = timeout.IsCancellationRequested ? $"The run took longer than the job's timeout ({job.Definition.Timeout})." : ex.Message;
             var retry = run.Attempts < job.Definition.MaxAttempts;
             LogJobFailed(logger, ex, run.Job, run.Id, run.Attempts, retry);
-            await FinishAsync(run, retry ? JobRunStates.Queued : JobRunStates.Failed, null, message,
-                retry ? clock.GetUtcNow() + TimeSpan.FromSeconds(30 * Math.Pow(2, run.Attempts - 1)) : null, cancellationToken).ConfigureAwait(false);
+            if (!await FinishAsync(run, retry ? JobRunStates.Queued : JobRunStates.Failed, null, message,
+                retry ? clock.GetUtcNow() + TimeSpan.FromSeconds(30 * Math.Pow(2, run.Attempts - 1)) : null, cancellationToken).ConfigureAwait(false))
+            {
+                LogLeaseLost(logger, run.Job, run.Id, run.Attempts);
+                return;
+            }
             outcome = retry ? "retrying" : "failed";
             activity?.SetStatus(ActivityStatusCode.Error, message);
+        }
+        finally
+        {
+            await beating.CancelAsync().ConfigureAwait(false);
+            await beater.ConfigureAwait(false);
         }
         var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         WorkerTelemetry.JobRuns.Add(1, new KeyValuePair<string, object?>("job", run.Job), new KeyValuePair<string, object?>("outcome", outcome));
@@ -569,15 +594,20 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
         }
     }
 
-    private async Task FinishAsync(JobRunRow run, string state, JsonNode? result, string? error, DateTimeOffset? notBefore, CancellationToken cancellationToken)
+    /// <summary>Records a run's outcome; false when the run isn't this attempt's any more (another worker took it over, and records its own).</summary>
+    private async Task<bool> FinishAsync(JobRunRow run, string state, JsonNode? result, string? error, DateTimeOffset? notBefore, CancellationToken cancellationToken)
     {
         await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
-        await session.Platform.FinishJobRunAsync(run.Id, run.Attempts, state, result, error, clock.GetUtcNow(), notBefore, cancellationToken).ConfigureAwait(false);
+        var recorded = await session.Platform.FinishJobRunAsync(run.Id, run.Attempts, state, result, error, clock.GetUtcNow(), notBefore, cancellationToken).ConfigureAwait(false);
         await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return recorded;
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Job {Job} run {Run}: a heartbeat failed; the run continues and beats again")]
     private static partial void LogHeartbeatFailed(ILogger logger, Exception exception, string job, Guid run);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Job {Job} run {Run} succeeded, but cleaning up after it failed")]
+    private static partial void LogCleanupFailed(ILogger logger, Exception exception, string job, Guid run);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Job {Job} run {Run} lost its lease on attempt {Attempt}; another worker took it over")]
     private static partial void LogLeaseLost(ILogger logger, string job, Guid run, int attempt);
