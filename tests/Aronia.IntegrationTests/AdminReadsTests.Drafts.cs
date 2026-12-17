@@ -226,6 +226,18 @@ public sealed partial class AdminReadsTests
         Assert.Equal(second.Id, await Routes.EntryAtAsync(host, "/products/cycles/roadster-copy-3"));
     }
 
+    [Fact]
+    public async Task Entries_duplicate_checks_the_published_address_when_a_draft_cleared_what_the_path_needs()
+    {
+        await using var host = await Routes.StartAsync();
+        await Routes.SettingsAsync(host, await Routes.PageAsync(host, "news", await Routes.PageAsync(host, "home")));
+        var story = await Entries.CreateAndPublishAsync(host, Routes.Story("u"));
+        await Entries.CreateAndPublishAsync(host, Routes.Story("u-copy"));
+        (await host.Authoring.PatchJson($"entries/{story}", new JsonObject { ["unset"] = new JsonArray("publishedOn") })).Expect(HttpStatusCode.OK);
+
+        Assert.Equal("u-copy-2", (await DuplicateAsync(host, story)).Slug);
+    }
+
     private static async Task<(string Id, string Slug)> DuplicateAsync(AroniaTestHost host, string id, string? changeset = null)
     {
         var entry = (await host.Authoring.PostJson($"entries/{id}/duplicate", changeset is null ? new JsonObject() : new JsonObject { ["changeset"] = changeset }))

@@ -168,6 +168,11 @@ internal sealed class DuplicateEntryHandler : IOperationHandler<DuplicateEntry, 
                     await DraftProjection.PathAsync(ctx, ChangesetRules.SharedLayer, source, site, l, ct).ConfigureAwait(false),
                     (await Routing.PathAsync(ctx, state, published, site, l, l, fallback: true, ct).ConfigureAwait(false))?.Path,
                 ];
+                if (paths.All(path => path is null))
+                {
+                    // A draft cleared a value the path needs: the address the source has published, where a completed copy goes.
+                    paths = [(await ctx.Content.GetCanonicalRouteAsync(siteId, l, source.Entry.Id, ct).ConfigureAwait(false))?.Path];
+                }
                 foreach (var path in paths.OfType<string>())
                 {
                     var cut = path.LastIndexOf('/');
