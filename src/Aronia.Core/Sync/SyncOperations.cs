@@ -470,7 +470,7 @@ internal static class SyncItems
     {
         foreach (var item in items.Where(i => i.Live))
         {
-            if (ctx.Schema.FindType(item.Type) is not { } type || type.Fields.Where(f => f.Manifest.PersonalData).Select(f => f.Key).ToList() is not { Count: > 0 } keys)
+            if (ctx.Schema.FindType(item.Type) is not { } type || type.Fields.Where(f => f.PersonalData).Select(f => f.Key).ToList() is not { Count: > 0 } keys)
             {
                 continue;
             }
@@ -546,7 +546,7 @@ internal static class SyncItems
     /// </summary>
     public static SyncItem Scrub(ContentTypeSchema type, SyncItem item)
     {
-        var personal = type.Fields.Where(f => f.Manifest.PersonalData).ToList();
+        var personal = type.Fields.Where(f => f.PersonalData).ToList();
         if (personal.Count == 0 || !item.Live)
         {
             return item;
@@ -561,7 +561,7 @@ internal static class SyncItems
             foreach (var field in personal.Where(f => copy[f.Key] is not null))
             {
                 var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(item.Entry + "\n" + field.Key)))[..8];
-                if (field.Manifest.PersonalDataPlaceholder is { } placeholder)
+                if (field.PersonalDataPlaceholder is { } placeholder)
                 {
                     copy[field.Key] = placeholder.Replace("{hash}", hash, StringComparison.Ordinal);
                 }

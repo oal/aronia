@@ -180,7 +180,7 @@ public static class WebhookDocuments
         var gate = new DocumentGate(new(StringComparer.Ordinal), new(StringComparer.Ordinal), new(StringComparer.Ordinal));
         foreach (var type in schema.Types)
         {
-            var hidden = type.Fields.Where(f => f.Manifest.RequiresPermission is { } permission && !reader.HasPermission(permission)).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
+            var hidden = type.Fields.Where(f => f.MissingPermission(reader) is not null).SelectMany(f => f.NewerKeys.Prepend(f.Key)).ToHashSet(StringComparer.Ordinal);
             if (hidden.Count == 0)
             {
                 continue;
@@ -210,7 +210,7 @@ public static class WebhookDocuments
         AnyOf any => any.Items.Select(i => GatedIn(i, reader, types)).FirstOrDefault(f => f is not null),
         NotPredicate not => GatedIn(not.Item, reader, types),
         Comparison { Field.Content: not null } c when types.Select(t => t.FindField(c.Field.Name)).Append(c.Field.Content)
-            .Any(f => f?.Manifest.RequiresPermission is { } permission && !reader.HasPermission(permission)) => c.Field.Name,
+            .Any(f => f?.MissingPermission(reader) is not null) => c.Field.Name,
         _ => null,
     };
 
@@ -286,9 +286,10 @@ public static class WebhookDocuments
 
     /// <summary>
     /// A stored delivery's payload as <paramref name="viewer"/> may see it: without the fields (and derived <c>sys</c>
-    /// values) it may not see, and without the document when it can't read content.
+    /// values) it may not see, and without the document when it can't read content. Another host may have read the document by
+    /// the applied model, so on a host on an older one that model's fields count too.
     /// </summary>
-    internal static JsonObject ForViewer(JsonObject payload, ContentSchema schema, Actor viewer)
+    internal static JsonObject ForViewer(JsonObject payload, SchemaView view, Actor viewer)
     {
         var copy = (JsonObject)payload.DeepClone();
         if (copy["data"] is not JsonObject data || data["document"] is not JsonObject)
@@ -301,7 +302,10 @@ public static class WebhookDocuments
             data["documentReason"] = Withheld;
             return copy;
         }
-        Strip(data["document"]!["body"], GatedFields(schema, viewer));
+        foreach (var schema in new[] { view.Schema, view.StoredSchema }.Distinct())
+        {
+            Strip(data["document"]!["body"], GatedFields(schema, viewer));
+        }
         return copy;
     }
 }

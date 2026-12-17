@@ -123,16 +123,16 @@ internal static class EntryWrites
         {
             Refuse(ctx, type, site);
         }
-        ctx.FieldPermissionsWritten.Add(site.Field.Manifest.RequiresPermission!);
+        ctx.FieldPermissionsWritten.UnionWith(site.Field.RequiredPermissions);
     }
 
     /// <summary>Whether a field's permission is one the actor holds only through a limited grant.</summary>
     private static bool Narrowed(OperationContext ctx, FieldSchema field) =>
-        ctx.Actor.Limited && field.Manifest.RequiresPermission is { } permission && !ctx.Actor.HasPermissionEverywhere(permission);
+        ctx.Actor.Limited && field.RequiredPermissions.Any(p => !ctx.Actor.HasPermissionEverywhere(p));
 
     /// <summary>Whether a rule keeps this actor from changing the field.</summary>
     private static bool Ruled(OperationContext ctx, FieldSchema field) =>
-        field.Retired || field.NewerKeys.Count > 0 || (field.Manifest.RequiresPermission is { } permission && !ctx.Actor.HasPermission(permission));
+        field.Retired || field.NewerKeys.Count > 0 || field.MissingPermission(ctx.Actor) is not null;
 
     /// <summary>Whether a field, or any field its values can hold, has a rule (most don't: their values aren't walked).</summary>
     private static bool HasRules(OperationContext ctx, FieldSchema field, HashSet<string> seen)
@@ -193,7 +193,7 @@ internal static class EntryWrites
                 "Write the field that replaces it, or remove [Retired] to make it writable again.",
                 [new ProblemError(site.Pointer, "readOnlyField", "The field is retired")]);
         }
-        var permission = field.Manifest.RequiresPermission!;
+        var permission = field.MissingPermission(ctx.Actor);
         throw Fail.Refused(RefusedReason.MissingPermission,
             $"Changing '{type.Key}.{site.Path}' needs the permission '{permission}', which {ctx.Actor.Name ?? ctx.Actor.Id} doesn't have.",
             "Leave the field out of the change, or ask for a role that has the permission.");
