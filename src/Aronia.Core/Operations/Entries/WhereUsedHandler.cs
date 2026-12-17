@@ -38,7 +38,7 @@ internal sealed class WhereUsedHandler(IStorage storage) : IOperationHandler<Whe
 
         var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, op.Locale) ?? EntryLoader.DefaultLocale(ctx.Schema, loaded.Entry.SiteId);
         var ids = page.SelectMany(r => new[] { r.FromEntryId, r.ToEntryId }).Append(entryId).Distinct().ToList();
-        var known = EntryLoader.ToReferenced(await ctx.Content.GetReferencedAsync(null, EntryLoader.FallbackChain(ctx.Schema, loaded.Entry.SiteId, locale), ids, ct).ConfigureAwait(false));
+        var known = EntryLoader.ToReferenced(await ctx.Content.GetReferencedAsync(null, EntryLoader.FallbackChain(ctx.Schema, loaded.Entry.SiteId, locale), ids, [], ct).ConfigureAwait(false));
 
         // The other ends as the layer has them (draft titles, statuses, addresses), in bulk: a few reads for the page.
         var others = page.Select(r => incoming ? r.FromEntryId : r.ToEntryId).Distinct().ToList();

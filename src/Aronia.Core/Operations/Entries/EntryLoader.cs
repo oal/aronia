@@ -482,7 +482,7 @@ internal static class EntryLoader
 
     /// <summary>Loads what reference stubs show, for a read in a site and locale.</summary>
     public static ReferenceExpander.Loader StubLoader(OperationContext ctx, string? siteId, string locale) =>
-        async (ids, ct) => ToReferenced(await ctx.Content.GetReferencedAsync(siteId, FallbackChain(ctx.Schema, siteId, locale), ids, ct).ConfigureAwait(false));
+        async (ids, whole, ct) => ToReferenced(await ctx.Content.GetReferencedAsync(siteId, FallbackChain(ctx.Schema, siteId, locale), ids, whole, ct).ConfigureAwait(false));
 
     public static IReadOnlyDictionary<Guid, ReferencedEntry> ToReferenced(IReadOnlyList<ReferencedRow> rows)
     {
@@ -492,7 +492,7 @@ internal static class EntryLoader
             if (row.DocumentJson is { } json && JsonNode.Parse(json) is JsonObject doc)
             {
                 result[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)doc["sys"]?["title"], row.Url ?? (string?)doc["sys"]?["url"], true, doc["fields"] as JsonObject,
-                    row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale };
+                    row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale, Whole = row.Whole };
             }
             else
             {
@@ -502,10 +502,19 @@ internal static class EntryLoader
         return result;
     }
 
+    /// <summary>
+    /// An entry as a layer has it, for a read or a write's result: its values with their references expanded, its URLs and
+    /// its state. In a step of another operation (<see cref="OperationContext.InStep"/>) nobody reads the view, and a plan
+    /// has a thousand of them: it only names the entry, and reads nothing.
+    /// </summary>
     public static async ValueTask<EntryView> BuildViewAsync(OperationContext ctx, LoadedEntry loaded, string? locale, CancellationToken ct)
     {
         var type = loaded.Type;
         var entry = loaded.Entry;
+        if (ctx.InStep)
+        {
+            return StepView(entry, locale);
+        }
         var fields = loaded.CurrentFields(locale);
         var title = Title(type, fields);
         var site = entry.SiteId is { } siteId ? ctx.Schema.FindSite(siteId) : null;
@@ -586,6 +595,28 @@ internal static class EntryLoader
             Withheld = withheld,
         };
     }
+
+    private static EntryView StepView(EntryRow entry, string? locale) => new()
+    {
+        Id = entry.Id,
+        Type = entry.Type,
+        Locale = locale,
+        Sys = new EntrySys
+        {
+            Site = entry.SiteId,
+            Version = null,
+            Revision = 0,
+            Status = EntryStatus.Unpublished,
+            Title = null,
+            Url = null,
+            CreatedAt = entry.CreatedAt,
+            UpdatedAt = entry.CreatedAt,
+            PublishedAt = null,
+            FirstPublishedAt = null,
+            Parent = null,
+        },
+        Fields = [],
+    };
 
     /// <summary>
     /// For an actor that <see cref="Actor.WithholdsPersonalData"/> (the admin assistant's, docs/spec/08-agents.md#personal-data):

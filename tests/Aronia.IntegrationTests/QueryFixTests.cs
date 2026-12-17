@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using Aronia.Query;
+using Aronia.Storage;
 using Aronia.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Aronia.IntegrationTests;
 
@@ -286,5 +288,84 @@ public sealed class QueryFixTests
         var refused = await Assert.ThrowsAsync<Problems.ProblemException>(() => host.Executor.ExecuteAsync(new Operations.Tokens.CreatePreviewToken { Site = "main", Shared = true },
             new Operations.ExecutionOptions(viewer), TestContext.Current.CancellationToken));
         Assert.Equal(Problems.ProblemCode.Refused, refused.Problem.Code);
+    }
+
+    [Fact]
+    public async Task Referenced_entries_come_whole_only_where_asked_and_otherwise_with_what_a_stub_shows()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var image = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "image", ["fields"] = new JsonObject { ["alt"] = "A view" } });
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("linked", "Linked", author, parent: root, extra: new JsonObject { ["summary"] = "Long" }));
+        var draft = await Entries.CreateAsync(host, Entries.Article("draft", "Draft", author, parent: root));
+        Guid[] ids = [Guid.Parse(image), Guid.Parse(article), Guid.Parse(draft)];
+        var storage = host.Services.GetRequiredService<IStorage>();
+        await using var session = await storage.BeginAsync(TestContext.Current.CancellationToken);
+        foreach (var authoring in new[] { true, false })
+        {
+            async Task<Dictionary<Guid, ReferencedRow>> ReadAsync(IReadOnlyCollection<Guid>? whole) =>
+                (authoring ? await session.Content.GetReferencedAsync("docs", ["en"], ids, whole, TestContext.Current.CancellationToken)
+                    : await storage.Query.GetReferencedAsync(ReadSource.Published, "docs", ["en"], ids, whole, null, TestContext.Current.CancellationToken)).ToDictionary(r => r.Id);
+
+            var all = await ReadAsync(null);
+            Assert.All(all.Values, r => Assert.True(r.Whole));
+            Assert.Equal("Long", (string?)JsonNode.Parse(all[ids[1]].DocumentJson!)!["fields"]!["summary"]);
+            Assert.Null(all[ids[2]].DocumentJson);
+
+            var one = await ReadAsync([ids[1]]);
+            Assert.Equal((false, true, false), (one[ids[0]].Whole, one[ids[1]].Whole, one[ids[2]].Whole));
+            Assert.Equal(all[ids[1]], one[ids[1]]);
+
+            // Cut: the title, the address and an asset's fields as the whole document has them, and nothing else.
+            var cut = await ReadAsync([]);
+            Assert.Null(cut[ids[2]].DocumentJson);
+            foreach (var id in ids[..2])
+            {
+                Assert.Equal(all[id] with { DocumentJson = null, Whole = false }, cut[id] with { DocumentJson = null });
+                var (had, has) = (JsonNode.Parse(all[id].DocumentJson!)!, JsonNode.Parse(cut[id].DocumentJson!)!);
+                Assert.Equal(["sys", "fields"], has.AsObject().Select(p => p.Key).OrderDescending(StringComparer.Ordinal));
+                Assert.Equal(["title", "url"], has["sys"]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
+                Assert.Equal(["alt", "blob"], has["fields"]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
+                Assert.True(JsonNode.DeepEquals(had["sys"]!["title"], has["sys"]!["title"]));
+                Assert.True(JsonNode.DeepEquals(had["sys"]!["url"], has["sys"]!["url"]));
+                Assert.True(JsonNode.DeepEquals(had["fields"]!["alt"], has["fields"]!["alt"]));
+                Assert.True(JsonNode.DeepEquals(had["fields"]!["blob"], has["fields"]!["blob"]));
+            }
+            Assert.Equal("A view", (string?)JsonNode.Parse(cut[ids[0]].DocumentJson!)!["fields"]!["alt"]);
+        }
+    }
+
+    [Fact]
+    public async Task A_batch_expands_an_entry_that_another_of_its_reads_shows_as_a_stub()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var target = await Entries.CreateAndPublishAsync(host, Entries.Article("target", "Target", author, parent: root));
+        var hero = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "hero",
+            ["fields"] = new JsonObject { ["headline"] = "Shared", ["callToAction"] = new JsonObject { ["kind"] = "internal", ["ref"] = target } },
+        });
+        var id = await Entries.CreateAndPublishAsync(host, Entries.Article("source", "Source", author, parent: root, extra: new JsonObject
+        {
+            ["related"] = target,
+            ["sections"] = new JsonArray(new JsonObject { ["type"] = "hero", ["ref"] = hero }),
+        }));
+        JsonObject Read(string? select) => new() { ["entry"] = new JsonObject { ["id"] = id, ["site"] = "docs", ["select"] = select } };
+        var batch = (await host.Query.PostJson("batch", new JsonObject
+        {
+            ["a"] = Read(null),
+            ["b"] = Read("related{heading},sections{...hero{headline,callToAction{heading}}}"),
+            ["c"] = Read(null),
+        })).Expect(HttpStatusCode.OK).Json;
+        JsonNode Fields(string key) => (batch[key]!["entry"] ?? batch[key])!["fields"]!;
+        foreach (var key in new[] { "a", "c" })
+        {
+            Assert.Null(Fields(key)["related"]!["fields"]);
+            Assert.Equal("Target", (string?)Fields(key)["related"]!["sys"]!["title"]);
+        }
+        Assert.Equal("Target", (string?)Fields("b")["related"]!["fields"]!["heading"]);
+        // Expanded inside a shared component, whose own reference is only known once it is loaded.
+        Assert.Equal("Target", (string?)Fields("b")["sections"]![0]!["fields"]!["callToAction"]!["ref"]!["fields"]!["heading"]);
     }
 }

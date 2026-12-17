@@ -121,7 +121,16 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         // locale's document.
         foreach (var group in nodes.Where(n => n.Type is not null).GroupBy(n => (n.Locale, UrlLocale: Site.PathsNameLocale ? null : n.ReadLocale)))
         {
-            await ExpandAsync([.. group.Select(n => ((IFieldSet)n.Type!, n.Fields))], group.Key.Locale, group.Key.UrlLocale, loaded).ConfigureAwait(false);
+            // What the selections expand is loaded whole at once; by field key, which may take in a field of the same name elsewhere.
+            var expanded = new HashSet<string>(StringComparer.Ordinal);
+            if (depth < SelectParser.MaxDepth)
+            {
+                foreach (var selection in group.Select(n => n.Selection).Distinct())
+                {
+                    expanded.UnionWith(selection.Expanded);
+                }
+            }
+            await ExpandAsync([.. group.Select(n => ((IFieldSet)n.Type!, n.Fields))], group.Key.Locale, group.Key.UrlLocale, loaded, expanded).ConfigureAwait(false);
         }
 
         if (scope.View!.IsOlder)
@@ -159,7 +168,11 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             var slots = new List<Pending>();
             foreach (var item in pending)
             {
-                if (loaded.TryGetValue((item.Locale, item.Id), out var row) && row is { DocumentJson: { } json, Locale: { } locale } && scope.Reader.Sees(row.Visibility) && Schema.FindType(row.Type) is { } type)
+                if (loaded.TryGetValue((item.Locale, item.Id), out var row) && row is { Whole: false, DocumentJson: not null })
+                {
+                    throw new InvalidOperationException($"'{item.Slot}' is expanded from a document that was loaded for a stub.");
+                }
+                if (row is { DocumentJson: { } json, Locale: { } locale } && scope.Reader.Sees(row.Visibility) && Schema.FindType(row.Type) is { } type)
                 {
                     // An entry of a type only the applied model has stays the stub it is by now.
                     var hit = new DocumentHit(row.Id, row.SiteId, locale, row.Type, row.Visibility, json);
@@ -197,15 +210,16 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     /// <summary>
     /// Expands the references in several values read in one locale (stubs, links, shared components), keeping the documents
     /// loaded for them in <paramref name="loaded"/>. With <paramref name="urlLocale"/> (a site with a host per locale),
-    /// URLs are that locale's where it has one.
+    /// URLs are that locale's where it has one. The targets of the fields in <paramref name="expanded"/> (and shared
+    /// components) are loaded whole, the others as stubs show them.
     /// </summary>
     private async ValueTask ExpandAsync(IReadOnlyList<(IFieldSet Set, JsonObject Values)> targets, string locale, string? urlLocale,
-        Dictionary<(string Locale, Guid Id), ReferencedRow> loaded)
+        Dictionary<(string Locale, Guid Id), ReferencedRow> loaded, HashSet<string>? expanded = null)
     {
         var chain = Site.FallbackChain(locale);
-        await ReferenceExpander.ExpandAllAsync(Schema, targets, async (ids, token) =>
+        await ReferenceExpander.ExpandAllAsync(Schema, targets, async (ids, whole, token) =>
         {
-            var rows = await LoadReferencedAsync(chain, UrlsIn(urlLocale), ids, token).ConfigureAwait(false);
+            var rows = await LoadReferencedAsync(chain, UrlsIn(urlLocale), ids, whole, token).ConfigureAwait(false);
             var known = new Dictionary<Guid, ReferencedEntry>();
             foreach (var row in rows)
             {
@@ -219,7 +233,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                         HideFields(Schema.FindType(row.Type), targetFields);
                     }
                     known[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)target["sys"]?["title"], row.Url ?? (string?)target["sys"]?["url"], true, target["fields"] as JsonObject,
-                        row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale };
+                        row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale, Whole = row.Whole };
                     if (row.Visibility != Reader.PublicVisibility)
                     {
                         Restricted = true;
@@ -255,7 +269,10 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 }
             }
             return known;
-        }, new ExpandOptions(DropNotLive: true, scope.AssetUrls ?? engine.AssetUrls) { RestrictedAssets = scope.RestrictedAssets }, ct).ConfigureAwait(false);
+        }, new ExpandOptions(DropNotLive: true, scope.AssetUrls ?? engine.AssetUrls) 
+        {
+            RestrictedAssets = scope.RestrictedAssets, Whole = expanded is { Count: > 0 } ? field => expanded.Contains(field.Key) : null,
+        }, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -320,15 +337,16 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         }
     }
 
-    /// <summary>Referenced documents through the request's cache (shared by a batch's sub-queries): only the ids not loaded yet go to storage.</summary>
-    private async ValueTask<IReadOnlyList<ReferencedRow>> LoadReferencedAsync(IReadOnlyList<string> chain, ReadLocaleUrls? urls, IReadOnlyCollection<Guid> ids, CancellationToken token)
+    /// <summary>Referenced documents through the request's cache (shared by a batch's sub-queries): only the ids not loaded yet (or not whole, for those in <paramref name="whole"/>) go to storage.</summary>
+    private async ValueTask<IReadOnlyList<ReferencedRow>> LoadReferencedAsync(IReadOnlyList<string> chain, ReadLocaleUrls? urls, IReadOnlyCollection<Guid> ids, IReadOnlyCollection<Guid> whole,
+        CancellationToken token)
     {
         var key = Site.Id + "|" + string.Join(",", chain) + "|" + urls?.Locale;
         var rows = new List<ReferencedRow>();
         var missing = new List<Guid>();
         foreach (var id in ids)
         {
-            if (scope.Cache.TryGet(key, id, out var row))
+            if (scope.Cache.TryGet(key, id, whole.Contains(id), out var row))
             {
                 rows.Add(row);
             }
@@ -339,7 +357,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         }
         if (missing.Count > 0)
         {
-            foreach (var row in await engine.QueryStore.GetReferencedAsync(scope.Source, Site.Id, chain, missing, urls, token).ConfigureAwait(false))
+            foreach (var row in await engine.QueryStore.GetReferencedAsync(scope.Source, Site.Id, chain, missing, [.. whole.Intersect(missing)], urls, token).ConfigureAwait(false))
             {
                 scope.Cache.Add(key, row);
                 rows.Add(row);
