@@ -1306,6 +1306,23 @@ describe("saving under concurrent edits (property)", () => {
     ]);
   });
 
+  it("keeps a list's order when a value in an item Undo moved back is refused", async () => {
+    const ok: Command = { c: "answer", how: "ok" };
+    await run([
+      { c: "fieldOpen", pick: 16, widen: false },
+      { c: "move", list: 0, pick: 2, to: 0 },
+      { c: "send" },
+      { c: "fieldUndo" },
+      { c: "type", pick: 0, value: "BAD" },
+      { c: "send" },
+      { c: "saved" },
+      { c: "refresh", back: 0 },
+      { c: "fieldUndo" },
+      ok,
+      ok,
+    ]);
+  });
+
   it("asks nothing about text edited on the page in an item its own batch put in", async () => {
     const page = (value: string): Command => ({ c: "pageType", value });
     await run([{ c: "insert", list: 0, anchor: 1, value: "A" }, { c: "pageStart", pick: 23, fresh: false }, page(""), { c: "send" }, { c: "answer", how: "ok" }, page("A"), { c: "send" }]);
