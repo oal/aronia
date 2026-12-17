@@ -1,0 +1,86 @@
+# What everyday work takes
+
+How long common actions take on a small machine, and what they use: the host's CPU, what it allocates, its SQL and its memory. The harness is
+`scripts/perf/perf.sh`; its header lists the options. The runs kept over time are in [trend.md](trend.md). Load, crashes and very large
+content are other harnesses' work ([sqlite.md](sqlite.md), [v1-readiness.md](v1-readiness.md)).
+
+## How to run it
+
+```sh
+scripts/perf/perf.sh run small --rounds 1                     # a quick look while working on something
+scripts/perf/perf.sh run tiny small vps --save "What changed" # before and after a change that matters; commit what it writes
+scripts/perf/perf.sh compare <before.json> <after.json>       # the two side by side
+scripts/perf/perf.sh run vps --project ../my-site             # a real site, with its own packages and seed
+```
+
+It needs podman (or docker), Node and Linux. Each round starts with an empty database. The site, the admin and the CMS are one process, the
+sample's Razor host in Production.
+
+| Profile | Storage | Machine | |
+|---|---|---|---|
+| `tiny` | SQLite | 1 core, 256 MB | The goal. It is reported, and may fail |
+| `small` | SQLite | 1 core, 384 MB | Must work |
+| `vps` | Postgres, 16 connections | 2 cores, 1 GB for both (Postgres 448 MB, the host 576 MB) | Must work |
+| `desktop` | Postgres | No limits | To compare with |
+
+`-slow` after a name gives it 40 % of its CPU. That is a stand-in for an old or shared processor, not a measurement of one: caches and the
+disk stay this machine's.
+
+The site is made up and the same every time: about 100 plan steps with 60 articles (a tenth of them 60 000 characters), 13 pages, a menu of 48
+links, some Norwegian, and two photographs. `--size large` adds 5 000 pages.
+
+## What is measured
+
+| Action | What it is |
+|---|---|
+| `seed, first` | `aronia seed` on an empty, newly started host. The CLI's own start (about 0.2 s) is in every `seed` and `export` |
+| `seed, nothing changed` | The same seed again |
+| `seed, nothing changed, dry run` | What the CLI does before it asks "Go ahead?". A person at a terminal waits for both |
+| `seed, one change` | One heading differs |
+| `export` | `aronia export --site main` |
+| `admin: a list`, `the tree`, `search` | The admin's reads, a request each |
+| `editor: open` | The entry and its edit lease |
+| `editor: autosave` | One field changed in the shared draft |
+| `editor: publish` | One page |
+| `publish 50 pages` | A changeset of edits |
+| `site: a page`, `the front page` | The whole HTML, rendered, with nothing cached |
+| `api: resolve a page`, `api: search` | The Query API, as a headless front end asks it |
+| `site: 1 000 pages, 16 at once` | The time for all of them, so 10 000 ms is 100 pages a second |
+| `image: upload`, `first rendering` | A PNG of 12 megapixels, then a preset nobody asked for before |
+| `start` | From the process' start to `/health/ready`, on a database that has the content |
+
+- **Host CPU, allocated, statements, Postgres ms:** per action. Work that follows in the background (search documents) is mostly left out.
+- **Allocated** is what .NET handed out, not what it holds. It costs CPU and drives how far the memory grows.
+- **Host at most:** memory the kernel can't take back (heaps, compiled code), looked at every 50 ms. Files in the page cache aren't in it, so
+  it is lower than the process' resident set.
+- **Doing nothing** is after background work has settled. "Live objects" is the .NET heap after a full collection: the rest is code, native
+  memory and heap .NET keeps for later.
+
+**What to trust.** Allocations and statements are within 5 % from run to run, so they are what to compare. Times and CPU can differ by half between
+runs of the same code (the host is one core that also compiles and collects), and say nothing across machines: run both sides twice before believing one. With more cores than one, allocations come from a
+round of their own: .NET's counter loses some when it changes its number of heaps.
+
+## The baseline
+
+2026-12-17, commit `0363b709`, on a Ryzen 9 9950X: a processor far faster than a small server's, so the times are a floor. p50 of three rounds.
+
+| | `tiny` | `small` | `small-slow` | `vps` |
+|---|---|---|---|---|
+| First seed | 2.4 s | 2.3 s | 5.8 s | 3.5 s |
+| Seed, nothing changed | 1.0 s | 1.0 s | 2.2 s | 0.9 s |
+| Autosave | 15 ms | 21 ms | 48 ms | 20 ms |
+| Publish 50 pages | 0.34 s | 0.37 s | 0.80 s | 0.41 s |
+| A page of the site | 11 ms | 17 ms | 18 ms | 26 ms |
+| The host, started and empty | 58 MB | 57 MB | 57 MB | 71 MB |
+| The host at most | 244 MB | 274 MB | 313 MB | 368 MB |
+
+- **`tiny` isn't there yet.** The host was killed for memory in two of three rounds, each time while 16 readers asked for pages at once.
+  Seeding, editing and publishing went through in every round, and images in the one that got that far. `small` finished these three rounds, but an earlier run with the same code
+  was killed in one of its three.
+- **Work allocates far more than its content.** A seed that changes nothing allocates 510 MB, a page of the site 12 MB, an autosave 8 to 10 MB. Live
+  objects after all the work are 11 to 23 MB.
+- **What a page links to decides the cost.** With `--size large` the pages worked on are short and link to nothing: resolving one allocates 0.09 MB
+  instead of 2.8, an autosave 0.4 MB instead of 10. Loading the entries something refers to (`GetReferencedAsync`) reads their whole documents, for a
+  title and an address. (So the two sizes' page and editing numbers aren't comparable with each other.)
+- **An empty host is small.** It needs under 60 MB on SQLite, and up to 1 % of a core.
+- **Postgres' memory follows its connections.** It reached 288 MB with 16. With the default of 65, 16 readers at once had it killed for memory at 384 MB.

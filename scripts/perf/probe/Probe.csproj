@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Loaded into a measured host with DOTNET_STARTUP_HOOKS (scripts/perf/perf.sh). Never part of Aronia. -->
+  <PropertyGroup>
+    <AssemblyName>Aronia.Perf.Probe</AssemblyName>
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+  </PropertyGroup>
+</Project>
