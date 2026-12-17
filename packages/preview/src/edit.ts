@@ -38,7 +38,16 @@ export interface EditMessages {
   cancel?: string;
   /** Beside a link that holds a field (M17-C3): how to reach the field, since a plain click follows the link. */
   linkHint?: string;
+  /** Beside a link a tap just selected (`open: "tap"`): how to follow it. */
+  followHint?: string;
 }
+
+/**
+ * How the admin opens a region's field over the page (the full-screen preview): `double`, a double-click, Enter or
+ * Alt-click on a region that isn't edited in place; `tap`, on a phone, where a tap selects the region (one inside a link
+ * too) and the admin offers to edit it.
+ */
+export type OpenMode = "double" | "tap";
 
 /** Admin to preview: the open form's entry, locale (null for an entry without variants) and the fields it takes from the page. */
 export interface FieldsMessage {
@@ -48,6 +57,8 @@ export interface FieldsMessage {
   locale: string | null;
   editable: EditableField[];
   messages?: EditMessages;
+  /** Whether and how the admin opens fields over the page; left out where it doesn't (the editor's pane, an older admin). */
+  open?: OpenMode;
 }
 
 /** Preview to admin: a region's text edited in place (`start`, each `input`, then `commit`, which carries the final value, or `cancel`). */
@@ -66,7 +77,7 @@ const DELIMITER = "⁤";
 /** Reads a fields message of this protocol version: null for anything else. */
 export function readFields(data: unknown, version: number): FieldsMessage | null {
   if (typeof data !== "object" || data === null) return null;
-  const m = data as { type?: unknown; version?: unknown; entry?: unknown; locale?: unknown; editable?: unknown; messages?: unknown };
+  const m = data as { type?: unknown; version?: unknown; entry?: unknown; locale?: unknown; editable?: unknown; messages?: unknown; open?: unknown };
   if (m.type !== "aronia:fields" || m.version !== version) return null;
   if (typeof m.entry !== "string" || m.entry.length === 0 || (m.locale !== null && typeof m.locale !== "string") || !Array.isArray(m.editable)) return null;
   const editable: EditableField[] = [];
@@ -77,12 +88,12 @@ export function readFields(data: unknown, version: number): FieldsMessage | null
   }
   const messages: EditMessages = {};
   if (typeof m.messages === "object" && m.messages !== null) {
-    for (const key of ["start", "startMultiLine", "commit", "cancel", "linkHint"] as const) {
+    for (const key of ["start", "startMultiLine", "commit", "cancel", "linkHint", "followHint"] as const) {
       const text = (m.messages as Record<string, unknown>)[key];
       if (typeof text === "string") messages[key] = text;
     }
   }
-  return { type: "aronia:fields", version, entry: m.entry, locale: m.locale, editable, messages };
+  return { type: "aronia:fields", version, entry: m.entry, locale: m.locale, editable, messages, ...(m.open === "double" || m.open === "tap" ? { open: m.open } : {}) };
 }
 
 /** A region that can be edited: the element made editable, the text node holding the value, and its field. */

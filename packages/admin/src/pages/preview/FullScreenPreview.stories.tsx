@@ -1,4 +1,4 @@
-// Covers: PageSessions.tsx (it draws nothing of its own; its states are the bar's stories)
+// Covers: PageSessions.tsx (its states are the bar's stories; the field it opens over the page has its own, FieldSurface.stories.tsx)
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { Handler } from "../../../testing/fakeHost.js";
 import { changesetHost, changesets, editorHost, ids } from "../../../testing/fixtures.js";

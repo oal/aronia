@@ -52,6 +52,7 @@ import { WhereUsedPanel } from "./WhereUsed.js";
 import { VisibilityPanel } from "./VisibilityPanel.js";
 import { PublishEntryDialog, publishesDirectly } from "./PublishEntry.js";
 import { rightsFor, writes } from "../model/rights.js";
+import { focusTarget } from "./focusTarget.js";
 import { PublishChangesetDialog } from "../pages/changeset/PublishChangeset.js";
 import { rememberRecent } from "../model/recent.js";
 import { builtInLabel } from "../components/fieldLabels.js";
@@ -1171,35 +1172,6 @@ function EditorNote({ agent, title, text, action, testId }: { agent: boolean; ti
 /** A field's row in the form, if it is there. */
 function rowOf(path: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`.editor-form [data-path="${CSS.escape(path)}"]`) ?? document.getElementById(idFor(path));
-}
-
-/**
- * Where focusing a field lands: rich text on its text (not its toolbar); a field whose editor is a group (a list,
- * references, a choice, sections) on the group itself, named by its label, so the next Tab enters its first control
- * (its first control could be a Move button); else its first control that takes focus.
- */
-/** Whether `element` sits in a field nested inside `row` (a form field between them). */
-function nestedIn(row: HTMLElement, element: HTMLElement): boolean {
-  for (let at = element.parentElement; at !== null && at !== row; at = at.parentElement) {
-    if (at.classList.contains("form-field")) return true;
-  }
-  return false;
-}
-
-export function focusTarget(row: HTMLElement): HTMLElement {
-  // The field's own rich text, never one of a nested field's (a list item's text): a list lands on its group.
-  const prose = [...row.querySelectorAll<HTMLElement>(".ProseMirror[contenteditable='true']")].find((p) => !nestedIn(row, p));
-  if (prose) return prose;
-  const group = row.querySelector<HTMLElement>(":scope > .field-group, :scope > .translation-pair .field-group");
-  if (group) {
-    group.tabIndex = -1;
-    return group;
-  }
-  return (
-    row.querySelector<HTMLElement>(
-      ":is(input:not([type=hidden]):not([hidden]), textarea, select, button, a[href], [tabindex='0']):not([disabled]):not([aria-disabled='true'])",
-    ) ?? row
-  );
 }
 
 /**

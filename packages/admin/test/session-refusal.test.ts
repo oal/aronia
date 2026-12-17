@@ -58,3 +58,15 @@ describe("a refusal named by an index-based pointer", () => {
     session.dispose();
   });
 });
+
+describe("changes that come to nothing", () => {
+  it("are saved as they are: an item put in and taken out again before it was sent", async () => {
+    const session = new EditorSession({ call: () => Promise.reject(new Error("nothing to send")) } as unknown as AuthoringClient, { entry: "e1", locale: null, changeset: null }, entry(3), { delay: 1e9 });
+    session.op({ op: "insert", path: "sections", value: { key: "n1", type: "hero", fields: {} }, after: "s1" });
+    session.op({ op: "move", path: "sections", key: "s1", after: "n1" });
+    session.op({ op: "remove", path: "sections", key: "n1" });
+    await session.flush();
+    expect([session.state, session.unsaved]).toEqual(["saved", false]);
+    session.dispose();
+  });
+});

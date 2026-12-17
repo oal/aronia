@@ -1,0 +1,13 @@
+// What is typed in a control and isn't a value yet ("12x" in a number, a tag not added, half a position): nothing of it is
+// in the draft, so whatever would take the control away asks first (a field open over the page, M23). A form that doesn't
+// provide the registry asks nothing.
+import { createContext, useContext, useEffect } from "react";
+
+/** Says a control holds something unfinished; returns what takes it back. */
+export const UnfinishedContext = createContext<(() => () => void) | null>(null);
+
+/** An editor's text isn't a value now (`on`), so it isn't saved. */
+export function useUnfinished(on: boolean): void {
+  const add = useContext(UnfinishedContext);
+  useEffect(() => (on ? add?.() : undefined), [on, add]);
+}

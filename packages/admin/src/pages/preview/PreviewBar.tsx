@@ -95,7 +95,8 @@ export function PreviewBar({ changeset, changesetTitle = null, language, title, 
     const el = folded ? handle.current : bar.current;
     if (!el) return;
     const root = document.documentElement;
-    const measure = () => root.style.setProperty("--fs-bar-height", `${Math.max(0, Math.ceil(window.innerHeight - el.getBoundingClientRect().top))}px`);
+    // Hidden under a field's drawer (M23), it keeps the height it had.
+    const measure = () => el.getClientRects().length === 0 && el.isConnected && root.dataset["fieldDrawer"] !== undefined ? undefined : root.style.setProperty("--fs-bar-height", `${Math.max(0, Math.ceil(window.innerHeight - el.getBoundingClientRect().top))}px`);
     measure();
     window.addEventListener("resize", measure);
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;

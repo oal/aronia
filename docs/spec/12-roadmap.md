@@ -226,6 +226,16 @@ a chosen changeset checked before the turn, the pointed value read by the host; 
 | M22-B | **The assistant** (done) | `Aronia.Assistant` (`AddAssistant()`, the named models, the `anthropic` and `openai` clients over HTTP through `SafeHttp`, the loop with the session checked at every step, the turn endpoint for session-bound tokens with its request checks and events, `AssistantRules`, `[McpTool]`'s `Assistant` and `list_tree`, a `named` changeset per conversation with the target set by the loop, confirmations answered with the host's token, the person's own leases not counting, the step limit, budgets, `assistant_usage` and its prune job, the `assistant` rate policy, `assistant.use`, restored mode, the request layout for prompt caching and its byte tests); `[PersonalData]` left out of the assistant's entry reads; `ScriptedChatClient`; the panel in the admin with the changeset card, Keep or Abandon, and live refresh | On the scripted model, an editor asks for three articles' summaries to be shortened and an old page moved under another, sees the changes in the form and the pane as they land, applies the move's confirmation, and publishes the changeset; a second conversation gets a changeset of its own, and an author's email read through `get_entry` is never in a request to the model |
 | M22-C | **The assistant in full screen** (done) | The panel over the full-screen preview, pointing at an element and its context, the preview following the conversation's changeset; M22-B's verification fixes | An editor points at a page's heading in full screen, asks for it to be shorter, and watches the page change, in the `m22` flow |
 
+## Editing any field in full screen (M23)
+
+The full-screen preview edits plain text in place; M23 opens every other field the page marks over the page, with the form's
+own editors on the page's session ([13](13-admin.md#editing-fields-in-full-screen),
+[07](07-frontend.md#fields-opened-over-the-page)).
+
+| # | Phase | Contents | Done when |
+|---|---|---|---|
+| M23 | **Fields over the page** (done) | The protocol's `open` feature (version 2 stays; older overlays and admins keep what they had); a popover beside the region, a dialog without room, a drawer on a phone with the on-screen keyboard under it; a list item widened to its list; Undo changes and Escape's question; read-only with why; a link selected by the first tap; stories, en and nb, axe | An editor changes an image, formatted text and a list item over the page, and the same on an emulated phone, in the `m23` flow |
+
 ## SQLite storage
 
 Done: a second storage provider for small sites in one process ([ADR 0036](../adr/0036-sqlite-as-a-second-storage-provider.md), [02](02-architecture.md#sqlite-storage)),

@@ -239,6 +239,36 @@ export interface FocusRequest {
   entry: string;
   locale: string;
   path: string;
+  /** Where the region is in the frame's own pixels (an overlay that opens fields, M23). */
+  rect?: RegionRect | null;
+  /** The person asked for the field itself: a double-click, Enter or Alt-click (M23). */
+  open?: boolean;
+}
+
+/** A region's place in the frame's own pixels (M23). */
+export interface RegionRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * What the page says about the region of the field open over it (`aronia:region`, M23): where it is now (`rect`, null
+ * while the page doesn't show it), or that the person clicked outside every region or pressed Escape there (`ended`).
+ */
+export interface RegionUpdate {
+  entry: string;
+  path: string;
+  rect: RegionRect | null;
+  ended: "away" | "escape" | null;
+}
+
+function readRect(value: unknown): RegionRect | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { x, y, width, height } = value as { [K in keyof RegionRect]?: unknown };
+  const number = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+  return number(x) && number(y) && number(width) && number(height) ? { x, y, width, height } : null;
 }
 
 /**
@@ -257,13 +287,13 @@ const EDIT_PHASES: ReadonlySet<string> = new Set(["start", "input", "commit", "c
 
 /**
  * Reads a message from the preview: `aronia:ready` (with the page's path and what the overlay does beyond focus and
- * highlight, its `features`), `aronia:focus` or `aronia:edit`; null for anything else.
+ * highlight, its `features`), `aronia:focus`, `aronia:edit`, `aronia:point` or `aronia:region`; null for anything else.
  */
 export function readPreviewMessage(
   data: unknown,
-): { kind: "ready"; path: string; features: string[] } | { kind: "focus"; focus: FocusRequest } | { kind: "edit"; edit: PageEdit } | { kind: "point"; on: boolean } | null {
+): { kind: "ready"; path: string; features: string[] } | { kind: "focus"; focus: FocusRequest } | { kind: "edit"; edit: PageEdit } | { kind: "point"; on: boolean } | { kind: "region"; region: RegionUpdate } | null {
   if (typeof data !== "object" || data === null) return null;
-  const m = data as { type?: unknown; version?: unknown; entry?: unknown; locale?: unknown; path?: unknown; features?: unknown; value?: unknown; phase?: unknown; on?: unknown };
+  const m = data as { type?: unknown; version?: unknown; entry?: unknown; locale?: unknown; path?: unknown; features?: unknown; value?: unknown; phase?: unknown; on?: unknown; rect?: unknown; open?: unknown; ended?: unknown };
   if (m.version !== PROTOCOL_VERSION) return null;
   // The overlay ended pointing itself (Escape there): M22-A.
   if (m.type === "aronia:point" && typeof m.on === "boolean") return { kind: "point", on: m.on };
@@ -272,7 +302,10 @@ export function readPreviewMessage(
     return { kind: "ready", path: typeof m.path === "string" && m.path.startsWith("/") ? m.path : "/", features };
   }
   if (m.type === "aronia:focus" && typeof m.entry === "string" && typeof m.locale === "string" && typeof m.path === "string" && m.entry.length > 0 && m.path.length > 0) {
-    return { kind: "focus", focus: { entry: m.entry, locale: m.locale, path: m.path } };
+    return { kind: "focus", focus: { entry: m.entry, locale: m.locale, path: m.path, ...(m.rect !== undefined ? { rect: readRect(m.rect) } : {}), ...(m.open === true ? { open: true } : {}) } };
+  }
+  if (m.type === "aronia:region" && typeof m.entry === "string" && typeof m.path === "string") {
+    return { kind: "region", region: { entry: m.entry, path: m.path, rect: readRect(m.rect), ended: m.ended === "away" || m.ended === "escape" ? m.ended : null } };
   }
   if (
     m.type === "aronia:edit" &&
@@ -305,7 +338,13 @@ export interface PageFields {
   editable: readonly PageField[];
   /** What the overlay announces as an edit starts and ends, `{label}` the field's label, and its hint beside a link
    * that holds a field (a plain click follows the link; Alt-click reaches the field). */
-  messages: { start: string; startMultiLine: string; commit: string; cancel: string; linkHint: string };
+  messages: { start: string; startMultiLine: string; commit: string; cancel: string; linkHint: string; followHint?: string };
+  /**
+   * The admin opens fields over the page (the full-screen preview, M23): `double`, on a double-click, Enter or Alt-click;
+   * `tap`, on a phone, where a tap selects and nothing is edited in place. An overlay that doesn't do it (`features`
+   * without `open`) is sent the fields without this, and edits plain text in place on a phone as before.
+   */
+  open?: "double" | "tap";
 }
 
 /** What the pane asks the site to outline: a field of an entry, the whole entry, or nothing (`entry: null`). */
@@ -341,6 +380,7 @@ export class PreviewChannel {
   private fieldsSent: PageFields | null = null;
   private fieldsJson: string | null = null;
   private isPointing = false;
+  private openedRef: Pick<FocusRequest, "entry" | "locale" | "path"> | null = null;
 
   constructor(
     readonly origin: string,
@@ -380,9 +420,11 @@ export class PreviewChannel {
   ready(features: readonly string[] = []): boolean {
     this.features = new Set(features);
     this.shown.clear();
-    if (this.last !== null) this.post(this.highlightMessage(this.last));
     this.fieldsJson = null;
     if (this.fieldsSent !== null) this.fields(this.fieldsSent);
+    // The open field before the highlight, as when it opens: the page doesn't scroll to a region that shows.
+    if (this.openedRef !== null) this.opened(this.openedRef);
+    if (this.last !== null) this.post(this.highlightMessage(this.last));
     // A new page while pointing: it is asked again (an overlay that doesn't point ends it).
     if (!this.isPointing) return false;
     return !this.point(true);
@@ -429,7 +471,11 @@ export class PreviewChannel {
   fields(fields: PageFields | null): void {
     this.fieldsSent = fields;
     if (!this.has("edit")) return;
-    const message = fields === null ? null : { type: "aronia:fields", version: PROTOCOL_VERSION, entry: fields.entry, locale: fields.locale, editable: fields.editable, messages: fields.messages };
+    const open = fields?.open !== undefined && this.has("open") ? fields.open : undefined;
+    const message =
+      fields === null
+        ? null
+        : { type: "aronia:fields", version: PROTOCOL_VERSION, entry: fields.entry, locale: fields.locale, editable: open === "tap" ? [] : fields.editable, messages: fields.messages, ...(open ? { open } : {}) };
     const json = JSON.stringify(message);
     if (json === this.fieldsJson) return;
     this.fieldsJson = json;
@@ -445,6 +491,7 @@ export class PreviewChannel {
     const fields = this.fieldsSent;
     if (fields === null || !this.has("edit") || edit.entry !== fields.entry) return false;
     if (fields.locale !== null && edit.locale !== fields.locale) return false;
+    if (fields.open === "tap" && this.has("open")) return false;
     return fields.editable.some((f) => f.path === edit.path);
   }
 
@@ -466,6 +513,16 @@ export class PreviewChannel {
   highlight(highlight: Highlight): void {
     this.last = highlight;
     this.post(this.highlightMessage(highlight));
+  }
+
+  /**
+   * The region whose field is open over the page (`aronia:opened`, M23): the overlay says where it is as it moves, again
+   * after every load. Null: none any more.
+   */
+  opened(ref: Pick<FocusRequest, "entry" | "locale" | "path"> | null): void {
+    this.openedRef = ref;
+    if (!this.has("open")) return;
+    this.post({ type: "aronia:opened", version: PROTOCOL_VERSION, ref: ref === null ? null : { entry: ref.entry, locale: ref.locale, path: ref.path } });
   }
 
   /** A plain text field changed as the editor typed: the page follows (on the next animation frame). */
