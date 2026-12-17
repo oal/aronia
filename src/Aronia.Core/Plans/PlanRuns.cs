@@ -198,7 +198,8 @@ internal static class PlanRuns
                         Checkpoint = new JsonObject { ["next"] = next + results.Count },
                         Progress = progress,
                         UpdatedAt = ctx.Now,
-                        LeaseUntil = ctx.Now + RunProcessor.Lease,
+                        // From now, not ctx.Now: the chunk may have waited and worked for longer than a lease since it began.
+                        LeaseUntil = ctx.Clock.GetUtcNow() + RunProcessor.Lease,
                     };
                     await SaveAsync(ctx, current, run, token).ConfigureAwait(false);
                 }, ct).ConfigureAwait(false);
@@ -308,8 +309,7 @@ public sealed partial class RunProcessor(OperationExecutor executor, PlanOptions
             RunRow? run;
             await using (var session = await executor.Storage.BeginAsync(cancellationToken).ConfigureAwait(false))
             {
-                var now = clock.GetUtcNow();
-                run = await session.Operations.ClaimRunAsync(now, now + Lease, cancellationToken).ConfigureAwait(false);
+                run = await session.Operations.ClaimRunAsync(clock, Lease, cancellationToken).ConfigureAwait(false);
                 await session.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
             if (run is null)
@@ -373,7 +373,7 @@ public sealed partial class RunProcessor(OperationExecutor executor, PlanOptions
                 try
                 {
                     await using var session = await executor.Storage.BeginAsync(cancellationToken).ConfigureAwait(false);
-                    var held = await session.Operations.HeartbeatRunAsync(run.Id, run.Attempts, clock.GetUtcNow() + Lease, cancellationToken).ConfigureAwait(false);
+                    var held = await session.Operations.HeartbeatRunAsync(run.Id, run.Attempts, clock, Lease, cancellationToken).ConfigureAwait(false);
                     await session.CommitAsync(cancellationToken).ConfigureAwait(false);
                     if (!held)
                     {

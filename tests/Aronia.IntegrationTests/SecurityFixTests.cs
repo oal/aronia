@@ -202,16 +202,14 @@ public sealed class SecurityFixTests
         RunRow stale;
         await using (var session = await storage.BeginAsync(ct))
         {
-            var now = host.Clock.GetUtcNow();
-            stale = (await session.Operations.ClaimRunAsync(now, now + RunProcessor.Lease, ct))!;
+            stale = (await session.Operations.ClaimRunAsync(host.Clock, RunProcessor.Lease, ct))!;
             await session.CommitAsync(ct);
         }
         host.Clock.Advance(RunProcessor.Lease + TimeSpan.FromMinutes(1));
         RunRow current;
         await using (var session = await storage.BeginAsync(ct))
         {
-            var now = host.Clock.GetUtcNow();
-            current = (await session.Operations.ClaimRunAsync(now, now + RunProcessor.Lease, ct))!;
+            current = (await session.Operations.ClaimRunAsync(host.Clock, RunProcessor.Lease, ct))!;
             await session.CommitAsync(ct);
         }
         Assert.Equal(runId, current.Id);

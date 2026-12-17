@@ -97,9 +97,8 @@ public sealed class M6AFixTests : IDisposable
             await scheduler.QueueAsync(session, job, Aronia.Operations.Actor.System.ToRef(), null, Ct);
             await session.CommitAsync(Ct);
         }
-        var now = host.Clock.GetUtcNow();
         await using var first = await storage.BeginAsync(Ct);
-        Assert.NotNull(await first.Platform.ClaimJobRunAsync(now, now.AddMinutes(1), Ct));
+        Assert.NotNull(await first.Platform.ClaimJobRunAsync(host.Clock, TimeSpan.FromMinutes(1), Ct));
         // The first claim hasn't committed; a second worker claims meanwhile.
         // It runs in a flow of its own, as a worker does: begun in this one it would be inside the first (SQLite).
         Task<bool> claiming;
@@ -108,7 +107,7 @@ public sealed class M6AFixTests : IDisposable
             claiming = Task.Run(async () =>
             {
                 await using var second = await storage.BeginAsync(Ct);
-                var claimed = await second.Platform.ClaimJobRunAsync(now, now.AddMinutes(1), Ct);
+                var claimed = await second.Platform.ClaimJobRunAsync(host.Clock, TimeSpan.FromMinutes(1), Ct);
                 await second.CommitAsync(Ct);
                 return claimed is not null;
             }, Ct);

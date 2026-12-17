@@ -111,10 +111,12 @@ public interface IOperationStore
     ValueTask UpdateRunAsync(RunRow run, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Claims the oldest queued or running run whose lease has expired (FOR UPDATE SKIP LOCKED), leasing it until
-    /// <paramref name="leaseUntil"/>; null when there is none.
+    /// Claims the oldest queued or running run whose lease has expired (FOR UPDATE SKIP LOCKED); null when there is none.
+    /// The lease begins when the claim gets to write, which may be after a wait (SQLite has one writer), so the store reads
+    /// the clock; which runs are due is decided as of when the claim asked, so that it never takes a run whose worker's
+    /// heartbeat waits behind it.
     /// </summary>
-    ValueTask<RunRow?> ClaimRunAsync(DateTimeOffset now, DateTimeOffset leaseUntil, CancellationToken cancellationToken);
+    ValueTask<RunRow?> ClaimRunAsync(TimeProvider clock, TimeSpan lease, CancellationToken cancellationToken);
 
     /// <summary>
     /// Writes a run's progress or end (state, checkpoint, progress, result, problem, lease, timestamps; never
@@ -124,10 +126,10 @@ public interface IOperationStore
     ValueTask<bool> UpdateOwnedRunAsync(RunRow run, int attempts, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Extends a run's lease to <paramref name="leaseUntil"/> while it is still running under the claim with
+    /// Leases a run again, from when the heartbeat gets to write, while it is still running under the claim with
     /// <paramref name="attempts"/> (the worker's heartbeat). Returns false when another worker has taken it over, or it ended.
     /// </summary>
-    ValueTask<bool> HeartbeatRunAsync(Guid id, int attempts, DateTimeOffset leaseUntil, CancellationToken cancellationToken);
+    ValueTask<bool> HeartbeatRunAsync(Guid id, int attempts, TimeProvider clock, TimeSpan lease, CancellationToken cancellationToken);
 
     /// <summary>Deletes expired idempotency keys and expired confirm tokens (used or not); returns how many rows went.</summary>
     ValueTask<int> PruneExpiredAsync(DateTimeOffset now, CancellationToken cancellationToken);

@@ -111,8 +111,11 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
             """,
             ct, RunParameters(run)).ConfigureAwait(false);
 
-    public ValueTask<RunRow?> ClaimRunAsync(DateTimeOffset now, DateTimeOffset leaseUntil, CancellationToken ct) =>
-        SingleAsync(
+    public ValueTask<RunRow?> ClaimRunAsync(TimeProvider clock, TimeSpan lease, CancellationToken ct)
+    {
+        // Nothing to wait for: a locked run is skipped.
+        var now = clock.GetUtcNow();
+        return SingleAsync(
             $"""
             UPDATE runs SET state = 'running', lease_until = $2, attempts = attempts + 1, updated_at = $1
             WHERE id = (
@@ -120,7 +123,8 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
                 ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
             RETURNING {RunColumns}
             """,
-            MapRun, ct, Sql.Time(now), Sql.Time(leaseUntil));
+            MapRun, ct, Sql.Time(now), Sql.Time(now + lease));
+    }
 
     public async ValueTask<bool> UpdateOwnedRunAsync(RunRow run, int attempts, CancellationToken ct) =>
         await ExecuteAsync(
@@ -131,9 +135,9 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
             ct, Sql.Uuid(run.Id), Sql.Text(run.State), Sql.Jsonb(run.Checkpoint), Sql.Jsonb(run.Progress), Sql.NullableJsonb(run.Result),
             Sql.NullableJsonb(run.Problem), Sql.Time(run.LeaseUntil), Sql.Time(run.UpdatedAt), Sql.Time(run.FinishedAt), Sql.Int(attempts)).ConfigureAwait(false) == 1;
 
-    public async ValueTask<bool> HeartbeatRunAsync(Guid id, int attempts, DateTimeOffset leaseUntil, CancellationToken ct) =>
+    public async ValueTask<bool> HeartbeatRunAsync(Guid id, int attempts, TimeProvider clock, TimeSpan lease, CancellationToken ct) =>
         await ExecuteAsync("UPDATE runs SET lease_until = $3 WHERE id = $1 AND attempts = $2 AND state = 'running'",
-            ct, Sql.Uuid(id), Sql.Int(attempts), Sql.Time(leaseUntil)).ConfigureAwait(false) == 1;
+            ct, Sql.Uuid(id), Sql.Int(attempts), Sql.Time(clock.GetUtcNow() + lease)).ConfigureAwait(false) == 1;
 
     /// <summary>
     /// OAuth access tokens a day after they expire, except a revoked one that stored work still names (a queued or running

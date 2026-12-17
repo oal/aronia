@@ -322,7 +322,8 @@ A small scheduler kept in the database, with no external dependency.
   next time with one conditional update (so one replica takes each slot and queues the run), then claims queued runs
   with `FOR UPDATE SKIP LOCKED`, one running run per concurrency key (the job's name by default; claims of one key are
   serialised by a transaction-scoped advisory lock and re-checked on a fresh snapshot, so two workers can't both claim
-  it), under a lease (`Aronia:Jobs:Lease`, default 1 min) that a heartbeat extends a third of the way through. A
+  it), under a lease (`Aronia:Jobs:Lease`, default 1 min) that a heartbeat extends a third of the way through. A lease
+  counts from when the claim or the heartbeat gets to write, not from when it asked: on SQLite it may have waited for the one writer. A
   heartbeat that fails (the database briefly away) is logged and doesn't fault the run; a heartbeat that finds the run
   no longer its own (the lease ran out and another worker took it over) cancels the job, and the other worker records
   the outcome. A run past its timeout

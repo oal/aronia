@@ -255,11 +255,12 @@ public interface IPlatformStore
     /// <summary>
     /// Claims the next runnable run (queued and due, or running with an expired lease) whose concurrency key has no other
     /// run under a live lease, with <c>FOR UPDATE SKIP LOCKED</c>: it becomes running, its attempts go up by one, and it holds a lease.
+    /// As for <see cref="IOperationStore.ClaimRunAsync"/>, the lease begins when the claim gets to write, and what is runnable is decided as of when it asked.
     /// </summary>
-    ValueTask<JobRunRow?> ClaimJobRunAsync(DateTimeOffset now, DateTimeOffset leaseUntil, CancellationToken ct);
+    ValueTask<JobRunRow?> ClaimJobRunAsync(TimeProvider clock, TimeSpan lease, CancellationToken ct);
 
-    /// <summary>Extends a run's lease (fenced by its attempts); false when the run isn't this claim's any more.</summary>
-    ValueTask<bool> HeartbeatJobRunAsync(Guid id, int attempts, DateTimeOffset at, DateTimeOffset leaseUntil, CancellationToken ct);
+    /// <summary>Leases a run again from when the heartbeat gets to write (fenced by its attempts); false when the run isn't this claim's any more.</summary>
+    ValueTask<bool> HeartbeatJobRunAsync(Guid id, int attempts, TimeProvider clock, TimeSpan lease, CancellationToken ct);
 
     /// <summary>Finishes (or requeues, when <paramref name="state"/> is queued) a run, fenced by its attempts.</summary>
     ValueTask<bool> FinishJobRunAsync(Guid id, int attempts, string state, JsonNode? result, string? error, DateTimeOffset at, DateTimeOffset? notBefore, CancellationToken ct);

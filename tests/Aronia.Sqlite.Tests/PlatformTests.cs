@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Aronia.Operations;
 using Aronia.Storage;
 
@@ -128,7 +129,7 @@ public sealed class PlatformTests
             await session.Platform.InsertDeliveriesAsync([due, later], Ct);
             await session.Platform.InsertJobRunAsync(run, Ct);
             Assert.Equal(due.Id, Assert.Single(await session.Platform.ClaimDeliveriesAsync(Now, Now.AddMinutes(1), 10, Ct)).Id);
-            Assert.Equal(1, (await session.Platform.ClaimJobRunAsync(Now, Now.AddMinutes(1), Ct))!.Attempts);
+            Assert.Equal(1, (await session.Platform.ClaimJobRunAsync(new FakeTimeProvider(Now), TimeSpan.FromMinutes(1), Ct))!.Attempts);
         });
 
         // The process is gone: another opens the file and has nothing but what was committed.
@@ -136,10 +137,10 @@ public sealed class PlatformTests
         await InAsync(next, async session =>
         {
             Assert.Empty(await session.Platform.ClaimDeliveriesAsync(Now.AddSeconds(59), Now.AddMinutes(2), 10, Ct));
-            Assert.Null(await session.Platform.ClaimJobRunAsync(Now.AddSeconds(59), Now.AddMinutes(2), Ct));
+            Assert.Null(await session.Platform.ClaimJobRunAsync(new FakeTimeProvider(Now.AddSeconds(59)), TimeSpan.FromMinutes(1), Ct));
             var delivery = Assert.Single(await session.Platform.ClaimDeliveriesAsync(Now.AddMinutes(2), Now.AddMinutes(3), 10, Ct));
             Assert.Equal((due.Id, 2), (delivery.Id, delivery.Attempts));
-            Assert.Equal(2, (await session.Platform.ClaimJobRunAsync(Now.AddMinutes(2), Now.AddMinutes(3), Ct))!.Attempts);
+            Assert.Equal(2, (await session.Platform.ClaimJobRunAsync(new FakeTimeProvider(Now.AddMinutes(2)), TimeSpan.FromMinutes(1), Ct))!.Attempts);
             // The first claim's outcome, if it still comes, isn't taken.
             Assert.False(await session.Platform.CompleteDeliveryAsync(due.Id, 1, DeliveryStates.Succeeded, 200, null, null, Now, Now, Ct));
             Assert.False(await session.Platform.FinishJobRunAsync(run.Id, 1, "succeeded", null, null, Now, null, Ct));

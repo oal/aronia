@@ -234,8 +234,9 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
     // Claims are serialised per concurrency key: a candidate is locked, then the key's advisory lock is taken (held to
     // commit), and the claim re-checks the key on a fresh snapshot. Without the advisory lock two workers could claim two
     // runs of one key at once, each blind to the other's uncommitted claim.
-    public async ValueTask<JobRunRow?> ClaimJobRunAsync(DateTimeOffset now, DateTimeOffset leaseUntil, CancellationToken ct)
+    public async ValueTask<JobRunRow?> ClaimJobRunAsync(TimeProvider clock, TimeSpan lease, CancellationToken ct)
     {
+        var now = clock.GetUtcNow();
         var candidate = await SingleAsync($"""
             SELECT r.id, r.concurrency_key FROM job_runs r
             WHERE {Claimable} AND {KeyFree}
@@ -252,12 +253,15 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
             UPDATE job_runs r SET state = 'running', attempts = attempts + 1, lease_until = $2, started_at = coalesce(started_at, $1), heartbeat_at = $1
             WHERE r.id = $3 AND {Claimable} AND {KeyFree}
             RETURNING {RunColumns}
-            """, MapRun, ct, Sql.Time(now), Sql.Time(leaseUntil), Sql.Uuid(c.Id)).ConfigureAwait(false);
+            """, MapRun, ct, Sql.Time(now), Sql.Time(clock.GetUtcNow() + lease), Sql.Uuid(c.Id)).ConfigureAwait(false);
     }
 
-    public async ValueTask<bool> HeartbeatJobRunAsync(Guid id, int attempts, DateTimeOffset at, DateTimeOffset leaseUntil, CancellationToken ct) =>
-        await ExecuteAsync("UPDATE job_runs SET heartbeat_at = $3, lease_until = $4 WHERE id = $1 AND attempts = $2 AND state = 'running'",
-            ct, Sql.Uuid(id), Sql.Int(attempts), Sql.Time(at), Sql.Time(leaseUntil)).ConfigureAwait(false) == 1;
+    public async ValueTask<bool> HeartbeatJobRunAsync(Guid id, int attempts, TimeProvider clock, TimeSpan lease, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        return await ExecuteAsync("UPDATE job_runs SET heartbeat_at = $3, lease_until = $4 WHERE id = $1 AND attempts = $2 AND state = 'running'",
+            ct, Sql.Uuid(id), Sql.Int(attempts), Sql.Time(now), Sql.Time(now + lease)).ConfigureAwait(false) == 1;
+    }
 
     public async ValueTask<bool> FinishJobRunAsync(Guid id, int attempts, string state, JsonNode? result, string? error, DateTimeOffset at, DateTimeOffset? notBefore, CancellationToken ct) =>
         await ExecuteAsync(
