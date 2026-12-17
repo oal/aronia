@@ -1541,7 +1541,7 @@ and M9-B's plan), and since M9-B1 served:
   fields); for a listable type with a field to count by, `articleCounts(site, locale, by: ArticleCountBy!, where: ArticleWhere, first)` →
   `ValueCounts { items { count value } more }`, the engine's [counts](#counts) (`first` its `limit`): `ArticleCountBy` has exactly the fields
   the engine counts by, and `value` is the union `CountedValue`: `CountedEntry { id type title url }` for a reference (its stub: the target's own
-  fields aren't there to select), `CountedString { string }` (an enum's member is its key, as in a listing), `CountedNumber { number }` or
+  fields aren't there to select), `CountedString { string }` (an enum's member is its key, and a list's decimals are strings, as in a listing), `CountedNumber { number }` or
   `CountedBoolean { boolean }`. A field the reader doesn't get is in the enum, and refused when it is read (`fieldHidden`), as in `where`;
   `tree(site, root, depth, locale, first, after)` → `TreeConnection { nodes: [TreeItem { entry depth hasChildren }]
   pageInfo treeVersion }`, a page of the REST tree's walk (`first` its `limit`, `after` its cursor); `search(site, locale, q, types, mode, prefix, first, after)` → `SearchConnection` (`nodes`, `hits { node snippet }`,
