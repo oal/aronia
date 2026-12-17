@@ -405,7 +405,8 @@ has a `fallback`. A template may carry `head(entry)`, and `pageHead` builds the 
   the overlay and the bridge, in a `<aronia-preview>` custom element; a draft change reloads the page, so the server
   renders it again, server islands included). Astro sends a component's script to every page that renders it, so this one
   only imports the overlay, a chunk of its own, when the page has the element (checked again on `astro:page-load`, for
-  the client router): visitors don't load it.
+  the client router): visitors don't load it. Put the component in the layout: an element a script or a server island adds later, to a
+  page that rendered the component without a session, isn't picked up.
 - **The content layer loader** (`@aronia-cms/astro/loader`): `aroniaLoader({ client, site, types, locale })` in
   `src/content.config.ts`. Each entry is a page (`{id}:{locale}`: its path, locale, id, type and the resolved page,
   typed through the loader's schema). The first load drains the change feed to its end (noting the cursor), then reads
