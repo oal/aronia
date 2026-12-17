@@ -404,9 +404,9 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
 
     /// <summary>The page's structured data as a script for its head (docs/spec/07-frontend.md#structured-data); nothing on a page that isn't an entry's.</summary>
     private string StructuredData(SiteRequest request) =>
-        options.StructuredData && request.Page is { } page && JsonLdGraph.Build(page, request.CanonicalUrl, request.Address, new JsonLdOptions
+        options.StructuredData && request.Page is { } page && JsonLdGraph.Build(page, request.OwnCanonicalUrl, request.Address, new JsonLdOptions
         {
-            Title = request.Head?.Title, Description = request.Head?.Description, SiteName = options.SiteName, Organization = options.Organization, Nodes = request.JsonLd,
+            CanonicalUrl = request.CanonicalUrl, Title = request.Head?.Title, Description = request.Head?.Description, SiteName = options.SiteName, Organization = options.Organization, Nodes = request.JsonLd,
         }) is { } graph ? $"<script type=\"application/ld+json\">{JsonLdGraph.Text(graph)}</script>" : "";
 
     /// <summary>The headers every answer has: how it may be cached, what it was made from, and where it may be framed.</summary>

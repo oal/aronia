@@ -1,6 +1,7 @@
 // SEO and i18n helpers (docs/spec/07-frontend.md#seo-and-i18n-helpers): framework-free, from what the Query API
 // returns (an entry's `sys.url` and `sys.alternates`, `resolve`'s route, the `routes` listing, the site from `sites`).
 
+import { withoutMarks } from "./marks.js";
 import type { ResolvedRedirect, RouteItem } from "./types.js";
 
 /**
@@ -18,6 +19,18 @@ export interface BaseOptions {
   baseUrl?: string;
   /** The site (`cms.site()`): its origin for each URL's locale. */
   site?: SiteOrigin;
+}
+
+/** Where `canonicalUrl` makes its URL absolute, and the one a page gives in place of its own. */
+export interface CanonicalOptions extends BaseOptions {
+  /**
+   * The canonical URL the page gives, as a paged list does: a path with its query (`/news?after=…`), or a query alone,
+   * which goes after the page's own canonical URL (`?after=…`). It goes on that URL's origin, wins over the route's
+   * `canonical`, and is written as it is (escape what goes in it: `encodeURIComponent`), without a fragment. An `http` or
+   * `https` URL stays as it is; anything else is a path, so two slashes never name another host. Null or empty: the
+   * page's own.
+   */
+  canonical?: string | null | undefined;
 }
 
 /** A locale's origin on a site: `origins[locale]`, else the site's `origin`; null when the site has none. */
@@ -77,23 +90,34 @@ export function alternateLinks(entry: PageLike, options: BaseOptions & { xDefaul
 /**
  * The canonical URL of a resolved page: the route's `canonical` (a locale served from its fallback's content points
  * there, on its locale's origin: `canonicalLocale`), else the page's own URL. Null when the page has no path. Absolute
- * with `baseUrl` or a `site` with an origin.
+ * with `baseUrl` or a `site` with an origin. `canonical` is one the page gives in its place.
  */
 export function canonicalUrl(
   page: PageLike | { entry: PageLike; route: { path: string; canonical?: string; canonicalLocale?: string } },
-  options: BaseOptions = {},
+  options: CanonicalOptions = {},
 ): string | null {
+  const { path, locale } = ownCanonical(page);
+  const base = baseFor(options, locale);
+  const own = path === null ? null : absolute(path, base);
+  // The same rule as Aronia.Razor's SeoRules.Given (tests/fixtures/seo/cases.json).
+  // A browser drops tabs and line breaks in a URL, which could otherwise stand between two slashes.
+  const given = withoutMarks(options.canonical ?? "").replace(/#.*$/s, "").replace(/[\t\r\n]/g, "");
+  if (given === "") return own;
+  if (/^https?:\/\//i.test(given)) return given;
+  if (given.startsWith("?")) return own === null ? null : own + given;
+  return absolute(`/${given.replace(/^[/\\]+/, "")}`, base);
+}
+
+/** The path of a page's own canonical URL, and the locale whose origin it is on. */
+function ownCanonical(page: PageLike | { entry: PageLike; route: { path: string; canonical?: string; canonicalLocale?: string } }): { path: string | null; locale: string } {
   if ("entry" in page) {
-    if (page.route.canonical !== undefined) {
-      return absolute(page.route.canonical, baseFor(options, page.route.canonicalLocale ?? page.entry.locale));
-    }
-    return absolute(page.entry.sys.url ?? page.route.path, baseFor(options, page.entry.sys.url === null ? page.entry.locale : urlLocaleOf(page.entry)));
+    const { entry, route } = page;
+    if (route.canonical !== undefined) return { path: route.canonical, locale: route.canonicalLocale ?? entry.locale };
+    return entry.sys.url === null ? { path: route.path, locale: entry.locale } : { path: entry.sys.url, locale: urlLocaleOf(entry) };
   }
-  if (page.sys.url === null) return null;
   // Served at another locale's URL from its fallback's content: the canonical URL is its own, on its own origin.
-  const own = urlLocaleOf(page) !== page.locale ? page.sys.alternates?.[page.locale] : undefined;
-  if (own !== undefined) return absolute(own, baseFor(options, page.locale));
-  return absolute(page.sys.url, baseFor(options, urlLocaleOf(page)));
+  const own = page.sys.url !== null && urlLocaleOf(page) !== page.locale ? page.sys.alternates?.[page.locale] : undefined;
+  return own !== undefined ? { path: own, locale: page.locale } : { path: page.sys.url, locale: urlLocaleOf(page) };
 }
 
 /**

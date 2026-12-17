@@ -13,11 +13,14 @@ export const Route = createFileRoute("/$")({
   validateSearch: ({ after }: Record<string, unknown>): { after?: string } => (typeof after === "string" && after !== "" ? { after } : {}),
   loaderDeps: ({ search }) => ({ after: search.after }),
   loader: ({ location, deps }) => resolvePage({ data: { path: location.pathname, after: deps.after } }),
-  head: ({ loaderData }) => {
+  head: ({ loaderData, match }) => {
     if (!loaderData) return {};
-    const { page, site, preview } = loaderData;
+    const { page, site, preview, beside } = loaderData;
     const siteName = page.entry.type === "frontPage" ? page.entry.fields.name : null; // search engines read it on the front page
-    return seoHead(page, { ...pageHead<Schema>(templates, page), site, siteName, noIndex: preview !== null });
+    // An older page of a list (components/PostPages.tsx) is no copy of the first: its canonical URL has its cursor.
+    const after = beside.posts.first ? undefined : match.search.after;
+    const canonical = after && `?after=${encodeURIComponent(after)}`;
+    return seoHead(page, { ...pageHead<Schema>(templates, page), site, siteName, canonical, noIndex: preview !== null });
   },
   component: CatchAll,
 });

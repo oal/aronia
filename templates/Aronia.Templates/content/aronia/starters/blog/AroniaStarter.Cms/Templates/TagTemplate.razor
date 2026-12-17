@@ -1,7 +1,7 @@
 @* A tag and its posts. *@
 @inherits PageTemplate<Tag>
 
-<PageHead Description="@($"Posts tagged {Entry.Label}.")" />
+<PageHead Description="@($"Posts tagged {Entry.Label}.")" Canonical="@PostPages.Canonical(Request)" />
 <header class="wrap intro">
     <p class="meta">Tagged</p>
     <h1 @attributes="Edit(t => t.Label)">@Entry.Label</h1>

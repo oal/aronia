@@ -2,7 +2,7 @@
    template fails the build (ARN0034, a warning this project treats as an error). Edit(...) is what a click in the admin's preview pane opens. *@
 @inherits PageTemplate<FrontPage>
 
-<PageHead Description="@Entry.Intro" />
+<PageHead Description="@Entry.Intro" Canonical="@PostPages.Canonical(Request)" />
 <header class="wrap intro">
     <h1 @attributes="Edit(b => b.Heading)">@(Entry.Heading ?? Entry.Name)</h1>
     @if (Entry.Intro is not null)

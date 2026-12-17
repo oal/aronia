@@ -36,11 +36,16 @@ else
     [Parameter]
     public bool Lead { get; set; }
 
+    /// <summary>The canonical URL of the page of the list a request is for, for its template's PageHead: an older page is no copy of the first.</summary>
+    public static string? Canonical(SiteRequest request) => After(request) is { Length: > 0 } after ? $"?after={Uri.EscapeDataString(after)}" : null;
+
+    private static string? After(SiteRequest request) => request.HttpContext.Request.Query["after"];
+
     private bool IsLead => Lead && _after is null;
 
     protected override async Task OnInitializedAsync()
     {
-        _after = Request.HttpContext.Request.Query["after"];
+        _after = After(Request);
         _page = await Query.OrderByDescending(p => p.PublishedOn).After(_after).Take(IsLead ? 7 : 9).ToPageAsync();
     }
 }

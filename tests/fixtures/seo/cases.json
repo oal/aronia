@@ -1,4 +1,5 @@
 {
+  "$comment": "The head's URLs, the sitemap and robots.txt (docs/spec/07-frontend.md#seo-and-i18n-helpers). A page's `given` is the canonical URL its template gives.",
   "site": {
     "origin": "https://example.com",
     "origins": {
@@ -132,6 +133,578 @@
       },
       "origins": true,
       "canonical": "https://example.com/x",
+      "alternates": []
+    },
+    {
+      "name": "given: a path with its query",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": null,
+          "alternates": {
+            "nb": "/syltetoy"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam"
+      },
+      "origins": true,
+      "given": "/jam?after=x",
+      "canonical": "https://example.com/jam?after=x",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "https://example.com/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "https://example.no/syltetoy"
+        }
+      ]
+    },
+    {
+      "name": "given: a query only, after the page's own URL",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": null,
+          "alternates": {
+            "nb": "/syltetoy"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam"
+      },
+      "origins": true,
+      "given": "?after=x",
+      "canonical": "https://example.com/jam?after=x",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "https://example.com/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "https://example.no/syltetoy"
+        }
+      ]
+    },
+    {
+      "name": "given: an empty one is none",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": null,
+          "alternates": {
+            "nb": "/syltetoy"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam"
+      },
+      "origins": true,
+      "given": "",
+      "canonical": "https://example.com/jam",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "https://example.com/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "https://example.no/syltetoy"
+        }
+      ]
+    },
+    {
+      "name": "given: a path without a leading slash",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": null,
+          "alternates": {
+            "nb": "/syltetoy"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam"
+      },
+      "origins": true,
+      "given": "jam?after=x",
+      "canonical": "https://example.com/jam?after=x",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "https://example.com/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "https://example.no/syltetoy"
+        }
+      ]
+    },
+    {
+      "name": "given: an absolute URL as it is",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": null,
+          "alternates": {
+            "nb": "/syltetoy"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam"
+      },
+      "origins": true,
+      "given": "https://docs.example.org/jam?after=x",
+      "canonical": "https://docs.example.org/jam?after=x",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "https://example.com/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "https://example.no/syltetoy"
+        }
+      ]
+    },
+    {
+      "name": "given: only http and https URLs are absolute",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": null,
+          "alternates": {
+            "nb": "/syltetoy"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam"
+      },
+      "origins": true,
+      "given": "mailto:jam@example.com",
+      "canonical": "https://example.com/mailto:jam@example.com",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "https://example.com/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "https://example.no/syltetoy"
+        }
+      ]
+    },
+    {
+      "name": "given: two slashes name no host",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": null,
+          "alternates": {
+            "nb": "/syltetoy"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam"
+      },
+      "origins": true,
+      "given": "//docs.example.org/jam",
+      "canonical": "https://example.com/docs.example.org/jam",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "https://example.com/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "https://example.no/syltetoy"
+        }
+      ]
+    },
+    {
+      "name": "given: nor do a slash and a backslash, without an origin either",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": null,
+          "alternates": {
+            "nb": "/syltetoy"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam"
+      },
+      "origins": false,
+      "given": "/\\docs.example.org/jam",
+      "canonical": "/docs.example.org/jam",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "/syltetoy"
+        }
+      ]
+    },
+    {
+      "name": "given: without its fragment",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": null,
+          "alternates": {
+            "nb": "/syltetoy"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam"
+      },
+      "origins": true,
+      "given": "/jam?after=x#list",
+      "canonical": "https://example.com/jam?after=x",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "https://example.com/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "https://example.no/syltetoy"
+        }
+      ]
+    },
+    {
+      "name": "given: an absolute URL without its fragment",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": null,
+          "alternates": {
+            "nb": "/syltetoy"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam"
+      },
+      "origins": true,
+      "given": "https://docs.example.org/jam#list",
+      "canonical": "https://docs.example.org/jam",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "https://example.com/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "https://example.no/syltetoy"
+        }
+      ]
+    },
+    {
+      "name": "given: a fragment only is none",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": null,
+          "alternates": {
+            "nb": "/syltetoy"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam"
+      },
+      "origins": true,
+      "given": "#list",
+      "canonical": "https://example.com/jam",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "https://example.com/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "https://example.no/syltetoy"
+        }
+      ]
+    },
+    {
+      "name": "given: characters as they are",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": null,
+          "alternates": {
+            "nb": "/syltetoy"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam"
+      },
+      "origins": true,
+      "given": "/syltetøy og te?after=a%2Bb+c&q=\"1\"<2",
+      "canonical": "https://example.com/syltetøy og te?after=a%2Bb+c&q=\"1\"<2",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "https://example.com/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "https://example.no/syltetoy"
+        }
+      ]
+    },
+    {
+      "name": "given: without stega marks",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": null,
+          "alternates": {
+            "nb": "/syltetoy"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam"
+      },
+      "origins": true,
+      "given": "/jam?after=x\u2064\u200b\u2060\u200b\u200b\u2064",
+      "canonical": "https://example.com/jam?after=x",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "https://example.com/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "https://example.no/syltetoy"
+        }
+      ]
+    },
+    {
+      "name": "given: a path without an origin",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": null,
+          "alternates": {
+            "nb": "/syltetoy"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam"
+      },
+      "origins": false,
+      "given": "/jam?after=x",
+      "canonical": "/jam?after=x",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "/syltetoy"
+        }
+      ]
+    },
+    {
+      "name": "given: a query without an origin",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": null,
+          "alternates": {
+            "nb": "/syltetoy"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam"
+      },
+      "origins": false,
+      "given": "?after=x",
+      "canonical": "/jam?after=x",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "/syltetoy"
+        }
+      ]
+    },
+    {
+      "name": "given: a query after a fallback locale's canonical",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": "nb",
+          "alternates": {
+            "en": "/jam"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam",
+        "canonical": "/jam",
+        "canonicalLocale": "en"
+      },
+      "origins": true,
+      "given": "?after=x",
+      "canonical": "https://example.com/jam?after=x",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "https://example.com/jam"
+        }
+      ]
+    },
+    {
+      "name": "given: a path on the origin of a fallback locale's canonical",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": "nb",
+          "alternates": {
+            "en": "/jam"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam",
+        "canonical": "/jam",
+        "canonicalLocale": "en"
+      },
+      "origins": true,
+      "given": "/jam?after=x",
+      "canonical": "https://example.com/jam?after=x",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "https://example.com/jam"
+        }
+      ]
+    },
+    {
+      "name": "given: a path in another locale, on its origin",
+      "entry": {
+        "locale": "nb",
+        "sys": {
+          "url": "/syltetoy",
+          "locale": "nb",
+          "alternates": {
+            "en": "/jam"
+          }
+        }
+      },
+      "route": {
+        "path": "/syltetoy"
+      },
+      "origins": true,
+      "given": "/syltetoy?after=x",
+      "canonical": "https://example.no/syltetoy?after=x",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "https://example.com/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "https://example.no/syltetoy"
+        }
+      ]
+    },
+    {
+      "name": "given: a query, without a URL of its own",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": null,
+          "locale": null,
+          "alternates": {}
+        }
+      },
+      "route": {
+        "path": "/x"
+      },
+      "origins": true,
+      "given": "?after=x",
+      "canonical": "https://example.com/x?after=x",
+      "alternates": []
+    },
+    {
+      "name": "the page gives a path with a tab between two slashes, on a site without an origin",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": null,
+          "locale": null,
+          "alternates": {}
+        }
+      },
+      "route": {
+        "path": "/x"
+      },
+      "origins": false,
+      "given": "/\t/evil.example/x",
+      "canonical": "/evil.example/x",
+      "alternates": []
+    },
+    {
+      "name": "the page gives a path with line breaks before two slashes, on a site without an origin",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": null,
+          "locale": null,
+          "alternates": {}
+        }
+      },
+      "route": {
+        "path": "/x"
+      },
+      "origins": false,
+      "given": "\r\n//evil.example/x",
+      "canonical": "/evil.example/x",
       "alternates": []
     }
   ],

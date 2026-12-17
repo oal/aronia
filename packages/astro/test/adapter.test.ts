@@ -421,6 +421,15 @@ describe("templates, the head and rich text", () => {
     expect(seoHead(home, { site: { ...site, indexable: true } }).noIndex).toBe(false);
   });
 
+  it("takes a paged list's canonical URL, which the structured data follows and the alternates don't", () => {
+    const own = seoHead(home, { baseUrl: "https://www.example.com" });
+    const head = seoHead(home, { baseUrl: "https://www.example.com", canonical: "?after=x" });
+    expect(head.canonical).toBe("https://www.example.com/?after=x");
+    expect(head.alternates).toEqual(own.alternates);
+    expect(head.jsonLd?.["@graph"].find((node) => node["@type"] === "WebPage")).toMatchObject({ url: "https://www.example.com/?after=x" });
+    expect(seoHead(home, { baseUrl: "https://www.example.com", canonical: null })).toEqual(own);
+  });
+
   it("cuts rich text into toHtml's markup around embedded components", () => {
     type Hero = { type: "hero"; fields: { headline: string } };
     const doc: RichText<Hero> = {

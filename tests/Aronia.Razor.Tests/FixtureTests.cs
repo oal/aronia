@@ -143,7 +143,9 @@ public sealed class FixtureTests
             var (sys, route) = (c!["entry"]!["sys"]!, c["route"]!);
             var urls = new SeoRules.PageUrls((string)c["entry"]!["locale"]!, (string?)sys["url"], (string?)sys["locale"], sys["alternates"]!.AsObject().ToDictionary(a => a.Key, a => (string)a.Value!));
             var address = (bool)c["origins"]! ? site : new SiteAddress(null, [], true);
-            Assert.Equal((string?)c["canonical"], SeoRules.Canonical(urls, (string)route["path"]!, (string?)route["canonical"], (string?)route["canonicalLocale"], address));
+            var (canonical, canonicalLocale) = ((string?)route["canonical"], (string?)route["canonicalLocale"]);
+            var own = SeoRules.Canonical(urls, (string)route["path"]!, canonical, canonicalLocale, address);
+            Assert.Equal((string?)c["canonical"], SeoRules.Given((string?)c["given"], own, address.OriginOf(SeoRules.CanonicalLocale(urls, canonical, canonicalLocale))));
             Assert.Equal(c["alternates"]!.AsArray().Select(a => new AlternateLink((string)a!["hreflang"]!, (string)a["href"]!)), SeoRules.Alternates(urls, address, (string?)c["xDefault"]));
         }
         Assert.All(cases["links"]!.AsArray(), c => Assert.Equal((string?)c!["to"], SeoRules.LinkTo((string?)c["url"], (string?)c["locale"], (string?)c["from"], site)));
@@ -164,9 +166,10 @@ public sealed class FixtureTests
             var (name, options) = ((string)c!["name"]!, c["options"]!);
             var (page, address) = Resolved(c);
             var asked = new JsonArray();
-            var graph = JsonLdGraph.Build(page, Canonical(page, address), address, new JsonLdOptions
+            var own = Canonical(page, address);
+            var graph = JsonLdGraph.Build(page, own, address, new JsonLdOptions
             {
-                Title = (string?)options["title"], Description = (string?)options["description"], SiteName = (string?)options["siteName"], Organization = options["organization"] as JsonObject,
+                CanonicalUrl = SeoRules.Given((string?)options["canonical"], own, address.OriginOf(page.CanonicalLocale ?? page.Page.Locale)), Title = (string?)options["title"], Description = (string?)options["description"], SiteName = (string?)options["siteName"], Organization = options["organization"] as JsonObject,
                 Nodes = context =>
                 {
                     foreach (var pair in c["absolute"]?.AsArray() ?? [])

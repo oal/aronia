@@ -437,6 +437,16 @@ describe("seoHead", () => {
       ],
     });
   });
+
+  it("takes a paged list's canonical URL, which the structured data follows and the alternates don't", () => {
+    const page: ResolvedEntry<Page> = { kind: "entry", entry: { id: "1", type: "landingPage", locale: "en", sys, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] };
+    const own = seoHead(page, { baseUrl: "https://www.example.com" });
+    const head = seoHead(page, { baseUrl: "https://www.example.com", canonical: "?after=x" });
+    expect(head.links).toEqual([{ rel: "canonical", href: "https://www.example.com/?after=x" }, ...own.links.slice(1)]);
+    const graph = head.meta.flatMap((m) => ("script:ld+json" in m ? m["script:ld+json"]["@graph"] : []));
+    expect(graph.find((node) => node["@type"] === "WebPage")).toMatchObject({ url: "https://www.example.com/?after=x" });
+    expect(seoHead(page, { baseUrl: "https://www.example.com", canonical: null })).toEqual(own);
+  });
 });
 
 describe("structured data in the head", () => {

@@ -3,7 +3,7 @@
 // its template. The cases in tests/fixtures/jsonld/cases.json say what the graph is, for every front end.
 
 import { withoutMarks } from "./marks.js";
-import { absolute, baseFor, canonicalUrl, type BaseOptions } from "./seo.js";
+import { absolute, baseFor, canonicalUrl, type CanonicalOptions } from "./seo.js";
 import type { AnyEntry, ResolvedEntry } from "./types.js";
 
 /** A node of the graph, as it is written: a schema.org type, an id others refer to, and its properties. */
@@ -46,7 +46,7 @@ export interface JsonLdContext {
 /** The nodes a page adds to its graph, the one it is about first. */
 export type JsonLdPieces = (context: JsonLdContext) => JsonLdInput | readonly (JsonLdInput | null | undefined)[] | null | undefined;
 
-export interface JsonLdOptions extends BaseOptions {
+export interface JsonLdOptions extends CanonicalOptions {
   /** The page's title (default: the entry's). */
   title?: string | null;
   description?: string | null;
@@ -94,10 +94,12 @@ const typeName = (node: JsonLdNode): string => {
  * the page a `ContactPage`. Null when the page has no absolute URL (the site has no origin here, and no `baseUrl`).
  */
 export function jsonLd(page: ResolvedEntry<AnyEntry>, options: JsonLdOptions = {}): JsonLdGraph | null {
+  // The page's own URL says where the site is; one it gives in its place (`canonical`) may be on another host.
+  const own = canonicalUrl(page, { ...options, canonical: null });
   const url = canonicalUrl(page, options);
-  if (url === null || !/^https?:\/\//i.test(url)) return null;
+  if (own === null || url === null || !/^https?:\/\//i.test(own)) return null;
   const { entry } = page;
-  const base = (options.baseUrl ?? new URL(url).origin).replace(/\/+$/, "");
+  const base = (options.baseUrl ?? new URL(own).origin).replace(/\/+$/, "");
   const ids: JsonLdIds = { page: url, website: `${base}/#website`, organization: `${base}/#organization`, breadcrumbs: `${url}#breadcrumbs` };
   // A crumb on a site with a host per locale may be in another locale than the page, on that locale's origin.
   const crumbs = page.breadcrumbs.flatMap(({ sys }) =>

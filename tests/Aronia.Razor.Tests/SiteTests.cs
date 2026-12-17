@@ -329,6 +329,26 @@ public sealed class SiteTests
     }
 
     [Fact]
+    public async Task A_paged_list_gives_each_of_its_pages_a_canonical_url()
+    {
+        await using var host = await SiteHost.StartAsync().SeededAsync(Variant("home", "nb", "hjem", "Hjem"));
+        var first = await host.GetAsync("/en");
+        Assert.Contains("<link rel=\"canonical\" href=\"https://www.example.com/en\"", first.Text, StringComparison.Ordinal);
+        Assert.Contains("<meta property=\"og:url\" content=\"https://www.example.com/en\"", first.Text, StringComparison.Ordinal);
+
+        // The next page's, without what else the address has; its other tags and its structured data say the same.
+        var next = Regex.Match(first.Text, "href=\"(\\?after=[^\"]+)\"").Groups[1].Value;
+        var second = await host.GetAsync("/en" + next + "&utm_source=x");
+        var url = "https://www.example.com/en" + next;
+        Assert.Single(Regex.Matches(second.Text, "rel=\"canonical\""));
+        Assert.Contains($"<link rel=\"canonical\" href=\"{url}\"", second.Text, StringComparison.Ordinal);
+        Assert.Contains($"<meta property=\"og:url\" content=\"{url}\"", second.Text, StringComparison.Ordinal);
+        Assert.Contains("<link rel=\"alternate\" hreflang=\"nb\" href=\"https://www.example.com/nb\"", second.Text, StringComparison.Ordinal);
+        Assert.Contains($"\"url\":\"{url}\"", second.Text, StringComparison.Ordinal);
+        Assert.Contains("\"@id\":\"https://www.example.com/#website\"", second.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_page_of_the_apps_own_is_in_the_sites_document()
     {
         await using var host = await SiteHost.StartAsync().SeededAsync();
