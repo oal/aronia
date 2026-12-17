@@ -21,21 +21,22 @@ internal static class Visibilities
 
     /// <summary>
     /// The cache tags a visibility change purges: the entry's, its type's listings, for a routed page (a tree page, a
-    /// pattern-routed or mounted one) its site's routes and trees in the locales given, and the entries whose published
-    /// values reference it (<paramref name="referrers"/>: their responses show its stub, or <c>null</c> for it).
+    /// pattern-routed or mounted one) the routes and trees, and the entries whose published values reference it
+    /// (<paramref name="referrers"/>: their responses show its stub, or <c>null</c> for it). Listings, routes and trees are
+    /// those of its site (every site for a shared entry), in each locale that reads one of <paramref name="locales"/>,
+    /// itself or as a fallback.
     /// </summary>
-    public static List<string> Tags(Guid entry, string type, string? site, bool routed, IEnumerable<string> locales, IEnumerable<Guid>? referrers = null)
+    public static List<string> Tags(ContentSchema schema, Guid entry, string type, string? site, bool routed, IEnumerable<string> locales, IEnumerable<Guid>? referrers = null)
     {
         var tags = new List<string> { $"e:{entry}" };
-        if (site is not null)
+        var live = locales.ToHashSet(StringComparer.Ordinal);
+        foreach (var (id, locale) in schema.Sites.Where(s => site is null || s.Id == site)
+            .SelectMany(s => s.Locales.Where(l => s.FallbackChain(l).Any(live.Contains)).Select(l => (s.Id, l))))
         {
-            foreach (var locale in locales.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+            tags.Add($"l:{id}:{type}:{locale}");
+            if (routed)
             {
-                tags.Add($"l:{site}:{type}:{locale}");
-                if (routed)
-                {
-                    tags.Add($"r:{site}:{locale}");
-                }
+                tags.Add($"r:{id}:{locale}");
             }
         }
         tags.AddRange((referrers ?? []).Where(id => id != entry).Distinct().Order().Select(id => $"e:{id}"));
@@ -92,7 +93,7 @@ internal static class Visibilities
         var all = new List<string>();
         foreach (var row in events)
         {
-            var tags = Tags(row.EntryId, row.Type, site, routed: true, locales, referrers[row.EntryId]);
+            var tags = Tags(ctx.Schema, row.EntryId, row.Type, site, routed: true, locales, referrers[row.EntryId]);
             Emit(ctx, row.EntryId, row.Type, site, changesetId, row.Visibility, known[row.EntryId], tags);
             all.AddRange(tags);
         }

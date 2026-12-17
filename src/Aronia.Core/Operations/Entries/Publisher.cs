@@ -887,7 +887,7 @@ internal static class Publisher
         {
             // Every routed page's routes listing and trees, and the responses of entries that reference it (they show its
             // stub, or null for it), whatever its stub says (M20's verification fixes).
-            var visibilityTags = Visibilities.Tags(entry.Id, entry.Type, entry.SiteId, type.IsPage,
+            var visibilityTags = Visibilities.Tags(ctx.Schema, entry.Id, entry.Type, entry.SiteId, type.IsPage,
                 liveLocales.Concat(stubsBefore.Select(d => d.Locale)), effectiveChanged ? writes.Inputs.Referrers[entry.Id].Select(r => r.FromEntryId) : null);
             Visibilities.Emit(ctx, entry.Id, entry.Type, entry.SiteId, changesetId, entry.Visibility, effective, visibilityTags);
             // A changeset's publish carries them on its own event (its entries' events aren't revalidated one by one).

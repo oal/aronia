@@ -110,6 +110,39 @@ public sealed class ListTagTests
     }
 
     [Fact]
+    public async Task A_visibility_change_purges_the_lists_and_counts_the_entry_comes_into_and_leaves()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var tag = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "Hiking" } });
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("one", "One", author, parent: root, extra: new JsonObject { ["tags"] = new JsonArray(tag) }));
+        async Task<JsonObject> ReadAsync(string query) => (await host.Query.GetJson(query)).Expect(HttpStatusCode.OK).Json;
+        async Task SetAsync(string entry, string visibility) =>
+            (await host.Authoring.PostConfirmed($"entries/{entry}/visibility", new JsonObject { ["visibility"] = new JsonArray(visibility) })).Expect(HttpStatusCode.OK);
+
+        // Each read shows one item while the entry is public and none while it isn't, and carries a tag of each change.
+        // A shared entry is in every site's lists, and nb's list shows the article through the fallback.
+        foreach (var (entry, query) in new[]
+        {
+            (tag, "entries?site=docs&type=tag&locale=en"),
+            (tag, "entries/counts?site=docs&type=article&by=tags&locale=en"),
+            (article, "entries/counts?site=docs&type=article&by=tags&locale=en"),
+            (article, "entries/counts?site=docs&type=article&by=tags&locale=nb"),
+        })
+        {
+            foreach (var (visibility, items) in new[] { ("members", 0), ("public", 1) })
+            {
+                var cached = await ReadAsync(query);
+                Assert.Equal(1 - items, cached["items"]!.AsArray().Count);
+                await SetAsync(entry, visibility);
+                Assert.Equal(items, (await ReadAsync(query))["items"]!.AsArray().Count);
+                // By a list's own tag: neither an entry that isn't shown nor one that was only counted has its e: there.
+                Assert.NotEmpty(ListTags((await EventTagsAsync(host, "entry.visibilityChanged", entry))[0].Intersect(Tags(cached))));
+            }
+        }
+    }
+
+    [Fact]
     public async Task A_cached_list_page_is_purged_by_the_publish_that_changes_it()
     {
         await using var host = await Hosts.StartAsync();
