@@ -87,7 +87,7 @@ public static class McpBuilderExtensions
             }))
             .WithRequestFilters(filters => filters.AddCallToolFilter(next => (request, cancellationToken) =>
                 request.Items.TryGetValue(MalformedItem, out var problem)
-                    ? ValueTask.FromResult(McpToolset.BadInput($"The arguments aren't valid JSON: {problem}"))
+                    ? ValueTask.FromResult(McpToolset.BadInput((string)problem!))
                     : next(request, cancellationToken)))
             .WithListToolsHandler((request, _) =>
                 ValueTask.FromResult(new ListToolsResult { Tools = [.. request.Services!.GetRequiredService<McpToolset>().Tools] }))
@@ -119,13 +119,18 @@ public static class McpBuilderExtensions
         }
         try
         {
+            if (arguments is not (null or JsonObject))
+            {
+                parameters["arguments"] = new JsonObject();
+                return "The arguments must be an object.";
+            }
             RequestJson.Check(arguments);
             return null;
         }
         catch (JsonException ex)
         {
             parameters["arguments"] = new JsonObject();
-            return ex.Message;
+            return $"The arguments aren't valid JSON: {ex.Message}";
         }
     }
 

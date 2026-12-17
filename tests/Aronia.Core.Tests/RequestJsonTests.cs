@@ -49,6 +49,19 @@ public sealed class RequestJsonTests
     public void JSON_parsed_elsewhere_is_checked_by_the_same_rules(string latin1, string message) =>
         Assert.Equal(message, Assert.Throws<JsonException>(() => RequestJson.Check(JsonNode.Parse(Encoding.Latin1.GetBytes(latin1)))).Message);
 
+    [Fact]
+    public void Long_names_cost_a_check_nothing_and_are_cut_in_its_message()
+    {
+        var name = new string('a', 100_000);
+        var items = string.Join(',', Enumerable.Repeat("1", 100_000));
+        var node = JsonNode.Parse($$"""{"{{name}}":[{{items}},"\ud800"]}""");
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var message = Assert.Throws<JsonException>(() => RequestJson.Check(node)).Message;
+        // Naming each item's place on the way would take 20 GB.
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 100_000_000);
+        Assert.Equal($"The text at '/{new string('a', 199)}…' holds half of a surrogate pair.", message);
+    }
+
     [Theory]
     [InlineData("null")]
     [InlineData("""{"a":[1,true,null,"\ud83d\ude00 \\ud800"],"b":{"a":1.5e3},"\u0063\ud83d\ude00":{"a":""}}""")]

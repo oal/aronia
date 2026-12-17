@@ -676,6 +676,13 @@ public sealed partial class RemoteMcpTests
             Assert.Equal($"The arguments aren't valid JSON: {problem}", (string?)error["message"]);
         }
 
+        foreach (var arguments in new[] { "[]", "\"x\"", "1" })
+        {
+            var (isError, text) = await CallAsync("describe_schema", arguments);
+            Assert.True(isError, $"{arguments}: {text}");
+            Assert.Equal("The arguments must be an object.", (string?)JsonNode.Parse(text)!["error"]!["message"]);
+        }
+
         // A whole pair is a character like any other, and the session goes on.
         Assert.Equal((false, "Hello, 😀"), await CallAsync("greet", """{"name":"\ud83d\ude00"}"""));
         Assert.False((await CallAsync("describe_schema", """{"type":"article"}""")).IsError);
