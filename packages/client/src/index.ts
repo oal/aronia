@@ -17,6 +17,7 @@ export type {
   BatchProblem,
   BatchResult,
   ClientOptions,
+  CountsOptions,
   EntriesOptions,
   EntryOptions,
   FeedOptions,

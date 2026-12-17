@@ -77,6 +77,39 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         return ($"SELECT {page} FROM ({all}) d ORDER BY {order} LIMIT {limit}", count, [.. _parameters]);
     }
 
+    /// <summary>The counts of a field's values, as Postgres's statement has them: every match grouped, and each reference's target looked up once.</summary>
+    public static (string Sql, SqliteParameter[] Parameters) CompileCounts(SqliteDb db, ValueCountQuery counts)
+    {
+        var sql = new QuerySql(db, counts.Documents) { _whole = true };
+        return (sql.Counts(counts), [.. sql._parameters]);
+    }
+
+    private string Counts(ValueCountQuery counts)
+    {
+        var documents = PreviewStack.Documents(query.Source);
+        var (sites, rest) = Conditions();
+        var field = counts.Field;
+        var json = DocumentSql.Field(field.Key);
+        var items = counts.IsList ? $" JOIN json_each(d.doc, '$.fields.' || {Param(Sql.Text(Quote(field.Key)))}) i ON json_type({json}) = 'array'" : "";
+        var value = counts.IsReference ? counts.IsList ? "(i.value ->> 'id')" : $"({json} ->> 'id')" : counts.IsList ? "i.value" : DocumentSql.Scalar(field.Key);
+        // The value as JSON: grouped ones are equal, so any of them says it. An item is an SQL value, where a boolean is a number.
+        var text = counts.IsReference ? $"json_quote({value})"
+            : counts.IsList ? "CASE i.type WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE json_quote(i.value) END" : json;
+        var groups = $"SELECT {value} AS value, min({text}) AS text, count({(counts.IsList ? "DISTINCT d.entry_id" : "*")}) AS n"
+            + $" FROM {From(documents, $"({string.Join(" OR ", sites)}){rest}")}{items} WHERE {Filter()} AND {value} IS NOT NULL GROUP BY 1";
+        var target = "";
+        if (counts.IsReference)
+        {
+            target = $"""
+                 WHERE (SELECT {(query.Visibility is { } seen ? $"visibility_admits(t.visibility, {Param(Sql.TextArray(seen))})" : "1")}
+                        FROM {documents} t JOIN json_each({Param(Sql.TextArray(query.Chain))}) chain ON chain.value = t.locale
+                        WHERE t.entry_id = g.value AND (t.site_id = {Param(Sql.Text(query.SiteId))} OR t.site_id IS NULL)
+                        ORDER BY chain.key, t.site_id NULLS LAST LIMIT 1)
+                """;
+        }
+        return $"SELECT g.text, g.n FROM ({groups}) g{target} ORDER BY g.n DESC, g.text LIMIT {Param(Sql.Int(query.Limit + 1))}";
+    }
+
     private string Filter()
     {
         var filter = query.Where is null ? "true" : Compile(query.Where);

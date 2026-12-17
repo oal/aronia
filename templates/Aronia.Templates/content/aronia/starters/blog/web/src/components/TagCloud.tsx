@@ -11,7 +11,7 @@ export function TagCloud({ tags }: { tags: readonly CountedTag[] }) {
         {tags.map(({ tag, count }) => (
           <li key={tag.id}>
             <Link className={`s${Math.min(count, 4)}`} to={tag.sys.url ?? "/"} title={count === 1 ? "1 post" : `${count} posts`}>
-              {tag.fields.label}
+              {tag.sys.title}
             </Link>
           </li>
         ))}

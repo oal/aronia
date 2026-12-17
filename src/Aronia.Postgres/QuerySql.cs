@@ -157,6 +157,47 @@ internal sealed class QuerySql
     }
 
     /// <summary>
+    /// The counts of a field's values: every match grouped, so it costs what reading the matches costs (no index holds the
+    /// groups). A reference's target is looked up once per target, as a stub's is (<see cref="Referenced"/>): the first
+    /// document of the chain, and whether the reader sees that one.
+    /// </summary>
+    public static (string Sql, IReadOnlyList<NpgsqlParameter> Parameters) CompileCounts(ValueCountQuery counts)
+    {
+        var query = counts.Documents;
+        var sql = new QuerySql { _query = query };
+        var from = sql.From(query);
+        var where = query.Where is null ? "true" : sql.Predicate(query.Where);
+        var seen = query.Visibility is { } visibility ? sql.Param(Sql.TextArray(visibility)) : null;
+        string Seen(string column) => seen is null ? "" : SearchSql.VisibilityFilter(column, seen);
+        var field = counts.IsList || counts.IsReference ? FieldExpression(counts.Field.Key) : DocumentSql.Scalar(counts.Field.Key);
+        var value = counts.IsList ? "i.value" : field;
+        var items = counts.IsList ? $" CROSS JOIN LATERAL jsonb_array_elements(CASE jsonb_typeof({field}) WHEN 'array' THEN {field} END) AS i(value)" : "";
+        if (counts.IsReference)
+        {
+            value = $"({value} ->> 'id')::uuid";
+        }
+        var groups = $"""
+            SELECT {value} AS value, count({(counts.IsList ? "DISTINCT d.entry_id" : "*")}) AS n
+            FROM {from}{items} WHERE {where}{Seen("d.visibility")} AND {value} IS NOT NULL GROUP BY 1
+            """;
+        var limit = sql.Param(Sql.Int(query.Limit + 1));
+        if (!counts.IsReference)
+        {
+            return ($"SELECT g.value::text, g.n FROM ({groups}) g WHERE g.value <> 'null'::jsonb ORDER BY g.n DESC, g.value::text COLLATE \"C\" LIMIT {limit}", sql.Parameters);
+        }
+        return ($"""
+            SELECT to_jsonb(g.value)::text, g.n FROM ({groups}) g
+            JOIN LATERAL (
+                SELECT pd.visibility FROM {Relation(query.Source)} pd
+                JOIN unnest({sql.Param(Sql.TextArray(query.Chain))}::text[]) WITH ORDINALITY AS chain(locale, n) ON chain.locale = pd.locale
+                WHERE pd.entry_id = g.value AND (pd.site_id = {sql.Param(Sql.Text(query.SiteId))} OR pd.site_id IS NULL)
+                ORDER BY chain.n, pd.site_id NULLS LAST LIMIT 1
+            ) t ON true{Seen("t.visibility")}
+            ORDER BY g.n DESC, g.value LIMIT {limit}
+            """, sql.Parameters);
+    }
+
+    /// <summary>
     /// The documents of the site (site-scoped and shared) of the queried types. With one locale, a plain scan (so the
     /// listing and expression indexes apply); with a fallback chain, the first locale of the chain that has a document,
     /// per entry (entry fallback: a listing in nb shows an entry live only in en, in en).

@@ -970,8 +970,8 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   restricted entry's is.
 - **Left out everywhere a document is shaped**: entries, listings, trees, `resolve`, search hits, batch, GraphQL (the
   field is nullable in the SDL and the introspection, so `null` there), typed reads, expanded references and their
-  stubs, field fallback, and a renamed field's deprecated alias. `where` and `sort` naming it (REST, batch, GraphQL,
-  typed queries) are `usage`/`fieldHidden` for a reader it doesn't admit (pointer `/where` or `/sort`); a field that
+  stubs, field fallback, and a renamed field's deprecated alias. `where`, `sort` and a count's `by` naming it (REST, batch, GraphQL,
+  typed queries) are `usage`/`fieldHidden` for a reader it doesn't admit (pointer `/where`, `/sort` or `/by`); a field that
   isn't `[Filterable]`/`[Sortable]` stays `notFilterable`/`notSortable` first.
 - **Search.** A field with a visibility is never in the full-text index, the drafts' index (so `entries.search` doesn't
   find by it either) or the vector index, whatever `[Searchable]` says. Adding, removing or changing a field's

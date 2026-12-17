@@ -145,6 +145,24 @@ public sealed record EntriesRequest
     public bool Count { get; init; }
 }
 
+/// <summary><c>GET /entries/counts</c>'s parameters (docs/spec/06-api.md#counts).</summary>
+public sealed record CountsRequest
+{
+    /// <summary>One type key, or several separated by commas; required.</summary>
+    public string? Type { get; init; }
+
+    /// <summary>The field whose values are counted.</summary>
+    public string? By { get; init; }
+
+    public string? Locale { get; init; }
+
+    /// <summary>A listing's <c>where</c>: which entries are counted.</summary>
+    public JsonObject? Where { get; init; }
+
+    /// <summary>How many values to return, the largest counts first.</summary>
+    public int? Limit { get; init; }
+}
+
 /// <summary><c>GET /sites/{site}/tree</c>'s parameters (docs/spec/06-api.md#trees).</summary>
 public sealed record TreeRequest
 {
@@ -312,6 +330,64 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             body["total"] = total;
         }
         return new QueryResult(body, tags, shaper.Restricted);
+    }
+
+    /// <summary>
+    /// <c>GET /entries/counts</c>: how many of a listing's entries have each value of one field, the largest counts first
+    /// (docs/spec/06-api.md#counts). It counts what <see cref="EntriesAsync"/> with the same site, types, locale and
+    /// <c>where</c> lists. A reference's value is its stub, in the requested locale; a target that isn't live there, or that
+    /// the reader doesn't see, is left out.
+    /// </summary>
+    public async ValueTask<QueryResult> CountsAsync(ReadScope scope, CountsRequest request, CancellationToken ct)
+    {
+        scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
+        var site = scope.Site;
+        var locale = Locale(site, request.Locale);
+        var types = ResolveTypes(Schema, request.Type, site);
+        if (types.Count == 0)
+        {
+            throw Fail.Usage(UsageReason.BadInput, "Counting needs a type: the one whose entries are counted.", "Write type=article&by=tags.", [new ProblemError("/type", "badInput", "missing")]);
+        }
+        var by = QueryParser.ParseCountBy(request.By, types);
+        var where = QueryParser.ParseWhere(request.Where, types, Options.MaxWhereTerms);
+        CheckHidden(where, [], types, scope.Reader, by);
+        var limit = Limit(request.Limit);
+        var field = by.Content!;
+        var rows = await Store.CountValuesAsync(new ValueCountQuery(
+            new DocumentQuery(scope.Source, site.Id, site.FallbackChain(locale), [.. types.Select(t => t.Key)], where, [], scope.Reader.Filter, limit)
+            {
+                SiteScopedOnly = types.All(t => t.SiteScoped),
+            }, field), ct).ConfigureAwait(false);
+        var page = rows.Take(limit).Select(r => (Value: JsonNode.Parse(r.ValueJson)!, r.Count)).ToList();
+
+        var tags = types.Select(t => $"l:{site.Id}:{t.Key}:{locale}").ToList();
+        var restricted = types.Any(t => t.FindField(by.Name) is { Visibility: not null });
+        var items = new JsonArray();
+        if (field.Kind is FieldKind.Ref or FieldKind.Refs)
+        {
+            // A target that comes live, goes, or changes who sees it changes the answer without a publish of what refers to it.
+            tags.AddRange(types.SelectMany(t => t.FindField(by.Name)!.Targets).Distinct(StringComparer.Ordinal).Select(t => $"l:{site.Id}:{t}:{locale}"));
+            var shaper = new DocumentShaper(this, scope, ct);
+            var stubs = await shaper.StubsAsync(types[0], types[0].FindField(by.Name)!, [.. page.Select(p => Guid.Parse((string)p.Value!))], locale).ConfigureAwait(false);
+            foreach (var (value, count) in page)
+            {
+                // One that went between the two reads is left out.
+                if (stubs.TryGetValue(Guid.Parse((string)value!), out var stub))
+                {
+                    items.Add((JsonNode)new JsonObject { ["value"] = stub, ["count"] = count });
+                }
+            }
+            tags.AddRange(shaper.Tags);
+            restricted |= shaper.Restricted;
+        }
+        else
+        {
+            foreach (var (value, count) in page)
+            {
+                items.Add((JsonNode)new JsonObject { ["value"] = value, ["count"] = count });
+            }
+        }
+        return new QueryResult(new JsonObject { ["items"] = items, ["more"] = rows.Count > limit }, tags, restricted);
     }
 
     /// <summary><c>GET /entries/{id}</c>: one entry in a locale of the site (or the first locale of its chain where it is live).</summary>
@@ -1057,7 +1133,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
 
     /// <summary>
     /// <c>batch</c> (ADR 0018): up to <see cref="MaxBatch"/> named sub-queries, each <c>{ kind: { arguments } }</c> with a
-    /// kind of <c>resolve</c>, <c>resolveUrl</c> (its site picked by the URL's host, as <c>resolve.url</c> does), <c>entries</c>, <c>entry</c>, <c>tree</c>, <c>singleton</c>, <c>routes</c> or <c>search</c> and
+    /// kind of <c>resolve</c>, <c>resolveUrl</c> (its site picked by the URL's host, as <c>resolve.url</c> does), <c>entries</c>, <c>counts</c>, <c>entry</c>, <c>tree</c>, <c>singleton</c>, <c>routes</c> or <c>search</c> and
     /// the single endpoint's parameters (<c>where</c> as JSON, <c>sort</c> as a string or a list). Each runs as its own
     /// engine call, concurrently, with one reference cache for the request, and yields exactly what the single endpoint
     /// would (its body or its problem, with its cache tags). One failing doesn't fail the others. <paramref name="scopeFor"/>
@@ -1113,6 +1189,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         ["resolve"] = ["site", "path", "locale", "select"],
         ["resolveUrl"] = ["url", "select"],
         ["entries"] = ["site", "type", "locale", "where", "sort", "limit", "cursor", "select", "count"],
+        ["counts"] = ["site", "type", "by", "locale", "where", "limit"],
         ["entry"] = ["site", "id", "locale", "select"],
         ["tree"] = ["site", "root", "depth", "locale", "select", "limit", "cursor"],
         ["singleton"] = ["site", "type", "key", "locale", "select"],
@@ -1159,18 +1236,17 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 {
                     Type = Text(args, "type"),
                     Locale = Text(args, "locale"),
-                    Where = args["where"] switch
-                    {
-                        null => null,
-                        JsonObject where => (JsonObject)where.DeepClone(),
-                        _ => throw Fail.Usage(UsageReason.NotFilterable, "where takes an object in a batch: { \"publishedOn\": { \"gte\": \"2027-01-01\" } }.", null,
-                            [new ProblemError("/where", "notFilterable", "not an object")]),
-                    },
+                    Where = Where(args),
                     Sort = sort,
                     Limit = Int(args, "limit"),
                     Cursor = Text(args, "cursor"),
                     Select = Text(args, "select"),
                     Count = count,
+                }, ct).ConfigureAwait(false);
+            case "counts":
+                return await CountsAsync(scope, new CountsRequest
+                {
+                    Type = Text(args, "type"), By = Text(args, "by"), Locale = Text(args, "locale"), Where = Where(args), Limit = Int(args, "limit"),
                 }, ct).ConfigureAwait(false);
             case "entry":
                 return await EntryAsync(scope, Id(args, "id") ?? throw Fail.Usage(UsageReason.BadRef, "entry needs an id."), Text(args, "locale"), Text(args, "select"), ct)
@@ -1194,6 +1270,14 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 }, ct).ConfigureAwait(false);
         }
     }
+
+    private static JsonObject? Where(JsonObject args) => args["where"] switch
+    {
+        null => null,
+        JsonObject where => (JsonObject)where.DeepClone(),
+        _ => throw Fail.Usage(UsageReason.NotFilterable, "where takes an object in a batch: { \"publishedOn\": { \"gte\": \"2027-01-01\" } }.", null,
+            [new ProblemError("/where", "notFilterable", "not an object")]),
+    };
 
     private static string? Text(JsonObject args, string name) => args[name] switch
     {
@@ -1264,11 +1348,11 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     }
 
     /// <summary>
-    /// Refuses a <c>where</c> or <c>sort</c> on a field whose visibility doesn't admit the reader (M20-B,
+    /// Refuses a <c>where</c>, <c>sort</c> or count (<paramref name="by"/>) on a field whose visibility doesn't admit the reader (M20-B,
     /// docs/spec/09-security.md#visibility): <c>usage</c>/<c>fieldHidden</c>, since matching nothing would hide a front
     /// end's bug and the schema says the field exists anyway. A field is hidden when it is on any of the types.
     /// </summary>
-    internal static void CheckHidden(Predicate? where, IReadOnlyList<SortKey> sort, IReadOnlyList<ContentTypeSchema> types, Reader reader)
+    internal static void CheckHidden(Predicate? where, IReadOnlyList<SortKey> sort, IReadOnlyList<ContentTypeSchema> types, Reader reader, QueryField? by = null)
     {
         bool Hidden(QueryField field) => field.Content is not null &&
             types.Select(t => t.FindField(field.Name)).Append(field.Content).Any(f => f is { Visibility: not null } && !f.Admits(reader));
@@ -1289,6 +1373,11 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         {
             throw Fail.Usage(UsageReason.FieldHidden, $"sort names '{sorted.Field.Name}', whose visibility doesn't admit this reader (its documents leave it out).",
                 "Sort on fields every reader of the query gets, or read with a token (and visitor groups) the field admits.", [new ProblemError("/sort", "fieldHidden", sorted.Field.Name)]);
+        }
+        if (by is not null && Hidden(by))
+        {
+            throw Fail.Usage(UsageReason.FieldHidden, $"by names '{by.Name}', whose visibility doesn't admit this reader (its documents leave it out).",
+                "Count by fields every reader of the query gets, or read with a token (and visitor groups) the field admits.", [new ProblemError("/by", "fieldHidden", by.Name)]);
         }
     }
 

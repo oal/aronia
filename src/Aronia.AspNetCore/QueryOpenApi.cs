@@ -204,6 +204,8 @@ public static class QueryOpenApi
             ["Site"] = withMeta(site.DeepClone().AsObject()),
             ["SiteList"] = withMeta(Object(("items", Array(site)))),
             ["EntryList"] = withMeta(Object(("items", Array(Ref("EntryItem"))), ("next", Type("string", true)))),
+            ["ValueCounts"] = withMeta(Object(("items", Array(Object(
+                ("value", new JsonObject { ["oneOf"] = new JsonArray(Ref("Stub"), Type("string"), Type("number"), Type("boolean")) }), ("count", Type("integer"))))), ("more", Type("boolean")))),
             ["SearchHit"] = hit,
             ["SearchList"] = withMeta(Object(("items", Array(Ref("SearchHit"))), ("next", Type("string", true)))),
             ["Tree"] = withTreeVersion(withMeta(Object(("items", Array(Ref("TreeItem"))), ("next", Type("string", true))))),
@@ -223,7 +225,7 @@ public static class QueryOpenApi
             ["BatchRequest"] = new JsonObject
             {
                 ["type"] = "object",
-                ["description"] = "Up to 10 named sub-queries: { name: { kind: { parameters } } }, kind one of resolve, resolveUrl, entries, entry, tree, singleton, routes, search, with the endpoint's parameters (where as JSON, sort as a string or a list).",
+                ["description"] = "Up to 10 named sub-queries: { name: { kind: { parameters } } }, kind one of resolve, resolveUrl, entries, counts, entry, tree, singleton, routes, search, with the endpoint's parameters (where as JSON, sort as a string or a list).",
                 ["maxProperties"] = 10,
                 ["minProperties"] = 1,
                 ["additionalProperties"] = new JsonObject

@@ -163,6 +163,24 @@ public sealed record DocumentQuery(
     public IReadOnlyCollection<Guid>? EntryIds { get; init; }
 }
 
+/// <summary>
+/// How many of a listing's entries have each value of one field, as storage runs it: the documents of <see cref="Documents"/>
+/// (its source, site, locale chain, types, filter and visibility; its sort and paging don't count), grouped by the field's
+/// value, or by each item of a list. An entry counts once per value, and one without a value isn't counted. Groups come
+/// largest first and then by value, one more than the limit. For references, a target the same reader wouldn't read in the
+/// same source and chain is left out before the limit: its id is never told, and it takes no other value's place.
+/// </summary>
+public sealed record ValueCountQuery(DocumentQuery Documents, FieldSchema Field)
+{
+    /// <summary>Whether the field holds several values, each counted.</summary>
+    public bool IsList => Field.Kind is FieldKind.Refs or FieldKind.List;
+
+    public bool IsReference => Field.Kind is FieldKind.Ref or FieldKind.Refs;
+}
+
+/// <summary>A value (a reference's target id as a JSON string) and how many entries have it.</summary>
+public sealed record ValueCountRow(string ValueJson, long Count);
+
 public sealed record KeysetPosition(IReadOnlyList<string?> Values, Guid EntryId);
 
 /// <summary>A document a query found, with the values of its sort keys (for the next cursor).</summary>
@@ -475,6 +493,31 @@ public static class QueryParser
         throw NotFilterable(pointer, types.Count == 0 && !SystemFilterable.Contains(key)
             ? $"'{key}' isn't a system field, and content fields need a type (type=…)"
             : $"'{key}' isn't a field you can filter on", types);
+    }
+
+    /// <summary>
+    /// The field a count goes by: <c>[Filterable]</c> in every queried type, and of a kind whose values make groups
+    /// (references, enums, booleans, and lists, except of points).
+    /// </summary>
+    public static QueryField ParseCountBy(string? by, IReadOnlyList<ContentTypeSchema> types)
+    {
+        bool Groups(FieldSchema f) => f.Manifest.Filterable && f.Kind is FieldKind.Ref or FieldKind.Refs or FieldKind.List or FieldKind.Enum or FieldKind.Boolean && f.Item?.Kind != FieldKind.Geo;
+        bool SameItems(FieldSchema f) => types.All(t => t.FindField(f.Key)?.Item?.Kind == f.Item?.Kind);
+        var allowed = types.Count == 0 ? [] : types[0].Fields.Where(f => Groups(f) && SameItems(f) && ContentField(f.Key, types) is { All: true }).Select(f => f.Key).Order(StringComparer.Ordinal).ToList();
+        var hint = allowed.Count == 0 ? "None of these types' fields can be counted by: mark a reference, list, enum or boolean field [Filterable]." : $"Fields to count by here: {string.Join(", ", allowed)}.";
+        if (string.IsNullOrWhiteSpace(by))
+        {
+            throw Fail.Usage(UsageReason.BadInput, "Counting needs by: the field whose values are counted.", hint, [new ProblemError("/by", "badInput", "missing")]);
+        }
+        var content = ContentField(by, types);
+        var why = content is not { } found ? $"'{by}' isn't a content field of these types"
+            : !found.All || !SameItems(found.Field) ? $"'{by}' isn't the same kind of field in every queried type"
+            : !found.Field.Manifest.Filterable ? $"'{by}' isn't [Filterable]"
+            : found.Field.Item?.Kind == FieldKind.Geo ? $"'{by}' is a list of points"
+            : !Groups(found.Field) ? $"'{by}' isn't a reference, list, enum or boolean field"
+            : null;
+        return why is null ? new QueryField(by, null, content!.Value.Field)
+            : throw Fail.Usage(UsageReason.NotFilterable, $"Entries can't be counted by that field: {why}.", hint, [new ProblemError("/by", "notFilterable", by)]);
     }
 
     private static (FieldSchema Field, bool All)? ContentField(string key, IReadOnlyList<ContentTypeSchema> types)

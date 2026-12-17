@@ -274,6 +274,9 @@ public sealed class SiteReader
         };
     }
 
+    internal async Task<JsonObject> CountsAsync(CountsRequest request, CancellationToken cancellationToken) =>
+        Track(await _engine.CountsAsync(Scope, request with { Locale = Locale }, cancellationToken).ConfigureAwait(false)).Body!;
+
     internal async Task<SearchPage<T>> SearchAsync<T>(SearchRequest request, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<IReadOnlyList<string>> include,
         CancellationToken cancellationToken) where T : class
     {
