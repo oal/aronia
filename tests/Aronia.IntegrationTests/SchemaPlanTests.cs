@@ -106,6 +106,79 @@ public sealed class SchemaPlanTests
     }
 
     [Fact]
+    public async Task A_renamed_enum_member_is_found_under_its_new_key_in_documents_published_before_the_rename()
+    {
+        await using var host = await StartAsync();
+        var home = await Routes.PageAsync(host, "home");
+        async Task<string> PublishedAsync(string slug, int minutes) => await Entries.CreateAndPublishAsync(host, Entries.LandingPage(slug, slug, site: "main", parent: home,
+            extra: new JsonObject { ["status"] = "published", ["history"] = new JsonArray("draft", "published"), ["readingMinutes"] = minutes }));
+        var before = await PublishedAsync("before", 1);
+        var drafted = await PublishedAsync("drafted", 2);
+        var after = await PublishedAsync("after", 3);
+        var changeset = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, drafted, changeset, new JsonObject { ["summary"] = "Drafted" })).Expect(HttpStatusCode.OK);
+        // Two pages as they were stored before 'live' became 'published'.
+        foreach (var page in new[] { before, drafted })
+        {
+            foreach (var table in new[] { "versions", "drafts" })
+            {
+                await Database.ExecuteAsync(host,
+                    $"UPDATE aronia.{table} SET data = jsonb_set(jsonb_set(data, '{{status}}', '\"live\"'), '{{history}}', '[\"draft\", \"live\"]') WHERE entry_id = $1::uuid", page);
+            }
+            foreach (var table in new[] { "published_documents", "draft_documents" })
+            {
+                await Database.ExecuteAsync(host,
+                    $"UPDATE aronia.{table} SET doc = jsonb_set(jsonb_set(doc, '{{fields,status}}', '\"live\"'), '{{fields,history}}', '[\"draft\", \"live\"]') WHERE entry_id = $1::uuid", page);
+            }
+        }
+        await PretendAppliedAsync(host, m =>
+        {
+            var status = (JsonObject)m["enums"]!.AsArray().Single(e => (string?)e!["name"] == "PageStatus")!;
+            status["values"] = new JsonArray("draft", "inReview", "live");
+            status.Remove("renamedFrom");
+        });
+
+        var plan = await PlanAsync(host);
+        var step = Step(plan, "rename", "status");
+        Assert.Equal("live", (string?)step["from"]);
+        // There is no alias for a member: a front end that compares or filters on 'live' must move, and an older host doesn't know 'published'.
+        Assert.False((bool)step["consumerSafe"]!);
+        Assert.False((bool)step["expandCompatible"]!);
+        Assert.True((bool)plan["canApply"]!);
+        // The list of the same enum is renamed too; the type's documents are projected again once.
+        Assert.Equal("live", (string?)Step(plan, "rename", "history")["from"]);
+        Assert.Equal("landingPage", (string?)Assert.Single(plan["steps"]!.AsArray().SelectMany(s => s!["actions"]!.AsArray()), a => (string?)a!["kind"] == "rebuildDocuments")!["type"]);
+        await ApplyAsync(host);
+
+        const string Pages = "site=main&type=landingPage";
+        static List<string> Ids(JsonObject list) => [.. list["items"]!.AsArray().Select(i => (string)i!["id"]!)];
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: false, changeset);
+        foreach (var reader in new[] { null, PreviewTests.With(token) })
+        {
+            async Task<JsonObject> GetAsync(string path) => (await host.Query.GetJson(path, reader)).Expect(HttpStatusCode.OK).Json;
+            var found = await GetAsync($"entries?{Pages}&where[status]=published&sort=readingMinutes&count=exact");
+            Assert.Equal([before, drafted, after], Ids(found));
+            Assert.Equal(3, (int)found["total"]!);
+            Assert.All(found["items"]!.AsArray(), i => Assert.Equal("published", (string?)i!["fields"]!["status"]));
+            // One value to sort by, so the second sort field decides.
+            Assert.Equal([home, after, drafted, before], Ids(await GetAsync($"entries?{Pages}&sort=status,-readingMinutes")));
+            Assert.Equal("""[{"value":"published","count":3},{"value":"draft","count":1}]""", (await GetAsync($"entries/counts?{Pages}&by=status"))["items"]!.ToJsonString());
+        }
+
+        foreach (var table in new[] { "published_documents", "draft_documents" })
+        {
+            Assert.Equal(0, await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.{table} WHERE CAST(doc -> 'fields' AS text) LIKE '%\"live\"%'"));
+        }
+        // Answers cached before the apply are purged: the pages, and the type's listings and counts, which name no page.
+        foreach (var tag in new[] { $"e:{before}", "l:main:landingPage:en" })
+        {
+            Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'schema.applied' AND $1 = ANY(cache_tags)", tag));
+        }
+        // Versions are never rewritten: the published one reads through the key history.
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1::uuid AND data ->> 'status' = 'live'", before));
+    }
+
+    [Fact]
     public async Task A_retired_field_is_served_read_only_and_pruning_it_needs_an_approval()
     {
         await using var host = await StartAsync();

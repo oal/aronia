@@ -521,15 +521,12 @@ internal static class SchemaApplication
                 await RecomputeVisibilityAsync(ctx, action.Type!, ct).ConfigureAwait(false);
                 break;
             case SchemaActionKind.PurgeType:
-                // Every site's responses, and the type's listings under its earlier keys too (a plan that also renames it).
+                // Every site's responses, and the type's listings.
                 foreach (var site in ctx.Schema.Sites)
                 {
                     tags.Add($"s:{site.Id}");
-                    foreach (var key in new[] { action.Type! }.Concat(ctx.Schema.FindType(action.Type!)?.RenamedFrom ?? []))
-                    {
-                        tags.AddRange(site.Locales.Select(l => $"l:{site.Id}:{key}:{l}"));
-                    }
                 }
+                tags.AddRange(ListingTags(ctx, action.Type!));
                 break;
             case SchemaActionKind.DropSearchDocuments:
             {
@@ -697,9 +694,18 @@ internal static class SchemaApplication
         await Publisher.RunAsync(ctx, plans, ct).ConfigureAwait(false);
     }
 
+    /// <summary>The tags of a type's listings and counts in every site, under its earlier keys too (a plan may also rename it).</summary>
+    private static IEnumerable<string> ListingTags(OperationContext ctx, string type) =>
+        from site in ctx.Schema.Sites
+        from key in new[] { type }.Concat(ctx.Schema.FindType(type)?.RenamedFrom ?? [])
+        from locale in site.Locales
+        select $"l:{site.Id}:{key}:{locale}";
+
     /// <summary>Projects the published and draft documents of a type's entries again, a batch at a time.</summary>
     private static async ValueTask RebuildAsync(OperationContext ctx, string type, List<string> tags, CancellationToken ct)
     {
+        // What the documents hold is what listings filter and sort on and counts show, and a count's response names no entry.
+        tags.AddRange(ListingTags(ctx, type));
         for (Guid? after = null; ;)
         {
             var batch = await ctx.Content.GetEntryIdsAsync(type, EntryScope.Active, after, BatchSize, ct).ConfigureAwait(false);
