@@ -1,19 +1,20 @@
-import { RichText, useEditable } from "@aronia-cms/tanstack-start";
-import type { Article, FactBox as FactBoxComponent } from "../aronia.gen";
+import { useContext } from "react";
+import { RichText, type ComponentViewProps } from "@aronia-cms/tanstack-start";
+import type { FactBox as FactBoxComponent } from "../aronia.gen";
 import { wordsOf } from "../i18n";
+import { PageLocale } from "./locale";
 
 /**
  * The article's fact box: one component holding a list of facts, an object (its source, with a link) and a short rich
- * text note in the basic subset. In preview each part is an editable region under the component's field.
+ * text note in the basic subset. In preview `edit` makes each part an editable region.
  */
-export function FactBox({ entry, box }: { entry: Article; box: FactBoxComponent }) {
-  const editable = useEditable();
-  const { title, facts, source, note } = box.fields;
-  const words = wordsOf(entry.locale);
+export function FactBox({ fields, componentKey, edit }: ComponentViewProps<FactBoxComponent>) {
+  const { title, facts, source, note } = fields;
+  const words = wordsOf(useContext(PageLocale));
   const sourceHref = source.link?.url ?? null;
   return (
-    <aside className="fact-box" aria-labelledby={`facts-${box.key}`}>
-      <h2 id={`facts-${box.key}`} {...editable.component(entry, "factBox", box, "title")}>
+    <aside className="fact-box" aria-labelledby={`facts-${componentKey}`}>
+      <h2 id={`facts-${componentKey}`} {...edit("title")}>
         {title}
       </h2>
       {facts.length > 0 && (
@@ -24,7 +25,7 @@ export function FactBox({ entry, box }: { entry: Article; box: FactBoxComponent 
         </ul>
       )}
       {note.content.length > 0 && (
-        <div className="fact-note" {...editable.component(entry, "factBox", box, "note")}>
+        <div className="fact-note" {...edit("note")}>
           <RichText value={note} />
         </div>
       )}

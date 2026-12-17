@@ -332,7 +332,7 @@ A small computer with a slow disk or an SD card hasn't been tried. Each commit w
 | `@aronia-cms/client` | A zero-dependency, fetch-based client that runs on Node, Bun, Deno, workers and edge runtimes. Typed by the generated module. |
 | `@aronia-cms/richtext` | AST types and utilities, plus `toHtml`, `toPlainText`, `toMarkdown` and `fromMarkdown` |
 | `@aronia-cms/preview` | Framework-free preview: the handshake routes and HttpOnly cookie, exit, the SSE bridge, the badge and editing overlay, `editable` attributes |
-| `@aronia-cms/react`, `@aronia-cms/vue`, `@aronia-cms/svelte`, `@aronia-cms/astro` | Rich text renderers, image component, visual-editing attributes, preview bridge (`@aronia-cms/astro` is also Astro's adapter: middleware, catch-all page helpers, the content layer loader) |
+| `@aronia-cms/react`, `@aronia-cms/vue`, `@aronia-cms/svelte`, `@aronia-cms/astro` | Component lists, rich text renderers, image component, visual-editing attributes, preview bridge (`@aronia-cms/astro` is also Astro's adapter: middleware, catch-all page helpers, the content layer loader) |
 | `@aronia-cms/tanstack-start`, `@aronia-cms/nuxt`, `@aronia-cms/sveltekit` | Framework adapters: route resolve, template registry, preview handshake, revalidation endpoint |
 | `@aronia-cms/testing` | Playwright fixtures (per-worker changeset isolation, seed plans) |
 | `aronia` | The CLI binary for JS projects (wraps the native binary, like esbuild): `npx aronia-cms`. Its optional dependencies `@aronia-cms/cli-<os>-<cpu>` (linux-x64, linux-arm64, darwin-arm64, win32-x64) each hold one native binary. From v1. |

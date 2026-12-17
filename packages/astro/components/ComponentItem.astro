@@ -1,0 +1,21 @@
+---
+// The component of a field that holds one, rendered as ComponentList.astro renders a list's; nothing when there is none:
+// <ComponentItem value={entry.fields.factBox} of={entry} field="factBox" components={{ factBox: FactBox }} />
+import type { Edit, EditableComponent, EditableEntry, FieldHolding } from "@aronia-cms/preview";
+import { componentView, isPreview, type ComponentViews } from "../dist/components.js";
+
+interface Props<C extends EditableComponent, O extends EditableEntry | Edit> {
+  /** The field's value. */
+  value: C | null | undefined;
+  /** What the field is in: the entry, or the `edit` the component around it got. */
+  of: O;
+  /** The field (`"factBox"`), so the component's fields can be edited on the page. */
+  field: FieldHolding<O, EditableComponent>;
+  /** The Astro component for each component type the field allows: a missing one is a type error, null leaves it out on purpose. */
+  components: ComponentViews<C>;
+}
+
+const { value, of, field, components } = Astro.props;
+const view = value ? componentView(components, value, of, field, null, isPreview(Astro.locals)) : null;
+---
+{view?.Component && <view.Component {...view.props} />}

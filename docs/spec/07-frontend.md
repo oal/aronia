@@ -341,7 +341,7 @@ seeded content on its first run.
 
 **As built (M6-B): `@aronia-cms/tanstack-start`.** The adapter is wiring only; behaviour lives in the framework-free
 packages. Its client-safe entry re-exports `@aronia-cms/react` (`RichText`, `Image`, `defineTemplates`, `PageTemplate`,
-`pageHead`, `useEditable`, `usePreview`) and adds `AroniaPreview` (provides the preview session and, in preview, mounts
+`pageHead`, `ComponentList`, `ComponentItem`, `useEditable`, `usePreview`) and adds `AroniaPreview` (provides the preview session and, in preview, mounts
 the badge, the overlay and the bridge, whose refresh is `router.invalidate()`) and `seoHead(page, { title, description,
 site, baseUrl, canonical, xDefault, noIndex })` (TanStack Router's `head()`: title, description, canonical, `hreflang` alternates,
 absolute on the site's origin; `noindex` in preview and for a site that isn't `indexable`).
@@ -402,7 +402,8 @@ has a `fallback`. A template may carry `head(entry)`, and `pageHead` builds the 
   returns it, as `ResolvedPage<Schema, typeof pageSelect>` types the page for a layout), `templateFor`, `pageHead`, `seoHead`
   (`{ title, description, noIndex, canonical, alternates }`) and `editableFor(preview)` (`editable(entry, "heading")`,
   `editable.component(…)`: `data-aronia` in preview only).
-- Components (`.astro` files the package ships): `RichText.astro` (`toHtml`'s markup, cut around embedded components,
+- Components (`.astro` files the package ships): `ComponentList.astro` and `ComponentItem.astro`
+  ([Component views](#component-views)), `RichText.astro` (`toHtml`'s markup, cut around embedded components,
   each rendered by its Astro component from `components`, typed with `RichTextComponents<C>`; `nodes`, typed with
   `RichTextNodes`, overrides top-level blocks, such as a code block rendered with Astro's `<Code>`; each override gets
   the node and `html`, the markup it would have had. Blocks nested in a list or quote, and marks, render as `toHtml`
@@ -1207,9 +1208,9 @@ admin's origin and the site must let the admin frame it.
   (component paths need the entry and field the component sits in: a list's component is addressed by its key,
   `sections[k:7Hq2].headline`, a field's only component without one, `factBox.title`). A shared component's fields are its own entry's:
   `editable.component` addresses them there, from its root (`{sys.ref}:{sys.locale}:headline`, the entry's locale when the
-  read doesn't carry one), so the admin opens the shared entry. `entryScope` and `componentScope` are that rule for components
-  in components and in rich text, for code that builds an address itself; the engine's marks, Razor's `ViewOf.ScopeOf` and
-  these run the same fixture (`tests/fixtures/addresses`). Clicking a region in the admin's iframe posts
+  read doesn't carry one), so the admin opens the shared entry. A component's view gets an `edit` that knows all this
+  ([Component views](#component-views)). `entryScope` and `componentScope` are the rule for code that builds an address
+  itself; the engine's marks, Razor's `ViewOf.ScopeOf` and these run the same fixture (`tests/fixtures/addresses`). Clicking a region in the admin's iframe posts
   `aronia:focus` to the admin origin the handshake confirmed (since M13-B; before, the referrer's); standing alone, or
   framed without a confirmed origin, Alt-click copies `aronia get <id> --locale <l> --path <p>` (regions outline on hover only
   in the admin's pane, or there while Alt is held, so a preview tab of its own looks like the site); the overlay's
@@ -1221,9 +1222,49 @@ admin's origin and the site must let the admin frame it.
   pointer, after a short delay and fading in and out (not under reduced motion, and not on load), a region holding
   others (a list, an item) fainter, and keyboard focus outlines a region the same way; `aronia:highlight`
   from the admin outlines the matching regions. The sample front end marks its pages' headings, summaries, intros and
-  bodies, its sections' and fact box's fields (by component key) and the listed articles' headings (each its own entry); both
+  bodies, its sections', fact box's and pull quotes' fields and the listed articles' headings (each its own entry); both
   starters (TanStack Start and Astro) mark their pages' headings and summaries, and the Astro adapter's overlay reads
   the session's `adminOrigin` as React's does.
+
+### Component views
+
+A component field is rendered by a view per component type, and the list picks it and tells it where its fields are edited,
+as Razor's `ComponentList` and `ComponentItem` do ([Templates and component views](#templates-and-component-views)):
+
+```tsx
+<ComponentList items={entry.fields.sections} of={entry} field="sections" components={{ hero: Hero, quote: Quote }} />
+<ComponentItem value={entry.fields.factBox} of={entry} field="factBox" components={{ factBox: FactBox }} />
+<RichText value={entry.fields.body} of={entry} field="body" components={{ quote: Quote }} />
+
+function Hero({ fields, edit }: ComponentViewProps<HeroComponent>) {
+  return (
+    <section {...edit("image")}>
+      <h2 {...edit("headline")}>{fields.headline}</h2>
+      <ComponentList items={fields.buttons} of={edit} field="buttons" components={{ button: Button }} />
+    </section>
+  );
+}
+```
+
+The same in React and Astro (`@aronia-cms/astro/ComponentList.astro` and `ComponentItem.astro`, views typed with `type Props =
+ComponentViewProps<Hero>`):
+
+- A view gets `fields`, `componentKey` (the component's key; React keeps `key` for itself) and `edit`. One in rich text gets
+  `node` too, so a view that doesn't use it works in both places.
+- `edit("headline")` gives the attributes to spread: `data-aronia` in preview, nothing outside it. It knows whether the component
+  is in a list, alone in its field, in rich text or shared, so a view never builds an address. Its paths are typed, with the
+  fields of plain objects (`edit("source.name")`). Text finds its field through its [stega mark](#stega) without it; an image, a
+  reference, a boolean or an empty field doesn't.
+- `of` is what the field is in: the entry, or in a view its `edit`, for components in components. `field` is typed as one of its
+  fields that holds components. `RichText` takes both, optionally: without them its embedded components are only shown.
+- `components` has a view for every type the field allows: a missing one is a type error. (`RichText.astro` can't type its
+  map; use `satisfies RichTextComponents<C>` there.) When content has a type the site doesn't know yet, the page leaves
+  it out and logs a warning, once per type, and never fails. `null` leaves a type out on purpose, as Razor's `[assembly: WithoutView]` does.
+- `edit` is a prop in both because Astro has no context. It is a function, so an Astro component that hydrates (`client:load`)
+  can't take it: give it what `edit("image")` returns.
+
+`componentEdit` and `viewFor` in `@aronia-cms/preview` are what both adapters' lists are made of. `editable.component` stays, for a
+page that renders a component itself.
 
 ### Stega
 
@@ -1674,9 +1715,9 @@ against it. TipTap's own export format is not the contract.
 
   As built (M6-B), `@aronia-cms/react`'s `<RichText value components marks nodes className>` renders React elements, the
   same markup as `toHtml` (checked against the shared fixtures): `components` maps each component type the field allows
-  to a React component (`{ fields, node }`), required exactly when the field allows any, so a missing one is a type
+  to a React component (what a [component view](#component-views) gets, and `node`), required exactly when the field allows any, so a missing one is a type
   error; `marks` and `nodes` override single marks and block nodes; internal links render by their resolved URL and
-  unsafe links as text.
+  unsafe links as text. `of` and `field` say where the text is, so its components' fields can be edited on the page.
 
   A renderer that sanitizes at render time pulls jsdom into server bundles through DOMPurify. Sanitizing happens on save here, so renderers
   only escape.

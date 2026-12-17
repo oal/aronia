@@ -1,7 +1,7 @@
 {
   "name": "@aronia-cms/astro",
   "version": "0.1.0",
-  "description": "The Aronia adapter for Astro: the middleware (preview routes, the revalidate endpoint, a tag-indexed page cache, Cache-Tag and Cache-Control from a tag collector), page resolution for the catch-all route, the template registry, RichText, Image, SeoHead and AroniaPreview components, editable attributes, and the content layer loader over routes and the change feed.",
+  "description": "The Aronia adapter for Astro: the middleware (preview routes, the revalidate endpoint, a tag-indexed page cache, Cache-Tag and Cache-Control from a tag collector), page resolution for the catch-all route, the template registry, RichText, ComponentList, ComponentItem, Image, SeoHead and AroniaPreview components, editable attributes, and the content layer loader over routes and the change feed.",
   "license": "MPL-2.0",
   "repository": {
     "type": "git",
@@ -21,6 +21,8 @@
       "default": "./dist/loader.js"
     },
     "./RichText.astro": "./components/RichText.astro",
+    "./ComponentList.astro": "./components/ComponentList.astro",
+    "./ComponentItem.astro": "./components/ComponentItem.astro",
     "./Image.astro": "./components/Image.astro",
     "./PageTemplate.astro": "./components/PageTemplate.astro",
     "./AroniaPreview.astro": "./components/AroniaPreview.astro",

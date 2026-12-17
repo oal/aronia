@@ -7,8 +7,8 @@ import { alternateLinks, canonicalUrl, jsonLd, type AnyEntry, type BaseOptions, 
 import { PreviewBridge, PreviewProvider } from "@aronia-cms/react";
 import { stegaClean, type PreviewSession } from "@aronia-cms/preview";
 
-export { defineTemplates, Image, PageTemplate, pageHead, PreviewProvider, RichText, stegaClean, stegaDecode, stegaEncode, stegaSplit, useEditable, usePreview } from "@aronia-cms/react";
-export type { Editable, ImageProps, RichTextComponentProps, RichTextComponents, RichTextProps, PageHead, StegaSegment, Template, TemplateHead, TemplateProps, Templates } from "@aronia-cms/react";
+export { ComponentItem, ComponentList, defineTemplates, Image, PageTemplate, pageHead, PreviewProvider, RichText, stegaClean, stegaDecode, stegaEncode, stegaSplit, useEditable, usePreview } from "@aronia-cms/react";
+export type { ComponentItemProps, ComponentListProps, ComponentViewProps, ComponentViews, Edit, Editable, ImageProps, RichTextComponentProps, RichTextComponents, RichTextProps, PageHead, StegaSegment, Template, TemplateHead, TemplateProps, Templates } from "@aronia-cms/react";
 export type { PreviewSession } from "@aronia-cms/preview";
 
 /**

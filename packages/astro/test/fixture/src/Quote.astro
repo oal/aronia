@@ -1,0 +1,10 @@
+---
+// A component's view, in a list, in a field of its own and in rich text.
+import type { ComponentViewProps } from "../../../dist/index.js";
+import type { Quote } from "./model";
+
+type Props = ComponentViewProps<Quote>;
+
+const { fields, componentKey, edit } = Astro.props;
+---
+<q id={componentKey} {...edit("text")}>{fields.text}</q>

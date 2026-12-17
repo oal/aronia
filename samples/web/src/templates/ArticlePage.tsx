@@ -1,10 +1,11 @@
 import { createContext, useContext } from "react";
 import { presetOf, type JsonLdContext, type JsonLdInput } from "@aronia-cms/client";
 import { toPlainText } from "@aronia-cms/richtext";
-import { Image, RichText, stegaClean, useEditable, type RichTextComponentProps, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
+import { ComponentItem, Image, RichText, stegaClean, useEditable, type ComponentViewProps, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
 import { schema, type Article, type Quote, type Schema } from "../aronia.gen";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { FactBox } from "../components/FactBox";
+import { PageLocale } from "../components/locale";
 import { Sections } from "../components/Sections";
 import { AuthorCard, type ArticleDetailsResult } from "../graphql/article";
 import { readFragment } from "../graphql";
@@ -15,18 +16,18 @@ export const ArticleDetailsContext = createContext<ArticleDetailsResult | null>(
 
 export { formatDate };
 
-/** A pull quote embedded in the body: the rich-text field's component registry renders it with its typed fields. */
-function PullQuote({ fields }: RichTextComponentProps<Quote>) {
+/** A pull quote embedded in the body: the rich text renders it with its typed fields. */
+function PullQuote({ fields, edit }: ComponentViewProps<Quote>) {
   return (
     <blockquote className="pull-quote">
-      <p>{fields.text}</p>
-      {fields.attribution !== null && <footer>{fields.attribution}</footer>}
+      <p {...edit("text")}>{fields.text}</p>
+      {fields.attribution !== null && <footer {...edit("attribution")}>{fields.attribution}</footer>}
     </blockquote>
   );
 }
 
 export function ArticlePage({ entry, page }: TemplateProps<Schema, "article">) {
-  const { heading, summary, publishedOn, kind, body, author, hero, tags, sections, factBox } = entry.fields;
+  const { heading, summary, publishedOn, kind, body, author, hero, tags, factBox } = entry.fields;
   const editable = useEditable();
   const words = wordsOf(entry.locale);
   // From GraphQL: the author whole (the resolve's stub has only its title) and each tag's label.
@@ -54,11 +55,13 @@ export function ArticlePage({ entry, page }: TemplateProps<Schema, "article">) {
       )}
       <div className={factBox !== null ? "article-layout has-aside" : "article-layout"}>
         <div className="body prose" {...editable(entry, "body")}>
-          <RichText value={body} components={{ quote: PullQuote }} />
+          <RichText value={body} of={entry} field="body" components={{ quote: PullQuote }} />
         </div>
-        {factBox !== null && <FactBox entry={entry} box={factBox} />}
+        <PageLocale value={entry.locale}>
+          <ComponentItem value={factBox} of={entry} field="factBox" components={{ factBox: FactBox }} />
+        </PageLocale>
       </div>
-      <Sections entry={entry} sections={sections} />
+      <Sections entry={entry} />
       <footer className="article-footer">
         {(graphqlTags ?? tags).length > 0 && (
           <ul className="tags" aria-label={words.tags}>

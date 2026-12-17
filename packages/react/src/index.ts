@@ -1,5 +1,7 @@
 export { RichText } from "./RichText.js";
 export type { RichTextComponentProps, RichTextComponents, RichTextMarks, RichTextNodes, RichTextProps } from "./RichText.js";
+export { ComponentItem, ComponentList } from "./components.js";
+export type { ComponentItemProps, ComponentListProps, ComponentViews } from "./components.js";
 export { Image } from "./Image.js";
 export type { ImageProps } from "./Image.js";
 export { PreviewBridge, PreviewProvider, useEditable, usePreview } from "./preview.js";
@@ -8,3 +10,4 @@ export { defineTemplates, PageTemplate, pageHead } from "./templates.js";
 export type { PageHead, Template, TemplateHead, TemplateProps, Templates } from "./templates.js";
 export { stegaClean, stegaDecode, stegaEncode, stegaSplit } from "@aronia-cms/preview";
 export type { StegaSegment } from "@aronia-cms/preview";
+export type { ComponentViewProps, Edit } from "@aronia-cms/preview";
