@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.AspNetCore;
+using Aronia.Media.NetVips;
 using Aronia.Operations;
 using Aronia.Operations.Access;
 using Aronia.Operations.Entries;
@@ -59,11 +60,11 @@ public sealed class WebhookFieldRuleTests
             ["Aronia:Access:Roles:hooks:1"] = "webhooks.manage",
         });
 
-    private static async Task<string> WebhookAsync(HttpClient client, string type, string? select = null)
+    private static async Task<string> WebhookAsync(HttpClient client, string type, string? select = null, string url = "http://127.0.0.1:9/hook")
     {
         var body = new JsonObject
         {
-            ["name"] = $"{type} {Guid.NewGuid():N}", ["url"] = "http://127.0.0.1:9/hook", ["events"] = new JsonArray("entry.published"), ["types"] = new JsonArray(type), ["include"] = "document",
+            ["name"] = $"{type} {Guid.NewGuid():N}", ["url"] = url, ["events"] = new JsonArray("entry.published"), ["types"] = new JsonArray(type), ["include"] = "document",
         };
         if (select is not null)
         {
@@ -128,7 +129,7 @@ public sealed class WebhookFieldRuleTests
         await host.PublishAsync(Guid.Parse(root));
         (await host.Authoring.PatchJson($"entries/{page}", new JsonObject
         {
-            ["set"] = new JsonObject { ["content"] = Content("line") },
+            ["set"] = new JsonObject { ["content"] = Content("line"), ["heading"] = "Home again" },
         })).Expect(HttpStatusCode.OK);
         await host.PublishAsync(Guid.Parse(page));
 
@@ -171,6 +172,108 @@ public sealed class WebhookFieldRuleTests
         var sold = (await BodiesAsync(host, viewer, category, 1))[0];
         Assert.Equal("Jar", (string?)sold["sys"]!["title"]);
         Assert.DoesNotContain("ruled", sold.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("alt")]
+    [InlineData("blob")]
+    public async Task An_asset_stubs_values_follow_the_rules_of_the_fields_they_come_from(string ruled)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, Skip);
+        var blobs = Directory.CreateTempSubdirectory("aronia-stubs-").FullName;
+        try
+        {
+            await using var receiver = await FakeReceiver.StartAsync();
+            await using var first = await AroniaTestHost.StartAsync<Versioned>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(blobs).UseNetVips(),
+                configuration: new Dictionary<string, string?>
+                {
+                    [$"Aronia:Access:Grants:{Ola}:Roles:0"] = "hooks", ["Aronia:Access:Roles:hooks:0"] = "content.read", ["Aronia:Access:Roles:hooks:1"] = "webhooks.manage",
+                });
+            await using var host = await Versioned.StartAsync(first, "sha256:ruled", manifest => Rule(Field(manifest, "image", ruled)));
+            using var reader = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Ola, Ola, ["admin"], Ct));
+            var webhook = await WebhookAsync(reader, "author", "*,portrait:card", receiver.Url("reader"));
+            var whole = await WebhookAsync(host.Authoring, "author", "*,portrait:card", receiver.Url("whole"));
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+
+            var sha = (string)(await MediaTests.UploadAsync(host, MediaTests.Jpeg(40, 30), "ruled-file.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!["sha256"]!;
+            var asset = await Entries.CreateAndPublishAsync(host, new JsonObject
+            {
+                ["type"] = "image",
+                ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha, ["focalPoint"] = new JsonObject { ["x"] = 0.25, ["y"] = 0.5 } }, ["alt"] = "A lake" },
+            });
+            await Entries.CreateAndPublishAsync(host, Entries.Author("Kari").Also(a => a["fields"]!["portrait"] = asset));
+            await BodiesAsync(host, host.Authoring, webhook, 1);
+            await BodiesAsync(host, host.Authoring, whole, 1);
+            await host.Services.GetRequiredService<WebhookSender>().RunAsync(Ct);
+
+            JsonObject Sent(string path) => Json(receiver.Requests.Single(r => r.Path == "/" + path).Body)["data"]!["document"]!["body"]!["fields"]!["portrait"]!.AsObject();
+            string[] file = ["url", "mediaType", "width", "height", "focalPoint", "presets"];
+            var full = Sent("whole");
+            Assert.Equal("A lake", (string?)full["alt"]);
+            Assert.Equal("A lake", (string?)full["sys"]!["title"]);
+            Assert.All(file, name => Assert.NotNull(full[name]));
+
+            var stub = Sent("reader");
+            Assert.Equal(asset, (string?)stub["id"]);
+            Assert.Null(stub["sys"]!["title"]);
+            Assert.Equal(ruled == "alt" ? null : "A lake", (string?)stub["alt"]);
+            Assert.All(file, name => Assert.Equal(ruled == "blob", stub[name] is null));
+        }
+        finally
+        {
+            Directory.Delete(blobs, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Each_attempt_to_send_a_document_goes_by_its_readers_rights_at_that_time()
+    {
+        await using var receiver = await FakeReceiver.StartAsync();
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), configuration: new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:hooks:0"] = "content.read", ["Aronia:Access:Roles:hooks:1"] = "webhooks.manage", ["Aronia:Access:Roles:hooks:2"] = "SeoPermission",
+        });
+        var service = (await host.Authoring.PostJson("tokens", new JsonObject
+        {
+            ["kind"] = "service", ["name"] = "Hooks", ["roles"] = new JsonArray("hooks"), ["scopes"] = new JsonArray("admin", "content:read"),
+        })).Expect(HttpStatusCode.Created).Json;
+        using var hooks = host.CreateAuthoringClient((string)service["secret"]!);
+        var webhook = await WebhookAsync(hooks, "article", "heading,seo", receiver.Url());
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        await Entries.CreateAndPublishAsync(host, Entries.Article("root", "Root", author, extra: new JsonObject { ["seo"] = new JsonObject { ["title"] = "Search title" } }));
+        await BodiesAsync(host, host.Authoring, webhook, 1);
+
+        async Task<JsonObject> SentAsync(AroniaTestHost from)
+        {
+            await from.Services.GetRequiredService<WebhookSender>().RunAsync(Ct);
+            Assert.True(receiver.Requests.TryDequeue(out var sent), "it is sent");
+            Assert.Empty(receiver.Requests);
+            return (JsonObject)Json(sent.Body)["data"]!;
+        }
+
+        receiver.Status = 500;
+        Assert.Equal("Search title", (string?)(await SentAsync(host))["document"]!["body"]!["fields"]!["seo"]!["title"]);
+
+        // The sender's own retry, once the role has lost the field's permission.
+        await using var restarted = await host.RestartAsync(new Dictionary<string, string?> { ["Aronia:Access:Roles:hooks:2"] = "content.read" });
+        restarted.Clock.Advance(TimeSpan.FromMinutes(2));
+        var retried = (JsonObject)(await SentAsync(restarted))["document"]!["body"]!["fields"]!;
+        Assert.Equal("Root", (string?)retried["heading"]);
+        Assert.False(retried.ContainsKey("seo"));
+
+        // Sent again by hand.
+        receiver.Status = 204;
+        var delivery = (string)(await restarted.Authoring.GetJson($"webhooks/{webhook}/deliveries")).Expect(HttpStatusCode.OK).Json["items"]![0]!["id"]!;
+        (await restarted.Authoring.PostJson($"webhooks/deliveries/{delivery}/redeliver")).Expect(HttpStatusCode.OK);
+        Assert.False((await SentAsync(restarted))["document"]!["body"]!["fields"]!.AsObject().ContainsKey("seo"));
+
+        // A reader who can't act reads nothing.
+        (await restarted.Authoring.PostJson($"tokens/{service["token"]!["id"]}/revoke")).Expect(HttpStatusCode.OK);
+        (await restarted.Authoring.PostJson($"webhooks/deliveries/{delivery}/redeliver")).Expect(HttpStatusCode.OK);
+        var without = await SentAsync(restarted);
+        Assert.Null(without["document"]);
+        Assert.Equal(WebhookDocuments.Withheld, (string?)without["documentReason"]);
     }
 
     [Fact]

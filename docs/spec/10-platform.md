@@ -47,7 +47,9 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   the part, version, number, reason and note; the autosave history writes no event), `changeset.created`, `changeset.updated`,
   `changeset.entryAdded`, `changeset.entryRemoved`, `changeset.changeAdded`, `changeset.scheduled`,
   `changeset.unscheduled`, `changeset.published` (every entry it changed; the cache tags of the whole publish),
-  `changeset.failed` (a scheduled publish that couldn't run: the problem's code, reason and detail),
+  `changeset.failed` (a scheduled publish that couldn't run: the problem's code and reason, and its `places`, up to 100
+  of its errors' `pointer`, `code`, `entry` and `locale`; the problem's words, which may quote a value, are the changeset's
+  `failure` in `changesets.get`, and a message made from an event an earlier version wrote with a `detail` goes without it),
   `changeset.abandoned`, `schema.applied` (the revision, its steps, and the cache tags of anchors the plan moved) and
   `operation.refused`. *M11-C2*: an agent's changeset has an empty title (each surface names it), so the changeset
   events (`changeset.created`, `updated`, `scheduled`, `unscheduled`, `abandoned`, `published`, `failed`,
@@ -238,7 +240,9 @@ As built (M18-B):
   permissions in the codebase are edit permissions (`[RequiresPermission<T>]`); there are no read-side site or type
   grants yet. So the closest rule: a field whose permission the reader lacks is left out of the body (at any depth of
   the body's documents: in components, plain objects and lists of them, rich text and expanded references, under the field's
-  key or an earlier or newer one that isn't another field's own, with the title and URL it gives); a `where` naming such a field by any of these, a reader without `content.read`,
+  key or an earlier or newer one that isn't another field's own, with the title and URL it gives, and the values an asset's
+  reference stub takes from its fields, null: `alt` from its alt text field, and `url`, `mediaType`, `width`, `height`, `focalPoint`,
+  `placeholder` and `presets` from its file, whose name may be its title); a `where` naming such a field by any of these, a reader without `content.read`,
   or a reader who can't act any more (a revoked token, a deleted or disabled user) withholds the document
   (`documentWithheld`; the event still goes out, ids only) and sets the webhook's `documentWarning` (with
   `documentWarningAt`) until documents are read again. Reading drafts needs `content.read` as reading published
@@ -271,7 +275,11 @@ As built (M18-B):
   delivery read by the previous reader; the sender checks each claimed delivery's reader against the webhook's current
   one (`WebhookDocuments.CurrentReaderKey`: none without `include`, the system for a webhook from configuration, else its
   reader) and withholds a document read by another before it posts, in the claim's transaction. A document with no
-  recorded reader (stored before readers were) counts as another's.
+  recorded reader (stored before readers were) counts as another's. Each attempt to send a document (the sender's retries
+  and a redelivery alike) goes by its reader's rights at that time, read once per webhook for the claimed deliveries in the
+  claim's transaction: a field they have lost the permission for is stripped from what is sent (the stored delivery keeps it,
+  shown only as above), and a reader who reads nothing now (one who can't act any more, without `content.read`, or whose
+  webhook's `where` names a field they may not see) gets no document (`document: null`, `documentWithheld`, stored so).
   Retention keeps a revoked OAuth token's row while a webhook's reader names it (`PruneOAuthTokensSql`), so the recheck
   keeps refusing it. Events of an entry whose row is gone by dispatch (a created entry removed, its changeset abandoned)
   go out with ids only and `documentGone`; the webhook's `types` and `sites` filters use what the batch's events say of

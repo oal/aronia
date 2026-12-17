@@ -61,7 +61,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   it `assistant.use`, `Actor.AssistantClient` with `Actor.Assistant` (a flag only the assistant's own actor sets, never a
   token's name; tests mark one with `TransformActors`; the person's own leases don't count against it, `EditLeases.Own`),
   `Actor.WithholdsPersonalData` (`EntryLoader.Withhold`, also run by the executor on every result, replay and
-  thrown problem: a new result type that carries field values gets a case there and a line in `WithheldResultTests`, which also runs every operation over an entry with such a value), `Actor.ConfinedTo` (the one changeset the
+  thrown problem: a new result type that carries field values, or text from an exception or a receiver, gets a case there and a line in `WithheldResultTests`, which also runs every operation over an entry with such a value and one of each listed type through it), `Actor.ConfinedTo` (the one changeset the
   assistant's writes may touch; `ChangesetRules.EnsureWithin`, `outsideChangeset`), `changesets.list`'s `authorClient`, `AssistantRules` and the
   `assistant` rate policy (`AssistantCoreTests`; the property suite's `assistantWriter`). The package is `Aronia.Assistant`
   (`AddAssistant()`): `AssistantEndpoints` with the turn at `POST /api/authoring/v1/assistant/turns`, `AssistantTurn`'s loop,
@@ -563,7 +563,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   loop. A webhook's reader is a stored actor rechecked per batch (`StoredActors.RecheckAsync`); fields whose
   `[RequiresPermission]` it lacks are stripped from bodies (`DocumentGate`, by the type of each object and by every key a
   field is read from, `FieldSchema.IsReadFrom`; `WebhookFieldRuleTests`), and anything that withholds the document still delivers
-  the event with ids only. Tests: `WebhookDocumentTests` (deliveries read through `webhooks/{id}/deliveries?payloads=true`
+  the event with ids only. Each send strips a document again by its reader's rights then (`WebhookDocumentReader.AsReadNowAsync`, in the
+  sender's claim, once per webhook), retries and redeliveries included. Tests: `WebhookDocumentTests` (deliveries read through `webhooks/{id}/deliveries?payloads=true`
   after running `WebhookDispatcher.RunAsync`; advance the fake clock after setup, since a webhook gets events at its
   own creation instant).
 - If `dotnet test Aronia.slnx` hangs at the end on such a setup, MSBuild nodes it left behind (orphaned, parent

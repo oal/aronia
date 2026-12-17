@@ -2,6 +2,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Aronia.Content;
+using Aronia.Events;
+using Aronia.Jobs;
 using Aronia.Json;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Runs;
@@ -81,11 +83,22 @@ internal static partial class EntryLoader
             ChangesetValidation validation => validation.Problem is { } problem ? validation with { Problem = Withhold(actor, schema, problem) } : validation,
             ChangesetPublishResult published => published with { Changeset = Changeset(published.Changeset), Warnings = WithholdWarnings(schema, null, published.Warnings) },
             ChangesetScheduleResult scheduled => scheduled with { Changeset = Changeset(scheduled.Changeset), Warnings = WithholdWarnings(schema, null, scheduled.Warnings) },
-            PlanApplyResult plan => plan with { Run = plan.Run is { } run ? Run(run) : null, Warnings = WithholdWarnings(schema, null, plan.Warnings) },
+            PlanApplyResult plan => plan with
+            {
+                Run = plan.Run is { } run ? Run(run) : null,
+                Warnings = WithholdWarnings(schema, null, plan.Warnings),
+                Skipped = [.. plan.Skipped.Select(s => s with { Reason = WithheldText })],
+            },
             RunView run => Run(run),
             RunList runs => runs with { Items = [.. runs.Items.Select(Run)] },
             SyncResult sync => sync with { Conflicts = [.. sync.Conflicts.Select(Conflict)] },
             DeliveryView delivery => Delivery(delivery),
+            HandlerList handlers => handlers with { Items = [.. handlers.Items.Select(h => h with { WaitingOn = h.WaitingOn is { } waiting ? Failure(waiting) : null })] },
+            HandlerFailureList failures => failures with { Items = [.. failures.Items.Select(Failure)] },
+            HandlerSkipResult skipped => skipped with { Skipped = Failure(skipped.Skipped) },
+            JobRunView run => JobRun(run),
+            JobList jobs => jobs with { Items = [.. jobs.Items.Select(Job)] },
+            JobDetail job => job with { Job = Job(job.Job), Runs = [.. job.Runs.Select(JobRun)] },
             DeliveryList deliveries => deliveries with { Items = [.. deliveries.Items.Select(Delivery)] },
             _ => result,
         };
@@ -136,19 +149,36 @@ internal static partial class EntryLoader
 
         RunView Run(RunView run) => run with { Problem = StoredProblem(run.Problem), Result = StoredWarnings(run.Result) };
 
-        JsonObject? StoredProblem(JsonObject? stored) => stored?.Deserialize(AroniaJson.Context.Problem) is { } problem
-            ? (JsonObject)JsonSerializer.SerializeToNode(Withhold(actor, schema, problem), AroniaJson.Context.Problem)!
-            : null;
+        // Stored as a whole problem, or as a code, a title and perhaps a detail alone, which name no field.
+        JsonObject? StoredProblem(JsonObject? stored)
+        {
+            if (stored is null || (stored["errors"] is not JsonArray && stored["extensions"] is not JsonObject))
+            {
+                return stored;
+            }
+            var whole = (JsonObject)stored.DeepClone();
+            whole["errors"] ??= new JsonArray();
+            whole["title"] ??= "";
+            if (Text(whole["code"]) == ProblemCode.Internal.WireName() && whole["detail"] is not null)
+            {
+                whole["detail"] = WithheldText; // an exception's
+            }
+            return (JsonObject)JsonSerializer.SerializeToNode(Withhold(actor, schema, whole.Deserialize(AroniaJson.Context.Problem)!), AroniaJson.Context.Problem)!;
+        }
 
         // A run's result is its operation's, kept as JSON: a plan's, whose warnings may name values.
         JsonNode? StoredWarnings(JsonNode? stored)
         {
-            if (stored is not JsonObject || stored["warnings"] is not JsonArray)
+            if (stored is not JsonObject)
             {
                 return stored;
             }
             var shown = (JsonObject)stored.DeepClone();
-            foreach (var warning in shown["warnings"]!.AsArray().OfType<JsonObject>())
+            foreach (var skipped in (shown["skipped"] as JsonArray ?? []).OfType<JsonObject>())
+            {
+                skipped["reason"] = WithheldText;
+            }
+            foreach (var warning in (shown["warnings"] as JsonArray ?? []).OfType<JsonObject>())
             {
                 if (Text(warning["path"]) is { } path && Text(warning["message"]) is { } message && PersonalKey(schema, null, path) is { } key && NamesValue(message))
                 {
@@ -163,18 +193,21 @@ internal static partial class EntryLoader
             ? conflict with { Detail = "It can't be published here as it is. The details are withheld: the entry holds personal data." }
             : conflict;
 
-        // A failed changeset's event says why in words too.
-        DeliveryView Delivery(DeliveryView delivery)
-        {
-            if (delivery.Payload?["data"] is not JsonObject data || data["detail"] is null)
-            {
-                return delivery;
-            }
-            var payload = (JsonObject)delivery.Payload.DeepClone();
-            payload["data"]!["detail"] = "Withheld: read the changeset for its failure.";
-            return delivery with { Payload = payload };
-        }
+        // What a receiver answered may repeat what it was sent.
+        static DeliveryView Delivery(DeliveryView delivery) => delivery.LastResponse is null ? delivery : delivery with { LastResponse = WithheldText };
+
+        static HandlerFailureView Failure(HandlerFailureView failure) => failure with { Error = WithheldText };
+
+        static JobView Job(JobView job) => job.LastRun is { } last ? job with { LastRun = JobRun(last) } : job;
+
+        static JobRunView JobRun(JobRunView run) => run.Error is null ? run : run with { Error = WithheldText };
     }
+
+    /// <summary>
+    /// Instead of text that isn't the core's own: an exception's (a handler's, a job's, a value the code's type can't hold)
+    /// or a receiver's answer, which may repeat any value and names no field to go by.
+    /// </summary>
+    internal const string WithheldText = "Withheld: the text may name personal data.";
 
     /// <summary>
     /// A problem as an actor that withholds personal data gets it: a conflict's <c>current</c> and <c>yours</c> are null with

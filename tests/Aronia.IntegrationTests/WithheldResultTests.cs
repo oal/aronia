@@ -4,10 +4,15 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Content;
+using Aronia.Events;
 using Aronia.Operations;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
+using Aronia.Operations.Runs;
+using Aronia.Plans;
 using Aronia.Problems;
+using Aronia.Schema;
+using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -188,6 +193,7 @@ public sealed class WithheldResultTests
     {
         "EntryView", "EntryWriteResult", "ComponentResult", "VersionView", "EntryDiff", "DraftDiscardResult", "ChangesetView", "ChangesetDiff",
         "ChangesetValidation", "ChangesetPublishResult", "ChangesetScheduleResult", "PlanApplyResult", "RunView", "RunList", "SyncResult", "DeliveryView", "DeliveryList",
+        "HandlerList", "HandlerFailureList", "HandlerSkipResult", "JobDetail", "JobList", "JobRunView",
     };
 
     /// <summary>The result types that carry JSON or warnings of something else, or withhold where they are made.</summary>
@@ -197,9 +203,6 @@ public sealed class WithheldResultTests
         ["EntryEventList"] = "events carry keys and ids, never field values",
         ["EnvironmentView"] = "the host's own state",
         ["SystemStatus"] = "the host's own state",
-        ["JobDetail"] = "a job's input and output",
-        ["JobList"] = "a job's input and output",
-        ["JobRunView"] = "a job's input and output",
         ["PasskeyCreationOptions"] = "the browser's passkey options",
         ["SchemaResult"] = "the model",
         ["WebhookCreated"] = "a webhook's settings",
@@ -220,11 +223,137 @@ public sealed class WithheldResultTests
         Assert.True(gone.Length == 0, $"Listed, but no result carries values through them: {gone}");
     }
 
+    /// <summary>One of each listed type, with a marked value wherever the type has room for one, so a type without its case fails here.</summary>
+    [Fact]
+    public async Task Each_listed_result_type_is_returned_without_the_values_it_carries()
+    {
+        await using var host = await StartAsync();
+        var schema = host.Services.GetRequiredService<SchemaRegistry>().Schema;
+        var operations = host.Services.GetRequiredService<OperationCatalog>().Operations.Where(o => Withheld.Contains(o.ResultType.Name)).DistinctBy(o => o.ResultType).ToList();
+        Assert.Equal(Withheld.Order(StringComparer.Ordinal), operations.Select(o => o.ResultType.Name).Order(StringComparer.Ordinal));
+
+        Assert.All(operations, operation =>
+        {
+            var result = Make(operation.ResultType, operation.ResultType, "", 0);
+            Assert.Contains(Mark, Text(host, operation, result), StringComparison.Ordinal);
+            var shown = EntryLoader.Withhold(Withholding, schema, result);
+            Assert.DoesNotContain(Mark, Text(host, operation, shown), StringComparison.Ordinal);
+            Assert.Equal(Text(host, operation, shown), Text(host, operation, EntryLoader.Withhold(Withholding, schema, shown)));
+            Assert.Same(result, EntryLoader.Withhold(Person, schema, result));
+        });
+    }
+
+    private const string Refusal = $"'email' is \"kari@{Mark}\", like another entry";
+
+    private static JsonObject StoredProblem() => new()
+    {
+        ["code"] = "validation", ["reason"] = "fieldInvalid", ["title"] = "It can't be published", ["detail"] = Refusal,
+        ["errors"] = new JsonArray(new JsonObject { ["pointer"] = "/fields/email", ["code"] = "notUnique", ["message"] = Refusal }),
+    };
+
+    /// <summary>A value of a type with every property set: the author's email and text that names it where values and messages go.</summary>
+    private static object? Make(Type type, Type owner, string name, int depth)
+    {
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        if (type == typeof(string))
+        {
+            return name switch
+            {
+                "Message" or "Detail" or "Error" or "LastResponse" => Refusal,
+                "Reason" when owner == typeof(PlanSkipped) => Refusal,
+                "Reason" when owner == typeof(Sync.SyncConflict) => "invalid",
+                "Type" or "EntryType" => "author",
+                "Path" => owner == typeof(FieldChange) ? "email" : "/fields/email",
+                _ => "x",
+            };
+        }
+        if (type == typeof(Problem))
+        {
+            return StoredProblem().Deserialize(Json.AroniaJsonContext.Default.Problem);
+        }
+        if (typeof(JsonNode).IsAssignableFrom(type))
+        {
+            return name switch
+            {
+                "Conflicts" => new JsonArray(new JsonObject { ["field"] = "email", ["theirs"] = $"theirs@{Mark}", ["mine"] = $"mine@{Mark}" }),
+                "Fields" => new JsonObject { ["name"] = "Kari", ["email"] = $"kari@{Mark}" },
+                "Input" when owner == typeof(UndoCall) => new JsonObject { ["set"] = new JsonObject { ["name"] = "Kari", ["email"] = $"kari@{Mark}" } },
+                "Before" or "After" => JsonValue.Create($"kari@{Mark}"),
+                "Problem" or "Failure" => StoredProblem(),
+                "Result" when owner == typeof(RunView) => new JsonObject
+                {
+                    ["warnings"] = new JsonArray(new JsonObject { ["code"] = "fieldInvalid", ["path"] = "/fields/email", ["message"] = Refusal }),
+                    ["skipped"] = new JsonArray(new JsonObject { ["reason"] = Refusal }),
+                },
+                _ => type == typeof(JsonArray) ? new JsonArray() : new JsonObject(),
+            };
+        }
+        if (type.IsEnum || type.IsValueType)
+        {
+            return Activator.CreateInstance(type);
+        }
+        if (typeof(IEnumerable).IsAssignableFrom(type))
+        {
+            var items = type.IsArray ? [type.GetElementType()!] : type.GetGenericArguments();
+            if (items.Length != 1)
+            {
+                return Activator.CreateInstance(type.IsInterface ? typeof(Dictionary<,>).MakeGenericType(items) : type);
+            }
+            var one = depth < 8 ? Make(items[0], owner, name, depth + 1) : null;
+            var list = Array.CreateInstance(items[0], one is null ? 0 : 1);
+            if (one is not null)
+            {
+                list.SetValue(one, 0);
+            }
+            return list;
+        }
+        if (depth >= 8)
+        {
+            return null;
+        }
+        var constructor = type.GetConstructors().Where(c => c.GetParameters() is not [var only] || only.ParameterType != type).MaxBy(c => c.GetParameters().Length)!;
+        var made = constructor.Invoke([.. constructor.GetParameters().Select(p => Make(p.ParameterType, type, p.Name!, depth + 1))]);
+        foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.CanWrite && !constructor.GetParameters().Any(c => c.Name == p.Name)))
+        {
+            property.SetValue(made, Make(property.PropertyType, type, property.Name, depth + 1));
+        }
+        return made;
+    }
+
+    /// <summary>A run that stopped on something unexpected keeps a code, a title and perhaps a detail, and no errors.</summary>
+    [Fact]
+    public async Task A_runs_problem_of_a_code_and_a_title_is_read_as_it_is()
+    {
+        await using var host = await StartAsync();
+        var now = host.Clock.GetUtcNow();
+        var stopped = new JsonObject { ["code"] = "internal", ["title"] = "Something went wrong", ["detail"] = "An unexpected error stopped the run." };
+        var unknown = new RunRow(Guid.CreateVersion7(now), "example.none", Person, RunStates.Queued, [], [], [], null, null, false, 0, null, now, now, null);
+        var failed = unknown with { Id = Guid.CreateVersion7(now), State = RunStates.Failed, Problem = stopped, FinishedAt = now };
+        await using (var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            await session.Operations.InsertRunAsync(unknown, Ct);
+            await session.Operations.InsertRunAsync(failed, Ct);
+            await session.CommitAsync(Ct);
+        }
+        await host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(Ct);
+
+        var listed = (await host.Executor.ExecuteAsync(new ListRuns(), new ExecutionOptions(Withholding), Ct)).Items;
+        Assert.Equal(2, listed.Count);
+        foreach (var run in listed)
+        {
+            var own = await host.Executor.ExecuteAsync(new GetRun { Run = run.Id }, new ExecutionOptions(Person), Ct);
+            var read = await host.Executor.ExecuteAsync(new GetRun { Run = run.Id }, new ExecutionOptions(Withholding), Ct);
+            Assert.Equal("internal", (string?)own.Problem!["code"]);
+            Assert.False(own.Problem.ContainsKey("errors"));
+            Assert.All([read, run], r => Assert.True(JsonNode.DeepEquals(own.Problem, r.Problem), r.Problem?.ToJsonString()));
+        }
+    }
+
     private static bool Carries(Type type, HashSet<Type> seen)
     {
         type = Nullable.GetUnderlyingType(type) ?? type;
         if (typeof(JsonNode).IsAssignableFrom(type) || type == typeof(JsonElement) || type == typeof(Problem) || type == typeof(FieldChange) || type == typeof(WriteWarning)
-            || type == typeof(Sync.SyncConflict))
+            || type == typeof(Sync.SyncConflict) || type == typeof(PlanSkipped) || type == typeof(HandlerFailureView))
         {
             return true;
         }

@@ -198,7 +198,8 @@ public static class WebhookDocuments
 
     /// <summary>
     /// Removes what the reader may not see from a document and every document in it (expanded references and reference
-    /// stubs), at any depth: gated fields, and the <c>sys</c> values and links' URLs derived from them (nulled). A document
+    /// stubs), at any depth: gated fields, and what is derived from them: <c>sys</c> values, links' URLs and an asset stub's
+    /// values (nulled). A document
     /// whose personal data is left out names it in <c>withheld</c>, as an entry read does.
     /// </summary>
     internal static void Strip(JsonNode? node, DocumentGate gate)
@@ -239,6 +240,17 @@ public static class WebhookDocuments
                         if (sys.ContainsKey("alternates"))
                         {
                             sys["alternates"] = new JsonObject();
+                        }
+                    }
+                }
+                if (type?.Manifest.AssetKind is not null)
+                {
+                    // An asset's stub has values of its fields beside sys (a document has none there).
+                    foreach (var (field, values) in DocumentGate.StubValues)
+                    {
+                        foreach (var name in gate.HidesKey(type, field) ? values.Where(o.ContainsKey) : [])
+                        {
+                            o[name] = null;
                         }
                     }
                 }
@@ -325,6 +337,7 @@ public static class WebhookDocuments
     internal static JsonObject ForViewer(JsonObject payload, SchemaView view, Actor viewer)
     {
         var copy = (JsonObject)payload.DeepClone();
+        WebhookPayloads.DropProblemText(copy);
         if (copy["data"] is not JsonObject data || data["document"] is not JsonObject)
         {
             return copy;
@@ -335,12 +348,19 @@ public static class WebhookDocuments
             data["documentReason"] = Withheld;
             return copy;
         }
-        foreach (var schema in new[] { view.Schema, view.StoredSchema }.Distinct())
+        foreach (var gate in GatesOf(view, viewer))
         {
-            Strip(data["document"]!["body"], GatedFields(schema, viewer));
+            Strip(data["document"]!["body"], gate);
         }
         return copy;
     }
+
+    /// <summary>
+    /// What a reader may not see of a stored document: by this host's model and, on a host with an older one, by the applied
+    /// model too, since a host on that one may have read it.
+    /// </summary>
+    internal static IReadOnlyList<DocumentGate> GatesOf(SchemaView view, Actor reader) =>
+        [.. new[] { view.Schema, view.StoredSchema }.Distinct().Select(s => GatedFields(s, reader))];
 }
 
 /// <summary>What a reader may not see of documents: fields, and the types whose title or URL comes from one (<see cref="WebhookDocuments.GatedFields"/>).</summary>
@@ -364,7 +384,8 @@ internal sealed class DocumentGate
         foreach (var type in schema!.Types)
         {
             bool Gated(string? key) => key is not null && type.FindField(key) is { } field && Hides(field);
-            if (Gated(type.TitleField))
+            // An asset without a title goes by its file's name.
+            if (type.TitleFields.Any(Gated) || (type.Manifest.AssetKind is not null && type.Fields.Any(f => f.Kind == FieldKind.Blob && Hides(f))))
             {
                 _titles.Add(type.Key);
             }
@@ -390,6 +411,13 @@ internal sealed class DocumentGate
 
     /// <summary>Whether the field is left out as personal data.</summary>
     public bool Withholds(FieldSchema field) => _reader is { WithholdsPersonalData: true } && field.PersonalData;
+
+    /// <summary>The values an asset's stub takes from the asset's fields, by field (<c>ReferenceExpander</c>'s stub, and the presets a selection adds).</summary>
+    public static IReadOnlyList<(string Field, string[] Values)> StubValues { get; } =
+        [("alt", ["alt"]), ("blob", ["url", "mediaType", "width", "height", "focalPoint", "placeholder", "presets"])];
+
+    /// <summary>Whether a value stored under <paramref name="key"/> is of a field the reader may not see.</summary>
+    public bool HidesKey(ContentTypeSchema type, string key) => type.Fields.Any(f => Hides(f) && f.IsReadFrom(key, type));
 
     public bool HidesTitle(ContentTypeSchema type) => _titles.Contains(type.Key);
 
@@ -589,6 +617,50 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
             }
         }
         return (deliveries, warnings);
+    }
+
+    /// <summary>
+    /// Claimed deliveries as their webhooks' readers may read them now, for each attempt to send one (a retry and a redelivery
+    /// included): a document goes without what its reader may not see any more, and without the document
+    /// (<c>documentWithheld</c>) when the reader reads nothing, as at dispatch. The rights are read once per webhook. The stored
+    /// payload keeps what the reader lost a field's permission for; a withheld document is gone from it.
+    /// </summary>
+    public async ValueTask<IReadOnlyList<DeliveryRow>> AsReadNowAsync(IStorageSession session, IReadOnlyDictionary<Guid, WebhookRow> webhooks, IReadOnlyList<DeliveryRow> claimed, CancellationToken ct)
+    {
+        var view = engine.View;
+        var readers = new Dictionary<Guid, (bool Reads, IReadOnlyList<DocumentGate> Gates)>();
+        var result = new List<DeliveryRow>(claimed.Count);
+        foreach (var delivery in claimed)
+        {
+            if (delivery.Payload["data"]?["document"] is not JsonObject || !webhooks.TryGetValue(delivery.WebhookId, out var webhook))
+            {
+                result.Add(delivery);
+                continue;
+            }
+            if (!readers.TryGetValue(webhook.Id, out var reader))
+            {
+                var actor = (await ReaderAsync(session, view.ReadSchema, webhook, ct).ConfigureAwait(false)).Actor;
+                readers[webhook.Id] = reader = (actor is not null, actor is null ? [] : [.. WebhookDocuments.GatesOf(view, actor).Where(g => !g.IsOpen)]);
+            }
+            if (!reader.Reads)
+            {
+                await session.Platform.WithholdDeliveryDocumentsAsync(webhook.Id, delivery.Id, null, ct).ConfigureAwait(false);
+                result.Add(await session.Platform.GetDeliveryAsync(delivery.Id, ct).ConfigureAwait(false) ?? delivery);
+                continue;
+            }
+            if (reader.Gates.Count == 0)
+            {
+                result.Add(delivery);
+                continue;
+            }
+            var payload = (JsonObject)delivery.Payload.DeepClone();
+            foreach (var gate in reader.Gates)
+            {
+                WebhookDocuments.Strip(payload["data"]!["document"]!["body"], gate);
+            }
+            result.Add(delivery with { Payload = payload });
+        }
+        return result;
     }
 
     /// <summary>Whether the public reads the event's entry now (its effective visibility as dispatched; unknown is no).</summary>
