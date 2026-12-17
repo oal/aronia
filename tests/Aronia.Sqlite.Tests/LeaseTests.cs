@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Aronia.Jobs;
 using Aronia.Operations;
@@ -13,6 +14,7 @@ public sealed class LeaseTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    private readonly JobLog _log = new();
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2027, 3, 1, 12, 0, 0, TimeSpan.Zero));
 
     /// <summary>Runs work in a flow of its own, as a worker does, and gives it time to come to wait for the writer.</summary>
@@ -61,12 +63,17 @@ public sealed class LeaseTests
         cms.Services.AddSingleton<TimeProvider>(_clock);
         cms.Services.AddSingleton(started ?? new Started());
         cms.AddJob<OpenJob>();
+        cms.Services.AddScoped<Leftover>();
+        cms.AddJob<HeedlessJob>();
+        cms.Services.AddSingleton<ILoggerProvider>(_log);
     }, new Dictionary<string, string?> { ["Aronia:Plans:DryRunStepLimit"] = "3", ["Aronia:Plans:ChunkSize"] = "2" });
 
     /// <summary>How often the job was started, and what ends it.</summary>
     public sealed class Started
     {
         public int Count;
+
+        public bool CleanupFails { get; init; }
 
         public TaskCompletionSource End { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -80,6 +87,59 @@ public sealed class LeaseTests
             Interlocked.Increment(ref started.Count);
             await started.End.Task.WaitAsync(cancellationToken);
             return null;
+        }
+    }
+
+    /// <summary>Works on when it is told to stop, and what it used fails to clean up when asked to.</summary>
+    public sealed class HeedlessJob(Started started, Leftover leftover) : IJob
+    {
+        public static JobDefinition Definition => new("test.heedless", null);
+
+        public async Task<JsonNode?> RunAsync(JobContext context, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref started.Count);
+            await started.End.Task.WaitAsync(Ct);
+            leftover.Fails = started.CleanupFails;
+            return null;
+        }
+    }
+
+    public sealed class Leftover : IDisposable
+    {
+        public bool Fails { get; set; }
+
+        public void Dispose()
+        {
+            if (Fails)
+            {
+                throw new InvalidOperationException("The cleanup failed.");
+            }
+        }
+    }
+
+    /// <summary>The warnings about jobs.</summary>
+    private sealed class JobLog : ILoggerProvider, ILogger
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _lines = new();
+
+        public string[] Lines => [.. _lines];
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel >= LogLevel.Warning && formatter(state, exception) is var line && line.StartsWith("Job ", StringComparison.Ordinal))
+            {
+                _lines.Enqueue(line);
+            }
+        }
+
+        public void Dispose()
+        {
         }
     }
 
@@ -163,6 +223,54 @@ public sealed class LeaseTests
         Assert.Equal((1, 0), (await working.WaitAsync(TimeSpan.FromSeconds(20), Ct), await other.WaitAsync(TimeSpan.FromSeconds(20), Ct)));
         var run = await JobRunAsync(host, queued.Run);
         Assert.Equal((1, 1, succeeds ? JobRunStates.Succeeded : JobRunStates.Queued), (started.Count, run.Attempts, run.State));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_job_that_ends_after_its_run_was_taken_over_leaves_the_outcome_and_says_so_once(bool noticed)
+    {
+        var started = new Started();
+        await using var host = await StartAsync(started);
+        var scheduler = host.Services.GetRequiredService<JobScheduler>();
+        var queued = await host.Services.GetRequiredService<IJobQueue>().QueueAsync<HeedlessJob>(ct: Ct);
+        var working = await ApartAsync(() => scheduler.RunPendingAsync(Ct));
+
+        // Another worker took the run over and recorded its outcome.
+        await using (var session = await host.Storage.BeginAsync(Ct))
+        {
+            Assert.True(await session.Platform.FinishJobRunAsync(queued.Run, 1, JobRunStates.Failed, null, "Theirs.", _clock.GetUtcNow(), null, Ct));
+            await session.CommitAsync(Ct);
+        }
+        if (noticed)
+        {
+            _clock.Advance(scheduler.Options.Lease / 3);
+            for (var i = 0; _log.Lines.Length == 0 && i < 200; i++)
+            {
+                await Task.Delay(50, Ct);
+            }
+            Assert.Single(_log.Lines);
+        }
+        started.End.SetResult();
+        await working.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+
+        var run = await JobRunAsync(host, queued.Run);
+        Assert.Equal((JobRunStates.Failed, "Theirs."), (run.State, run.Error));
+        Assert.Contains("lost its lease", Assert.Single(_log.Lines), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_job_whose_cleanup_fails_stays_a_success()
+    {
+        var started = new Started { CleanupFails = true };
+        started.End.SetResult();
+        await using var host = await StartAsync(started);
+        var queued = await host.Services.GetRequiredService<IJobQueue>().QueueAsync<HeedlessJob>(ct: Ct);
+
+        Assert.Equal(1, await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct));
+
+        Assert.Equal((JobRunStates.Succeeded, 1), ((await JobRunAsync(host, queued.Run)).State, started.Count));
+        Assert.Contains("succeeded, but cleaning up", Assert.Single(_log.Lines), StringComparison.Ordinal);
     }
 
     [Fact]

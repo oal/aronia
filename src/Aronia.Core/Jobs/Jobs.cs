@@ -519,6 +519,7 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
         }
         using var beating = new CancellationTokenSource();
         var beater = BeatAsync(Heartbeat, beating.Token);
+        var succeeded = false;
         string outcome;
         try
         {
@@ -530,9 +531,19 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
             ended = true;
             if (!await FinishAsync(run, JobRunStates.Succeeded, result, null, null, cancellationToken).ConfigureAwait(false))
             {
-                LogLeaseLost(logger, run.Job, run.Id, run.Attempts);
+                if (!lost)
+                {
+                    LogLeaseLost(logger, run.Job, run.Id, run.Attempts);
+                }
                 return;
             }
+            succeeded = true;
+            outcome = "succeeded";
+        }
+        catch (Exception ex) when (succeeded)
+        {
+            // What the job used failed to clean up after it: the run is recorded, and stays a success.
+            LogCleanupFailed(logger, ex, run.Job, run.Id);
             outcome = "succeeded";
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -594,6 +605,9 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Job {Job} run {Run}: a heartbeat failed; the run continues and beats again")]
     private static partial void LogHeartbeatFailed(ILogger logger, Exception exception, string job, Guid run);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Job {Job} run {Run} succeeded, but cleaning up after it failed")]
+    private static partial void LogCleanupFailed(ILogger logger, Exception exception, string job, Guid run);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Job {Job} run {Run} lost its lease on attempt {Attempt}; another worker took it over")]
     private static partial void LogLeaseLost(ILogger logger, string job, Guid run, int attempt);
