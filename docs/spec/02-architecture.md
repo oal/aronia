@@ -196,8 +196,8 @@ builder.AddAronia(cms => cms.UseSqlite("/data/aronia.db") /* … */);
 |---|---|
 | A second process on the database | No replicas, no separate worker, no [site-only host](#site-only-hosts-m19), and no tool that writes to the file |
 | A deploy without a pause | The old host stops before the new one starts |
-| Writes at the same time | They queue. A publish of hundreds of pages makes other writers wait for it. Readers never wait, though with 16 writers queued (`MaxConnections`) a request that has to look its token up waits for one of them. When a token or a cached image was last used is noted only when nobody writes just then |
-| A handler's own commits | Once an [event handler](10-platform.md#event-handlers) has written, its operations commit with it and not one by one. The next ones see what they wrote; the site's reads (`SiteReader`, the Query API) see it when the handler is done |
+| Writes at the same time | They queue. A publish of hundreds of pages makes other writers wait for it. Reads of published content never wait. What needs a session (looking up a token, a preview, an image, a read in the admin) waits for one when `MaxConnections` writers are queued. When a token or a cached image was last used is noted only when nobody writes just then |
+| A handler's own commits | Once an [event handler](10-platform.md#event-handlers) has written itself (queued a job, say), its operations commit with it and not one by one. The next ones see what they wrote; the site's reads (`SiteReader`, the Query API) see it when the handler is done |
 | [Vector search](10-platform.md#search) | It needs pgvector. Full-text search works, with word forms in 28 languages, but only English has stop words |
 | [EF Core beside Aronia](10-platform.md#ef-core-beside-aronia) | Written for Postgres. An app's own tables can be anywhere; keep them out of Aronia's file |
 | Titles in a language's order | Titles and names sort by code point: `Å` comes after `Z`, before `Æ` and `Ø` |

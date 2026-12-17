@@ -212,11 +212,11 @@ public sealed class SqliteStorage : IStorage, IDisposable
 
     public ValueTask<IStorageSession> BeginReadAsync(CancellationToken cancellationToken) => Begin(readOnly: true, null, cancellationToken);
 
-    public ValueTask<IStorageSession> BeginQueryReadAsync(CancellationToken cancellationToken) => Begin(readOnly: true, _readLimit, cancellationToken);
+    public ValueTask<IStorageSession> BeginQueryReadAsync(CancellationToken cancellationToken) => Begin(readOnly: true, _readLimit, cancellationToken, committedOnly: true);
 
-    private ValueTask<IStorageSession> Begin(bool readOnly, TimeSpan? timeLimit, CancellationToken cancellationToken)
+    private ValueTask<IStorageSession> Begin(bool readOnly, TimeSpan? timeLimit, CancellationToken cancellationToken, bool committedOnly = false)
     {
-        var session = new SqliteSession(_connections, _ambient, readOnly, timeLimit);
+        var session = new SqliteSession(_connections, _ambient, readOnly, timeLimit, committedOnly);
         return OpenAsync(session, cancellationToken);
     }
 

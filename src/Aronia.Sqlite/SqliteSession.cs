@@ -30,6 +30,7 @@ internal sealed class SqliteSession : IStorageSession
     private readonly AsyncLocal<SqliteSession?> _ambient;
     private readonly SqliteSession? _outer;
     private readonly bool _readOnly;
+    private readonly bool _committedOnly;
     private readonly TimeSpan? _timeLimit;
     private readonly Lock _gate = new();
     private readonly SqliteDb.Stop _stop = new();
@@ -50,9 +51,10 @@ internal sealed class SqliteSession : IStorageSession
     private bool _broken;
 
     /// <param name="timeLimit">For a read session: how long each of its statements may run.</param>
-    public SqliteSession(SqliteConnections connections, AsyncLocal<SqliteSession?> ambient, bool readOnly, TimeSpan? timeLimit = null)
+    /// <param name="committedOnly">For a read session of the Query API: it sees what is committed, as the rest of the Query API does, wherever it is begun.</param>
+    public SqliteSession(SqliteConnections connections, AsyncLocal<SqliteSession?> ambient, bool readOnly, TimeSpan? timeLimit = null, bool committedOnly = false)
     {
-        (_connections, _ambient, _readOnly, _timeLimit) = (connections, ambient, readOnly, timeLimit);
+        (_connections, _ambient, _readOnly, _timeLimit, _committedOnly) = (connections, ambient, readOnly, timeLimit, committedOnly);
         _outer = ambient.Value;
         ambient.Value = this;
         _content = new(() => new SqliteContentStore(this));
@@ -116,7 +118,7 @@ internal sealed class SqliteSession : IStorageSession
             {
                 return read(Db);
             }
-            for (var outer = _outer; outer is not null; outer = outer._outer)
+            for (var outer = _committedOnly ? null : _outer; outer is not null; outer = outer._outer)
             {
                 if (!outer.HoldsWriter)
                 {

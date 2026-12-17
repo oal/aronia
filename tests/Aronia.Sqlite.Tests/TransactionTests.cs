@@ -360,6 +360,11 @@ public sealed class TransactionTests
                 Assert.Equal(0, Count(inside));
                 await inside.CommitAsync(Ct);
             }
+            // The Query API's reads are all of what is committed, wherever they are made.
+            await using (var query = await host.Storage.BeginQueryReadAsync(Ct))
+            {
+                Assert.Equal(before, Count(query));
+            }
             Assert.Equal(before, Count(beside));
             await writer.RollbackAsync(Ct);
         }
