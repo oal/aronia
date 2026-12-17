@@ -441,12 +441,6 @@ public interface IContentStore
     /// </summary>
     ValueTask<IReadOnlyList<EntryEventRow>> ListEntryEventsAsync(Guid entryId, long? before, int limit, bool all, string actorId, CancellationToken cancellationToken);
 
-    /// <summary>
-    /// The entry's canonical path in a site and locale as the layer has it: its draft route in the layer (a changeset, else
-    /// the shared drafts), else its published route; null when it has none.
-    /// </summary>
-    ValueTask<string?> GetRoutePathAsync(Guid entryId, string siteId, string locale, Guid? layer, CancellationToken cancellationToken);
-
     /// <summary>Whether a path in a site and locale is a canonical route, published or drafted in the shared drafts or the layer.</summary>
     ValueTask<bool> IsRouteTakenAsync(string siteId, string locale, string path, Guid? layer, CancellationToken cancellationToken);
 

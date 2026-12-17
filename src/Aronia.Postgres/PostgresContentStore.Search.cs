@@ -8,18 +8,6 @@ namespace Aronia.Postgres;
 
 internal sealed partial class PostgresContentStore
 {
-    public async ValueTask<string?> GetRoutePathAsync(Guid entryId, string siteId, string locale, Guid? layer, CancellationToken ct) =>
-        await SingleAsync(
-            """
-            SELECT path FROM (
-                SELECT r.path, CASE WHEN r.layer_id = coalesce($4, $5) THEN 0 ELSE 1 END AS rank FROM draft_routes r
-                WHERE r.entry_id = $1 AND r.site_id = $2 AND r.locale = $3 AND r.kind = 'canonical' AND r.layer_id IN ($5, coalesce($4, $5))
-                UNION ALL
-                SELECT r.path, 2 FROM routes r WHERE r.entry_id = $1 AND r.site_id = $2 AND r.locale = $3 AND r.kind = 'canonical'
-            ) p ORDER BY rank LIMIT 1
-            """,
-            r => r.GetString(0), ct, Sql.Uuid(entryId), Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(layer), Sql.Uuid(SharedLayer)).ConfigureAwait(false);
-
     public async ValueTask<bool> IsRouteTakenAsync(string siteId, string locale, string path, Guid? layer, CancellationToken ct)
     {
         await using var command = await CommandAsync(ct,
