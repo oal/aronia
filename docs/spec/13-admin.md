@@ -2036,8 +2036,10 @@ tree](06-api.md#searching-entries-and-the-authoring-tree)). Choices the table le
   `entries.addLocale` per variant, so the copy is validated like any new entry), never published. A page's slug is the
   first of `{slug}-copy`, `{slug}-copy-2`, … whose path (the original's path with its last segment replaced) no page
   holds, published or drafted in the shared drafts or the layer, checked in each locale for a slug that isn't
-  localized. The copy goes right after the original, in a changeset as a recorded place and in the shared drafts as its
-  draft place (M14-A2). The title is copied as it is. A singleton isn't duplicated.
+  localized. While a draft moves what the path hangs off (a parent, a mount page, a reference prefix), the path is
+  checked both as drafted and as it would publish now, so the copy and the move can publish in either order. The copy
+  goes right after the original, in a changeset as a recorded place and in the shared drafts as its draft place
+  (M14-A2). The title is copied as it is. A singleton isn't duplicated.
 - **Discarding** writes a checkpoint of each part's draft first (`reason: discard`), because it is the one draft write
   that loses work: every other write keeps the draft as it stood through the autosave history, and a person who
   discards by mistake gets it back the way they get any earlier state back, with `entries.restoreVersion`. Agents

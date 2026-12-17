@@ -45,9 +45,10 @@ public sealed record DuplicateEntry : IOperation<EntryWriteResult>, IValidatable
 /// entries.duplicate: entries.create with the source's values (in its first locale) and entries.addLocale for each of
 /// its other variants, in one transaction, so the copy is validated and written like any new entry. The slug rule: the
 /// first of <c>{slug}-copy</c>, <c>{slug}-copy-2</c>, … whose path (the source's path in each locale with the last
-/// segment replaced) no page holds, published or drafted in the shared drafts or the layer. In a changeset the copy is
-/// placed right after the source (when the source is placed there); in the shared drafts it is a page without a placement,
-/// which goes last among its siblings when published. The title is copied as it is: surfaces may suggest a new one.
+/// segment replaced, both where drafts put it and where it would publish now) no page holds, published or drafted in the
+/// shared drafts or the layer. In a changeset the copy is placed right after the source (when the source is placed there);
+/// in the shared drafts it is a page without a placement, which goes last among its siblings when
+/// published. The title is copied as it is: surfaces may suggest a new one.
 /// </summary>
 internal sealed class DuplicateEntryHandler : IOperationHandler<DuplicateEntry, EntryWriteResult>
 {
@@ -152,17 +153,29 @@ internal sealed class DuplicateEntryHandler : IOperationHandler<DuplicateEntry, 
         }
         string Candidate(int n) => n == 1 ? $"{slug}-copy" : $"{slug}-copy-{n.ToString(CultureInfo.InvariantCulture)}";
         var locales = locale is not null ? [locale] : ctx.Schema.FindSite(siteId)?.Locales ?? [];
-        var parents = new List<(string Locale, string Prefix)>();
-        foreach (var l in locales)
+        var parents = new HashSet<(string Locale, string Prefix)>();
+        if (ctx.Schema.FindSite(siteId) is { } site)
         {
-            // The full path as the layer has it: drafted in the layer, else in the shared drafts, else published.
-            var path = (layer is { } own ? await ctx.Content.GetDraftRouteAsync(own, siteId, l, source.Entry.Id, ct).ConfigureAwait(false) : null)
-                ?? await ctx.Content.GetDraftRouteAsync(ChangesetRules.SharedLayer, siteId, l, source.Entry.Id, ct).ConfigureAwait(false)
-                ?? (await ctx.Content.GetCanonicalRouteAsync(siteId, l, source.Entry.Id, ct).ConfigureAwait(false))?.Path;
-            var cut = path?.LastIndexOf('/') ?? -1;
-            if (path is not null && cut >= 0 && path[(cut + 1)..] == slug)
+            var state = new FutureState(ctx);
+            var published = Publisher.Prepare(ctx, [new EntryPlan(source) { Publish = [.. source.AllParts.Where(p => p.Exists)] }], null)[0].After;
+            foreach (var l in locales.Where(l => !source.Type.HasVariants || source.VisibleVariant(l) is not null))
             {
-                parents.Add((l, path[..(cut + 1)]));
+                // Where the layer puts the copy, where the shared drafts would, and where it goes if it is published before
+                // the drafts that move its parent, mount or reference prefix.
+                string?[] paths =
+                [
+                    layer is { } own ? await DraftProjection.PathAsync(ctx, own, source, site, l, ct).ConfigureAwait(false) : null,
+                    await DraftProjection.PathAsync(ctx, ChangesetRules.SharedLayer, source, site, l, ct).ConfigureAwait(false),
+                    (await Routing.PathAsync(ctx, state, published, site, l, l, fallback: true, ct).ConfigureAwait(false))?.Path,
+                ];
+                foreach (var path in paths.OfType<string>())
+                {
+                    var cut = path.LastIndexOf('/');
+                    if (cut >= 0 && path[(cut + 1)..] == slug)
+                    {
+                        parents.Add((l, path[..(cut + 1)]));
+                    }
+                }
             }
         }
         for (var n = 1; n <= MaxSlugTries; n++)

@@ -141,7 +141,7 @@ internal static class Routing
     /// fallback a fallback route serves). For a fallback route a missing parent or mount means no route; for a canonical
     /// one it is a validation problem.
     /// </summary>
-    private static async ValueTask<RouteRow?> PathAsync(OperationContext ctx, FutureState state, LoadedEntry after, SiteDefinition site, string locale, string valuesLocale,
+    internal static async ValueTask<RouteRow?> PathAsync(OperationContext ctx, FutureState state, LoadedEntry after, SiteDefinition site, string locale, string valuesLocale,
         bool fallback, CancellationToken ct)
     {
         var entry = after.Entry;
