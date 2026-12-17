@@ -88,10 +88,21 @@ describe("an error a page's read throws", () => {
   });
 
   it("holds for a failed fetch and an error naming the host in the app's own reads; its other errors pass as they are", async () => {
-    for (const named of [refused(), new Error(`GET ${baseUrl}/x failed`)]) expect(textOf(await throwing(named))).not.toContain(host);
-    expect(log).toHaveBeenCalledTimes(2);
-    for (const own of [new Error("template failed"), new RangeError("no such page"), redirect({ href: "/" }), notFound(), "text"]) expect(await throwing(own)).toBe(own);
-    expect(log).toHaveBeenCalledTimes(2);
+    for (const named of [refused(), new Error(`GET ${baseUrl}/x failed`), new Error(`getaddrinfo ENOTFOUND ${host}`)]) expect(textOf(await throwing(named))).not.toContain(host);
+    expect(log).toHaveBeenCalledTimes(3);
+    for (const own of [new Error("template failed"), new Error(`my${host} is another name`), new RangeError("no such page"), redirect({ href: "/" }), notFound(), "text"]) expect(await throwing(own)).toBe(own);
+    expect(log).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    [400, "usage", "badCursor"],
+    [404, "not_found", "entry"],
+  ])("replaces a %i a visitor's address can cause too, with one line in the log", async (status, code, reason) => {
+    const error = await throwing(new AroniaError({ title: "Refused", status, code: code as "usage", reason, detail: `${baseUrl} says no`, hint: null, fix: null, errors: [] }));
+    expect(textOf(error)).not.toContain(host);
+    expect(error).toMatchObject({ status, code, reason });
+    expect(log).not.toHaveBeenCalled();
+    expect(vi.mocked(console.warn).mock.calls).toEqual([[`Aronia: the CMS refused a read (${reason}): ${baseUrl} says no`]]);
   });
 
   it.each([

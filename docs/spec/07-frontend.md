@@ -361,7 +361,8 @@ absolute on the site's origin; `noindex` in preview and for a site that isn't `i
   original on the server and throw an `AroniaError` with the same `status`, `code` and `reason` (and trace id and cache tags)
   but no detail. A `RestrictedError` passes as it is, as do the app's own errors, except one that names the CMS's host or is
   a failed `fetch`, which becomes a plain error. In development (`isDevelopment()`) the original is thrown, for the starters'
-  error pages to show.
+  error pages to show. Await reads inside the function: one returned as an unawaited promise is thrown as it is, and its cache
+  tags are missed.
 - `aroniaHandler({ revalidateSecret, cache, purge })` wraps the server entry's `fetch` (`src/server.ts`): the preview
   routes, the revalidate endpoint at `/__aronia/revalidate`, then the page cache for everything else (requests in
   preview bypass it). Without a `cache` option there is one in memory when a revalidate secret is configured, except in

@@ -94,25 +94,31 @@ function tagsOf(value: string | undefined): string[] {
  * log; the thrown one keeps its status, code and reason (and its trace id and cache tags). In development
  * (`isDevelopment()`) it is the original, which the starters' error pages show there. What passes as it is: a restricted
  * read (the CMS's own answer about the page, which the error page reads), the router's redirects and not-founds, and the
- * app's own errors, unless one names the CMS's host or is a failed `fetch` (a TypeError with a cause).
+ * app's own errors, unless one names the CMS's host or is a failed `fetch` (a TypeError with a cause). What a visitor's
+ * address can cause by itself (a bad cursor, an entry that isn't there) is one line in the log, not a failure with a stack.
  */
 function withoutAddress(error: unknown, baseUrl: string): unknown {
   if (isDevelopment() || isRestrictedError(error) || isRedirect(error) || isNotFound(error) || !(error instanceof Error)) return error;
   const ours = isAroniaError(error);
-  if (!ours && !(error instanceof TypeError && error.cause !== undefined) && !error.message.includes(hostOf(baseUrl))) return error;
-  (globalThis as { console?: { error(...data: unknown[]): void } }).console?.error("Aronia: a read from the CMS failed.", error);
+  if (!ours && !(error instanceof TypeError && error.cause !== undefined) && !namesHost(error.message, baseUrl)) return error;
+  const { console } = globalThis as { console?: { error(...data: unknown[]): void; warn(...data: unknown[]): void } };
+  if (ours && (error.code === "usage" || error.code === "not_found")) console?.warn(`Aronia: the CMS refused a read (${error.reason ?? error.code}): ${error.message}`);
+  else console?.error("Aronia: a read from the CMS failed.", error);
   if (!ours) return new Error("A request failed on the server. Its log has the details.");
   const { status, code, reason, traceId, cacheTags } = error;
   const title = `The CMS couldn't answer (${reason === null ? code : `${code}: ${reason}`}). The server's log has the details.`;
   return new AroniaError({ title, status, code, reason, detail: null, hint: null, fix: null, errors: [], ...(traceId === null ? {} : { traceId }) }, { cacheTags });
 }
 
-function hostOf(url: string): string {
+/** Whether a text names the CMS's host, with or without its port, as a name of its own (`cms`, not `cmsless`). */
+function namesHost(text: string, baseUrl: string): boolean {
+  let name = baseUrl;
   try {
-    return new URL(url).host || url;
+    name = new URL(baseUrl).hostname || baseUrl;
   } catch {
-    return url;
+    // Not a URL: look for it as it is.
   }
+  return new RegExp(`(?<![\\w.-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(text);
 }
 
 /**
