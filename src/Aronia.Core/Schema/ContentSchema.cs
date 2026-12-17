@@ -74,10 +74,15 @@ public sealed class FieldSchema
     /// Whether a Query API reader gets the field: every reader when it has no visibility; never with <c>nobody</c> (a
     /// preview's reader included); a preview's reader (who sees every visibility) for groups; else the rule's.
     /// </summary>
-    public bool Admits(Query.Reader reader)
+    public bool Admits(Query.Reader reader) => Admits(reader, Visibility);
+
+    /// <summary>Whether a reader gets the field by the visibility this manifest declares, whatever the applied model says.</summary>
+    internal bool Declares(Query.Reader reader) => Admits(reader, DeclaredVisibility);
+
+    private static bool Admits(Query.Reader reader, Content.VisibilityRule? visibility)
     {
         ArgumentNullException.ThrowIfNull(reader);
-        return Visibility is not { } rule || reader.SeesAuthoringFields || (!rule.Names.Contains(NobodyName) && (reader.SeesEverything || rule.Admits(reader.Visibility)));
+        return visibility is not { } rule || reader.SeesAuthoringFields || (!rule.Names.Contains(NobodyName) && (reader.SeesEverything || rule.Admits(reader.Visibility)));
     }
 
     internal FieldSchema(ManifestField field, string owner)
@@ -604,17 +609,21 @@ public sealed class ContentTypeSchema : IFieldSet
     /// in the type's order; none for an asset type (an asset without a title goes by its file's name). The title is the first of them with a value that isn't blank (<c>EntryLoader.Title</c>); the
     /// admin's <c>titleOf</c> applies the same rule, and tests/fixtures/titles holds both to it.
     /// </summary>
-    public IReadOnlyList<string> TitleFields => _titleFields ??= TitleField is { } title
-        ? [title]
-        : Manifest.AssetKind is not null ? []
-        : [.. Fields.Where(f => f.Kind == FieldKind.Text && !f.Manifest.Retired && f.Visibility is null && f.Manifest.RequiresPermission is null).Select(f => f.Key)];
+    public IReadOnlyList<string> TitleFields => _titleFields ??= TitleFieldsBy(f => f.Visibility);
 
     private IReadOnlyList<string>? _titleFields;
 
+    /// <summary>The <see cref="TitleFields"/> by what this manifest declares, whatever model the database has applied: what a schema plan compares.</summary>
+    internal IReadOnlyList<string> DeclaredTitleFields => TitleFieldsBy(f => f.DeclaredVisibility);
+
+    private IReadOnlyList<string> TitleFieldsBy(Func<FieldSchema, Content.VisibilityRule?> visibility) => TitleField is { } title
+        ? [title]
+        : Manifest.AssetKind is not null ? []
+        : [.. Fields.Where(f => f.Kind == FieldKind.Text && !f.Manifest.Retired && visibility(f) is null && f.Manifest.RequiresPermission is null).Select(f => f.Key)];
+
     /// <summary>
     /// Takes in who reads each field (and computed value) in the applied model's type. A field there holds values this
-    /// model's field reads when either has the other's key, now or earlier. Null: this
-    /// model is the applied one, or the applied one has no such type.
+    /// model's field reads when either has the other's key, now or earlier. Null: the applied model has no such type.
     /// </summary>
     internal void FollowVisibility(ContentTypeSchema? applied)
     {
@@ -829,8 +838,20 @@ public sealed class ContentSchema
     public SchemaHistory History { get; private set; } = SchemaHistory.Empty;
 
     /// <summary>
-    /// Reads stored values through <paramref name="history"/> from now on: earlier keys of fields and component types,
-    /// enum member renames, and pruned keys. Called when the schema is applied (and before a plan's actions run).
+    /// The same model, in an object of its own, that reads stored values through <paramref name="history"/> and by no applied
+    /// model yet. A schema somebody reads with never changes: <see cref="AttachHistory"/> and <see cref="Follow"/> are for
+    /// whoever made the copy, before it goes into a <see cref="SchemaView"/>.
+    /// </summary>
+    internal ContentSchema With(SchemaHistory history)
+    {
+        var copy = Parse(Json);
+        copy.AttachHistory(history);
+        return copy;
+    }
+
+    /// <summary>
+    /// Reads stored values through <paramref name="history"/>: earlier keys of fields and component types,
+    /// enum member renames, and pruned keys. Called when the schema is applied (and before a plan's actions run), on a copy (<see cref="With"/>).
     /// </summary>
     internal void AttachHistory(SchemaHistory history)
     {
@@ -875,8 +896,8 @@ public sealed class ContentSchema
     /// <summary>
     /// Reads by the applied model too, on a host whose own is older: values the newer model stores under a renamed field's
     /// new key read as this one's field (an entry type's and a component type's, of any kind), and a reader gets a field
-    /// when both models admit them. <paramref name="since"/> is the plan from this model to the applied one. Everything is
-    /// set each time, as a site-only host follows one newer model after another; <see cref="Unfollow"/> ends it.
+    /// when both models admit them. <paramref name="since"/> is the plan from this model to the applied one. Once, on a copy
+    /// (<see cref="With"/>): a host that follows one newer model after another makes a new one each time.
     /// </summary>
     internal void Follow(ContentSchema applied, SchemaPlan since)
     {
@@ -896,19 +917,6 @@ public sealed class ContentSchema
             {
                 field.NewerKeys = newer.TryGetValue((type.Key, field.Key), out var key) ? [key] : [];
             }
-        }
-    }
-
-    /// <summary>This model is the applied one (again): it alone says where values are and who reads them.</summary>
-    internal void Unfollow()
-    {
-        foreach (var type in Types)
-        {
-            foreach (var field in type.Fields)
-            {
-                field.NewerKeys = [];
-            }
-            type.FollowVisibility(null);
         }
     }
 

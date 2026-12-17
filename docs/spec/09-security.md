@@ -869,7 +869,9 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   `[Visibility(Visibility.Nobody)]`: the field exists for authoring only.
 - **A required reference's target must be readable by everyone who can read the referrer.** Publishing refuses a
   required reference from an entry to one with a narrower effective visibility (`validation`/`referenceRestricted`), as it
-  refuses one to an entry that isn't live ([03](03-content-model.md#references)). Optional references stay `null` for
+  refuses one to an entry that isn't live ([03](03-content-model.md#references)). A type's new minimum in a schema plan
+  narrows its entries at once and leaves published referrers as they are until they are published again: the reference is
+  left out for readers who can't see its target. Optional references stay `null` for
   readers who can't see the target.
 - **Changing visibility** is `entries.setVisibility` (and `visibility` on `entries.create`), drafted like
   `entries.move`. It needs the permission `content.visibility` (the built-in `editor` and `admin` roles have it, `author`
@@ -977,6 +979,8 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   models' rules joined, as requirements of an entry are: a reader needs to be admitted by each. A group only the applied
   model declares admits the readers who are in it, and `nobody` in either model admits no one. The applied model's field
   is the one with the same key, or the one it was renamed to. Fields and types the host's model doesn't have are left out.
+  `where`, `sort` and `by` naming a field only the applied model restricts are `fieldHidden` on the Query API, and
+  `unavailable`/`schemaAhead` for the site's own typed queries ([02](02-architecture.md#hosts-on-an-older-model)).
 - **Search.** A field with a visibility is never in the full-text index, the drafts' index (so `entries.search` doesn't
   find by it either) or the vector index, whatever `[Searchable]` says. Adding, removing or changing a field's
   visibility is an `alterField` step: not consumer-safe when it narrows (front ends must handle the field missing),

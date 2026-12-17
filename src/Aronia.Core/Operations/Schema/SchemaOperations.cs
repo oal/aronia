@@ -133,7 +133,9 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandl
 {
     public async ValueTask<SchemaApplyResult> Handle(ApplySchema op, OperationContext ctx, CancellationToken ct)
     {
-        var code = ctx.Schema;
+        // A copy: the key history and a plan's renames are attached to it, while others go on reading with the schema in the registry.
+        var code = ContentSchema.Parse(ctx.Schema.Json);
+        ctx.Schema = code;
         if (op.ExpectedHash is { } expected && expected != code.Hash)
         {
             throw Fail.Conflict(ConflictReason.RevisionMismatch,
@@ -149,11 +151,11 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandl
         var (history, revisions) = await SchemaHistories.LoadAsync(ctx.Session.Schema, latest, ct).ConfigureAwait(false);
         var appliedHistory = new SchemaHistory(history, revisions);
         code.AttachHistory(appliedHistory);
-        if (applied is not null && latest!.Hash != code.Hash && !ctx.DryRun)
+        if (applied is not null && latest!.Hash != code.Hash && !ctx.DryRun && ctx.Registry.IsPending)
         {
             // Until this plan applies, the Query API reads with the manifest the stored documents were written under.
             applied.AttachHistory(appliedHistory);
-            ctx.Registry.SetPendingView(applied);
+            ctx.Registry.Set(new SchemaView(ctx.Schema.With(appliedHistory)) { Stored = applied, Latest = latest.Hash });
         }
 
         if (latest is not null && latest.Hash == code.Hash)
@@ -162,11 +164,7 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandl
             var repair = await SchemaAnalysis.RepairIndexesAsync(ctx, plan with { Steps = [] }, code, ct).ConfigureAwait(false);
             await SchemaApplication.ApplyAsync(ctx, repair, ct).ConfigureAwait(false);
             await SyncSitesAsync(ctx, code, ct).ConfigureAwait(false);
-            ctx.OnCommitted(() =>
-            {
-                code.Unfollow();
-                ctx.Registry.MarkApplied(code.Hash);
-            });
+            ctx.OnCommitted(() => ctx.Registry.Set(new SchemaView(code) { IsApplied = true, Latest = code.Hash }));
             return new SchemaApplyResult(false, latest.Number, code.Hash, plan with { Steps = [] }, ctx.DryRun);
         }
 
@@ -184,11 +182,8 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandl
                     "Deploy the newer model. An older replica may run beside a newer one only while the changes between them are added types and fields, " +
                     "field renames, retirements, localized fields and added indexes.");
             }
-            ctx.OnCommitted(() =>
-            {
-                code.Follow(applied, since);
-                ctx.Registry.MarkApplied(latest.Hash);
-            });
+            code.Follow(applied, since);
+            ctx.OnCommitted(() => ctx.Registry.Set(new SchemaView(code) { Stored = applied, IsApplied = true, AppliedHash = latest.Hash, Latest = latest.Hash }));
             return new SchemaApplyResult(false, latest.Number, code.Hash, since with { Steps = [] }, ctx.DryRun);
         }
 
@@ -196,22 +191,7 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandl
         var folded = SchemaHistory.Fold(history, applied, code, number);
         var nextRevisions = new Dictionary<string, int>(revisions, StringComparer.Ordinal);
         nextRevisions.TryAdd(code.Hash, number);
-        try
-        {
-            return await ApplyPlanAsync(ctx, op, code, applied, plan, new SchemaHistory(folded, nextRevisions), number, ct).ConfigureAwait(false);
-        }
-        catch
-        {
-            code.AttachHistory(appliedHistory);
-            throw;
-        }
-        finally
-        {
-            if (ctx.DryRun)
-            {
-                code.AttachHistory(appliedHistory);
-            }
-        }
+        return await ApplyPlanAsync(ctx, op, code, applied, plan, new SchemaHistory(folded, nextRevisions), number, ct).ConfigureAwait(false);
     }
 
     private async ValueTask<SchemaApplyResult> ApplyPlanAsync(OperationContext ctx, ApplySchema op, ContentSchema code, ContentSchema? applied,
@@ -247,11 +227,7 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandl
         await SyncSitesAsync(ctx, code, ct).ConfigureAwait(false);
 
         ctx.Emit(EventTypes.SchemaApplied, null, new SchemaAppliedPayload(number, plan.FromHash, plan.ToHash, plan.Steps), AroniaJson.Context.SchemaAppliedPayload, tags);
-        ctx.OnCommitted(() =>
-        {
-            code.Unfollow();
-            ctx.Registry.MarkApplied(code.Hash);
-        });
+        ctx.OnCommitted(() => ctx.Registry.Set(new SchemaView(code) { IsApplied = true, Latest = code.Hash }));
         return new SchemaApplyResult(true, number, code.Hash, plan, ctx.DryRun);
     }
 

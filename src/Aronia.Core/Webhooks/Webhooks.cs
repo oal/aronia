@@ -196,7 +196,7 @@ public static class WebhookPayloads
 /// a batch processed again after a crash adds nothing twice. Deliveries are then sent by <see cref="WebhookSender"/>.
 /// </summary>
 public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, TimeProvider clock, Hosting.EnvironmentState? environment = null,
-    Query.QueryEngine? engine = null, Operations.Access.AccessOptions? access = null)
+    Query.QueryEngine? engine = null, Operations.Access.AccessOptions? access = null, Schema.SchemaRegistry? registry = null, Hosting.SchemaFollower? follower = null)
 {
     private readonly WebhookDocumentReader? _documents = engine is null ? null : new WebhookDocumentReader(storage, engine, access ?? new Operations.Access.AccessOptions());
 
@@ -212,12 +212,22 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
         {
             return 0;
         }
-        while (!cancellationToken.IsCancellationRequested)
+        // Not beside an applied model this host can't work beside (docs/spec/02-architecture.md#hosts-on-an-older-model).
+        while (!cancellationToken.IsCancellationRequested && registry?.AcceptsWork != false)
         {
             await using var batch = await storage.EventLog.ClaimAsync(Consumer, BatchSize, cancellationToken).ConfigureAwait(false);
             if (batch is null || batch.Events.Count == 0)
             {
                 return processed;
+            }
+            if (storage.IsShared && follower is not null)
+            {
+                // Another host may have applied a plan this one hasn't seen yet: deliveries carry documents by the applied model.
+                await follower.FollowAsync(cancellationToken).ConfigureAwait(false);
+                if (registry?.AcceptsWork == false)
+                {
+                    return processed;
+                }
             }
             IReadOnlyList<WebhookRow> webhooks;
             IReadOnlyDictionary<Guid, string> visibilities = new Dictionary<Guid, string>();
@@ -306,10 +316,12 @@ public sealed partial class WebhookSender : IDisposable
     private readonly HttpClient _http;
 
     private readonly Hosting.EnvironmentState? _environment;
+    private readonly Schema.SchemaRegistry? _registry;
 
     public WebhookSender(IStorage storage, WebhookOptions options, TimeProvider clock, ILogger<WebhookSender> logger, Operations.HostInfo? host = null,
-        HttpMessageHandler? handler = null, Hosting.EnvironmentState? environment = null)
+        HttpMessageHandler? handler = null, Hosting.EnvironmentState? environment = null, Schema.SchemaRegistry? registry = null)
     {
+        _registry = registry;
         _environment = environment;
         _storage = storage;
         _options = options;
@@ -330,7 +342,7 @@ public sealed partial class WebhookSender : IDisposable
         {
             return 0;
         }
-        while (!cancellationToken.IsCancellationRequested)
+        while (!cancellationToken.IsCancellationRequested && _registry?.AcceptsWork != false)
         {
             IReadOnlyList<DeliveryRow> claimed;
             Dictionary<Guid, WebhookRow> webhooks;

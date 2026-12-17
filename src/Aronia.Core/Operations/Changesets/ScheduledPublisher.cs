@@ -44,7 +44,7 @@ public sealed partial class ScheduledPublisher(
             return 0;
         }
         var handled = 0;
-        while (!cancellationToken.IsCancellationRequested && await RunOneAsync(cancellationToken).ConfigureAwait(false))
+        while (!cancellationToken.IsCancellationRequested && registry.AcceptsWork && await RunOneAsync(cancellationToken).ConfigureAwait(false))
         {
             handled++;
         }
@@ -71,8 +71,10 @@ public sealed partial class ScheduledPublisher(
             // The publish lock first (ADR 0019), then the claim, so the lock order matches every other publish.
             await session.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
             var changeset = await session.Content.ClaimDueChangesetAsync(clock.GetUtcNow(), ct).ConfigureAwait(false);
-            if (changeset is null)
+            var view = registry.View;
+            if (changeset is null || !view.AcceptsWork)
             {
+                // Nothing is due, or it stays scheduled for a host on the newer model.
                 await session.RollbackAsync(ct).ConfigureAwait(false);
                 return false;
             }
@@ -87,7 +89,7 @@ public sealed partial class ScheduledPublisher(
                 failure = await policy.AuthorizeAsync(actor, descriptor, input, ct).ConfigureAwait(false);
                 if (failure is null)
                 {
-                    var context = new OperationContext(descriptor, actor, dryRun: false, clock, session, registry, changesetPolicy)
+                    var context = new OperationContext(descriptor, actor, dryRun: false, clock, session, registry, changesetPolicy, confirmed: false, view)
                     {
                         Approvals = approvals, Access = access, Policy = policy, LimitPermissions = OperationContext.LimitPermissionsOf(descriptor, input),
                     };

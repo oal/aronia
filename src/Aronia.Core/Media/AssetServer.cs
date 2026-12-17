@@ -76,7 +76,7 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
         {
             throw BlobUploads.NoStore();
         }
-        registry.EnsureReadable();
+        registry.View.EnsureReadable();
         JsonObject blob;
         BlobRow row;
         bool restricted;

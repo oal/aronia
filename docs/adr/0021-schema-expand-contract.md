@@ -21,6 +21,9 @@ The same rules let replicas on different code versions run side by side during a
 - A replica whose code manifest is an **ancestor** of the applied manifest starts normally, provided every step in
   between is expand-compatible (add, rename, retire, localize, index). It refuses to start only when the manifests
   have diverged, or when a step it needs isn't applied.
+- A replica that already runs looks for a newer applied manifest and goes by the same rule. Where one that starts would be refused, it goes on
+  reading, but writes nothing, does no background work and isn't ready, so that traffic and work move to the replicas on the newer model
+  without a gap ([02](../spec/02-architecture.md#hosts-on-an-older-model)).
 - The Query API always serves the shape of the **latest applied manifest**. A published document with an older
   `schema_hash` is upgraded when read, using the manifest history (the rename map and defaults). That history is
   data in `schema_revisions`, so older replicas can apply it too. The background rebuild removes the per-read cost.

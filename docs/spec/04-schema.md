@@ -659,12 +659,16 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
     version hold it under. A renamed enum *member* isn't a field's rename: nothing is read under another key for it. A
     plain object's renamed field has no step of its own and isn't expand-compatible; a site-only host on the older model,
     which goes on anyway, reads it as missing.
-  - **An older replica follows the applied model for what its own doesn't say**: from when it starts, and a site-only host
-    also while it runs. The Query API, typed reads and Razor pages on it leave out the fields its manifest doesn't know at every depth (an entry type's, a component's, a plain object's),
+  - **A replica that runs when another applies a newer model follows it too**, within ten seconds and without a restart. When every step
+    since its own is expand-compatible it goes on as above. Otherwise it keeps reading, writes nothing, leaves background work to the replicas on the newer model
+    and isn't ready. While it can't read the applied manifest at all it answers 503 for content
+    ([02](02-architecture.md#hosts-on-an-older-model)).
+  - **An older replica follows the applied model for what its own doesn't say**, from when it starts and while it runs. The Query API, typed reads and Razor pages on it leave out the fields its manifest doesn't know at every depth (an entry type's, a component's, a plain object's),
     and every field of a component or an entry of a type it doesn't know: a reference to such an entry is a stub, expanded
     or not, and a listing of every type has it with empty `fields`. A field goes to the readers **both** models admit
     ([09](09-security.md#visibility-m20)), matched by key or through a rename; one that only the applied model restricts
-    counts as a field with a visibility here too (`where`, `sort` and counts, search, caching). The Authoring API still
+    counts as a field with a visibility here too (`where`, `sort` and counts, search, caching; the site's own queries by it are
+    `schemaAhead`). The Authoring API still
     shows the nested values it doesn't know, as writes carry them through. This ends when the replica's own model is the
     applied one, and is worked out anew when the applied model changes again.
   - A type rename isn't expand-compatible: applying it moves stored entries to the new key, which the older code
@@ -696,8 +700,16 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
   step can name a type another step renames: stored type keys first; then indexes, drafts, prunes, new variants, singleton
   keys and visibility; then the published documents, projected again once per type; then the routes, recomputed from all
   of that through the publishing pipeline, with their events; and last the same types' drafts, in every layer, whose
-  routes follow from what is published. Actions over entries work through
-  them in batches of 500, the seam where M3's resumable runs split a plan across transactions. A development host
+  routes follow from what is published: entries without routes, then tree pages, then the layers' own mounts, then the pages
+  below them. Actions over entries work through
+  them in batches of 500, the seam where M3's resumable runs split a plan across transactions. The routes are the exception:
+  every type and site the plan reroutes goes in one publish, so only the end state counts. A page may take a path another
+  one leaves in the same plan, and two types may swap paths; each old URL redirects to its page unless another page is there
+  now. A collision in the end state refuses the plan (`routeTaken`), and so does one with a scheduled changeset's pages
+  (`breaksScheduled`). Recomputing routes publishes nothing, so it doesn't validate what is published again: an article that requires
+  an author whose type became `staff` in the same plan stays live, its author is left out for readers who aren't staff at once,
+  and the rule ([09](09-security.md#visibility-m20)) refuses it the next time it is published. A plan gives what its changes give
+  applied one at a time. A development host
   whose plan waits for a destructive step starts anyway with the schema pending: reads work, writes are refused
   (`schemaPending`) until the apply.
   - Read-time renames: stored values under a field's earlier key read as the field (in documents, drafts and versions,

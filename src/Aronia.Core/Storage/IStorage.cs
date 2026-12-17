@@ -23,6 +23,9 @@ public interface IStorage
     /// </summary>
     bool KeepsCallersThread => false;
 
+    /// <summary>Whether hosts in other processes may work on the same database, so that one of them can apply a content model while this one runs.</summary>
+    bool IsShared => true;
+
     /// <summary>Opens a transaction. Everything an operation writes goes through one session.</summary>
     ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken);
 
@@ -777,7 +780,10 @@ public interface IContentStore
     ValueTask ReplaceDraftDocumentsAsync(Guid layerId, Guid entryId, IReadOnlyList<DraftDocumentRow> documents, IReadOnlyList<DraftRouteRow> routes,
         Guid? changesetId, long sourceRevision, CancellationToken cancellationToken);
 
-    /// <summary>Removes an entry's draft documents and routes in every layer except <paramref name="keep"/>.</summary>
+    /// <summary>
+    /// Removes an entry's draft documents and routes in every layer except <paramref name="keep"/>. A layer's mount at the
+    /// page stays: it says where the layer's settings point, whether or not the layer drafts the page.
+    /// </summary>
     ValueTask DeleteDraftDocumentsAsync(Guid entryId, IReadOnlyCollection<Guid> keep, CancellationToken cancellationToken);
 
     /// <summary>An entry's canonical draft route in a layer, site and locale (its own, or one a drafted ancestor derived for it).</summary>
@@ -801,6 +807,12 @@ public interface IContentStore
 
     /// <summary>Sets (or, with a null path, removes) a layer's own mount path for a mount key.</summary>
     ValueTask SetLayerMountAsync(Guid layerId, string siteId, string locale, string key, Guid? pageId, string? path, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>The layers (and sites) whose own mounts are at any of these pages.</summary>
+    ValueTask<IReadOnlyList<(Guid Layer, string Site)>> GetMountLayersAsync(IReadOnlyCollection<Guid> pageIds, CancellationToken cancellationToken);
+
+    /// <summary>The layers (and sites) with a draft document of an entry of some types.</summary>
+    ValueTask<IReadOnlyList<(Guid Layer, string Site)>> GetDraftedLayersAsync(IReadOnlyCollection<string> types, CancellationToken cancellationToken);
 
     /// <summary>The pages a layer drafts under a parent (their draft documents' <c>sys.parent</c>).</summary>
     ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(Guid layerId, Guid parentId, CancellationToken cancellationToken);

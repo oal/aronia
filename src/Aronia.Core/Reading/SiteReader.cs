@@ -13,7 +13,19 @@ namespace Aronia.Reading;
 /// </summary>
 public sealed class SiteReaders(QueryEngine engine, SchemaRegistry registry, ReadScopes scopes, TimeProvider clock, ILogger<SiteReaders>? logger = null)
 {
-    private readonly ReadModel _model = new(registry, logger ?? NullLogger<SiteReaders>.Instance);
+    private ReadModel _model = new(registry.View, registry.Model, logger ?? NullLogger<SiteReaders>.Instance);
+
+    /// <summary>The read model of a view: the one before is dropped, with what was worked out for it, when another model is applied.</summary>
+    private ReadModel ModelOf(SchemaView view)
+    {
+        var model = Volatile.Read(ref _model);
+        if (!ReferenceEquals(model.View, view))
+        {
+            model = new ReadModel(view, registry.Model, logger ?? NullLogger<SiteReaders>.Instance);
+            Volatile.Write(ref _model, model);
+        }
+        return model;
+    }
 
     /// <summary>A reader for a request: its site, locale and visitor, or its preview.</summary>
     /// <param name="request">What to read and for whom; null for the host's only site as anyone sees it.</param>
@@ -25,14 +37,18 @@ public sealed class SiteReaders(QueryEngine engine, SchemaRegistry registry, Rea
     }
 
     /// <summary>A reader in a scope made already.</summary>
-    public SiteReader Open(ReadScope scope, string? locale = null, ReadIncludes? includes = null) =>
-        new(engine, _model, registry, clock, scope, locale, includes ?? ReadIncludes.None);
+    public SiteReader Open(ReadScope scope, string? locale = null, ReadIncludes? includes = null)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        var view = scope.View ?? registry.View;
+        return new SiteReader(engine, ModelOf(view), registry, clock, scope with { View = view, Typed = true }, locale, includes ?? ReadIncludes.None);
+    }
 
     /// <summary>Checks declared includes against the model: throws for one that names no reference. For startup; reads check what they use too.</summary>
     public void Check(ReadIncludes includes)
     {
         ArgumentNullException.ThrowIfNull(includes);
-        _model.Check(includes);
+        ModelOf(registry.View).Check(includes);
     }
 }
 
