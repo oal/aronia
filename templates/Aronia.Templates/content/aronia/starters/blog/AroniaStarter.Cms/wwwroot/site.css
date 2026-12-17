@@ -58,6 +58,7 @@ a { color: inherit; text-underline-offset: .2em; text-decoration-thickness: 1px;
 
 /* A post */
 .hero { max-width: 60rem; }
+figcaption { margin-top: .6rem; color: var(--muted); font-size: .9375rem; }
 .body { padding-block: 2.5rem; font-size: 1.125rem; line-height: 1.7; }
 .body > * + * { margin-top: 1.25rem; }
 .body > h2 { margin-top: 2.5rem; font-size: 1.5rem; }

@@ -99,7 +99,7 @@ if (recoveryLink)
 //#if (razor)
 app.MapStaticAssets();
 //#endif
-//#if (blog)
+//#if (blog && razor)
 app.MapBlog();
 //#endif
 app.MapAronia();

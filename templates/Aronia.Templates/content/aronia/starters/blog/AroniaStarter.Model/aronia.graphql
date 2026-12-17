@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:4a7c30048ec8f01a797f8869058b0bcd95873adc0100f3f9a9b7db163adc2864). The model build writes it; don't edit it by hand.
+# manifest (sha256:c8cf97279cb812813d06f4a523d4aef5622c63023f21dbddac61cfe60fa37181). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -370,58 +370,6 @@ type FrontPageConnection {
   totalCount: Int
 }
 
-"Image: the asset type 'image'."
-type Image implements Entry {
-  id: ID!
-  locale: String
-  sys: Sys!
-  "The file's URL."
-  url: String
-  mediaType: String
-  width: Int
-  height: Int
-  focalPoint: JSON
-  "The image presets' URLs, by preset (each one asked for is returned)."
-  presets: ImagePresets
-  alt: String
-  caption: String
-}
-
-input ImageWhere {
-  and: [ImageWhere!]
-  or: [ImageWhere!]
-  not: ImageWhere
-  id: EntryIdFilter
-  publishedAt: DateTimeFilter
-  updatedAt: DateTimeFilter
-  createdAt: DateTimeFilter
-  firstPublishedAt: DateTimeFilter
-  locale: StringFilter
-  parent: IdFilter
-  ancestor: IdFilter
-}
-
-enum ImageSort {
-  publishedAt_ASC
-  publishedAt_DESC
-  updatedAt_ASC
-  updatedAt_DESC
-  createdAt_ASC
-  createdAt_DESC
-  firstPublishedAt_ASC
-  firstPublishedAt_DESC
-  title_ASC
-  title_DESC
-}
-
-"A page of 'image' entries."
-type ImageConnection {
-  nodes: [Image!]!
-  pageInfo: PageInfo!
-  "With it selected, the listing counts every match."
-  totalCount: Int
-}
-
 "Menu: the entry type 'menu' (a singleton)."
 type Menu implements Entry {
   id: ID!
@@ -485,6 +433,58 @@ type PageConnection {
   totalCount: Int
 }
 
+"Photo: the asset type 'photo'."
+type Photo implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  "The file's URL."
+  url: String
+  mediaType: String
+  width: Int
+  height: Int
+  focalPoint: JSON
+  "The image presets' URLs, by preset (each one asked for is returned)."
+  presets: ImagePresets
+  alt: String
+  credit: String
+}
+
+input PhotoWhere {
+  and: [PhotoWhere!]
+  or: [PhotoWhere!]
+  not: PhotoWhere
+  id: EntryIdFilter
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum PhotoSort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'photo' entries."
+type PhotoConnection {
+  nodes: [Photo!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
 "Post: the page type 'post'."
 type Post implements Entry {
   id: ID!
@@ -493,7 +493,7 @@ type Post implements Entry {
   slug: String
   heading: String
   summary: String
-  hero: Image
+  hero: Photo
   body: RichText
   publishedOn: Date
   category: Category
@@ -636,9 +636,9 @@ enum EntryType {
   author
   category
   frontPage
-  image
   menu
   page
+  photo
   post
   redirect
   tag
@@ -746,12 +746,12 @@ type Query {
   categories(site: String, locale: String, where: CategoryWhere, sort: [CategorySort!], first: Int, after: String): CategoryConnection
   "A listing of 'frontPage' entries, filtered, sorted and paged."
   frontPages(site: String, locale: String, where: FrontPageWhere, sort: [FrontPageSort!], first: Int, after: String): FrontPageConnection
-  "A listing of 'image' entries, filtered, sorted and paged."
-  images(site: String, locale: String, where: ImageWhere, sort: [ImageSort!], first: Int, after: String): ImageConnection
   "The site's 'menu'."
   menu(site: String, key: String!, locale: String): Menu
   "A listing of 'page' entries, filtered, sorted and paged."
   pages(site: String, locale: String, where: PageWhere, sort: [PageSort!], first: Int, after: String): PageConnection
+  "A listing of 'photo' entries, filtered, sorted and paged."
+  photos(site: String, locale: String, where: PhotoWhere, sort: [PhotoSort!], first: Int, after: String): PhotoConnection
   "A listing of 'post' entries, filtered, sorted and paged."
   posts(site: String, locale: String, where: PostWhere, sort: [PostSort!], first: Int, after: String): PostConnection
   "A listing of 'redirect' entries, filtered, sorted and paged."

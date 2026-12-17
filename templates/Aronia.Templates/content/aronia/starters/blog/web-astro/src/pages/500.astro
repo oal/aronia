@@ -1,0 +1,21 @@
+---
+// A page that failed. It reads nothing and has no menu, as reading may be what failed. The server's log has the error, and
+// under the dev server the page shows it too.
+import Document from "../layouts/Document.astro";
+
+interface Props {
+  error?: unknown;
+}
+
+const { error } = Astro.props;
+const details = error instanceof Error ? error.stack : String(error);
+---
+<Document head={{ title: "Something went wrong", noIndex: true }}>
+  <main>
+    <article class="text intro">
+      <h1>Something went wrong</h1>
+      <p>The page couldn't be loaded. Please try again later.</p>
+      {import.meta.env.DEV && <pre>{details}</pre>}
+    </article>
+  </main>
+</Document>

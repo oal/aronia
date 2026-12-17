@@ -1,0 +1,16 @@
+---
+// A tag and its posts.
+import { editableFor } from "@aronia-cms/astro";
+import type { PageProps } from "../blog";
+import PostPages from "../components/PostPages.astro";
+
+type Props = PageProps<"tag">;
+
+const { entry } = Astro.props;
+const editable = editableFor(Astro.locals.aronia.preview);
+---
+<header class="wrap intro">
+  <p class="meta">Tagged</p>
+  <h1 {...editable(entry, "label")}>{entry.fields.label}</h1>
+</header>
+<PostPages where={{ tags: { contains: entry.id } }} />

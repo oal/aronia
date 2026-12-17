@@ -31,13 +31,13 @@
       "description": "What the project starts with.",
       "choices": [
         { "choice": "minimal", "description": "One page type, two pages and hardly any styling: a place to build from." },
-        { "choice": "blog", "description": "A finished blog: posts with photos, categories, tags, search, a feed and example content. Rendered with Razor, whatever --frontend says." }
+        { "choice": "blog", "description": "A finished blog: posts with photos, categories, tags, search, a feed and example content." }
       ]
     },
     "blog": { "type": "computed", "value": "(starter == \"blog\")" },
-    "tanstack": { "type": "computed", "value": "(frontend == \"tanstack\" && !blog)" },
-    "astro": { "type": "computed", "value": "(frontend == \"astro\" && !blog)" },
-    "razor": { "type": "computed", "value": "(frontend == \"razor\" || blog)" },
+    "tanstack": { "type": "computed", "value": "(frontend == \"tanstack\")" },
+    "astro": { "type": "computed", "value": "(frontend == \"astro\")" },
+    "razor": { "type": "computed", "value": "(frontend == \"razor\")" },
     "web": { "type": "computed", "value": "(tanstack || astro)" },
     "projectIdentifier": {
       "type": "derived",
@@ -93,6 +93,19 @@
         ]
       },
       "replaces": "the front end serves the new content as soon as the revalidate webhook arrives."
+    },
+    "blogTemplates": {
+      "type": "generated",
+      "generator": "switch",
+      "datatype": "string",
+      "parameters": {
+        "cases": [
+          { "condition": "(frontend == \"razor\")", "value": "each content type has a template in the `Cms` project's `Templates` folder. The colours, the type and the widths are at the top of `wwwroot/site.css`. The blog's name for search engines is `SiteName` in `Program.cs`." },
+          { "condition": "(frontend == \"none\")", "value": "every front end reads it over the Query API." },
+          { "condition": "", "value": "each content type has a template in `web/src/templates`. The colours, the type and the widths are at the top of `web/src/styles/site.css`." }
+        ]
+      },
+      "replaces": "BLOG_TEMPLATES"
     }
   },
   "forms": {
@@ -103,6 +116,10 @@
       "modifiers": [
         { "exclude": ["starters/**"] },
         { "condition": "(blog)", "exclude": ["AroniaStarter.Model/*.cs", "AroniaStarter.Model/aronia.*", "AroniaStarter.Cms/**/*.razor", "AroniaStarter.Cms/wwwroot/**", "AroniaStarter.Tests/*.cs", "seed/**", ".claude/**"] },
+        { "condition": "(blog)", "exclude": [
+          "web/src/aronia.gen.ts", "web/src/router.tsx", "web/src/routeTree.gen.ts", "web/src/routes/**", "web/src/server/page.ts", "web/src/components/**", "web/src/templates/**",
+          "web-astro/src/aronia.gen.ts", "web-astro/src/middleware.ts", "web-astro/src/layouts/**", "web-astro/src/pages/**", "web-astro/src/templates/**"
+        ] },
         { "condition": "(!tanstack)", "exclude": ["web/**"] },
         { "condition": "(!astro)", "exclude": ["web-astro/**"] },
         { "condition": "(astro)", "rename": { "web-astro/": "web/" } },
@@ -115,17 +132,20 @@
       "source": "./starters/blog/",
       "target": "./",
       "modifiers": [
+        { "condition": "(!tanstack)", "exclude": ["web/**"] },
+        { "condition": "(!astro)", "exclude": ["web-astro/**"] },
+        { "condition": "(astro)", "rename": { "web-astro/": "web/" } },
+        { "condition": "(!web)", "exclude": ["web-shared/**"] },
+        { "condition": "(web)", "rename": { "web-shared/": "web/" } },
+        { "condition": "(!razor)", "exclude": ["AroniaStarter.Cms/**"] },
         { "condition": "(!skill)", "exclude": [".claude/**"] }
       ]
+    },
+    {
+      "condition": "(blog && web)",
+      "source": "./starters/blog/AroniaStarter.Cms/wwwroot/",
+      "target": "./web/src/styles/"
     }
   ],
-  "postActions": [
-    {
-      "condition": "(blog && frontend != \"razor\")",
-      "description": "Say which front end the blog has.",
-      "manualInstructions": [{ "text": "The blog is rendered by the host itself, with Razor: there is no web/ folder, and --frontend has no effect with --starter blog." }],
-      "actionId": "AC1156F7-BB77-4DB8-B28F-24EEBCCA1E5C",
-      "continueOnError": true
-    }
-  ]
+  "postActions": []
 }

@@ -1,0 +1,27 @@
+---
+// The site's document, around every page. No page has a script of its own; a <script> or an island is how one gets interactive.
+import type { AroniaHead } from "@aronia-cms/astro";
+import SeoHead from "@aronia-cms/astro/SeoHead.astro";
+import "../styles/site.css";
+
+interface Props {
+  /** For a page that isn't an entry: { title, noIndex }. */
+  head: Partial<AroniaHead>;
+}
+
+const head = { title: null, description: null, noIndex: false, canonical: null, alternates: [], ...Astro.props.head };
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="alternate" type="application/rss+xml" title="Posts" href="/feed.xml" />
+    <SeoHead head={head} />
+    <slot name="head" />
+  </head>
+  <body>
+    <slot />
+  </body>
+</html>

@@ -1,4 +1,5 @@
 using Aronia;
+using Aronia.Assets;
 
 namespace AroniaStarter.Model;
 
@@ -18,7 +19,7 @@ public sealed partial record Post : IPage<Post>
     public required string Summary { get; init; }
 
     [Display("Photo", Description = "Optional. A post without one shows its summary in lists instead.")]
-    public Asset<Aronia.Assets.Image>? Hero { get; init; }
+    public Asset<Photo>? Hero { get; init; }
 
     /// <summary>The text. Between its paragraphs it can hold the components named here.</summary>
     [Searchable, Display("Text")]
@@ -38,6 +39,23 @@ public sealed partial record Post : IPage<Post>
 
     [Invariant, Display("Author", Group = "Details")]
     public Ref<Author>? Author { get; init; }
+}
+
+/// <summary>
+/// A photo in the media library: the built-in image with a credit of its own, which is written once and follows the photo to every
+/// post that uses it.
+/// </summary>
+[Asset("photo"), Localized, Display("Photo")]
+public sealed partial record Photo : IImage
+{
+    [Invariant]
+    public AssetBlob? Blob { get; init; }
+
+    [Title, Display("Alt text", Description = "What the photo shows, for people who can't see it.")]
+    public string? Alt { get; init; }
+
+    [Invariant, MaxLength(120), Display("Credit", Description = "Who took it, shown below the photo on a post.")]
+    public string? Credit { get; init; }
 }
 
 /// <summary>A tag, with a page of its own at "/tags/{slug}".</summary>
@@ -61,7 +79,7 @@ public sealed partial record Author : IEntry
     public string? Bio { get; init; }
 }
 
-/// <summary>A box in a post's text, for a list of ingredients, materials or tools. Its view is Components/BoxView.razor.</summary>
+/// <summary>A box in a post's text, for a list of ingredients, materials or tools. The front end has a view for it.</summary>
 [Component("box"), Display("Box", Description = "A list or a note, set apart from the text.")]
 public sealed partial record Box : IComponent
 {

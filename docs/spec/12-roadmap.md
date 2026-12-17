@@ -248,7 +248,7 @@ own editors on the page's session ([13](13-admin.md#editing-fields-in-full-scree
 | Nuxt, SvelteKit and Next.js adapters (after [M19](#the-razor-front-end-m19)) | TanStack Start and Astro; the framework-free packages already work elsewhere |
 | Real-time co-editing | Edit leases and conflict markers |
 | `aronia upgrade` (every Aronia package to one version, with release notes) | `dotnet outdated`/`dotnet add package` and `npm install` at the one version every package shares; the template pins it |
-| `dotnet new aronia --starter docs\|marketing`, and the blog with TanStack Start and Astro | The minimal starter, the blog in Razor (`--starter blog`, [11](11-dx-testing.md#project-template)), and the sample site as an example model |
+| `dotnet new aronia --starter docs\|marketing` | The minimal starter, the blog (`--starter blog`, [11](11-dx-testing.md#project-template)), and the sample site as an example model |
 | Native binaries for macOS on Intel (osx-x64) | `dotnet tool install -g Aronia.Cli`; GitHub's Intel macOS runners are being retired |
 | Validation hooks: type validators (`IValidator<T>`), changeset validators (`IChangesetValidator`) and `IBeforeSave<T>` with its `sideEffects` ([04](04-schema.md#validation), [10](10-platform.md#modules)) | The declarative attributes; a rule they can't express in a module operation; `sideEffects` is always empty |
 | Agent guidance with `[AiInstructions("…")]` in `describe_schema` and tool hints ([04](04-schema.md#editor-and-query-metadata)) | `[Display]`'s descriptions in the manifest, which `describe_schema` returns, and `Aronia:Mcp:Instructions` |

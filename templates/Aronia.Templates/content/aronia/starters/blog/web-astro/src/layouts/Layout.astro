@@ -1,0 +1,42 @@
+---
+// What is around every page. The menu is the site's tree: the front page gives the blog its name, the pages under it are the links.
+import type { AroniaHead } from "@aronia-cms/astro";
+import AroniaPreview from "@aronia-cms/astro/AroniaPreview.astro";
+import { isAroniaError } from "@aronia-cms/client";
+import Document from "./Document.astro";
+
+interface Props {
+  head: Partial<AroniaHead>;
+  /** The page's id, to mark it in the menu. */
+  page?: string;
+}
+
+const { head, page } = Astro.props;
+const { client, preview } = Astro.locals.aronia;
+const front = await client.tree({ depth: 1, select: { heading: true } }).then(
+  (tree) => tree.root,
+  (error: unknown) => {
+    if (isAroniaError(error, "not_found")) return null; // no front page is published yet
+    throw error;
+  },
+);
+const name = front?.sys.title ?? "Blog";
+---
+<Document head={head}>
+  <slot name="head" slot="head" />
+  <header class="wrap row site-header">
+    <a class="brand" href="/">{name}</a>
+    <nav class="row" aria-label="Main">
+      {front?.children.map((item) => <a href={item.sys.url} aria-current={item.id === page ? "page" : undefined}>{item.sys.title}</a>)}
+      <a href="/search">Search</a>
+    </nav>
+  </header>
+  <main>
+    <slot />
+  </main>
+  <footer class="site-footer">
+    <p class="wrap row muted"><span>{name} is made with Aronia.</span> <a href="/feed.xml">Feed</a></p>
+  </footer>
+  {/* In preview: the badge, the editing overlay, and a reload when a draft changes. Visitors don't get its script. */}
+  {preview && <AroniaPreview session={preview} />}
+</Document>

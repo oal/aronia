@@ -26,14 +26,15 @@
 #      aronia dev: the seeded page, a 404, preview (the handshake, the cookie, the draft, exit) and a publish seen on
 #      the next request; its `dotnet publish` output in Production over the same database; then under its own AppHost.
 #      ARONIA_E2E_TPL_ONLY=razor runs this pass alone (while iterating, never as the gate).
-#  10. The blog starter (`--starter blog`, rendered with Razor): built with zero warnings and a current manifest and skill,
-#      tested, then under aronia dev: the seeded front page with its photos and older posts, a post with its box, a
-#      category, a tag, search, the feed and the 404 page, with no error in the host's log.
-#      ARONIA_E2E_TPL_ONLY=blog runs this pass alone.
+#  10. The blog starter (`--starter blog`) with each front end, Razor, TanStack Start and Astro: built with zero warnings and a
+#      current manifest, types and skill, tested, then under aronia dev with the same checks for all three: the seeded front page with
+#      its photos and older posts, a post with its box, a category, a tag, search, the feed, the 404 page and preview, with no error in
+#      the log. The built TanStack Start and Astro servers then run in production: a cached category that publishing a post purges, a
+#      feed no forged host gets into, and a 404 page from a CMS with nothing published. ARONIA_E2E_TPL_ONLY=blog runs this pass alone; blog-razor, blog-tanstack, blog-astro or blog-none one of them.
 #  11. Tear everything down: the AppHost (which stops its containers and processes), the data volume, user secrets.
 #
 # Needs: podman (or docker), dotnet, node, npm, pnpm, curl. The ports the template uses (5180, 5181, 15180, 19180,
-# 20180) and the Astro production server's (5182) must be free; ARONIA_E2E_TPL_{CMS,WEB,DASHBOARD,ASTRO}_PORT move them. ARONIA_E2E_SKIP_TESTS=1 skips the project's
+# 20180) and the production servers' (5182, and 5183 for a stand-in CMS) must be free; ARONIA_E2E_TPL_{CMS,WEB,DASHBOARD,ASTRO}_PORT move them. ARONIA_E2E_SKIP_TESTS=1 skips the project's
 # tests. ARONIA_E2E_UPDATE=1 writes the starters' skills, and the blog's manifest, back into the template when they changed. ARONIA_E2E_ASPIRE names
 # an Aspire CLI (`dotnet tool install Aspire.Cli --tool-path …`): the AppHost then starts with `aspire run --detach` and
 # stops with `aspire stop`; without it, the built AppHost runs directly (what `aspire run` and `dotnet run` start).
@@ -62,7 +63,7 @@ DEV_PID=""
 DEV_CONTAINER="aronia-dev-example"
 ASTRO_CONTAINER="aronia-dev-astrosite"
 RAZOR_CONTAINER="aronia-dev-acme-web"
-BLOG_CONTAINER="aronia-dev-acme-blog"
+BLOG_CONTAINER="aronia-dev-acme-blog" # one for each front end, after the other
 PUBLISHED_PID=""
 ASTRO_PROD_PID=""
 ONLY="${ARONIA_E2E_TPL_ONLY:-}"
@@ -183,7 +184,7 @@ for project in src/Aronia src/Aronia.Abstractions src/Aronia.Core src/Aronia.Pos
   src/Aronia.Aspire.Hosting src/Aronia.Cli templates/Aronia.Templates; do
   env -u NUGET_PACKAGES dotnet pack "$project" -nologo -v q -o "$WORK/feed" -p:Version="$VERSION" >>"$WORK/pack.log" 2>&1 || { cat "$WORK/pack.log" >&2; fail "packing $project failed"; }
 done
-[[ "$ONLY" == razor || "$ONLY" == blog ]] || {
+[[ "$ONLY" == razor || "$ONLY" == blog-razor ]] || {
 pnpm install --frozen-lockfile --silent
 pnpm --filter "./packages/*" build >/dev/null
 node scripts/pack-npm.mjs "$VERSION" "$WORK/npm" || fail "packing the npm packages failed"
@@ -376,6 +377,16 @@ razor_pass() {
   ok "the AppHost stopped its containers and processes"
 }
 
+# The front end on the npm tarballs.
+wire_npm() {
+  (cd "$1" && node -e '
+const fs = require("fs"); const dir = process.argv[1];
+const p = JSON.parse(fs.readFileSync("package.json", "utf8")); const map = {};
+for (const f of fs.readdirSync(dir)) { const m = /^aronia-cms-(.+)-\d+\.\d+\.\d+.*\.tgz$/.exec(f); if (m) map["@aronia-cms/" + m[1]] = "file:" + dir + "/" + f; }
+for (const k of Object.keys(p.dependencies)) if (map[k]) p.dependencies[k] = map[k];
+p.overrides = map; fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");' "$WORK/npm")
+}
+
 # check_skill PROJECT NAME STARTER_SKILL: the project's skill is what aronia skill writes for its model; STARTER_SKILL is
 # where the template has it.
 check_skill() {
@@ -397,104 +408,165 @@ check_skill() {
   ok "the template's skill is current"
 }
 
-# expect_status STATUS PATH FILE: the page at PATH, saved to FILE.
+# expect_status STATUS URL FILE: the page at URL, saved to FILE.
 expect_status() {
   local status
-  status="$(curl -sS -o "$3" -w '%{http_code}' "$CMS$2")"
+  status="$(curl -sS -o "$3" -w '%{http_code}' "$2")"
   [[ "$status" == "$1" ]] || { head -c 2000 "$3" >&2; fail "$2 answered $status, not $1"; }
+  # Astro's dev server names each element's source, which a build doesn't.
+  sed -i -E 's/ data-astro-source-(file|loc)="[^"]*"//g' "$3"
 }
 
 blog_pass() {
-  step "dotnet new aronia -n Acme.Blog --starter blog --skill: the blog starter"
+  local frontend="$1" site="$WEB"
+  [[ "$frontend" == razor ]] && site="$CMS"
+  step "dotnet new aronia -n Acme.Blog --starter blog --frontend $frontend --skill: the blog starter"
+  rm -rf "$WORK/Acme.Blog"
   local project="$WORK/Acme.Blog" file next image changeset token blog="$ROOT/templates/Aronia.Templates/content/aronia/starters/blog"
-  dotnet new aronia -n Acme.Blog --starter blog --skill --cms-port "$CMS_PORT" -o "$project" --debug:custom-hive "$WORK/hive" >"$WORK/new-blog.log" 2>&1 || { cat "$WORK/new-blog.log" >&2; fail "dotnet new aronia --starter blog failed"; }
-  expect_contains "$WORK/new-blog.log" "rendered by the host itself, with Razor" "--starter blog without --frontend razor says what renders it"
-  for file in Acme.Blog.Cms/BlogEndpoints.cs Acme.Blog.Cms/Templates/PostTemplate.razor Acme.Blog.Cms/wwwroot/site.css Acme.Blog.Model/Post.cs seed/files/loaf.jpg seed/texts/loaf.md .claude/skills/aronia/SKILL.md; do
+  dotnet new aronia -n Acme.Blog --starter blog --frontend "$frontend" --skill --cms-port "$CMS_PORT" --web-port "$WEB_PORT" -o "$project" --debug:custom-hive "$WORK/hive" >"$WORK/new-blog.log" 2>&1 || { cat "$WORK/new-blog.log" >&2; fail "dotnet new aronia --starter blog failed"; }
+  for file in Acme.Blog.Model/Post.cs seed/files/loaf.jpg seed/texts/loaf.md .claude/skills/aronia/SKILL.md; do
     [[ -f "$project/$file" ]] || fail "the blog has no $file"
   done
-  [[ ! -e "$project/starters" && ! -e "$project/web" && ! -e "$project/web-astro" ]] || fail "the blog has the template's other folders"
+  [[ ! -e "$project/starters" && ! -e "$project/web-astro" && ! -e "$project/web-shared" ]] || fail "the blog has the template's other folders"
+  if [[ "$frontend" == razor ]]; then
+    [[ -f "$project/Acme.Blog.Cms/Templates/PostTemplate.razor" && -f "$project/Acme.Blog.Cms/wwwroot/site.css" && ! -e "$project/web" ]] || fail "the Razor blog has the wrong files"
+  elif [[ "$frontend" == none ]]; then
+    [[ ! -e "$project/web" && ! -e "$project/Acme.Blog.Cms/App.razor" && ! -e "$project/Acme.Blog.Cms/wwwroot" ]] || fail "the blog without a front end has one"
+  else
+    [[ -f "$project/web/src/styles/site.css" && -f "$project/web/src/templates/index.ts" && ! -e "$project/Acme.Blog.Cms/App.razor" && ! -e "$project/Acme.Blog.Cms/wwwroot" ]] || fail "the $frontend blog has the wrong files"
+    wire_npm "$project/web"
+  fi
+  ! grep -rq "BLOG_TEMPLATES" "$project/seed" || fail "the about page has a placeholder"
   cp "$WORK/nuget.config" "$project/nuget.config"
   (cd "$project" && dotnet tool restore) >>"$WORK/tool.log" 2>&1 || { cat "$WORK/tool.log" >&2; fail "dotnet tool restore failed (blog)"; }
   if [[ "${ARONIA_E2E_UPDATE:-}" == "1" ]]; then
     build_in "$project" "$WORK/build-blog-model.log" Acme.Blog.Model -nologo || { tail -40 "$WORK/build-blog-model.log" >&2; fail "the blog's model didn't build"; }
     for file in aronia.schema.json aronia.graphql; do sed 's/Acme\.Blog/AroniaStarter/g' "$project/Acme.Blog.Model/$file" >"$blog/AroniaStarter.Model/$file"; done
-    ok "wrote the blog's aronia.schema.json and aronia.graphql into the template"
+    dotnet run --project src/Aronia.Cli -- codegen --manifest "$blog/AroniaStarter.Model/aronia.schema.json" --out "$blog/web-shared/src/aronia.gen.ts" >/dev/null || fail "codegen failed (blog)"
+    ok "wrote the blog's aronia.schema.json, aronia.graphql and aronia.gen.ts into the template"
   fi
   build_in "$project" "$WORK/build-blog.log" Acme.Blog.slnx -nologo -p:AroniaVerifyManifest=true || { tail -40 "$WORK/build-blog.log" >&2; fail "the blog didn't build"; }
   grep -q " 0 Warning(s)" "$WORK/build-blog.log" || { grep -i "warning" "$WORK/build-blog.log" | sort -u >&2; fail "the blog's build has warnings"; }
   ok "Acme.Blog builds with zero warnings, and the committed manifest is current"
+  if [[ "$frontend" != razor && "$frontend" != none ]]; then
+    if [[ "${ARONIA_E2E_UPDATE:-}" == "1" ]]; then cp "$blog/web-shared/src/aronia.gen.ts" "$project/web/src/"; fi
+    (cd "$project" && dotnet aronia codegen --check) >"$WORK/codegen-blog.log" 2>&1 || { cat "$WORK/codegen-blog.log" >&2; fail "the blog's web/src/aronia.gen.ts isn't current"; }
+    (cd "$project/web" && npm install --no-audit --no-fund && npm run typecheck && npm run build) >"$WORK/web-blog.log" 2>&1 || { tail -40 "$WORK/web-blog.log" >&2; fail "the $frontend blog didn't typecheck and build"; }
+    ok "the $frontend front end typechecks and builds, with current types"
+  fi
   if [[ "${ARONIA_E2E_SKIP_TESTS:-}" != "1" ]]; then
     (cd "$project" && dotnet test Acme.Blog.Tests) >"$WORK/test-blog.log" 2>&1 || { tail -40 "$WORK/test-blog.log" >&2; fail "the blog's tests failed"; }
     ok "Acme.Blog.Tests passes"
   fi
+  [[ "$frontend" != none ]] || return 0
 
-  step "The blog under aronia dev: lists, a post, search, the feed"
+  step "The blog ($frontend) under aronia dev: lists, a post, search, the feed"
   (cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 40255)) --text) >"$WORK/dev-blog.log" 2>&1 &
   DEV_PID=$!
   for _ in $(seq 1 300); do
-    curl -fsS -o "$WORK/blog.html" "$CMS/" 2>/dev/null && grep -q "The loaf that survives" "$WORK/blog.html" && break
+    curl -fsS -o "$WORK/blog.html" "$site/" 2>/dev/null && grep -q "The loaf that survives" "$WORK/blog.html" && break
     kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev-blog.log" >&2; fail "aronia dev exited (blog)"; }
     sleep 1
   done
+  expect_status 200 "$site/" "$WORK/blog.html"
   expect_contains "$WORK/blog.html" "<h1>Weekend projects, finished or not</h1>" "the front page is seeded"
-  expect_contains "$WORK/blog.html" "<a href=\"/about\">About</a>" "the menu is the site's tree"
+  grep -qE '<a [^>]*href="/about"[^>]*>About</a>' "$WORK/blog.html" || fail "the menu isn't the site's tree"
+  ok "the menu is the site's tree"
   [[ "$(grep -o '<article class="post' "$WORK/blog.html" | wc -l)" == 7 && "$(grep -o 'class="post lead"' "$WORK/blog.html" | wc -l)" == 1 ]] || fail "the front page doesn't have seven posts, one of them the lead"
-  grep -qE 'class="s4" href="/tags/beginners" title="5 posts"' "$WORK/blog.html" || { grep -o '<a class="s[^>]*>' "$WORK/blog.html" >&2; fail "the tag cloud doesn't count Beginners' posts"; }
+  grep -oE '<a [^>]*href="/tags/beginners"[^>]*>' "$WORK/blog.html" | grep 'class="s4"' | grep -q 'title="5 posts"' || { grep -o '<a class="s[^>]*>' "$WORK/blog.html" >&2; fail "the tag cloud doesn't count Beginners' posts"; }
   ok "the front page has a lead post, six more and the tag cloud with its counts"
-  image="$(grep -oE "$CMS/[^\" ]*preset=photo[^\" ]*" "$WORK/blog.html" | head -1 | sed 's/&amp;/\&/g')"
+  image="$(grep -oE "$CMS/[^\" ]*preset=photo[^\" ]*" "$WORK/blog.html" | sed -n 1p | sed 's/&amp;/\&/g')"
   [[ -n "$image" ]] && curl -fsS -o "$WORK/blog-image" -w '%{content_type}' "$image" | grep -q '^image/' || fail "a seeded photo isn't served ($image)"
   ok "the seeded photos are served in the preset's crop"
-  next="$(grep -oE 'href="\?after=[^"]+"' "$WORK/blog.html" | head -1 | sed 's/^href="//; s/"$//')"
-  expect_status 200 "/$next" "$WORK/blog-older.html"
+  next="$(grep -oE 'href="/?\?after=[^"]+"' "$WORK/blog.html" | sed -n 1p | sed 's|^href="/*||; s/"$//')"
+  expect_status 200 "$site/$next" "$WORK/blog-older.html"
   [[ "$(grep -o '<article class="post' "$WORK/blog-older.html" | wc -l)" == 3 ]] || fail "the older posts aren't the other three"
   expect_contains "$WORK/blog-older.html" "/posts/a-bench-from-one-plank" "older posts are a cursor away, a post without a photo among them"
-  expect_status 404 "/?after=nonsense" "$WORK/blog-cursor.html"
-  expect_status 200 /posts/the-loaf-that-survives-a-busy-week "$WORK/blog-post.html"
-  expect_contains "$WORK/blog-post.html" "500 g strong flour" "a post renders, with the box in its text"
-  expect_contains "$WORK/blog-post.html" "alt=\"Flour-dusted loaves in a basket\"" "its photo has its text alternative"
+  expect_status 404 "$site/?after=nonsense" "$WORK/blog-cursor.html"
+  expect_status 200 "$site/posts/the-loaf-that-survives-a-busy-week" "$WORK/blog-post.html"
+  # Without scripts (TanStack Start sends what it loaded in one too) and React's comments between texts: what is rendered.
+  perl -0pe 's/<script\b.*?<\/script>//gs; s/<!-- -->//g' "$WORK/blog-post.html" >"$WORK/blog-post-text.html"
+  expect_contains "$WORK/blog-post-text.html" "500 g strong flour" "a post renders, with the box in its text"
+  expect_contains "$WORK/blog-post-text.html" "alt=\"Flour-dusted loaves in a basket\"" "its photo has its text alternative"
+  expect_contains "$WORK/blog-post-text.html" "<figcaption>Photo: Markus Spiske, StockSnap</figcaption>" "and its credit"
   expect_contains "$WORK/blog-post.html" "\"@type\":\"BlogPosting\"" "its head has its structured data"
-  expect_contains "$WORK/blog-post.html" "/posts/three-soups-from-one-pumpkin" "its category's other post is under Read next"
-  expect_status 200 /kitchen "$WORK/blog-category.html"
+  expect_contains "$WORK/blog-post-text.html" "/posts/three-soups-from-one-pumpkin" "its category's other post is under Read next"
+  expect_status 200 "$site/kitchen" "$WORK/blog-category.html"
   [[ "$(grep -o '<article class="post' "$WORK/blog-category.html" | wc -l)" == 2 ]] || fail "the category doesn't list its two posts"
-  expect_status 200 /tags/walks "$WORK/blog-tag.html"
+  expect_status 200 "$site/tags/walks" "$WORK/blog-tag.html"
   [[ "$(grep -o '<article class="post' "$WORK/blog-tag.html" | wc -l)" == 3 ]] || fail "the tag doesn't list its three posts"
   ok "a category and a tag list their own posts"
-  for _ in $(seq 1 60); do expect_status 200 "/search?q=sourdough" "$WORK/blog-search.html"; grep -q "1 post found" "$WORK/blog-search.html" && break; sleep 1; done
+  for _ in $(seq 1 60); do expect_status 200 "$site/search?q=sourdough" "$WORK/blog-search.html"; grep -q "1 post found" "$WORK/blog-search.html" && break; sleep 1; done
   expect_contains "$WORK/blog-search.html" "/posts/the-loaf-that-survives-a-busy-week" "search finds a post by its text"
-  expect_status 200 /search "$WORK/blog-search-empty.html"
-  expect_status 200 "/search?q=%00" "$WORK/blog-search-nul.html"
-  expect_status 200 "/search?q=$(printf 'a%.0s' $(seq 1 99))%F0%9F%8D%9E" "$WORK/blog-search-long.html"
+  expect_status 200 "$site/search" "$WORK/blog-search-empty.html"
+  expect_status 200 "$site/search?q=%00" "$WORK/blog-search-nul.html"
+  expect_status 200 "$site/search?q=$(printf 'a%.0s' $(seq 1 99))%F0%9F%8D%9E" "$WORK/blog-search-long.html"
   expect_contains "$WORK/blog-search-long.html" "Nothing matches that" "a search no form sends finds nothing, and doesn't fail"
-  expect_status 200 /about "$WORK/blog-about.html"
-  expect_status 404 /no-such-page "$WORK/blog-missing.html"
+  expect_status 200 "$site/about" "$WORK/blog-about.html"
+  expect_status 404 "$site/no-such-page" "$WORK/blog-missing.html"
   expect_contains "$WORK/blog-missing.html" "<h1>Page not found</h1>" "a missing path is a 404 rendered by NotFoundPage"
-  expect_status 200 /feed.xml "$WORK/blog-feed.xml"
-  [[ "$(grep -c "<item>" "$WORK/blog-feed.xml")" == 10 ]] || fail "the feed doesn't have the ten posts"
-  expect_contains "$WORK/blog-feed.xml" "<link>$CMS/posts/the-loaf-that-survives-a-busy-week</link>" "the feed has the posts, with absolute links"
+  expect_status 200 "$site/feed.xml" "$WORK/blog-feed.xml"
+  [[ "$(grep -o "<item>" "$WORK/blog-feed.xml" | wc -l)" == 10 ]] || fail "the feed doesn't have the ten posts"
+  expect_contains "$WORK/blog-feed.xml" "<link>$site/posts/the-loaf-that-survives-a-busy-week</link>" "the feed has the posts, with absolute links"
   (cd "$project" && dotnet aronia login) >"$WORK/login-blog.json" || fail "aronia login failed (blog)"
   file="$(curl -fsS "$CMS/api/query/v1/sites/main/resolve?path=/posts/a-bench-from-one-plank" | json '$.entry.id')"
   changeset="$(cd "$project" && dotnet aronia cs new "Blog preview" | json '$.data.id ?? $.data.changeset.id')"
   (cd "$project" && dotnet aronia set "$file" summary="A drafted summary." --changeset "$changeset") >/dev/null
   token="$(cd "$project" && dotnet aronia cs preview "$changeset" | json '$.data.token')"
-  curl -fsS -o "$WORK/blog-preview.html" -H "Cookie: aronia_preview=$token" "$CMS/workshop"
+  curl -fsS -o "$WORK/blog-preview.html" -H "Cookie: aronia_preview=$token" "$site/workshop"
   grep -qE "data-aronia=\"$file:en:summary\"[^>]*>A drafted summary\." "$WORK/blog-preview.html" || { grep -o '<p class="no-image.*' "$WORK/blog-preview.html" | head -2 >&2; fail "in preview a list doesn't show the draft with editable attributes"; }
-  curl -fsS -o "$WORK/blog-preview-post.html" -H "Cookie: aronia_preview=$token" "$CMS/posts/a-bench-from-one-plank"
-  grep -qE "<h2 id=\"box-materials\" data-aronia=" "$WORK/blog-preview-post.html" || fail "in preview the box in a post's text has no editable attributes"
+  curl -fsS -o "$WORK/blog-preview-post.html" -H "Cookie: aronia_preview=$token" "$site/posts/a-bench-from-one-plank"
+  grep -qE "<h2 [^>]*data-aronia=[^>]*>What you need" "$WORK/blog-preview-post.html" || fail "in preview the box in a post's text has no editable attributes"
   ok "in preview a list shows the draft, and a post's box can be edited on the page"
   check_skill "$project" Acme.Blog starters/blog/.claude/skills/aronia
-  if [[ -n "${ARONIA_E2E_TPL_HOLD:-}" ]]; then echo "  (holding the blog at $CMS until $ARONIA_E2E_TPL_HOLD is gone)"; while [[ -e "$ARONIA_E2E_TPL_HOLD" ]]; do sleep 1; done; fi
+  if [[ "$frontend" != razor ]]; then
+    # The built server (npm start) keeps a page cache, which a publish purges for the lists a post is in.
+    local prod="http://localhost:$ASTRO_PROD_PORT" secret server stub
+    (cd "$project" && dotnet aronia webhooks create production --url "$prod/__aronia/revalidate" --kind revalidate) >"$WORK/blog-webhook.json"
+    secret="$(json '$.data.secret' <"$WORK/blog-webhook.json")"
+    server=(node ./dist/server/entry.mjs)
+    [[ "$frontend" == tanstack ]] && server=(node ./node_modules/srvx/bin/srvx.mjs serve --prod --entry ./dist/server/server.js --static ../client)
+    (cd "$project/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="$CMS" ARONIA_REVALIDATE_SECRET="$secret" "${server[@]}") >"$WORK/blog-production.log" 2>&1 &
+    ASTRO_PROD_PID=$!
+    for _ in $(seq 1 60); do curl -fsS -o /dev/null "$prod/workshop" 2>/dev/null && break; kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/blog-production.log" >&2; fail "the blog's production server exited"; }; sleep 0.5; done
+    curl -fsS -D "$WORK/blog-prod.headers" -o "$WORK/blog-prod.html" "$prod/workshop" || { tail -30 "$WORK/blog-production.log" >&2; fail "the blog's production server doesn't answer"; }
+    grep -qi "^x-aronia-cache: hit" "$WORK/blog-prod.headers" || { cat "$WORK/blog-prod.headers" >&2; fail "the blog's production server doesn't cache a category"; }
+    curl -fsS -D "$WORK/blog-prod-feed.headers" -o "$WORK/blog-prod-feed.xml" -H "Host: other.example" "$prod/feed.xml?z=1"
+    curl -fsS -o "$WORK/blog-prod-feed.xml" "$prod/feed.xml?z=1"
+    ! grep -q "other.example" "$WORK/blog-prod-feed.xml" || fail "the feed was cached with another request's host in its links"
+    file="$(cd "$project" && dotnet aronia cs publish "$changeset" 2>/dev/null | json '$.error.details.confirmToken')" || true
+    (cd "$project" && dotnet aronia cs publish "$changeset" --confirm "$file") >/dev/null
+    for _ in $(seq 1 60); do curl -fsS -o "$WORK/blog-prod.html" "$prod/workshop" && grep -q ">A drafted summary.<" "$WORK/blog-prod.html" && break; sleep 0.5; done
+    expect_contains "$WORK/blog-prod.html" ">A drafted summary.<" "the production server caches a category, and publishing a post purges it"
+    kill "$ASTRO_PROD_PID" 2>/dev/null; wait "$ASTRO_PROD_PID" 2>/dev/null || true
+    # Before anything is published there is no tree, which every page's menu is read from: a CMS that has nothing yet.
+    ASTRO_PROD_PID=""
+    node -e 'require("http").createServer((q, r) => { r.writeHead(404, { "content-type": "application/problem+json" }); r.end(JSON.stringify({ title: "Not found", status: 404, code: "not_found" })); }).listen(+process.argv[1], "localhost"); setTimeout(() => process.exit(), 60000)' "$((ASTRO_PROD_PORT + 1))" &
+    stub=$!
+    (cd "$project/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="http://localhost:$((ASTRO_PROD_PORT + 1))" "${server[@]}") >"$WORK/blog-production.log" 2>&1 &
+    ASTRO_PROD_PID=$!
+    for _ in $(seq 1 60); do curl -sS -o /dev/null "$prod/" 2>/dev/null && break; sleep 0.5; done
+    expect_status 404 "$prod/" "$WORK/blog-empty.html"
+    expect_contains "$WORK/blog-empty.html" "<h1>Page not found</h1>" "before anything is published the front page is the 404 page"
+    kill "$stub" "$ASTRO_PROD_PID" 2>/dev/null; wait "$ASTRO_PROD_PID" 2>/dev/null || true
+    ASTRO_PROD_PID=""
+  fi
+  if [[ -n "${ARONIA_E2E_TPL_HOLD:-}" ]]; then echo "  (holding the blog at $site until $ARONIA_E2E_TPL_HOLD is gone)"; while [[ -e "$ARONIA_E2E_TPL_HOLD" ]]; do sleep 1; done; fi
   kill -TERM "$DEV_PID"
   for _ in $(seq 1 60); do kill -0 "$DEV_PID" 2>/dev/null || break; sleep 1; done
   kill -0 "$DEV_PID" 2>/dev/null && fail "aronia dev didn't stop (blog)"
   DEV_PID=""
   ! grep -qE "(^| )(fail|crit): " "$WORK/dev-blog.log" || { grep -E -A4 "(^| )(fail|crit): " "$WORK/dev-blog.log" | head -40 >&2; fail "the host logged errors (blog)"; }
-  ok "nothing failed in the host's log"
+  ! grep -qE '^\[web\].*("level":"error"|Error)' "$WORK/dev-blog.log" || { grep -E -A4 '^\[web\].*("level":"error"|Error)' "$WORK/dev-blog.log" | head -40 >&2; fail "the $frontend front end logged errors (blog)"; }
+  ok "nothing failed in the host's log or the front end's"
   "$CONTAINER_CLI" rm -f "$BLOG_CONTAINER" >/dev/null 2>&1
   "$CONTAINER_CLI" volume rm -f "$BLOG_CONTAINER-pgdata" >/dev/null 2>&1 || true
 }
 
-if [[ "$ONLY" == blog ]]; then
-  blog_pass
+if [[ "$ONLY" == blog || "$ONLY" == blog-* ]]; then
+  for frontend in razor tanstack astro none; do
+    if [[ "$ONLY" == blog || "$ONLY" == "blog-$frontend" ]]; then blog_pass "$frontend"; fi
+  done
   printf '\n\033[32mThe blog pass of the template E2E passed (the other passes were skipped).\033[0m\n'
   exit 0
 fi
@@ -518,15 +590,6 @@ ok "the layout of docs/spec/11-dx-testing.md#project-template, the NuGet and npm
 
 # The test's own wiring again: the feed, the npm tarballs, a unique user-secrets id, and the ports.
 cp "$WORK/nuget.config" "$PROJECT/nuget.config"
-# The front end on the npm tarballs.
-wire_npm() {
-  (cd "$1" && node -e '
-const fs = require("fs"); const dir = process.argv[1];
-const p = JSON.parse(fs.readFileSync("package.json", "utf8")); const map = {};
-for (const f of fs.readdirSync(dir)) { const m = /^aronia-cms-(.+)-\d+\.\d+\.\d+.*\.tgz$/.exec(f); if (m) map["@aronia-cms/" + m[1]] = "file:" + dir + "/" + f; }
-for (const k of Object.keys(p.dependencies)) if (map[k]) p.dependencies[k] = map[k];
-p.overrides = map; fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");' "$WORK/npm")
-}
 wire_npm "$PROJECT/web"
 sed -i "s|<UserSecretsId>[^<]*</UserSecretsId>|<UserSecretsId>$SECRETS_ID</UserSecretsId>|" "$PROJECT/Example.AppHost/Example.AppHost.csproj"
 # The ports come from --cms-port and --web-port: aronia.json, the host's launch profile, .mcp.json and cms.ts; the AppHost
@@ -822,6 +885,6 @@ for _ in $(seq 1 30); do [[ -z "$(containers)" ]] && break; sleep 1; done
 ok "the Astro AppHost stopped its containers and processes"
 
 razor_pass
-blog_pass
+for frontend in razor tanstack astro none; do blog_pass "$frontend"; done
 
 printf '\n\033[32mThe template E2E passed: dotnet new aronia gives a working, previewable site that revalidates on publish, with TanStack Start, Astro or Razor, and a blog.\033[0m\n'
