@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Aronia.AspNetCore;
 using Aronia.Hosting;
 using Aronia.Postgres;
+using Aronia.Storage;
 using Aronia.Webhooks;
 
 namespace Aronia.Assistant;
@@ -17,7 +18,8 @@ public static class AssistantBuilderExtensions
     /// <c>assistant</c> entry in the admin's <c>aronia-config</c>. Configured by <c>Aronia:Assistant</c> (and
     /// <paramref name="configure"/>); off until a model is configured. A model's client is the host's own keyed
     /// <c>IChatClient</c> registered under the model's name, when there is one, else the built-in client for its
-    /// <c>Protocol</c> (<c>anthropic</c> or <c>openai</c>). Needs <c>UsePostgres()</c>.
+    /// <c>Protocol</c> (<c>anthropic</c> or <c>openai</c>). Needs <c>UsePostgres()</c>, or
+    /// a storage provider that registers an <see cref="IAssistantUsageStore"/>.
     /// </summary>
     public static AroniaBuilder AddAssistant(this AroniaBuilder builder, Action<AssistantOptions>? configure = null)
     {
@@ -31,7 +33,8 @@ public static class AssistantBuilderExtensions
         services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<AssistantOptions>>().Value);
         services.TryAddSingleton<AssistantState>();
         services.TryAddSingleton<IAdminAssistantInfo>(sp => sp.GetRequiredService<AssistantState>());
-        services.TryAddSingleton(sp => new AssistantUsageStore(sp.GetRequiredService<PostgresStorageOptions>()));
+        // UsePostgres()'s database, unless the storage provider brings the tables itself.
+        services.TryAddSingleton<IAssistantUsageStore>(sp => new AssistantUsageStore(sp.GetRequiredService<PostgresStorageOptions>()));
         services.TryAddSingleton<AssistantBudget>();
         services.TryAddSingleton<PendingConfirmations>();
         services.TryAddSingleton<AssistantTools>();

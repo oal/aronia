@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Aronia.Sqlite</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>SQLite storage for Aronia (UseSqlite()): for small sites in one process. One file instead of a database server, with full-text search, backups made while the site runs and its own migrations. Replicas, vector search and the EF Core bridge need Aronia.Postgres.</Description>
+    <PackageTags>aronia cms headless-cms sqlite aspnetcore</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.Core/Aronia.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The native library is referenced by itself: the version Microsoft.Data.Sqlite brings has a published advisory. -->
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
+    <PackageReference Include="libstemmer.net" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.Sqlite.Tests" />
+    <InternalsVisibleTo Include="Aronia.TestStorage" />
+    <InternalsVisibleTo Include="Aronia.Testing" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Migrations/*.sql" LogicalName="Aronia.Sqlite.Migrations.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

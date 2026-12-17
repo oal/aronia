@@ -1,3 +1,5 @@
+using Aronia.Storage;
+
 namespace Aronia.Assistant;
 
 /// <summary>
@@ -191,11 +193,4 @@ public sealed class AssistantWeights
     /// <summary>The weighted total of a usage.</summary>
     public long Weigh(AssistantTokens tokens) =>
         (long)Math.Ceiling(tokens.Input * Input + tokens.CacheWrite * CacheWrite + tokens.CacheRead * CacheRead + tokens.Output * Output);
-}
-
-/// <summary>A model call's tokens by kind: uncached input, cache writes, cache reads and output.</summary>
-public readonly record struct AssistantTokens(long Input, long CacheWrite, long CacheRead, long Output)
-{
-    public static AssistantTokens operator +(AssistantTokens a, AssistantTokens b) =>
-        new(a.Input + b.Input, a.CacheWrite + b.CacheWrite, a.CacheRead + b.CacheRead, a.Output + b.Output);
 }

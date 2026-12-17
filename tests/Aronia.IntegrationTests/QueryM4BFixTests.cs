@@ -6,6 +6,7 @@ using Npgsql;
 using Aronia.Query;
 using Aronia.Search;
 using Aronia.Storage;
+using Aronia.TestStorage;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
@@ -42,6 +43,7 @@ public sealed class QueryM4BFixTests
     [Fact]
     public async Task A_query_api_read_longer_than_the_statement_timeout_is_a_typed_problem()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Makes the read slow with a Postgres table lock (SQLite's twin: ReadLimitTests).");
         await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Query:StatementTimeout"] = "00:00:00.300" });
         await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
         // Another session holds the documents table, so the read waits until its statement timeout cancels it.
@@ -70,7 +72,7 @@ public sealed class QueryM4BFixTests
     public async Task A_search_matching_most_of_the_site_ranks_only_the_newest_candidates()
     {
         await using var host = await Hosts.StartAsync();
-        await Database.ExecuteAsync(host, """
+        await Database.ExecuteAsync(host, TestDb.Either("""
             WITH e AS (
                 INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by)
                 SELECT uuidv7(), 'article', 'docs', 'active', now(), '{"kind":"system","id":"seed"}' FROM generate_series(1, 1100) RETURNING id)
@@ -78,9 +80,16 @@ public sealed class QueryM4BFixTests
             SELECT 'docs', id, 'en', 'article', jsonb_build_object('sys', jsonb_build_object('title', 'Common words everywhere'), 'fields', jsonb_build_object('heading', 'Common words everywhere')),
                    'seed', now(), 'seed'
             FROM e
-            """);
+            """, """
+            INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by)
+            WITH n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1100)
+            SELECT uuidv7(), 'article', 'docs', 'active', '2026-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed"}' FROM n;
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+            SELECT 'docs', id, 'en', 'article', '{"sys":{"title":"Common words everywhere"},"fields":{"heading":"Common words everywhere"}}', 'seed', '2026-01-01T00:00:00.000000Z', 'seed'
+            FROM entries WHERE created_by ->> 'id' = 'seed'
+            """));
         // Bulk seeds write the find keys of what they made, as the store does at commit (they have no parts, so none here).
-        await Database.ExecuteAsync(host, "SELECT aronia.refresh_entry_find_keys(ARRAY(SELECT id FROM aronia.entries WHERE created_by ->> 'id' = 'seed'), '{}')");
+        await Database.ExecuteAsync(host, TestDb.Either("SELECT aronia.refresh_entry_find_keys(ARRAY(SELECT id FROM aronia.entries WHERE created_by ->> 'id' = 'seed'), '{}')", "SELECT 1"));
         await host.Services.GetRequiredService<SearchIndexer>().RebuildAsync(TestContext.Current.CancellationToken);
         var found = 0;
         string? cursor = null;

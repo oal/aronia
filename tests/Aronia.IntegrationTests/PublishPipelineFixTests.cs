@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using Aronia.TestStorage;
 using Aronia.Operations.Changesets;
 using Aronia.Storage;
 using Aronia.Testing;
@@ -29,10 +30,9 @@ public sealed class PublishPipelineFixTests
 
     private static async Task<List<string>> EntryEventsAsync(AroniaTestHost host, string entry)
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var command = new NpgsqlCommand("SELECT type FROM aronia.events WHERE entry_id = $1 ORDER BY tx_id, position", connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = Guid.Parse(entry) });
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command("SELECT type FROM aronia.events WHERE entry_id = $1 ORDER BY tx_id, position");
+        command.Bind(Guid.Parse(entry));
         await using var reader = await command.ExecuteReaderAsync(Ct);
         var types = new List<string>();
         while (await reader.ReadAsync(Ct))
@@ -45,6 +45,7 @@ public sealed class PublishPipelineFixTests
     [Fact]
     public async Task Consumers_see_an_entrys_events_in_write_order_when_a_changeset_publish_waits_for_an_earlier_entry()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "With one writer, transactions commit in the order of their events.");
         await using var host = await Hosts.StartAsync();
         var (_, pages) = await Cs.PagesAsync(host, "a", "b");
         var ordered = pages.Order().ToArray();
@@ -115,12 +116,12 @@ public sealed class PublishPipelineFixTests
 
     private static async Task<string> ChangedFieldsAsync(AroniaTestHost host, string entry, string? changeset)
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var command = new NpgsqlCommand(
-            "SELECT changed_fields::text FROM aronia.drafts WHERE entry_id = $1 AND changeset_id IS NOT DISTINCT FROM $2", connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = Guid.Parse(entry) });
-        command.Parameters.Add(new NpgsqlParameter { Value = changeset is null ? DBNull.Value : Guid.Parse(changeset), NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid });
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command(connection.Of(
+            "SELECT changed_fields::text FROM aronia.drafts WHERE entry_id = $1 AND changeset_id IS NOT DISTINCT FROM $2",
+            "SELECT '{' || (SELECT group_concat(value) FROM json_each(changed_fields)) || '}' FROM drafts WHERE entry_id = $1 AND changeset_id IS $2"));
+        command.Bind(Guid.Parse(entry));
+        command.Bind(changeset is null ? null : Guid.Parse(changeset));
         return (string)(await command.ExecuteScalarAsync(Ct))!;
     }
 
@@ -168,7 +169,7 @@ public sealed class PublishPipelineFixTests
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
         {
             cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>();
-            cms.Services.AddSingleton<IStorage>(sp => new FaultyStorage(sp.GetRequiredService<Postgres.PostgresStorage>(), faults));
+            cms.Services.AddSingleton<IStorage>(sp => new FaultyStorage(TestDb.StorageOf(sp), faults));
         });
         var (_, pages) = await Cs.PagesAsync(host, "a", "b");
         var publisher = host.Services.GetRequiredService<ScheduledPublisher>();
@@ -180,7 +181,7 @@ public sealed class PublishPipelineFixTests
         host.Clock.Advance(TimeSpan.FromHours(1));
 
         // A deadlock is transient: the changeset stays scheduled, and the next tick publishes it.
-        faults.NextCommit = new PostgresException("deadlock detected", "ERROR", "ERROR", PostgresErrorCodes.DeadlockDetected);
+        faults.NextCommit = TestDb.TransientFailure();
         Assert.Equal(0, await publisher.RunDueAsync(Ct));
         Assert.Equal("scheduled", (string?)(await Cs.GetAsync(host, first))["state"]);
         Assert.Equal(1, await publisher.RunDueAsync(Ct));
@@ -192,7 +193,7 @@ public sealed class PublishPipelineFixTests
         (await host.Authoring.PostJson($"changesets/{second}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") }))
             .Expect(HttpStatusCode.OK);
         host.Clock.Advance(TimeSpan.FromHours(1));
-        faults.NextCommit = new PostgresException("value too long", "ERROR", "ERROR", PostgresErrorCodes.StringDataRightTruncation);
+        faults.NextCommit = TestDb.RefusedData();
         Assert.Equal(1, await publisher.RunDueAsync(Ct));
         var failed = await Cs.GetAsync(host, second);
         Assert.Equal("failed", (string?)failed["state"]);
@@ -242,7 +243,8 @@ public sealed class PublishPipelineFixTests
         await using var publisher = await storage.BeginAsync(Ct);
         await publisher.Content.AcquirePublishLockAsync(Ct);
         var restore = host.Authoring.PostJson($"entries/{pages[0]}/restore");
-        await WaitForLockWaitAsync(host);
+        // SQLite's writers queue in the process, where the database can't say who waits.
+        await (SqliteTestStorage.Selected ? Task.Delay(500, Ct) : WaitForLockWaitAsync(host));
         Assert.False(restore.IsCompleted);
         await publisher.RollbackAsync(Ct);
         (await restore).Expect(HttpStatusCode.OK);
@@ -269,7 +271,10 @@ internal sealed class FaultyStorage(IStorage inner, FaultyStorage.Faults faults)
 
     public bool IsTransient(Exception exception) => inner.IsTransient(exception);
 
-    public async ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken) => new Session(await inner.BeginAsync(cancellationToken), faults);
+    // Not async: a session begun inside another finds that one through the caller's own context.
+    public ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken) => WrapAsync(inner.BeginAsync(cancellationToken));
+
+    private async ValueTask<IStorageSession> WrapAsync(ValueTask<IStorageSession> session) => new Session(await session, faults);
 
     public ValueTask<IStorageSession> BeginReadAsync(CancellationToken cancellationToken) => inner.BeginReadAsync(cancellationToken);
 

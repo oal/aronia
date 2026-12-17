@@ -5,7 +5,7 @@
   "identity": "Aronia.Templates.Project",
   "groupIdentity": "Aronia.Templates.Project",
   "name": "Aronia project",
-  "description": "An Aronia project: the ASP.NET Core host, the content model, integration tests, an Aspire AppHost, the seed plan, and a TanStack Start, Astro or Razor front end with preview.",
+  "description": "An Aronia project: the ASP.NET Core host, the content model, integration tests, an Aspire AppHost, the seed plan, and a TanStack Start, Astro or Razor front end with preview, on PostgreSQL or SQLite.",
   "shortName": "aronia",
   "sourceName": "AroniaStarter",
   "preferNameDirectory": true,
@@ -24,6 +24,17 @@
         { "choice": "none", "description": "No front end: the host, the model and the tests." }
       ]
     },
+    "storage": {
+      "type": "parameter",
+      "datatype": "choice",
+      "defaultValue": "postgres",
+      "description": "Where the content is kept.",
+      "choices": [
+        { "choice": "postgres", "description": "PostgreSQL, in a container while developing. For every kind of site." },
+        { "choice": "sqlite", "description": "A SQLite file beside the uploads, without a database server or container. New, and for small sites in one process." }
+      ]
+    },
+    "sqlite": { "type": "computed", "value": "(storage == \"sqlite\")" },
     "starter": {
       "type": "parameter",
       "datatype": "choice",
@@ -81,6 +92,20 @@
       "generator": "join",
       "parameters": { "symbols": [{ "type": "const", "value": "\"webPort\": " }, { "type": "ref", "value": "webPort" }], "separator": "" },
       "replaces": "\"webPort\": 5181"
+    },
+    "startedWith": {
+      "type": "generated",
+      "generator": "switch",
+      "datatype": "string",
+      "parameters": { "cases": [{ "condition": "(storage == \"sqlite\")", "value": "starts it with the seed" }, { "condition": "", "value": "starts it with Postgres, the seed" }] },
+      "replaces": "starts it with Postgres, the seed"
+    },
+    "razorStartedWith": {
+      "type": "generated",
+      "generator": "switch",
+      "datatype": "string",
+      "parameters": { "cases": [{ "condition": "(storage == \"sqlite\")", "value": "starts it with the seed" }, { "condition": "", "value": "starts it with Postgres and the seed" }] },
+      "replaces": "starts it with Postgres and the seed"
     },
     "seedSentence": {
       "type": "generated",

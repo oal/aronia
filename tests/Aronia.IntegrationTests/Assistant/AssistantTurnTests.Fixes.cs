@@ -10,6 +10,7 @@ using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
 using Aronia.Plans;
 using Aronia.Testing;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests.Assistant;
 
@@ -191,6 +192,7 @@ public sealed partial class AssistantTurnTests
     [Fact]
     public async Task Replicas_starting_together_make_the_tables_once()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Two hosts on one database; SQLite's tables are made by its own migrations, by one process.");
         await using var host = await StartAsync(new ScriptedChatClient());
         for (var round = 0; round < 5; round++)
         {
@@ -323,7 +325,7 @@ public sealed partial class AssistantTurnTests
         await running.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
 
         // No transaction or lock is held while the model answers.
-        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'"));
+        Assert.False(await TestDb.HoldsTransactionAsync(host));
         (await TurnAsync(kari, "And this")).ExpectProblem(HttpStatusCode.Conflict, "turnRunning");
         (await TurnAsync(elsewhere, "And this")).ExpectProblem(HttpStatusCode.Conflict, "turnRunning");
         // Another person isn't held up.

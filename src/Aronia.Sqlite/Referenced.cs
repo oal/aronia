@@ -1,0 +1,123 @@
+using Microsoft.Data.Sqlite;
+using Aronia.Query;
+using Aronia.Storage;
+
+namespace Aronia.Sqlite;
+
+/// <summary>Canonical and fallback routes with full paths (an anchored route's anchor path joined to its rest).</summary>
+internal static class RouteSql
+{
+    public const string FullPath = "CASE WHEN a.id IS NULL THEN r.path WHEN a.path = '/' THEN '/' || r.path ELSE a.path || '/' || r.path END";
+
+    public const string Canonical = $"""
+        SELECT r.site_id, r.locale, {FullPath} AS path,
+               r.entry_id, r.created_at, coalesce(r.anchor_key, a.anchor_key) AS anchor_key, coalesce(r.anchor_entry_id, a.anchor_entry_id) AS anchor_entry_id,
+               a.path AS anchor_path, r.id, r.anchor_route_id
+        FROM routes r LEFT JOIN routes a ON a.id = r.anchor_route_id
+        WHERE r.kind = 'canonical'
+        """;
+
+    public static RouteRow Map(SqliteDataReader r) =>
+        new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetGuid(3), RouteRow.Canonical, r.GetTimeOrNull(4) ?? DateTimeOffset.MinValue)
+        {
+            AnchorKey = r.GetText(5), AnchorEntryId = r.GetUuid(6), AnchorPath = r.GetText(7), Id = r.GetUuid(8), AnchorRouteId = r.GetUuid(9),
+        };
+
+    /// <summary>
+    /// The columns of <see cref="Canonical"/>: the canonical routes of an entry (<c>$1</c>) in a site (<c>$2</c>) as a source
+    /// sees them, in one locale (<c>$3</c>) or all.
+    /// </summary>
+    public static List<RouteRow> Of(SqliteDb db, ReadSource source, Guid entry, string site, string? locale)
+    {
+        SqliteParameter[] parameters = [Sql.Uuid(entry), Sql.Text(site), Sql.Text(locale)];
+        return source is StackSource
+            ? db.List("SELECT * FROM stack_routes r WHERE r.entry_id = $1 AND r.site_id = $2 AND ($3 IS NULL OR r.locale = $3) ORDER BY r.locale", Map, parameters)
+            : db.List($"{Canonical} AND r.entry_id = $1 AND r.site_id = $2 AND ($3 IS NULL OR r.locale = $3) ORDER BY r.locale", Map, parameters);
+    }
+
+    /// <summary>
+    /// The path an entry's document in <paramref name="from"/> is served at in a locale, and the anchor row it hangs off: its
+    /// canonical route when the document is the locale's own, else its fallback route. A stack has no fallback routes of its
+    /// own: resolve serves the published ones in every source.
+    /// </summary>
+    public static (string Path, Guid? Anchor)? Serving(SqliteDb db, ReadSource source, Guid entry, string site, string locale, string from)
+    {
+        if (from == locale)
+        {
+            return Of(db, source, entry, site, locale) is [var own, ..] ? (own.Path, own.AnchorRouteId) : null;
+        }
+        var rows = db.List(
+            $"SELECT {FullPath}, r.anchor_route_id FROM routes r LEFT JOIN routes a ON a.id = r.anchor_route_id WHERE r.entry_id = $1 AND r.site_id = $2 AND r.locale = $3 AND r.kind = 'fallback' LIMIT 1",
+            r => (r.GetString(0), r.GetUuid(1)), Sql.Uuid(entry), Sql.Text(site), Sql.Text(locale));
+        return rows.Count == 0 ? null : rows[0];
+    }
+}
+
+/// <summary>
+/// The entries references point at, each with the document a read of them finds. One look-up per entry and step: a
+/// statement costs microseconds in the process, so the joins Postgres does in one round trip are loops here.
+/// </summary>
+internal static class Referenced
+{
+    public static IReadOnlyList<ReferencedRow> Read(SqliteDb db, ReadSource source, string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, ReadLocaleUrls? urls)
+    {
+        var result = new List<ReferencedRow>(ids.Count);
+        foreach (var id in ids)
+        {
+            var entries = db.List("SELECT type, site_id FROM entries WHERE id = $1", r => (Type: r.GetString(0), Site: r.GetText(1)), Sql.Uuid(id));
+            if (entries.Count == 0)
+            {
+                continue;
+            }
+            var document = Document(db, source, id, siteId, locales);
+            if (document is not { } d)
+            {
+                result.Add(new ReferencedRow(id, entries[0].Type, null, null) { EntrySiteId = entries[0].Site });
+                continue;
+            }
+            var own = d.Site is null ? null : RouteSql.Serving(db, source, id, d.Site, d.Locale, d.Locale);
+            var local = urls is null || d.Site is null || d.Locale == urls.Locale ? null : InLocale(db, source, id, d.Site, urls);
+            result.Add(new ReferencedRow(id, entries[0].Type, d.Locale, d.Json)
+            {
+                Url = local?.Path ?? own?.Path, AnchorRouteId = local is null ? own?.Anchor : local.AnchorRouteId, Visibility = d.Visibility,
+                SiteId = d.Site, EntrySiteId = entries[0].Site, UrlLocale = local is null ? d.Locale : urls!.Locale,
+                UrlInReadLocale = local is not null, UrlVisibility = local?.Visibility,
+            });
+        }
+        return result;
+    }
+
+    /// <summary>An entry's document in the first of the locales that has one, in the site or shared.</summary>
+    private static (string Locale, string Json, string? Site, string Visibility)? Document(SqliteDb db, ReadSource source, Guid id, string? siteId, IReadOnlyList<string> locales)
+    {
+        var rows = db.List(
+            $"""
+            SELECT d.locale, d.doc, d.site_id, d.visibility FROM {PreviewStack.Documents(source)} d JOIN json_each($3) chain ON chain.value = d.locale
+            WHERE d.entry_id = $1 AND ($2 IS NULL OR d.site_id = $2 OR d.site_id IS NULL)
+            ORDER BY chain.key, d.site_id NULLS LAST LIMIT 1
+            """,
+            r => (r.GetString(0), r.GetString(1), r.GetText(2), r.GetString(3)), Sql.Uuid(id), Sql.Text(siteId), Sql.TextArray(locales));
+        return rows.Count == 0 ? null : rows[0];
+    }
+
+    /// <summary>
+    /// An entry's URL on a locale's host: its canonical route there when the first document of the locale's chain is the
+    /// locale's own, else its fallback route; nothing when the reader doesn't see the document that URL serves.
+    /// </summary>
+    public static LocaleUrlRow? InLocale(SqliteDb db, ReadSource source, Guid id, string site, ReadLocaleUrls urls)
+    {
+        var rows = db.List(
+            $"""
+            SELECT d.locale, d.visibility, $4 IS NULL OR visibility_admits(d.visibility, $4)
+            FROM {PreviewStack.Documents(source)} d JOIN json_each($3) chain ON chain.value = d.locale
+            WHERE d.entry_id = $1 AND d.site_id = $2 ORDER BY chain.key LIMIT 1
+            """,
+            r => (Locale: r.GetString(0), Visibility: r.GetString(1), Seen: r.GetBoolean(2)), Sql.Uuid(id), Sql.Text(site), Sql.TextArray(urls.Chain),
+            urls.Visibilities is { } seen ? Sql.TextArray(seen) : Sql.NullTextArray());
+        if (rows.Count == 0 || !rows[0].Seen)
+        {
+            return null;
+        }
+        return RouteSql.Serving(db, source, id, site, urls.Locale, rows[0].Locale) is { } route ? new LocaleUrlRow(id, route.Path, route.Anchor, rows[0].Visibility) : null;
+    }
+}

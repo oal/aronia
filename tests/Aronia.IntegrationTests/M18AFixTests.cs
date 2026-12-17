@@ -9,6 +9,7 @@ using Aronia.Events;
 using Aronia.Jobs;
 using Aronia.Operations.Entries;
 using Aronia.Storage;
+using Aronia.TestStorage;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -260,14 +261,7 @@ public sealed class M18AFixTests
     public async Task A_timed_out_handler_stuck_in_a_lock_wait_is_recorded_as_failed_and_releases_its_claim()
     {
         await using var host = await StartAsync(cms => cms.AddEventHandler<StuckHandler>());
-        // A session-level advisory lock outside a transaction: it holds back no consumer's horizon.
-        const string Lock = "hashtextextended('aronia:consumer:aronia:test.blocker', 0)";
-        await using var holder = new NpgsqlConnection(host.ConnectionString);
-        await holder.OpenAsync(Ct);
-        await using (var command = new NpgsqlCommand($"SELECT pg_advisory_lock({Lock})", holder))
-        {
-            await command.ExecuteScalarAsync(Ct);
-        }
+        await using var holder = SqliteTestStorage.Selected ? (IAsyncDisposable)await ClaimedSessionAsync(host) : await AdvisoryLockAsync(host);
 
         await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
         var started = System.Diagnostics.Stopwatch.StartNew();
@@ -278,13 +272,31 @@ public sealed class M18AFixTests
         var failure = Assert.Single((await host.Authoring.GetJson("handlers/failures")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray())!;
         Assert.Equal("parked", (string?)failure["state"]);
         Assert.Contains("took longer than its timeout", (string?)failure["error"], StringComparison.Ordinal);
-        // The claim was free for the failure's record: the stuck session's connection was ended under it.
-        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"));
-        await using (var command = new NpgsqlCommand($"SELECT pg_advisory_unlock({Lock})", holder))
+        if (!SqliteTestStorage.Selected)
         {
-            await command.ExecuteScalarAsync(Ct);
+            // The claim was free for the failure's record: the stuck session's connection was ended under it.
+            Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"));
         }
+        await holder.DisposeAsync();
         Assert.Equal(0, await host.RunEventHandlersAsync(cancellationToken: Ct));
+    }
+
+    /// <summary>Holds the claim StuckHandler waits for, outside a transaction: it holds back no consumer's horizon.</summary>
+    private static async Task<NpgsqlConnection> AdvisoryLockAsync(AroniaTestHost host)
+    {
+        // Not pooled: closing it ends its session-level locks.
+        var holder = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(host.ConnectionString) { Pooling = false }.ConnectionString);
+        await holder.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand("SELECT pg_advisory_lock(hashtextextended('aronia:consumer:aronia:test.blocker', 0))", holder);
+        await command.ExecuteScalarAsync(Ct);
+        return holder;
+    }
+
+    private static async Task<IStorageSession> ClaimedSessionAsync(AroniaTestHost host)
+    {
+        var holder = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct);
+        await holder.Events.ClaimConsumerAsync("test.blocker", Ct);
+        return holder;
     }
 
     [Fact]
@@ -351,13 +363,18 @@ public sealed class M18AFixTests
         var options = new JobQueueOptions { Key = "race" };
         await using var first = await storage.BeginAsync(Ct);
         var a = await queue.In(first).QueueAsync<NotifyJob, NotifyInput>(new(Guid.NewGuid()), options, Ct);
-        var second = Task.Run(async () =>
+        // In a flow of its own: begun in this one it would be inside the first (SQLite).
+        Task<QueuedJobRun> second;
+        using (ExecutionContext.SuppressFlow())
         {
-            await using var session = await storage.BeginAsync(Ct);
-            var b = await queue.In(session).QueueAsync<NotifyJob, NotifyInput>(new(Guid.NewGuid()), options, Ct);
-            await session.CommitAsync(Ct);
-            return b;
-        }, Ct);
+            second = Task.Run(async () =>
+            {
+                await using var session = await storage.BeginAsync(Ct);
+                var b = await queue.In(session).QueueAsync<NotifyJob, NotifyInput>(new(Guid.NewGuid()), options, Ct);
+                await session.CommitAsync(Ct);
+                return b;
+            }, Ct);
+        }
         await Task.Delay(200, Ct);
         Assert.False(second.IsCompleted);
         await first.CommitAsync(Ct);
@@ -382,10 +399,9 @@ public sealed class M18AFixTests
         var counts = await Task.WhenAll(handlers.RunAsync("test.order", Ct), handlers.RunAsync("test.order", Ct));
         await handlers.RunAsync("test.order", Ct);
         var expected = new List<Guid>();
-        await using (var connection = new NpgsqlConnection(host.ConnectionString))
+        await using (var connection = await TestDb.OpenAsync(host))
         {
-            await connection.OpenAsync(Ct);
-            await using var command = new NpgsqlCommand("SELECT id FROM aronia.events WHERE type = 'entry.published' ORDER BY tx_id, position", connection);
+            await using var command = connection.Command("SELECT id FROM aronia.events WHERE type = 'entry.published' ORDER BY tx_id, position");
             await using var reader = await command.ExecuteReaderAsync(Ct);
             while (await reader.ReadAsync(Ct))
             {

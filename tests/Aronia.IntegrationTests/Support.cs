@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
-using Npgsql;
+using Aronia.TestStorage;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -173,36 +173,33 @@ internal static class Database
 {
     public static async Task<long> ScalarAsync(AroniaTestHost host, string sql, params object[] args)
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command(sql);
         foreach (var arg in args)
         {
-            command.Parameters.Add(new NpgsqlParameter { Value = arg });
+            command.Bind(arg);
         }
         return Convert.ToInt64(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
     public static async Task<string?> ScalarTextAsync(AroniaTestHost host, string sql, params object[] args)
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command(sql);
         foreach (var arg in args)
         {
-            command.Parameters.Add(new NpgsqlParameter { Value = arg });
+            command.Bind(arg);
         }
         return await command.ExecuteScalarAsync() as string;
     }
 
     public static async Task ExecuteAsync(AroniaTestHost host, string sql, params object[] args)
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command(sql);
         foreach (var arg in args)
         {
-            command.Parameters.Add(new NpgsqlParameter { Value = arg });
+            command.Bind(arg);
         }
         await command.ExecuteNonQueryAsync();
     }

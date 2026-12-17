@@ -1,0 +1,576 @@
+shared updatedAt status=any locale=any types=author editedBy=any: 1 3 4 2 7 6
+shared updatedAt status=any locale=any types=author editedBy=developer: 1 3 4 2 7 6
+shared updatedAt status=any locale=any types=author editedBy=editor: 6
+shared updatedAt status=any locale=any types=author deleted editedBy=any: 5
+shared updatedAt status=any locale=any types=author deleted editedBy=developer: 5
+shared updatedAt status=any locale=any types=any editedBy=any: 1 3 4 8 2 7 9 10 6
+shared updatedAt status=any locale=any types=any editedBy=developer: 1 3 4 8 2 7 9 10 6
+shared updatedAt status=any locale=any types=any editedBy=editor: 6
+shared updatedAt status=any locale=any types=any deleted editedBy=any: 5
+shared updatedAt status=any locale=any types=any deleted editedBy=developer: 5
+shared updatedAt status=any locale=en types=author editedBy=any: 1 3 4 2 7 6
+shared updatedAt status=any locale=en types=author editedBy=developer: 1 3 4 2 7 6
+shared updatedAt status=any locale=en types=author editedBy=editor: 6
+shared updatedAt status=any locale=en types=author deleted editedBy=any: 5
+shared updatedAt status=any locale=en types=author deleted editedBy=developer: 5
+shared updatedAt status=any locale=en types=any editedBy=any: 1 3 4 8 2 7 6
+shared updatedAt status=any locale=en types=any editedBy=developer: 1 3 4 8 2 7 6
+shared updatedAt status=any locale=en types=any editedBy=editor: 6
+shared updatedAt status=any locale=en types=any deleted editedBy=any: 5
+shared updatedAt status=any locale=en types=any deleted editedBy=developer: 5
+shared updatedAt status=any locale=nb types=author editedBy=any: 7 6
+shared updatedAt status=any locale=nb types=author editedBy=developer: 7 6
+shared updatedAt status=any locale=nb types=author editedBy=editor: 6
+shared updatedAt status=any locale=nb types=any editedBy=any: 8 7 9 10 6
+shared updatedAt status=any locale=nb types=any editedBy=developer: 8 7 9 10 6
+shared updatedAt status=any locale=nb types=any editedBy=editor: 6
+shared updatedAt status=draft locale=any types=author editedBy=any: 3 4 7
+shared updatedAt status=draft locale=any types=author editedBy=developer: 3 4 7
+shared updatedAt status=draft locale=any types=author deleted editedBy=any: 5
+shared updatedAt status=draft locale=any types=author deleted editedBy=developer: 5
+shared updatedAt status=draft locale=any types=any editedBy=any: 3 4 7 10
+shared updatedAt status=draft locale=any types=any editedBy=developer: 3 4 7 10
+shared updatedAt status=draft locale=any types=any deleted editedBy=any: 5
+shared updatedAt status=draft locale=any types=any deleted editedBy=developer: 5
+shared updatedAt status=draft locale=en types=author editedBy=any: 3 4
+shared updatedAt status=draft locale=en types=author editedBy=developer: 3 4
+shared updatedAt status=draft locale=en types=author deleted editedBy=any: 5
+shared updatedAt status=draft locale=en types=author deleted editedBy=developer: 5
+shared updatedAt status=draft locale=en types=any editedBy=any: 3 4
+shared updatedAt status=draft locale=en types=any editedBy=developer: 3 4
+shared updatedAt status=draft locale=en types=any deleted editedBy=any: 5
+shared updatedAt status=draft locale=en types=any deleted editedBy=developer: 5
+shared updatedAt status=draft locale=nb types=author editedBy=any: 7
+shared updatedAt status=draft locale=nb types=author editedBy=developer: 7
+shared updatedAt status=draft locale=nb types=any editedBy=any: 7 10
+shared updatedAt status=draft locale=nb types=any editedBy=developer: 7 10
+shared updatedAt status=published locale=any types=author editedBy=any: 1 7 6
+shared updatedAt status=published locale=any types=author editedBy=developer: 1 7 6
+shared updatedAt status=published locale=any types=author editedBy=editor: 6
+shared updatedAt status=published locale=any types=any editedBy=any: 1 8 7 9 6
+shared updatedAt status=published locale=any types=any editedBy=developer: 1 8 7 9 6
+shared updatedAt status=published locale=any types=any editedBy=editor: 6
+shared updatedAt status=published locale=en types=author editedBy=any: 1 7 6
+shared updatedAt status=published locale=en types=author editedBy=developer: 1 7 6
+shared updatedAt status=published locale=en types=author editedBy=editor: 6
+shared updatedAt status=published locale=en types=any editedBy=any: 1 8 7 6
+shared updatedAt status=published locale=en types=any editedBy=developer: 1 8 7 6
+shared updatedAt status=published locale=en types=any editedBy=editor: 6
+shared updatedAt status=published locale=nb types=any editedBy=any: 8 9
+shared updatedAt status=published locale=nb types=any editedBy=developer: 8 9
+shared updatedAt status=changed locale=any types=author editedBy=any: 2 6
+shared updatedAt status=changed locale=any types=author editedBy=developer: 2 6
+shared updatedAt status=changed locale=any types=author editedBy=editor: 6
+shared updatedAt status=changed locale=any types=any editedBy=any: 2 6
+shared updatedAt status=changed locale=any types=any editedBy=developer: 2 6
+shared updatedAt status=changed locale=any types=any editedBy=editor: 6
+shared updatedAt status=changed locale=en types=author editedBy=any: 2
+shared updatedAt status=changed locale=en types=author editedBy=developer: 2
+shared updatedAt status=changed locale=en types=any editedBy=any: 2
+shared updatedAt status=changed locale=en types=any editedBy=developer: 2
+shared updatedAt status=changed locale=nb types=author editedBy=any: 6
+shared updatedAt status=changed locale=nb types=author editedBy=developer: 6
+shared updatedAt status=changed locale=nb types=author editedBy=editor: 6
+shared updatedAt status=changed locale=nb types=any editedBy=any: 6
+shared updatedAt status=changed locale=nb types=any editedBy=developer: 6
+shared updatedAt status=changed locale=nb types=any editedBy=editor: 6
+shared updatedAt status=scheduled locale=any types=author editedBy=any: 2
+shared updatedAt status=scheduled locale=any types=author editedBy=developer: 2
+shared updatedAt status=scheduled locale=any types=any editedBy=any: 2
+shared updatedAt status=scheduled locale=any types=any editedBy=developer: 2
+shared updatedAt status=scheduled locale=en types=author editedBy=any: 2
+shared updatedAt status=scheduled locale=en types=author editedBy=developer: 2
+shared updatedAt status=scheduled locale=en types=any editedBy=any: 2
+shared updatedAt status=scheduled locale=en types=any editedBy=developer: 2
+shared -updatedAt status=any locale=any types=author editedBy=any: 6 7 2 4 3 1
+shared -updatedAt status=any locale=any types=author editedBy=developer: 6 7 2 4 3 1
+shared -updatedAt status=any locale=any types=author editedBy=editor: 6
+shared -updatedAt status=any locale=any types=author deleted editedBy=any: 5
+shared -updatedAt status=any locale=any types=author deleted editedBy=developer: 5
+shared -updatedAt status=any locale=any types=any editedBy=any: 6 10 9 7 2 8 4 3 1
+shared -updatedAt status=any locale=any types=any editedBy=developer: 6 10 9 7 2 8 4 3 1
+shared -updatedAt status=any locale=any types=any editedBy=editor: 6
+shared -updatedAt status=any locale=any types=any deleted editedBy=any: 5
+shared -updatedAt status=any locale=any types=any deleted editedBy=developer: 5
+shared -updatedAt status=any locale=en types=author editedBy=any: 6 7 2 4 3 1
+shared -updatedAt status=any locale=en types=author editedBy=developer: 6 7 2 4 3 1
+shared -updatedAt status=any locale=en types=author editedBy=editor: 6
+shared -updatedAt status=any locale=en types=author deleted editedBy=any: 5
+shared -updatedAt status=any locale=en types=author deleted editedBy=developer: 5
+shared -updatedAt status=any locale=en types=any editedBy=any: 6 7 2 8 4 3 1
+shared -updatedAt status=any locale=en types=any editedBy=developer: 6 7 2 8 4 3 1
+shared -updatedAt status=any locale=en types=any editedBy=editor: 6
+shared -updatedAt status=any locale=en types=any deleted editedBy=any: 5
+shared -updatedAt status=any locale=en types=any deleted editedBy=developer: 5
+shared -updatedAt status=any locale=nb types=author editedBy=any: 6 7
+shared -updatedAt status=any locale=nb types=author editedBy=developer: 6 7
+shared -updatedAt status=any locale=nb types=author editedBy=editor: 6
+shared -updatedAt status=any locale=nb types=any editedBy=any: 6 10 9 7 8
+shared -updatedAt status=any locale=nb types=any editedBy=developer: 6 10 9 7 8
+shared -updatedAt status=any locale=nb types=any editedBy=editor: 6
+shared -updatedAt status=draft locale=any types=author editedBy=any: 7 4 3
+shared -updatedAt status=draft locale=any types=author editedBy=developer: 7 4 3
+shared -updatedAt status=draft locale=any types=author deleted editedBy=any: 5
+shared -updatedAt status=draft locale=any types=author deleted editedBy=developer: 5
+shared -updatedAt status=draft locale=any types=any editedBy=any: 10 7 4 3
+shared -updatedAt status=draft locale=any types=any editedBy=developer: 10 7 4 3
+shared -updatedAt status=draft locale=any types=any deleted editedBy=any: 5
+shared -updatedAt status=draft locale=any types=any deleted editedBy=developer: 5
+shared -updatedAt status=draft locale=en types=author editedBy=any: 4 3
+shared -updatedAt status=draft locale=en types=author editedBy=developer: 4 3
+shared -updatedAt status=draft locale=en types=author deleted editedBy=any: 5
+shared -updatedAt status=draft locale=en types=author deleted editedBy=developer: 5
+shared -updatedAt status=draft locale=en types=any editedBy=any: 4 3
+shared -updatedAt status=draft locale=en types=any editedBy=developer: 4 3
+shared -updatedAt status=draft locale=en types=any deleted editedBy=any: 5
+shared -updatedAt status=draft locale=en types=any deleted editedBy=developer: 5
+shared -updatedAt status=draft locale=nb types=author editedBy=any: 7
+shared -updatedAt status=draft locale=nb types=author editedBy=developer: 7
+shared -updatedAt status=draft locale=nb types=any editedBy=any: 10 7
+shared -updatedAt status=draft locale=nb types=any editedBy=developer: 10 7
+shared -updatedAt status=published locale=any types=author editedBy=any: 6 7 1
+shared -updatedAt status=published locale=any types=author editedBy=developer: 6 7 1
+shared -updatedAt status=published locale=any types=author editedBy=editor: 6
+shared -updatedAt status=published locale=any types=any editedBy=any: 6 9 7 8 1
+shared -updatedAt status=published locale=any types=any editedBy=developer: 6 9 7 8 1
+shared -updatedAt status=published locale=any types=any editedBy=editor: 6
+shared -updatedAt status=published locale=en types=author editedBy=any: 6 7 1
+shared -updatedAt status=published locale=en types=author editedBy=developer: 6 7 1
+shared -updatedAt status=published locale=en types=author editedBy=editor: 6
+shared -updatedAt status=published locale=en types=any editedBy=any: 6 7 8 1
+shared -updatedAt status=published locale=en types=any editedBy=developer: 6 7 8 1
+shared -updatedAt status=published locale=en types=any editedBy=editor: 6
+shared -updatedAt status=published locale=nb types=any editedBy=any: 9 8
+shared -updatedAt status=published locale=nb types=any editedBy=developer: 9 8
+shared -updatedAt status=changed locale=any types=author editedBy=any: 6 2
+shared -updatedAt status=changed locale=any types=author editedBy=developer: 6 2
+shared -updatedAt status=changed locale=any types=author editedBy=editor: 6
+shared -updatedAt status=changed locale=any types=any editedBy=any: 6 2
+shared -updatedAt status=changed locale=any types=any editedBy=developer: 6 2
+shared -updatedAt status=changed locale=any types=any editedBy=editor: 6
+shared -updatedAt status=changed locale=en types=author editedBy=any: 2
+shared -updatedAt status=changed locale=en types=author editedBy=developer: 2
+shared -updatedAt status=changed locale=en types=any editedBy=any: 2
+shared -updatedAt status=changed locale=en types=any editedBy=developer: 2
+shared -updatedAt status=changed locale=nb types=author editedBy=any: 6
+shared -updatedAt status=changed locale=nb types=author editedBy=developer: 6
+shared -updatedAt status=changed locale=nb types=author editedBy=editor: 6
+shared -updatedAt status=changed locale=nb types=any editedBy=any: 6
+shared -updatedAt status=changed locale=nb types=any editedBy=developer: 6
+shared -updatedAt status=changed locale=nb types=any editedBy=editor: 6
+shared -updatedAt status=scheduled locale=any types=author editedBy=any: 2
+shared -updatedAt status=scheduled locale=any types=author editedBy=developer: 2
+shared -updatedAt status=scheduled locale=any types=any editedBy=any: 2
+shared -updatedAt status=scheduled locale=any types=any editedBy=developer: 2
+shared -updatedAt status=scheduled locale=en types=author editedBy=any: 2
+shared -updatedAt status=scheduled locale=en types=author editedBy=developer: 2
+shared -updatedAt status=scheduled locale=en types=any editedBy=any: 2
+shared -updatedAt status=scheduled locale=en types=any editedBy=developer: 2
+shared title status=any locale=any types=author editedBy=any: 2 1 3 6 7 4
+shared title status=any locale=any types=author editedBy=developer: 2 1 3 6 7 4
+shared title status=any locale=any types=author editedBy=editor: 6
+shared title status=any locale=any types=author deleted editedBy=any: 5
+shared title status=any locale=any types=author deleted editedBy=developer: 5
+shared title status=any locale=any types=any editedBy=any: 2 1 3 10 9 6 7 8 4
+shared title status=any locale=any types=any editedBy=developer: 2 1 3 10 9 6 7 8 4
+shared title status=any locale=any types=any editedBy=editor: 6
+shared title status=any locale=any types=any deleted editedBy=any: 5
+shared title status=any locale=any types=any deleted editedBy=developer: 5
+shared title status=any locale=en types=author editedBy=any: 2 1 3 6 7 4
+shared title status=any locale=en types=author editedBy=developer: 2 1 3 6 7 4
+shared title status=any locale=en types=author editedBy=editor: 6
+shared title status=any locale=en types=author deleted editedBy=any: 5
+shared title status=any locale=en types=author deleted editedBy=developer: 5
+shared title status=any locale=en types=any editedBy=any: 2 1 3 6 7 8 4
+shared title status=any locale=en types=any editedBy=developer: 2 1 3 6 7 8 4
+shared title status=any locale=en types=any editedBy=editor: 6
+shared title status=any locale=en types=any deleted editedBy=any: 5
+shared title status=any locale=en types=any deleted editedBy=developer: 5
+shared title status=any locale=nb types=author editedBy=any: 6 7
+shared title status=any locale=nb types=author editedBy=developer: 6 7
+shared title status=any locale=nb types=author editedBy=editor: 6
+shared title status=any locale=nb types=any editedBy=any: 10 9 6 7 8
+shared title status=any locale=nb types=any editedBy=developer: 10 9 6 7 8
+shared title status=any locale=nb types=any editedBy=editor: 6
+shared title status=draft locale=any types=author editedBy=any: 3 7 4
+shared title status=draft locale=any types=author editedBy=developer: 3 7 4
+shared title status=draft locale=any types=author deleted editedBy=any: 5
+shared title status=draft locale=any types=author deleted editedBy=developer: 5
+shared title status=draft locale=any types=any editedBy=any: 3 10 7 4
+shared title status=draft locale=any types=any editedBy=developer: 3 10 7 4
+shared title status=draft locale=any types=any deleted editedBy=any: 5
+shared title status=draft locale=any types=any deleted editedBy=developer: 5
+shared title status=draft locale=en types=author editedBy=any: 3 4
+shared title status=draft locale=en types=author editedBy=developer: 3 4
+shared title status=draft locale=en types=author deleted editedBy=any: 5
+shared title status=draft locale=en types=author deleted editedBy=developer: 5
+shared title status=draft locale=en types=any editedBy=any: 3 4
+shared title status=draft locale=en types=any editedBy=developer: 3 4
+shared title status=draft locale=en types=any deleted editedBy=any: 5
+shared title status=draft locale=en types=any deleted editedBy=developer: 5
+shared title status=draft locale=nb types=author editedBy=any: 7
+shared title status=draft locale=nb types=author editedBy=developer: 7
+shared title status=draft locale=nb types=any editedBy=any: 10 7
+shared title status=draft locale=nb types=any editedBy=developer: 10 7
+shared title status=published locale=any types=author editedBy=any: 1 6 7
+shared title status=published locale=any types=author editedBy=developer: 1 6 7
+shared title status=published locale=any types=author editedBy=editor: 6
+shared title status=published locale=any types=any editedBy=any: 1 9 6 7 8
+shared title status=published locale=any types=any editedBy=developer: 1 9 6 7 8
+shared title status=published locale=any types=any editedBy=editor: 6
+shared title status=published locale=en types=author editedBy=any: 1 6 7
+shared title status=published locale=en types=author editedBy=developer: 1 6 7
+shared title status=published locale=en types=author editedBy=editor: 6
+shared title status=published locale=en types=any editedBy=any: 1 6 7 8
+shared title status=published locale=en types=any editedBy=developer: 1 6 7 8
+shared title status=published locale=en types=any editedBy=editor: 6
+shared title status=published locale=nb types=any editedBy=any: 9 8
+shared title status=published locale=nb types=any editedBy=developer: 9 8
+shared title status=changed locale=any types=author editedBy=any: 2 6
+shared title status=changed locale=any types=author editedBy=developer: 2 6
+shared title status=changed locale=any types=author editedBy=editor: 6
+shared title status=changed locale=any types=any editedBy=any: 2 6
+shared title status=changed locale=any types=any editedBy=developer: 2 6
+shared title status=changed locale=any types=any editedBy=editor: 6
+shared title status=changed locale=en types=author editedBy=any: 2
+shared title status=changed locale=en types=author editedBy=developer: 2
+shared title status=changed locale=en types=any editedBy=any: 2
+shared title status=changed locale=en types=any editedBy=developer: 2
+shared title status=changed locale=nb types=author editedBy=any: 6
+shared title status=changed locale=nb types=author editedBy=developer: 6
+shared title status=changed locale=nb types=author editedBy=editor: 6
+shared title status=changed locale=nb types=any editedBy=any: 6
+shared title status=changed locale=nb types=any editedBy=developer: 6
+shared title status=changed locale=nb types=any editedBy=editor: 6
+shared title status=scheduled locale=any types=author editedBy=any: 2
+shared title status=scheduled locale=any types=author editedBy=developer: 2
+shared title status=scheduled locale=any types=any editedBy=any: 2
+shared title status=scheduled locale=any types=any editedBy=developer: 2
+shared title status=scheduled locale=en types=author editedBy=any: 2
+shared title status=scheduled locale=en types=author editedBy=developer: 2
+shared title status=scheduled locale=en types=any editedBy=any: 2
+shared title status=scheduled locale=en types=any editedBy=developer: 2
+shared -title status=any locale=any types=author editedBy=any: 7 6 3 1 2 4
+shared -title status=any locale=any types=author editedBy=developer: 7 6 3 1 2 4
+shared -title status=any locale=any types=author editedBy=editor: 6
+shared -title status=any locale=any types=author deleted editedBy=any: 5
+shared -title status=any locale=any types=author deleted editedBy=developer: 5
+shared -title status=any locale=any types=any editedBy=any: 8 7 6 9 10 3 1 2 4
+shared -title status=any locale=any types=any editedBy=developer: 8 7 6 9 10 3 1 2 4
+shared -title status=any locale=any types=any editedBy=editor: 6
+shared -title status=any locale=any types=any deleted editedBy=any: 5
+shared -title status=any locale=any types=any deleted editedBy=developer: 5
+shared -title status=any locale=en types=author editedBy=any: 7 6 3 1 2 4
+shared -title status=any locale=en types=author editedBy=developer: 7 6 3 1 2 4
+shared -title status=any locale=en types=author editedBy=editor: 6
+shared -title status=any locale=en types=author deleted editedBy=any: 5
+shared -title status=any locale=en types=author deleted editedBy=developer: 5
+shared -title status=any locale=en types=any editedBy=any: 8 7 6 3 1 2 4
+shared -title status=any locale=en types=any editedBy=developer: 8 7 6 3 1 2 4
+shared -title status=any locale=en types=any editedBy=editor: 6
+shared -title status=any locale=en types=any deleted editedBy=any: 5
+shared -title status=any locale=en types=any deleted editedBy=developer: 5
+shared -title status=any locale=nb types=author editedBy=any: 7 6
+shared -title status=any locale=nb types=author editedBy=developer: 7 6
+shared -title status=any locale=nb types=author editedBy=editor: 6
+shared -title status=any locale=nb types=any editedBy=any: 8 7 6 9 10
+shared -title status=any locale=nb types=any editedBy=developer: 8 7 6 9 10
+shared -title status=any locale=nb types=any editedBy=editor: 6
+shared -title status=draft locale=any types=author editedBy=any: 7 3 4
+shared -title status=draft locale=any types=author editedBy=developer: 7 3 4
+shared -title status=draft locale=any types=author deleted editedBy=any: 5
+shared -title status=draft locale=any types=author deleted editedBy=developer: 5
+shared -title status=draft locale=any types=any editedBy=any: 7 10 3 4
+shared -title status=draft locale=any types=any editedBy=developer: 7 10 3 4
+shared -title status=draft locale=any types=any deleted editedBy=any: 5
+shared -title status=draft locale=any types=any deleted editedBy=developer: 5
+shared -title status=draft locale=en types=author editedBy=any: 3 4
+shared -title status=draft locale=en types=author editedBy=developer: 3 4
+shared -title status=draft locale=en types=author deleted editedBy=any: 5
+shared -title status=draft locale=en types=author deleted editedBy=developer: 5
+shared -title status=draft locale=en types=any editedBy=any: 3 4
+shared -title status=draft locale=en types=any editedBy=developer: 3 4
+shared -title status=draft locale=en types=any deleted editedBy=any: 5
+shared -title status=draft locale=en types=any deleted editedBy=developer: 5
+shared -title status=draft locale=nb types=author editedBy=any: 7
+shared -title status=draft locale=nb types=author editedBy=developer: 7
+shared -title status=draft locale=nb types=any editedBy=any: 7 10
+shared -title status=draft locale=nb types=any editedBy=developer: 7 10
+shared -title status=published locale=any types=author editedBy=any: 7 6 1
+shared -title status=published locale=any types=author editedBy=developer: 7 6 1
+shared -title status=published locale=any types=author editedBy=editor: 6
+shared -title status=published locale=any types=any editedBy=any: 8 7 6 9 1
+shared -title status=published locale=any types=any editedBy=developer: 8 7 6 9 1
+shared -title status=published locale=any types=any editedBy=editor: 6
+shared -title status=published locale=en types=author editedBy=any: 7 6 1
+shared -title status=published locale=en types=author editedBy=developer: 7 6 1
+shared -title status=published locale=en types=author editedBy=editor: 6
+shared -title status=published locale=en types=any editedBy=any: 8 7 6 1
+shared -title status=published locale=en types=any editedBy=developer: 8 7 6 1
+shared -title status=published locale=en types=any editedBy=editor: 6
+shared -title status=published locale=nb types=any editedBy=any: 8 9
+shared -title status=published locale=nb types=any editedBy=developer: 8 9
+shared -title status=changed locale=any types=author editedBy=any: 6 2
+shared -title status=changed locale=any types=author editedBy=developer: 6 2
+shared -title status=changed locale=any types=author editedBy=editor: 6
+shared -title status=changed locale=any types=any editedBy=any: 6 2
+shared -title status=changed locale=any types=any editedBy=developer: 6 2
+shared -title status=changed locale=any types=any editedBy=editor: 6
+shared -title status=changed locale=en types=author editedBy=any: 2
+shared -title status=changed locale=en types=author editedBy=developer: 2
+shared -title status=changed locale=en types=any editedBy=any: 2
+shared -title status=changed locale=en types=any editedBy=developer: 2
+shared -title status=changed locale=nb types=author editedBy=any: 6
+shared -title status=changed locale=nb types=author editedBy=developer: 6
+shared -title status=changed locale=nb types=author editedBy=editor: 6
+shared -title status=changed locale=nb types=any editedBy=any: 6
+shared -title status=changed locale=nb types=any editedBy=developer: 6
+shared -title status=changed locale=nb types=any editedBy=editor: 6
+shared -title status=scheduled locale=any types=author editedBy=any: 2
+shared -title status=scheduled locale=any types=author editedBy=developer: 2
+shared -title status=scheduled locale=any types=any editedBy=any: 2
+shared -title status=scheduled locale=any types=any editedBy=developer: 2
+shared -title status=scheduled locale=en types=author editedBy=any: 2
+shared -title status=scheduled locale=en types=author editedBy=developer: 2
+shared -title status=scheduled locale=en types=any editedBy=any: 2
+shared -title status=scheduled locale=en types=any editedBy=developer: 2
+changeset updatedAt status=any locale=any types=author editedBy=any: 2 4 7 1 6 11 3
+changeset updatedAt status=any locale=any types=author editedBy=developer: 2 7 1 6 11
+changeset updatedAt status=any locale=any types=author editedBy=editor: 3
+changeset updatedAt status=any locale=any types=author deleted editedBy=any: 5
+changeset updatedAt status=any locale=any types=any editedBy=any: 2 4 7 10 1 6 8 11 9 12 3
+changeset updatedAt status=any locale=any types=any editedBy=developer: 2 7 1 6 8 11 9 12
+changeset updatedAt status=any locale=any types=any editedBy=editor: 3
+changeset updatedAt status=any locale=any types=any deleted editedBy=any: 5
+changeset updatedAt status=any locale=en types=author editedBy=any: 2 7 1 6 11 3
+changeset updatedAt status=any locale=en types=author editedBy=developer: 2 7 1 6 11
+changeset updatedAt status=any locale=en types=author editedBy=editor: 3
+changeset updatedAt status=any locale=en types=any editedBy=any: 2 7 1 6 8 11 3
+changeset updatedAt status=any locale=en types=any editedBy=developer: 2 7 1 6 8 11
+changeset updatedAt status=any locale=en types=any editedBy=editor: 3
+changeset updatedAt status=any locale=nb types=author editedBy=any: 6
+changeset updatedAt status=any locale=nb types=author editedBy=developer: 6
+changeset updatedAt status=any locale=nb types=any editedBy=any: 6 8 9 12
+changeset updatedAt status=any locale=nb types=any editedBy=developer: 6 8 9 12
+changeset updatedAt status=draft locale=any types=author editedBy=any: 11 3
+changeset updatedAt status=draft locale=any types=author editedBy=developer: 11
+changeset updatedAt status=draft locale=any types=author editedBy=editor: 3
+changeset updatedAt status=draft locale=any types=any editedBy=any: 11 12 3
+changeset updatedAt status=draft locale=any types=any editedBy=developer: 11 12
+changeset updatedAt status=draft locale=any types=any editedBy=editor: 3
+changeset updatedAt status=draft locale=en types=author editedBy=any: 11 3
+changeset updatedAt status=draft locale=en types=author editedBy=developer: 11
+changeset updatedAt status=draft locale=en types=author editedBy=editor: 3
+changeset updatedAt status=draft locale=en types=any editedBy=any: 11 3
+changeset updatedAt status=draft locale=en types=any editedBy=developer: 11
+changeset updatedAt status=draft locale=en types=any editedBy=editor: 3
+changeset updatedAt status=draft locale=nb types=any editedBy=any: 12
+changeset updatedAt status=draft locale=nb types=any editedBy=developer: 12
+changeset updatedAt status=published locale=any types=author editedBy=any: 2 7 6
+changeset updatedAt status=published locale=any types=author editedBy=developer: 2 7 6
+changeset updatedAt status=published locale=any types=any editedBy=any: 2 7 6 8
+changeset updatedAt status=published locale=any types=any editedBy=developer: 2 7 6 8
+changeset updatedAt status=published locale=en types=author editedBy=any: 2 7 6
+changeset updatedAt status=published locale=en types=author editedBy=developer: 2 7 6
+changeset updatedAt status=published locale=en types=any editedBy=any: 2 7 6 8
+changeset updatedAt status=published locale=en types=any editedBy=developer: 2 7 6 8
+changeset updatedAt status=changed locale=any types=author editedBy=any: 1 6
+changeset updatedAt status=changed locale=any types=author editedBy=developer: 1 6
+changeset updatedAt status=changed locale=any types=any editedBy=any: 1 6 8 9
+changeset updatedAt status=changed locale=any types=any editedBy=developer: 1 6 8 9
+changeset updatedAt status=changed locale=en types=author editedBy=any: 1
+changeset updatedAt status=changed locale=en types=author editedBy=developer: 1
+changeset updatedAt status=changed locale=en types=any editedBy=any: 1
+changeset updatedAt status=changed locale=en types=any editedBy=developer: 1
+changeset updatedAt status=changed locale=nb types=author editedBy=any: 6
+changeset updatedAt status=changed locale=nb types=author editedBy=developer: 6
+changeset updatedAt status=changed locale=nb types=any editedBy=any: 6 8 9
+changeset updatedAt status=changed locale=nb types=any editedBy=developer: 6 8 9
+changeset updatedAt status=scheduled locale=any types=author editedBy=any: 2
+changeset updatedAt status=scheduled locale=any types=author editedBy=developer: 2
+changeset updatedAt status=scheduled locale=any types=any editedBy=any: 2
+changeset updatedAt status=scheduled locale=any types=any editedBy=developer: 2
+changeset updatedAt status=scheduled locale=en types=author editedBy=any: 2
+changeset updatedAt status=scheduled locale=en types=author editedBy=developer: 2
+changeset updatedAt status=scheduled locale=en types=any editedBy=any: 2
+changeset updatedAt status=scheduled locale=en types=any editedBy=developer: 2
+changeset -updatedAt status=any locale=any types=author editedBy=any: 3 11 6 1 7 4 2
+changeset -updatedAt status=any locale=any types=author editedBy=developer: 11 6 1 7 2
+changeset -updatedAt status=any locale=any types=author editedBy=editor: 3
+changeset -updatedAt status=any locale=any types=author deleted editedBy=any: 5
+changeset -updatedAt status=any locale=any types=any editedBy=any: 3 12 9 11 8 6 1 10 7 4 2
+changeset -updatedAt status=any locale=any types=any editedBy=developer: 12 9 11 8 6 1 7 2
+changeset -updatedAt status=any locale=any types=any editedBy=editor: 3
+changeset -updatedAt status=any locale=any types=any deleted editedBy=any: 5
+changeset -updatedAt status=any locale=en types=author editedBy=any: 3 11 6 1 7 2
+changeset -updatedAt status=any locale=en types=author editedBy=developer: 11 6 1 7 2
+changeset -updatedAt status=any locale=en types=author editedBy=editor: 3
+changeset -updatedAt status=any locale=en types=any editedBy=any: 3 11 8 6 1 7 2
+changeset -updatedAt status=any locale=en types=any editedBy=developer: 11 8 6 1 7 2
+changeset -updatedAt status=any locale=en types=any editedBy=editor: 3
+changeset -updatedAt status=any locale=nb types=author editedBy=any: 6
+changeset -updatedAt status=any locale=nb types=author editedBy=developer: 6
+changeset -updatedAt status=any locale=nb types=any editedBy=any: 12 9 8 6
+changeset -updatedAt status=any locale=nb types=any editedBy=developer: 12 9 8 6
+changeset -updatedAt status=draft locale=any types=author editedBy=any: 3 11
+changeset -updatedAt status=draft locale=any types=author editedBy=developer: 11
+changeset -updatedAt status=draft locale=any types=author editedBy=editor: 3
+changeset -updatedAt status=draft locale=any types=any editedBy=any: 3 12 11
+changeset -updatedAt status=draft locale=any types=any editedBy=developer: 12 11
+changeset -updatedAt status=draft locale=any types=any editedBy=editor: 3
+changeset -updatedAt status=draft locale=en types=author editedBy=any: 3 11
+changeset -updatedAt status=draft locale=en types=author editedBy=developer: 11
+changeset -updatedAt status=draft locale=en types=author editedBy=editor: 3
+changeset -updatedAt status=draft locale=en types=any editedBy=any: 3 11
+changeset -updatedAt status=draft locale=en types=any editedBy=developer: 11
+changeset -updatedAt status=draft locale=en types=any editedBy=editor: 3
+changeset -updatedAt status=draft locale=nb types=any editedBy=any: 12
+changeset -updatedAt status=draft locale=nb types=any editedBy=developer: 12
+changeset -updatedAt status=published locale=any types=author editedBy=any: 6 7 2
+changeset -updatedAt status=published locale=any types=author editedBy=developer: 6 7 2
+changeset -updatedAt status=published locale=any types=any editedBy=any: 8 6 7 2
+changeset -updatedAt status=published locale=any types=any editedBy=developer: 8 6 7 2
+changeset -updatedAt status=published locale=en types=author editedBy=any: 6 7 2
+changeset -updatedAt status=published locale=en types=author editedBy=developer: 6 7 2
+changeset -updatedAt status=published locale=en types=any editedBy=any: 8 6 7 2
+changeset -updatedAt status=published locale=en types=any editedBy=developer: 8 6 7 2
+changeset -updatedAt status=changed locale=any types=author editedBy=any: 6 1
+changeset -updatedAt status=changed locale=any types=author editedBy=developer: 6 1
+changeset -updatedAt status=changed locale=any types=any editedBy=any: 9 8 6 1
+changeset -updatedAt status=changed locale=any types=any editedBy=developer: 9 8 6 1
+changeset -updatedAt status=changed locale=en types=author editedBy=any: 1
+changeset -updatedAt status=changed locale=en types=author editedBy=developer: 1
+changeset -updatedAt status=changed locale=en types=any editedBy=any: 1
+changeset -updatedAt status=changed locale=en types=any editedBy=developer: 1
+changeset -updatedAt status=changed locale=nb types=author editedBy=any: 6
+changeset -updatedAt status=changed locale=nb types=author editedBy=developer: 6
+changeset -updatedAt status=changed locale=nb types=any editedBy=any: 9 8 6
+changeset -updatedAt status=changed locale=nb types=any editedBy=developer: 9 8 6
+changeset -updatedAt status=scheduled locale=any types=author editedBy=any: 2
+changeset -updatedAt status=scheduled locale=any types=author editedBy=developer: 2
+changeset -updatedAt status=scheduled locale=any types=any editedBy=any: 2
+changeset -updatedAt status=scheduled locale=any types=any editedBy=developer: 2
+changeset -updatedAt status=scheduled locale=en types=author editedBy=any: 2
+changeset -updatedAt status=scheduled locale=en types=author editedBy=developer: 2
+changeset -updatedAt status=scheduled locale=en types=any editedBy=any: 2
+changeset -updatedAt status=scheduled locale=en types=any editedBy=developer: 2
+changeset title status=any locale=any types=author editedBy=any: 2 6 7 11 1 3 4
+changeset title status=any locale=any types=author editedBy=developer: 2 6 7 11 1
+changeset title status=any locale=any types=author editedBy=editor: 3
+changeset title status=any locale=any types=author deleted editedBy=any: 5
+changeset title status=any locale=any types=any editedBy=any: 9 2 10 12 6 7 11 8 1 3 4
+changeset title status=any locale=any types=any editedBy=developer: 9 2 12 6 7 11 8 1
+changeset title status=any locale=any types=any editedBy=editor: 3
+changeset title status=any locale=any types=any deleted editedBy=any: 5
+changeset title status=any locale=en types=author editedBy=any: 2 6 7 11 1 3
+changeset title status=any locale=en types=author editedBy=developer: 2 6 7 11 1
+changeset title status=any locale=en types=author editedBy=editor: 3
+changeset title status=any locale=en types=any editedBy=any: 2 6 7 11 8 1 3
+changeset title status=any locale=en types=any editedBy=developer: 2 6 7 11 8 1
+changeset title status=any locale=en types=any editedBy=editor: 3
+changeset title status=any locale=nb types=author editedBy=any: 6
+changeset title status=any locale=nb types=author editedBy=developer: 6
+changeset title status=any locale=nb types=any editedBy=any: 8 9 12 6
+changeset title status=any locale=nb types=any editedBy=developer: 8 9 12 6
+changeset title status=draft locale=any types=author editedBy=any: 11 3
+changeset title status=draft locale=any types=author editedBy=developer: 11
+changeset title status=draft locale=any types=author editedBy=editor: 3
+changeset title status=draft locale=any types=any editedBy=any: 12 11 3
+changeset title status=draft locale=any types=any editedBy=developer: 12 11
+changeset title status=draft locale=any types=any editedBy=editor: 3
+changeset title status=draft locale=en types=author editedBy=any: 11 3
+changeset title status=draft locale=en types=author editedBy=developer: 11
+changeset title status=draft locale=en types=author editedBy=editor: 3
+changeset title status=draft locale=en types=any editedBy=any: 11 3
+changeset title status=draft locale=en types=any editedBy=developer: 11
+changeset title status=draft locale=en types=any editedBy=editor: 3
+changeset title status=draft locale=nb types=any editedBy=any: 12
+changeset title status=draft locale=nb types=any editedBy=developer: 12
+changeset title status=published locale=any types=author editedBy=any: 2 6 7
+changeset title status=published locale=any types=author editedBy=developer: 2 6 7
+changeset title status=published locale=any types=any editedBy=any: 2 6 7 8
+changeset title status=published locale=any types=any editedBy=developer: 2 6 7 8
+changeset title status=published locale=en types=author editedBy=any: 2 6 7
+changeset title status=published locale=en types=author editedBy=developer: 2 6 7
+changeset title status=published locale=en types=any editedBy=any: 2 6 7 8
+changeset title status=published locale=en types=any editedBy=developer: 2 6 7 8
+changeset title status=changed locale=any types=author editedBy=any: 6 1
+changeset title status=changed locale=any types=author editedBy=developer: 6 1
+changeset title status=changed locale=any types=any editedBy=any: 9 6 8 1
+changeset title status=changed locale=any types=any editedBy=developer: 9 6 8 1
+changeset title status=changed locale=en types=author editedBy=any: 1
+changeset title status=changed locale=en types=author editedBy=developer: 1
+changeset title status=changed locale=en types=any editedBy=any: 1
+changeset title status=changed locale=en types=any editedBy=developer: 1
+changeset title status=changed locale=nb types=author editedBy=any: 6
+changeset title status=changed locale=nb types=author editedBy=developer: 6
+changeset title status=changed locale=nb types=any editedBy=any: 8 9 6
+changeset title status=changed locale=nb types=any editedBy=developer: 8 9 6
+changeset title status=scheduled locale=any types=author editedBy=any: 2
+changeset title status=scheduled locale=any types=author editedBy=developer: 2
+changeset title status=scheduled locale=any types=any editedBy=any: 2
+changeset title status=scheduled locale=any types=any editedBy=developer: 2
+changeset title status=scheduled locale=en types=author editedBy=any: 2
+changeset title status=scheduled locale=en types=author editedBy=developer: 2
+changeset title status=scheduled locale=en types=any editedBy=any: 2
+changeset title status=scheduled locale=en types=any editedBy=developer: 2
+changeset -title status=any locale=any types=author editedBy=any: 1 11 7 6 2 4 3
+changeset -title status=any locale=any types=author editedBy=developer: 1 11 7 6 2
+changeset -title status=any locale=any types=author editedBy=editor: 3
+changeset -title status=any locale=any types=author deleted editedBy=any: 5
+changeset -title status=any locale=any types=any editedBy=any: 1 8 11 7 6 12 10 2 9 4 3
+changeset -title status=any locale=any types=any editedBy=developer: 1 8 11 7 6 12 2 9
+changeset -title status=any locale=any types=any editedBy=editor: 3
+changeset -title status=any locale=any types=any deleted editedBy=any: 5
+changeset -title status=any locale=en types=author editedBy=any: 1 11 7 6 2 3
+changeset -title status=any locale=en types=author editedBy=developer: 1 11 7 6 2
+changeset -title status=any locale=en types=author editedBy=editor: 3
+changeset -title status=any locale=en types=any editedBy=any: 1 8 11 7 6 2 3
+changeset -title status=any locale=en types=any editedBy=developer: 1 8 11 7 6 2
+changeset -title status=any locale=en types=any editedBy=editor: 3
+changeset -title status=any locale=nb types=author editedBy=any: 6
+changeset -title status=any locale=nb types=author editedBy=developer: 6
+changeset -title status=any locale=nb types=any editedBy=any: 6 12 9 8
+changeset -title status=any locale=nb types=any editedBy=developer: 6 12 9 8
+changeset -title status=draft locale=any types=author editedBy=any: 11 3
+changeset -title status=draft locale=any types=author editedBy=developer: 11
+changeset -title status=draft locale=any types=author editedBy=editor: 3
+changeset -title status=draft locale=any types=any editedBy=any: 11 12 3
+changeset -title status=draft locale=any types=any editedBy=developer: 11 12
+changeset -title status=draft locale=any types=any editedBy=editor: 3
+changeset -title status=draft locale=en types=author editedBy=any: 11 3
+changeset -title status=draft locale=en types=author editedBy=developer: 11
+changeset -title status=draft locale=en types=author editedBy=editor: 3
+changeset -title status=draft locale=en types=any editedBy=any: 11 3
+changeset -title status=draft locale=en types=any editedBy=developer: 11
+changeset -title status=draft locale=en types=any editedBy=editor: 3
+changeset -title status=draft locale=nb types=any editedBy=any: 12
+changeset -title status=draft locale=nb types=any editedBy=developer: 12
+changeset -title status=published locale=any types=author editedBy=any: 7 6 2
+changeset -title status=published locale=any types=author editedBy=developer: 7 6 2
+changeset -title status=published locale=any types=any editedBy=any: 8 7 6 2
+changeset -title status=published locale=any types=any editedBy=developer: 8 7 6 2
+changeset -title status=published locale=en types=author editedBy=any: 7 6 2
+changeset -title status=published locale=en types=author editedBy=developer: 7 6 2
+changeset -title status=published locale=en types=any editedBy=any: 8 7 6 2
+changeset -title status=published locale=en types=any editedBy=developer: 8 7 6 2
+changeset -title status=changed locale=any types=author editedBy=any: 1 6
+changeset -title status=changed locale=any types=author editedBy=developer: 1 6
+changeset -title status=changed locale=any types=any editedBy=any: 1 8 6 9
+changeset -title status=changed locale=any types=any editedBy=developer: 1 8 6 9
+changeset -title status=changed locale=en types=author editedBy=any: 1
+changeset -title status=changed locale=en types=author editedBy=developer: 1
+changeset -title status=changed locale=en types=any editedBy=any: 1
+changeset -title status=changed locale=en types=any editedBy=developer: 1
+changeset -title status=changed locale=nb types=author editedBy=any: 6
+changeset -title status=changed locale=nb types=author editedBy=developer: 6
+changeset -title status=changed locale=nb types=any editedBy=any: 6 9 8
+changeset -title status=changed locale=nb types=any editedBy=developer: 6 9 8
+changeset -title status=scheduled locale=any types=author editedBy=any: 2
+changeset -title status=scheduled locale=any types=author editedBy=developer: 2
+changeset -title status=scheduled locale=any types=any editedBy=any: 2
+changeset -title status=scheduled locale=any types=any editedBy=developer: 2
+changeset -title status=scheduled locale=en types=author editedBy=any: 2
+changeset -title status=scheduled locale=en types=author editedBy=developer: 2
+changeset -title status=scheduled locale=en types=any editedBy=any: 2
+changeset -title status=scheduled locale=en types=any editedBy=developer: 2

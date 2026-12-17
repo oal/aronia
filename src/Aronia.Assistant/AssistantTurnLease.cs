@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Aronia.Problems;
+using Aronia.Storage;
 
 namespace Aronia.Assistant;
 
@@ -10,7 +11,7 @@ namespace Aronia.Assistant;
 /// </summary>
 internal sealed partial class AssistantTurnLease : IAsyncDisposable
 {
-    private readonly AssistantUsageStore _store;
+    private readonly IAssistantUsageStore _store;
     private readonly AssistantOptions _options;
     private readonly ILogger _logger;
     private readonly string _user;
@@ -18,7 +19,7 @@ internal sealed partial class AssistantTurnLease : IAsyncDisposable
     private readonly CancellationTokenSource _ended = new();
     private Task _renewing = Task.CompletedTask;
 
-    private AssistantTurnLease(AssistantUsageStore store, AssistantOptions options, ILogger logger, string user)
+    private AssistantTurnLease(IAssistantUsageStore store, AssistantOptions options, ILogger logger, string user)
     {
         _store = store;
         _options = options;
@@ -27,7 +28,7 @@ internal sealed partial class AssistantTurnLease : IAsyncDisposable
     }
 
     /// <summary>Takes the person's turn, waiting a moment for one that is just ending; refused with <c>turnRunning</c> while another runs.</summary>
-    public static async Task<AssistantTurnLease> TakeAsync(AssistantUsageStore store, AssistantOptions options, ILogger logger, string user, CancellationToken ct)
+    public static async Task<AssistantTurnLease> TakeAsync(IAssistantUsageStore store, AssistantOptions options, ILogger logger, string user, CancellationToken ct)
     {
         var lease = new AssistantTurnLease(store, options, logger, user);
         var taken = false;

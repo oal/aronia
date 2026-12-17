@@ -1055,7 +1055,7 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   a preview stack reads the tree publishing it would leave, from the ancestor down at any depth, and a page that its
   layers' moves put in a cycle is in no tree, so nothing matches below it), `publishedAt`, `updatedAt`, `createdAt`,
   `firstPublishedAt` (comparisons). `folder` is `notSupported` until the library has folders. `match` (M4-B) takes
-  web-search syntax on a `[Filterable]` text or slug field, in the document locale's text-search configuration
+  web-search syntax (at most 256 characters, as `q`; longer is `usage`/`badInput`) on a `[Filterable]` text or slug field, in the document locale's text-search configuration
   (computed per row, so it also matches drafts in a preview). Content `instant` values are normalised to the stored UTC
   form before comparing. A field or operator that isn't allowed is `notFilterable`, naming the filterable fields.
 - **`sort`** takes up to four keys: `[Sortable]` fields (not decimals or references) and `publishedAt`, `updatedAt`,
@@ -1538,6 +1538,7 @@ and M9-B's plan), and since M9-B1 served:
   batch (M9-B2): a `where` has at most `Aronia:Query:MaxWhereTerms` terms (1 000: conditions, the `and`/`or`/`not`
   holding them and the values of `in`, `nin` and `contains`), counted in the engine before it is parsed, and a Query API
   POST body (a batch, a GraphQL request) at most `Aronia:Query:MaxRequestBytes` (64 KiB); both `usage`/`tooComplex`.
+  A `match` takes at most 256 characters, as `q` does (`usage`/`badInput`).
 - **Introspection** (`__schema`, `__type`) is answered in development only, from the generated schema's syntax tree, in
   a document of its own; elsewhere `refused`/`introspectionOff`, with a hint to read the committed `aronia.graphql` or
   `GET /graphql/schema`.

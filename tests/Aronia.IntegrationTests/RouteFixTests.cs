@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Aronia.Storage;
+using Aronia.TestStorage;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
@@ -112,6 +113,7 @@ public sealed class RouteFixTests
     [Fact]
     public async Task Resolve_matches_anchors_and_prefix_redirects_through_indexes()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres's query plans (SQLite's: ListingTests.An_address_is_found_by_its_path_and_the_paths_above_it).");
         await using var host = await Routes.StartAsync();
         var ct = TestContext.Current.CancellationToken;
         await using var connection = new NpgsqlConnection(host.ConnectionString);
@@ -296,10 +298,7 @@ public sealed class RouteFixTests
 
     private static async Task<Guid> AnchorIdAsync(AroniaTestHost host, string anchorEntry)
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand("SELECT id FROM aronia.routes WHERE kind = 'anchor' AND anchor_entry_id = $1::uuid", connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = anchorEntry });
-        return (Guid)(await command.ExecuteScalarAsync())!;
+        await using var connection = await TestDb.OpenAsync(host);
+        return (await connection.IdAsync("SELECT id FROM aronia.routes WHERE kind = 'anchor' AND anchor_entry_id = $1::uuid", anchorEntry))!.Value;
     }
 }

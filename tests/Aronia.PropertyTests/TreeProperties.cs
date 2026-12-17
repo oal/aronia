@@ -4,8 +4,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using CsCheck;
 using Microsoft.Extensions.DependencyInjection;
-using Npgsql;
-using NpgsqlTypes;
+using Aronia.TestStorage;
 using Aronia.Query;
 using Aronia.Schema;
 using Aronia.Testing;
@@ -81,12 +80,11 @@ public sealed class TreeProperties
 
     private static async Task<List<Row>> RowsAsync(AroniaTestHost host, string site, string locale)
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var command = new NpgsqlCommand(
-            "SELECT entry_id, parent_id, sort_key, visibility FROM aronia.published_documents WHERE site_id = $1 AND locale = $2 AND sort_key IS NOT NULL", connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = site });
-        command.Parameters.Add(new NpgsqlParameter { Value = locale });
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command(
+            "SELECT entry_id, parent_id, sort_key, visibility FROM aronia.published_documents WHERE site_id = $1 AND locale = $2 AND sort_key IS NOT NULL");
+        command.Bind(site);
+        command.Bind(locale);
         var rows = new List<Row>();
         await using var reader = await command.ExecuteReaderAsync(Ct);
         while (await reader.ReadAsync(Ct))
@@ -250,51 +248,39 @@ public sealed class TreeProperties
             all.Add((ids[i], parent, page.Key, paths[i], page.En, page.Nb, page.Visibility));
         }
         var documents = all.SelectMany(p => new[] { ("en", p.En), ("nb", p.Nb) }.Where(l => l.Item2).Select(l => (p.Id, p.Parent, p.Key, p.Visibility, Locale: l.Item1))).ToList();
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var batch = new NpgsqlBatch(connection);
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var transaction = await connection.BeginAsync();
         // Earlier cases' roots sort after this one's, so the default root is the newest case's when the reader sees it.
-        batch.BatchCommands.Add(new NpgsqlBatchCommand("UPDATE aronia.placements SET sort_key = 'z' || sort_key WHERE site_id = 'docs' AND parent_id IS NULL"));
-        batch.BatchCommands.Add(new NpgsqlBatchCommand("UPDATE aronia.published_documents SET sort_key = 'z' || sort_key WHERE site_id = 'docs' AND parent_id IS NULL AND sort_key IS NOT NULL"));
-        var entries = new NpgsqlBatchCommand("""
+        await connection.ExecuteAsync("UPDATE aronia.placements SET sort_key = 'z' || sort_key WHERE site_id = 'docs' AND parent_id IS NULL");
+        await connection.ExecuteAsync("UPDATE aronia.published_documents SET sort_key = 'z' || sort_key WHERE site_id = 'docs' AND parent_id IS NULL AND sort_key IS NOT NULL");
+        // The rows travel as one JSON array, which both databases take apart.
+        var pages = new JsonArray([.. all.Select((p, n) => (JsonNode)new JsonObject { ["id"] = p.Id.ToString(), ["parent"] = p.Parent?.ToString(), ["key"] = p.Key, ["path"] = p.Path, ["n"] = n })]).ToJsonString();
+        var rows = new JsonArray([.. documents.Select(d => (JsonNode)new JsonObject { ["id"] = d.Id.ToString(), ["parent"] = d.Parent?.ToString(), ["key"] = d.Key, ["vis"] = d.Visibility, ["locale"] = d.Locale })]).ToJsonString();
+        var each = connection.IsSqlite ? "SELECT value AS p FROM json_each($1)" : "SELECT value AS p FROM jsonb_array_elements($1::jsonb)";
+        await connection.ExecuteAsync($$"""
             INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by, revision)
-                SELECT id, 'article', 'docs', 'active', now(), '{"kind":"system","id":"seed"}', 1 FROM unnest($1::uuid[]) AS id
-            """);
-        entries.Parameters.Add(new NpgsqlParameter { Value = all.Select(p => p.Id).ToArray() });
-        batch.BatchCommands.Add(entries);
+                SELECT (p ->> 'id')::uuid, 'article', 'docs', 'active', now(), '{"kind":"system","id":"seed"}', 1 FROM ({{each}}) x
+            """, pages);
         // Siblings never share a placement's key (placements_sibling_key), so the placements get distinct ones in the same
         // order; the documents keep the generated keys, ties included, so the walk's tiebreak by id stays exercised.
-        var placements = new NpgsqlBatchCommand("""
+        await connection.ExecuteAsync($"""
             INSERT INTO aronia.placements (entry_id, parent_id, sort_key, site_id, tree_path)
-                SELECT id, parent, key || 'z' || n, 'docs', path FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[]) WITH ORDINALITY AS p(id, parent, key, path, n)
-            """);
-        placements.Parameters.Add(new NpgsqlParameter { Value = all.Select(p => p.Id).ToArray() });
-        placements.Parameters.Add(new NpgsqlParameter { Value = all.Select(p => (object?)p.Parent ?? DBNull.Value).ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Uuid });
-        placements.Parameters.Add(new NpgsqlParameter { Value = all.Select(p => p.Key).ToArray() });
-        placements.Parameters.Add(new NpgsqlParameter { Value = all.Select(p => p.Path).ToArray() });
-        batch.BatchCommands.Add(placements);
-        var docs = new NpgsqlBatchCommand("""
+                SELECT (p ->> 'id')::uuid, (p ->> 'parent')::uuid, (p ->> 'key') || 'z' || (p ->> 'n'), 'docs', p ->> 'path' FROM ({each}) x
+            """, pages);
+        await connection.ExecuteAsync($"""
             INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, visibility, doc, schema_hash, published_at, etag, parent_id, sort_key)
-                SELECT 'docs', id, locale, 'article', vis,
-                       jsonb_build_object('id', id, 'type', 'article', 'locale', locale,
-                           'sys', jsonb_build_object('site', 'docs', 'version', id, 'status', 'published', 'title', 'Page', 'url', '/' || locale || '/' || id,
+                SELECT 'docs', (p ->> 'id')::uuid, p ->> 'locale', 'article', p ->> 'vis',
+                       jsonb_build_object('id', p ->> 'id', 'type', 'article', 'locale', p ->> 'locale',
+                           'sys', jsonb_build_object('site', 'docs', 'version', p ->> 'id', 'status', 'published', 'title', 'Page', 'url', '/' || (p ->> 'locale') || '/' || (p ->> 'id'),
                                'createdAt', '2027-01-01T00:00:00Z', 'updatedAt', '2027-01-01T00:00:00Z', 'publishedAt', '2027-01-01T00:00:00Z',
-                               'firstPublishedAt', '2027-01-01T00:00:00Z', 'parent', parent, 'requestedLocale', locale),
-                           'fields', jsonb_build_object('slug', 'p' || id, 'heading', 'Page')),
-                       'seed', now(), 'seed', parent, key
-                FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[]) AS d(id, parent, key, vis, locale)
-            """);
-        docs.Parameters.Add(new NpgsqlParameter { Value = documents.Select(d => d.Id).ToArray() });
-        docs.Parameters.Add(new NpgsqlParameter { Value = documents.Select(d => (object?)d.Parent ?? DBNull.Value).ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Uuid });
-        docs.Parameters.Add(new NpgsqlParameter { Value = documents.Select(d => d.Key).ToArray() });
-        docs.Parameters.Add(new NpgsqlParameter { Value = documents.Select(d => d.Visibility).ToArray() });
-        docs.Parameters.Add(new NpgsqlParameter { Value = documents.Select(d => d.Locale).ToArray() });
-        batch.BatchCommands.Add(docs);
+                               'firstPublishedAt', '2027-01-01T00:00:00Z', 'parent', p ->> 'parent', 'requestedLocale', p ->> 'locale'),
+                           'fields', jsonb_build_object('slug', 'p' || (p ->> 'id'), 'heading', 'Page')),
+                       'seed', now(), 'seed', (p ->> 'parent')::uuid, p ->> 'key'
+                FROM ({each}) x
+            """, rows);
         // Bulk seeds write the find keys of what they made, as the store does at commit (no parts here, so none).
-        var keys = new NpgsqlBatchCommand("SELECT aronia.refresh_entry_find_keys($1, '{}')");
-        keys.Parameters.Add(new NpgsqlParameter { Value = all.Select(p => p.Id).ToArray() });
-        batch.BatchCommands.Add(keys);
-        await batch.ExecuteNonQueryAsync(Ct);
+        await connection.ExecuteAsync(connection.Of("SELECT aronia.refresh_entry_find_keys($1, '{}')", "SELECT $1"), (object)all.Select(p => p.Id).ToArray());
+        await transaction.CommitAsync(Ct);
         return (root, ids);
     }
 
@@ -589,15 +575,14 @@ public sealed class TreeProperties
     /// <summary>Pages a changeset moved with a position (and no other changeset moved) that publishing gave another key than the recorded one.</summary>
     private static async Task<long> MovedOnAsync(AroniaTestHost host, List<string> changesets)
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var command = new NpgsqlCommand("""
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command("""
             SELECT count(*) FROM aronia.changes c JOIN aronia.placements p ON p.entry_id = c.entry_id
             WHERE c.changeset_id = ANY($1) AND c.kind = 'move' AND c.payload ->> 'sortKey' IS NOT NULL
               AND (c.payload ->> 'parent')::uuid IS NOT DISTINCT FROM p.parent_id AND p.sort_key <> c.payload ->> 'sortKey'
               AND NOT EXISTS (SELECT 1 FROM aronia.changes o WHERE o.entry_id = c.entry_id AND o.changeset_id = ANY($1) AND o.kind = 'move' AND o.changeset_id <> c.changeset_id)
-            """, connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = changesets.Select(Guid.Parse).ToArray() });
+            """);
+        command.Bind(changesets.Select(Guid.Parse).ToArray());
         return (long)(await command.ExecuteScalarAsync(Ct))!;
     }
 
@@ -607,9 +592,8 @@ public sealed class TreeProperties
     /// <summary>The tree index follows the placements (<see cref="Invariants.TreeColumnsSql"/>), for every page of every site.</summary>
     private static async Task TreeColumnsAsync(AroniaTestHost host)
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var command = new NpgsqlCommand(Invariants.TreeColumnsSql, connection);
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command(Invariants.TreeColumnsSql);
         var stale = (long)(await command.ExecuteScalarAsync(Ct))!;
         if (stale != 0)
         {

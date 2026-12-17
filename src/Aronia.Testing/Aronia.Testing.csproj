@@ -2,7 +2,7 @@
   <PropertyGroup>
     <RootNamespace>Aronia.Testing</RootNamespace>
     <IsPackable>true</IsPackable>
-    <Description>Test support for Aronia hosts: Postgres in a container (Testcontainers), a migrated template database cloned per test, a fake clock and an in-memory host with Authoring and Query API clients.</Description>
+    <Description>Test support for Aronia hosts: Postgres in a container (Testcontainers) or SQLite files, a migrated template database cloned per test, a fake clock and an in-memory host with Authoring and Query API clients.</Description>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="../Aronia.AspNetCore/Aronia.AspNetCore.csproj" />
     <ProjectReference Include="../Aronia.Postgres/Aronia.Postgres.csproj" />
+    <ProjectReference Include="../Aronia.Sqlite/Aronia.Sqlite.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />

@@ -158,7 +158,7 @@ public sealed class AroniaBuilder
         }
         if (!Services.Any(d => d.ServiceType == typeof(IStorage)))
         {
-            throw new InvalidOperationException("Aronia: no storage. Call UsePostgres(connectionString) (from Aronia.Postgres).");
+            throw new InvalidOperationException("Aronia: no storage. Call UsePostgres(connectionString) (from Aronia.Postgres), or UseSqlite(path) (from Aronia.Sqlite) for a small site in one process.");
         }
 
         AddJob<Jobs.ExpiredKeysJob>();

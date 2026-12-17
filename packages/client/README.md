@@ -1,6 +1,6 @@
 # @aronia-cms/client
 
-The client for [Aronia](https://github.com/oal/aronia), an open-source CMS for people and agents on .NET and PostgreSQL.
+The client for [Aronia](https://github.com/oal/aronia), an open-source CMS for people and agents on .NET.
 It reads the Query API (zero dependencies, `fetch`-based) typed by the module `aronia codegen` writes, and calls the
 Authoring API from `@aronia-cms/client/authoring`, typed from the operation catalog's OpenAPI document. It also has
 image URLs and `srcset`s, SEO helpers, the navigation tree, typed problems, revalidation webhooks and a tag-indexed page

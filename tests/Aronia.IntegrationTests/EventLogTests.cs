@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Aronia.Events;
 using Aronia.Storage;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -99,6 +100,7 @@ public sealed class EventLogTests
     [InlineData(false)]
     public async Task An_event_from_a_transaction_that_commits_late_is_never_skipped(bool lateWritesFirst)
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "With one writer, transactions commit in the order of their events.");
         await using var host = await Hosts.StartAsync();
         var log = host.Services.GetRequiredService<IStorage>().EventLog;
         await DrainAsync(log, "test", 1);

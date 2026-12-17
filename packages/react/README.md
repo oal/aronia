@@ -1,7 +1,7 @@
 # @aronia-cms/react
 
-React components for [Aronia](https://github.com/oal/aronia), an open-source CMS for people and agents on .NET and
-PostgreSQL: `RichText` (embedded components through a typed registry, internal links by their URL), `Image` (`srcset`
+React components for [Aronia](https://github.com/oal/aronia), an open-source CMS for people and agents on .NET:
+`RichText` (embedded components through a typed registry, internal links by their URL), `Image` (`srcset`
 from presets and width buckets, focal point, intrinsic size), the template registry that picks a component per entry
 type, and preview with `editable()` attributes.
 

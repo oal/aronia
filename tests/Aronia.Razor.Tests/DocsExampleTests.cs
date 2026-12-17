@@ -6,9 +6,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.AspNetCore;
 using Aronia.Media.NetVips;
-using Aronia.Postgres;
 using Aronia.Razor.Tests.Examples;
 using Aronia.Razor.Tests.Site;
+using Aronia.TestStorage;
 using static Aronia.Razor.Tests.SiteHost;
 
 namespace Aronia.Razor.Tests;
@@ -47,7 +47,7 @@ public sealed partial class DocsExampleTests
         builder.WebHost.UseTestServer();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Public) { ["Aronia:Environment"] = "development", ["Aronia:Roles"] = "web" });
         ExampleApp.Services(builder.Services);
-        builder.AddAronia(cms => ExampleApp.Cms(cms.UsePostgres(content.ConnectionString).AddContentModel<SiteModel>().AddSite<MainSite>().AddSite<HostsSite>()
+        builder.AddAronia(cms => ExampleApp.Cms(TestDb.Use(cms, content.ConnectionString).AddContentModel<SiteModel>().AddSite<MainSite>().AddSite<HostsSite>()
             .UseNetVips().UseFileSystemBlobs(Path.Combine(Path.GetTempPath(), "aronia-razor-tests"))));
         await using var app = builder.Build();
         app.MapAronia();

@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Npgsql;
 using Aronia.Postgres;
 using Aronia.Testing;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -84,6 +85,7 @@ public sealed partial class AdminReadsTests
     [Fact]
     public async Task A_writers_find_keys_refresh_waits_for_the_site_refresh_lock()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A Postgres lock between writers, and SQLite has one writer.");
         await using var host = await StartAsync();
         var (_, pages) = await Cs.PagesAsync(host, "a");
         await using var connection = new NpgsqlConnection(host.ConnectionString);

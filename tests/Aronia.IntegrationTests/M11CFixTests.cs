@@ -6,6 +6,7 @@ using Aronia.Operations;
 using Aronia.Postgres;
 using Aronia.Search;
 using Aronia.Storage;
+using Aronia.TestStorage;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
@@ -82,8 +83,9 @@ public sealed class M11CFixTests
         Assert.DoesNotContain(hits, h => (string?)h!["entry"]!["id"] == other);
 
         // A row the indexer writes while the entry is being removed goes with it (the foreign key's cascade).
-        Assert.Equal("c", await Database.ScalarTextAsync(host,
-            "SELECT confdeltype::text FROM pg_constraint WHERE conname = 'draft_search_documents_entry_id_fkey' AND connamespace = 'aronia'::regnamespace"));
+        Assert.Equal("c", await Database.ScalarTextAsync(host, TestDb.Either(
+            "SELECT confdeltype::text FROM pg_constraint WHERE conname = 'draft_search_documents_entry_id_fkey' AND connamespace = 'aronia'::regnamespace",
+            "SELECT CASE on_delete WHEN 'CASCADE' THEN 'c' ELSE on_delete END FROM pragma_foreign_key_list('draft_search_documents') WHERE \"table\" = 'entries'")));
     }
 
     /// <summary>
@@ -94,6 +96,7 @@ public sealed class M11CFixTests
     [Fact]
     public async Task The_site_refresh_of_the_find_keys_takes_its_lock_exclusively_at_commit()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A Postgres lock between writers, and SQLite has one writer.");
         await using var host = await Hosts.StartAsync();
         var (_, pages) = await Cs.PagesAsync(host, "a", "b");
         var key = PostgresContentStore.FindKeysLockKey("aronia:aronia:");
@@ -103,10 +106,9 @@ public sealed class M11CFixTests
         await using (var session = await storage.BeginAsync(Ct))
         {
             var sites = new List<SiteRow>();
-            await using (var connection = new NpgsqlConnection(host.ConnectionString))
+            await using (var connection = await TestDb.OpenAsync(host))
             {
-                await connection.OpenAsync(Ct);
-                await using var command = new NpgsqlCommand("SELECT id, config_hash, default_locale, ordinal FROM aronia.sites WHERE ordinal IS NOT NULL ORDER BY ordinal", connection);
+                await using var command = connection.Command("SELECT id, config_hash, default_locale, ordinal FROM aronia.sites WHERE ordinal IS NOT NULL ORDER BY ordinal");
                 await using var reader = await command.ExecuteReaderAsync(Ct);
                 while (await reader.ReadAsync(Ct))
                 {

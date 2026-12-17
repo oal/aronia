@@ -8,6 +8,7 @@ using Microsoft.Extensions.Hosting;
 using Aronia.AspNetCore;
 using Aronia.Hosting;
 using Aronia.Testing;
+using Aronia.TestStorage;
 using static Aronia.Razor.Tests.SiteHost;
 
 namespace Aronia.Razor.Tests;
@@ -231,6 +232,7 @@ public sealed class HostNameTests
     [Fact]
     public async Task A_site_only_host_runs_none_of_the_background_work_and_writes_nothing()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests.A_site_only_host_is_refused_everywhere).");
         await using var host = await SiteHost.StartAsync(configuration: Apart).SeededAsync();
         // Every connection it opens can only read.
         await host.SqlAsync("DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET default_transaction_read_only = on', current_database()); END $$");
@@ -245,6 +247,7 @@ public sealed class HostNameTests
     [Fact]
     public async Task A_site_only_host_deployed_first_waits_for_the_database_and_reads_pages_as_they_are_stored()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests.A_site_only_host_is_refused_everywhere).");
         await using var host = await SiteHost.StartAsync(configuration: Apart).SeededAsync();
         // The database before the host with the CMS has started on it, and then with the model before this one.
         await host.SqlAsync("CREATE TABLE public.kept AS SELECT * FROM aronia.schema_revisions");
@@ -277,6 +280,7 @@ public sealed class HostNameTests
     [Fact]
     public async Task A_site_only_host_left_behind_by_the_model_serves_what_it_knows_and_never_says_not_found()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests.A_site_only_host_is_refused_everywhere).");
         await using var host = await SiteHost.StartAsync(configuration: Apart).SeededAsync();
         await using var site = await host.StartReplicaAsync(LiveSiteOnly);
         Assert.Equal(HttpStatusCode.OK, (await site.GetAsync(Www + "/en/chutney")).Status);

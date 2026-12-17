@@ -151,3 +151,55 @@ jobs:
             artifacts/e2e-aot/*.log
             artifacts/e2e-template/*.json
           if-no-files-found: ignore
+
+  # The same suites on the other storage, beside the job above and not in its time.
+  sqlite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          global-json-file: global.json
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0; the pnpm version comes from packageManager in package.json
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Restore (locked)
+        run: dotnet restore Aronia.slnx --locked-mode
+
+      - name: Build (zero warnings, stale-manifest check)
+        run: dotnet build Aronia.slnx --no-restore
+
+      - name: Test on SQLite storage (no container; the suites that take a storage, the unit tests run above)
+        env:
+          ARONIA_TEST_STORAGE: sqlite
+        run: |
+          for suite in IntegrationTests PropertyTests Razor.Tests Cli.IntegrationTests; do
+            dotnet test "tests/Aronia.$suite" --no-build
+          done
+
+      - name: SQLite storage end to end (the sample host in Production on a file, backup, a kill, a restore, a move to Postgres and back)
+        run: scripts/e2e-sqlite.sh
+
+      - name: The template on SQLite (dotnet new aronia --frontend razor --storage sqlite, with no container)
+        env:
+          ARONIA_E2E_STORAGE: sqlite
+          ARONIA_E2E_TPL_ONLY: razor
+        run: scripts/e2e-template.sh
+
+      - name: Upload E2E logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-logs-sqlite
+          path: |
+            artifacts/e2e-sqlite/*.log
+            artifacts/e2e-template/*.log
+            artifacts/e2e-template/*.json
+          if-no-files-found: ignore

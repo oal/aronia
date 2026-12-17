@@ -1,4 +1,6 @@
 using Aronia.Cli.Commands;
+using Aronia.Cli.Config;
+using Aronia.Cli.Output;
 
 namespace Aronia.Cli.Tests;
 
@@ -22,6 +24,39 @@ public sealed class DevEnvironmentTests
         var environment = DevCommand.HostEnvironment(55432, "aru_dev_token", "http://localhost:5180", null, "secret");
 
         Assert.Equal(HostOnly, environment);
+    }
+
+    [Fact]
+    public void With_sqlite_storage_the_host_gets_no_connection_string()
+    {
+        var environment = DevCommand.HostEnvironment(null, "aru_dev_token", "http://localhost:5180", null, "secret");
+
+        Assert.Equal(HostOnly.Where(v => v.Key != "ConnectionStrings__aronia"), environment);
+    }
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData(""", "storage": "postgres" """, false)]
+    [InlineData(""", "storage": "sqlite" """, true)]
+    public void Aronia_json_says_where_the_host_keeps_its_content(string storage, bool sqlite) => Assert.Equal(sqlite, Load(storage).Sqlite);
+
+    [Fact]
+    public void A_storage_aronia_dev_doesnt_know_is_refused() =>
+        Assert.Contains("neither \"postgres\" nor \"sqlite\"", Assert.Throws<CliProblemException>(() => Load(""", "storage": "mysql" """)).Problem.Message, StringComparison.Ordinal);
+
+    private static ProjectConfig Load(string storage)
+    {
+        var folder = Directory.CreateTempSubdirectory("aronia-dev-");
+        try
+        {
+            var file = Path.Combine(folder.FullName, ProjectConfig.FileName);
+            File.WriteAllText(file, $$"""{ "dev": { "host": "Site.Cms"{{storage}} } }""");
+            return ProjectConfig.Load(file, new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = folder.FullName });
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
     }
 
     [Fact]

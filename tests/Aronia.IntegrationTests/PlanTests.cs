@@ -269,10 +269,6 @@ public sealed class PlanTests
 
     private static async Task<string> KindAsync(AroniaTestHost host, Guid changeset)
     {
-        await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(TestContext.Current.CancellationToken);
-        await using var command = new Npgsql.NpgsqlCommand("SELECT kind FROM aronia.changesets WHERE id = $1", connection);
-        command.Parameters.Add(new Npgsql.NpgsqlParameter { Value = changeset });
-        return (string)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
+        return (await Database.ScalarTextAsync(host, "SELECT kind FROM aronia.changesets WHERE id = $1", changeset))!;
     }
 }

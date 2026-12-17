@@ -39,6 +39,30 @@ public sealed class HostPerLocaleTests
         (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
     }
 
+    [Fact]
+    public async Task Of_two_pages_with_one_fallback_path_the_older_is_served_whichever_was_published_first()
+    {
+        await using var host = await Hosts.StartWithHostsAsync();
+        var (author, root, _) = await SeedAsync(host);
+        // One section has the path /news in nb, its own there; the other would have it from en, and is hidden by the first.
+        var own = await Entries.CreateAsync(host, Article("updates", "Updates", author, root));
+        await AddNbAsync(host, own, "news", "Nyheter");
+        var hidden = await Entries.CreateAndPublishAsync(host, Article("news", "News", author, root));
+        var older = await Entries.CreateAsync(host, Article("spring", "Older", author, hidden));
+        // Ids carry the time they were made at, and the test clock stands still.
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        var newer = await Entries.CreateAsync(host, Article("spring", "Newer", author, own));
+
+        foreach (var page in new[] { newer, older })
+        {
+            (await host.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
+        }
+
+        Assert.Equal(older, (string?)(await host.Query.GetJson("sites/hosts/resolve?path=/news/spring&locale=nb")).Expect(HttpStatusCode.OK).Json["entry"]!["id"]);
+        (await host.Authoring.PostJson($"entries/{older}/unpublish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(newer, (string?)(await host.Query.GetJson("sites/hosts/resolve?path=/news/spring&locale=nb")).Expect(HttpStatusCode.OK).Json["entry"]!["id"]);
+    }
+
     private static string Flatten(Exception error) => error.InnerException is null ? error.Message : error.Message + " " + Flatten(error.InnerException);
 
     [Fact]

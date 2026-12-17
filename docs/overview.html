@@ -244,13 +244,14 @@ svg text { font-family: var(--font-body); }
   <span class="eyebrow">Specification overview</span>
   <h1>Aronia blueprint</h1>
   <p class="lede">A CMS for people and agents that you host in your own ASP.NET Core app. Content types are C# code. Postgres is the only
-  stateful dependency besides blob storage. Websites render in the host with Razor, or with any SSR framework from a
+  stateful dependency besides blob storage, and a small site in one process can use a SQLite file instead. Websites render in the host with Razor, or with any SSR framework from a
   separate, cacheable Query API (REST, plus read-only GraphQL from v1). Agents get the same operations as people, through a CLI and an MCP server.</p>
   <p class="lede">It is built in three cuts. <b>v0</b> is a dogfood cut with no production promise: the complete content
   model with thin surfaces. <b>v1</b> is the production cut. <b>v2</b> is the admin cut: the editor's surface at <code>/admin</code>.</p>
   <div class="stack" aria-label="Technology">
     <span class="pill"><b>.NET 10</b> ASP.NET Core</span>
     <span class="pill"><b>PostgreSQL 18</b> JSONB · FTS · pgvector</span>
+    <span class="pill"><b>SQLite</b> for small sites</span>
     <span class="pill"><b>TypeScript SDK</b> generated types</span>
     <span class="pill"><b>TanStack · Astro · Nuxt · SvelteKit · Next</b></span>
     <span class="pill"><b>CLI + MCP</b> agent-native</span>
@@ -415,7 +416,7 @@ svg text { font-family: var(--font-body); }
   <div class="facts">
     <div class="fact a"><h3>One process, scale out</h3><p>The web and worker roles run in the same container by default. Workers claim rows with <code>SKIP LOCKED</code> and wake on <code>LISTEN/NOTIFY</code>.</p></div>
     <div class="fact l"><h3>The hot path is short</h3><p>A page resolve is one indexed lookup (route plus document, often one join). References add one batched lookup per level, and one level covers every reference stub.</p></div>
-    <div class="fact"><h3>No extra infrastructure</h3><p>Postgres plus a blob store. No Redis, no message broker, no search cluster.</p></div>
+    <div class="fact"><h3>No extra infrastructure</h3><p>Postgres plus a blob store, or one SQLite file and a folder for a small site in one process. No Redis, no message broker, no search cluster.</p></div>
   </div>
 </section>
 
@@ -964,7 +965,8 @@ svg text { font-family: var(--font-body); }
     <span class="eyebrow">Storage</span>
     <h2>PostgreSQL, split by job</h2>
     <p>Field values go in JSONB, and everything the system queries goes in typed columns with foreign keys. Data access is
-    explicit SQL on Npgsql, with no ORM in the core.</p>
+    explicit SQL on Npgsql, with no ORM in the core. <code>Aronia.Sqlite</code> keeps the same model in a file, for a small site that one
+    process serves: no replicas, no vector search, and one writer at a time.</p>
   </header>
   <div class="stores">
     <div class="store w"><h3>Write model</h3><span class="sub">The source of truth. Versions are immutable: published ones kept forever, draft checkpoints for 90 days.</span>
@@ -991,6 +993,7 @@ svg text { font-family: var(--font-body); }
       <div class="pkg"><code>Aronia.Abstractions</code><span>attributes, field types, generator, analyzers</span></div>
       <div class="pkg"><code>Aronia.Core</code><span>domain, operation catalog, executor, plans</span></div>
       <div class="pkg"><code>Aronia.Postgres</code><span>storage, read model, event log, jobs</span></div>
+      <div class="pkg"><code>Aronia.Sqlite</code><span>the same in a SQLite file, for a small site in one process (new)</span></div>
       <div class="pkg"><code>Aronia.AspNetCore</code><span>AddAronia / MapAronia, both APIs, OpenAPI</span></div>
       <div class="pkg"><code>Aronia.Identity</code><span>passkeys, optional passwords, OIDC providers, invitation and recovery pages, SMTP, the OAuth server</span></div>
       <div class="pkg"><code>Aronia.GraphQL</code><span>read-only GraphQL on the query engine (v1; part of the Query API)</span></div>
@@ -1017,7 +1020,7 @@ svg text { font-family: var(--font-body); }
   <div class="code">
     <div class="cap"><span>Getting started</span><span>Aspire runs Postgres, the host and the front end</span></div>
 <pre>dotnet new aronia -n Example --frontend tanstack   <span class="c-c"># or astro, razor or none; nuxt, sveltekit, next later</span>
-                                                   <span class="c-c"># with --starter blog: a finished blog</span>
+                                                   <span class="c-c"># --starter blog: a finished blog; --storage sqlite: no database server</span>
 cd Example &amp;&amp; aspire run                           <span class="c-c"># seeded, previewable, types regenerate on save</span></pre>
   </div>
 </section>

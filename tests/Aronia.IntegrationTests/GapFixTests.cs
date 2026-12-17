@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Aronia.Jobs;
 using Aronia.Storage;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -29,6 +30,7 @@ public sealed class GapFixTests
     [Fact]
     public async Task A_publish_that_commits_after_the_prune_read_its_candidates_keeps_its_parent()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "About two writers at once, and SQLite has one (StoreTests.Pruning_keeps_the_checkpoint_a_publish_names_and_a_parts_newest).");
         await using var host = await Hosts.StartAsync();
         var id = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
         (await host.Authoring.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "One" } })).Expect(HttpStatusCode.OK);

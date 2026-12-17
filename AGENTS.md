@@ -204,8 +204,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   fails while it is stale).
 - CI (`.github/workflows/ci.yml`) runs exactly this with `ContinuousIntegrationBuild=true`: locked restore, build,
   test, `aronia codegen --check` in `samples/`, `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
-  `build-storybook`, the admin demonstration's screenshots, and the
-  E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`). Run the same locally before a large change.
+  `build-storybook`, the admin demonstration's screenshots, in a job of its own the
+  suites and the template's E2E on SQLite with `e2e-sqlite.sh`, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`). Run the same locally before a large change.
   It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited), so the local run is the gate.
 - Restore uses nuget.org only (`DisableImplicitLibraryPacksFolder`): a source-built SDK (Fedora's, for one) carries `library-packs` copies of
   `Microsoft.NET.ILLink.Tasks`/`Microsoft.DotNet.ILCompiler` that hash differently, which
@@ -225,6 +225,34 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `ARONIA_PROPERTY_ITERATIONS=300` runs them longer; a failure
   prints a seed that `ARONIA_PROPERTY_SEED` replays. Extend `Programs` and `NoteModel` when a change adds a way to
   change content.
+- **There are two storage providers** behind `IStorage` ([ADR 0036](docs/adr/0036-sqlite-as-a-second-storage-provider.md)): `Aronia.Postgres`, the
+  reference, and `Aronia.Sqlite`, for small sites in one process (how to run one: [02](docs/spec/02-architecture.md#sqlite-storage); its design:
+  [docs/plans/sqlite.md](docs/plans/sqlite.md)). **A storage change isn't done until both have it and the suites pass on both.**
+  - `ARONIA_TEST_STORAGE=sqlite dotnet test tests/Aronia.IntegrationTests` (and `PropertyTests`, `Razor.Tests`, `Cli.IntegrationTests`) runs a suite on
+    SQLite, with no container. `tests/Aronia.Sqlite.Tests` always does; it has its own entry point (`Program.cs`), since some tests start
+    the test program as a second process.
+  - A test about Postgres itself (its plans, locks, migrations, a second process) starts with
+    `Assert.SkipWhen(SqliteTestStorage.Selected, "why, and where its counterpart is")`. If its rule holds on SQLite too, write the counterpart in `Aronia.Sqlite.Tests`.
+    Prefer asserting through operations or the storage contract, which needs neither. A test's own SQL goes through `Database.*` or `TestDb`
+    (`tests/Aronia.TestStorage`), which respell Postgres SQL; give both spellings with `TestDb.Of` where that isn't enough.
+  - A change to the system schema is a new file in both `Migrations` folders. A new or changed index on SQLite is also a row in `Statistics.cs`. A change to an invariant
+    in `Invariants.cs` is a change to `SqliteChecks.cs`, and an answer both storages must give alike can be a fixture
+    (`tests/fixtures/entries-find`, written on Postgres with `ARONIA_UPDATE_SNAPSHOTS=1`).
+  - What is written once per provider, and changes in both: what a content store makes at commit (`refresh_entry_find_keys`; `SqliteContentStore`'s
+    `FindKeyEntries` and `InsertFindKeys`), who a visibility admits (`visibility_admits`; `SqliteDb.Admits`), a field's value and comparisons in SQL
+    (`DocumentSql` and `QuerySql`), published and preview relations and routes (`QuerySql`, `RouteSql`), the tree's walk (`TreeSql`; `TreeWalk`), and full-text search: Postgres' own
+    functions against `SearchText`, `SearchTerms` and `WordForms`. A change to what `SearchText` makes of a text raises `SearchText.Version`.
+  - On SQLite a session inside another joins its transaction, and whoever writes is the only writer: do slow work (HTTP, files, email) before the first write or
+    after the commit.
+  - A site's tests use `AroniaSqlite.UseInTests()` (`Aronia.Testing`); `dev.storage` in `aronia.json` tells `aronia dev` and the AppHost to start no
+    container; the template's `--storage sqlite` sets all three.
+  - `scripts/e2e-sqlite.sh` is its end-to-end proof: the published sample host in Production on a file, seeded by the CLI, the built front end on it,
+    a second process refused, publish, preview, search, upload, webhook, `storage.backup`, SIGKILL, restore, and the site moved to Postgres and back by
+    environment sync, every page compared (that part needs podman; `ARONIA_E2E_SQLITE_MOVE=0` skips it). Ports 5206, 5207, 3206, 3207 and
+    55452 (`ARONIA_E2E_SQLITE_{CMS,OTHER,WEB,HOOK,PG}_PORT`). `ARONIA_E2E_STORAGE=sqlite` runs `e2e-template.sh`, `e2e-admin.sh`, `e2e-razor.sh` and `e2e-aot.sh` on SQLite.
+  - `scripts/stress/sqlite.sh [load|small|kill|copy|power]` is its stress harness: a load with editors and publishes, the same in a container of 256 MB,
+    SIGKILL during publishes, uploads and backups, copies taken under SIGSTOP, and power cuts rebuilt from a recording of the host's writes and syncs (strace). Port 5216
+    (`SQLITE_PORT`), results in `artifacts/stress/sqlite/<time>/` and [docs/perf/sqlite.md](docs/perf/sqlite.md).
 - `ARONIA_TEST_LOG=<file>` makes test hosts append their warnings and errors to a file: the cause of a 500 a test sees.
 - Schema plans: a model change shows up as plan steps (`schema.plan`). Integration tests pretend the database applied an
   older manifest (`SchemaPlanTests.PretendAppliedAsync`), with content stored the old way, then apply. Destructive
@@ -242,7 +270,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   see ADR 0022's lock order). A new revoking path must call it too; never purge a revoked token's row that stored work
   still names (`PostgresOperationStore.PruneOAuthTokensSql`).
 - `entries.find`'s sort keys (`entry_find_keys`, M11-A2) are derived: `refresh_entry_find_keys` is
-  their one definition, and the content store calls it at commit for the entries a transaction wrote. A new writer of
+  their definition on Postgres, `SqliteContentStore.FindKeyEntries`/`InsertFindKeys` on SQLite, and the content store calls it at commit for the entries a transaction wrote. A new writer of
   entries, parts, drafts, versions or documents must reach that bookkeeping (go through the store's write paths); the
   property suite's `FindKeysSql` invariant fails otherwise. `EntryFindBenchmark` (`ARONIA_PERF=1`) measures it
   (docs/perf/v2.md).
@@ -405,7 +433,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `QueryEngine.CheckHidden`; `FieldVisibilityTests` and `GraphQLProperties` (which fails on a hidden value in either
   answer) are the checks. A new field kind or index that holds values must leave fields with a visibility out of search.
 - Visibility (M20-A): a stored visibility is `VisibilityRule`'s text form (`public`, or requirements joined by `&`, each
-  names joined by `|`); `visibility_admits` in SQL and `Reader.Sees` are the same rule, and a read path filters with
+  names joined by `|`); `visibility_admits` in SQL (on SQLite `SqliteDb.Admits`) and `Reader.Sees` are the same rule, and a read path filters with
   `visibility_admits` (`SearchSql.VisibilityFilter` writes the clause) or `Reader.Sees`, never a plain `= ANY` alone. `entries.effective_visibility` is written by
   publishing (`Publisher`, `Visibilities.CascadeAsync` for the subtree after a visibility change or a move) and schema
   actions only; a new way to place or publish a tree page keeps it in step (the route programs' invariant fails
@@ -836,6 +864,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 ```sh
 podman run -d --name aronia-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_example -p 127.0.0.1:5432:5432 docker.io/library/postgres:18
 dotnet run --project samples/Example.Cms        # http://localhost:5180, Development environment
+ConnectionStrings__aronia="Data Source=data/aronia.db" dotnet run --project samples/Example.Cms   # or on a SQLite file, without the first line
 ```
 
 The host also serves the review and approval UI at `/admin` (`AddAdmin()`) and the remote MCP server at `/mcp` (`AddMcp()`): without an identity provider its sign-in page offers

@@ -5,7 +5,14 @@
     <AroniaVersion>0.0.0-aronia</AroniaVersion>
   </PropertyGroup>
   <ItemGroup>
+    <!--#if (sqlite) -->
+    <PackageVersion Include="Aronia.Admin" Version="$(AroniaVersion)" />
+    <PackageVersion Include="Aronia.AspNetCore" Version="$(AroniaVersion)" />
+    <PackageVersion Include="Aronia.Mcp" Version="$(AroniaVersion)" />
+    <PackageVersion Include="Aronia.Sqlite" Version="$(AroniaVersion)" />
+    <!--#else -->
     <PackageVersion Include="Aronia" Version="$(AroniaVersion)" />
+    <!--#endif -->
     <PackageVersion Include="Aronia.Abstractions" Version="$(AroniaVersion)" />
     <PackageVersion Include="Aronia.Media.NetVips" Version="$(AroniaVersion)" />
     <!--#if (razor) -->

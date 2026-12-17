@@ -8,6 +8,7 @@ using Aronia.Media.NetVips;
 using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -51,6 +52,7 @@ public sealed class M6AFixTests : IDisposable
     [Fact]
     public async Task The_blob_collector_keeps_a_blob_a_concurrent_write_is_referencing()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Takes a Postgres row lock (SQLite's twin has the same name in PlatformTests).");
         await using var host = await StartAsync();
         var sha = (string)(await MediaTests.UploadAsync(host, MediaTests.Jpeg(300, 200), "lake.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!["sha256"]!;
         await Entries.CreateAsync(host, Entries.Author("Kari"));
@@ -99,12 +101,21 @@ public sealed class M6AFixTests : IDisposable
         await using var first = await storage.BeginAsync(Ct);
         Assert.NotNull(await first.Platform.ClaimJobRunAsync(now, now.AddMinutes(1), Ct));
         // The first claim hasn't committed; a second worker claims meanwhile.
-        await using var second = await storage.BeginAsync(Ct);
-        var claiming = second.Platform.ClaimJobRunAsync(now, now.AddMinutes(1), Ct).AsTask();
+        // It runs in a flow of its own, as a worker does: begun in this one it would be inside the first (SQLite).
+        Task<bool> claiming;
+        using (ExecutionContext.SuppressFlow())
+        {
+            claiming = Task.Run(async () =>
+            {
+                await using var second = await storage.BeginAsync(Ct);
+                var claimed = await second.Platform.ClaimJobRunAsync(now, now.AddMinutes(1), Ct);
+                await second.CommitAsync(Ct);
+                return claimed is not null;
+            }, Ct);
+        }
         await Task.Delay(300, Ct);
         await first.CommitAsync(Ct);
-        Assert.Null(await claiming);
-        await second.CommitAsync(Ct);
+        Assert.False(await claiming);
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.job_runs WHERE job = 'test.beating' AND state = 'running'"));
     }
 
@@ -113,14 +124,17 @@ public sealed class M6AFixTests : IDisposable
     {
         await using var host = await StartAsync();
         // Every heartbeat (an update of a running run that stays running) fails, as if the database were briefly away.
-        await Database.ExecuteAsync(host, """
+        await Database.ExecuteAsync(host, TestDb.Either("""
             CREATE FUNCTION aronia.test_fail_beat() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
                 IF OLD.state = 'running' AND NEW.state = 'running' THEN RAISE EXCEPTION 'heartbeat refused'; END IF;
                 RETURN NEW;
             END $$;
             CREATE TRIGGER test_fail_beat BEFORE UPDATE ON aronia.job_runs FOR EACH ROW EXECUTE FUNCTION aronia.test_fail_beat();
-            """);
+            """, """
+            CREATE TRIGGER test_fail_beat BEFORE UPDATE ON job_runs WHEN OLD.state = 'running' AND NEW.state = 'running'
+            BEGIN SELECT RAISE(ABORT, 'heartbeat refused'); END;
+            """));
         var queued = (await host.Authoring.PostJson("jobs/test.beating/run")).Expect(HttpStatusCode.Accepted).Json;
         await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
         var run = (await host.Authoring.GetJson($"jobs/runs/{queued["id"]}")).Expect(HttpStatusCode.OK).Json;

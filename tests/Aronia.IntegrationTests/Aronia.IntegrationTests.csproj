@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Aronia.Testing/Aronia.Testing.csproj" />
+    <ProjectReference Include="../Aronia.TestStorage/Aronia.TestStorage.csproj" />
     <ProjectReference Include="../../src/Aronia.Media.NetVips/Aronia.Media.NetVips.csproj" />
     <ProjectReference Include="../../src/Aronia.Mcp/Aronia.Mcp.csproj" />
     <ProjectReference Include="../../src/Aronia.Admin/Aronia.Admin.csproj" />

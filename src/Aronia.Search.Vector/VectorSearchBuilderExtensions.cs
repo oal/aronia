@@ -31,7 +31,8 @@ public static class VectorSearchBuilderExtensions
         });
         services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<VectorSearchOptions>>().Value);
         services.TryAddSingleton<VectorState>();
-        services.TryAddSingleton(sp => new VectorStore(sp.GetRequiredService<PostgresStorageOptions>()));
+        services.TryAddSingleton(sp => new VectorStore(sp.GetService<PostgresStorageOptions>()
+            ?? throw new InvalidOperationException("Aronia: vector search needs Postgres with pgvector, and this host's storage is another. Use UsePostgres(connectionString), or leave out AddVectorSearch: full-text search works on every storage.")));
         services.TryAddSingleton(sp =>
         {
             var options = sp.GetRequiredService<VectorSearchOptions>();

@@ -28,7 +28,7 @@ public sealed record HostInfo(string Environment, IReadOnlyList<string> Roles)
 }
 
 [Operation("system.status", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), and the connections this process may open beside the database's max_connections.")]
+    Summary = "The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), the connections this process may open beside the database's max_connections, and the storage provider's own findings (SQLite: backups, the file's size and where it is).")]
 [HttpEndpoint("GET", "status")]
 [OperationExample("The host's status", "{}")]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -57,6 +57,9 @@ public sealed record SystemStatus(
 
     /// <summary>The connections this process may open beside the database's limit (null where storage keeps no pools).</summary>
     public Storage.ConnectionBudget? Connections { get; init; }
+
+    /// <summary>The storage provider's findings on its own database (null where it has none to give, as on Postgres).</summary>
+    public Storage.StorageStatus? Storage { get; init; }
 }
 
 /// <summary>
@@ -256,6 +259,7 @@ internal sealed class GetSystemStatusHandler(IStorage storage, Jobs.JobOptions j
                 : null,
             Addresses = await Entries.ReservedAddresses.StatusAsync(ctx, ct).ConfigureAwait(false),
             Connections = await storage.GetConnectionBudgetAsync(ct).ConfigureAwait(false),
+            Storage = await storage.GetStatusAsync(ct).ConfigureAwait(false),
         };
     }
 }

@@ -1,0 +1,118 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Aronia.Testing;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>What a <c>where</c> finds for a JSON null and for texts at the edges of search: the same on both storages.</summary>
+public sealed class WhereValueTests
+{
+    private static async Task<JsonNode> AskAsync(AroniaTestHost host, string type, string site, IReadOnlyDictionary<string, JsonObject> wheres)
+    {
+        var answers = new JsonObject();
+        foreach (var group in wheres.Chunk(10))
+        {
+            var batch = new JsonObject();
+            foreach (var (key, where) in group)
+            {
+                batch[key] = new JsonObject { ["entries"] = new JsonObject { ["site"] = site, ["type"] = type, ["where"] = where.DeepClone(), ["limit"] = 100 } };
+            }
+            foreach (var (key, answer) in (await host.Query.PostJson("batch", batch)).Expect(HttpStatusCode.OK).Json.AsObject())
+            {
+                answers[key] = answer!.DeepClone();
+            }
+        }
+        return answers;
+    }
+
+    /// <summary>The names of the entries found, or the reason it was refused for.</summary>
+    private static string Found(JsonNode answer, IReadOnlyDictionary<string, string> names) => answer["items"] is JsonArray items
+        ? string.Join(' ', items.Select(i => names[(string)i!["id"]!]).Order(StringComparer.Ordinal)) : (string?)(answer["error"] ?? answer)["reason"] ?? answer.ToJsonString();
+
+    [Fact]
+    public async Task A_null_is_compared_as_on_Postgres()
+    {
+        await using var host = await Hosts.StartAsync();
+        var full = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("a", "A", site: "main", extra: new JsonObject
+        {
+            ["summary"] = "Some text", ["alias"] = "an-alias", ["readingMinutes"] = 5, ["featured"] = true, ["eventStart"] = "2027-03-01T09:30:00Z", ["keywords"] = new JsonArray("one"),
+        }));
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var tag = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "News" } });
+        var tagged = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author, extra: new JsonObject { ["tags"] = new JsonArray(tag) }));
+        var names = new Dictionary<string, string>
+        {
+            [full] = "full",
+            [await Entries.CreateAndPublishAsync(host, Entries.LandingPage("b", "B", site: "main", parent: full))] = "bare",
+            [await Entries.CreateAndPublishAsync(host, Entries.LandingPage("c", "C", site: "main", parent: full, extra: new JsonObject { ["summary"] = "", ["keywords"] = new JsonArray() }))] = "blank",
+            [tagged] = "tagged",
+            [await Entries.CreateAndPublishAsync(host, Entries.Article("other", "Other", author, parent: tagged))] = "untagged",
+        };
+        string[] all = ["eq", "ne", "in", "nin", "gt", "gte", "lt", "lte", "startsWith", "match", "contains"];
+        async Task<string> TableAsync(string type, string site, params string[] fields)
+        {
+            var wheres = new Dictionary<string, JsonObject>();
+            foreach (var field in fields)
+            {
+                foreach (var op in all)
+                {
+                    JsonNode? value = op is "in" or "nin" or "contains" ? new JsonArray((JsonNode?)null) : null;
+                    wheres[$"{field}-{op}"] = new JsonObject { [field] = new JsonObject { [op] = value } };
+                    wheres[$"not-{field}-{op}"] = new JsonObject { ["not"] = new JsonObject { [field] = new JsonObject { [op] = value?.DeepClone() } } };
+                }
+            }
+            var answers = await AskAsync(host, type, site, wheres);
+            return string.Join('\n', fields.SelectMany(field => all.Select(op => $"{field} {op}: {Found(answers[$"{field}-{op}"]!, names)} / {Found(answers[$"not-{field}-{op}"]!, names)}")));
+        }
+        // Found by the filter / found by its negation. Ordering comparisons keep what has a value, whatever it is.
+        string Text(string field, string valued, string empty) => $"""
+            {field} eq:  / bare blank full
+            {field} ne: bare blank full / 
+            {field} in:  / bare blank full
+            {field} nin: bare blank full / 
+            {field} gt: {valued} / {empty}
+            {field} gte: {valued} / {empty}
+            {field} lt:  / bare blank full
+            {field} lte:  / bare blank full
+            {field} startsWith:  / bare blank full
+            {field} match:  / bare blank full
+            {field} contains: notFilterable / notFilterable
+            """;
+        Assert.Equal(Text("summary", "blank full", "bare"), await TableAsync("landingPage", "main", "summary"));
+        Assert.Equal(Text("alias", "full", "bare blank"), await TableAsync("landingPage", "main", "alias"));
+
+        // Every other kind refuses a null, or the operator itself; only a list of texts can be asked whether it holds one.
+        var others = await TableAsync("landingPage", "main", "readingMinutes", "featured", "eventStart", "status", "keywords")
+            + "\n" + await TableAsync("article", "docs", "publishedOn", "author", "tags");
+        Assert.Equal(["keywords contains:  / bare blank full"],
+            others.Split('\n').Where(line => !line.EndsWith(": badInput / badInput", StringComparison.Ordinal) && !line.EndsWith(": notFilterable / notFilterable", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Search_text_in_a_filter_reads_numbers_as_words_and_has_a_longest_length()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("a", "A", site: "main", extra: new JsonObject { ["summary"] = "Pi is 3.14 since release 1.2.3, and 14 is a word" }));
+        async Task<Reply> Match(string text) => await host.Query.PostJson("batch", new JsonObject
+        {
+            ["found"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "landingPage", ["where"] = new JsonObject { ["summary"] = new JsonObject { ["match"] = text } } } },
+        });
+        foreach (var (text, found) in new[] { ("3.14", true), ("1.2.3", true), ("14", true), ("3", false), ("1.2", false), ("2.3", false) })
+        {
+            Assert.Equal((text, found ? 1 : 0), (text, (await Match(text)).Expect(HttpStatusCode.OK).Json["found"]!["items"]!.AsArray().Count));
+        }
+
+        // As long as q may be, through every way to ask.
+        var longest = string.Concat(Enumerable.Repeat("release ", 32));
+        Assert.Equal(256, longest.Length);
+        Assert.Single((await Match(longest)).Expect(HttpStatusCode.OK).Json["found"]!["items"]!.AsArray());
+        Assert.Equal("badInput", Found((await Match(longest + "x")).Json["found"]!, new Dictionary<string, string>()));
+        (await host.Query.GetJson($"entries?site=main&type=landingPage&where[summary][match]={longest}")).Expect(HttpStatusCode.OK);
+        (await host.Query.GetJson($"entries?site=main&type=landingPage&where[summary][match]={longest}x")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+
+        var graph = new GraphQL.GraphQLHarness(host);
+        const string Query = "query ($text: String!) { landingPages(first: 5, where: { summary: { match: $text } }) { nodes { id } } }";
+        Assert.Equal(id, (string?)(await graph.RunAsync(Query, new JsonObject { ["text"] = longest }))["data"]!["landingPages"]!["nodes"]![0]!["id"]);
+        Assert.Equal("badInput", (string?)(await graph.RunAsync(Query, new JsonObject { ["text"] = longest + "x" }))["errors"]![0]!["extensions"]!["reason"]);
+    }
+}

@@ -12,6 +12,7 @@ using Aronia.Hosting;
 using Aronia.Operations;
 using Aronia.Operations.Entries;
 using Aronia.Postgres;
+using Aronia.Storage;
 
 namespace Aronia.Testing;
 
@@ -111,14 +112,15 @@ public sealed class AroniaTestHost : IAsyncDisposable
         IReadOnlyDictionary<string, string?>? configuration = null, bool listen = false, AroniaPostgres? server = null)
         where TModel : IContentModel
     {
-        server ??= await AroniaPostgres.GetSharedAsync().ConfigureAwait(false);
         void Configure(AroniaBuilder cms)
         {
             cms.AddContentModel<TModel>();
             configure(cms);
         }
 
-        var database = await server.CreateDatabaseAsync(TModel.Model, Configure).ConfigureAwait(false);
+        var database = server is null && TestDatabase.Replacement is { } create
+            ? await create(TModel.Model, Configure).ConfigureAwait(false)
+            : await (server ?? await AroniaPostgres.GetSharedAsync().ConfigureAwait(false)).CreateDatabaseAsync(TModel.Model, Configure).ConfigureAwait(false);
         try
         {
             return await BootAsync(database, Configure, new FakeTimeProvider(start ?? DefaultStart), configuration, listen).ConfigureAwait(false);
@@ -218,7 +220,7 @@ public sealed class AroniaTestHost : IAsyncDisposable
         builder.Services.AddSingleton<IStartupFilter>(new RemoteAddressFilter(remote));
         builder.AddAronia(cms =>
         {
-            cms.UsePostgres(database.ConnectionString);
+            database.Use(cms);
             configure(cms);
         });
 
@@ -319,6 +321,11 @@ public sealed class AroniaTestHost : IAsyncDisposable
     /// </summary>
     public async Task WaitForEventsAsync(CancellationToken cancellationToken = default)
     {
+        if (Services.GetRequiredService<IStorage>() is not PostgresStorage)
+        {
+            // Only Postgres has a horizon: elsewhere consumers read whatever is committed.
+            return;
+        }
         await using var connection = new Npgsql.NpgsqlConnection(ConnectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(60);
@@ -400,7 +407,7 @@ internal sealed class FileLoggerProvider(string path) : ILoggerProvider
             }
             lock (Gate)
             {
-                File.AppendAllText(path, $"{logLevel} {category}: {formatter(state, exception)}{Environment.NewLine}{exception}{Environment.NewLine}");
+                File.AppendAllText(path, $"{logLevel} {category} [{System.Diagnostics.Activity.Current?.TraceId}]: {formatter(state, exception)}{Environment.NewLine}{exception}{Environment.NewLine}");
             }
         }
     }

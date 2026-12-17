@@ -113,7 +113,7 @@ mkdir -p "$WORK/feed" "$WORK/hive"
 cd "$ROOT"
 
 step "Packing the NuGet packages ($VERSION)"
-for project in src/Aronia src/Aronia.Abstractions src/Aronia.Core src/Aronia.Postgres src/Aronia.GraphQL src/Aronia.AspNetCore src/Aronia.Identity \
+for project in src/Aronia src/Aronia.Abstractions src/Aronia.Core src/Aronia.Postgres src/Aronia.Sqlite src/Aronia.GraphQL src/Aronia.AspNetCore src/Aronia.Identity \
   src/Aronia.Mcp src/Aronia.Admin src/Aronia.EntityFrameworkCore src/Aronia.Cli templates/Aronia.Templates; do
   env -u NUGET_PACKAGES dotnet pack "$project" -nologo -v q -o "$WORK/feed" -p:Version="$VERSION" >>"$WORK/pack.log" 2>&1 || { cat "$WORK/pack.log" >&2; fail "packing $project failed"; }
 done

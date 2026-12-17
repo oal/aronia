@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Aronia.Testing;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -94,6 +95,7 @@ public sealed class TreeFixTests
     [Fact]
     public async Task Siblings_cant_share_a_sort_key()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A Postgres constraint (SQLite's twin: TransactionTests.Siblings_swap_sort_keys_and_two_with_one_key_are_refused_at_commit).");
         // The backstop (placements_sibling_key, checked at commit) refuses a tie. (MoveEntryHandler.Neighbours refuses a
         // tied neighbour, should one be left some other way: Aronia.Core.Tests.)
         await using var host = await Hosts.StartAsync();

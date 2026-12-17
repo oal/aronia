@@ -11,6 +11,12 @@ public interface IStorage
     /// <summary>Whether the database has every system migration this build knows, without applying any.</summary>
     ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Whether the storage works in the caller's thread, so that its calls return only when they are done. Site code that uses it then may not return to
+    /// whoever watches its deadline before it has finished: that one starts it on a thread of its own.
+    /// </summary>
+    bool KeepsCallersThread => false;
+
     /// <summary>Opens a transaction. Everything an operation writes goes through one session.</summary>
     ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken);
 
@@ -32,6 +38,12 @@ public interface IStorage
 
     /// <summary>The most connections this process opens beside what the server takes (null where storage keeps no pools).</summary>
     ValueTask<ConnectionBudget?> GetConnectionBudgetAsync(CancellationToken cancellationToken) => ValueTask.FromResult<ConnectionBudget?>(null);
+
+    /// <summary>
+    /// What the provider has to say about the health of its own database, for <c>system.status</c> and <c>aronia doctor</c>:
+    /// null where the operator watches the database server itself.
+    /// </summary>
+    ValueTask<StorageStatus?> GetStatusAsync(CancellationToken cancellationToken) => ValueTask.FromResult<StorageStatus?>(null);
 
     /// <summary>The read model for the Query API, read outside the executor.</summary>
     IQueryStore Query { get; }
@@ -1152,3 +1164,12 @@ public sealed record ConnectionBudget(int Operations, int Reads, int Other, int 
 {
     public bool Exceeds => Operations + Reads + Other > ServerMax - Reserved;
 }
+
+/// <summary>A storage provider's own findings on its database (<c>sqlite</c>: backups, the file and where it is).</summary>
+public sealed record StorageStatus(string Provider, IReadOnlyList<StorageFinding> Findings);
+
+/// <summary>
+/// One finding, as <c>aronia doctor</c> prints it: the check's name, <c>ok</c>, <c>info</c> or <c>warning</c>, the message, and what to
+/// do about it. Anyone who may read <c>system.status</c> sees it, so it names no folder of the server.
+/// </summary>
+public sealed record StorageFinding(string Check, string Status, string Message, string? Fix);

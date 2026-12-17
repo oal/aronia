@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Aronia.Search;
+using Aronia.TestStorage;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
@@ -189,8 +190,8 @@ public sealed class BatchAndSearchTests
         var paged = (await host.Query.GetJson("search?site=docs&q=bike&limit=2")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal([titled, summarised], Ids(paged));
         Assert.Equal([bodied], Ids((await host.Query.GetJson("search?site=docs&q=bike&limit=2&cursor=" + Uri.EscapeDataString((string)paged["next"]!))).Expect(HttpStatusCode.OK).Json));
-        Assert.Equal("english", (string?)await ScalarTextAsync(host, "SELECT fts_config::text FROM aronia.locales WHERE code = 'en'"));
-        Assert.Equal("norwegian", (string?)await ScalarTextAsync(host, "SELECT fts_config::text FROM aronia.locales WHERE code = 'nb'"));
+        Assert.Equal("english", await Database.ScalarTextAsync(host, "SELECT fts_config::text FROM aronia.locales WHERE code = 'en'"));
+        Assert.Equal("norwegian", await Database.ScalarTextAsync(host, "SELECT fts_config::text FROM aronia.locales WHERE code = 'nb'"));
 
         // match on a [Filterable] text field uses the same configuration.
         var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("p", "P", site: "main", extra: new JsonObject { ["summary"] = "Cycling trips" }));
@@ -359,10 +360,9 @@ public sealed class BatchAndSearchTests
 
         // A search document without its words (as one written by a host from before they were kept) makes the next pass
         // rebuild them all, whatever the recorded configurations say.
-        await using (var connection = new NpgsqlConnection(host.ConnectionString))
+        await using (var connection = await TestDb.OpenAsync(host))
         {
-            await connection.OpenAsync(ct);
-            await using var command = new NpgsqlCommand("UPDATE aronia.search_documents SET words = NULL", connection);
+            await using var command = connection.Command("UPDATE aronia.search_documents SET words = NULL");
             await command.ExecuteNonQueryAsync(ct);
         }
         Assert.Empty(Ids((await host.Query.GetJson("search?site=docs&q=usin&prefix=true")).Expect(HttpStatusCode.OK).Json));
@@ -373,6 +373,7 @@ public sealed class BatchAndSearchTests
     [Fact]
     public async Task The_indexer_never_skips_a_publish_whose_transaction_commits_late()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "With one writer, transactions commit in the order of their events.");
         await using var host = await Hosts.StartAsync();
         var indexer = host.Services.GetRequiredService<SearchIndexer>();
         var ct = TestContext.Current.CancellationToken;
@@ -421,13 +422,5 @@ public sealed class BatchAndSearchTests
         }
         Assert.Equal([root], giraffe);
         Assert.Equal([other], zebra);
-    }
-
-    private static async Task<object?> ScalarTextAsync(AroniaTestHost host, string sql)
-    {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(TestContext.Current.CancellationToken);
-        await using var command = new NpgsqlCommand(sql, connection);
-        return await command.ExecuteScalarAsync(TestContext.Current.CancellationToken);
     }
 }

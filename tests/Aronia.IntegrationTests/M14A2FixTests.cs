@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Npgsql;
+using Aronia.TestStorage;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
@@ -40,10 +41,8 @@ public sealed class M14A2FixTests
 
     private static async Task<object?> ScalarAsync(AroniaTestHost host, string sql)
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var command = new NpgsqlCommand("SET search_path = aronia, public; " + sql, connection);
-        return await command.ExecuteScalarAsync(Ct);
+        await using var connection = await TestDb.OpenAsync(host);
+        return await connection.ScalarAsync("SET search_path = aronia, public; " + sql);
     }
 
     /// <summary>How many unplaced pages under the parent share a draft key with another.</summary>
@@ -56,7 +55,10 @@ public sealed class M14A2FixTests
     {
         var ids = string.Join(",", pages.Select(p => $"'{p}'"));
         await ScalarAsync(host, $"UPDATE draft_places SET sort_key = '{key}' WHERE entry_id IN ({ids})");
-        await ScalarAsync(host, $"SELECT refresh_entry_find_keys(ARRAY[{ids}]::uuid[], '{{}}')");
+        // The sites' tree reads the places from the find keys.
+        await Database.ExecuteAsync(host, TestDb.Either(
+            $"SET search_path = aronia, public; SELECT refresh_entry_find_keys(ARRAY[{ids}]::uuid[], '{{}}')",
+            $"UPDATE entry_find_keys SET tree_key = '{key}' WHERE tree_key IS NOT NULL AND entry_id IN ({ids})"));
     }
 
     private static List<string> Placed(List<string> order, string page, string? before = null, string? after = null)

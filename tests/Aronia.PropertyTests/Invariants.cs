@@ -1,4 +1,4 @@
-using Npgsql;
+using Aronia.TestStorage;
 
 namespace Aronia.PropertyTests;
 
@@ -13,14 +13,13 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
 
     public async Task CheckAsync()
     {
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync();
+        await using var connection = await TestDb.OpenAsync(connectionString);
         var ids = entries.ToArray();
 
         // 2. Versions are immutable: every version seen before is still there, unchanged.
-        await using (var command = new NpgsqlCommand("SELECT id, md5(data::text || number::text || kind) FROM aronia.versions WHERE entry_id = ANY($1)", connection))
+        await using (var command = connection.Command("SELECT id, md5(data::text || number::text || kind) FROM aronia.versions WHERE entry_id = ANY($1)"))
         {
-            command.Parameters.Add(new NpgsqlParameter { Value = ids });
+            command.Bind(ids);
             await using var reader = await command.ExecuteReaderAsync();
             var now = new Dictionary<Guid, string>();
             while (await reader.ReadAsync())
@@ -41,9 +40,9 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
         }
 
         // 1. An entry's id and type never change.
-        await using (var command = new NpgsqlCommand("SELECT id, type FROM aronia.entries WHERE id = ANY($1)", connection))
+        await using (var command = connection.Command("SELECT id, type FROM aronia.entries WHERE id = ANY($1)"))
         {
-            command.Parameters.Add(new NpgsqlParameter { Value = ids });
+            command.Bind(ids);
             await using var reader = await command.ExecuteReaderAsync();
             while (await reader.ReadAsync())
             {
@@ -65,28 +64,28 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
             LEFT JOIN aronia.parts p ON p.entry_id = e.id AND p.locale = ''
             WHERE pd.entry_id = ANY($1) AND (e.lifecycle <> 'active' OR p.published_version_id IS NULL)
             """);
-        await ZeroAsync(connection, ids, "a draft's changed field equals the published value (identical values never stay in a draft)", """
+        await ZeroAsync(connection, ids, "a draft's changed field equals the published value (identical values never stay in a draft)", connection.Of("""
             SELECT count(*) FROM aronia.drafts d
             JOIN aronia.parts p ON p.entry_id = d.entry_id AND p.locale = d.locale
             JOIN aronia.versions v ON v.id = p.published_version_id
             CROSS JOIN LATERAL unnest(d.changed_fields) AS f(field)
             WHERE d.entry_id = ANY($1) AND (v.data -> f.field) IS NOT DISTINCT FROM (d.data -> f.field)
-            """);
-        await ZeroAsync(connection, ids, "a conflict marker is on a field the draft doesn't change", """
+            """, SqliteChecks.UnchangedFields));
+        await ZeroAsync(connection, ids, "a conflict marker is on a field the draft doesn't change", connection.Of("""
             SELECT count(*) FROM aronia.drafts d CROSS JOIN LATERAL jsonb_array_elements(d.conflicts) AS m(marker)
             WHERE d.entry_id = ANY($1) AND NOT ((m.marker ->> 'field') = ANY(d.changed_fields))
-            """);
+            """, SqliteChecks.StrayMarkers));
         // 5. Published documents reflect published state only: each holds its parts' published versions (the invariant
         // part's and its locale's variant's).
-        await ZeroAsync(connection, ids, "a published document differs from its published versions", """
+        await ZeroAsync(connection, ids, "a published document differs from its published versions", connection.Of("""
             SELECT count(*) FROM aronia.published_documents pd
             JOIN aronia.parts p ON p.entry_id = pd.entry_id AND (p.locale = '' OR p.locale = pd.locale)
             LEFT JOIN aronia.versions v ON v.id = p.published_version_id
             WHERE pd.entry_id = ANY($1) AND (v.id IS NULL
               OR EXISTS (SELECT 1 FROM jsonb_each(v.data) AS kv(key, value) WHERE (pd.doc -> 'fields' -> kv.key) IS DISTINCT FROM kv.value))
-            """);
+            """, SqliteChecks.StaleDocuments));
         // entries.find's sort keys (entry_find_keys) are what they derive from: a row per part present in the shared drafts.
-        await ZeroAsync(connection, ids, "an entry's find keys differ from what they derive from", FindKeysSql);
+        await ZeroAsync(connection, ids, "an entry's find keys differ from what they derive from", connection.Of(FindKeysSql, SqliteChecks.FindKeys));
         // The tree index: a published document's parent and sort key are its placement's (none without one).
         await ZeroAsync(connection, ids, "a published document's parent or sort key isn't its placement's", TreeColumnsSql + " AND pd.entry_id = ANY($1)");
         // Preview: only a layer with a draft of an entry has its draft documents (or, for a changeset that takes the entry
@@ -114,11 +113,11 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
         // An entry made in a changeset exists only there until it publishes (which clears created_in) or is abandoned (which
         // removes the entry): none points at a finished changeset, where nothing could reach it. Over every entry, the
         // programs' throwaway ones (CreateIn) included.
-        await ZeroAsync(connection, ids, "an entry exists only in a changeset that was published or abandoned", """
+        await ZeroAsync(connection, ids, "an entry exists only in a changeset that was published or abandoned", connection.Of("""
             SELECT count(*) FROM aronia.entries e JOIN aronia.changesets c ON c.id = e.created_in
             -- Over every entry: the program's ids ($1) are only bound, as ZeroAsync binds them for every check.
             WHERE c.state IN ('published', 'abandoned') AND cardinality($1::uuid[]) >= 0
-            """);
+            """, "SELECT count(*) FROM entries e JOIN changesets c ON c.id = e.created_in WHERE c.state IN ('published', 'abandoned') AND $1 IS NOT NULL"));
         // M20-A: every live document carries its entry's effective visibility (what every publish path writes).
         await ZeroAsync(connection, ids, "every live document carries its entry's effective visibility", """
             SELECT count(*) FROM aronia.published_documents pd JOIN aronia.entries e ON e.id = pd.entry_id
@@ -133,20 +132,23 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
     /// </summary>
     public static async Task CheckDraftSearchAsync(string connectionString, IReadOnlyCollection<Guid> ids)
     {
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(
-            """
+        await using var connection = await TestDb.OpenAsync(connectionString);
+        await using var command = connection.Command(
+            connection.Of("""
             WITH drafted AS (SELECT layer_id, site_id, entry_id, locale FROM aronia.draft_documents WHERE NOT tombstone AND entry_id = ANY($1)),
                  indexed AS (SELECT layer_id, site_id, entry_id, locale FROM aronia.draft_search_documents WHERE entry_id = ANY($1))
             SELECT coalesce(string_agg(x.side || ' ' || x.entry_id || ' in ' || x.layer_id || ' (' || x.locale || ')', '; '), '')
             FROM ((SELECT 'unindexed' AS side, * FROM (TABLE drafted EXCEPT TABLE indexed) a)
                   UNION ALL (SELECT 'stale', * FROM (TABLE indexed EXCEPT TABLE drafted) b)) x
-            """, connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = ids.ToArray() });
+            """, SqliteChecks.DraftSearch));
+        command.Bind(ids.ToArray());
         if ((string)(await command.ExecuteScalarAsync())! is { Length: > 0 } differences)
         {
             throw new PropertyFailure($"The draft search documents differ from the draft documents after indexing: {differences}.");
+        }
+        foreach (var check in connection.IsSqlite ? SqliteChecks.SearchIndexes : [])
+        {
+            await connection.ExecuteAsync(connection.Of("", check));
         }
     }
 
@@ -160,10 +162,9 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
         {
             return;
         }
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand("SELECT count(*) FROM aronia.changesets WHERE state = 'scheduled' AND publish_at <= $1 AND retry_at IS NULL", connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = now });
+        await using var connection = await TestDb.OpenAsync(connectionString);
+        await using var command = connection.Command("SELECT count(*) FROM aronia.changesets WHERE state = 'scheduled' AND publish_at <= $1 AND retry_at IS NULL");
+        command.Bind(now);
         if ((long)(await command.ExecuteScalarAsync())! != 0)
         {
             throw new PropertyFailure("A scheduled changeset is due but the worker left it scheduled.");
@@ -285,10 +286,10 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
         SELECT count(*) FROM ((TABLE derived EXCEPT TABLE stored) UNION ALL (TABLE stored EXCEPT TABLE derived)) x
         """;
 
-    private static async Task ZeroAsync(NpgsqlConnection connection, Guid[] ids, string what, string sql)
+    private static async Task ZeroAsync(TestDb connection, Guid[] ids, string what, string sql)
     {
-        await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = ids });
+        await using var command = connection.Command(sql);
+        command.Bind(ids);
         var count = (long)(await command.ExecuteScalarAsync())!;
         if (count != 0)
         {

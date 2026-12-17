@@ -3,7 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
-using Npgsql;
+using Aronia.TestStorage;
 using Aronia.AspNetCore;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
@@ -756,9 +756,8 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
     /// <summary>What storage says about each shared-draft-only note, in a changeset's view.</summary>
     private async Task<Dictionary<Guid, SharedOnlyFact>> SharedOnlyFactsAsync(Guid changeset)
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command(
             """
             SELECT e.id, e.lifecycle = 'active' AND (e.created_in IS NULL OR e.created_in = $2),
                    coalesce((SELECT pi.first_published_at IS NULL FROM aronia.parts pi WHERE pi.entry_id = e.id AND pi.locale = ''), false),
@@ -766,9 +765,9 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                    EXISTS (SELECT 1 FROM aronia.changes c WHERE c.entry_id = e.id AND c.changeset_id = $2 AND c.kind IN ('delete', 'unpublish')),
                    (SELECT d.data ->> 'heading' FROM aronia.drafts d WHERE d.entry_id = e.id AND d.changeset_id IS NULL AND d.locale = 'en')
             FROM aronia.entries e WHERE e.id = ANY($1)
-            """, connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = _sharedOnly.ToArray() });
-        command.Parameters.Add(new NpgsqlParameter { Value = changeset });
+            """);
+        command.Bind(_sharedOnly.ToArray());
+        command.Bind(changeset);
         await using var reader = await command.ExecuteReaderAsync();
         var facts = new Dictionary<Guid, SharedOnlyFact>();
         while (await reader.ReadAsync())
@@ -1065,14 +1064,11 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
 
     private async Task<string?> QueryAsync(string sql, params object?[] args)
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command(sql);
         foreach (var arg in args)
         {
-            command.Parameters.Add(arg is null
-                ? new NpgsqlParameter { Value = DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid }
-                : new NpgsqlParameter { Value = arg });
+            command.Bind(arg);
         }
         var result = await command.ExecuteScalarAsync();
         return result is null or DBNull ? null : result.ToString();

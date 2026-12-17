@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Aronia.Content;
 using Aronia.Razor.Tests.Site;
 using Aronia.Testing;
+using Aronia.TestStorage;
 using static Aronia.Razor.Tests.SiteHost;
 
 namespace Aronia.Razor.Tests;
@@ -189,12 +190,12 @@ public sealed class SiteTests
         static async Task<string[]> PublishedTagsAsync(AroniaTestHost host, Guid entry)
         {
             // A plan's publish is a changeset's: the changeset's event carries every tag of it.
-            await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
-            await connection.OpenAsync(TestContext.Current.CancellationToken);
-            await using var command = new Npgsql.NpgsqlCommand(
-                "SELECT cache_tags FROM aronia.events WHERE type IN ('entry.published', 'changeset.published') AND $1 = ANY(cache_tags) ORDER BY position DESC LIMIT 1", connection);
-            command.Parameters.Add(new Npgsql.NpgsqlParameter { Value = $"e:{entry}" });
-            return (string[])(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
+            await using var connection = await TestDb.OpenAsync(host);
+            await using var command = connection.Command(
+                "SELECT cache_tags FROM aronia.events WHERE type IN ('entry.published', 'changeset.published') AND $1 = ANY(cache_tags) ORDER BY position DESC LIMIT 1", $"e:{entry}");
+            await using var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken);
+            Assert.True(await reader.ReadAsync(TestContext.Current.CancellationToken));
+            return TestDb.Texts(reader, 0);
         }
     }
 

@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Aronia.Hosting;
 using Aronia.Postgres;
 using Aronia.Storage;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -42,6 +43,7 @@ public sealed class ConnectionBudgetTests
     [Fact]
     public async Task Status_reports_the_pools_beside_the_servers_limit_and_a_budget_over_it_is_warned_about()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A server's connection limit, which SQLite has none of.");
         await using var host = await Hosts.StartAsync();
         var status = (await host.Authoring.GetJson("status")).Expect(HttpStatusCode.OK).Json;
         var connections = status["connections"]!;

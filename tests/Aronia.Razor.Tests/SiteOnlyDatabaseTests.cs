@@ -12,6 +12,7 @@ using Aronia.Postgres;
 using Aronia.Razor.Tests.Examples;
 using Aronia.Razor.Tests.Site;
 using Aronia.Testing;
+using Aronia.TestStorage;
 using static Aronia.Razor.Tests.SiteHost;
 
 namespace Aronia.Razor.Tests;
@@ -92,6 +93,7 @@ public sealed class SiteOnlyDatabaseTests
     [Fact]
     public async Task Everything_of_the_site_is_served_by_a_user_that_may_only_read()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests.A_site_only_host_is_refused_everywhere).");
         await using var host = await SiteHost.StartAsync(configuration: Cms).SeededAsync(Page("plain", "form", "home", "Form"));
         await host.PictureAsync("jam");
         await host.Services.GetRequiredService<Search.SearchIndexer>().RunAsync(Ct);
@@ -178,6 +180,7 @@ public sealed class SiteOnlyDatabaseTests
     [Fact]
     public async Task Until_the_host_with_the_cms_has_made_the_keys_the_site_says_so_and_then_goes_on()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests.A_site_only_host_is_refused_everywhere).");
         var host = await SiteHost.StartAsync(configuration: Cms).SeededAsync();
         try
         {

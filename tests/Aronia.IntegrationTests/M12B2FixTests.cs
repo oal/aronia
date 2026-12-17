@@ -1,5 +1,6 @@
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -14,6 +15,7 @@ public sealed class M12B2FixTests
     [InlineData("from")]
     public async Task The_payload_actor_indexes_hold_only_user_references(string member)
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres's index definitions (SQLite's: IdentityTests.Credentials_and_a_persons_events_are_found_by_index).");
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
         var definition = await Database.ScalarTextAsync(host, "SELECT pg_get_indexdef(to_regclass('aronia.events_payload_' || $1))", member);
         Assert.NotNull(definition);

@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using CsCheck;
 using Aronia.Testing;
+using Aronia.TestStorage;
 using Aronia.TestModel;
 
 namespace Aronia.PropertyTests;
@@ -487,10 +488,9 @@ public sealed class QueryProperties
             // Siblings never share a sort key (finding 21), and the tree index follows the placements, the article's
             // second locale and the deleted and restored pages included.
             Assert.False(await TiedSiblingsAsync(host), "Two siblings share a sort key.");
-            await using (var connection = new Npgsql.NpgsqlConnection(host.ConnectionString))
+            await using (var connection = await TestDb.OpenAsync(host.ConnectionString))
             {
-                await connection.OpenAsync(TestContext.Current.CancellationToken);
-                await using var command = new Npgsql.NpgsqlCommand(Invariants.TreeColumnsSql, connection);
+                await using var command = connection.Command(Invariants.TreeColumnsSql);
                 Assert.Equal(0L, (long)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!);
             }
 
@@ -553,12 +553,10 @@ public sealed class QueryProperties
     /// <summary>Whether two published siblings share a sort key.</summary>
     private static async Task<bool> TiedSiblingsAsync(AroniaTestHost host)
     {
-        await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(TestContext.Current.CancellationToken);
-        await using var command = new Npgsql.NpgsqlCommand(
-            "SELECT EXISTS (SELECT 1 FROM aronia.published_documents WHERE sort_key IS NOT NULL GROUP BY site_id, locale, parent_id, sort_key HAVING count(*) > 1)",
-            connection);
-        return (bool)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command(
+            "SELECT EXISTS (SELECT 1 FROM aronia.published_documents WHERE sort_key IS NOT NULL GROUP BY site_id, locale, parent_id, sort_key HAVING count(*) > 1)");
+        return Convert.ToBoolean(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken), System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static async Task<JsonArray> PagedAsync(Api api, string url, string? token)

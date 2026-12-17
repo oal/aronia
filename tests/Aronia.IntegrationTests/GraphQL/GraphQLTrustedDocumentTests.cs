@@ -183,7 +183,7 @@ public sealed class GraphQLTrustedDocumentTests
         var id = GraphQLDocumentIds.Of(stale);
         await Database.ExecuteAsync(host, """
             INSERT INTO aronia.graphql_documents (id, document, operations, registered_at, registered_by, schema_hash)
-            VALUES ($1, $2, '{Stale}', now(), '{"kind":"system","id":"system","client":null}', 'sha256:earlier')
+            VALUES ($1, $2, ARRAY['Stale'], now(), '{"kind":"system","id":"system","client":null}', 'sha256:earlier')
             """, id, stale);
         var listed = (await host.Authoring.GetJson("graphql/documents?text=true")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Single()!;
         Assert.False((bool)listed["valid"]!);

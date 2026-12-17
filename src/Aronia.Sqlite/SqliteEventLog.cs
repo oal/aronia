@@ -1,0 +1,141 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Aronia.Events;
+using Aronia.Json;
+
+namespace Aronia.Sqlite;
+
+/// <summary>
+/// The event log for consumers. With one writer at a time, events get their positions in the order their transactions
+/// commit, so a reader that has seen a position has seen everything before it: no horizon is needed, and every event's
+/// transaction id is 0. A claimed batch holds its claim in the process and no transaction; acknowledging it writes.
+/// </summary>
+internal sealed class SqliteEventLog(SqliteConnections connections) : IEventLog
+{
+    internal const string Columns = "position, tx_id, id, type, retention, entry_id, changeset_id, actor, payload, cache_tags, at";
+
+    private async ValueTask<List<T>> ListAsync<T>(string sql, Func<SqliteDataReader, T> map, CancellationToken ct, params SqliteParameter[] parameters)
+    {
+        var db = await connections.RentAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return db.List(sql, map, parameters);
+        }
+        finally
+        {
+            connections.Return(db);
+        }
+    }
+
+    private async ValueTask WriteAsync(string sql, CancellationToken ct, params SqliteParameter[] parameters)
+    {
+        await connections.Writer.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var db = await connections.RentAsync(ct).ConfigureAwait(false);
+            try
+            {
+                db.Execute(sql, parameters);
+            }
+            finally
+            {
+                connections.Return(db);
+            }
+        }
+        finally
+        {
+            connections.EndWrite();
+        }
+    }
+
+    public async ValueTask<IReadOnlyList<LoggedEvent>> ReadAsync(EventCursor after, int limit, CancellationToken ct) =>
+        await ListAsync($"SELECT {Columns} FROM events WHERE position > $1 ORDER BY position LIMIT $2", Map, ct,
+            Sql.Long(after.Position), Sql.Int(Math.Clamp(limit, 1, 10_000))).ConfigureAwait(false);
+
+    public async ValueTask<EventCursor?> GetCursorAsync(string consumer, CancellationToken ct)
+    {
+        var rows = await ListAsync("SELECT position FROM consumers WHERE name = $1", r => new EventCursor(0, r.GetInt64(0)), ct, Sql.Text(consumer)).ConfigureAwait(false);
+        return rows.Count > 0 ? rows[0] : null;
+    }
+
+    public async ValueTask<IReadOnlyList<ConsumerLag>> GetConsumersAsync(int countLimit, CancellationToken ct) =>
+        await ListAsync("""
+            SELECT c.name, c.position, c.updated_at,
+                   (SELECT count(*) FROM (SELECT 1 FROM events e WHERE e.position > c.position LIMIT $1)),
+                   (SELECT e.at FROM events e WHERE e.position > c.position ORDER BY e.position LIMIT 1)
+            FROM consumers c ORDER BY c.name
+            """, r => new ConsumerLag(r.GetString(0), new EventCursor(0, r.GetInt64(1)), r.GetTime(2), r.GetInt64(3), r.GetTimeOrNull(4)), ct, Sql.Int(countLimit))
+            .ConfigureAwait(false);
+
+    public async ValueTask<IEventBatch?> ClaimAsync(string consumer, int limit, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(consumer);
+        var claim = "consumer:" + consumer;
+        if (!connections.TryClaim(claim))
+        {
+            return null;
+        }
+        try
+        {
+            var from = await GetCursorAsync(consumer, ct).ConfigureAwait(false);
+            if (from is null)
+            {
+                await WriteAsync("INSERT INTO consumers (name, updated_at) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING", ct,
+                    Sql.Text(consumer), Sql.Time(DateTimeOffset.UtcNow)).ConfigureAwait(false);
+            }
+            var cursor = from ?? EventCursor.Start;
+            return new Batch(this, connections, claim, consumer, cursor, await ReadAsync(cursor, limit, ct).ConfigureAwait(false));
+        }
+        catch
+        {
+            connections.Release(claim);
+            throw;
+        }
+    }
+
+    /// <summary>An event row read with <see cref="Columns"/>.</summary>
+    internal static LoggedEvent Map(SqliteDataReader reader) => new(reader.GetInt64(0), (ulong)reader.GetInt64(1), new EventRecord(
+        reader.GetGuid(2),
+        reader.GetString(3),
+        reader.GetString(4) == "audit" ? EventRetention.Audit : EventRetention.Draft,
+        reader.GetUuid(5),
+        reader.GetUuid(6),
+        JsonSerializer.Deserialize(reader.GetString(7), AroniaJson.Context.ActorRef)!,
+        reader.GetObject(8),
+        reader.GetTexts(9),
+        reader.GetTime(10)));
+
+    private sealed class Batch(SqliteEventLog log, SqliteConnections connections, string claim, string consumer, EventCursor from, IReadOnlyList<LoggedEvent> events) : IEventBatch
+    {
+        private bool _done;
+
+        public string Consumer => consumer;
+
+        public EventCursor From => from;
+
+        public IReadOnlyList<LoggedEvent> Events => events;
+
+        public async ValueTask AcknowledgeAsync(EventCursor processed, CancellationToken ct)
+        {
+            ObjectDisposedException.ThrowIf(_done, this);
+            await log.WriteAsync("UPDATE consumers SET position = $2, updated_at = $3 WHERE name = $1 AND position < $2", ct,
+                Sql.Text(consumer), Sql.Long(processed.Position), Sql.Time(DateTimeOffset.UtcNow)).ConfigureAwait(false);
+            End();
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            End();
+            return ValueTask.CompletedTask;
+        }
+
+        private void End()
+        {
+            if (!_done)
+            {
+                _done = true;
+                connections.Release(claim);
+            }
+        }
+    }
+}

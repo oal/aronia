@@ -2,7 +2,7 @@
   <PropertyGroup>
     <RootNamespace>Aspire.Hosting</RootNamespace>
     <IsPackable>true</IsPackable>
-    <Description>Aspire resources for an Aronia project: Postgres with a persistent volume, the CMS host with a development token, the seed applied on first run, aronia codegen --watch, and a JavaScript front end with ARONIA_URL and the revalidate webhook wired from the host to it.</Description>
+    <Description>Aspire resources for an Aronia project: Postgres with a persistent volume (or none, with SQLite storage), the CMS host with a development token, the seed applied on first run, aronia codegen --watch, and a JavaScript front end with ARONIA_URL and the revalidate webhook wired from the host to it.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
   <ItemGroup>

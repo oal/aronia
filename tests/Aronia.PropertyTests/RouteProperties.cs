@@ -3,7 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
 using CsCheck;
-using Npgsql;
+using Aronia.TestStorage;
 using Aronia.Content;
 using Aronia.Testing;
 using Aronia.TestModel;
@@ -251,11 +251,10 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             _section = (await CreatePageAsync("section", root))!.Value;
             _pages.Add(_section);
             // The host has no built-in users (nor email): the user row is made here, and users.setRoles stores the limited grant.
-            await using (var connection = new NpgsqlConnection(host.ConnectionString))
+            await using (var connection = await TestDb.OpenAsync(host.ConnectionString))
             {
-                await connection.OpenAsync();
-                await using var insert = new NpgsqlCommand("INSERT INTO aronia.users (id, name, created_at) VALUES ($1, 'Mover', now())", connection);
-                insert.Parameters.Add(new NpgsqlParameter { Value = Mover });
+                await using var insert = connection.Command("INSERT INTO aronia.users (id, name, created_at) VALUES ($1, 'Mover', now())");
+                insert.Bind(Mover);
                 await insert.ExecuteNonQueryAsync();
             }
             var (granted, json) = await SendAsync(HttpMethod.Put, $"users/{Mover}/roles", new JsonObject
@@ -630,12 +629,11 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
     private async Task UnpublishLocaleAsync(Guid page)
     {
         Guid? parent;
-        await using (var connection = new NpgsqlConnection(host.ConnectionString))
+        await using (var connection = await TestDb.OpenAsync(host.ConnectionString))
         {
-            await connection.OpenAsync();
-            await using var command = new NpgsqlCommand("SELECT parent_id FROM aronia.placements WHERE entry_id = $1", connection);
-            command.Parameters.Add(new NpgsqlParameter { Value = page });
-            parent = await command.ExecuteScalarAsync() is Guid p ? p : null;
+            await using var command = connection.Command("SELECT parent_id FROM aronia.placements WHERE entry_id = $1");
+            command.Bind(page);
+            parent = await command.ExecuteScalarAsync() switch { Guid p => p, string p => Guid.Parse(p), _ => null };
         }
         var shown = await TreeChildrenAsync(parent);
         if (!await AllowedAsync($"entries/{page}/unpublish", new JsonObject { ["locales"] = new JsonArray("en") }) || _concurrent || !shown.Contains(page))
@@ -685,9 +683,8 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
     private async Task KeepsPlaceAsync(Guid page, Func<Task<bool>> write)
     {
         DraftPlace? place;
-        await using (var connection = new NpgsqlConnection(host.ConnectionString))
+        await using (var connection = await TestDb.OpenAsync(host.ConnectionString))
         {
-            await connection.OpenAsync();
             place = await DraftPlaceAsync(connection, page);
         }
         if (place is { ParentLive: false })
@@ -696,8 +693,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             {
                 return;
             }
-            await using var connection = new NpgsqlConnection(host.ConnectionString);
-            await connection.OpenAsync();
+            await using var connection = await TestDb.OpenAsync(host.ConnectionString);
             if (!await PlacedAsync(connection, page))
             {
                 var now = await DraftPlaceAsync(connection, page);
@@ -711,9 +707,8 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
         {
             return;
         }
-        await using (var connection = new NpgsqlConnection(host.ConnectionString))
+        await using (var connection = await TestDb.OpenAsync(host.ConnectionString))
         {
-            await connection.OpenAsync();
             if (!await PlacedAsync(connection, page))
             {
                 var after = await TreeChildrenAsync(place.Parent);
@@ -734,15 +729,15 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
     /// A page's drafted place (null when it is placed or has none): its parent, its sort key, and whether the parent is
     /// live (a deleted parent hides the page from the tree, and <c>sites.tree</c> has no such root).
     /// </summary>
-    private static async Task<DraftPlace?> DraftPlaceAsync(NpgsqlConnection connection, Guid page)
+    private static async Task<DraftPlace?> DraftPlaceAsync(TestDb connection, Guid page)
     {
-        await using var command = new NpgsqlCommand("""
+        await using var command = connection.Command("""
             SELECT dp.parent_id, dp.sort_key,
                    dp.parent_id IS NULL OR EXISTS (SELECT 1 FROM aronia.entries pe WHERE pe.id = dp.parent_id AND pe.lifecycle = 'active')
             FROM aronia.draft_places dp
             WHERE dp.entry_id = $1 AND NOT EXISTS (SELECT 1 FROM aronia.placements p WHERE p.entry_id = dp.entry_id)
-            """, connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = page });
+            """);
+        command.Bind(page);
         await using var reader = await command.ExecuteReaderAsync();
         return await reader.ReadAsync()
             ? new DraftPlace(reader.IsDBNull(0) ? null : reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetBoolean(2))
@@ -804,18 +799,18 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
         return [.. json!["items"]!.AsArray().Where(i => (int)i!["depth"]! == (parent is null ? 0 : 1)).Select(i => Guid.Parse((string)i!["id"]!))];
     }
 
-    private static async Task<bool> PlacedAsync(NpgsqlConnection connection, Guid page)
+    private static async Task<bool> PlacedAsync(TestDb connection, Guid page)
     {
-        await using var command = new NpgsqlCommand("SELECT count(*) FROM aronia.placements WHERE entry_id = $1", connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = page });
+        await using var command = connection.Command("SELECT count(*) FROM aronia.placements WHERE entry_id = $1");
+        command.Bind(page);
         return (long)(await command.ExecuteScalarAsync())! > 0;
     }
 
-    private async Task<List<Guid>> PlacementChildrenAsync(NpgsqlConnection connection, Guid? parent)
+    private async Task<List<Guid>> PlacementChildrenAsync(TestDb connection, Guid? parent)
     {
-        await using var command = new NpgsqlCommand(
-            $"SELECT entry_id FROM aronia.placements WHERE site_id = '{site}' AND parent_id IS NOT DISTINCT FROM $1 ORDER BY sort_key", connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = (object?)parent ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid });
+        await using var command = connection.Command(
+            $"SELECT entry_id FROM aronia.placements WHERE site_id = '{site}' AND parent_id IS NOT DISTINCT FROM $1 ORDER BY sort_key");
+        command.Bind(parent);
         var ids = new List<Guid>();
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
@@ -866,9 +861,8 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
     /// <summary>Whether a page is the section or under it in the shared draft (its drafted place, else its placement), deleted pages included.</summary>
     private async Task<bool> UnderSectionAsync(Guid page)
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand("""
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command("""
             WITH RECURSIVE up(id, depth) AS (
                 SELECT $1::uuid, 0
                 UNION ALL
@@ -877,11 +871,11 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 LEFT JOIN aronia.draft_places dp ON dp.entry_id = up.id
                 LEFT JOIN aronia.placements p ON p.entry_id = up.id
                 WHERE up.id IS NOT NULL AND up.depth < 64)
-            SELECT coalesce(bool_or(id = $2::uuid), false) FROM up
-            """, connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = page });
-        command.Parameters.Add(new NpgsqlParameter { Value = _section });
-        return (bool)(await command.ExecuteScalarAsync())!;
+            SELECT count(*) FROM up WHERE id = $2::uuid
+            """);
+        command.Bind(page);
+        command.Bind(_section);
+        return (long)(await command.ExecuteScalarAsync())! > 0;
     }
 
     private async Task<(HttpStatusCode Status, JsonNode? Json, string? Token)> SendWithTokenAsync(string path, JsonObject body, string? token, HttpClient? client = null)
@@ -950,10 +944,10 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
         }
     }
 
-    private static async Task<Guid[]> AllEntriesAsync(NpgsqlConnection connection)
+    private static async Task<Guid[]> AllEntriesAsync(TestDb connection)
     {
         var ids = new List<Guid>();
-        await using var command = new NpgsqlCommand("SELECT id FROM aronia.entries", connection);
+        await using var command = connection.Command("SELECT id FROM aronia.entries");
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
         {
@@ -965,18 +959,17 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
     /// <summary>The route invariants, from storage and through resolve.</summary>
     private async Task CheckAsync()
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync();
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
 
         // The tree index follows the placements: every published document's parent and sort key are its placement's.
-        await using (var command = new NpgsqlCommand(Invariants.TreeColumnsSql, connection))
+        await using (var command = connection.Command(Invariants.TreeColumnsSql))
         {
             var stale = (long)(await command.ExecuteScalarAsync())!;
             Expect(stale == 0, $"{stale} published documents have a parent or sort key that isn't their placement's.");
         }
         // Every tree page without a placement has a drafted place with a key, under a parent that exists in the shared
         // draft's view (M14-A2, M14-A4: whatever happened to its drafts), and only those pages have one.
-        await using (var command = new NpgsqlCommand(Invariants.DraftPlacesSql, connection))
+        await using (var command = connection.Command(Invariants.DraftPlacesSql))
         {
             await using var reader = await command.ExecuteReaderAsync();
             var broken = new List<string>();
@@ -999,15 +992,15 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             Expect(shown.SequenceEqual(placed), $"sites.tree shows the placed children of {parent} as [{string.Join(", ", shown)}], their placements [{string.Join(", ", placed)}].");
         }
         // entries.find's sort keys follow renames, moves, unpublishes, deletes and restores.
-        await using (var command = new NpgsqlCommand(Invariants.FindKeysSql, connection))
+        await using (var command = connection.Command(connection.Of(Invariants.FindKeysSql, SqliteChecks.FindKeys)))
         {
-            command.Parameters.Add(new NpgsqlParameter { Value = await AllEntriesAsync(connection) });
+            command.Bind(await AllEntriesAsync(connection));
             var stale = (long)(await command.ExecuteScalarAsync())!;
             Expect(stale == 0, $"{stale} find key rows differ from what they derive from.");
         }
 
         var placements = new Dictionary<Guid, (Guid? Parent, string TreePath)>();
-        await using (var command = new NpgsqlCommand($"SELECT entry_id, parent_id, tree_path FROM aronia.placements WHERE site_id = '{site}'", connection))
+        await using (var command = connection.Command($"SELECT entry_id, parent_id, tree_path FROM aronia.placements WHERE site_id = '{site}'"))
         await using (var reader = await command.ExecuteReaderAsync())
         {
             while (await reader.ReadAsync())
@@ -1019,7 +1012,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
         // Visibility (M20-A): every live document carries its entry's effective visibility, which is its own and, for a
         // placed page, its parent's (the test model's types have no minimum).
         var visibility = new Dictionary<Guid, (string Own, string Effective)>();
-        await using (var command = new NpgsqlCommand("SELECT id, visibility, effective_visibility FROM aronia.entries", connection))
+        await using (var command = connection.Command("SELECT id, visibility, effective_visibility FROM aronia.entries"))
         await using (var reader = await command.ExecuteReaderAsync())
         {
             while (await reader.ReadAsync())
@@ -1027,7 +1020,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 visibility[reader.GetGuid(0)] = (reader.GetString(1), reader.GetString(2));
             }
         }
-        await using (var command = new NpgsqlCommand($"SELECT entry_id, locale, visibility FROM aronia.published_documents WHERE site_id = '{site}'", connection))
+        await using (var command = connection.Command($"SELECT entry_id, locale, visibility FROM aronia.published_documents WHERE site_id = '{site}'"))
         await using (var reader = await command.ExecuteReaderAsync())
         {
             while (await reader.ReadAsync())
@@ -1048,12 +1041,12 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
         {
             // Every canonical route with its full path, and every live page (a published document) with its slug.
             var routes = new List<(Guid Entry, string Path, string? AnchorKey)>();
-            await using (var command = new NpgsqlCommand(
+            await using (var command = connection.Command(
                 $"""
                 SELECT r.entry_id, CASE WHEN a.id IS NULL THEN r.path WHEN a.path = '/' THEN '/' || r.path ELSE a.path || '/' || r.path END, r.anchor_key
                 FROM aronia.routes r LEFT JOIN aronia.routes a ON a.id = r.anchor_route_id
                 WHERE r.kind = 'canonical' AND r.site_id = '{site}' AND r.locale = '{locale}'
-                """, connection))
+                """))
             await using (var reader = await command.ExecuteReaderAsync())
             {
                 while (await reader.ReadAsync())
@@ -1062,8 +1055,8 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 }
             }
             var live = new Dictionary<Guid, (string Type, string Slug)>();
-            await using (var command = new NpgsqlCommand(
-                $"SELECT entry_id, type, doc->'fields'->>'slug' FROM aronia.published_documents WHERE site_id = '{site}' AND locale = '{locale}' AND type IN ('landingPage', 'article', 'story')", connection))
+            await using (var command = connection.Command(
+                $"SELECT entry_id, type, doc->'fields'->>'slug' FROM aronia.published_documents WHERE site_id = '{site}' AND locale = '{locale}' AND type IN ('landingPage', 'article', 'story')"))
             await using (var reader = await command.ExecuteReaderAsync())
             {
                 while (await reader.ReadAsync())
@@ -1123,8 +1116,8 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                     $"Resolving '{path}' in {locale} didn't give {entry}: {resolved.Json}");
             }
             var redirects = new List<string>();
-            await using (var command = new NpgsqlCommand(
-                $"SELECT DISTINCT path FROM aronia.routes WHERE kind IN ('redirect', 'prefixRedirect') AND site_id = '{site}' AND locale = '{locale}'", connection))
+            await using (var command = connection.Command(
+                $"SELECT DISTINCT path FROM aronia.routes WHERE kind IN ('redirect', 'prefixRedirect') AND site_id = '{site}' AND locale = '{locale}'"))
             await using (var reader = await command.ExecuteReaderAsync())
             {
                 while (await reader.ReadAsync())
@@ -1164,12 +1157,12 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             // Pages not live here but in a fallback locale are served at the locale's fallback routes, which resolve
             // to them (a canonical route at the same path wins); a path means nothing without its locale.
             var fallbacks = new List<(Guid Entry, string Path)>();
-            await using (var command = new NpgsqlCommand(
+            await using (var command = connection.Command(
                 $"""
                 SELECT r.entry_id, CASE WHEN a.id IS NULL THEN r.path WHEN a.path = '/' THEN '/' || r.path ELSE a.path || '/' || r.path END
                 FROM aronia.routes r LEFT JOIN aronia.routes a ON a.id = r.anchor_route_id
                 WHERE r.kind = 'fallback' AND r.site_id = '{site}' AND r.locale = '{locale}'
-                """, connection))
+                """))
             await using (var reader = await command.ExecuteReaderAsync())
             {
                 while (await reader.ReadAsync())
@@ -1182,20 +1175,23 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 Expect(!live.ContainsKey(entry), $"The page {entry}, live in {locale}, also has a fallback route there ('{path}').");
                 var resolved = await ResolveAsync(path, locale);
                 var shown = (string?)resolved.Json?["entry"]?["id"];
-                Expect(resolved.Status == HttpStatusCode.OK && (shown == entry.ToString() || routes.Any(r => r.Path == path && r.Entry.ToString() == shown)),
+                // Two pages below different parents can get one fallback path (a parent hidden by a page at its own): the older is served.
+                var served = routes.Where(r => r.Path == path).Select(r => r.Entry.ToString()).FirstOrDefault()
+                    ?? fallbacks.Where(f => f.Path == path).Select(f => f.Entry.ToString()).Min(StringComparer.Ordinal);
+                Expect(resolved.Status == HttpStatusCode.OK && shown == served,
                     $"Resolving the fallback route '{path}' of {entry} in {locale} gave {(int)resolved.Status}: {resolved.Json}");
             }
         }
     }
 
     /// <summary>The active tree pages without a placement whose drafted parent is active (or the top level), with that parent.</summary>
-    private async Task<List<(Guid Page, Guid? Parent)>> UnplacedAsync(NpgsqlConnection connection)
+    private async Task<List<(Guid Page, Guid? Parent)>> UnplacedAsync(TestDb connection)
     {
-        await using var command = new NpgsqlCommand($"""
+        await using var command = connection.Command($"""
             SELECT dp.entry_id, dp.parent_id FROM aronia.draft_places dp JOIN aronia.entries e ON e.id = dp.entry_id
             WHERE e.lifecycle = 'active' AND e.site_id = '{site}' AND NOT EXISTS (SELECT 1 FROM aronia.placements p WHERE p.entry_id = dp.entry_id)
               AND (dp.parent_id IS NULL OR EXISTS (SELECT 1 FROM aronia.entries pe WHERE pe.id = dp.parent_id AND pe.lifecycle = 'active'))
-            """, connection);
+            """);
         var rows = new List<(Guid, Guid?)>();
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
@@ -1206,10 +1202,10 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
     }
 
     /// <summary>The live tree pages that have placed children (and null for the top level when it has any).</summary>
-    private async Task<List<Guid?>> TreeParentsAsync(NpgsqlConnection connection)
+    private async Task<List<Guid?>> TreeParentsAsync(TestDb connection)
     {
-        await using var command = new NpgsqlCommand(
-            $"SELECT DISTINCT p.parent_id FROM aronia.placements p JOIN aronia.entries e ON e.id = p.entry_id WHERE p.site_id = '{site}' AND e.lifecycle = 'active'", connection);
+        await using var command = connection.Command(
+            $"SELECT DISTINCT p.parent_id FROM aronia.placements p JOIN aronia.entries e ON e.id = p.entry_id WHERE p.site_id = '{site}' AND e.lifecycle = 'active'");
         var parents = new List<Guid?>();
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
@@ -1219,15 +1215,15 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
         return parents;
     }
 
-    private async Task<Guid?> NewsPageAsync(NpgsqlConnection connection)
+    private async Task<Guid?> NewsPageAsync(TestDb connection)
     {
         if (_settings is null)
         {
             return null;
         }
-        await using var command = new NpgsqlCommand(
-            $"SELECT doc->'fields'->'newsPage'->>'id' FROM aronia.published_documents WHERE entry_id = $1 AND site_id = '{site}'", connection);
-        command.Parameters.Add(new NpgsqlParameter { Value = _settings.Value });
+        await using var command = connection.Command(
+            $"SELECT doc->'fields'->'newsPage'->>'id' FROM aronia.published_documents WHERE entry_id = $1 AND site_id = '{site}'");
+        command.Bind(_settings.Value);
         return await command.ExecuteScalarAsync() is string id ? Guid.Parse(id) : null;
     }
 
@@ -1265,9 +1261,8 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
 
     private async Task<object?> ScalarAsync(string sql)
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command(sql);
         return await command.ExecuteScalarAsync();
     }
 }

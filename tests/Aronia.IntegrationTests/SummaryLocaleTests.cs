@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Aronia.Testing;
+using Aronia.TestStorage;
 using Npgsql;
 
 namespace Aronia.IntegrationTests;
@@ -63,6 +64,7 @@ public sealed class SummaryLocaleTests
     [Fact]
     public async Task The_migration_derives_the_title_keys_of_entries_without_the_default_locale_again()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A Postgres migration from before SQLite storage.");
         await using var host = await Hosts.StartAsync();
         var (author, root) = await Entries.DocsRootAsync(host);
         (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject { ["locale"] = "nb", ["from"] = "en" })).Expect(HttpStatusCode.Created);

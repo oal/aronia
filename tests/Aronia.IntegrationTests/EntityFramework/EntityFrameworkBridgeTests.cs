@@ -5,6 +5,7 @@ using Aronia.EntityFrameworkCore;
 using Aronia.IntegrationTests.GraphQL;
 using Aronia.Query;
 using Aronia.Testing;
+using Aronia.TestStorage;
 using Example.Model;
 using Microsoft.EntityFrameworkCore;
 using Model = Aronia.TestModel;
@@ -36,6 +37,8 @@ public sealed class ShopDb(DbContextOptions<ShopDb> options) : DbContext(options
 
 public sealed class EntityFrameworkBridgeTests
 {
+    public EntityFrameworkBridgeTests() => Assert.SkipWhen(SqliteTestStorage.Selected, "The EF Core bridge reads Postgres (HostRuleTests.The_EF_Core_bridge_needs_Postgres).");
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static async Task<ShopDb> ShopAsync(AroniaTestHost host)

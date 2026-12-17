@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Aronia.Testing;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -238,16 +239,15 @@ public sealed class NavigationTests
     /// <summary>The cache tags of the entry's events of a type, newest first.</summary>
     private static async Task<List<string[]>> EventTagsAsync(AroniaTestHost host, string type, string entry)
     {
-        await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var command = new Npgsql.NpgsqlCommand("SELECT cache_tags FROM aronia.events WHERE type = $1 AND entry_id = $2::uuid ORDER BY position DESC", connection);
-        command.Parameters.Add(new Npgsql.NpgsqlParameter { Value = type });
-        command.Parameters.Add(new Npgsql.NpgsqlParameter { Value = entry });
+        await using var connection = await TestDb.OpenAsync(host);
+        await using var command = connection.Command(connection.Of(
+            "SELECT to_json(cache_tags)::text FROM aronia.events WHERE type = $1 AND entry_id = $2 ORDER BY position DESC",
+            "SELECT cache_tags FROM events WHERE type = $1 AND entry_id = $2 ORDER BY position DESC"), type, Guid.Parse(entry));
         var result = new List<string[]>();
         await using var reader = await command.ExecuteReaderAsync(Ct);
         while (await reader.ReadAsync(Ct))
         {
-            result.Add(reader.GetFieldValue<string[]>(0));
+            result.Add([.. JsonAssert.Strings(JsonNode.Parse(reader.GetString(0))).OfType<string>()]);
         }
         return result;
     }

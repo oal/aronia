@@ -447,7 +447,7 @@ public sealed partial class AssistantTurnTests
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.assistant_usage"));
         Assert.True(AssistantUsagePruneJob.Definition.Destructive);
         host.Clock.Advance(TimeSpan.FromDays(91));
-        var store = host.Services.GetRequiredService<AssistantUsageStore>();
+        var store = host.Services.GetRequiredService<IAssistantUsageStore>();
         Assert.Equal(1, await store.PruneAsync(DateOnly.FromDateTime(host.Clock.GetUtcNow().UtcDateTime.AddDays(-90)), Ct));
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.assistant_usage"));
     }

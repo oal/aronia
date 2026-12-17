@@ -6,6 +6,7 @@ using Aronia.Operations;
 using Aronia.Operations.Changesets;
 using Aronia.Problems;
 using Aronia.Storage;
+using Aronia.TestStorage;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
@@ -31,6 +32,13 @@ public sealed class ReviewFixTests
                 host.Authoring.PatchJson($"entries/{b}", new JsonObject { ["set"] = new JsonObject { ["parent"] = a } }));
             if (writes.Any(w => w.Status != HttpStatusCode.OK))
             {
+                if (SqliteTestStorage.Selected)
+                {
+                    // One writes after the other there, so the second write is refused already.
+                    var second = Assert.Single(writes, w => w.Status != HttpStatusCode.OK).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+                    Assert.Contains("cycle", (string?)second["detail"], StringComparison.Ordinal);
+                    return;
+                }
                 continue;
             }
             (await host.Authoring.PostJson($"entries/{a}/publish")).Expect(HttpStatusCode.OK);
@@ -131,11 +139,11 @@ public sealed class ReviewFixTests
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
         {
             cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>();
-            cms.Services.AddSingleton<IStorage>(sp => new FaultyStorage(sp.GetRequiredService<Postgres.PostgresStorage>(), faults));
+            cms.Services.AddSingleton<IStorage>(sp => new FaultyStorage(TestDb.StorageOf(sp), faults));
         });
         var page = await Entries.CreateAsync(host, Entries.LandingPage("home", site: "main"));
 
-        faults.NextCommit = new PostgresException("deadlock detected", "ERROR", "ERROR", PostgresErrorCodes.DeadlockDetected);
+        faults.NextCommit = TestDb.TransientFailure();
         var reply = (await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Retried" } })).Expect(HttpStatusCode.OK);
         Assert.Null(faults.NextCommit);
         Assert.Equal("Retried", (string?)reply.Json["entry"]!["fields"]!["heading"]);

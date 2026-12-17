@@ -6,6 +6,7 @@ using Aronia.AspNetCore;
 using Aronia.Identity;
 using Aronia.Media.NetVips;
 using Aronia.Storage;
+using Aronia.TestStorage;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -491,27 +492,44 @@ public sealed class AdminFoundationTests : IDisposable
         }
 
         var schema = host.Services.GetRequiredService<Aronia.Schema.SchemaRegistry>().Schema;
-        await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(TestContext.Current.CancellationToken);
-        await using (var setup = new Npgsql.NpgsqlCommand("SET search_path = aronia", connection))
+        // The entries by number, in the order they were made.
+        var numbers = new Dictionary<Guid, int>();
+        await using var database = await TestDb.OpenAsync(host);
+        await using (var command = database.Command("SELECT id FROM aronia.entries ORDER BY created_at, id"))
+        await using (var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken))
         {
-            await setup.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            while (await reader.ReadAsync(TestContext.Current.CancellationToken))
+            {
+                numbers[reader.GetGuid(0)] = numbers.Count + 1;
+            }
         }
-        async Task<List<Guid>> All(Func<EntryFindQuery, string> sql, EntryFindQuery first)
+        await using var session = await host.Services.GetRequiredService<IStorage>().BeginReadAsync(TestContext.Current.CancellationToken);
+
+        // Pages of two: as the store answers, or by the statement that walks every entry (Postgres's, which the find keys replaced).
+        async Task<List<(Guid Id, DateTimeOffset At, string? Title)>> PageAsync(EntryFindQuery query, bool walk)
+        {
+            if (!walk)
+            {
+                return [.. (await session.Content.FindEntriesAsync(query, TestContext.Current.CancellationToken)).Select(r => (r.Id, query.Sort == EntrySorts.CreatedAt ? r.CreatedAt : r.LastEditAt, r.TitleKey))];
+            }
+            var rows = new List<(Guid Id, DateTimeOffset At, string? Title)>();
+            await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString + ";Search Path=aronia");
+            await connection.OpenAsync(TestContext.Current.CancellationToken);
+            await using var command = new Npgsql.NpgsqlCommand(Aronia.Postgres.PostgresContentStore.FindByEntriesSql(query), connection);
+            command.Parameters.AddRange(Aronia.Postgres.PostgresContentStore.FindParameters(query));
+            await using var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken);
+            while (await reader.ReadAsync(TestContext.Current.CancellationToken))
+            {
+                rows.Add((reader.GetGuid(0), reader.GetFieldValue<DateTimeOffset>(2), reader.IsDBNull(4) ? null : reader.GetString(4)));
+            }
+            return rows;
+        }
+        async Task<List<Guid>> All(EntryFindQuery first, bool walk)
         {
             var found = new List<Guid>();
             for (var query = first; ;)
             {
-                await using var command = new Npgsql.NpgsqlCommand(sql(query), connection);
-                command.Parameters.AddRange(Aronia.Postgres.PostgresContentStore.FindParameters(query));
-                var rows = new List<(Guid Id, DateTimeOffset At, string? Title)>();
-                await using (var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken))
-                {
-                    while (await reader.ReadAsync(TestContext.Current.CancellationToken))
-                    {
-                        rows.Add((reader.GetGuid(0), reader.GetFieldValue<DateTimeOffset>(2), reader.IsDBNull(4) ? null : reader.GetString(4)));
-                    }
-                }
+                var rows = await PageAsync(query, walk);
                 found.AddRange(rows.Take(2).Select(r => r.Id));
                 // A cursor that doesn't move on would page forever.
                 Assert.True(found.Count < 100, "the pages don't end");
@@ -525,6 +543,7 @@ public sealed class AdminFoundationTests : IDisposable
 
         var compared = 0;
         var nonEmpty = 0;
+        var answers = new System.Text.StringBuilder();
         foreach (var changeset in new Guid?[] { null, Guid.Parse(view) })
         foreach (var sort in new[] { EntrySorts.UpdatedAt, EntrySorts.Title })
         foreach (var descending in new[] { false, true })
@@ -549,16 +568,36 @@ public sealed class AdminFoundationTests : IDisposable
                 DefaultLocales = schema.Sites.ToDictionary(s => s.Id, s => s.DefaultLocale, StringComparer.Ordinal),
                 SharedDefaultLocale = schema.Sites.First().DefaultLocale,
             };
-            var walked = await All(Aronia.Postgres.PostgresContentStore.FindByEntriesSql, query);
-            var keyed = await All(Aronia.Postgres.PostgresContentStore.FindSql, query);
-            Assert.True(walked.SequenceEqual(keyed),
-                $"changeset={changeset} sort={(descending ? "-" : "")}{sort} status={status} locale={locale} types={types?.Count} deleted={deleted} editedBy={editedBy}: " +
-                $"walk [{string.Join(", ", walked)}], keys [{string.Join(", ", keyed)}]");
+            var keyed = await All(query, walk: false);
+            var asked = $"{(changeset is null ? "shared" : "changeset")} {(descending ? "-" : "")}{sort} status={status ?? "any"} locale={locale ?? "any"} types={(types is null ? "any" : "author")}"
+                + $"{(deleted ? " deleted" : "")} editedBy={(editedBy is null ? "any" : editedBy == Editor ? "editor" : "developer")}";
+            if (!SqliteTestStorage.Selected)
+            {
+                var walked = await All(query, walk: true);
+                Assert.True(walked.SequenceEqual(keyed), $"{asked}: walk [{string.Join(", ", walked)}], keys [{string.Join(", ", keyed)}]");
+            }
             compared++;
-            nonEmpty += walked.Count > 0 ? 1 : 0;
+            if (keyed.Count > 0)
+            {
+                nonEmpty++;
+                answers.Append(asked).Append(": ").AppendJoin(' ', keyed.Select(id => numbers[id])).Append('\n');
+            }
         }
         Assert.Equal(1440, compared);
         Assert.True(nonEmpty > 400, $"only {nonEmpty} of the queries found anything");
+        // Both storages answer each the same (ARONIA_UPDATE_SNAPSHOTS=1 rewrites it, on Postgres).
+        var path = Path.Combine(CompleteModelTests.RepositoryRoot(), "tests", "fixtures", "entries-find", "answers.txt");
+        if (!SqliteTestStorage.Selected && Environment.GetEnvironmentVariable("ARONIA_UPDATE_SNAPSHOTS") == "1")
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, answers.ToString(), TestContext.Current.CancellationToken);
+        }
+        // Titles sort by code point on SQLite and by the database's language on Postgres, so those that begin with Å are compared apart.
+        var elsewhere = new[] { bjorn, fjell }.Select(id => numbers[Guid.Parse(id)].ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        string[] Comparable(string line) => !SqliteTestStorage.Selected || !line.Contains("title ", StringComparison.Ordinal) ? [line]
+            : [string.Join(' ', line.Split(' ').Except(elsewhere)), .. line.Split(' ').Intersect(elsewhere).Order()];
+        Assert.Equal((await File.ReadAllLinesAsync(path, TestContext.Current.CancellationToken)).SelectMany(Comparable),
+            answers.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).SelectMany(Comparable));
     }
 
     [Fact]

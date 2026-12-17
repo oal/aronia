@@ -13,6 +13,7 @@ using Aronia.AspNetCore;
 using Aronia.Hosting;
 using Aronia.Media.NetVips;
 using Aronia.Razor.Tests.Site;
+using Aronia.TestStorage;
 using Aronia.Testing;
 
 namespace Aronia.Razor.Tests;
@@ -185,10 +186,9 @@ internal static class SiteHost
 
     public static async Task SqlAsync(this AroniaTestHost host, string sql)
     {
-        await using var connection = new NpgsqlConnection(host.ConnectionString);
-        await connection.OpenAsync(TestContext.Current.CancellationToken);
-        await using var command = new NpgsqlCommand(sql, connection);
-        // -1 for a statement that isn't about rows.
-        Assert.True(await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken) != 0, "The statement changed nothing.");
+        await using var connection = await TestDb.OpenAsync(host);
+        await using var command = connection.Command(sql);
+        // -1 for a statement that isn't about rows (0 on SQLite).
+        Assert.True(await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken) != 0 || (connection.IsSqlite && sql.StartsWith("ALTER", StringComparison.Ordinal)), "The statement changed nothing.");
     }
 }

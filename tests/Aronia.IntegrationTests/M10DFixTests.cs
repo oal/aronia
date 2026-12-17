@@ -16,6 +16,7 @@ using Aronia.Problems;
 using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -66,6 +67,7 @@ public sealed class M10DFixTests
     [Fact]
     public async Task A_held_back_write_that_breaks_a_unique_rule_is_a_conflict()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "SQLite holds no writes back (StoreTests.A_write_that_breaks_a_unique_rule_is_a_conflict_at_once_also_among_writes_sent_together).");
         await using var host = await Hosts.StartAsync();
         var page = await PublishedPageAsync(host, "unique");
         await using var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct);

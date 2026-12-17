@@ -35,6 +35,14 @@ dotnet test Aronia.slnx           # unit, snapshot and integration tests (Postgr
 pnpm install && pnpm build && pnpm test
 ```
 
+Content can be kept in Postgres or SQLite, so a change that reads or stores content is tested on both. Without a container, on SQLite:
+
+```sh
+for suite in IntegrationTests PropertyTests Razor.Tests Cli.IntegrationTests; do
+  ARONIA_TEST_STORAGE=sqlite dotnet test tests/Aronia.$suite
+done
+```
+
 CI runs the same, plus the end-to-end scripts in `scripts/`; run the ones that cover your change before you open the
 pull request, and say in it what you ran.
 

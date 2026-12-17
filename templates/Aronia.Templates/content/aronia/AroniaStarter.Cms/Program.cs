@@ -2,10 +2,15 @@ using Aronia.Admin;
 using Aronia.AspNetCore;
 using Aronia.Mcp;
 using Aronia.Media.NetVips;
+//#if (!sqlite)
 using Aronia.Postgres;
+//#endif
 //#if (razor)
 using Aronia.Razor;
 using AroniaStarter.Cms;
+//#endif
+//#if (sqlite)
+using Aronia.Sqlite;
 //#endif
 using AroniaStarter.Cms.Reactions;
 using AroniaStarter.Model;
@@ -31,17 +36,35 @@ using AroniaStarter.Model;
 //   dotnet AroniaStarter.Cms.dll recovery-link you@example.com      (or: dotnet run --project AroniaStarter.Cms -- recovery-link …)
 //
 // Once signed in, invite others with aronia users invite (--link prints the link when there is no email sender).
+//#if (sqlite)
+//
+// The content is in a SQLite file, data/aronia.db, with the uploads in data/blobs beside it. Data:Root moves the folder: outside
+// development give it one that stays when the site is deployed again, on a local disk (Data__Root=/var/lib/aronia). In a container mount
+// the folder, not the file. One process owns the file, so stop the host before its replacement starts and before recovery-link.
+// A backup is made every night in data/backups (aronia jobs run storage.backup makes one now): copy that folder to another machine too.
+//#endif
 var recoveryLink = args is ["recovery-link", _];
 var builder = WebApplication.CreateBuilder(recoveryLink ? [] : args);
+//#if (sqlite)
+var data = builder.Configuration["Data:Root"] ?? Path.Combine(builder.Environment.ContentRootPath, "data");
+//#endif
 
 builder.AddAronia(cms => cms
+//#if (sqlite)
+    .UseSqlite(Path.Combine(data, "aronia.db"))
+//#else
     .UsePostgres(builder.Configuration.GetConnectionString("aronia")
         ?? throw new InvalidOperationException("Set ConnectionStrings:aronia."))
+//#endif
     .AddContentModel<StarterModel>()
     .AddSite<MainSite>()
     // Uploads on the local disk. For S3 (or MinIO) or Azure Blob, add the Aronia.Blobs.S3 or Aronia.Blobs.Azure package
     // and use .UseS3Blobs() or .UseAzureBlobs() here, configured under Aronia:Blobs:S3 or Aronia:Blobs:Azure.
+//#if (sqlite)
+    .UseFileSystemBlobs(Path.Combine(data, "blobs"))
+//#else
     .UseFileSystemBlobs(builder.Configuration["Blobs:Root"] ?? Path.Combine(builder.Environment.ContentRootPath, "data", "blobs"))
+//#endif
     .UseNetVips()
     // Reacting to events: a handler decides (quickly, after a publish commits), a job does the work. See Reactions/.
     .AddEventHandler<OnPagePublished>()

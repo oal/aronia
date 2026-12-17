@@ -24,7 +24,9 @@
 # its site), ARONIA_E2E_RAZOR_SITE_PORT (the site-only host) and ARONIA_E2E_RAZOR_WEB_PORT (TanStack Start); ARONIA_E2E_RAZOR_CONTAINER names the container, and
 # ARONIA_E2E_RAZOR_PLAYWRIGHT the folder playwright-core and headless Chromium are installed into once (default
 # ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright, shared with scripts/e2e-admin.sh). ARONIA_E2E_RAZOR_ONLY=compare (or look,
-# preview, siteonly, production) runs one part while iterating. Everything it starts is stopped and removed on exit (by PID, and the
+# preview, siteonly, production) runs one part while iterating. ARONIA_E2E_STORAGE=sqlite runs the host on a SQLite file in
+# artifacts/e2e-razor/db instead of Postgres, without a container; 5 is then that a site-only host and a second process are refused, and
+# 6 leaves out the missing database. Everything it starts is stopped and removed on exit (by PID, and the
 # container by its name); it changes no tracked file. Logs and pictures are in artifacts/e2e-razor.
 set -euo pipefail
 
@@ -41,7 +43,10 @@ SITE="http://localhost:$PORT"
 OTHER="http://127.0.0.1:$PORT"
 ALONE="http://127.0.0.1:$SITE_PORT"
 WEB="http://127.0.0.1:$WEB_PORT"
-CONTAINER_CLI="$(command -v podman || command -v docker)"
+STORAGE="${ARONIA_E2E_STORAGE:-postgres}"
+CONTAINER_CLI="$(command -v podman || command -v docker || true)"
+CONNECTION="Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=postgres;Database=aronia_e2e"
+[[ "$STORAGE" == sqlite ]] && CONNECTION="Data Source=$WORK/db/aronia.db"
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_NOLOGO=1
 
 HOST_PID=""
@@ -71,7 +76,7 @@ cleanup() {
   stop_alone
   [[ -n "$WEB_PID" ]] && kill "$WEB_PID" 2>/dev/null && wait "$WEB_PID" 2>/dev/null
   stop_host
-  "$CONTAINER_CLI" rm -f -v "$CONTAINER" >/dev/null 2>&1
+  [[ "$STORAGE" == sqlite ]] || "$CONTAINER_CLI" rm -f -v "$CONTAINER" >/dev/null 2>&1
   [[ $status -ne 0 ]] && echo "Logs and pictures are in $WORK (host-*.log, web.log, shots/)." >&2
   exit $status
 }
@@ -100,7 +105,7 @@ start_host() {
   (
     cd "$WORK/site"
     exec env "ASPNETCORE_ENVIRONMENT=$environment" "ASPNETCORE_URLS=$SITE" \
-      "ConnectionStrings__aronia=Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=postgres;Database=aronia_e2e" \
+      "ConnectionStrings__aronia=$CONNECTION" \
       "Blobs__Root=$WORK/blobs" "Aronia__Media__StagingDirectory=$WORK/staging" \
       "Aronia__Sites__main__Origin=$SITE" Aronia__Sites__main__Indexable=true "$@" dotnet Example.Razor.dll
   ) >"$log" 2>&1 &
@@ -160,9 +165,9 @@ export PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT/browsers"
 node "$PLAYWRIGHT/node_modules/playwright-core/cli.js" install chromium-headless-shell >"$WORK/playwright-browser.log" 2>&1 || { cat "$WORK/playwright-browser.log" >&2; fail "installing headless Chromium failed"; }
 ok "playwright-core $PLAYWRIGHT_VERSION with headless Chromium"
 
-step "Postgres, the Razor site with its admin, the seed, the TanStack site"
-"$CONTAINER_CLI" run -d --name "$CONTAINER" --memory "${ARONIA_E2E_RAZOR_PG_MEMORY:-2g}" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e -p "127.0.0.1:$PG_PORT:5432" docker.io/library/postgres:18 >/dev/null
-database_ready
+step "The database ($STORAGE), the Razor site with its admin, the seed, the TanStack site"
+[[ "$STORAGE" == sqlite ]] || "$CONTAINER_CLI" run -d --name "$CONTAINER" --memory "${ARONIA_E2E_RAZOR_PG_MEMORY:-2g}" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e -p "127.0.0.1:$PG_PORT:5432" docker.io/library/postgres:18 >/dev/null
+[[ "$STORAGE" == sqlite ]] || database_ready
 start_host same-origin Development
 aronia() { (cd "$ROOT/samples" && ARONIA_CONFIG_DIR="$WORK/aronia-config" ARONIA_AGENT=0 dotnet run --no-build --project ../src/Aronia.Cli -- "$@"); }
 aronia login --env "$SITE" --json >"$WORK/login.json" || { cat "$WORK/login.json" >&2; fail "aronia login failed"; }
@@ -199,6 +204,24 @@ if runs siteonly; then
   step "An address of the CMS, on a shared host name"
   start_host shared Development
   check refused
+fi
+
+if runs siteonly && [[ "$STORAGE" == sqlite ]]; then
+  step "A second process on the file, and a site-only host, are refused"
+  # refused WHY LOG VARIABLES…: the published host with these doesn't start, and says why.
+  refused() {
+    local why="$1" log="$WORK/$2"; shift 2
+    # It ends with an unhandled exception: no core file, and not the shell's word for it.
+    if { (ulimit -c 0; cd "$WORK/site" && env ASPNETCORE_ENVIRONMENT=Development "ASPNETCORE_URLS=$ALONE" "ConnectionStrings__aronia=$CONNECTION" "Blobs__Root=$WORK/blobs" "$@" timeout 60 dotnet Example.Razor.dll >"$log" 2>&1); } 2>/dev/null; then fail "a second host started ($why)"; fi
+    grep -qF "$why" "$log" || { tail -20 "$log" >&2; fail "the second host doesn't say: $why"; }
+    ok "refused: $why"
+  }
+  refused "SQLite storage is for one process" refused-site-only.log Aronia__Roles=site
+  refused "another process has the database" refused-second.log Aronia__Storage__Sqlite__LockTimeout=00:00:01
+  curl -fsS -o /dev/null "$SITE/about" || fail "the first host doesn't serve after a second one was refused"
+fi
+
+if runs siteonly && [[ "$STORAGE" != sqlite ]]; then
   step "The site in a host of its own, beside the one with the CMS"
   start_host with-cms Development "Aronia__Sites__main__Origin=$ALONE" "Aronia__Admin__Origin=$SITE"
   start_alone
@@ -211,6 +234,9 @@ if runs production; then
   step "The site in Production, and without its database"
   start_host production Production "Aronia__Identity__Issuer=$SITE"
   check production
+fi
+
+if runs production && [[ "$STORAGE" != sqlite ]]; then
   "$CONTAINER_CLI" stop -t 5 "$CONTAINER" >/dev/null
   check down
   "$CONTAINER_CLI" start "$CONTAINER" >/dev/null
@@ -220,4 +246,4 @@ if runs production; then
   ok "with its database back, the site is too"
 fi
 
-step "The Razor front end end to end: passed"
+step "The Razor front end end to end on $STORAGE: passed"

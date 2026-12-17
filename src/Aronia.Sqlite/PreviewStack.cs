@@ -1,0 +1,333 @@
+using Microsoft.Data.Sqlite;
+using Aronia.Content;
+using Aronia.Query;
+using Aronia.Storage;
+
+namespace Aronia.Sqlite;
+
+/// <summary>
+/// A preview stack as SQL reads it. Its layers and its overlay are put in the connection's temporary tables for the time of
+/// one read, and temporary views over them answer as the published tables do, so statements stay the same text whatever the
+/// stack: <c>stack_documents</c> and <c>stack_routes</c> are the published rows no layer touches (<c>priority</c> 0) and the
+/// stack's own (<c>stack_own_documents</c>, <c>stack_own_routes</c>: the highest layer's per site, entry and locale, or the
+/// overlay's), whose number follows the stack, not the site.
+/// </summary>
+internal static class PreviewStack
+{
+    private static string AnyLayer(string table, string row, string more = "") => $"""
+        EXISTS (SELECT 1 FROM temp.stack_layers l CROSS JOIN main.{table} x ON x.layer_id = l.id AND coalesce(x.site_id, '') = coalesce({row}.site_id, '')
+                AND x.entry_id = {row}.entry_id AND x.locale = {row}.locale{more})
+        """;
+
+    /// <summary>The same for routes: their index is by entry.</summary>
+    private static string AnyRoute(string row, string more = "") => $"""
+        EXISTS (SELECT 1 FROM main.draft_routes x JOIN temp.stack_layers l ON l.id = x.layer_id
+                WHERE x.entry_id = {row}.entry_id AND x.site_id = {row}.site_id AND x.locale = {row}.locale AND x.kind = 'canonical'{more})
+        """;
+
+    /// <summary>That no layer has a row of a published document's key (<c>d</c>), and so neither has the overlay.</summary>
+    public static string Untouched { get; } = "NOT " + AnyLayer("draft_documents", "d");
+
+    /// <summary>That no layer touches a published canonical route (<c>r</c>).</summary>
+    public static string UntouchedRoute { get; } = $"""
+        NOT {AnyLayer("draft_documents", "r")} AND NOT {AnyRoute("r")}
+        AND NOT EXISTS (SELECT 1 FROM temp.stack_overlay_routes o WHERE o.entry_id = r.entry_id AND o.site_id = r.site_id AND o.locale = r.locale)
+        """;
+
+    private const string Columns = "site_id, entry_id, locale, type, visibility, doc, published_at";
+
+    private static readonly string[] Schema =
+    [
+        "CREATE TEMP TABLE stack_layers (id TEXT PRIMARY KEY, n INTEGER NOT NULL) WITHOUT ROWID",
+        $"CREATE TEMP TABLE stack_overlay_documents ({Columns}, tombstone, priority)",
+        "CREATE INDEX temp.stack_overlay_documents_entry ON stack_overlay_documents (entry_id)",
+        "CREATE TEMP TABLE stack_overlay_routes (site_id, locale, path, entry_id, anchor_key, anchor_entry_id, anchor_path)",
+        "CREATE INDEX temp.stack_overlay_routes_entry ON stack_overlay_routes (entry_id)",
+        $"""
+        CREATE TEMP VIEW stack_own_documents AS
+        SELECT {Columns}, priority FROM temp.stack_overlay_documents WHERE NOT tombstone
+        UNION ALL
+        SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility, d.doc, d.published_at, own.n
+        FROM temp.stack_layers own CROSS JOIN main.draft_documents d ON d.layer_id = own.id
+        WHERE NOT d.tombstone AND NOT {AnyLayer("draft_documents", "d", " AND l.n > own.n")}
+          AND NOT EXISTS (SELECT 1 FROM temp.stack_overlay_documents o WHERE o.entry_id = d.entry_id AND o.locale = d.locale AND o.site_id IS d.site_id)
+        """,
+        $"""
+        CREATE TEMP VIEW stack_documents AS
+        SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility, d.doc, d.published_at, 0 AS priority FROM main.published_documents d WHERE {Untouched}
+        UNION ALL
+        SELECT {Columns}, priority FROM temp.stack_own_documents
+        """,
+        // A layer with a document of the page but no route there hides it. A layer can have two derived routes of one page:
+        // the newest counts.
+        $"""
+        CREATE TEMP VIEW stack_own_routes AS
+        SELECT site_id, locale, path, entry_id, NULL AS created_at, anchor_key, anchor_entry_id, anchor_path, NULL AS id, NULL AS anchor_route_id
+        FROM temp.stack_overlay_routes WHERE path IS NOT NULL
+        UNION ALL
+        SELECT r.site_id, r.locale, r.path, r.entry_id, r.created_at, r.anchor_key, r.anchor_entry_id,
+               CASE WHEN r.anchor_key LIKE 'mount:%' THEN coalesce(
+                   (SELECT m.path FROM main.draft_routes m WHERE m.layer_id = r.layer_id AND m.site_id = r.site_id AND m.locale = r.locale AND m.kind = 'mount' AND m.anchor_key = r.anchor_key LIMIT 1),
+                   (SELECT m.path FROM main.routes m WHERE m.site_id = r.site_id AND m.locale = r.locale AND m.kind = 'mount' AND m.anchor_key = r.anchor_key LIMIT 1)) END,
+               NULL, NULL
+        FROM temp.stack_layers own CROSS JOIN main.draft_routes r ON r.layer_id = own.id
+        WHERE r.kind = 'canonical' AND NOT {AnyLayer("draft_documents", "r", " AND l.n > own.n")} AND NOT {AnyRoute("r", " AND (l.n, x.rowid) > (own.n, r.rowid)")}
+          AND NOT EXISTS (SELECT 1 FROM temp.stack_overlay_routes o WHERE o.entry_id = r.entry_id AND o.site_id = r.site_id AND o.locale = r.locale)
+        """,
+        $"""
+        CREATE TEMP VIEW stack_routes AS
+        {RouteSql.Canonical.Replace("FROM routes r LEFT JOIN routes a", "FROM main.routes r LEFT JOIN main.routes a", StringComparison.Ordinal)} AND {UntouchedRoute}
+        UNION ALL
+        SELECT * FROM temp.stack_own_routes
+        """,
+    ];
+
+    /// <summary>Where a source's documents are read (<see cref="Columns"/>; a stack's with their <c>priority</c>).</summary>
+    public static string Documents(ReadSource source) => source switch
+    {
+        PublishedSource => "published_documents",
+        StackSource => "stack_documents",
+        _ => throw new NotSupportedException($"The read source {source.GetType().Name} isn't supported."),
+    };
+
+    /// <summary>Puts a stack in the connection's temporary tables, for the reads until <see cref="Close"/>.</summary>
+    public static void Open(SqliteDb db, StackSource stack)
+    {
+        if (!db.HasStackTables)
+        {
+            foreach (var statement in Schema)
+            {
+                db.Run(statement);
+            }
+            db.HasStackTables = true;
+        }
+        for (var i = 0; i < stack.Layers.Count; i++)
+        {
+            // A layer named twice counts where it is highest.
+            db.Execute("INSERT OR REPLACE INTO temp.stack_layers (id, n) VALUES ($1, $2)", Sql.Uuid(stack.Layers[i]), Sql.Int(i + 1));
+        }
+        foreach (var d in stack.Overlay?.Documents ?? [])
+        {
+            db.Execute($"INSERT INTO temp.stack_overlay_documents ({Columns}, tombstone, priority) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                Sql.Text(d.SiteId), Sql.Uuid(d.EntryId), Sql.Text(d.Locale), Sql.Text(d.Type), Sql.Text(d.Visibility), Sql.Jsonb(d.DocumentJson), Sql.Time(d.PublishedAt),
+                Sql.Bool(d.Tombstone), Sql.Long(d.Priority));
+        }
+        foreach (var r in stack.Overlay?.Routes ?? [])
+        {
+            db.Execute("INSERT INTO temp.stack_overlay_routes VALUES ($1, $2, $3, $4, $5, $6, $7)", Sql.Text(r.SiteId), Sql.Text(r.Locale), Sql.Text(r.Path),
+                Sql.Uuid(r.EntryId), Sql.Text(r.AnchorKey), Sql.Uuid(r.AnchorEntryId), Sql.Text(r.AnchorPath));
+        }
+    }
+
+    public static void Close(SqliteDb db)
+    {
+        db.Execute("DELETE FROM temp.stack_layers");
+        db.Execute("DELETE FROM temp.stack_overlay_documents");
+        db.Execute("DELETE FROM temp.stack_overlay_routes");
+    }
+
+    /// <summary>The parent a stack's documents of an entry in a site name: the highest layer's, in any locale. Not found without a document.</summary>
+    public static (bool Found, Guid? Parent) DocumentParent(SqliteDb db, string siteId, Guid entry)
+    {
+        var rows = db.List("SELECT d.doc -> 'sys' ->> 'parent' FROM stack_documents d WHERE d.entry_id = $1 AND d.site_id = $2 ORDER BY d.priority DESC LIMIT 1",
+            r => r.GetUuid(0), Sql.Uuid(entry), Sql.Text(siteId));
+        return rows.Count == 0 ? (false, null) : (true, rows[0]);
+    }
+
+    /// <summary>
+    /// Whether an entry is in the tree publishing the stack would leave: its parents reach a root. A page in a cycle the
+    /// layers' moves make together (each accepted on its own) isn't, so it is no page's ancestor.
+    /// </summary>
+    public static bool InTree(SqliteDb db, string siteId, Guid entry)
+    {
+        var seen = new HashSet<Guid>();
+        for (Guid? id = entry; id is { } page;)
+        {
+            if (!seen.Add(page) || DocumentParent(db, siteId, page) is not (true, var parent))
+            {
+                return false;
+            }
+            id = parent;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// The pages below an entry in the stack's tree, level by level: the published placements no layer drafts, and the
+    /// stack's drafted pages under the parent their highest document names.
+    /// </summary>
+    public static string Descendants(string ancestor, string site) => $"""
+        WITH RECURSIVE drafted(entry_id, parent_id, priority) AS MATERIALIZED (
+            SELECT entry_id, doc -> 'sys' ->> 'parent', max(priority) FROM stack_own_documents WHERE site_id = {site} GROUP BY entry_id
+        ),
+        down(id) AS (
+            SELECT {ancestor}
+            UNION
+            SELECT p.entry_id FROM down CROSS JOIN placements p ON p.site_id = {site} AND p.parent_id = down.id
+            WHERE NOT EXISTS (SELECT 1 FROM temp.stack_layers l CROSS JOIN draft_documents x ON x.layer_id = l.id AND x.entry_id = p.entry_id)
+            UNION
+            SELECT c.entry_id FROM down CROSS JOIN drafted c ON c.parent_id = down.id
+        )
+        SELECT id FROM down WHERE id <> {ancestor}
+        """;
+
+    /// <summary>
+    /// That an entry is one of <see cref="Descendants"/>, found from the entry up: each page's parent is the one its highest
+    /// document in the stack names, or its published placement's when no layer drafts it.
+    /// </summary>
+    public static string IsBelow(string entry, string ancestor, string site) => $"""
+        ({entry} <> {ancestor} AND {ancestor} IN (
+            WITH RECURSIVE up(id) AS (
+                SELECT {entry}
+                UNION
+                SELECT CASE WHEN EXISTS (SELECT 1 FROM temp.stack_layers l CROSS JOIN draft_documents x ON x.layer_id = l.id AND x.entry_id = up.id)
+                       THEN (SELECT o.doc -> 'sys' ->> 'parent' FROM stack_own_documents o WHERE o.entry_id = up.id AND o.site_id = {site} ORDER BY o.priority DESC LIMIT 1)
+                       ELSE (SELECT p.parent_id FROM placements p WHERE p.entry_id = up.id AND p.site_id = {site}) END
+                FROM up WHERE up.id IS NOT NULL
+            )
+            SELECT id FROM up))
+        """;
+}
+
+/// <summary>
+/// The stack's own rows of the navigation tree in a site and locale, at the sort keys publishing its layers in order would
+/// give them (<see cref="StackPlacements"/>), and the published pages they replace.
+/// </summary>
+internal sealed class StackTree
+{
+    public sealed record Row(Guid Id, Guid? Parent, string Key, string Visibility);
+
+    private readonly Dictionary<Guid, Row> _rows;
+    private readonly ILookup<(bool Root, Guid Parent), Row> _children;
+    private readonly List<string> _overridden;
+
+    public StackTree(SqliteDb db, TreeQuery query)
+    {
+        var types = Sql.TextArray(query.TreeTypes);
+        var pages = LayerPages(db, query);
+        var touched = pages.Select(p => p.Entry).ToHashSet();
+        var published = new Dictionary<Guid, (Guid? Parent, string Key)>();
+        foreach (var entry in touched)
+        {
+            foreach (var place in db.List("SELECT parent_id, sort_key FROM placements WHERE entry_id = $1 AND site_id = $2", r => (r.GetUuid(0), r.GetString(1)),
+                Sql.Uuid(entry), Sql.Text(query.SiteId)))
+            {
+                published[entry] = place;
+            }
+        }
+        var placed = StackPlacements.Place(query.SiteId, published, pages, new Siblings(db, touched));
+        var rows = db.List(
+            """
+            SELECT d.entry_id, d.doc -> 'sys' ->> 'parent', d.visibility FROM stack_own_documents d
+            WHERE d.site_id = $1 AND d.locale = $2 AND d.type IN (SELECT value FROM json_each($3))
+            """,
+            r =>
+            {
+                var (id, parent) = (r.GetGuid(0), r.GetUuid(1));
+                // A row whose layers leave it placed elsewhere (which publishing wouldn't) goes after its siblings.
+                return new Row(id, parent, placed.TryGetValue(id, out var place) && place.Parent == parent ? place.Key : "~" + id, r.GetString(2));
+            }, Sql.Text(query.SiteId), Sql.Text(query.Locale), types);
+        _rows = rows.ToDictionary(r => r.Id);
+        _children = rows.OrderBy(r => r.Key, StringComparer.Ordinal).ThenBy(r => Sql.Id(r.Id), StringComparer.Ordinal).ToLookup(r => (r.Parent is null, r.Parent ?? Guid.Empty));
+        _overridden = db.List(
+            """
+            SELECT DISTINCT x.entry_id FROM temp.stack_layers l CROSS JOIN draft_documents x ON x.layer_id = l.id AND coalesce(x.site_id, '') = $1
+            WHERE x.locale = $2 ORDER BY 1
+            """, r => r.GetString(0), Sql.Text(query.SiteId), Sql.Text(query.Locale));
+    }
+
+    public Row? Find(Guid id) => _rows.GetValueOrDefault(id);
+
+    /// <summary>The stack's own pages under a parent (null for the top level), by sort key and id.</summary>
+    public IReadOnlyList<Row> Children(Guid? parent) => [.. _children[(parent is null, parent ?? Guid.Empty)]];
+
+    /// <summary>The stack's part of the tree's version.</summary>
+    public string Version()
+    {
+        var text = new System.Text.StringBuilder();
+        foreach (var row in _rows.Values.OrderBy(r => r.Id))
+        {
+            text.Append(row.Id).Append(' ').Append(row.Parent).Append(' ').Append(row.Key).Append(' ').Append(row.Visibility).Append('\n');
+        }
+        text.AppendJoin(',', _overridden);
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString()))[..8]);
+    }
+
+    /// <summary>What each layer does to the places of the site's tree pages: its documents in any locale and its recorded changes.</summary>
+    private static List<StackLayerPage> LayerPages(SqliteDb db, TreeQuery query)
+    {
+        var pages = new Dictionary<(int Layer, Guid Entry), StackLayerPage>();
+        StackLayerPage Page(int layer, Guid entry) => pages.GetValueOrDefault((layer, entry)) ?? new StackLayerPage(entry, layer);
+        var (site, types) = (Sql.Text(query.SiteId), Sql.TextArray(query.TreeTypes));
+        foreach (var (layer, entry, kind, parent, key, order) in db.List(
+            """
+            SELECT l.n, c.entry_id, c.kind, c.payload ->> 'parent', c.payload ->> 'sortKey', c.payload ->> 'order'
+            FROM temp.stack_layers l CROSS JOIN changes c ON c.changeset_id = l.id CROSS JOIN entries e ON e.id = c.entry_id
+            WHERE e.site_id = $1 AND e.type IN (SELECT value FROM json_each($2)) AND (c.kind IN ('move', 'create') OR (c.kind IN ('unpublish', 'delete') AND c.locale IS NULL))
+            """, r => (r.GetInt32(0), r.GetGuid(1), r.GetString(2), r.GetUuid(3), r.GetText(4), r.GetText(5)), site, types))
+        {
+            var page = Page(layer, entry);
+            pages[(layer, entry)] = kind switch
+            {
+                "move" => page with { Moved = true, MoveParent = parent, MoveKey = key },
+                "create" => page with { Created = (key ?? order) is not null, CreateParent = parent, CreateKey = key, CreateOrder = order },
+                _ => page with { Removed = true },
+            };
+        }
+        // The first locale's document names the parent; a page with tombstones only has none.
+        foreach (var (layer, entry, tombstone, parent, key) in db.List(
+            """
+            SELECT l.n, x.entry_id, x.tombstone, x.doc -> 'sys' ->> 'parent', (SELECT dp.sort_key FROM draft_places dp WHERE dp.entry_id = x.entry_id)
+            FROM temp.stack_layers l CROSS JOIN draft_documents x ON x.layer_id = l.id AND coalesce(x.site_id, '') = $1
+            WHERE x.type IN (SELECT value FROM json_each($2)) ORDER BY l.n, x.entry_id, x.locale
+            """, r => (r.GetInt32(0), r.GetGuid(1), r.GetBoolean(2), r.GetUuid(3), r.GetText(4)), site, types))
+        {
+            var page = Page(layer, entry) with { DocumentKey = key };
+            pages[(layer, entry)] = tombstone || page.HasDocument ? page : page with { HasDocument = true, DocumentParent = parent };
+        }
+        return [.. pages.Values];
+    }
+
+    /// <summary>The published siblings the stack doesn't touch, read as the placer asks.</summary>
+    private sealed class Siblings(SqliteDb db, HashSet<Guid> touched) : ISiblingKeys
+    {
+        private const int Batch = 32;
+        private readonly Dictionary<(string, Guid?), string?> _last = [];
+
+        public string? Last(string siteId, Guid? parentId)
+        {
+            if (!_last.TryGetValue((siteId, parentId), out var last))
+            {
+                last = _last[(siteId, parentId)] = Read("<", "DESC", siteId, parentId, "￿", Guid.Empty).FirstOrDefault();
+            }
+            return last;
+        }
+
+        public (string? AtOrAfter, string? Next) From(string siteId, Guid? parentId, string key)
+        {
+            var keys = Read(">", "ASC", siteId, parentId, key, null).Take(2).ToList();
+            return (keys.ElementAtOrDefault(0), keys.ElementAtOrDefault(1));
+        }
+
+        private IEnumerable<string> Read(string beyond, string order, string siteId, Guid? parentId, string key, Guid? id)
+        {
+            while (true)
+            {
+                var rows = db.List(
+                    $"""
+                    SELECT sort_key, entry_id FROM placements WHERE site_id = $1 AND parent_id IS $2 AND (sort_key, entry_id) {beyond} ($3, $4)
+                    ORDER BY sort_key {order}, entry_id {order} LIMIT {Batch}
+                    """, r => (Key: r.GetString(0), Id: r.GetGuid(1)), Sql.Text(siteId), Sql.Uuid(parentId), Sql.Text(key), Sql.Text(id is { } i ? Sql.Id(i) : ""));
+                foreach (var row in rows.Where(r => !touched.Contains(r.Id)))
+                {
+                    yield return row.Key;
+                }
+                if (rows.Count < Batch)
+                {
+                    yield break;
+                }
+                (key, id) = (rows[^1].Key, rows[^1].Id);
+            }
+        }
+    }
+}

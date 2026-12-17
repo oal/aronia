@@ -290,13 +290,13 @@ Delete an entry (entries.delete): it leaves the site and can be restored. Confir
 
 ## `aronia dev`
 
-Run the project locally without Aspire: Postgres in a container (persistent volume), the host under dotnet watch, the seed, codegen --watch and the front-end dev server. Ctrl+C stops everything.
+Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed, codegen --watch and the front-end dev server. Ctrl+C stops everything.
 
 | Option | Description |
 |---|---|
 | `--no-web` | Don't start the front end. |
 | `--no-seed` | Don't apply the seed plan once the host is ready. |
-| `--pg-port` `<port>` | The port Postgres listens on, on 127.0.0.1 (default 55432). |
+| `--pg-port` `<port>` | The port Postgres listens on, on 127.0.0.1 (default 55432). Unused with SQLite storage. |
 
 ## `aronia discard <ref>`
 

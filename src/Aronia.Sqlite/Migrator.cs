@@ -1,0 +1,113 @@
+using Microsoft.Extensions.Logging;
+using Aronia.Hosting;
+
+namespace Aronia.Sqlite;
+
+/// <summary>
+/// Brings a database file to this version at startup: the scripts it lacks, each in a transaction with its number, and the planner's
+/// statistics (<see cref="Statistics"/>). What is in the file before a script runs is copied beside it first, as there is no
+/// going back to an older version otherwise.
+/// </summary>
+internal sealed partial class Migrator(string path, IReadOnlyList<Migration> migrations, ILogger logger)
+{
+    /// <summary>What says that a SQLite file is Aronia's (<c>application_id</c>: "Arna").</summary>
+    public const int ApplicationId = 0x41726E61;
+
+    private readonly UpgradeCopies _copies = new(path);
+
+    public int Latest => migrations[^1].Version;
+
+    public static long Version(SqliteDb db) => db.Number("PRAGMA user_version");
+
+    /// <summary>Refuses a file that isn't Aronia's, or that a newer version has upgraded, before anything in it is changed.</summary>
+    public void Check(SqliteDb db)
+    {
+        if (!IsEmpty(db) && db.Number("PRAGMA application_id") != ApplicationId)
+        {
+            throw new AroniaStartupException($"Aronia: '{path}' is a SQLite database, but not one of Aronia's. Give SQLite storage a file of its own.");
+        }
+        if (Version(db) is var version && version > Latest)
+        {
+            var copy = _copies.Before(version, Latest) is { } before ? $"the copy from before the upgrade ('{before.Path}') or a backup" : "a backup from before the upgrade";
+            throw new AroniaStartupException(
+                $"Aronia: the database '{path}' was upgraded by a newer version of Aronia (its schema is {version}; this version knows {Latest}). Start that version again, or stop the host and put back {copy}.");
+        }
+    }
+
+    private static bool IsEmpty(SqliteDb db) => Version(db) == 0 && db.Number("SELECT count(*) FROM sqlite_schema") == 0;
+
+    /// <param name="db">A connection of its own, outside a transaction: foreign keys are off on it meanwhile.</param>
+    public void Run(SqliteDb db, CancellationToken cancellationToken)
+    {
+        Check(db);
+        var version = Version(db);
+        var pending = migrations.Where(m => m.Version > version).ToList();
+        var unfinished = _copies.OfUnfinished(version);
+        if (pending.Count > 0 && !IsEmpty(db) && unfinished is null)
+        {
+            CopyBefore(db, version, cancellationToken);
+        }
+        if (pending.Count > 0)
+        {
+            // A script that makes a table anew must not delete what refers to it. A pragma that a transaction would ignore.
+            db.Run("PRAGMA foreign_keys = OFF");
+            try
+            {
+                foreach (var migration in pending)
+                {
+                    Apply(db, migration);
+                }
+            }
+            finally
+            {
+                db.Run("PRAGMA foreign_keys = ON");
+            }
+            LogMigrated(logger, version, Latest);
+        }
+        _copies.Finish(unfinished, Latest);
+        Statistics.Refresh(db);
+    }
+
+    private void Apply(SqliteDb db, Migration migration)
+    {
+        db.Run("BEGIN IMMEDIATE");
+        try
+        {
+            db.Run(migration.Sql);
+            if (db.List("PRAGMA foreign_key_check", r => r.GetString(0)) is [var table, ..])
+            {
+                throw new InvalidOperationException($"Rows of '{table}' refer to rows that aren't there.");
+            }
+            db.Run($"PRAGMA user_version = {migration.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+            db.Run("COMMIT");
+        }
+        catch (Exception ex)
+        {
+            db.RollBack();
+            throw new AroniaStartupException($"Aronia: the upgrade of '{path}' failed at {migration.Name}, which was rolled back: {ex.Message}", ex);
+        }
+    }
+
+    private void CopyBefore(SqliteDb db, long version, CancellationToken cancellationToken)
+    {
+        var copy = _copies.PathOf(version, Latest);
+        var room = DatabaseCopy.Room(db, copy);
+        if (room.Needed > room.Free)
+        {
+            // Not a reason to stay down: a script that fails, on a full disk too, leaves the file as it was.
+            LogNoCopy(logger, room.Needed >> 20, room.Free >> 20);
+            return;
+        }
+        DatabaseCopy.Write(db, copy, cancellationToken);
+        LogCopied(logger, version, copy);
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "The database's schema went from {From} to {To}")]
+    private static partial void LogMigrated(ILogger logger, long from, int to);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Copied the database as it was before the upgrade (schema {Version}) to {Copy}")]
+    private static partial void LogCopied(ILogger logger, long version, string copy);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "No room for a copy of the database before its upgrade: it takes {Needed} MB and {Free} MB are free. Upgrading without one")]
+    private static partial void LogNoCopy(ILogger logger, long needed, long free);
+}
