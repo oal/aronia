@@ -885,7 +885,7 @@ public sealed class ContentSchema
         {
             newer[(rename.Type!, rename.From!)] = rename.Field!;
         }
-        // Who reads a field comes before the keys it is read from: a request running now has no value without its visibility.
+        // Visibility first, then the keys a field is read from.
         foreach (var type in Types)
         {
             type.FollowVisibility(applied.FindTypeOrAlias(type.Key));

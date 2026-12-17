@@ -659,8 +659,8 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
     version hold it under. A renamed enum *member* isn't a field's rename: nothing is read under another key for it. A
     plain object's renamed field has no step of its own and isn't expand-compatible; a site-only host on the older model,
     which goes on anyway, reads it as missing.
-  - **An older replica follows the applied model for what its own doesn't say.** The Query API, typed reads and Razor pages
-    on it leave out the fields its manifest doesn't know at every depth (an entry type's, a component's, a plain object's),
+  - **An older replica follows the applied model for what its own doesn't say**: from when it starts, and a site-only host
+    also while it runs. The Query API, typed reads and Razor pages on it leave out the fields its manifest doesn't know at every depth (an entry type's, a component's, a plain object's),
     and every field of a component or an entry of a type it doesn't know: a reference to such an entry is a stub, expanded
     or not, and a listing of every type has it with empty `fields`. A field goes to the readers **both** models admit
     ([09](09-security.md#visibility-m20)), matched by key or through a rename; one that only the applied model restricts

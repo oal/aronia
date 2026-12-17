@@ -77,7 +77,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             var stored = node.Document["fields"] as JsonObject ?? [];
             if (node.Type is null)
             {
-                // Of a type only the applied model has: its fields are left out below, as nothing here says who reads them.
+                // Of a type only the applied model has: its fields are left out below.
                 node.Fields = stored;
                 continue;
             }
