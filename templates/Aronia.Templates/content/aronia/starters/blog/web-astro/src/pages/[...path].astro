@@ -25,7 +25,7 @@ const post = page.entry.type === "post" ? page.entry : null;
       <meta property="og:type" content="article" />
       <meta property="og:title" content={head.title} />
       <meta property="og:description" content={head.description} />
-      {post.fields.hero?.url && <meta property="og:image" content={post.fields.hero.url} />}
+      {post.fields.hero?.url && site?.origin && <meta property="og:image" content={new URL(post.fields.hero.url, site.origin).href} />}
     </Fragment>
   )}
   <PageTemplate templates={templates} page={page} />
