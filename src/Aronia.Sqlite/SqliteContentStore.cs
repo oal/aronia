@@ -686,7 +686,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             TouchFindKeyTitles(entryId);
         }
         await WriteAsync("DELETE FROM draft_documents WHERE entry_id = $1 AND NOT (layer_id IN (SELECT value FROM json_each($2)))", ct, Sql.Uuid(entryId), Sql.UuidArray(keep)).ConfigureAwait(false);
-        await WriteAsync("DELETE FROM draft_routes WHERE (entry_id = $1 OR derived_from = $1) AND kind <> 'mount' AND NOT (layer_id IN (SELECT value FROM json_each($2)))", ct, Sql.Uuid(entryId), Sql.UuidArray(keep)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM draft_routes WHERE entry_id = $1 AND derived_from IS NULL AND kind <> 'mount' AND NOT (layer_id IN (SELECT value FROM json_each($2)))", ct, Sql.Uuid(entryId), Sql.UuidArray(keep)).ConfigureAwait(false);
     }
 
     private const string PlacementColumns = "entry_id, parent_id, sort_key, site_id, tree_path";
@@ -696,6 +696,9 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     public ValueTask<PlacementRow?> GetPlacementAsync(Guid entryId, CancellationToken ct) =>
         SingleAsync($"SELECT {PlacementColumns} FROM placements WHERE entry_id = $1", MapPlacement, ct, Sql.Uuid(entryId));
+
+    public async ValueTask<IReadOnlyList<PlacementRow>> GetPlacementsAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0 ? [] : await ListAsync($"SELECT {PlacementColumns} FROM placements WHERE entry_id IN (SELECT value FROM json_each($1))", MapPlacement, ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<PlacementRow>> GetChildPlacementsAsync(string siteId, Guid? parentId, CancellationToken ct) =>
         await ListAsync(
@@ -1127,15 +1130,47 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         }
     }
 
-    public async ValueTask ReplaceDerivedDraftRoutesAsync(Guid layerId, Guid derivedFrom, IReadOnlyList<DraftRouteRow> routes, CancellationToken ct)
+    private static DraftRouteRow MapDraftRoute(SqliteDataReader r) =>
+        new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetGuid(4), r.GetString(5), r.GetTime(6))
+        {
+            AnchorKey = r.GetText(7),
+            AnchorEntryId = r.GetUuid(8),
+            DerivedFrom = r.GetUuid(9),
+        };
+
+    private const string DraftRouteColumns = "layer_id, site_id, locale, path, entry_id, kind, created_at, anchor_key, anchor_entry_id, derived_from";
+
+    public async ValueTask<IReadOnlyList<DraftRouteRow>> GetEntryDraftRoutesAsync(Guid? layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0 ? [] : await ListAsync(
+            $"SELECT {DraftRouteColumns} FROM draft_routes WHERE entry_id IN (SELECT value FROM json_each($1)) AND kind = 'canonical' AND ($2 IS NULL OR layer_id = $2) ORDER BY layer_id, entry_id, site_id, locale",
+            MapDraftRoute, ct, Sql.UuidArray(entryIds), Sql.Uuid(layerId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<DraftRouteRow>> GetDerivedDraftRoutesAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> derivedFrom, CancellationToken ct) =>
+        await ListAsync(
+            $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id IN (SELECT value FROM json_each($1)) AND derived_from IN (SELECT value FROM json_each($2)) ORDER BY layer_id, entry_id, site_id, locale",
+            MapDraftRoute, ct, Sql.UuidArray(layerIds), Sql.UuidArray(derivedFrom)).ConfigureAwait(false);
+
+    public async ValueTask SaveDerivedDraftRoutesAsync(IReadOnlyCollection<DraftRouteRow> removed, IReadOnlyCollection<DraftRouteRow> written, CancellationToken ct)
     {
-        await WriteAsync("DELETE FROM draft_routes WHERE layer_id = $1 AND derived_from = $2", ct, Sql.Uuid(layerId), Sql.Uuid(derivedFrom)).ConfigureAwait(false);
-        await InsertDraftRoutesAsync(routes, ct).ConfigureAwait(false);
+        var keys = removed.Concat(written).Select(r => (r.LayerId, r.SiteId, r.Locale, r.EntryId)).Distinct().ToList();
+        if (keys.Count > 0)
+        {
+            await WriteAsync(
+                """
+                DELETE FROM draft_routes WHERE derived_from IS NOT NULL AND entry_id IN (SELECT value FROM json_each($4)) AND (layer_id, site_id, locale, entry_id) IN (
+                    SELECT l.value, s.value, c.value, e.value FROM json_each($1) l JOIN json_each($2) s ON s.key = l.key JOIN json_each($3) c ON c.key = l.key JOIN json_each($4) e ON e.key = l.key)
+                """,
+                ct, Sql.UuidArray(keys.Select(k => k.LayerId)), Sql.TextArray(keys.Select(k => k.SiteId)), Sql.TextArray(keys.Select(k => k.Locale)), Sql.UuidArray(keys.Select(k => k.EntryId))).ConfigureAwait(false);
+        }
+        await InsertDraftRoutesAsync([.. written], ct).ConfigureAwait(false);
     }
 
-    public async ValueTask<IReadOnlyList<(Guid Layer, Guid DerivedFrom)>> GetDerivingEntriesAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
-        await ListAsync("SELECT DISTINCT layer_id, derived_from FROM draft_routes WHERE entry_id IN (SELECT value FROM json_each($1)) AND derived_from IS NOT NULL ORDER BY layer_id, derived_from",
-            r => (r.GetGuid(0), r.GetGuid(1)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+    /// <summary>One writer at a time: who writes is the only one, and what it read since is what is committed.</summary>
+    public async ValueTask<bool> LockDraftRoutesAsync(Guid? layerId, CancellationToken ct)
+    {
+        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        return false;
+    }
 
     public async ValueTask<string?> GetDraftRouteAsync(Guid layerId, string siteId, string locale, Guid entryId, CancellationToken ct)
     {
@@ -1147,18 +1182,6 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         return rows.Count > 0 ? rows[0] : null;
     }
 
-    public async ValueTask<IReadOnlyList<DraftRouteRow>> GetDraftRoutesAsync(Guid layerId, Guid entryId, CancellationToken ct) =>
-        await ListAsync(
-            "SELECT layer_id, site_id, locale, path, entry_id, kind, created_at, anchor_key, anchor_entry_id, derived_from FROM draft_routes " +
-            "WHERE layer_id = $1 AND entry_id = $2 ORDER BY site_id, locale, kind",
-            r => new DraftRouteRow(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetGuid(4), r.GetString(5), r.GetTime(6))
-            {
-                AnchorKey = r.GetText(7),
-                AnchorEntryId = r.GetUuid(8),
-                DerivedFrom = r.GetUuid(9),
-            },
-            ct, Sql.Uuid(layerId), Sql.Uuid(entryId)).ConfigureAwait(false);
-
     public async ValueTask<IReadOnlyList<DraftRouteRow>> GetCanonicalDraftRoutesAsync(IReadOnlyList<Guid> layerIds, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
         entryIds.Count == 0 || layerIds.Count == 0 ? [] : await ListAsync(
             // Per site, locale and entry: the first layer's, and in it the entry's own draft route before one a drafted
@@ -1167,13 +1190,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             "FROM (SELECT r.*, row_number() OVER (PARTITION BY r.site_id, r.locale, r.entry_id ORDER BY l.key, r.derived_from IS NOT NULL) AS n " +
             "FROM draft_routes r JOIN json_each($1) l ON l.value = r.layer_id WHERE r.entry_id IN (SELECT value FROM json_each($2)) AND r.kind = 'canonical') " +
             "WHERE n = 1 ORDER BY site_id, locale, entry_id",
-            r => new DraftRouteRow(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetGuid(4), r.GetString(5), r.GetTime(6))
-            {
-                AnchorKey = r.GetText(7),
-                AnchorEntryId = r.GetUuid(8),
-                DerivedFrom = r.GetUuid(9),
-            },
-            ct, Sql.UuidArray(layerIds), Sql.UuidArray(entryIds)).ConfigureAwait(false);
+            MapDraftRoute, ct, Sql.UuidArray(layerIds), Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
     public async ValueTask<string?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken ct)
     {
@@ -1205,10 +1222,14 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         await ListAsync("SELECT DISTINCT layer_id, site_id FROM draft_documents WHERE type IN (SELECT value FROM json_each($1)) AND site_id IS NOT NULL ORDER BY layer_id, site_id",
             r => (r.GetGuid(0), r.GetString(1)), ct, Sql.TextArray(types)).ConfigureAwait(false);
 
-    public async ValueTask<IReadOnlyList<(Guid Entry, Guid Parent)>> GetDraftedChildrenAsync(Guid layerId, IReadOnlyCollection<Guid> parentIds, CancellationToken ct) =>
-        await ListAsync("SELECT DISTINCT entry_id, doc -> 'sys' ->> 'parent' FROM draft_documents " +
-            "WHERE layer_id = $1 AND doc -> 'sys' ->> 'parent' IN (SELECT value FROM json_each($2)) AND NOT tombstone ORDER BY entry_id",
-            r => (r.GetGuid(0), r.GetGuid(1)), ct, Sql.Uuid(layerId), Sql.UuidArray(parentIds)).ConfigureAwait(false);
+    public async ValueTask<IReadOnlyList<(Guid Entry, Guid Layer)>> GetDraftingLayersAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0 ? [] : await ListAsync("SELECT DISTINCT entry_id, layer_id FROM draft_documents WHERE entry_id IN (SELECT value FROM json_each($1)) ORDER BY entry_id, layer_id",
+            r => (r.GetGuid(0), r.GetGuid(1)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<(Guid Layer, Guid Entry, Guid Parent)>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> parentIds, CancellationToken ct) =>
+        await ListAsync("SELECT DISTINCT layer_id, entry_id, doc -> 'sys' ->> 'parent' FROM draft_documents " +
+            "WHERE layer_id IN (SELECT value FROM json_each($1)) AND doc -> 'sys' ->> 'parent' IN (SELECT value FROM json_each($2)) AND NOT tombstone ORDER BY layer_id, entry_id",
+            r => (r.GetGuid(0), r.GetGuid(1), r.GetGuid(2)), ct, Sql.UuidArray(layerIds), Sql.UuidArray(parentIds)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken ct) =>
         parentIds.Count == 0

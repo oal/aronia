@@ -1,6 +1,9 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json.Nodes;
+using Npgsql;
 using Aronia.Testing;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -43,5 +46,164 @@ public sealed class DerivedDraftRouteTests
         Assert.Equal($"/manuals/{segment}", await PathAsync(host, setup, changeset));
         Assert.Equal($"/manuals/{segment}/deep", await PathAsync(host, deep, changeset));
         Assert.Equal($"/manuals/{segment}/drafted", await PathAsync(host, drafted, changeset));
+    }
+
+    /// <summary>The page's routes in a layer, its own and derived ones: there is never more than one in a site and locale.</summary>
+    private static Task<string?> PathsAsync(AroniaTestHost host, string entry, string layer) =>
+        Database.ScalarTextAsync(host, "SELECT string_agg(path, ', ' ORDER BY path) FROM aronia.draft_routes WHERE entry_id = $1::uuid AND layer_id = $2::uuid AND kind = 'canonical'", entry, layer);
+
+    /// <summary>A page dropped from a changeset follows the one above it that is still renamed there, with the pages it moved itself.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Pages_follow_the_next_renamed_page_above_when_one_is_not_drafted_any_more(bool undone)
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var guides = await Routes.PageAsync(host, "guides", root);
+        var setup = await Routes.PageAsync(host, "setup", guides);
+        var deep = await Routes.PageAsync(host, "deep", setup);
+        var changeset = await Cs.CreateAsync(host);
+        (await Routes.SlugAsync(host, guides, "manuals", changeset)).Expect(HttpStatusCode.OK);
+        (await Routes.SlugAsync(host, setup, "start", changeset)).Expect(HttpStatusCode.OK);
+        var drafted = await Entries.CreateAsync(host, Entries.LandingPage("drafted", "Drafted", "main", deep).With("changeset", changeset));
+        Assert.Equal("/manuals/start", await PathsAsync(host, setup, changeset));
+        Assert.Equal("/manuals/start/deep", await PathsAsync(host, deep, changeset));
+        Assert.Equal("/manuals/start/deep/drafted", await PathsAsync(host, drafted, changeset));
+
+        (undone ? await Routes.SlugAsync(host, setup, "setup", changeset) : await host.Authoring.PostConfirmed($"changesets/{changeset}/entries/{setup}/remove", new JsonObject())).Expect(HttpStatusCode.OK);
+
+        Assert.Equal("/manuals/setup", await PathsAsync(host, setup, changeset));
+        Assert.Equal("/manuals/setup/deep", await PathsAsync(host, deep, changeset));
+        Assert.Equal("/manuals/setup/deep/drafted", await PathsAsync(host, drafted, changeset));
+    }
+
+    [Fact]
+    public async Task A_page_published_below_one_a_changeset_renames_gets_a_route_there()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var guides = await Routes.PageAsync(host, "guides", root);
+        var changeset = await Cs.CreateAsync(host);
+        (await Routes.SlugAsync(host, guides, "manuals", changeset)).Expect(HttpStatusCode.OK);
+
+        var setup = await Routes.PageAsync(host, "setup", guides);
+        Assert.Equal("/manuals/setup", await PathsAsync(host, setup, changeset));
+
+        (await host.Authoring.PostConfirmed($"entries/{setup}/unpublish", new JsonObject())).Expect(HttpStatusCode.OK);
+        Assert.Null(await PathsAsync(host, setup, changeset));
+    }
+
+    /// <summary>The same for a page whose path starts with another entry's slug.</summary>
+    [Fact]
+    public async Task A_page_below_a_category_a_changeset_renames_keeps_its_route_there()
+    {
+        await using var host = await Routes.StartAsync();
+        var bikes = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "category", ["fields"] = new JsonObject { ["name"] = "Bikes", ["slug"] = "bikes" } });
+        Task<string> Product(string slug) => Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "product", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = slug, ["name"] = slug, ["category"] = bikes },
+        });
+        var (first, second) = (await Product("roadster"), await Product("cruiser"));
+        var changeset = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, bikes, changeset, new JsonObject { ["slug"] = "cycles" })).Expect(HttpStatusCode.OK);
+        Assert.Equal("/products/cycles/roadster", await PathsAsync(host, first, changeset));
+
+        (await Routes.SlugAsync(host, first, "racer")).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, first);
+
+        Assert.Equal("/products/cycles/racer", await PathsAsync(host, first, changeset));
+        Assert.Equal("/products/cycles/cruiser", await PathsAsync(host, second, changeset));
+    }
+
+    /// <summary>
+    /// Publishing pages below a section that a changeset renames costs the same however many other pages are in the section, and
+    /// leaves the other pages' rows alone. It once derived the routes of the whole section again.
+    /// </summary>
+    [Fact]
+    public async Task Publishing_below_a_renamed_section_does_not_cost_more_in_a_larger_one()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Counts Postgres round trips; what is read and written is decided in the core, for both storages.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var trips = new Dictionary<int, long>();
+        foreach (var size in new[] { 5, 60 })
+        {
+            var section = await Routes.PageAsync(host, $"section-{size}", root);
+            var pages = new List<string>();
+            for (var i = 0; i < size; i++)
+            {
+                pages.Add(await Routes.PageAsync(host, $"page-{i}", section));
+            }
+            var changeset = await Cs.CreateAsync(host);
+            (await Routes.SlugAsync(host, section, $"renamed-{size}", changeset)).Expect(HttpStatusCode.OK);
+            const string others = "SELECT string_agg(ctid::text || path, ' ' ORDER BY entry_id) FROM aronia.draft_routes WHERE layer_id = $1::uuid AND entry_id <> $2::uuid";
+            var before = await Database.ScalarTextAsync(host, others, changeset, pages[0]);
+
+            (await Routes.SlugAsync(host, pages[0], "first")).Expect(HttpStatusCode.OK);
+            trips[size] = await RoundTripsAsync(host, () => Routes.PublishAsync(host, pages[0]));
+
+            Assert.Equal($"/renamed-{size}/first", await PathsAsync(host, pages[0], changeset));
+            Assert.Equal(before, await Database.ScalarTextAsync(host, others, changeset, pages[0]));
+        }
+        Assert.Equal(trips[5], trips[60]);
+    }
+
+    /// <summary>Nor does it read once per page when many are published at once.</summary>
+    [Fact]
+    public async Task Publishing_many_pages_below_a_renamed_section_does_not_read_for_each()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Counts Postgres round trips; what is read and written is decided in the core, for both storages.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var extra = new Dictionary<int, long>();
+        foreach (var size in new[] { 5, 40 })
+        {
+            var trips = new List<long>();
+            foreach (var renamed in new[] { false, true })
+            {
+                var section = await Routes.PageAsync(host, $"section-{size}-{renamed}".ToLowerInvariant(), root);
+                var changeset = await Cs.CreateAsync(host);
+                for (var i = 0; i < size; i++)
+                {
+                    var page = await Routes.PageAsync(host, $"page-{i}", section);
+                    (await Routes.SlugAsync(host, page, $"moved-{i}", changeset)).Expect(HttpStatusCode.OK);
+                }
+                if (renamed)
+                {
+                    (await Routes.SlugAsync(host, section, $"renamed-{size}", await Cs.CreateAsync(host))).Expect(HttpStatusCode.OK);
+                }
+                trips.Add(await RoundTripsAsync(host, async () => (await host.Authoring.PostConfirmed($"changesets/{changeset}/publish", new JsonObject())).Expect(HttpStatusCode.OK)));
+                if (renamed)
+                {
+                    Assert.Equal(size, await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.draft_routes WHERE path LIKE '/renamed-{size}/moved-%'"));
+                }
+            }
+            extra[size] = trips[1] - trips[0];
+        }
+        Assert.Equal(extra[5], extra[40]);
+    }
+
+    /// <summary>How many times the host's database was asked something while <paramref name="act"/> ran (a batch counts once).</summary>
+    private static async Task<long> RoundTripsAsync(AroniaTestHost host, Func<Task> act)
+    {
+        var database = new NpgsqlConnectionStringBuilder(host.ConnectionString).Database;
+        long count = 0;
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Npgsql",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStopped = activity =>
+            {
+                if ((activity.GetTagItem("db.namespace") ?? activity.GetTagItem("db.name")) is string name && name.Split('|')[0] == database)
+                {
+                    Interlocked.Increment(ref count);
+                }
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+        await act();
+        Assert.True(count > 0, "Npgsql names its database in its activities");
+        return Interlocked.Read(ref count);
     }
 }

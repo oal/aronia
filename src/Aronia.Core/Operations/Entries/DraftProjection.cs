@@ -32,10 +32,17 @@ internal static class DraftProjection
         var source = loaded.AllParts.Select(p => p.Draft?.Revision ?? 0).DefaultIfEmpty(0).Max();
         if (!loaded.AllParts.Any(p => p.Draft is not null) && changes.Count == 0)
         {
-            await ctx.Content.ReplaceDraftDocumentsAsync(layerId, entry.Id, [], [], loaded.Layer, source, ct).ConfigureAwait(false);
-            if (type.IsTreePage || IsReferencePrefixSource(ctx.Schema, type))
+            var derives = type.IsTreePage || IsReferencePrefixSource(ctx.Schema, type);
+            if (derives)
             {
-                await ctx.Content.ReplaceDerivedDraftRoutesAsync(layerId, entry.Id, [], ct).ConfigureAwait(false);
+                await ctx.Content.LockDraftRoutesAsync(layerId, ct).ConfigureAwait(false);
+            }
+            await ctx.Content.ReplaceDraftDocumentsAsync(layerId, entry.Id, [], [], loaded.Layer, source, ct).ConfigureAwait(false);
+            if (derives)
+            {
+                // What it derived goes, and it and those pages follow the next drafted page above them, if any.
+                var derived = await ctx.Content.GetDerivedDraftRoutesAsync([layerId], [entry.Id], ct).ConfigureAwait(false);
+                await DeriveForAsync(ctx, [entry.Id, .. derived.Select(r => r.EntryId)], layerId, ct).ConfigureAwait(false);
             }
             // Undone, the settings or a page give the layer no mount of its own any more.
             await SyncDroppedAsync(ctx, loaded, ct).ConfigureAwait(false);
@@ -43,21 +50,41 @@ internal static class DraftProjection
         }
 
         var site = entry.SiteId is { } siteId ? ctx.Schema.FindSite(siteId) : null;
+        var prefixes = IsReferencePrefixSource(ctx.Schema, type);
+        var published = type.IsTreePage ? (await ctx.Content.GetEntryRoutesAsync([entry.Id], ct).ConfigureAwait(false))[entry.Id].Where(r => r.Kind == RouteRow.Canonical).ToList() : [];
         var (documents, routes) = await BuildAsync(ctx, loaded, layerId, changes, null, ct).ConfigureAwait(false);
+        // A page the layer moves, or moved until now, derives the routes of the pages below it, which a publish can change at
+        // the same time: both hold the draft-routes lock from before they read to their commit, and before they write any
+        // draft document or route (ADR 0022).
+        if (prefixes ? loaded.AllParts.Any(p => p.Published is not null)
+            : type.IsTreePage && (Moved(routes, published).Any() || (await ctx.Content.GetDerivedDraftRoutesAsync([layerId], [entry.Id], ct).ConfigureAwait(false)).Count > 0))
+        {
+            if (await ctx.Content.LockDraftRoutesAsync(layerId, ct).ConfigureAwait(false))
+            {
+                (documents, routes) = await BuildAsync(ctx, loaded, layerId, changes, null, ct).ConfigureAwait(false);
+            }
+        }
         await ctx.Content.ReplaceDraftDocumentsAsync(layerId, entry.Id, documents, routes, loaded.Layer, source, ct).ConfigureAwait(false);
         if (site is not null && type.IsTreePage)
         {
-            await DeriveSubtreeAsync(ctx, layerId, entry.Id, site, routes, ct).ConfigureAwait(false);
+            await DeriveSubtreeAsync(ctx, layerId, entry.Id, site, routes, published, ct).ConfigureAwait(false);
         }
         if (site is not null && (type.IsTreePage || type.IsSingleton))
         {
             await SyncLayerMountsAsync(ctx, layerId, site, ct).ConfigureAwait(false);
         }
-        if (IsReferencePrefixSource(ctx.Schema, type))
+        if (prefixes)
         {
             await DeriveBelowReferenceAsync(ctx, layerId, entry.Id, ct).ConfigureAwait(false);
         }
     }
+
+    /// <summary>A page's own routes in a layer that differ from its published ones, each with the published one.</summary>
+    private static IEnumerable<(DraftRouteRow Own, RouteRow Published)> Moved(IEnumerable<DraftRouteRow> own, IReadOnlyCollection<RouteRow> published) =>
+        from route in own
+        from stored in published
+        where stored.SiteId == route.SiteId && stored.Locale == route.Locale && stored.Path != route.Path
+        select (route, stored);
 
     /// <summary>
     /// How a tree page finds its parent's path in the view being projected: in a layer, the parent's draft route there or
@@ -205,7 +232,8 @@ internal static class DraftProjection
     /// </summary>
     private static async ValueTask DeriveBelowReferenceAsync(OperationContext ctx, Guid layerId, Guid entryId, CancellationToken ct)
     {
-        var derived = new List<DraftRouteRow>();
+        var before = await ctx.Content.GetDerivedDraftRoutesAsync([layerId], [entryId], ct).ConfigureAwait(false);
+        var moved = new List<(string Prefix, RouteRow Route)>();
         var below = await ctx.Content.GetRoutesBelowReferenceAsync(entryId, ct).ConfigureAwait(false);
         foreach (var group in below.GroupBy(r => (r.SiteId, r.Locale, r.AnchorKey, r.AnchorPath)))
         {
@@ -214,132 +242,189 @@ internal static class DraftProjection
                 continue;
             }
             var prefix = await LayerReferencePrefixAsync(ctx, layerId, site, group.Key.Locale, key, entryId, ct).ConfigureAwait(false);
-            if (prefix == published)
+            if (prefix is not null && prefix != published)
             {
-                continue;
-            }
-            foreach (var route in group)
-            {
-                if ((await ctx.Content.GetDraftRoutesAsync(layerId, route.EntryId, ct).ConfigureAwait(false)).Any(IsOwn)
-                    || await ctx.Content.HasLayerDocumentAsync(layerId, route.EntryId, ct).ConfigureAwait(false))
-                {
-                    // Drafted in the layer: its own projection decides its path.
-                    continue;
-                }
-                if (prefix is not null)
-                {
-                    derived.Add(new DraftRouteRow(layerId, site.Id, route.Locale, RouteRow.Join(prefix, RouteRow.RelativeTo(published, route.Path)), route.EntryId,
-                        RouteRow.Canonical, ctx.Now) { DerivedFrom = entryId, AnchorKey = key, AnchorEntryId = entryId });
-                }
+                moved.AddRange(group.Select(r => (prefix, r)));
             }
         }
-        await ctx.Content.ReplaceDerivedDraftRoutesAsync(layerId, entryId, derived, ct).ConfigureAwait(false);
+        // Drafted in the layer: its own projection decides its path.
+        var ids = moved.Select(m => m.Route.EntryId).Distinct().ToList();
+        var drafted = (await ctx.Content.GetEntryDraftRoutesAsync(layerId, ids, ct).ConfigureAwait(false)).Where(IsOwn).Select(r => r.EntryId).ToHashSet();
+        drafted.UnionWith((await ctx.Content.GetDraftingLayersAsync(ids, ct).ConfigureAwait(false)).Where(d => d.Layer == layerId).Select(d => d.Entry));
+        await SaveDerivedAsync(ctx, before, [.. moved.Where(m => !drafted.Contains(m.Route.EntryId)).Select(m => BelowReference(ctx, layerId, m.Route, m.Prefix))], ct).ConfigureAwait(false);
         var routed = ctx.Schema.Types.Where(t => t.Route?.Reference is not null).Select(t => t.Key).ToList();
-        var layer = layerId == ChangesetRules.SharedLayer ? (Guid?)null : layerId;
-        foreach (var id in await ctx.Content.GetDraftedEntriesAsync(layerId, routed, ct).ConfigureAwait(false))
-        {
-            if (id == entryId)
-            {
-                continue;
-            }
-            var drafted = await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct, includeDeleted: true, layer: layer).ConfigureAwait(false);
-            await ProjectLayerAsync(ctx, drafted, await ctx.Content.GetEntryChangesAsync(id, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
-        }
+        await ReprojectAsync(ctx, layerId, [.. (await ctx.Content.GetDraftedEntriesAsync(layerId, routed, ct).ConfigureAwait(false)).Where(id => id != entryId)], ct).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// <see cref="RefreshAsync(OperationContext, Guid, CancellationToken)"/> for many entries, in the order given, with
-    /// what each reads loaded for all of them at once (the publishing pipeline's refresh).
-    /// </summary>
-    public static async ValueTask RefreshAsync(OperationContext ctx, IReadOnlyList<Guid> entryIds, CancellationToken ct)
-    {
-        var inputs = await ctx.Content.GetEntryInputsAsync([.. entryIds.Distinct()], ct).ConfigureAwait(false);
-        var deriving = await ctx.Content.GetDerivingEntriesAsync(entryIds, ct).ConfigureAwait(false);
-        var mounts = await MountRefresh.StartAsync(ctx, [.. inputs.Values.Select(i => i.Entry)], ct).ConfigureAwait(false);
-        foreach (var entryId in entryIds.Distinct())
+    /// <summary>The route of a published page below a reference prefix the layer changes.</summary>
+    private static DraftRouteRow BelowReference(OperationContext ctx, Guid layerId, RouteRow route, string prefix) =>
+        new(layerId, route.SiteId, route.Locale, RouteRow.Join(prefix, RouteRow.RelativeTo(route.AnchorPath!, route.Path)), route.EntryId, RouteRow.Canonical, ctx.Now)
         {
-            var keep = new List<Guid>();
-            if (inputs.TryGetValue(entryId, out var input))
-            {
-                var entry = input.Entry;
-                var layers = input.Drafts.Select(d => d.ChangesetId).Concat(input.Changes.Select(c => (Guid?)c.ChangesetId)).Distinct().ToList();
-                foreach (var layer in layers)
-                {
-                    if (entry.CreatedIn is { } createdIn && createdIn != layer)
-                    {
-                        continue;
-                    }
-                    await ProjectLayerAsync(ctx, EntryLoader.Load(ctx, input, layer), input.Changes, ct).ConfigureAwait(false);
-                    keep.Add(layer ?? ChangesetRules.SharedLayer);
-                }
-            }
-            await ctx.Content.DeleteDraftDocumentsAsync(entryId, keep, ct).ConfigureAwait(false);
-            mounts?.Keep(entryId, keep);
-        }
-        await DeriveAgainAsync(ctx, deriving, ct).ConfigureAwait(false);
-        await SyncMountsAsync(ctx, mounts, ct).ConfigureAwait(false);
-    }
+            DerivedFrom = route.AnchorEntryId, AnchorKey = route.AnchorKey, AnchorEntryId = route.AnchorEntryId,
+        };
 
     /// <summary>
-    /// Reprojects an entry in every layer that has a draft of it or a structural change to it, and removes it from the
-    /// layers that no longer do: what a publish, or discarding a draft, does after writing.
+    /// Brings derived routes from what is stored to what they should be, writing only the differences: most publishes below a
+    /// page a layer renames change none. Returns the pages whose route in a layer changed.
     /// </summary>
-    public static async ValueTask RefreshAsync(OperationContext ctx, Guid entryId, CancellationToken ct)
+    private static async ValueTask<HashSet<(Guid Layer, Guid Entry)>> SaveDerivedAsync(OperationContext ctx, IReadOnlyCollection<DraftRouteRow> before, IReadOnlyCollection<DraftRouteRow> after,
+        CancellationToken ct)
     {
-        var drafts = await ctx.Content.GetDraftsAsync(entryId, ct).ConfigureAwait(false);
-        var changes = await ctx.Content.GetEntryChangesAsync(entryId, ct).ConfigureAwait(false);
-        var layers = drafts.Select(d => d.ChangesetId).Concat(changes.Select(c => (Guid?)c.ChangesetId)).Distinct().ToList();
-        var entry = await ctx.Content.GetEntryAsync(entryId, ct).ConfigureAwait(false);
-        var deriving = await ctx.Content.GetDerivingEntriesAsync([entryId], ct).ConfigureAwait(false);
-        var mounts = entry is null ? null : await MountRefresh.StartAsync(ctx, [entry], ct).ConfigureAwait(false);
-        var keep = new List<Guid>();
-        foreach (var layer in layers)
-        {
-            if (entry is null || (entry.CreatedIn is { } createdIn && createdIn != layer))
-            {
-                continue;
-            }
-            var loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(entryId), lockEntry: false, ct, includeDeleted: true, layer: layer).ConfigureAwait(false);
-            await ProjectLayerAsync(ctx, loaded, changes, ct).ConfigureAwait(false);
-            keep.Add(layer ?? ChangesetRules.SharedLayer);
-        }
-        await ctx.Content.DeleteDraftDocumentsAsync(entryId, keep, ct).ConfigureAwait(false);
-        mounts?.Keep(entryId, keep);
-        await DeriveAgainAsync(ctx, deriving, ct).ConfigureAwait(false);
-        await SyncMountsAsync(ctx, mounts, ct).ConfigureAwait(false);
+        static (Guid, Guid, string, string) Key(DraftRouteRow r) => (r.LayerId, r.EntryId, r.SiteId, r.Locale);
+        var stored = before.ToLookup(Key);
+        var wanted = after.Select(Key).ToHashSet();
+        var written = after.Where(r => stored[Key(r)].ToList() is not [var s] || s with { CreatedAt = r.CreatedAt } != r).ToList();
+        var removed = before.Where(r => !wanted.Contains(Key(r))).ToList();
+        await ctx.Content.SaveDerivedDraftRoutesAsync(removed, written, ct).ConfigureAwait(false);
+        return [.. removed.Concat(written).Select(r => (r.LayerId, r.EntryId))];
     }
 
-    /// <summary>
-    /// Refreshing a page removes the routes drafted entries above it derived for it in layers that don't draft the page
-    /// itself, and the page may have moved or gone in published state: those entries derive theirs again, from what they
-    /// draft (an entry whose draft is gone there has nothing to derive from).
-    /// </summary>
-    private static async ValueTask DeriveAgainAsync(OperationContext ctx, IReadOnlyList<(Guid Layer, Guid DerivedFrom)> deriving, CancellationToken ct)
+    /// <summary>Projects drafted entries again in a layer, in the order given, with what they are built from read for all of them at once.</summary>
+    private static async ValueTask ReprojectAsync(OperationContext ctx, Guid layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct)
     {
-        if (deriving.Count == 0)
+        if (entryIds.Count == 0)
         {
             return;
         }
-        // What was projected from them until now read their routes as they were.
-        ctx.ReprojectedChildren.Clear();
-        foreach (var (layer, id) in deriving)
+        var layer = layerId == ChangesetRules.SharedLayer ? (Guid?)null : layerId;
+        var inputs = await ctx.Content.GetEntryInputsAsync(entryIds, ct).ConfigureAwait(false);
+        foreach (var id in entryIds)
         {
-            if (!await ctx.Content.HasLayerDocumentAsync(layer, id, ct).ConfigureAwait(false) || await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false) is not { } entry ||
-                ctx.Schema.FindType(entry.Type) is not { } type)
+            if (inputs.TryGetValue(id, out var input))
             {
-                continue;
-            }
-            if (type.IsTreePage && entry.SiteId is { } siteId && ctx.Schema.FindSite(siteId) is { } site)
-            {
-                var own = (await ctx.Content.GetDraftRoutesAsync(layer, id, ct).ConfigureAwait(false)).Where(IsOwn).ToList();
-                await DeriveSubtreeAsync(ctx, layer, id, site, own, ct).ConfigureAwait(false);
-            }
-            if (IsReferencePrefixSource(ctx.Schema, type))
-            {
-                await DeriveBelowReferenceAsync(ctx, layer, id, ct).ConfigureAwait(false);
+                await ProjectLayerAsync(ctx, EntryLoader.Load(ctx, input, layer), input.Changes, ct).ConfigureAwait(false);
             }
         }
     }
+
+    /// <summary>
+    /// Reprojects entries, in the order given, in every layer that has a draft of them or a structural change to them, and
+    /// removes them from the layers that no longer do: what a publish, or discarding a draft, does after writing. What each
+    /// reads is loaded for all of them at once.
+    /// </summary>
+    public static async ValueTask RefreshAsync(OperationContext ctx, IReadOnlyList<Guid> entryIds, CancellationToken ct)
+    {
+        List<Guid> ids = [.. entryIds.Distinct()];
+        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+        var keep = ids.ToDictionary(id => id, id => inputs.TryGetValue(id, out var input)
+            ? input.Drafts.Select(d => d.ChangesetId).Concat(input.Changes.Select(c => (Guid?)c.ChangesetId)).Distinct()
+                .Where(layer => input.Entry.CreatedIn is not { } createdIn || createdIn == layer).ToList()
+            : []);
+        bool Dropped(Guid entry, Guid layer) => !keep[entry].Contains(layer == ChangesetRules.SharedLayer ? null : layer);
+        var routed = inputs.Values.Where(i => ctx.Schema.FindType(i.Entry.Type) is { } type && (type.IsPage || IsReferencePrefixSource(ctx.Schema, type))).Select(i => i.Entry.Id).ToList();
+        var targets = new HashSet<Guid>(routed);
+        if (routed.Count > 0)
+        {
+            // Before any draft document is written, so nobody who derives routes waits for one this holds (ADR 0022).
+            await ctx.Content.LockDraftRoutesAsync(null, ct).ConfigureAwait(false);
+            var dropped = (await ctx.Content.GetDraftingLayersAsync(routed, ct).ConfigureAwait(false)).Where(d => Dropped(d.Entry, d.Layer)).ToList();
+            if (dropped.Count > 0)
+            {
+                // The pages an entry derived routes for where it isn't drafted any more follow the next drafted page above them.
+                targets.UnionWith((await ctx.Content.GetDerivedDraftRoutesAsync([.. dropped.Select(d => d.Layer).Distinct()], [.. dropped.Select(d => d.Entry).Distinct()], ct)
+                    .ConfigureAwait(false)).Where(r => Dropped(r.DerivedFrom!.Value, r.LayerId)).Select(r => r.EntryId));
+            }
+        }
+        var mounts = await MountRefresh.StartAsync(ctx, [.. inputs.Values.Select(i => i.Entry)], ct).ConfigureAwait(false);
+        foreach (var entryId in ids)
+        {
+            foreach (var layer in keep[entryId])
+            {
+                await ProjectLayerAsync(ctx, EntryLoader.Load(ctx, inputs[entryId], layer), inputs[entryId].Changes, ct).ConfigureAwait(false);
+            }
+            List<Guid> layers = [.. keep[entryId].Select(layer => layer ?? ChangesetRules.SharedLayer)];
+            await ctx.Content.DeleteDraftDocumentsAsync(entryId, layers, ct).ConfigureAwait(false);
+            mounts?.Keep(entryId, layers);
+        }
+        if (targets.Count > 0)
+        {
+            // What was projected until now read the derived routes as they were.
+            ctx.ReprojectedChildren.Clear();
+            await DeriveForAsync(ctx, targets, null, ct).ConfigureAwait(false);
+        }
+        await SyncMountsAsync(ctx, mounts, ct).ConfigureAwait(false);
+    }
+
+    /// <summary><see cref="RefreshAsync(OperationContext, IReadOnlyList{Guid}, CancellationToken)"/> for one entry.</summary>
+    public static ValueTask RefreshAsync(OperationContext ctx, Guid entryId, CancellationToken ct) => RefreshAsync(ctx, [entryId], ct);
+
+    /// <summary>
+    /// Derives the routes some pages have in the layers (in <paramref name="onlyLayer"/>, when given) that move something
+    /// above them without drafting the pages themselves: a tree page's from the nearest page above it that is drafted there,
+    /// a page's below a reference prefix from the referenced entry. The reads don't depend on how many pages there are, nor on
+    /// what else is below those above them. Pages the layer drafts below one whose route changed are projected again.
+    /// </summary>
+    private static async ValueTask DeriveForAsync(OperationContext ctx, IReadOnlyCollection<Guid> targets, Guid? onlyLayer, CancellationToken ct)
+    {
+        var published = await ctx.Content.GetEntryRoutesAsync(targets, ct).ConfigureAwait(false);
+        // Nearest first; the last id of a placement's tree path is the page itself.
+        var above = (await ctx.Content.GetPlacementsAsync(targets, ct).ConfigureAwait(false))
+            .ToDictionary(p => p.EntryId, p => p.TreePath.Split('/').SkipLast(1).Reverse().Select(Guid.Parse).ToList());
+        var draftRoutes = (await ctx.Content.GetEntryDraftRoutesAsync(onlyLayer, [.. targets.Concat(above.Values.SelectMany(a => a)).Distinct()], ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
+        var moving = above.Values.SelectMany(a => a).Distinct().Where(id => draftRoutes[id].Any(IsOwn)).ToList();
+        var publishedAbove = await ctx.Content.GetEntryRoutesAsync(moving, ct).ConfigureAwait(false);
+        var anchored = targets.SelectMany(id => published[id]).Where(r => r is { Kind: RouteRow.Canonical, AnchorEntryId: not null, AnchorPath: not null }).ToList();
+        var drafting = anchored.Count == 0 ? Array.Empty<(Guid Entry, Guid Layer)>().ToLookup(d => d.Entry, d => d.Layer)
+            : (await ctx.Content.GetDraftingLayersAsync([.. anchored.Select(r => r.AnchorEntryId!.Value).Concat(anchored.Select(r => r.EntryId)).Distinct()], ct).ConfigureAwait(false))
+                .Where(d => onlyLayer is null || d.Layer == onlyLayer).ToLookup(d => d.Entry, d => d.Layer);
+
+        var derived = new List<DraftRouteRow>();
+        foreach (var id in targets)
+        {
+            // Drafted there: its own projection decides its path.
+            var settled = draftRoutes[id].Where(IsOwn).Select(r => r.LayerId).ToHashSet();
+            foreach (var ancestor in above.GetValueOrDefault(id) ?? [])
+            {
+                foreach (var layer in draftRoutes[ancestor].Where(IsOwn).GroupBy(r => r.LayerId).Where(g => settled.Add(g.Key)).ToList())
+                {
+                    derived.AddRange(from move in Moved(layer, [.. publishedAbove[ancestor].Where(r => r.Kind == RouteRow.Canonical)])
+                                     from route in published[id]
+                                     where route.Kind == RouteRow.Canonical && route.SiteId == move.Own.SiteId && route.Locale == move.Own.Locale
+                                     select new DraftRouteRow(layer.Key, route.SiteId, route.Locale, FutureState.Rewrite(route.Path, move.Published.Path, move.Own.Path), id, RouteRow.Canonical, ctx.Now)
+                                     {
+                                         DerivedFrom = ancestor,
+                                     });
+                }
+            }
+        }
+        var prefixes = new Dictionary<(Guid, string, string, string, Guid), string?>();
+        foreach (var route in anchored.Where(r => ctx.Schema.FindSite(r.SiteId) is not null))
+        {
+            var own = draftRoutes[route.EntryId].Where(IsOwn).Select(r => r.LayerId).Concat(drafting[route.EntryId]).ToHashSet();
+            foreach (var layer in drafting[route.AnchorEntryId!.Value].Where(l => !own.Contains(l)))
+            {
+                var key = (layer, route.SiteId, route.Locale, route.AnchorKey!, route.AnchorEntryId.Value);
+                if (!prefixes.TryGetValue(key, out var prefix))
+                {
+                    prefixes[key] = prefix = await LayerReferencePrefixAsync(ctx, layer, ctx.Schema.FindSite(route.SiteId)!, route.Locale, route.AnchorKey!, route.AnchorEntryId.Value, ct)
+                        .ConfigureAwait(false);
+                }
+                if (prefix is not null && prefix != route.AnchorPath)
+                {
+                    derived.Add(BelowReference(ctx, layer, route, prefix));
+                }
+            }
+        }
+
+        var changed = await SaveDerivedAsync(ctx, [.. targets.SelectMany(id => draftRoutes[id]).Where(r => r.DerivedFrom is not null)], derived, ct).ConfigureAwait(false);
+        if (changed.Count == 0)
+        {
+            return;
+        }
+        var paths = derived.ToDictionary(r => (r.LayerId, r.EntryId, r.SiteId, r.Locale), r => r.Path);
+        var children = (await ctx.Content.GetDraftedChildrenAsync([.. changed.Select(c => c.Layer).Distinct()], [.. changed.Select(c => c.Entry).Distinct()], ct).ConfigureAwait(false))
+            .Where(c => changed.Contains((c.Layer, c.Parent)) && !draftRoutes[c.Parent].Any(r => IsOwn(r) && r.LayerId == c.Layer)).ToList();
+        var childRoutes = (await ctx.Content.GetEntryDraftRoutesAsync(onlyLayer, [.. children.Select(c => c.Entry).Distinct()], ct).ConfigureAwait(false)).Where(IsOwn).ToLookup(r => (r.LayerId, r.EntryId));
+        foreach (var layer in children.GroupBy(c => c.Layer))
+        {
+            await ReprojectAsync(ctx, layer.Key, [.. layer.Where(c => published[c.Parent].Where(r => r.Kind == RouteRow.Canonical)
+                    .Any(r => !childRoutes[(c.Layer, c.Entry)].Any(own => own.Locale == r.Locale && IsChildPath(own.Path, paths.GetValueOrDefault((c.Layer, c.Parent, r.SiteId, r.Locale)) ?? r.Path))))
+                .Select(c => c.Entry).Where(id => ctx.ReprojectedChildren.Add((layer.Key, id)))], ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Whether a path is one segment below a parent's.</summary>
+    private static bool IsChildPath(string path, string parent) => path.LastIndexOf('/') is var at and >= 0 && at < path.Length - 1 && (at == 0 ? "/" : path[..at]) == parent;
 
     /// <summary>
     /// The layers whose own mounts refreshing some entries can change: the ones with a mount at one of the pages (it may have
@@ -509,54 +594,52 @@ internal static class DraftProjection
     /// again (and derive for their own subtrees). ADR 0013: a draft slug change recomputes that layer's subtree routes.
     /// </summary>
     private static async ValueTask DeriveSubtreeAsync(OperationContext ctx, Guid layerId, Guid entryId, SiteDefinition site, IReadOnlyList<DraftRouteRow> own,
-        CancellationToken ct)
+        IReadOnlyCollection<RouteRow> published, CancellationToken ct)
     {
+        var before = await ctx.Content.GetDerivedDraftRoutesAsync([layerId], [entryId], ct).ConfigureAwait(false);
         var derived = new List<DraftRouteRow>();
         var reproject = new List<Guid>();
-        foreach (var route in own)
+        var moved = new List<(DraftRouteRow Own, RouteRow Published, IReadOnlyList<RouteRow> Below)>();
+        foreach (var (route, stored) in Moved(own, published))
         {
-            var published = await ctx.Content.GetCanonicalRouteAsync(site.Id, route.Locale, entryId, ct).ConfigureAwait(false);
-            if (published is null || published.Path == route.Path)
+            moved.Add((route, stored, await ctx.Content.GetDescendantRoutesAsync(entryId, site.Id, route.Locale, ct).ConfigureAwait(false)));
+        }
+        // A drafted descendant computes its own path (and its subtree's) from its parent's in the layer.
+        var drafted = (await ctx.Content.GetEntryDraftRoutesAsync(layerId, [.. moved.SelectMany(m => m.Below).Select(r => r.EntryId).Distinct()], ct).ConfigureAwait(false))
+            .Where(IsOwn).Select(r => r.EntryId).ToHashSet();
+        foreach (var (route, stored, below) in moved)
+        {
+            var passed = new List<string>();
+            foreach (var descendant in below)
             {
-                continue;
-            }
-            var drafted = new List<string>();
-            foreach (var descendant in await ctx.Content.GetDescendantRoutesAsync(entryId, site.Id, route.Locale, ct).ConfigureAwait(false))
-            {
-                if (drafted.Any(p => descendant.Path.StartsWith(p + "/", StringComparison.Ordinal)))
+                if (passed.Any(p => descendant.Path.StartsWith(p + "/", StringComparison.Ordinal)))
                 {
                     continue;
                 }
-                if ((await ctx.Content.GetDraftRoutesAsync(layerId, descendant.EntryId, ct).ConfigureAwait(false)).Any(IsOwn))
+                if (drafted.Contains(descendant.EntryId))
                 {
-                    // A drafted descendant computes its own path (and its subtree's) from its parent's in the layer.
-                    drafted.Add(descendant.Path);
+                    passed.Add(descendant.Path);
                     reproject.Add(descendant.EntryId);
                     continue;
                 }
-                derived.Add(new DraftRouteRow(layerId, site.Id, route.Locale, FutureState.Rewrite(descendant.Path, published.Path, route.Path), descendant.EntryId,
+                derived.Add(new DraftRouteRow(layerId, site.Id, route.Locale, FutureState.Rewrite(descendant.Path, stored.Path, route.Path), descendant.EntryId,
                     RouteRow.Canonical, ctx.Now) { DerivedFrom = entryId });
             }
         }
         // Pages the layer drafts under this one, or under one it moves (created in the layer, or drafted there), whose own path
         // in the layer isn't below their parent's there any more: projected again, so a parent renamed in the layer moves them.
         var parents = own.Concat(derived).ToLookup(r => r.EntryId);
-        foreach (var (child, parent) in await ctx.Content.GetDraftedChildrenAsync(layerId, [entryId, .. derived.Select(r => r.EntryId).Distinct()], ct).ConfigureAwait(false))
+        var children = await ctx.Content.GetDraftedChildrenAsync([layerId], [entryId, .. derived.Select(r => r.EntryId).Distinct()], ct).ConfigureAwait(false);
+        var childRoutes = (await ctx.Content.GetEntryDraftRoutesAsync(layerId, [.. children.Select(c => c.Entry).Distinct()], ct).ConfigureAwait(false)).Where(IsOwn).ToLookup(r => r.EntryId);
+        foreach (var (_, child, parent) in children)
         {
-            var childRoutes = await ctx.Content.GetDraftRoutesAsync(layerId, child, ct).ConfigureAwait(false);
-            if (parents[parent].Any(r => !childRoutes.Any(c => IsOwn(c) && c.Locale == r.Locale && c.Path.StartsWith(r.Path == "/" ? "/" : r.Path + "/", StringComparison.Ordinal)))
-                && ctx.ReprojectedChildren.Add((layerId, child)))
+            if (parents[parent].Any(r => !childRoutes[child].Any(c => c.Locale == r.Locale && IsChildPath(c.Path, r.Path))) && ctx.ReprojectedChildren.Add((layerId, child)))
             {
                 reproject.Add(child);
             }
         }
-        await ctx.Content.ReplaceDerivedDraftRoutesAsync(layerId, entryId, derived, ct).ConfigureAwait(false);
-        foreach (var id in reproject.Distinct())
-        {
-            var layer = layerId == ChangesetRules.SharedLayer ? (Guid?)null : layerId;
-            var descendant = await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct, includeDeleted: true, layer: layer).ConfigureAwait(false);
-            await ProjectLayerAsync(ctx, descendant, await ctx.Content.GetEntryChangesAsync(id, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
-        }
+        await SaveDerivedAsync(ctx, before, derived, ct).ConfigureAwait(false);
+        await ReprojectAsync(ctx, layerId, [.. reproject.Distinct()], ct).ConfigureAwait(false);
     }
 
     /// <summary>

@@ -377,6 +377,9 @@ public interface IContentStore
     /// </summary>
     ValueTask<int> DeleteCheckpointsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
+    /// <summary>The placements of the entries that have one.</summary>
+    ValueTask<IReadOnlyList<PlacementRow>> GetPlacementsAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
     ValueTask<PlacementRow?> GetPlacementAsync(Guid entryId, CancellationToken cancellationToken);
 
     /// <summary>A parent's published children (or the site's root pages), in sort order.</summary>
@@ -781,16 +784,14 @@ public interface IContentStore
         Guid? changesetId, long sourceRevision, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Removes an entry's draft documents and routes in every layer except <paramref name="keep"/>. A layer's mount at the
-    /// page stays: it says where the layer's settings point, whether or not the layer drafts the page.
+    /// Removes an entry's draft documents and its own draft routes in every layer except <paramref name="keep"/>. A layer's mount
+    /// at the page stays: it says where the layer's settings point, whether or not the layer drafts the page. So do the routes
+    /// derived for it and from it, which the caller derives again.
     /// </summary>
     ValueTask DeleteDraftDocumentsAsync(Guid entryId, IReadOnlyCollection<Guid> keep, CancellationToken cancellationToken);
 
     /// <summary>An entry's canonical draft route in a layer, site and locale (its own, or one a drafted ancestor derived for it).</summary>
     ValueTask<string?> GetDraftRouteAsync(Guid layerId, string siteId, string locale, Guid entryId, CancellationToken cancellationToken);
-
-    /// <summary>An entry's routes in a layer.</summary>
-    ValueTask<IReadOnlyList<DraftRouteRow>> GetDraftRoutesAsync(Guid layerId, Guid entryId, CancellationToken cancellationToken);
 
     /// <summary>
     /// The canonical draft routes of entries in the first of <paramref name="layerIds"/> that has one, one per site,
@@ -799,11 +800,27 @@ public interface IContentStore
     /// </summary>
     ValueTask<IReadOnlyList<DraftRouteRow>> GetCanonicalDraftRoutesAsync(IReadOnlyList<Guid> layerIds, IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
 
-    /// <summary>Replaces the routes a drafted tree page derived in its layer for the descendants it moves.</summary>
-    ValueTask ReplaceDerivedDraftRoutesAsync(Guid layerId, Guid derivedFrom, IReadOnlyList<DraftRouteRow> routes, CancellationToken cancellationToken);
+    /// <summary>The canonical draft routes of entries, their own and derived ones, in a layer (in every layer when null).</summary>
+    ValueTask<IReadOnlyList<DraftRouteRow>> GetEntryDraftRoutesAsync(Guid? layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
 
-    /// <summary>The drafted entries that derived a route for any of these entries, and the layers they did it in.</summary>
-    ValueTask<IReadOnlyList<(Guid Layer, Guid DerivedFrom)>> GetDerivingEntriesAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+    /// <summary>The routes some drafted entries derived for others (<see cref="DraftRouteRow.DerivedFrom"/>) in some layers.</summary>
+    ValueTask<IReadOnlyList<DraftRouteRow>> GetDerivedDraftRoutesAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> derivedFrom, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Removes derived routes and writes others. A page has at most one in a layer, site and locale: writing one replaces any
+    /// that is there, whoever derived it. Whoever writes them holds <see cref="LockDraftRoutesAsync"/>.
+    /// </summary>
+    ValueTask SaveDerivedDraftRoutesAsync(IReadOnlyCollection<DraftRouteRow> removed, IReadOnlyCollection<DraftRouteRow> written, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Takes the draft-routes lock (transaction-scoped, advisory, held to the end of the transaction, re-entrant), after the
+    /// transaction's entry locks and possibly after its first write, but before it writes a draft document or route
+    /// (ADR 0022). For a layer (its derived routes follow a draft written there) others may hold theirs for other layers; with
+    /// null (published state or any layer's drafts changed) nobody else holds it. Derived routes are made of published routes
+    /// and a layer's together, which two transactions may change at once: who comes second reads what the first committed.
+    /// Returns whether it was taken now, so what was read before it may have changed.
+    /// </summary>
+    ValueTask<bool> LockDraftRoutesAsync(Guid? layerId, CancellationToken cancellationToken);
 
     /// <summary>A layer's own mount path for a mount key, when the layer moves it.</summary>
     ValueTask<string?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken cancellationToken);
@@ -820,8 +837,11 @@ public interface IContentStore
     /// <summary>The layers (and sites) with a draft document of an entry of some types.</summary>
     ValueTask<IReadOnlyList<(Guid Layer, string Site)>> GetDraftedLayersAsync(IReadOnlyCollection<string> types, CancellationToken cancellationToken);
 
-    /// <summary>The pages a layer drafts under some parents (their draft documents' <c>sys.parent</c>), each with its parent there.</summary>
-    ValueTask<IReadOnlyList<(Guid Entry, Guid Parent)>> GetDraftedChildrenAsync(Guid layerId, IReadOnlyCollection<Guid> parentIds, CancellationToken cancellationToken);
+    /// <summary>The layers with a draft document of each of these entries, shared entries included.</summary>
+    ValueTask<IReadOnlyList<(Guid Entry, Guid Layer)>> GetDraftingLayersAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
+    /// <summary>The pages some layers draft under some parents (their draft documents' <c>sys.parent</c>), each with its parent there.</summary>
+    ValueTask<IReadOnlyList<(Guid Layer, Guid Entry, Guid Parent)>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> parentIds, CancellationToken cancellationToken);
 
     /// <summary>The pages any layer drafts under one of these parents.</summary>
     ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken cancellationToken);

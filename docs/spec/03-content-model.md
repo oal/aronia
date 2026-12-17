@@ -954,11 +954,13 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   has it (`singletonExists`).
 - **Draft routes per layer.** A drafted page's draft route is its path in the layer (under its parent's path there,
   under the layer's mount). A tree page whose path in a layer differs from its published one writes derived routes for
-  its descendants in that layer (drafted descendants are projected again, and so are pages drafted below a descendant it
-  moves; when a descendant is published or moved, the routes are derived again), and a layer that moves a mount (the
-  singleton's reference, or the mount page's path) records its own `mount` row, so preview (M4) can resolve
-  draft-only paths and pages below a moved mount. The row lasts as long as the layer moves the mount: once the settings, or the page
-  the mount is at or one above it, aren't drafted there any more (discarded, undone, taken out of the changeset,
+  its descendants in that layer (drafted descendants are projected again, and so are pages drafted below a descendant
+  it moves; when a descendant is published, moved or taken out of the layer, its own route and those of the pages that
+  moved with it are derived again, from the nearest page above each that the layer drafts; the rest of the section
+  isn't touched). A page has one derived route in a layer, site and locale. A layer that moves a mount (the
+  singleton's reference, or the mount page's path) records its own `mount` row, so preview (M4) can resolve draft-only
+  paths and pages below a moved mount. The row lasts as long as the layer moves the mount: once the settings, or the
+  page the mount is at or one above it, aren't drafted there any more (discarded, undone, taken out of the changeset,
   published), it goes, and the pages the layer drafts below it are projected again under the published mount.
 
 ## Invariants (summary)
