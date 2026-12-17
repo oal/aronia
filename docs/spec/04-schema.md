@@ -653,8 +653,12 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
   - **An older replica never erases newer data.** Reads hide fields its manifest doesn't know; writes carry them
     through unchanged: drafts keep their values (and keep them marked as changed), and a publish keeps them in the
     version. A published document carrying such fields is stamped with the applied manifest's hash, so replicas on
-    that manifest serve it as is. A field the newer manifest renamed is read from its new key, and writing it is
-    refused (`schemaAhead`), so the older code can't leave a stale value under the old key.
+    that manifest serve it as is. A field the newer manifest renamed (of any kind, an entry type's own or a
+    component's) is read from its new key, and writing it is refused (`schemaAhead`), so the older code can't leave a
+    stale value under the old key. A draft's value for it counts, whichever of the two keys the draft and the published
+    version hold it under. A renamed enum *member* isn't a field's rename: nothing is read under another key for it. A
+    plain object's renamed field has no step of its own and isn't expand-compatible; a site-only host on the older model,
+    which goes on anyway, reads it as missing.
   - A type rename isn't expand-compatible: applying it moves stored entries to the new key, which the older code
     doesn't know.
 - **As built (M2-E).** `schema.plan` returns the steps with their classification (`consumerSafe`, `destructive`,

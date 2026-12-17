@@ -26,6 +26,17 @@ public sealed partial record Person : IEntry
     public required string Name { get; init; }
 
     public Ref<Person>? Editor { get; init; }
+
+    /// <summary>One of its members has the key of another field.</summary>
+    public CoverKind? Cover { get; init; }
+
+    public string? Image { get; init; }
+}
+
+public enum CoverKind
+{
+    Image,
+    Video,
 }
 
 public sealed record Seo

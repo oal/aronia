@@ -186,10 +186,11 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
                 DraftRow? merged = null;
                 foreach (var layer in layers.Where(l => applying.Contains(l.Id)))
                 {
-                    if (drafts.FirstOrDefault(d => d.ChangesetId == layer.Changeset && d.Locale == part.Locale) is not { } draft)
+                    if (drafts.FirstOrDefault(d => d.ChangesetId == layer.Changeset && d.Locale == part.Locale) is not { } stored)
                     {
                         continue;
                     }
+                    var draft = EntryLoader.WithCurrentKeys(loaded.Type, stored);
                     merged = merged is null ? draft : draft with
                     {
                         Data = Drafts.Overlay(merged.Data, draft.Data, draft.ChangedFields),

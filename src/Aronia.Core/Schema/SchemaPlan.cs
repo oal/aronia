@@ -224,6 +224,13 @@ public sealed record SchemaStep
 
     [JsonIgnore]
     internal SchemaCheck Check { get; init; }
+
+    /// <summary>
+    /// Whether a <see cref="SchemaStepKind.Rename"/> step renames a field: <see cref="From"/> is then the field's earlier key.
+    /// A step that renames an enum member names its field too, but its <see cref="From"/> is the member's.
+    /// </summary>
+    [JsonIgnore]
+    internal bool RenamesField { get; init; }
 }
 
 /// <summary>The diff between the applied manifest and the code's manifest.</summary>
@@ -608,7 +615,7 @@ public static class SchemaPlanner
                 }
                 steps.Add(new SchemaStep
                 {
-                    Kind = SchemaStepKind.Rename, Type = key, Field = field.Key, From = renamed.Key, ConsumerSafe = true, ExpandCompatible = true,
+                    Kind = SchemaStepKind.Rename, Type = key, Field = field.Key, From = renamed.Key, RenamesField = true, ConsumerSafe = true, ExpandCompatible = true,
                     Description = $"Rename '{key}.{renamed.Key}' to '{field.Key}' (stored values are read through the rename, and documents are projected again under " +
                         $"the new key; '{renamed.Key}' is served as a deprecated alias while [RenamedFrom] stays)",
                     Actions = actions,

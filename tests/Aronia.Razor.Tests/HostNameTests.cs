@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Aronia.AspNetCore;
 using Aronia.Hosting;
+using Aronia.Razor.Tests.Site;
 using Aronia.Testing;
 using Aronia.TestStorage;
 using static Aronia.Razor.Tests.SiteHost;
@@ -308,6 +309,80 @@ public sealed class HostNameTests
              FROM jsonb_array_elements(manifest -> 'types') t)
             """));
         await site.UntilAsync("/en/relish", r => r.Status == HttpStatusCode.OK && r.Header("Cache-Control") is "no-store" or "private, no-store");
+    }
+
+    /// <summary>The newest model as the other host applies it next, edited, with a person's values stored the way it stores them.</summary>
+    private static async Task ApplyNextAsync(AroniaTestHost host, int number, Action<JsonObject> edit, string person)
+    {
+        var manifest = JsonNode.Parse(SiteModel.ManifestJson)!.AsObject();
+        edit(manifest);
+        manifest["hash"] = $"sha256:next{number}";
+        await host.SqlAsync($"""
+            INSERT INTO aronia.schema_revisions (id, number, hash, manifest, plan, applied_at, applied_by)
+            SELECT gen_random_uuid(), {number}, 'sha256:next{number}', '{manifest.ToJsonString().Replace("'", "''", StringComparison.Ordinal)}'::jsonb, plan, applied_at + interval '{number} minutes', applied_by
+            FROM aronia.schema_revisions WHERE number = 1
+            """);
+        await host.SqlAsync($"UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{{fields}}', '{person}'::jsonb) WHERE entry_id = '{Id("nora")}'");
+    }
+
+    private static JsonArray Fields(JsonObject manifest, string type) => manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == type)!["fields"]!.AsArray();
+
+    private static void RenameField(JsonObject manifest, string type, string from, string to)
+    {
+        var field = Fields(manifest, type).Single(f => (string?)f!["key"] == from)!;
+        field["key"] = to;
+        field["renamedFrom"] = new JsonArray(from);
+    }
+
+    [Fact]
+    public async Task A_site_only_host_left_behind_reads_renamed_fields_from_their_new_keys()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests.A_site_only_host_is_refused_everywhere). OlderModelTests hold the rule.");
+        await using var host = await SiteHost.StartAsync(configuration: Apart).SeededAsync();
+        await using var site = await host.StartReplicaAsync(LiveSiteOnly);
+        const string Api = "/__aronia/api/query/v1/entries/";
+        var person = $"{Api}{Id("nora")}?site=main&locale=en";
+        var story = $"{Api}{Id("jam")}?site=main&locale=en";
+
+        await ApplyNextAsync(host, 2, m =>
+        {
+            RenameField(m, "person", "cover", "lead");
+            RenameField(m, "fact", "text", "words");
+        }, """{ "name": "Nora", "lead": "video", "image": "A jar" }""");
+        await host.SqlAsync($$"""UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{fields,fact,fields}', '{ "words": "Sweet" }') WHERE entry_id = '{{Id("jam")}}'""");
+        var fields = (await site.UntilAsync(person, r => r.Status == HttpStatusCode.OK && (string?)r.Json["fields"]!["cover"] == "video")).Json["fields"]!.AsObject();
+        Assert.Equal("A jar", (string?)fields["image"]);
+        Assert.False(fields.ContainsKey("lead"));
+        Assert.Equal("""{"text":"Sweet"}""", (await site.GetAsync(story)).Json["fields"]!["fact"]!["fields"]!.ToJsonString());
+        var page = await site.GetAsync(Www + "/en/jam");
+        Assert.Contains("Sweet", page.Text, StringComparison.Ordinal);
+        Assert.Contains("s-maxage", page.Header("Cache-Control"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_site_only_host_left_behind_reads_each_fields_own_value_after_a_member_rename(bool keepsImage)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests.A_site_only_host_is_refused_everywhere). OlderModelTests hold the rule.");
+        await using var host = await SiteHost.StartAsync(configuration: Apart).SeededAsync();
+        await using var site = await host.StartReplicaAsync(LiveSiteOnly);
+        // The member's earlier key is another field's.
+        await ApplyNextAsync(host, 2, m =>
+        {
+            var cover = m["enums"]!.AsArray().Single(e => (string?)e!["name"] == "CoverKind")!;
+            cover["values"] = new JsonArray("photo", "video");
+            cover["renamedFrom"] = new JsonObject { ["photo"] = new JsonArray("image") };
+            if (!keepsImage)
+            {
+                Fields(m, "person").RemoveAll(f => (string?)f!["key"] == "image");
+            }
+        }, """{ "name": "Nora", "cover": "photo" }""");
+        // The page isn't kept by caches once the host has read the newer model.
+        await site.UntilAsync("/en/jam", r => r.Header("Cache-Control") is "no-store" or "private, no-store");
+        var fields = (await site.GetAsync($"/__aronia/api/query/v1/entries/{Id("nora")}?site=main&locale=en")).Json["fields"]!.AsObject();
+        Assert.Equal("photo", (string?)fields["cover"]);
+        Assert.Null(fields["image"]);
     }
 
     [Theory]

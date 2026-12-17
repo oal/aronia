@@ -210,14 +210,23 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandl
         }
     }
 
-    /// <summary>Values a newer manifest stores under a renamed field's new key read as the older model's field.</summary>
+    /// <summary>
+    /// Values a newer manifest stores under a renamed field's new key read as the older model's field: an entry type's and a
+    /// component type's, of any kind. <paramref name="since"/> is the plan from the older model to the newer one.
+    /// </summary>
     internal static void ReadNewerKeys(ContentSchema code, SchemaPlan since)
     {
-        foreach (var rename in since.Steps.Where(s => s is { Kind: SchemaStepKind.Rename, Field: not null, From: not null }))
+        var newer = new Dictionary<(string Type, string Field), string>();
+        foreach (var rename in since.Steps.Where(s => s.RenamesField))
         {
-            if (code.FindType(rename.Type!)?.FindField(rename.From!) is { } field && field.Kind != FieldKind.Enum)
+            newer[(rename.Type!, rename.From!)] = rename.Field!;
+        }
+        foreach (var type in code.Types)
+        {
+            foreach (var field in type.Fields)
             {
-                field.NewerKeys = [rename.Field!];
+                // Every field is set: a site-only host follows one newer manifest after another.
+                field.NewerKeys = newer.TryGetValue((type.Key, field.Key), out var key) ? [key] : [];
             }
         }
     }

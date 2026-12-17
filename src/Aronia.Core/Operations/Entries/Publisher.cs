@@ -905,6 +905,7 @@ internal static class Publisher
         Guid versionId, Func<ValueTask<long>> revision, CancellationToken ct)
     {
         var schema = part.Schema;
+        draft = EntryLoader.WithCurrentKeys(schema.Type, draft);
         var outcome = Conflicts.Rebase(schema, schema.Upgrade(draft.Data), draft.ChangedFields, draft.Bases, draft.Conflicts, oldBase, newBase, versionId, ctx.Now);
         if (outcome.Dropped.Count == 0 && outcome.Conflicted.Count == 0 && outcome.ViewChanged.Count == 0)
         {
