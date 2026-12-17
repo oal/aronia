@@ -410,7 +410,8 @@ M12-B (as built below). Decisions the sections here leave open:
 - **Refusals.** A batch refused for good (not a conflict, not the connection) is split by the problems' pointers
   (`/set/{path}`, `/unset/{i}`, `/ops/{i}`, and index-based ones under `/fields`): the changes they name are held, still
   shown in the form with the core's message on the field and **Try again** / **Discard yours**, and the rest is sent
-  again. A refusal that names no change (a closed changeset, a blocking lease, a permission) holds the whole batch.
+  again. A value refused in an item that was also moved holds the value, not the move, so the list keeps the order shown.
+  A refusal that names no change (a closed changeset, a blocking lease, a permission) holds the whole batch.
   The header says **Needs your attention** while anything is held or in a conflict, and a notice above the form lists
   what isn't saved (with conflicts that have no field of their own: a changed item someone removed, or one you removed
   that someone changed). Before holding anything, the form reads the draft again: if it moved since the batch's

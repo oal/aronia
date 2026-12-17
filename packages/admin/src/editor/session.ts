@@ -13,6 +13,7 @@ import {
   applyChanges,
   EditBuffer,
   getAt,
+  isInside,
   isWithin,
   pathOf,
   same,
@@ -619,11 +620,18 @@ export class EditorSession {
       } else if (parts[0] === "fields") {
         path = this.locate?.(pointer, sentView) ?? parts[1] ?? null;
       }
-      changes.forEach((c, i) => {
+      const matching = changes.flatMap((c, i) => {
         const at = pathOf(c);
-        const matches = index === i || (path !== null && (isWithin(path, at) || isWithin(at, path) || (c.kind === "op" && c.op.path === path)));
-        if (matches && !named.has(i)) named.set(i, problem.message);
+        return index === i || (path !== null && (isWithin(path, at) || isWithin(at, path) || (c.kind === "op" && c.op.path === path))) ? [i] : [];
       });
+      // A value refused in an item isn't about where the item was moved to: with the change that wrote it held, the move
+      // goes on. Held, it would come after the moves placed by it, and the form would show another order.
+      const moveOnly = (i: number) => {
+        const c = changes[i]!;
+        return path !== null && c.kind === "op" && c.op.op === "move" && isInside(path, pathOf(c));
+      };
+      const wrote = matching.filter((i) => !moveOnly(i));
+      for (const i of wrote.length > 0 ? wrote : matching) if (!named.has(i)) named.set(i, problem.message);
     }
     this.buffer.refuse(new Set(named.keys()), (_, i): Refusal => ({ code, reason, message: named.get(i) ?? detail }));
     this.changed();

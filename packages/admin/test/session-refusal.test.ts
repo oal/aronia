@@ -59,6 +59,45 @@ describe("a refusal named by an index-based pointer", () => {
   });
 });
 
+describe("a refused value in an item that was moved", () => {
+  const sections = (keys: string[]) => keys.map((key) => ({ key, type: "hero", sys: { ref: null }, fields: { headline: key } }));
+  const draft = (revision: number, keys: string[]): Entry => ({ ...entry(revision), fields: { heading: "H", sections: sections(keys) } }) as unknown as Entry;
+
+  it("is held alone: the moves go on, and the list keeps the order it shows", async () => {
+    const sent: { ops?: unknown[]; set?: unknown }[] = [];
+    const api = {
+      call: (operation: string, input: { ops?: unknown[]; set?: unknown }) => {
+        if (operation === "entries.get") return Promise.resolve(draft(3, ["s3", "s1", "s2"]));
+        if (operation === "entries.events") return Promise.resolve({ items: [], next: null });
+        sent.push(input);
+        if (!input.set) return Promise.resolve({ entry: draft(4, ["s1", "s2", "s3"]), warnings: [] });
+        return Promise.reject(
+          new AroniaError({ title: "Invalid", status: 400, code: "validation", reason: "fieldInvalid", detail: "Invalid", hint: null, fix: null, errors: [{ pointer: "/fields/sections/0/fields/headline", code: "fieldInvalid", message: "'headline' is too long" }] }),
+        );
+      },
+    } as unknown as AuthoringClient;
+    const session = new EditorSession(api, { entry: "e1", locale: null, changeset: null }, draft(3, ["s3", "s1", "s2"]), {
+      delay: 1e9,
+      locate: (pointer, values) => pointerToPath(model, article.fields, values, pointer),
+    });
+    const order = () => (session.values["sections"] as { key: string }[]).map((i) => i.key);
+    const moves = [
+      { op: "move", path: "sections", key: "s1", before: "s3" },
+      { op: "move", path: "sections", key: "s2", after: "s1" },
+    ] as const;
+    for (const move of moves) session.op(move);
+    session.set("sections[k:s1].headline", "Far too long");
+    const shown: string[][] = [];
+    session.subscribe(() => shown.push(order()));
+    await session.flush();
+    expect(new Set(shown.map((keys) => keys.join()))).toEqual(new Set(["s1,s2,s3"]));
+    expect(session.heldAt().map((h) => pathOf(h.change))).toEqual(["sections[k:s1].headline"]);
+    expect(sent.map((s) => s.ops)).toEqual([moves, moves]);
+    expect(session.valueAt("sections[k:s1].headline")).toBe("Far too long");
+    session.dispose();
+  });
+});
+
 describe("changes that come to nothing", () => {
   it("are saved as they are: an item put in and taken out again before it was sent", async () => {
     const session = new EditorSession({ call: () => Promise.reject(new Error("nothing to send")) } as unknown as AuthoringClient, { entry: "e1", locale: null, changeset: null }, entry(3), { delay: 1e9 });
