@@ -221,8 +221,9 @@ public sealed class FieldSchema
     }
 
     /// <summary>
-    /// A nested value set (a plain object's or a component's fields) in the current shape: values under an earlier key
-    /// move to the current key, pruned keys go, and keys the manifest doesn't know (a newer replica's) are carried.
+    /// A nested value set (a plain object's or a component's fields) in the current shape: values under an earlier key (or,
+    /// on an older replica, a newer one) move to the current key, pruned keys go, and keys the manifest doesn't know (a
+    /// newer replica's) are carried.
     /// </summary>
     private static JsonObject UpgradeFields(IFieldSet set, JsonObject values)
     {
@@ -233,9 +234,9 @@ public sealed class FieldSchema
             {
                 result[key] = field.UpgradeValue(value?.DeepClone());
             }
-            else if (set.Fields.FirstOrDefault(f => f.EarlierKeys.Contains(key)) is { } renamed)
+            else if (set.Fields.FirstOrDefault(f => f.ReadKeys.Contains(key)) is { } renamed)
             {
-                if (!values.ContainsKey(renamed.Key))
+                if (renamed.ReadKeys.First(values.ContainsKey) == key)
                 {
                     result[renamed.Key] = renamed.UpgradeValue(value?.DeepClone());
                 }

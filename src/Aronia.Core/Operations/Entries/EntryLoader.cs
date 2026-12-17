@@ -319,12 +319,53 @@ internal static class EntryLoader
         }, layer);
     }
 
+    /// <summary>
+    /// A stored draft with each renamed field under this model's key: its value, and what the draft says of the field (that it
+    /// changed, its base, revision and conflict marker). A draft may be from before the rename, or written by a replica on
+    /// the other model, while the published version it is laid over isn't.
+    /// </summary>
+    internal static DraftRow WithCurrentKeys(ContentTypeSchema type, DraftRow draft)
+    {
+        var part = type.Part(draft.Locale == PartRow.Invariant);
+        string Key(string key) => type.IsEarlierKey(key) && part.Fields.FirstOrDefault(f => f.ReadKeys.Contains(key)) is { } field ? field.Key : key;
+        if (draft.Data.Select(p => p.Key).Concat(draft.ChangedFields).All(k => Key(k) == k))
+        {
+            return draft;
+        }
+        JsonObject Renamed(JsonObject values)
+        {
+            var result = new JsonObject();
+            // Under its own key first: where both are there, that one counts, as it does when a field is read.
+            foreach (var (key, value) in values.OrderBy(p => Key(p.Key) == p.Key ? 0 : 1))
+            {
+                result.TryAdd(Key(key), value?.DeepClone());
+            }
+            return result;
+        }
+        var conflicts = (JsonArray)draft.Conflicts.DeepClone();
+        foreach (var marker in conflicts.OfType<JsonObject>())
+        {
+            if ((string?)marker["field"] is { } field)
+            {
+                marker["field"] = Key(field);
+            }
+        }
+        return draft with
+        {
+            Data = Renamed(draft.Data),
+            ChangedFields = [.. draft.ChangedFields.Select(Key).Distinct(StringComparer.Ordinal)],
+            Bases = Renamed(draft.Bases),
+            Conflicts = conflicts,
+            FieldRevisions = draft.FieldRevisions is { } revisions ? Renamed(revisions) : null,
+        };
+    }
+
     private static LoadedEntry Build(OperationContext ctx, EntryInputs inputs, Guid? layer)
     {
         var (entry, parts, allDrafts, versionRows, lastVersionRows, placement, changes) = inputs;
         var type = TypeOf(ctx, entry);
-        var drafts = allDrafts.Where(d => d.ChangesetId == layer).ToDictionary(d => d.Locale, StringComparer.Ordinal);
-        var shared = allDrafts.Where(d => d.ChangesetId is null).ToDictionary(d => d.Locale, StringComparer.Ordinal);
+        var drafts = allDrafts.Where(d => d.ChangesetId == layer).ToDictionary(d => d.Locale, d => WithCurrentKeys(type, d), StringComparer.Ordinal);
+        var shared = allDrafts.Where(d => d.ChangesetId is null).ToDictionary(d => d.Locale, d => WithCurrentKeys(type, d), StringComparer.Ordinal);
         // Versions are read through the key history: values under a key that was pruned and added again aren't the new field's.
         var history = ctx.Schema.History;
         var versions = versionRows.ToDictionary(v => v.Id, v => v with { Data = history.DropStale(type, v.Data, v.SchemaHash) });

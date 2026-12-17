@@ -102,7 +102,7 @@ public sealed class SchemaHistory
         }
         foreach (var field in set.Fields)
         {
-            foreach (var key in field.EarlierKeys.Prepend(field.Key))
+            foreach (var key in field.ReadKeys)
             {
                 if (values[key] is { } value)
                 {
