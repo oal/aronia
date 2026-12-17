@@ -35,6 +35,7 @@
   <ItemGroup>
     <!-- The GraphQL schema writer the model's source generator and the host share: codegen writes the introspection from it. -->
     <Compile Include="../Aronia.GraphQL/Sdl/*.cs" Link="GraphQL/Sdl/%(Filename)%(Extension)" />
+    <Compile Include="../Aronia.Core/Query/CountableFields.cs" Link="GraphQL/%(Filename)%(Extension)" />
     <!-- The core's Markdown parser and writer, compiled in (they use nothing else of the core): export writes rich text as Markdown when it reads back the same. -->
     <Compile Include="../Aronia.Core/Content/Markdown.cs;../Aronia.Core/Content/MarkdownWriter.cs" Link="Markdown/%(Filename)%(Extension)" />
     <!-- The core's rules for JSON someone sent: the stdio MCP server checks a tool call's arguments with them. -->

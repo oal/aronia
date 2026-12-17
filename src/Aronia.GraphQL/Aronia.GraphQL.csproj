@@ -10,6 +10,10 @@
     <InternalsVisibleTo Include="Aronia.IntegrationTests" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The query engine's rule of which fields a count goes by: the schema writer needs it where the core isn't referenced, so it is compiled in with it everywhere. -->
+    <Compile Include="../Aronia.Core/Query/CountableFields.cs" Link="Sdl/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Aronia.Core/Aronia.Core.csproj" />
   </ItemGroup>
   <ItemGroup>

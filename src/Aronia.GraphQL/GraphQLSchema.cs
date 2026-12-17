@@ -14,7 +14,7 @@ namespace Aronia.GraphQL;
 /// (<c>Ref&lt;IPage&gt;</c>) and a union per component interface (<c>Components&lt;ISection&gt;</c>) or per component field
 /// allowing several types, a connection per listable type with <c>where</c> and <c>sort</c> inputs holding only
 /// <c>[Filterable]</c> and <c>[Sortable]</c> fields, and the root fields <c>resolve</c>, <c>entry</c>, <c>entries</c>,
-/// <c>tree</c>, <c>search</c>, a listing per type and a field per singleton type.
+/// <c>tree</c>, <c>search</c>, a listing per type, its counts where it has a field to count by, and a field per singleton type.
 /// </summary>
 public sealed class GraphQLSchema
 {
@@ -88,6 +88,9 @@ public sealed class GraphQLSchema
 
     /// <summary>The listing root field's content type, by field name.</summary>
     internal ContentTypeSchema? Listing(string field) => _names.Listings.TryGetValue(field, out var key) ? Content.FindType(key) : null;
+
+    /// <summary>The counts root field's content type, by field name.</summary>
+    internal ContentTypeSchema? Counts(string field) => _names.Counts.TryGetValue(field, out var key) ? Content.FindType(key) : null;
 
     /// <summary>The singleton root field's content type, by field name.</summary>
     internal ContentTypeSchema? Singleton(string field) => _names.Singletons.TryGetValue(field, out var key) ? Content.FindType(key) : null;

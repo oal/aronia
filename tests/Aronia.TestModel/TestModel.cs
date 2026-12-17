@@ -124,7 +124,7 @@ public sealed partial record LandingPage : IPage<LandingPage>
     [MaxItems(5), MaxLength(20), Filterable]
     public IReadOnlyList<string> Keywords { get; init; } = [];
 
-    [Range(0, 10)]
+    [Range(0, 10), Filterable]
     public IReadOnlyList<int> Scores { get; init; } = [];
 
     public IReadOnlyList<PageStatus> History { get; init; } = [];
@@ -316,6 +316,10 @@ public sealed partial record Article : IPage<Article>
     /// <summary>Members only (M20-B): left out for other readers, never indexed for search.</summary>
     [Visibility("members"), Searchable(SearchWeight.C), Filterable, Sortable]
     public string? MemberNote { get; init; }
+
+    /// <summary>Members only, of a kind entries are counted by: a count by it, or filtered on it, is refused for other readers.</summary>
+    [Visibility("members"), Filterable]
+    public bool? MemberPick { get; init; }
 
     /// <summary>For authoring only (M20-B): no Query API reader gets it.</summary>
     [Visibility(Visibility.Nobody)]

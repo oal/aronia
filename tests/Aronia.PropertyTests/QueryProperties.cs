@@ -130,7 +130,7 @@ public sealed class QueryProperties
     /// <summary>The test model's fields with a visibility (M20-B): who of an anonymous reader and a member reads each.</summary>
     private static readonly Dictionary<string, (bool Anonymous, bool Member)> Hidden = new(StringComparer.Ordinal)
     {
-        ["memberNote"] = (false, true), ["editorNote"] = (false, false), ["memberFile"] = (false, true),
+        ["memberNote"] = (false, true), ["memberPick"] = (false, true), ["editorNote"] = (false, false), ["memberFile"] = (false, true),
     };
 
     /// <summary>

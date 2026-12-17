@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using Aronia.Query;
 
 namespace Aronia.GraphQL.Sdl;
 
@@ -32,6 +33,9 @@ internal sealed class SdlSchema
 
     /// <summary>Listing root field → content type key.</summary>
     public Dictionary<string, string> Listings { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Counts root field → content type key, for the listable types with a field to count by.</summary>
+    public Dictionary<string, string> Counts { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Singleton root field → content type key.</summary>
     public Dictionary<string, string> Singletons { get; } = new(StringComparer.Ordinal);
@@ -84,6 +88,15 @@ internal static class SdlWriter
     /// <summary>The root fields that aren't per type.</summary>
     public static readonly string[] FixedRootFields = ["resolve", "entry", "entries", "tree", "search"];
 
+    /// <summary>
+    /// The names of the types every count returns, written only for a model with a field to count by. They are claimed after
+    /// the model's own, so a model type that already has one of them fails the build instead of taking a new name.
+    /// </summary>
+    public const string ValueCounts = "ValueCounts", ValueCount = "ValueCount", CountedValue = "CountedValue", CountedEntry = "CountedEntry",
+        CountedString = "CountedString", CountedNumber = "CountedNumber", CountedBoolean = "CountedBoolean";
+
+    private static readonly string[] CountNames = [ValueCounts, ValueCount, CountedValue, CountedEntry, CountedString, CountedNumber, CountedBoolean];
+
     private const string SystemSortKeys = "publishedAt,updatedAt,createdAt,firstPublishedAt,title";
 
     public static SdlSchema Write(string manifestJson)
@@ -96,6 +109,7 @@ internal static class SdlWriter
     {
         private readonly SdlSchema _result = new();
         private readonly Dictionary<string, string> _claimed = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, (string Kind, string Owner)> _owners = new(StringComparer.Ordinal);
         private readonly List<Dictionary<string, object?>> _types = manifest.Objects("types").OrderBy(t => t.Str("key"), StringComparer.Ordinal).ToList();
         private readonly List<Dictionary<string, object?>> _objects = manifest.Objects("objects");
         private readonly List<Dictionary<string, object?>> _enums = manifest.Objects("enums");
@@ -107,6 +121,10 @@ internal static class SdlWriter
 
         private static bool IsListable(Dictionary<string, object?> type) => IsEntryType(type) && !type.Bool("singleton");
 
+        /// <summary>The fields a listable type's entries are counted by: exactly those the query engine takes.</summary>
+        private static List<string> CountKeys(Dictionary<string, object?> type) => !IsListable(type) ? []
+            : type.Objects("fields").Where(f => CountableFields.Contains(f.Bool("filterable"), f.Str("kind"), f.Obj("item")?.Str("kind"))).Select(f => f.Str("key")!).ToList();
+
         private void Claim(string name, string what, string ownerKind, string owner)
         {
             if (_claimed.TryGetValue(name, out var other))
@@ -115,6 +133,7 @@ internal static class SdlWriter
                 return;
             }
             _claimed[name] = what;
+            _owners[name] = (ownerKind, owner);
         }
 
         private string Free(string preferred, string fallback) => _claimed.ContainsKey(preferred) ? fallback : preferred;
@@ -181,7 +200,32 @@ internal static class SdlWriter
                 Claim(name + "Sort", $"the sort enum of '{type.Str("key")}'", "type", type.Str("key")!);
                 Claim(name + "Connection", $"the connection of '{type.Str("key")}'", "type", type.Str("key")!);
             }
-            // Root fields: the fixed ones, a listing per listable type, a field per singleton type.
+            var counted = _types.Where(t => CountKeys(t).Count > 0).ToList();
+            foreach (var type in counted)
+            {
+                var key = type.Str("key")!;
+                Claim(_result.TypeNames[key] + "CountBy", $"the fields '{key}' is counted by", "type", key);
+                foreach (var field in CountKeys(type).Where(k => k is "true" or "false" or "null"))
+                {
+                    _result.Errors.Add(new SdlError(field, $"'{key}' can be counted by the field '{field}', and no value of a GraphQL enum is called that: rename the field", "field", key + "." + field));
+                }
+            }
+            if (counted.Count > 0)
+            {
+                foreach (var name in CountNames)
+                {
+                    if (_claimed.TryGetValue(name, out var other))
+                    {
+                        // Reported on the model's type: the schema's can't be renamed.
+                        var (kind, owner) = _owners[name];
+                        _result.Errors.Add(new SdlError(name, $"the GraphQL name '{name}' would name both {other} and a type the schema's counts return: rename the first", kind, owner));
+                        continue;
+                    }
+                    _claimed[name] = "a type the schema's counts return";
+                }
+            }
+            // Root fields: the fixed ones, a listing per listable type, a field per singleton type, and the counts of each
+            // type that has a field to count by.
             var roots = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var field in FixedRootFields)
             {
@@ -198,6 +242,18 @@ internal static class SdlWriter
                 }
                 roots[field] = $"the {(type.Bool("singleton") ? "singleton" : "listing")} of '{key}'";
                 (type.Bool("singleton") ? _result.Singletons : _result.Listings)[field] = key;
+            }
+            foreach (var type in counted)
+            {
+                var key = type.Str("key")!;
+                var field = Camel(key) + "Counts";
+                if (roots.TryGetValue(field, out var other))
+                {
+                    _result.Errors.Add(new SdlError(field, $"the GraphQL root field '{field}' would be both {other} and the counts of '{key}': rename one of the types", "type", key));
+                    continue;
+                }
+                roots[field] = $"the counts of '{key}'";
+                _result.Counts[field] = key;
             }
 
             var sdl = new StringBuilder();
@@ -469,6 +525,16 @@ internal static class SdlWriter
             sdl.Append("}\n\n");
             sdl.Append(Describe($"A page of '{type.Str("key")}' entries.")).Append("type ").Append(name).Append("Connection {\n  nodes: [").Append(name)
                 .Append("!]!\n  pageInfo: PageInfo!\n  \"With it selected, the listing counts every match.\"\n  totalCount: Int\n}\n\n");
+            var counts = CountKeys(type);
+            if (counts.Count > 0)
+            {
+                sdl.Append(Describe($"The fields '{type.Str("key")}' entries are counted by.")).Append("enum ").Append(name).Append("CountBy {\n");
+                foreach (var key in counts)
+                {
+                    sdl.Append("  ").Append(key).Append('\n');
+                }
+                sdl.Append("}\n\n");
+            }
         }
 
         private const string SystemWhereFields = "  id: EntryIdFilter\n  publishedAt: DateTimeFilter\n  updatedAt: DateTimeFilter\n  createdAt: DateTimeFilter\n  firstPublishedAt: DateTimeFilter\n  locale: StringFilter\n  parent: IdFilter\n  ancestor: IdFilter\n";
@@ -514,6 +580,11 @@ internal static class SdlWriter
                 sdl.Append("\"Where a snippet's first match is: under a heading of a rich text field.\"\ntype SnippetSection {\n  \"The rich text field's key.\"\n  field: String!\n  \"The heading's position among the field's top-level headings, 0 first.\"\n  index: Int!\n  heading: String!\n  level: Int!\n  \"The heading's own anchor (attrs.id), when it names one.\"\n  id: String\n}\n\n");
                 sdl.Append("\"How search finds and ranks: full text (the default), by meaning (vector search), or both fused by reciprocal rank.\"\nenum SearchMode {\n  FTS\n  SEMANTIC\n  HYBRID\n}\n\n");
             }
+            if (_result.Counts.Count > 0)
+            {
+                sdl.Append(Counted);
+                sdl.Append('\n');
+            }
             sdl.Append("type Query {\n");
             sdl.Append("  \"The catch-all route: the entry published at a path (in locale, required with a host per locale), or a redirect.\"\n  resolve(site: String, path: String!, locale: String): ResolveResult\n");
             sdl.Append("  \"One entry, in a locale of the site (or the first locale of its chain where it is live).\"\n  entry(id: ID!, site: String, locale: String): Entry\n");
@@ -546,6 +617,12 @@ internal static class SdlWriter
                         .Append("(site: String, locale: String, where: ").Append(name).Append("Where, sort: [").Append(name)
                         .Append("Sort!], first: Int, after: String): ").Append(name).Append("Connection\n");
                 }
+                if (_result.Counts.ContainsValue(key))
+                {
+                    var field = _result.Counts.First(s => s.Value == key).Key;
+                    sdl.Append("  \"How many of the '").Append(key).Append("' entries a listing with the same where has for each value of a field, the largest counts first.\"\n  ").Append(field)
+                        .Append("(site: String, locale: String, by: ").Append(name).Append("CountBy!, where: ").Append(name).Append("Where, first: Int): ").Append(ValueCounts).Append('\n');
+                }
             }
             sdl.Append("}\n");
         }
@@ -566,6 +643,48 @@ internal static class SdlWriter
         return word.EndsWith("s", StringComparison.Ordinal) || word.EndsWith("x", StringComparison.Ordinal) || word.EndsWith("ch", StringComparison.Ordinal)
             || word.EndsWith("sh", StringComparison.Ordinal) ? word + "es" : word + "s";
     }
+
+    /// <summary>What a count returns, the same for every type (a value's kind follows the field counted by).</summary>
+    private const string Counted = """
+        "How many entries have each value of a field."
+        type ValueCounts {
+          "The largest counts first."
+          items: [ValueCount!]!
+          "Whether there are more values than first asked for. There are no pages."
+          more: Boolean!
+        }
+
+        "A value of the field, and how many entries have it."
+        type ValueCount {
+          count: Int!
+          value: CountedValue!
+        }
+
+        "A field's value: an entry for a reference, a string (an enum's is its key), a number or a boolean."
+        union CountedValue = CountedEntry | CountedString | CountedNumber | CountedBoolean
+
+        "The entry a reference points to, with what a reference carries of it and no more."
+        type CountedEntry {
+          id: ID!
+          "Its content type's key."
+          type: String!
+          title: String
+          url: String
+        }
+
+        type CountedString {
+          string: String!
+        }
+
+        type CountedNumber {
+          number: Float!
+        }
+
+        type CountedBoolean {
+          boolean: Boolean!
+        }
+
+        """;
 
     /// <summary>The definitions every schema has: scalars, directives, <c>Entry</c>, <c>Sys</c>, routes and redirects, filters.</summary>
     private const string Fixed = """

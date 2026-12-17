@@ -67,6 +67,12 @@ public sealed partial class GraphQLCodegenTests : IDisposable
         Assert.Contains("publishedOn_DESC", types["ArticleSort"]["enumValues"]!.AsArray().Select(v => (string?)v!["name"]));
         Assert.Equal("INPUT_OBJECT", (string?)types["ArticleWhere"]["kind"]);
         Assert.Contains("publishedOn", types["ArticleWhere"]["inputFields"]!.AsArray().Select(f => (string?)f!["name"]));
+        // Counts by a field's values: the enum, the union and its members.
+        Assert.Equal(["author", "tags", "memberPick"], types["ArticleCountBy"]["enumValues"]!.AsArray().Select(v => (string?)v!["name"]));
+        Assert.Equal("UNION", (string?)types["CountedValue"]["kind"]);
+        Assert.Equal(["CountedEntry", "CountedString", "CountedNumber", "CountedBoolean"], types["CountedValue"]["possibleTypes"]!.AsArray().Select(t => (string?)t!["name"]));
+        var counts = types["Query"]["fields"]!.AsArray().Single(f => (string?)f!["name"] == "articleCounts")!;
+        Assert.Equal(["site", "locale", "by", "where", "first"], counts["args"]!.AsArray().Select(a => (string?)a!["name"]));
         var entry = types["Query"]["fields"]!.AsArray().Single(f => (string?)f!["name"] == "entry")!;
         Assert.Equal(["id", "site", "locale"], entry["args"]!.AsArray().Select(a => (string?)a!["name"]));
         Assert.Equal("NON_NULL", (string?)entry["args"]![0]!["type"]!["kind"]);
