@@ -131,6 +131,40 @@ public sealed class LeaseTests
         Assert.Equal((JobRunStates.Succeeded, 1), ((await JobRunAsync(host, queued.Run)).State, started.Count));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_job_that_ends_while_its_heartbeat_waits_past_its_lease_isnt_started_again(bool succeeds)
+    {
+        var started = new Started();
+        await using var host = await StartAsync(started);
+        var scheduler = host.Services.GetRequiredService<JobScheduler>();
+        var queued = await host.Services.GetRequiredService<IJobQueue>().QueueAsync<OpenJob>(ct: Ct);
+        var lease = scheduler.Options.Lease;
+        var working = await ApartAsync(() => scheduler.RunPendingAsync(Ct));
+
+        // A heartbeat waits for the writer, the lease runs out, and another claim comes to wait behind it. Then the job ends.
+        var publish = await OtherWriter.QueueAsync(host);
+        _clock.Advance(lease / 3);
+        await Task.Delay(300, Ct);
+        _clock.Advance(2 * lease);
+        var other = await ApartAsync(() => scheduler.RunPendingAsync(Ct));
+        if (succeeds)
+        {
+            started.End.SetResult();
+        }
+        else
+        {
+            started.End.SetException(new InvalidOperationException("The job failed."));
+        }
+        await Task.Delay(300, Ct);
+        await publish.EndAsync();
+
+        Assert.Equal((1, 0), (await working.WaitAsync(TimeSpan.FromSeconds(20), Ct), await other.WaitAsync(TimeSpan.FromSeconds(20), Ct)));
+        var run = await JobRunAsync(host, queued.Run);
+        Assert.Equal((1, 1, succeeds ? JobRunStates.Succeeded : JobRunStates.Queued), (started.Count, run.Attempts, run.State));
+    }
+
     [Fact]
     public async Task A_claim_that_waited_doesnt_take_a_job_whose_heartbeat_waits_behind_it()
     {
