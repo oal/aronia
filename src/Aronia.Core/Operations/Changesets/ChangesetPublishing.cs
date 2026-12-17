@@ -156,13 +156,19 @@ internal static class ChangesetPublishing
     /// fails only with the change is broken by it. One that fails either way is already broken by something else (a
     /// schema change, say) and will fail when due; it doesn't block unrelated work.
     /// </summary>
-    public static async ValueTask GuardScheduledAsync(OperationContext ctx, IEnumerable<ChangesetRow> scheduled, FutureState with, FutureState without, CancellationToken ct)
+    /// <param name="reroutes">
+    /// The change is a schema plan recomputing routes. The state without it isn't what the changeset was valid in: its own
+    /// pages' patterns and the prefixes are the new ones there already. Every change keeps a scheduled changeset's paths
+    /// free, so a taken one is the plan's doing.
+    /// </param>
+    public static async ValueTask GuardScheduledAsync(OperationContext ctx, IEnumerable<ChangesetRow> scheduled, FutureState with, FutureState without, CancellationToken ct,
+        bool reroutes = false)
     {
         foreach (var changeset in scheduled)
         {
             var (withState, problem) = await SimulateAsync(ctx, changeset, with, ct).ConfigureAwait(false);
             var (withoutState, _) = await SimulateAsync(ctx, changeset, without, ct).ConfigureAwait(false);
-            if (problem is not null && withoutState is not null)
+            if (problem is not null && (withoutState is not null || (reroutes && problem.Reason == "routeTaken")))
             {
                 throw BreaksScheduled(changeset, problem);
             }

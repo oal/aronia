@@ -652,7 +652,8 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   refuses a required reference to an entry with a narrower effective visibility than the referrer's
   (`validation`/`referenceRestricted`), so a reader never gets `null` where the type promises a value
   ([09](09-security.md#visibility-m20)). It is checked both ways: publishing the referrer, and narrowing a target that
-  live referrers require (the problem names them).
+  live referrers require (the problem names them). A type's new minimum visibility in a schema plan is the exception: it
+  narrows at once, and the referrers meet the rule when they are next published ([04](04-schema.md)).
 - **As built:** a reference is *required* when its field is required (each item of a required `Refs<T>`, the internal
   target of a required `Link`), and always for a shared component. A required reference from a document in locale L
   is satisfied when its target is live somewhere in L's fallback chain. Rich-text links and optional references are

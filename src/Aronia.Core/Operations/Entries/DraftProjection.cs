@@ -272,6 +272,7 @@ internal static class DraftProjection
             }
             await ctx.Content.DeleteDraftDocumentsAsync(entryId, keep, ct).ConfigureAwait(false);
         }
+        await SyncMountsAtAsync(ctx, [.. entryIds.Distinct()], ct).ConfigureAwait(false);
     }
 
     public static async ValueTask RefreshAsync(OperationContext ctx, Guid entryId, CancellationToken ct)
@@ -292,6 +293,45 @@ internal static class DraftProjection
             keep.Add(layer ?? ChangesetRules.SharedLayer);
         }
         await ctx.Content.DeleteDraftDocumentsAsync(entryId, keep, ct).ConfigureAwait(false);
+        await SyncMountsAtAsync(ctx, [entryId], ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The mounts that layers of their own have at these pages, recomputed: a page may have moved in published state, in a
+    /// layer that doesn't draft it.
+    /// </summary>
+    private static async ValueTask SyncMountsAtAsync(OperationContext ctx, IReadOnlyCollection<Guid> pageIds, CancellationToken ct)
+    {
+        if (pageIds.Count > 0 && ctx.Schema.Types.Any(t => t.Route?.Mount is not null))
+        {
+            await SyncLayerMountsAsync(ctx, await ctx.Content.GetMountLayersAsync(pageIds, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Brings the mounts of every layer that can have its own in line (one that drafts a mount's settings or a tree page),
+    /// with the drafted pages below those that changed: a schema plan can give a mount a new key, or pages a mount they
+    /// didn't have, without touching the drafts that move it.
+    /// </summary>
+    public static async ValueTask SyncLayerMountsAsync(OperationContext ctx, CancellationToken ct)
+    {
+        var settings = ctx.Schema.Types.Select(t => t.Route?.Mount?.SettingsType).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+        if (settings.Count > 0)
+        {
+            var types = settings.Concat(ctx.Schema.Types.Where(t => t.IsTreePage).Select(t => t.Key)).ToList();
+            await SyncLayerMountsAsync(ctx, await ctx.Content.GetDraftedLayersAsync(types, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        }
+    }
+
+    private static async ValueTask SyncLayerMountsAsync(OperationContext ctx, IReadOnlyList<(Guid Layer, string Site)> layers, CancellationToken ct)
+    {
+        foreach (var (layer, siteId) in layers)
+        {
+            if (ctx.Schema.FindSite(siteId) is { } site)
+            {
+                await SyncLayerMountsAsync(ctx, layer, site, ct).ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>The path a page's values in <paramref name="loaded"/> give it in a layer; null when it has none there.</summary>

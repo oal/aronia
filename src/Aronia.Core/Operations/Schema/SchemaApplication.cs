@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Aronia.Content;
+using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
 using Aronia.Problems;
 using Aronia.Schema;
@@ -369,11 +370,13 @@ internal static class SchemaApplication
         }
         try
         {
-            foreach (var action in actions)
+            foreach (var action in actions.Where(a => !Reroutes(a)))
             {
                 await RunAsync(ctx, action, tags, ct).ConfigureAwait(false);
             }
-            if (actions.Any(a => a.Kind == SchemaActionKind.RerouteType))
+            var reroutes = actions.Where(Reroutes).ToList();
+            await RerouteAsync(ctx, reroutes, tags, ct).ConfigureAwait(false);
+            if (reroutes.Any(a => a.Kind == SchemaActionKind.RerouteType))
             {
                 // A pattern can name a mount anew (its settings' field renamed) without a live page below it to bring the mount along.
                 await Routing.SyncAnchorsAsync(ctx, [.. ctx.Schema.Sites.Select(s => s.Id)], [], [], ct).ConfigureAwait(false);
@@ -382,9 +385,17 @@ internal static class SchemaApplication
             // slug), so drafts are projected once everything published is in place, and pages after what they hang off.
             var projected = actions.Where(a => a.Kind is SchemaActionKind.RebuildDocuments or SchemaActionKind.CreateVariants or SchemaActionKind.RerouteType)
                 .Select(a => a.Type!).Distinct(StringComparer.Ordinal);
-            foreach (var type in projected.OrderBy(t => ctx.Schema.FindType(t) is { IsPage: true } ? 1 : 0))
+            foreach (var types in projected.GroupBy(t => ctx.Schema.FindType(t) switch { { IsTreePage: true } => 1, { IsPage: true } => 2, _ => 0 }).OrderBy(g => g.Key))
             {
-                await ForEachBatchAsync(ctx, type, EntryScope.Active, id => DraftProjection.RefreshAsync(ctx, id, ct), ct).ConfigureAwait(false);
+                if (types.Key == 2 && reroutes.Count > 0)
+                {
+                    // The layers' own mounts, which the pages below them read. A layer may move one in drafts the plan doesn't touch.
+                    await DraftProjection.SyncLayerMountsAsync(ctx, ct).ConfigureAwait(false);
+                }
+                foreach (var type in types)
+                {
+                    await ForEachBatchAsync(ctx, type, EntryScope.Active, id => DraftProjection.RefreshAsync(ctx, id, ct), ct).ConfigureAwait(false);
+                }
             }
         }
         finally
@@ -399,8 +410,8 @@ internal static class SchemaApplication
     /// component's rename, the types that embed it), and the steps follow the manifest's types. Type renames go first, so
     /// every other action finds its entries under the key it names. Then what changes stored values and keys, and after it
     /// the documents, projected again once per type from all of that. Routes go last: they are computed from the rewritten
-    /// values and from other entries' documents (a mount's settings, a category's slug). <see cref="ApplyAsync"/> projects
-    /// drafts after them all.
+    /// values and from other entries' documents (a mount's settings, a category's slug), all of them in one publish
+    /// (<see cref="RerouteAsync"/>). <see cref="ApplyAsync"/> projects drafts after them all.
     /// </summary>
     internal static List<SchemaAction> InOrder(SchemaPlan plan) =>
         [.. plan.Steps.SelectMany(s => s.Actions)
@@ -413,6 +424,8 @@ internal static class SchemaApplication
                 SchemaActionKind.RerouteType or SchemaActionKind.RerouteSite => 3,
                 _ => 1,
             })];
+
+    private static bool Reroutes(SchemaAction action) => action.Kind is SchemaActionKind.RerouteType or SchemaActionKind.RerouteSite;
 
     private static async ValueTask<SortedSet<Guid>> EntriesToLockAsync(OperationContext ctx, IReadOnlyList<SchemaAction> actions, CancellationToken ct)
     {
@@ -497,38 +510,6 @@ internal static class SchemaApplication
                     tags.AddRange(ListingTags(ctx, action.Type!));
                 }
                 break;
-            case SchemaActionKind.RerouteType:
-                await MoveReferencePrefixesAsync(ctx, action.Type!, tags, ct).ConfigureAwait(false);
-                // A collection's routes depend on its mount or anchor, never on each other, so batches are independent.
-                for (Guid? after = null; ;)
-                {
-                    var batch = await ctx.Content.GetEntryIdsAsync(action.Type!, EntryScope.Live, after, BatchSize, ct).ConfigureAwait(false);
-                    await RerouteAsync(ctx, batch, ct).ConfigureAwait(false);
-                    if (batch.Count < BatchSize)
-                    {
-                        break;
-                    }
-                    after = batch[^1];
-                }
-                break;
-            case SchemaActionKind.RerouteSite:
-            {
-                // Tree pages' routes follow their parents', so a site is rerouted in one publish, parents first.
-                var pages = ctx.Schema.Types.Where(t => t.IsPage).Select(t => t.Key).ToList();
-                var all = new List<Guid>();
-                for (Guid? after = null; ;)
-                {
-                    var batch = await ctx.Content.GetLivePagesAsync(action.Site!, pages, after, 1000, ct).ConfigureAwait(false);
-                    all.AddRange(batch);
-                    if (batch.Count < 1000)
-                    {
-                        break;
-                    }
-                    after = batch[^1];
-                }
-                await RerouteAsync(ctx, all, ct).ConfigureAwait(false);
-                break;
-            }
             case SchemaActionKind.RebuildDocuments:
                 await RebuildAsync(ctx, action.Type!, tags, ct).ConfigureAwait(false);
                 break;
@@ -699,45 +680,112 @@ internal static class SchemaApplication
         }
     }
 
+    /// <summary>A reference prefix's path before and after its pattern's literals changed.</summary>
+    private sealed record PrefixMove(RouteRow Anchor, string Path);
+
     /// <summary>
     /// A pattern's literals before a reference segment changed (<c>products/{category}</c> to <c>shop/{category}</c>):
     /// each stored reference prefix of the type moves in one row, with one prefix redirect, like a category's slug change.
     /// </summary>
-    private static async ValueTask MoveReferencePrefixesAsync(OperationContext ctx, string typeKey, List<string> tags, CancellationToken ct)
+    private static async ValueTask<List<PrefixMove>> PrefixMovesAsync(OperationContext ctx, IEnumerable<string> types, CancellationToken ct)
     {
-        if (ctx.Schema.FindType(typeKey)?.Route is not { Reference: not null, AnchorKey: { } key })
-        {
-            return;
-        }
+        var moves = new List<PrefixMove>();
         var state = new FutureState(ctx);
-        foreach (var site in ctx.Schema.Sites)
+        foreach (var type in types)
         {
-            foreach (var anchor in (await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false)).Where(a => a.Kind == RouteRow.Anchor && a.AnchorKey == key))
+            if (ctx.Schema.FindType(type)?.Route is not { Reference: not null, AnchorKey: { } key })
             {
-                if (anchor.AnchorEntryId is { } entry &&
-                    await Routing.ReferencePrefixAsync(ctx, state, site, anchor.Locale, key, entry, ct).ConfigureAwait(false) is { } desired && desired != anchor.Path)
+                continue;
+            }
+            foreach (var site in ctx.Schema.Sites)
+            {
+                foreach (var anchor in (await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false)).Where(a => a.Kind == RouteRow.Anchor && a.AnchorKey == key))
                 {
-                    await ctx.Content.SetAnchorAsync(anchor with { Path = desired, CreatedAt = ctx.Now }, Routing.RedirectExpiry(ctx), ct).ConfigureAwait(false);
-                    tags.Add($"a:{anchor.Id}");
-                    tags.Add($"r:{site.Id}:{anchor.Locale}");
+                    if (anchor.AnchorEntryId is { } entry &&
+                        await Routing.ReferencePrefixAsync(ctx, state, site, anchor.Locale, key, entry, ct).ConfigureAwait(false) is { } desired && desired != anchor.Path)
+                    {
+                        moves.Add(new PrefixMove(anchor, desired));
+                    }
                 }
             }
         }
+        return moves;
     }
 
-    /// <summary>Recomputes pages' routes through the publishing pipeline: collisions are refused, old paths become redirects, events carry the tags.</summary>
-    private static async ValueTask RerouteAsync(OperationContext ctx, IReadOnlyList<Guid> ids, CancellationToken ct)
+    /// <summary>
+    /// Recomputes the routes of every type and site the plan reroutes in one publish, through the publishing pipeline: old
+    /// paths become redirects, events carry the tags, and a collision refuses the plan. In one, since only the end state
+    /// counts: a page may take a path another one leaves in the same plan, in another type too. Tree pages go parents first.
+    /// </summary>
+    private static async ValueTask RerouteAsync(OperationContext ctx, IReadOnlyList<SchemaAction> actions, List<string> tags, CancellationToken ct)
     {
-        if (ids.Count == 0)
+        if (actions.Count == 0)
         {
             return;
         }
-        var plans = new List<EntryPlan>();
-        foreach (var id in ids)
+        var types = actions.Where(a => a.Kind == SchemaActionKind.RerouteType).Select(a => a.Type!).ToList();
+        var ids = new SortedSet<Guid>();
+        foreach (var type in types)
         {
-            plans.Add(new EntryPlan(await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct).ConfigureAwait(false)) { Reroute = true });
+            ids.UnionWith(await AllAsync(ctx, type, EntryScope.Live, ct).ConfigureAwait(false));
         }
-        await Publisher.RunAsync(ctx, plans, ct).ConfigureAwait(false);
+        var pages = ctx.Schema.Types.Where(t => t.IsPage).Select(t => t.Key).ToList();
+        foreach (var action in actions.Where(a => a.Kind == SchemaActionKind.RerouteSite))
+        {
+            for (Guid? after = null; ;)
+            {
+                var batch = await ctx.Content.GetLivePagesAsync(action.Site!, pages, after, 1000, ct).ConfigureAwait(false);
+                ids.UnionWith(batch);
+                if (batch.Count < 1000)
+                {
+                    break;
+                }
+                after = batch[^1];
+            }
+        }
+
+        var moves = await PrefixMovesAsync(ctx, types, ct).ConfigureAwait(false);
+        var earlier = new Dictionary<Guid, Dictionary<(string, string), (string Path, bool PrefixTaken)>>();
+        if (moves.Count > 0)
+        {
+            // Where the pages are now: the routes read after the prefixes moved have them where they never were.
+            var taken = moves.Select(m => (m.Anchor.SiteId, m.Anchor.Locale, m.Path)).ToHashSet();
+            var moved = moves.ToDictionary(m => (m.Anchor.SiteId, m.Anchor.Locale, m.Anchor.AnchorKey, m.Anchor.AnchorEntryId), m => taken.Contains((m.Anchor.SiteId, m.Anchor.Locale, m.Anchor.Path)));
+            foreach (var batch in ids.Chunk(BatchSize))
+            {
+                foreach (var route in (await ctx.Content.GetEntryRoutesAsync(batch, ct).ConfigureAwait(false)).SelectMany(r => r).Where(r => r.Kind == RouteRow.Canonical))
+                {
+                    if (moved.TryGetValue((route.SiteId, route.Locale, route.AnchorKey, route.AnchorEntryId), out var prefixTaken))
+                    {
+                        earlier.TryAdd(route.EntryId, []);
+                        earlier[route.EntryId][(route.SiteId, route.Locale)] = (route.Path, prefixTaken);
+                    }
+                }
+            }
+            foreach (var (anchor, path) in moves)
+            {
+                await ctx.Content.SetAnchorAsync(anchor with { Path = path, CreatedAt = ctx.Now }, Routing.RedirectExpiry(ctx), ct).ConfigureAwait(false);
+                tags.Add($"a:{anchor.Id}");
+                tags.Add($"r:{anchor.SiteId}:{anchor.Locale}");
+            }
+        }
+
+        var plans = new List<EntryPlan>();
+        foreach (var batch in ids.Chunk(BatchSize))
+        {
+            var inputs = await ctx.Content.GetEntryInputsAsync(batch, ct).ConfigureAwait(false);
+            plans.AddRange(batch.Select(id => new EntryPlan(EntryLoader.Load(ctx, inputs[id], null)) { Reroute = true, EarlierPaths = earlier.GetValueOrDefault(id) }));
+        }
+        if (plans.Count > 0)
+        {
+            await Publisher.RunAsync(ctx, plans, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            // Nothing live moves, but a scheduled changeset's pages do.
+            var state = new FutureState(ctx);
+            await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, state, ct, reroutes: true).ConfigureAwait(false);
+        }
     }
 
     /// <summary>The tags of a type's listings and counts in every site, under its earlier keys too (a plan may also rename it).</summary>

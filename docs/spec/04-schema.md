@@ -696,8 +696,16 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
   step can name a type another step renames: stored type keys first; then indexes, drafts, prunes, new variants, singleton
   keys and visibility; then the published documents, projected again once per type; then the routes, recomputed from all
   of that through the publishing pipeline, with their events; and last the same types' drafts, in every layer, whose
-  routes follow from what is published. Actions over entries work through
-  them in batches of 500, the seam where M3's resumable runs split a plan across transactions. A development host
+  routes follow from what is published: entries without routes, then tree pages, then the layers' own mounts, then the pages
+  below them. Actions over entries work through
+  them in batches of 500, the seam where M3's resumable runs split a plan across transactions. The routes are the exception:
+  every type and site the plan reroutes goes in one publish, so only the end state counts. A page may take a path another
+  one leaves in the same plan, and two types may swap paths; each old URL redirects to its page unless another page is there
+  now. A collision in the end state refuses the plan (`routeTaken`), and so does one with a scheduled changeset's pages
+  (`breaksScheduled`). Recomputing routes publishes nothing, so it doesn't validate what is published again: an article that requires
+  an author whose type became `staff` in the same plan stays live, its author is left out for readers who aren't staff at once,
+  and the rule ([09](09-security.md#visibility-m20)) refuses it the next time it is published. A plan gives what its changes give
+  applied one at a time. A development host
   whose plan waits for a destructive step starts anyway with the schema pending: reads work, writes are refused
   (`schemaPending`) until the apply.
   - Read-time renames: stored values under a field's earlier key read as the field (in documents, drafts and versions,

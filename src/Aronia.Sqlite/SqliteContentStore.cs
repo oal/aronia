@@ -686,7 +686,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             TouchFindKeyTitles(entryId);
         }
         await WriteAsync("DELETE FROM draft_documents WHERE entry_id = $1 AND NOT (layer_id IN (SELECT value FROM json_each($2)))", ct, Sql.Uuid(entryId), Sql.UuidArray(keep)).ConfigureAwait(false);
-        await WriteAsync("DELETE FROM draft_routes WHERE (entry_id = $1 OR derived_from = $1) AND NOT (layer_id IN (SELECT value FROM json_each($2)))", ct, Sql.Uuid(entryId), Sql.UuidArray(keep)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM draft_routes WHERE (entry_id = $1 OR derived_from = $1) AND kind <> 'mount' AND NOT (layer_id IN (SELECT value FROM json_each($2)))", ct, Sql.Uuid(entryId), Sql.UuidArray(keep)).ConfigureAwait(false);
     }
 
     private const string PlacementColumns = "entry_id, parent_id, sort_key, site_id, tree_path";
@@ -1188,6 +1188,14 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             await InsertDraftRoutesAsync([new DraftRouteRow(layerId, siteId, locale, path, page, RouteRow.Mount, now) { AnchorKey = key }], ct).ConfigureAwait(false);
         }
     }
+
+    public async ValueTask<IReadOnlyList<(Guid Layer, string Site)>> GetMountLayersAsync(IReadOnlyCollection<Guid> pageIds, CancellationToken ct) =>
+        await ListAsync("SELECT DISTINCT layer_id, site_id FROM draft_routes WHERE entry_id IN (SELECT value FROM json_each($1)) AND kind = 'mount' ORDER BY layer_id, site_id",
+            r => (r.GetGuid(0), r.GetString(1)), ct, Sql.UuidArray(pageIds)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<(Guid Layer, string Site)>> GetDraftedLayersAsync(IReadOnlyCollection<string> types, CancellationToken ct) =>
+        await ListAsync("SELECT DISTINCT layer_id, site_id FROM draft_documents WHERE type IN (SELECT value FROM json_each($1)) AND site_id IS NOT NULL ORDER BY layer_id, site_id",
+            r => (r.GetGuid(0), r.GetString(1)), ct, Sql.TextArray(types)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(Guid layerId, Guid parentId, CancellationToken ct) =>
         await ListAsync("SELECT DISTINCT entry_id FROM draft_documents WHERE layer_id = $1 AND doc -> 'sys' ->> 'parent' = $2 AND NOT tombstone ORDER BY entry_id",

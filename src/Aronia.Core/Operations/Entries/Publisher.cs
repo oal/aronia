@@ -29,6 +29,15 @@ internal sealed record EntryPlan(LoadedEntry Before)
     /// <summary>The page's routes are recomputed (its type's route pattern, or its site's routing, changed in a schema plan).</summary>
     public bool Reroute { get; init; }
 
+    /// <summary>
+    /// Where a rerouted page's canonical routes were (by site and locale) before the schema plan moved the prefix they hang
+    /// off, and whether that prefix's old path is another prefix's now, so the prefix redirect from it is gone.
+    /// </summary>
+    public IReadOnlyDictionary<(string Site, string Locale), (string Path, bool PrefixTaken)>? EarlierPaths { get; init; }
+
+    /// <summary>The plan publishes nothing and changes nothing but routes.</summary>
+    public bool OnlyReroutes => Reroute && (this with { Reroute = false }).IsEmpty;
+
     /// <summary>The entry's new own visibility (<see cref="VisibilityRule.Encoded"/>), when it changes (M20).</summary>
     public string? Visibility { get; init; }
 
@@ -156,7 +165,9 @@ internal static class Publisher
             state.Apply(outcome.After);
         }
 
-        foreach (var outcome in outcomes)
+        // A page whose routes alone are recomputed isn't published: what is published stays under rules that came after it
+        // (a target's new minimum visibility, [Unique]) until it is published again, as with every schema change.
+        foreach (var outcome in outcomes.Where(o => !o.Plan.OnlyReroutes))
         {
             try
             {
@@ -403,7 +414,7 @@ internal static class Publisher
         var state = baseline.Clone();
         await ValidateAsync(ctx, state, outcomes, null, ct).ConfigureAwait(false);
         await CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
-        await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, baseline, ct).ConfigureAwait(false);
+        await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, baseline, ct, reroutes: plans.Any(p => p.Reroute)).ConfigureAwait(false);
         var drafted = await LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
         return await WriteAsync(ctx, outcomes, null, drafted, ct).ConfigureAwait(false);
     }
@@ -831,7 +842,7 @@ internal static class Publisher
         after = after with { Entry = entry };
 
         var routeChanges = type.IsPage
-            ? await Routing.WriteRoutesAsync(ctx, after, live.Count > 0 || outcome.Routes.Count > 0 ? outcome.Routes : [], existingRoutes, ct).ConfigureAwait(false)
+            ? await Routing.WriteRoutesAsync(ctx, after, live.Count > 0 || outcome.Routes.Count > 0 ? outcome.Routes : [], existingRoutes, ct, plan.EarlierPaths).ConfigureAwait(false)
             : new Routing.RouteChanges([], []);
         // The routes just written are the planned ones (when the entry has documents).
         var stubsAfter = await Publishing.ProjectAsync(ctx, after, ct, type.IsPage ? outcome.CanonicalRoutes : []).ConfigureAwait(false);

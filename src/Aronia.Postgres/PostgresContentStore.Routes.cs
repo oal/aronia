@@ -1096,6 +1096,14 @@ internal sealed partial class PostgresContentStore
         }
     }
 
+    public async ValueTask<IReadOnlyList<(Guid Layer, string Site)>> GetMountLayersAsync(IReadOnlyCollection<Guid> pageIds, CancellationToken ct) =>
+        await ListAsync("SELECT DISTINCT layer_id, site_id FROM draft_routes WHERE entry_id = ANY($1) AND kind = 'mount' ORDER BY layer_id, site_id",
+            r => (r.GetGuid(0), r.GetString(1)), ct, Sql.UuidArray(pageIds)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<(Guid Layer, string Site)>> GetDraftedLayersAsync(IReadOnlyCollection<string> types, CancellationToken ct) =>
+        await ListAsync("SELECT DISTINCT layer_id, site_id FROM draft_documents WHERE type = ANY($1) AND site_id IS NOT NULL ORDER BY layer_id, site_id",
+            r => (r.GetGuid(0), r.GetString(1)), ct, Sql.TextArray(types)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(Guid layerId, Guid parentId, CancellationToken ct) =>
         await ListAsync("SELECT DISTINCT entry_id FROM draft_documents WHERE layer_id = $1 AND doc -> 'sys' ->> 'parent' = $2::text AND NOT tombstone ORDER BY entry_id",
             r => r.GetGuid(0), ct, Sql.Uuid(layerId), Sql.Uuid(parentId)).ConfigureAwait(false);

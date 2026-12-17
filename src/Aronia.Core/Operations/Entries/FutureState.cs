@@ -24,6 +24,9 @@ internal sealed class FutureState
     private readonly Dictionary<Guid, IReadOnlyList<RouteRow>> _redirects;
     private readonly StoredCache _stored;
 
+    // Who plans a canonical route at each full path, by id; made when first asked after the routes were planned.
+    private Dictionary<(string, string, string), List<Guid>>? _planned;
+
     /// <summary>Stored facts read during validation, which don't change until the publish writes.</summary>
     private sealed class StoredCache
     {
@@ -101,11 +104,26 @@ internal sealed class FutureState
     /// <summary>The overlaid entry, other than <paramref name="except"/>, whose planned canonical route is at a full path.</summary>
     public Guid? PlannedHolder(string siteId, string locale, string path, Guid except)
     {
-        foreach (var (id, routes) in _routes.OrderBy(r => r.Key))
+        if (_planned is null)
         {
-            if (id != except && routes.Any(r => r.Kind == RouteRow.Canonical && r.SiteId == siteId && r.Locale == locale && r.Path == path))
+            _planned = [];
+            foreach (var route in _routes.OrderBy(r => r.Key).SelectMany(r => r.Value).Where(r => r.Kind == RouteRow.Canonical))
             {
-                return id;
+                if (!_planned.TryGetValue((route.SiteId, route.Locale, route.Path), out var ids))
+                {
+                    _planned[(route.SiteId, route.Locale, route.Path)] = ids = [];
+                }
+                ids.Add(route.EntryId);
+            }
+        }
+        if (_planned.TryGetValue((siteId, locale, path), out var holders))
+        {
+            foreach (var id in holders)
+            {
+                if (id != except)
+                {
+                    return id;
+                }
             }
         }
         return null;
@@ -128,10 +146,15 @@ internal sealed class FutureState
     {
         _entries[after.Entry.Id] = after;
         _routes.Remove(after.Entry.Id);
+        _planned = null;
         _redirects.Remove(after.Entry.Id);
     }
 
-    public void SetRoutes(Guid entryId, IReadOnlyList<RouteRow> routes) => _routes[entryId] = routes;
+    public void SetRoutes(Guid entryId, IReadOnlyList<RouteRow> routes)
+    {
+        _routes[entryId] = routes;
+        _planned = null;
+    }
 
     /// <summary>Where an entry in an after-state is live (no documents when it is deleted or exists only in a changeset).</summary>
     public IReadOnlyList<DocumentKey> LiveKeys(LoadedEntry after) =>
@@ -379,12 +402,9 @@ internal sealed class FutureState
     /// </summary>
     public async ValueTask<Guid?> RouteHolderAsync(string siteId, string locale, string path, Guid except, CancellationToken ct)
     {
-        foreach (var (id, routes) in _routes.OrderBy(r => r.Key))
+        if (PlannedHolder(siteId, locale, path, except) is { } planned)
         {
-            if (id != except && routes.Any(r => r.Kind == RouteRow.Canonical && r.SiteId == siteId && r.Locale == locale && r.Path == path))
-            {
-                return id;
-            }
+            return planned;
         }
         var holders = _stored.Holders.TryGetValue((siteId, locale, path), out var known) ? known
             : await _ctx.Content.FindRouteHoldersAsync(siteId, locale, path, ct).ConfigureAwait(false);
