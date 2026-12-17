@@ -266,7 +266,14 @@ public sealed class BlobCollectTests : IDisposable
         Assert.Equal((sha, false), await UploadAsync(host, jpeg));
         Assert.Equal(0, puts);
 
+        (await host.Authoring.GetJson($"uploads/{sha}")).Expect(HttpStatusCode.OK);
         File.Delete(Assert.Single(Files("blobs")));
+        // What asks first whether the file is there (the CLI, a plan) is told to upload it; a store that doesn't say changes nothing.
+        (await host.Authoring.GetJson($"uploads/{sha}")).Problem(HttpStatusCode.NotFound, "not_found", "blob");
+        _store.AfterExists = _ => throw new TaskCanceledException("The store took too long.");
+        (await host.Authoring.GetJson($"uploads/{sha}")).Expect(HttpStatusCode.OK);
+        (await MediaTests.UploadAsync(host, jpeg, "lake.jpg")).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "blobStoreUnavailable");
+        _store.AfterExists = null;
         _store.BeforePut = _ => throw new IOException("No room.");
         (await MediaTests.UploadAsync(host, jpeg, "lake.jpg")).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "blobStoreUnavailable");
         _store.BeforePut = null;

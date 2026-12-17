@@ -681,9 +681,9 @@ internal static class RemovedFiles
                     await store.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
                     deleted.Add(key);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
-                    // One file that can't go doesn't keep the others; the run fails with its reason afterwards.
+                    // One file that can't go (the store's own timeout included) doesn't keep the others; the run fails with its reason afterwards.
                     failure ??= ExceptionDispatchInfo.Capture(ex);
                 }
             }

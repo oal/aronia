@@ -30,12 +30,30 @@ internal static class Repo
 
 internal static class SampleHost
 {
+    // One folder for the run's hosts: each blob's file has a key of its own.
+    private static readonly string Blobs = MakeBlobs();
+
+    private static string MakeBlobs()
+    {
+        var folder = Directory.CreateTempSubdirectory("aronia-test-blobs-").FullName;
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        };
+        return folder;
+    }
+
     /// <summary>A host for the sample model and site, with the sample module's operation.</summary>
     public static Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null, bool listen = false, bool module = true) =>
         AroniaTestHost.StartAsync<ExampleModel>(cms =>
         {
-            // Blobs are content-addressed, so every test host can share one folder.
-            cms.AddSite<MainSite>().UseFileSystemBlobs(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "aronia-test-blobs")).UseNetVips();
+            cms.AddSite<MainSite>().UseFileSystemBlobs(Blobs).UseNetVips();
             if (module)
             {
                 cms.AddOperations(SampleModuleOperations.Descriptors, SampleModuleOperations.AddHandlers, SampleModuleJsonContext.Default);

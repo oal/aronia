@@ -502,8 +502,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - The same goes for M6-A's loops: tests call `JobScheduler.RunPendingAsync` (or `RunDueAsync` after advancing the
   clock), `WebhookDispatcher.RunAsync` and `WebhookSender.RunAsync` (webhook tests poll, like event log tests, and use
   `FakeReceiver` on a loopback port). A host that takes uploads needs a blob store: `cms.UseFileSystemBlobs(dir)`, plus
-  `UseNetVips()` for dimensions and transforms (the CLI integration tests share one temp folder; blobs are
-  content-addressed). NetVips loads libvips from `NetVips.Native`; nothing needs installing.
+  `UseNetVips()` for dimensions and transforms (the CLI integration tests' hosts share one temp folder
+  per run). NetVips loads libvips from `NetVips.Native`; nothing needs installing.
 - Files and rows ([10](docs/spec/10-platform.md#removing-files)): a storage key is never used twice (`BlobKeys.NewBlob`, `NewTransform`), and a file is found by its
   row's `storage_key`. Code that removes a row with a file writes the key to `removed_files` in the same transaction, and only `RemovedFiles` calls
   `IBlobStore.DeleteAsync`, outside any transaction. A new way to store a file makes a key of its own. `BlobCollectTests` holds the interleavings.

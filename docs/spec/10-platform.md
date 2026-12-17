@@ -640,7 +640,7 @@ decompression-bomb checks):
   share the transform concurrency cap. The blob is recorded once per SHA-256 (`created: false` for bytes already
   there, which starts the blob's grace period over, and puts its file again if it has gone missing: one existence check per such upload,
   a `HEAD` request on S3 and Azure). `uploads.get` answers whether a SHA-256 is uploaded, by the stored hash or the uploaded file's
-  (`sourceSha256`), so clients upload only what is missing (applying a plan with `$asset` again uploads nothing).
+  (`sourceSha256`), and `not_found` for one whose file has gone missing (the same check; not for a blob a sync fetches when it is needed), so clients upload only what is missing (applying a plan with `$asset` again uploads nothing).
   Stored names keep the upload's name with an extension that matches the sniffed type (`photo.png` holding a JPEG is
   `photo.jpg`). Uploads from a URL and ffprobe metadata are not built in v0.
 - **Assets.** An asset type's bytes are its invariant `blob` field (kind `blob`, C# `AssetBlob`):
@@ -652,7 +652,7 @@ decompression-bomb checks):
   remove rows first and files after. The transaction that removes a row writes its storage key to `removed_files`; after it,
   and in no transaction, the job deletes the files listed there and then forgets them. **A storage key is never used twice**, so
   nothing that is stored meanwhile, on this host or another, can be what a late delete removes: an upload or a render of the same bytes
-  has a key of its own. Nobody waits for the blob store, and no lock spans it. What follows:
+  has a key of its own. The jobs hold no lock while the blob store deletes. What follows:
   - An upload that answered has its file. It either stored one under its own key, or found the blob's row, checked its file and
     then locked the row by noting the upload (`last_uploaded_at`); the collector, which asks for the age and the references
     again once it has the row, leaves it for another grace period. If the collector had the row first, the upload starts over as a new one.
