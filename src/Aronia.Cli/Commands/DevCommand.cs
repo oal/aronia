@@ -1,5 +1,7 @@
 using System.CommandLine;
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Aronia.Cli.Codegen;
@@ -152,7 +154,7 @@ internal static class DevCommand
     }
 
     /// <summary>Podman or Docker, for Postgres.</summary>
-    private static string ContainerRuntime(CliContext context)
+    internal static string ContainerRuntime(CliContext context)
     {
         if (context.GetEnvironmentVariable("ARONIA_CONTAINER_CLI") is { Length: > 0 } configured)
         {
@@ -342,7 +344,11 @@ internal static class DevCommand
         return exit == 0 && rootless.Trim() == "true";
     }
 
-    private static async Task EnsurePostgresAsync(CliContext context, string runtime, string name, int port, CancellationToken cancellationToken)
+    /// <summary>
+    /// Postgres in its container, started and answering on <paramref name="port"/>: the project's own container when it was set
+    /// up for this port and network, otherwise a new one over the same volume. A port something else listens on is refused.
+    /// </summary>
+    internal static async Task EnsurePostgresAsync(CliContext context, string runtime, string name, int port, CancellationToken cancellationToken)
     {
         var hostNetwork = await UsesHostNetworkAsync(context, runtime, cancellationToken).ConfigureAwait(false);
         var portText = port.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -363,24 +369,81 @@ internal static class DevCommand
             }
             exists = 1;
         }
+        if (exists != 0 || !await IsRunningAsync(runtime, name, cancellationToken).ConfigureAwait(false))
+        {
+            CheckPortIsFree(port);
+        }
+        await StartPostgresAsync(runtime, name, port, hostNetwork, create: exists != 0, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Refuses a port that is in use before a container is started on it. A container on the host's network starts whether
+    /// its port is free or not, and the host would be given whatever answers there.
+    /// </summary>
+    private static void CheckPortIsFree(int port)
+    {
+        if (port is < 1 or > IPEndPoint.MaxPort)
+        {
+            throw new CliProblemException(new CliProblem("usage", "badInput", $"--pg-port {port} isn't a port.", Hint: $"Use one from 1 to {IPEndPoint.MaxPort}."));
+        }
+        using var listener = new TcpListener(IPAddress.Loopback, port);
+        try
+        {
+            listener.Start();
+        }
+        catch (SocketException exception) when (exception.SocketErrorCode == SocketError.AddressAlreadyInUse)
+        {
+            throw new CliProblemException(new CliProblem("usage", "portInUse", $"Something else is using port {port} on 127.0.0.1, so Postgres can't listen on it.",
+                Hint: PortHint(port)));
+        }
+        catch (SocketException)
+        {
+            // This process may not listen there (a privileged port, say); the container runtime may.
+        }
+    }
+
+    private static string PortHint(int port) => $"Free port {port}, or use another one: {Invocation.Prefix} dev --pg-port <port>.";
+
+    private static async Task<bool> IsRunningAsync(string runtime, string name, CancellationToken cancellationToken)
+    {
+        var (exit, running) = await RunToEndAsync(runtime, ["container", "inspect", "-f", "{{.State.Running}}", name], cancellationToken).ConfigureAwait(false);
+        return exit == 0 && running.StartsWith("true", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Starts the container and waits until its own Postgres is ready. Something else can still take the port between
+    /// <see cref="CheckPortIsFree"/> and Postgres binding it, so a server that answers on the port proves nothing. The question goes to
+    /// the Unix socket inside the container instead, where only its own Postgres answers, and Postgres opens that socket after
+    /// its TCP ones: it exits when it can't listen on any. The image's init phase answers there too, with no listen addresses.
+    /// </summary>
+    internal static async Task StartPostgresAsync(string runtime, string name, int port, bool hostNetwork, bool create, CancellationToken cancellationToken)
+    {
+        var portText = port.ToString(System.Globalization.CultureInfo.InvariantCulture);
         string[] network = hostNetwork ? ["--network", "host"] : ["-p", $"127.0.0.1:{port}:5432"];
         string[] settings = hostNetwork ? ["-c", $"port={portText}", "-c", "listen_addresses=127.0.0.1"] : [];
-        var (started, text) = exists == 0
-            ? await RunToEndAsync(runtime, ["start", name], cancellationToken).ConfigureAwait(false)
-            : await RunToEndAsync(runtime, ["run", "-d", "--name", name, "-e", "POSTGRES_PASSWORD=postgres", "-e", "POSTGRES_DB=aronia", .. network,
-                "-v", $"{name}-pgdata:/var/lib/postgresql", "docker.io/library/postgres:18", .. settings], cancellationToken).ConfigureAwait(false);
+        var (started, text) = create
+            ? await RunToEndAsync(runtime, ["run", "-d", "--name", name, "-e", "POSTGRES_PASSWORD=postgres", "-e", "POSTGRES_DB=aronia", .. network,
+                "-v", $"{name}-pgdata:/var/lib/postgresql", "docker.io/library/postgres:18", .. settings], cancellationToken).ConfigureAwait(false)
+            : await RunToEndAsync(runtime, ["start", name], cancellationToken).ConfigureAwait(false);
         if (started != 0)
         {
             throw new CliProblemException(new CliProblem("internal", "processFailed", $"Postgres didn't start: {text.Trim()}",
-                Hint: $"Check {Path.GetFileName(runtime)} and that port {port} is free (--pg-port)."));
+                Hint: $"Check {Path.GetFileName(runtime)}. {PortHint(port)}"));
         }
+        string[] ask = ["exec", name, "psql", "-U", "postgres", "-d", "aronia", "-p", hostNetwork ? portText : "5432", "-Atwc",
+            "SELECT 'listening' WHERE current_setting('listen_addresses') <> ''"];
         for (var i = 0; i < 120; i++)
         {
-            // pg_isready on TCP: the image's init phase listens on the Unix socket only.
-            var inside = hostNetwork ? portText : "5432";
-            if ((await RunToEndAsync(runtime, ["exec", name, "pg_isready", "-h", "127.0.0.1", "-p", inside, "-U", "postgres", "-d", "aronia"], cancellationToken).ConfigureAwait(false)).ExitCode == 0)
+            var (answered, answer) = await RunToEndAsync(runtime, ask, cancellationToken).ConfigureAwait(false);
+            if (answered == 0 && answer.StartsWith("listening", StringComparison.Ordinal))
             {
                 return;
+            }
+            if (!await IsRunningAsync(runtime, name, cancellationToken).ConfigureAwait(false))
+            {
+                var (_, lines) = await RunToEndAsync(runtime, ["logs", "--tail", "10", name], cancellationToken).ConfigureAwait(false);
+                throw new CliProblemException(new CliProblem("internal", "processFailed", $"Postgres in {name} exited before it was ready. Its last log lines:\n{lines.Trim()}",
+                    Hint: $"If the log says the address is already in use, something else took the port. {PortHint(port)}"));
             }
             await Task.Delay(500, cancellationToken).ConfigureAwait(false);
         }

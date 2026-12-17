@@ -244,7 +244,8 @@ As built (M6-B):
   and the dashboard come from NuGet, so the Aspire CLI's bundle isn't needed.
 - **`aronia dev`** does the same without Aspire: with `dev.storage` `sqlite` no container, otherwise Postgres 18 in one (`aronia-dev-{project}`, volume
   `aronia-dev-{project}-pgdata`, `--pg-port`, default 55432; a container from a run on another port or network is
-  recreated, keeping the volume; Podman or Docker, `ARONIA_CONTAINER_CLI` overrides, and a missing one is
+  recreated, keeping the volume; a port something else uses is `usage`/`portInUse`, and a Postgres that exits while it is
+  waited for fails at once with its last log lines; Podman or Docker, `ARONIA_CONTAINER_CLI` overrides, and a missing one is
   `usage`/`noContainerRuntime`; on Linux with rootless Podman it runs on the host's network with `-c port=… -c
   listen_addresses=127.0.0.1`, because rootless Podman's published ports stall results of about 8 to 32 KB for a
   delayed-ACK interval, about 40 ms a read; `ARONIA_DEV_HOST_NETWORK=0` or `1` decides instead), the host under `dotnet watch` at the `local` environment's URL with a development

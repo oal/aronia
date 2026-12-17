@@ -1,0 +1,138 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using Aronia.Cli.Commands;
+using Aronia.Cli.Output;
+using Aronia.Testing;
+using Aronia.TestStorage;
+using Npgsql;
+
+namespace Aronia.Cli.IntegrationTests;
+
+/// <summary>The Postgres container of <c>aronia dev</c>, with the machine's own Podman or Docker.</summary>
+public sealed class DevPostgresTests : IAsyncLifetime
+{
+    private readonly string _name = "aronia-dev-test-" + Guid.NewGuid().ToString("N")[..12];
+    private readonly StringWriter _error = new();
+    private readonly Dictionary<string, string> _variables = [];
+    private CliContext _context = null!;
+    private string _runtime = null!;
+
+    public ValueTask InitializeAsync()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "SQLite storage has no container.");
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "The host's network is the machine's own on Linux only.");
+        _context = new CliContext
+        {
+            Out = TextWriter.Null,
+            Error = _error,
+            IsTerminal = false,
+            WorkingDirectory = AppContext.BaseDirectory,
+            GetEnvironmentVariable = name => _variables.GetValueOrDefault(name),
+            ProcessPath = "/usr/local/bin/aronia",
+        };
+        _runtime = DevCommand.ContainerRuntime(_context);
+        return ValueTask.CompletedTask;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_runtime is not null)
+        {
+            await RunAsync("rm", "-f", _name);
+            await RunAsync("volume", "rm", "-f", $"{_name}-pgdata");
+        }
+        await _error.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("1")]
+    public async Task A_port_in_use_is_refused_before_a_container_starts(string hostNetwork)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+        var problem = (await Assert.ThrowsAsync<CliProblemException>(() => EnsureAsync(port, hostNetwork))).Problem;
+
+        Assert.Equal(("usage", "portInUse"), (problem.Code, problem.Reason));
+        Assert.Contains("aronia dev --pg-port", problem.Hint, StringComparison.Ordinal);
+        Assert.NotEqual(0, (await RunAsync("container", "inspect", _name)).Exit);
+    }
+
+    [Fact]
+    public async Task Another_server_that_took_the_port_after_the_check_isnt_taken_for_the_containers()
+    {
+        // A Postgres that answers on the port, with the same user and password: what the host must not be given.
+        var taken = new NpgsqlConnectionStringBuilder((await AroniaPostgres.GetSharedAsync()).AdminConnectionString).Port;
+        var clock = Stopwatch.StartNew();
+
+        var problem = (await Assert.ThrowsAsync<CliProblemException>(() => DevCommand.StartPostgresAsync(_runtime, _name, taken, hostNetwork: true, create: true,
+            TestContext.Current.CancellationToken))).Problem;
+
+        Assert.Equal("processFailed", problem.Reason);
+        Assert.Contains("Address already in use", problem.Message, StringComparison.Ordinal);
+        Assert.Contains("aronia dev --pg-port", problem.Hint, StringComparison.Ordinal);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(45), $"It took {clock.Elapsed} to notice that the container had exited.");
+    }
+
+    [Fact]
+    public async Task A_running_container_is_reused_and_another_port_or_network_recreates_it_over_its_data()
+    {
+        var port = FreePort();
+        await EnsureAsync(port, "1");
+        await ExecuteAsync(port, "CREATE TABLE kept (id int)");
+        var first = await IdAsync();
+
+        // It holds its port itself, which is no reason to refuse it; nor is a stopped one refused.
+        await EnsureAsync(port, "1");
+        Assert.Equal(first, await IdAsync());
+        await RunAsync("stop", _name);
+        await EnsureAsync(port, "1");
+        Assert.Equal(first, await IdAsync());
+
+        // The port the old container held is free again once it is removed.
+        await EnsureAsync(port, "0");
+        Assert.NotEqual(first, await IdAsync());
+        await ExecuteAsync(port, "INSERT INTO kept VALUES (1)");
+
+        var other = FreePort();
+        await EnsureAsync(other, "1");
+        Assert.Contains($"recreating it on 127.0.0.1:{other}", _error.ToString(), StringComparison.Ordinal);
+        await ExecuteAsync(other, "INSERT INTO kept VALUES (2)");
+    }
+
+    private Task EnsureAsync(int port, string hostNetwork)
+    {
+        _variables["ARONIA_DEV_HOST_NETWORK"] = hostNetwork;
+        return DevCommand.EnsurePostgresAsync(_context, _runtime, _name, port, TestContext.Current.CancellationToken);
+    }
+
+    private static async Task ExecuteAsync(int port, string sql)
+    {
+        await using var connection = new NpgsqlConnection($"Host=127.0.0.1;Port={port};Username=postgres;Password=postgres;Database=aronia;Pooling=false");
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+    }
+
+    private async Task<string> IdAsync() => (await RunAsync("container", "inspect", "-f", "{{.Id}}", _name)).Out;
+
+    private async Task<(int Exit, string Out)> RunAsync(params string[] arguments)
+    {
+        using var process = Process.Start(new ProcessStartInfo(_runtime, arguments) { RedirectStandardOutput = true, RedirectStandardError = true })!;
+        var error = process.StandardError.ReadToEndAsync();
+        var output = await process.StandardOutput.ReadToEndAsync();
+        await error;
+        await process.WaitForExitAsync();
+        return (process.ExitCode, output);
+    }
+
+    private static int FreePort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+}

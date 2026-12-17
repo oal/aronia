@@ -637,8 +637,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   a read-only fallback, npm `overrides`; packages land in `artifacts/e2e-template/nuget-packages`), builds and tests it,
   starts the AppHost (`aspire run --detach` with `ARONIA_E2E_ASPIRE=<aspire CLI>`; install one into a scratch path with
   `dotnet tool install Aspire.Cli --version 13.6.5 --tool-path <dir>`, never globally), and checks the seeded page,
-  preview, revalidation and `aronia dev`. It needs ports 5180, 5181, 15180, 19180 and 20180 free (`ARONIA_E2E_TPL_*`
-  move them) and removes its containers, the data volume and its user secrets at the end. Aspire itself writes
+  preview, revalidation and `aronia dev`. It needs ports 5180, 5181, 15180, 19180, 20180 and 25432 to 25435
+  (`aronia dev`'s Postgres servers; below 32768, so no outgoing connection takes one) free (`ARONIA_E2E_TPL_*` move them) and removes its containers, the data volume and its user secrets at the end. Aspire itself writes
   `~/.aspire` (dashboard runs, CLI state).
 - The template E2E's last pass is the Astro starter (`--frontend astro`, the template's `web-astro/` renamed to `web/`):
   built, `astro check`ed and `astro build`ed, then run under `aronia dev` (page, 404, preview with an `Origin` header on

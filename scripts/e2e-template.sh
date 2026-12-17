@@ -34,7 +34,8 @@
 #  11. Tear everything down: the AppHost (which stops its containers and processes), the data volume, user secrets.
 #
 # Needs: podman (or docker), dotnet, node, npm, pnpm, curl. The ports the template uses (5180, 5181, 15180, 19180,
-# 20180) and the production servers' (5182, and 5183 for a stand-in CMS) must be free; ARONIA_E2E_TPL_{CMS,WEB,DASHBOARD,ASTRO}_PORT move them. ARONIA_E2E_SKIP_TESTS=1 skips the project's
+# 20180), the production servers' (5182, and 5183 for a stand-in CMS) and aronia dev's Postgres servers' (25432 to 25435, the dashboard's port
+# and 10252 to 10255: below 32768, where Linux takes the ports of outgoing connections from) must be free; ARONIA_E2E_TPL_{CMS,WEB,DASHBOARD,ASTRO}_PORT move them. ARONIA_E2E_SKIP_TESTS=1 skips the project's
 # tests. ARONIA_E2E_STORAGE=sqlite makes the projects with `--storage sqlite` and lets nothing start a container (podman and
 # docker on the PATH are stand-ins that refuse). ARONIA_E2E_UPDATE=1 writes the starters' skills, and the blog's manifest, back into the template when they changed. ARONIA_E2E_ASPIRE names
 # an Aspire CLI (`dotnet tool install Aspire.Cli --tool-path …`): the AppHost then starts with `aspire run --detach` and
@@ -296,7 +297,7 @@ razor_pass() {
   fi
 
   step "The Razor starter under aronia dev, without Node: the seeded page, 404, preview and a publish"
-  (export PATH="$nodeless"; cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 40254)) --text) >"$WORK/dev-razor.log" 2>&1 &
+  (export PATH="$nodeless"; cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --text) >"$WORK/dev-razor.log" 2>&1 &
   DEV_PID=$!
   for _ in $(seq 1 300); do
     curl -fsS -o "$WORK/razor.html" "$CMS/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/razor.html" && break
@@ -356,7 +357,7 @@ razor_pass() {
 
   step "The Razor starter's dotnet publish output in Production"
   (cd "$project" && PATH="$nodeless" dotnet publish Acme.Web.Cms -c Release -o "$WORK/razor-publish" -nologo) >"$WORK/publish-razor.log" 2>&1 || { tail -40 "$WORK/publish-razor.log" >&2; fail "dotnet publish failed (Razor project)"; }
-  local -a database=("ConnectionStrings__aronia=Host=127.0.0.1;Port=$((DASHBOARD_PORT + 40254));Username=postgres;Password=postgres;Database=aronia" "Blobs__Root=$WORK/razor-blobs")
+  local -a database=("ConnectionStrings__aronia=Host=127.0.0.1;Port=$((DASHBOARD_PORT + 10254));Username=postgres;Password=postgres;Database=aronia" "Blobs__Root=$WORK/razor-blobs")
   if [[ "$STORAGE" == sqlite ]]; then
     only_a_file "$project/Acme.Web.Cms"
     cp -r "$project/Acme.Web.Cms/data" "$WORK/razor-data"
@@ -490,7 +491,7 @@ blog_pass() {
   [[ "$frontend" != none ]] || return 0
 
   step "The blog ($frontend) under aronia dev: lists, a post, search, the feed"
-  (cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 40255)) --text) >"$WORK/dev-blog.log" 2>&1 &
+  (cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10255)) --text) >"$WORK/dev-blog.log" 2>&1 &
   DEV_PID=$!
   for _ in $(seq 1 300); do
     curl -fsS -o "$WORK/blog.html" "$site/" 2>/dev/null && grep -q "The loaf that survives" "$WORK/blog.html" && break
@@ -766,7 +767,7 @@ fi
 step "aronia dev: the same loop without Aspire"
 # The AppHost's Vite can outlive it by a moment, and Vite refuses to start beside another one of the same project.
 for _ in $(seq 1 30); do pgrep -f "$PROJECT/web/node_modules" >/dev/null || break; sleep 1; done
-(cd "$PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 40252)) --text) >"$WORK/dev.log" 2>&1 &
+(cd "$PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --text) >"$WORK/dev.log" 2>&1 &
 DEV_PID=$!
 for _ in $(seq 1 300); do
   curl -fsS -o "$WORK/dev.html" "$WEB/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/dev.html" && break
@@ -809,7 +810,7 @@ grep -q "0 errors" "$WORK/astro-web.log" || { tail -20 "$WORK/astro-web.log" >&2
 ok "astro check passes and astro build builds the server (the Node adapter)"
 
 step "The Astro starter under aronia dev: the seeded page, preview and revalidation"
-(cd "$ASTRO_PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 40253)) --text) >"$WORK/dev-astro.log" 2>&1 &
+(cd "$ASTRO_PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10253)) --text) >"$WORK/dev-astro.log" 2>&1 &
 DEV_PID=$!
 for _ in $(seq 1 300); do
   curl -fsS -o "$WORK/astro.html" "$WEB/" 2>/dev/null && grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro.html" && break
