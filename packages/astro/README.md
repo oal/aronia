@@ -3,7 +3,7 @@
 The [Astro](https://astro.build) adapter for [Aronia](https://github.com/oal/aronia), an open-source CMS for people and
 agents on .NET: middleware with the preview routes, the revalidate endpoint and a page cache that a
 publish purges by tag (with `Cache-Tag` and `Cache-Control` from what a page read), page resolution for one catch-all
-route, the template registry, the `RichText`, `Image`, `SeoHead` and `AroniaPreview` components, editable attributes,
+route, the template registry, the `ComponentList`, `ComponentItem`, `RichText`, `Image`, `SeoHead` and `AroniaPreview` components, editable attributes,
 and a content layer loader over routes and the change feed.
 
 ```sh

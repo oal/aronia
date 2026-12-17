@@ -31,7 +31,7 @@ export function PostTemplate({ entry }: TemplateProps<Schema, "post">) {
             {beside.credit !== null && <figcaption>Photo: {beside.credit}</figcaption>}
           </figure>
         )}
-        <RichText value={body} className="text body" components={{ box: (box) => <BoxView {...box} post={entry} /> }} />
+        <RichText value={body} of={entry} field="body" className="text body" components={{ box: BoxView }} />
         <footer className="text">
           {tags.length > 0 && (
             <p className="row tags">

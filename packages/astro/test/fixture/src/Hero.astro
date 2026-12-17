@@ -1,0 +1,12 @@
+---
+// A view that holds a component list of its own: its `edit` says where that is.
+import ComponentList from "../../../components/ComponentList.astro";
+import type { ComponentViewProps } from "../../../dist/index.js";
+import type { Hero } from "./model";
+import QuoteView from "./Quote.astro";
+
+type Props = ComponentViewProps<Hero>;
+
+const { fields, edit } = Astro.props;
+---
+<section><h2 {...edit("headline")}>{fields.headline}</h2><ComponentList items={fields.inner} of={edit} field="inner" components={{ quote: QuoteView }} /></section>

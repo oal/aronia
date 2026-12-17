@@ -1,4 +1,5 @@
 import { toHtml, type BlockNode, type ComponentLike, type ComponentNode, type LinkOrigins, type RichText } from "@aronia-cms/richtext";
+import type { ComponentViewProps } from "@aronia-cms/preview";
 
 /**
  * A rich-text field cut where Astro renders: runs of blocks as HTML, each embedded component as itself, and each
@@ -46,9 +47,17 @@ export function richTextSegments<C extends ComponentLike>(
   return segments;
 }
 
-/** One Astro component per component type a field allows (a missing one is a type error), for `RichText.astro`'s `components`. */
+/** What an embedded component's view gets: what a component list gives it (`ComponentViewProps`), and the node (type, a shared component's ref). */
+export interface RichTextComponentProps<C extends ComponentLike> extends ComponentViewProps<C> {
+  node: ComponentNode<C>;
+}
+
+/**
+ * One Astro component per component type a field allows, for `RichText.astro`'s `components`: a missing one is a type error,
+ * null leaves the type out on purpose.
+ */
 export type RichTextComponents<C extends ComponentLike> = {
-  [K in C["type"]]: (props: { fields: Extract<C, { type: K }>["fields"]; node: ComponentNode<Extract<C, { type: K }>> }) => unknown;
+  [K in C["type"]]: ((props: RichTextComponentProps<Extract<C, { type: K }>>) => unknown) | null;
 };
 
 /**

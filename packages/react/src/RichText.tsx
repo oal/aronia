@@ -11,15 +11,16 @@ import {
   type TableCellNode,
   type TableHeaderNode,
 } from "@aronia-cms/richtext";
+import { componentEdit, viewFor, type ComponentViewProps, type Edit, type EditableEntry } from "@aronia-cms/preview";
+import { usePreview } from "./preview.js";
 
-/** What an embedded component's renderer gets: its fields, and the node (key, type, a shared component's ref). */
-export interface RichTextComponentProps<C extends ComponentLike> {
-  fields: C["fields"];
+/** What an embedded component's view gets: what a component list gives it (`ComponentViewProps`), and the node (type, a shared component's ref). */
+export interface RichTextComponentProps<C extends ComponentLike> extends ComponentViewProps<C> {
   node: ComponentNode<C>;
 }
 
-/** One React component per component type the field allows: a missing one is a type error. */
-export type RichTextComponents<C extends ComponentLike> = { [K in C["type"]]: ComponentType<RichTextComponentProps<Extract<C, { type: K }>>> };
+/** One React component per component type the field allows: a missing one is a type error, null leaves the type out on purpose. */
+export type RichTextComponents<C extends ComponentLike> = { [K in C["type"]]: ComponentType<RichTextComponentProps<Extract<C, { type: K }>>> | null };
 
 /** Overrides for marks: each gets the mark and the rendered text inside it. */
 export type RichTextMarks = { [K in Mark["type"]]?: ComponentType<{ mark: Extract<Mark, { type: K }>; children: ReactNode }> };
@@ -38,6 +39,13 @@ type RichTextBaseProps<C extends ComponentLike> = {
    * locale, internal links into another locale go to its origin.
    */
   links?: LinkOrigins;
+  /**
+   * The entry the text is in, or the `edit` of the component it is in, with `field`: the fields of the components in the
+   * text can then be edited on the page. The text itself needs neither.
+   */
+  of?: EditableEntry | Edit;
+  /** The field the text is in (`"body"`). */
+  field?: string;
 };
 
 /** `components` is required exactly when the field allows components. */
@@ -50,9 +58,11 @@ export type RichTextProps<C extends ComponentLike> = RichTextBaseProps<C> & ([C]
  */
 export function RichText<C extends ComponentLike = never>(props: RichTextProps<C>): ReactNode {
   const { value, className } = props;
+  const active = usePreview() !== null;
   if (value.content.length === 0) return null;
   const context: Context = {
-    components: (props.components ?? {}) as Record<string, ComponentType<RichTextComponentProps<ComponentLike>> | undefined>,
+    components: props.components as Components | undefined,
+    edit: (node) => componentEdit(props.of, props.field, node.attrs.key, node.attrs.sys, active),
     marks: props.marks ?? {},
     nodes: props.nodes ?? {},
     links: props.links,
@@ -63,16 +73,19 @@ export function RichText<C extends ComponentLike = never>(props: RichTextProps<C
   return className === undefined ? createElement(Fragment, null, ...content) : createElement("div", { className }, ...content);
 }
 
+type Components = Record<string, ComponentType<RichTextComponentProps<ComponentLike>> | null | undefined>;
+
 interface Context {
-  components: Record<string, ComponentType<RichTextComponentProps<ComponentLike>> | undefined>;
+  components: Components | undefined;
+  edit: (node: ComponentNode<ComponentLike>) => Edit;
   marks: RichTextMarks;
   nodes: RichTextNodes;
   links: LinkOrigins | undefined;
 }
 
 function component(node: ComponentNode<ComponentLike>, context: Context, key: number): ReactNode {
-  const Component = context.components[node.attrs.componentType];
-  return Component ? createElement(Component, { key: node.attrs.key || key, fields: node.attrs.fields, node }) : null;
+  const Component = context.components ? viewFor(context.components, node.attrs.componentType) : null;
+  return Component ? createElement(Component, { key: node.attrs.key || key, fields: node.attrs.fields, componentKey: node.attrs.key, edit: context.edit(node), node }) : null;
 }
 
 function block(node: BlockNode, context: Context, key: number): ReactNode {

@@ -1,22 +1,14 @@
 ---
-// The model's Box, where a post's text has one.
+// The model's Box, where a post's text has one. In preview, `edit` makes its title open in the post when it is clicked.
+import type { ComponentViewProps } from "@aronia-cms/astro";
 import RichText from "@aronia-cms/astro/RichText.astro";
-import { editableRef } from "@aronia-cms/preview";
-import type { ComponentNode } from "@aronia-cms/richtext";
 import type { Box } from "../aronia.gen";
-import type { PageProps } from "../blog";
 
-interface Props {
-  post: PageProps<"post">["entry"];
-  node: ComponentNode<Box>;
-}
+type Props = ComponentViewProps<Box>;
 
-const { post, node } = Astro.props;
-const { key, fields } = node.attrs;
-// In preview, where the title is in the post, for the overlay: in its body, in the box with this key.
-const edit = Astro.locals.aronia.preview && editableRef(post.id, post.locale, `body[k:${key}].title`);
+const { fields, componentKey, edit } = Astro.props;
 ---
-<aside class="box" aria-labelledby={`box-${key}`}>
-  <h2 id={`box-${key}`} data-aronia={edit}>{fields.title}</h2>
+<aside class="box" aria-labelledby={`box-${componentKey}`}>
+  <h2 id={`box-${componentKey}`} {...edit("title")}>{fields.title}</h2>
   <RichText value={fields.text} />
 </aside>

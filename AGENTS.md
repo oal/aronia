@@ -311,7 +311,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - Where a component's fields are addressed for editing on the page is written three times, on purpose: `StegaMarker` (the engine's
   marks), `ViewOf.ScopeOf` (`Aronia.Razor`) and `componentScope` in `@aronia-cms/preview`'s `editable.ts`. A change to one is a
   change to all three and to `tests/fixtures/addresses/cases.json`, which every suite runs (`AddressFixtureTests`,
-  `FixtureTests`, `addresses.test.ts`).
+  `FixtureTests`, `addresses.test.ts`). React's and Astro's component lists get theirs from `componentEdit`
+  (`packages/preview/src/views.ts`), so a view never builds an address: give it `edit`, in the samples and starters too.
 - Markdown is parsed twice, on purpose: `fromMarkdown` in `@aronia-cms/richtext` and `Aronia.Content.Markdown` (server-side
   `{ "$markdown" }` input). A change to one is a change to both and to `tests/fixtures/richtext/markdown`, which both
   test suites run. Both must stay linear in their input: no recursion input can deepen past `MaxNesting`, no rescan

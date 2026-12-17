@@ -1,14 +1,11 @@
-import { editableRef } from "@aronia-cms/preview";
-import { RichText, usePreview, type RichTextComponentProps } from "@aronia-cms/tanstack-start";
-import type { Box, Post } from "../aronia.gen";
+import { RichText, type ComponentViewProps } from "@aronia-cms/tanstack-start";
+import type { Box } from "../aronia.gen";
 
-/** The model's Box, where a post's text has one. `post` is what its title is part of, for a click in the preview to open it. */
-export function BoxView({ fields, node, post }: RichTextComponentProps<Box> & { post: Post }) {
-  const { key } = node.attrs;
-  const title = editableRef(post.id, post.locale, `body[k:${key}].title`);
+/** The model's Box, where a post's text has one. In preview, `edit` makes its title open in the post when it is clicked. */
+export function BoxView({ fields, componentKey, edit }: ComponentViewProps<Box>) {
   return (
-    <aside className="box" aria-labelledby={`box-${key}`}>
-      <h2 id={`box-${key}`} {...(usePreview() ? { "data-aronia": title } : {})}>
+    <aside className="box" aria-labelledby={`box-${componentKey}`}>
+      <h2 id={`box-${componentKey}`} {...edit("title")}>
         {fields.title}
       </h2>
       <RichText value={fields.text} />

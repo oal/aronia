@@ -1,0 +1,27 @@
+import type { Component, Entry } from "@aronia-cms/client";
+import type { RichText } from "@aronia-cms/richtext";
+
+export type Quote = Component<"quote", { text: string }>;
+export type Hero = Component<"hero", { headline: string; inner: Quote[] }>;
+export type Article = Entry<"article", { sections: (Hero | Quote)[]; box: Quote | null; body: RichText<Quote> }>;
+
+const quote = (key: string, sys: Quote["sys"] = { ref: null }): Quote => ({ key, type: "quote", sys, fields: { text: "So" } });
+const hero = (key: string, headline: string, inner: Quote[]): Hero => ({ key, type: "hero", sys: { ref: null }, fields: { headline, inner } });
+
+export const article: Pick<Article, "id" | "type" | "locale" | "fields"> = {
+  id: "a1",
+  type: "article",
+  locale: "en",
+  fields: {
+    sections: [hero("h", "Hi", []), quote("q", { ref: "shared", locale: "nb" }), hero("n", "Outer", [quote("in")])],
+    box: quote("b"),
+    body: {
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "Text" }] },
+        { type: "component", attrs: { key: "r", componentType: "quote", fields: { text: "So" } } },
+      ],
+    },
+  },
+};
