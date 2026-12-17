@@ -13,15 +13,20 @@ internal static class EntryWrites
 {
     /// <summary>
     /// Normalises a patch, resolves the references it contains, and applies it to <paramref name="current"/> (the
-    /// entry's view in one locale). Components without keys get new ones, and keys must be unique.
+    /// entry's view in one locale). Components without keys get new ones, and keys must be unique. <paramref name="stored"/>
+    /// is what the values were copied from, when that isn't the entry as it is: a version, or another entry
+    /// (<see cref="UnknownFields"/>).
     /// </summary>
     public static async ValueTask<PatchOutcome> PatchAsync(OperationContext ctx, ContentTypeSchema type, JsonObject current, JsonObject? set, IReadOnlyList<string>? unset,
-        string? siteId, CancellationToken ct, Guid? layer = null)
+        string? siteId, CancellationToken ct, Guid? layer = null, JsonObject? stored = null)
     {
-        var normalizer = new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes, MarkdownKeys = ctx.MarkdownKeys };
+        var unknown = UnknownFields.For(ctx.Schema, type, current, stored);
+        var normalizer = new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes, MarkdownKeys = ctx.MarkdownKeys, Unknown = unknown };
         var prepared = Drafts.Prepare(type, current, set, unset, normalizer);
         // A whole value written without a retired field it holds keeps that field's value (it is read-only).
         RetiredFields.Carry(ctx.Schema, current, prepared);
+        // And so does a nested field only a newer content model has.
+        unknown?.Carry(prepared);
         await ReferenceResolver.ResolveAsync(ctx.Content, normalizer.References, ct, layer, siteId).ConfigureAwait(false);
         await ResolveBlobsAsync(ctx, type, normalizer.Blobs, ct).ConfigureAwait(false);
         var outcome = Drafts.Apply(current, prepared) with { Notes = normalizer.Notes };
@@ -87,29 +92,102 @@ internal static class EntryWrites
     {
         foreach (var key in changedFields)
         {
-            if (type.FindField(key) is not { } field || !HasRules(ctx, field, []))
+            if (type.FindField(key) is not { } field)
             {
                 continue;
             }
-            var old = Sites(ctx.Schema, field, before);
-            var now = Sites(ctx.Schema, field, after);
-            foreach (var (path, site) in now)
+            if (HasRules(ctx, ctx.Schema, field, []))
             {
-                if ((Ruled(ctx, site.Field) || Narrowed(ctx, site.Field)) && !Same(site.Field, old.TryGetValue(path, out var prior) ? prior.Value : null, site.Value))
-                {
-                    Written(ctx, type, site);
-                }
+                CheckSites(ctx, type, Sites(ctx.Schema, field, before), Sites(ctx.Schema, field, after));
             }
-            foreach (var (path, site) in old)
+            if (ctx.Schema.Applied is { } applied)
             {
-                // Gone with plain objects set to null around it (not with a removed item or component): its value is
-                // cleared, which is a write.
-                if ((Ruled(ctx, site.Field) || Narrowed(ctx, site.Field)) && !now.ContainsKey(path) && !Same(site.Field, site.Value, null) && ClearedByObject(path, old, now))
-                {
-                    Written(ctx, type, site);
-                }
+                CheckUnknownWrites(ctx, applied, type, field, before, after);
             }
         }
+    }
+
+    private static void CheckSites(OperationContext ctx, ContentTypeSchema type, Dictionary<string, FieldSite> old, Dictionary<string, FieldSite> now)
+    {
+        foreach (var (path, site) in now)
+        {
+            if ((Ruled(ctx, site.Field) || Narrowed(ctx, site.Field)) && !Same(site.Field, old.TryGetValue(path, out var prior) ? prior.Value : null, site.Value))
+            {
+                Written(ctx, type, site);
+            }
+        }
+        foreach (var (path, site) in old)
+        {
+            // Gone with plain objects set to null around it (not with a removed item or component): its value is
+            // cleared, which is a write.
+            if ((Ruled(ctx, site.Field) || Narrowed(ctx, site.Field)) && !now.ContainsKey(path) && !Same(site.Field, site.Value, null) && ClearedByObject(path, old, now))
+            {
+                Written(ctx, type, site);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The same for nested fields only the <paramref name="applied"/> model has, by its rules, on a host with an older one: they
+    /// change with a whole value from elsewhere (a restored version) or a plain object set to null.
+    /// </summary>
+    private static void CheckUnknownWrites(OperationContext ctx, ContentSchema applied, ContentTypeSchema type, FieldSchema field, JsonObject before, JsonObject after)
+    {
+        var (held, written) = (NestedSets(ctx.Schema, field, before), NestedSets(ctx.Schema, field, after));
+        Dictionary<string, FieldSite>? old = null, now = null;
+        foreach (var path in held.Keys.Union(written.Keys))
+        {
+            var inBefore = held.TryGetValue(path, out var b);
+            var inAfter = written.TryGetValue(path, out var a);
+            if (inBefore && inAfter && a.Set != b.Set)
+            {
+                inBefore = false; // another type of component under the key
+            }
+            var set = inAfter ? a.Set : b.Set;
+            foreach (var key in (inBefore ? b.Fields : []).Concat(inAfter ? a.Fields : []).Select(p => p.Key).Distinct(StringComparer.Ordinal))
+            {
+                var (from, to) = (inBefore ? b.Fields[key] : null, inAfter ? a.Fields[key] : null);
+                if (!UnknownFields.IsUnknown(set, key) || JsonNode.DeepEquals(from, to) ||
+                    (!inAfter && !ClearedByObject(path + ".", old ??= Sites(ctx.Schema, field, before), now ??= Sites(ctx.Schema, field, after))))
+                {
+                    continue;
+                }
+                foreach (var theirs in UnknownFields.AppliedFields(set, key))
+                {
+                    // One this model has under an earlier key goes by both models' rules already.
+                    if (!theirs.ReadKeys.Any(k => set.FindField(k) is not null) && HasRules(ctx, applied, theirs, []))
+                    {
+                        CheckSites(ctx, type, Theirs(theirs, from), Theirs(theirs, to));
+                    }
+                }
+            }
+
+            Dictionary<string, FieldSite> Theirs(FieldSchema theirs, JsonNode? value) =>
+                Sites(applied, theirs, new JsonObject { [theirs.Key] = theirs.UpgradeValue(value?.DeepClone()) })
+                    .ToDictionary(s => s.Key, s => s.Value with { Path = $"{path}.{s.Value.Path}", Pointer = (inAfter ? a.Pointer : b.Pointer) + s.Value.Pointer["/fields".Length..] }, StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>Every object of nested fields under a top-level field, by path: plain objects, and the fields of items and components.</summary>
+    private static Dictionary<string, (IFieldSet Set, JsonObject Fields, string Pointer)> NestedSets(ContentSchema schema, FieldSchema field, JsonObject values)
+    {
+        var sets = new Dictionary<string, (IFieldSet, JsonObject, string)>(StringComparer.Ordinal);
+        foreach (var site in ValueWalker.Fields(schema, new OneField(field), values))
+        {
+            if (site.Field is { Kind: FieldKind.Object, Object: { } obj } && site.Value is JsonObject fields)
+            {
+                sets.TryAdd(site.Path, (obj, fields, site.Pointer));
+            }
+        }
+        foreach (var item in ValueWalker.Components(schema, new OneField(field), values))
+        {
+            IFieldSet? set = item.Field.Kind == FieldKind.Objects ? item.Field.Object : (string?)(item.Item["componentType"] ?? item.Item["type"]) is { } key ? schema.FindType(key) : null;
+            if (set is not null && !item.IsShared && item.Item["fields"] is JsonObject fields)
+            {
+                sets.TryAdd(item.Path, (set, fields, item.Pointer + "/fields"));
+            }
+        }
+        return sets;
     }
 
     /// <summary>
@@ -135,7 +213,7 @@ internal static class EntryWrites
         field.Retired || field.NewerKeys.Count > 0 || field.MissingPermission(ctx.Actor) is not null;
 
     /// <summary>Whether a field, or any field its values can hold, has a rule (most don't: their values aren't walked).</summary>
-    private static bool HasRules(OperationContext ctx, FieldSchema field, HashSet<string> seen)
+    private static bool HasRules(OperationContext ctx, ContentSchema schema, FieldSchema field, HashSet<string> seen)
     {
         if (Ruled(ctx, field) || Narrowed(ctx, field))
         {
@@ -145,10 +223,10 @@ internal static class EntryWrites
         {
             FieldKind.Object or FieldKind.Objects when field.Object is { } obj => [obj],
             FieldKind.Component or FieldKind.Components or FieldKind.RichText =>
-                field.Components.Where(seen.Add).Select(ctx.Schema.FindType).OfType<IFieldSet>(),
+                field.Components.Where(seen.Add).Select(schema.FindType).OfType<IFieldSet>(),
             _ => [],
         };
-        return inner.Any(set => set.Fields.Any(f => HasRules(ctx, f, seen)));
+        return inner.Any(set => set.Fields.Any(f => HasRules(ctx, schema, f, seen)));
     }
 
     /// <summary>
@@ -423,6 +501,7 @@ internal static class EntryWrites
     /// Normalises and resolves a patch for an entry in a layer: references must point to entries that exist outside
     /// changesets, or in the changeset written to.
     /// </summary>
-    public static ValueTask<PatchOutcome> PatchAsync(OperationContext ctx, LoadedEntry loaded, JsonObject current, JsonObject? set, IReadOnlyList<string>? unset, CancellationToken ct) =>
-        PatchAsync(ctx, loaded.Type, current, set, unset, loaded.Entry.SiteId, ct, loaded.Layer);
+    public static ValueTask<PatchOutcome> PatchAsync(OperationContext ctx, LoadedEntry loaded, JsonObject current, JsonObject? set, IReadOnlyList<string>? unset, CancellationToken ct,
+        JsonObject? stored = null) =>
+        PatchAsync(ctx, loaded.Type, current, set, unset, loaded.Entry.SiteId, ct, loaded.Layer, stored);
 }

@@ -30,6 +30,9 @@ public sealed record Problem
     /// <summary>Values specific to the problem, such as the conflicting fields.</summary>
     public JsonObject? Extensions { get; init; }
 
+    /// <summary>The entry type its fields are of, where one entry's fields are the problem: what finds the field's rules. Not on the wire.</summary>
+    internal string? EntryType { get; init; }
+
     /// <summary>The HTTP status: the code's (<see cref="ProblemCodeExtensions.HttpStatus"/>) unless a surface sets a more
     /// specific one (405 for a <c>usage</c> problem about the method).</summary>
     [JsonIgnore]

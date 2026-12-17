@@ -296,6 +296,35 @@ public sealed class OlderModelTests
         Assert.Equal(["Seo"], followed.FindType("article")!.FindField("outer")!.Object!.FindField("inner")!.Object!.FindField("code")!.RequiredPermissions);
     }
 
+    [Theory]
+    [InlineData("Outer", "Inner")]
+    [InlineData("Wrapper", "Code")]
+    [InlineData("Inner", "Outer")]
+    public void Object_types_are_matched_through_the_fields_that_hold_them_whatever_their_names(string outer, string inner)
+    {
+        static ContentSchema Model(string hash, string outer, string inner, string code) => TestSchemas.With(hash,
+            ("""{ "key": "summary",""", $$"""{{Field("outer", $"\"kind\": \"object\", \"object\": \"{outer}\"")}}, { "key": "summary","""),
+            ("""
+                  ]
+                }
+              ]
+            """, $$"""
+                  ]
+                }
+              ],
+              "objects": [
+                { "name": "{{outer}}", "fields": [ {{Field("inner", $"\"kind\": \"objects\", \"object\": \"{inner}\"")}} ] },
+                { "name": "{{inner}}", "fields": [ {{code}} ] }
+              ]
+            """));
+        var followed = Followed(Model("sha256:older", "Outer", "Inner", Field("code", Text)),
+            Model("sha256:newer", outer, inner, Ruled(Field("code", Text), Permission("Seo")) + ", " + Field("extra", Text)));
+        var found = followed.FindType("article")!.FindField("outer")!.Object!.FindField("inner")!.Object!;
+        Assert.Equal(["Seo"], found.FindField("code")!.RequiredPermissions);
+        Assert.Equal([inner], found.Applied.Select(o => o.Name));
+        Assert.Equal("extra", Aronia.Content.UnknownFields.AppliedFields(found, "extra").Single().Key);
+    }
+
     [Fact]
     public void A_title_comes_from_no_field_the_applied_model_asks_a_permission_for()
     {

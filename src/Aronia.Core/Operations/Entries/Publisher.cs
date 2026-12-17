@@ -176,7 +176,7 @@ internal static class Publisher
             catch (ProblemException ex) when (ex.Entry is null)
             {
                 // Named, so a caller that publishes many entries (environment sync) can tell which one failed.
-                throw new ProblemException(ex.Problem) { Entry = outcome.After.Entry.Id };
+                throw new ProblemException(ex.Problem with { EntryType = ex.Problem.EntryType ?? outcome.After.Entry.Type }) { Entry = outcome.After.Entry.Id };
             }
         }
 

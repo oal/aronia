@@ -659,6 +659,12 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
     version hold it under. A renamed enum *member* isn't a field's rename: nothing is read under another key for it. A
     plain object's renamed field has no step of its own and isn't expand-compatible; a site-only host on the older model,
     which goes on anyway, reads it as missing.
+  - **Nested fields go along with the value that holds them.** A write on an older replica that sends a whole component, plain object, list
+    or rich text keeps the fields inside it that only the applied model has, as they are stored: for the same object, or for the item with the
+    same `key` and type, also when it moved to another list. Sending back what was read works, since unknown fields that equal what is stored
+    are taken as they are; one that is new or has another value is `unknownField`. Restoring a version, resolving a conflict,
+    adding a locale and duplicating an entry carry them alike, from the version or the entry they copy. Object types are matched between the
+    models through the fields that hold them, whatever their classes are called.
   - **A replica that runs when another applies a newer model follows it too**, within ten seconds and without a restart. When every step
     since its own is expand-compatible it goes on as above. Otherwise it keeps reading, writes nothing, leaves background work to the replicas on the newer model
     and isn't ready. While it can't read the applied manifest at all it answers 503 for content

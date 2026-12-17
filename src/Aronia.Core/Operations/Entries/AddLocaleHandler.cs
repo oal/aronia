@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Events;
 using Aronia.Json;
@@ -13,7 +14,10 @@ namespace Aronia.Operations.Entries;
 /// </summary>
 internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWriteResult>
 {
-    public async ValueTask<EntryWriteResult> Handle(AddLocale op, OperationContext ctx, CancellationToken ct)
+    public ValueTask<EntryWriteResult> Handle(AddLocale op, OperationContext ctx, CancellationToken ct) => AddAsync(op, ctx, ct);
+
+    /// <summary>Adds a variant; <paramref name="stored"/> is the source's fields when its values are copied from another entry.</summary>
+    internal static async ValueTask<EntryWriteResult> AddAsync(AddLocale op, OperationContext ctx, CancellationToken ct, JsonObject? stored = null)
     {
         var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id).ConfigureAwait(false);
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: target.Layer).ConfigureAwait(false);
@@ -57,7 +61,7 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
         {
             view[key] = value?.DeepClone();
         }
-        var outcome = await EntryWrites.PatchAsync(ctx, loaded, type.Upgrade(view), op.Fields, null, ct).ConfigureAwait(false);
+        var outcome = await EntryWrites.PatchAsync(ctx, loaded, type.Upgrade(view), op.Fields, null, ct, stored).ConfigureAwait(false);
 
         var revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         var variantFields = type.Variant.Fields.Select(f => f.Key).ToList();

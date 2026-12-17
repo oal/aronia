@@ -225,12 +225,18 @@ public sealed partial class OperationExecutor(
         var outcome = "ok";
         try
         {
-            return await RunCheckedAsync(operation, input, options, cancellationToken).ConfigureAwait(false);
+            var ran = await RunCheckedAsync(operation, input, options, cancellationToken).ConfigureAwait(false);
+            // Here too, for an answer that was kept: a replay of a result stored for the same actor.
+            return options.Actor.WithholdsPersonalData ? ran with { Result = Entries.EntryLoader.Withhold(options.Actor, registry.View.Schema, ran.Result) } : ran;
         }
         catch (ProblemException ex)
         {
             outcome = ex.Problem.Code.WireName();
             activity?.SetTag("aronia.reason", ex.Problem.Reason);
+            if (options.Actor.WithholdsPersonalData)
+            {
+                throw new ProblemException(Entries.EntryLoader.Withhold(options.Actor, registry.View.Schema, ex.Problem)) { Entry = ex.Entry };
+            }
             throw;
         }
         catch

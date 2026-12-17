@@ -237,7 +237,8 @@ As built (M18-B):
   stored whole (`webhooks.reader`) and checked with `StoredActors.RecheckAsync` once per webhook per batch. Field
   permissions in the codebase are edit permissions (`[RequiresPermission<T>]`); there are no read-side site or type
   grants yet. So the closest rule: a field whose permission the reader lacks is left out of the body (at any depth of
-  the body's documents, expanded references included); a `where` naming such a field, a reader without `content.read`,
+  the body's documents: in components, plain objects and lists of them, rich text and expanded references, under the field's
+  key or an earlier or newer one that isn't another field's own, with the title and URL it gives); a `where` naming such a field by any of these, a reader without `content.read`,
   or a reader who can't act any more (a revoked token, a deleted or disabled user) withholds the document
   (`documentWithheld`; the event still goes out, ids only) and sets the webhook's `documentWarning` (with
   `documentWarningAt`) until documents are read again. Reading drafts needs `content.read` as reading published
@@ -262,8 +263,8 @@ As built (M18-B):
   per event, and the read happens at dispatch, as decided above, so a delivery may carry a newer state than its event.
 - **Verification fixes (M18-C).** A document is read with its reader's rights, so nothing else hands it on with
   them: each delivery records its reader (`webhook_deliveries.reader`: kind, id and token); `webhooks.deliveries` with
-  `payloads` shows a stored document only as the caller may read it (gated fields stripped, no document without
-  `content.read`, then `documentWithheld`); a settings save that changes the reader withholds the documents of that
+  `payloads` shows a stored document only as the caller may read it (gated fields stripped by the same rule, no document without
+  `content.read`, then `documentWithheld`; for a caller that withholds personal data, without those fields, which `withheld` names); a settings save that changes the reader withholds the documents of that
   webhook's undelivered deliveries (`document: null`, `documentWithheld`), and `webhooks.redeliver` does the same to a
   delivery read by someone other than the current reader, since either may now go to a URL the new reader chose.
   The dispatcher reads a webhook before it reads documents and inserts deliveries, so a save in between can leave a

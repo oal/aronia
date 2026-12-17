@@ -37,7 +37,7 @@ public static class RetiredFields
     }
 
     /// <summary>The value a path's segments reach in <paramref name="root"/>, or null where nothing matches (a new item).</summary>
-    private static JsonNode? At(JsonObject root, IReadOnlyList<PathSegment> segments)
+    internal static JsonNode? At(JsonObject root, IReadOnlyList<PathSegment> segments)
     {
         JsonNode? node = root;
         for (var i = 0; i < segments.Count && node is not null; i++)

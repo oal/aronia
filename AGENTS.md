@@ -60,8 +60,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `[McpTool(Assistant = true)]` (`GET /operations`' `mcpTool.assistant`; `list_tree` on `sites.tree` among them) and gives
   it `assistant.use`, `Actor.AssistantClient` with `Actor.Assistant` (a flag only the assistant's own actor sets, never a
   token's name; tests mark one with `TransformActors`; the person's own leases don't count against it, `EditLeases.Own`),
-  `Actor.WithholdsPersonalData` (`EntryLoader.Withhold`, also applied by the executor to write results' changes,
-  undo and conflict markers: a new result that carries field values joins it), `Actor.ConfinedTo` (the one changeset the
+  `Actor.WithholdsPersonalData` (`EntryLoader.Withhold`, also run by the executor on every result, replay and
+  thrown problem: a new result type that carries field values gets a case there and a line in `WithheldResultTests`, which also runs every operation over an entry with such a value), `Actor.ConfinedTo` (the one changeset the
   assistant's writes may touch; `ChangesetRules.EnsureWithin`, `outsideChangeset`), `changesets.list`'s `authorClient`, `AssistantRules` and the
   `assistant` rate policy (`AssistantCoreTests`; the property suite's `assistantWriter`). The package is `Aronia.Assistant`
   (`AddAssistant()`): `AssistantEndpoints` with the turn at `POST /api/authoring/v1/assistant/turns`, `AssistantTurn`'s loop,
@@ -445,7 +445,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   It joins `[RequiresPermission]` and `[PersonalData]` the same way: ask `FieldSchema.MissingPermission`/`RequiredPermissions` and `PersonalData` (`ContentTypeSchema.IsPersonal`
   for a stored key), never `Manifest`'s, which only a plan compares; a new rule about who reads or changes a value is joined in `FieldSchema.FollowRules` (`OlderHostFieldRuleTests`).
   What only the applied model knows is left out by `DocumentShaper` (`PublishedReads.DropUnknown`, and `HideFields` for an unknown
-  type). `OlderSiteHostTests` and `OlderModelTests` hold it. A new field kind or index that holds values must leave fields with a visibility out of search.
+  type). `OlderSiteHostTests` and `OlderModelTests` hold it. Nested fields only the applied
+  model knows go along with writes by `UnknownFields`: a write that copies stored values passes them as `stored` to `EntryWrites.PatchAsync`
+  (`OlderHostNestedFieldTests`). A new field kind or index that holds values must leave fields with a visibility out of search.
 - The applied model while a host runs ([02](docs/spec/02-architecture.md#hosts-on-an-older-model)): `SchemaFollower` (`Hosting/`, driven by `SchemaFollowService` on every host
   over storage that `IsShared`; tests call `FollowAsync`) puts a new `SchemaView` in the `SchemaRegistry`. A view and the `ContentSchema` in it **never
   change** once they are there: attach a history or follow a model on a copy (`ContentSchema.With`), then swap. Whatever reads more than one thing of the
@@ -559,7 +561,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   The dispatcher reads documents at dispatch in bulk (`WebhookDocumentReader`: entry heads once per batch, then one
   `QueryEngine.DeliveryDocumentsAsync` per webhook, source, layer, site and locale); keep reads out of the per-event
   loop. A webhook's reader is a stored actor rechecked per batch (`StoredActors.RecheckAsync`); fields whose
-  `[RequiresPermission]` it lacks are stripped from bodies, and anything that withholds the document still delivers
+  `[RequiresPermission]` it lacks are stripped from bodies (`DocumentGate`, by the type of each object and by every key a
+  field is read from, `FieldSchema.IsReadFrom`; `WebhookFieldRuleTests`), and anything that withholds the document still delivers
   the event with ids only. Tests: `WebhookDocumentTests` (deliveries read through `webhooks/{id}/deliveries?payloads=true`
   after running `WebhookDispatcher.RunAsync`; advance the fake clock after setup, since a webhook gets events at its
   own creation instant).
