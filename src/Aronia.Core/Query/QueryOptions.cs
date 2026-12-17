@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Aronia.Json;
 using Aronia.Problems;
 
 namespace Aronia.Query;
@@ -133,7 +134,7 @@ public static class QueryCursor
         try
         {
             var dot = cursor.IndexOf('.', StringComparison.Ordinal);
-            return dot > 0 && (string?)JsonNode.Parse(FromBase64Url(cursor[..dot]))?["q"] == fingerprint;
+            return dot > 0 && (string?)RequestJson.Parse(FromBase64Url(cursor[..dot]))?["q"] == fingerprint;
         }
         catch (Exception ex) when (ex is FormatException or JsonException or ArgumentOutOfRangeException or InvalidOperationException)
         {

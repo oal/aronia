@@ -421,6 +421,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - Query API caps live in the engine and the endpoints, shared by REST, batch and GraphQL: `QueryOptions.MaxWhereTerms`
   (counted in `QueryParser.ParseWhere`) and `MaxRequestBytes` (POST bodies, `AuthoringEndpoints.ReadBodyAsync(context,
   maxBytes)`).
+- JSON from a request is parsed with `RequestJson.Parse` (`src/Aronia.Core/Json`), never `JsonNode.Parse`, which takes half a surrogate
+  pair and a property given twice and throws when they are first read (a 500). Stored JSON keeps `JsonNode.Parse`. `MalformedJsonTests` check the surfaces.
 - Query API reads go through `QueryEngine` (never straight to storage from an endpoint): the endpoint list in
   `QueryApi` maps routes and generates `docs/openapi/query.v1.json` (accept a change with `ARONIA_UPDATE_SNAPSHOTS=1`).
   Plans name their source (`ReadSource`: published, or a preview `StackSource`); only `QuerySql.Relation` (documents)

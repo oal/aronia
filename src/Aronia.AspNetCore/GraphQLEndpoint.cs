@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.GraphQL;
+using Aronia.Json;
 using Aronia.Problems;
 using Aronia.Query;
 using Aronia.Schema;
@@ -42,7 +43,7 @@ internal static class GraphQLEndpoint
         {
             try
             {
-                extensions = JsonNode.Parse(extensionsText) as JsonObject ?? throw new JsonException();
+                extensions = RequestJson.Parse(extensionsText) as JsonObject ?? throw new JsonException();
             }
             catch (JsonException)
             {
@@ -55,7 +56,7 @@ internal static class GraphQLEndpoint
         {
             try
             {
-                variables = JsonNode.Parse(text) as JsonObject ?? throw new JsonException();
+                variables = RequestJson.Parse(text) as JsonObject ?? throw new JsonException();
             }
             catch (JsonException)
             {

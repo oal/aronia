@@ -21,10 +21,6 @@ internal sealed record TurnRequest(string Model, Guid? Changeset, JsonArray Mess
 
     public static TurnRequest Parse(JsonObject body, AssistantOptions options)
     {
-        if (!Conversation.IsReadable(body))
-        {
-            throw Fail.Usage(UsageReason.BadInput, "The request holds text that isn't valid Unicode (half of a surrogate pair).", "Send whole characters.");
-        }
         var model = Conversation.Text(body["model"]) ?? options.DefaultModel!;
         if (!options.Models.ContainsKey(model))
         {

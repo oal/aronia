@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Aronia.Json;
 using Aronia.Localization;
 using Aronia.Storage;
 
@@ -333,7 +334,7 @@ public sealed class ClientMetadataResolver(IStorage storage, TimeProvider clock,
             JsonObject document;
             try
             {
-                document = JsonNode.Parse(buffer.AsSpan(0, read)) as JsonObject ?? throw new OAuthClientException("invalid_client", "The client's metadata document isn't a JSON object.");
+                document = RequestJson.Parse(buffer.AsSpan(0, read)) as JsonObject ?? throw new OAuthClientException("invalid_client", "The client's metadata document isn't a JSON object.");
                 if (IdentityEndpoints.HoldsNul(document))
                 {
                     throw new OAuthClientException("invalid_client", "The client's metadata document holds a NUL character.");

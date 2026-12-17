@@ -579,7 +579,7 @@ internal static class BatchEndpoint
     {
         try
         {
-            return JsonNode.Parse(text) as JsonObject ?? throw new JsonException();
+            return RequestJson.Parse(text) as JsonObject ?? throw new JsonException();
         }
         catch (JsonException)
         {

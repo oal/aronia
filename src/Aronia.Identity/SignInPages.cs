@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Aronia.Json;
 using Aronia.Operations.Users;
 using Aronia.Problems;
 
@@ -271,7 +272,7 @@ internal sealed partial class IdentityEndpoints
         try
         {
             // A body holding U+0000 is as unreadable as broken JSON: no stored text can hold one (06).
-            return JsonNode.Parse(buffer.ToArray()) is JsonObject body && !HoldsNul(body) ? body : null;
+            return RequestJson.Parse(buffer.ToArray()) is JsonObject body && !HoldsNul(body) ? body : null;
         }
         catch (System.Text.Json.JsonException)
         {
