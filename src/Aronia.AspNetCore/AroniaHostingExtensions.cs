@@ -102,6 +102,13 @@ public static class AroniaHostingExtensions
         });
         services.TryAddSingleton(_ =>
         {
+            // Aronia:Storage: what holds for every provider; one's own options are in a section of its own below it.
+            var storage = new Aronia.Storage.StorageOptions();
+            builder.Configuration.GetSection(Aronia.Storage.StorageOptions.Section).Bind(storage);
+            return storage;
+        });
+        services.TryAddSingleton(_ =>
+        {
             var retention = new Aronia.Jobs.RetentionOptions();
             builder.Configuration.GetSection("Aronia:Retention").Bind(retention);
             return retention;
@@ -332,6 +339,7 @@ internal sealed partial class SiteOnlyService(
             return;
         }
         var log = new Aronia.Hosting.LoopLog("The site-only host's schema check", logger, storage, clock);
+        string? refused = null;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -344,8 +352,14 @@ internal sealed partial class SiteOnlyService(
             {
                 return;
             }
+            catch (Aronia.Hosting.AroniaStartupException ex) when (ex.Message == refused)
+            {
+                // Said once: what a start is refused for (a database upgraded past this version while this host waited for it)
+                // holds until someone acts, and pages answer 503 meanwhile.
+            }
             catch (Exception ex)
             {
+                refused = (ex as Aronia.Hosting.AroniaStartupException)?.Message;
                 log.Failed(ex);
             }
         }

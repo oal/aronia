@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Aronia.Hosting;
+using Aronia.Storage;
 
 namespace Aronia.Sqlite;
 
@@ -8,7 +9,7 @@ namespace Aronia.Sqlite;
 /// statistics (<see cref="Statistics"/>). What is in the file before a script runs is copied beside it first, as there is no
 /// going back to an older version otherwise.
 /// </summary>
-internal sealed partial class Migrator(string path, IReadOnlyList<Migration> migrations, ILogger logger)
+internal sealed partial class Migrator(string path, IReadOnlyList<Migration> migrations, NewerDatabase newer, ILogger logger)
 {
     /// <summary>What says that a SQLite file is Aronia's (<c>application_id</c>: "Arna").</summary>
     public const int ApplicationId = 0x41726E61;
@@ -19,7 +20,7 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
 
     public static long Version(SqliteDb db) => db.Number("PRAGMA user_version");
 
-    /// <summary>Refuses a file that isn't Aronia's, or that a newer version has upgraded, before anything in it is changed.</summary>
+    /// <summary>Refuses a file that isn't Aronia's, or that a newer version has upgraded (<see cref="NewerDatabase"/>), before anything in it is changed.</summary>
     public void Check(SqliteDb db)
     {
         if (!IsEmpty(db) && db.Number("PRAGMA application_id") != ApplicationId)
@@ -29,10 +30,15 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
         if (Version(db) is var version && version > Latest)
         {
             var copy = _copies.Before(version, Latest) is { } before ? $"the copy from before the upgrade ('{before.Path}') or a backup" : "a backup from before the upgrade";
-            throw new AroniaStartupException(
-                $"Aronia: the database '{path}' was upgraded by a newer version of Aronia (its schema is {version}; this version knows {Latest}). Start that version again, or stop the host and put back {copy}.");
+            newer.Check(path, [Number(version)], Number(Latest), copy);
         }
     }
+
+    /// <summary>What <c>aronia doctor</c> says when a newer version has upgraded the file.</summary>
+    public StorageFinding? FindNewer(SqliteDb db) =>
+        Version(db) is var version && version > Latest ? NewerDatabase.Finding([Number(version)], Number(Latest)) : null;
+
+    private static string Number(long version) => "version " + version.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private static bool IsEmpty(SqliteDb db) => Version(db) == 0 && db.Number("SELECT count(*) FROM sqlite_schema") == 0;
 
@@ -64,7 +70,11 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
             }
             LogMigrated(logger, version, Latest);
         }
-        _copies.Finish(unfinished, Latest);
+        if (version <= Latest)
+        {
+            // Past it, the copies are of the newer version's upgrades, which may need them still.
+            _copies.Finish(unfinished, Latest);
+        }
         Statistics.Refresh(db);
     }
 

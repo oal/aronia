@@ -263,7 +263,7 @@ internal static class DoctorCommand
                             + (exceeds ? " A burst can make it refuse connections." : ""),
                         exceeds ? "lower Maximum Pool Size in the host's connection string, or raise max_connections" : null, name);
                 }
-                // The storage provider's own words on its database (SQLite's backups and file).
+                // The storage provider's own words on its database (SQLite's backups and file, a schema newer than the host's).
                 foreach (var finding in status["storage"]?["findings"]?.AsArray() ?? [])
                 {
                     add((string?)finding!["check"] ?? "storage", (string?)finding["status"] ?? "info", (string?)finding["message"] ?? "", (string?)finding["fix"], name);

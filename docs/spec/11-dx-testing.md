@@ -298,7 +298,8 @@ exit code is 5 when one is an error.
 
 With [SQLite storage](02-architecture.md#sqlite-storage), `system.status`'s `storage` gives three more: `backup` (a `warning` when backups are off outside
 development, or late), `databaseFile` (the sizes of the file and its log; a `warning` with too little room for a copy, or a log that isn't cut back) and
-`databaseDisk` (a `warning` on a network file system).
+`databaseDisk` (a `warning` on a network file system). With either storage it gives `systemSchema`, a `warning`, on a database a newer version of Aronia has
+upgraded ([02](02-architecture.md#rolling-back-aronia)).
 
 As built (M19-C), from `system.status`'s `addresses`: `reservedAddress`, a `warning` for each published page at a
 [reserved address](03-content-model.md#reserved-addresses-m19), and `sharedHostName`, a note (`info`) when a site and the CMS share a host

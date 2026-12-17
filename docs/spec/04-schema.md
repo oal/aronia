@@ -643,7 +643,8 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
   hash.
 - **Startup never guesses.** If the code needs a step it isn't allowed to apply, the host refuses to start. The
   message names the step and the command to run.
-- **Rolling deploys.** The first replica with new code applies the allowed steps under an advisory lock. A replica
+- **Rolling deploys.** The first replica with new code applies the allowed steps under an advisory lock. (This is about the content model; for a new version of Aronia itself, see
+  [02](02-architecture.md#rolling-back-aronia).) A replica
   whose code manifest is an **ancestor** of the applied manifest (an older replica restarting mid-deploy) starts
   normally, as long as every step in between is expand-compatible: `addType`, `addField`, a field `rename`, `retire`,
   `localize` or an added `index`. A replica refuses to start (`unavailable`/`schemaAhead`, naming the changes) when its

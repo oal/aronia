@@ -78,13 +78,14 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     private readonly NpgsqlDataSource _queryDataSource;
     private readonly int _operationConnections;
     private readonly int _readConnections;
+    private readonly Migrator _migrator;
 
     /// <summary>
     /// Opens the data sources: one for operations, and one for Query API reads whose sessions carry the Query API's
     /// <c>statement_timeout</c> (<see cref="Aronia.Query.QueryOptions.StatementTimeout"/>), so one slow read can't hold a
     /// pooled connection for long.
     /// </summary>
-    public PostgresStorage(PostgresStorageOptions options, Aronia.Query.QueryOptions? query = null)
+    public PostgresStorage(PostgresStorageOptions options, Aronia.Query.QueryOptions? query = null, NewerDatabase? newer = null)
     {
         options.Validate();
         Options = options;
@@ -97,6 +98,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
         builder.ConnectionStringBuilder.MaxPoolSize = _operationConnections;
         builder.ConnectionStringBuilder.MinPoolSize = Math.Min(builder.ConnectionStringBuilder.MinPoolSize, _operationConnections);
         _dataSource = builder.Build();
+        _migrator = new Migrator(_dataSource, options.Schema, newer ?? new NewerDatabase());
         var reads = new NpgsqlDataSourceBuilder(options.ConnectionString);
         reads.ConnectionStringBuilder.SearchPath = options.Schema;
         reads.ConnectionStringBuilder.MaxPoolSize = _readConnections;
@@ -180,10 +182,13 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     }
 
     public ValueTask MigrateAsync(CancellationToken cancellationToken) =>
-        new(Migrator.MigrateAsync(_dataSource, Options.Schema, cancellationToken));
+        new(_migrator.MigrateAsync(cancellationToken));
 
     public ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken) =>
-        new(Migrator.IsMigratedAsync(_dataSource, Options.Schema, cancellationToken));
+        new(_migrator.IsMigratedAsync(cancellationToken));
+
+    public async ValueTask<StorageStatus?> GetStatusAsync(CancellationToken cancellationToken) =>
+        await _migrator.FindNewerAsync(cancellationToken).ConfigureAwait(false) is { } newer ? new StorageStatus("postgres", [newer]) : null;
 
     public ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken) =>
         BeginAsync(System.Data.IsolationLevel.ReadCommitted, readOnly: false, cancellationToken);

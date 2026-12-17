@@ -129,8 +129,9 @@ either order, the CMS's first being the better one, and the only one when the Ar
 | older (it wasn't deployed yet) | served; a page of a type it doesn't know answers 503, never 404. If a field it reads was removed, pages aren't cached |
 | of a newer Aronia version, with a system migration the database doesn't have | 503 with `Retry-After` from when it starts, until the CMS's host is deployed: on such an upgrade, deploy that one first |
 | for a database no CMS host has prepared | 503 with `Retry-After`, until one has |
+| of an older Aronia version than has upgraded the database | a running host goes on; one that starts [is refused](#rolling-back-aronia), and one that was still waiting for the database logs why and stays at 503 |
 
-`/__aronia/health/ready` is unhealthy in the last two cases and degraded in the two before them; `/__aronia/health/live` is healthy in all of them.
+`/__aronia/health/ready` is unhealthy while pages answer 503 for want of the database, and degraded while the model is newer or older; `/__aronia/health/live` is healthy whenever the host runs.
 
 #### A database user that may only read
 
@@ -253,7 +254,7 @@ the file, then gives up. What opens the database by itself, such as the sample's
 - **Upgrade.** A new version of Aronia changes the schema when it first starts, and copies the database first, to a file named after the two versions of the schema
   (`aronia.db-before-upgrade-3-to-5`). An upgrade that fails on the way keeps its copy when it is started again. To go back, stop the host, put that copy back as
   `aronia.db` (as under Restore) and start the old version. What was published in between is lost. One copy is kept, for at most 30 days while `storage.backup` runs. Without room for a copy,
-  the host upgrades without one and says so in its log. A file from a newer version is refused.
+  the host upgrades without one and says so in its log. A file from a newer version is refused, unless [`Aronia:Storage:AllowNewerDatabase`](#rolling-back-aronia) is set.
 - **Doctor.** `aronia doctor` reports the newest backup, the size of the file and its log, the room on the disk, and a network file system.
 
 #### Moving to Postgres, or back
@@ -406,6 +407,28 @@ language.
   reads its key ring when it starts, finds `data_protection_keys` on a fresh database). Content-model changes are
   different: a pending schema plan is applied according to policy, which defaults to non-destructive changes only
   outside development (see [04 Schema](04-schema.md#applying-plans)).
+
+### Rolling back Aronia
+
+A new version of Aronia can bring migrations of the system schema, and there are none that go back. So a host **refuses to start on a
+database a newer version has upgraded**: one whose record has any migration this build doesn't know. It says which ones, what it knows itself
+and the setting below, before it applies or writes anything. It is the same on Postgres (`system_migrations`) and SQLite (the file's
+`user_version`), and for a [site-only host](#site-only-hosts-m19), which only reads the record. A migration of your content model is another
+matter ([04](04-schema.md#applying-plans)).
+
+To go back to the older version, put back a backup from before the upgrade. Or start it on the upgraded database anyway:
+
+| Setting | Default | |
+|---|---|---|
+| `Aronia:Storage:AllowNewerDatabase` | `false` | Starts on a database a newer version has upgraded, and logs a warning each time. In the environment: `Aronia__Storage__AllowNewerDatabase=true` |
+
+The older version's statements weren't written for that schema: they may fail, or write what the newer version doesn't expect. Use it when the
+release's migrations are known to leave what the older version uses alone (they add a table, say), and remove it once the newer version runs
+again. Until then `aronia doctor` warns (`systemSchema`).
+
+**In a rolling deploy** only a start is refused. An older replica that runs when the first new one migrates the database keeps running
+until it is replaced. If it restarts in the middle of the deploy (a crash, a node drained), it is refused, unless it has the setting: the deploy then goes on
+with the replicas that are left. `aronia doctor` warns of such a replica too.
 
 ## Technology choices
 

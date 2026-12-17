@@ -190,7 +190,7 @@ public sealed partial class DocsTests
     [Fact]
     public async Task Doctor_passes_on_what_sqlite_storage_found()
     {
-        Assert.SkipUnless(SqliteTestStorage.Selected, "Only SQLite storage has findings of its own.");
+        Assert.SkipUnless(SqliteTestStorage.Selected, "SQLite storage's own findings.");
         await using var host = await SampleHost.StartAsync(module: false);
         using var cli = new CliSession(host, Repo.PathOf("samples"));
         var findings = (await cli.RunAsync("doctor", "--env", "local")).Ok().Data!["findings"]!.AsArray();
@@ -200,6 +200,23 @@ public sealed partial class DocsTests
         Assert.Equal("ok", (string?)findings.Single(f => (string?)f!["check"] == "databaseFile")!["severity"]);
         // Nothing about a server's connections.
         Assert.DoesNotContain(findings, f => (string?)f!["check"] == "connections");
+    }
+
+    [Fact]
+    public async Task Doctor_warns_of_a_database_a_newer_version_upgraded()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Writes Postgres' record of its migrations; SQLite's finding is in Aronia.Sqlite.Tests (MigrationTests).");
+        await using var host = await SampleHost.StartAsync(module: false);
+        await using (var connection = new Npgsql.NpgsqlConnection(host.ConnectionString))
+        {
+            await connection.OpenAsync(TestContext.Current.CancellationToken);
+            await using var command = new Npgsql.NpgsqlCommand("INSERT INTO aronia.system_migrations (version, name) VALUES (9999, '9999_newer')", connection);
+            await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        var finding = (await cli.RunAsync("doctor", "--env", "local")).Ok().Data!["findings"]!.AsArray().Single(f => (string?)f!["check"] == "systemSchema")!;
+        Assert.Equal("warning", (string?)finding["severity"]);
+        Assert.Contains("9999_newer", (string?)finding["message"], StringComparison.Ordinal);
     }
 
     [Fact]

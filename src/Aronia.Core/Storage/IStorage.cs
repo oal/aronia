@@ -5,10 +5,16 @@ namespace Aronia.Storage;
 /// <summary>The storage provider (Aronia.Postgres). The domain core talks to storage only through these interfaces.</summary>
 public interface IStorage
 {
-    /// <summary>Applies the system schema's migrations, under a lock so that many replicas can start at once.</summary>
+    /// <summary>
+    /// Applies the system schema's migrations, under a lock so that many replicas can start at once. Asks <see cref="NewerDatabase"/>
+    /// about a database a newer version has upgraded, under that lock and before it writes anything.
+    /// </summary>
     ValueTask MigrateAsync(CancellationToken cancellationToken);
 
-    /// <summary>Whether the database has every system migration this build knows, without applying any.</summary>
+    /// <summary>
+    /// Whether the database has every system migration this build knows, without applying any. For a host that is starting: it
+    /// asks <see cref="NewerDatabase"/> as <see cref="MigrateAsync"/> does.
+    /// </summary>
     ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken);
 
     /// <summary>
@@ -1159,7 +1165,7 @@ public sealed record ConnectionBudget(int Operations, int Reads, int Other, int 
     public bool Exceeds => Operations + Reads + Other > ServerMax - Reserved;
 }
 
-/// <summary>A storage provider's own findings on its database (<c>sqlite</c>: backups, the file and where it is).</summary>
+/// <summary>A storage provider's own findings on its database (<c>sqlite</c>: backups, the file and where it is; either: a schema newer than the host's).</summary>
 public sealed record StorageStatus(string Provider, IReadOnlyList<StorageFinding> Findings);
 
 /// <summary>
