@@ -555,6 +555,11 @@ public static class QueryParser
     private static JsonNode? Coerce(QueryField field, JsonNode? value, string pointer)
     {
         var text = value is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        if (text?.Contains('\0', StringComparison.Ordinal) == true)
+        {
+            // Postgres text can't hold it, so nothing stored matches it.
+            throw BadValue(field, pointer, "text without the NUL character (U+0000)");
+        }
         if (field.System is { } system)
         {
             switch (system)
@@ -578,7 +583,8 @@ public static class QueryParser
                 // Any JSON number: parsed JSON, or a value a caller built (GraphQL's coerced Int is a 32-bit integer).
                 if (value is JsonValue n && n.GetValueKind() == System.Text.Json.JsonValueKind.Number)
                 {
-                    return value.DeepClone();
+                    return FitsStorage(value.ToJsonString()) ? value.DeepClone()
+                        : throw BadValue(field, pointer, $"a number with at most {MaxWholeDigits} digits before the decimal point and {MaxDecimals} after it");
                 }
                 return text is not null && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
                     ? JsonValue.Create(number)
@@ -595,7 +601,7 @@ public static class QueryParser
                     : value is JsonValue dv && dv.TryGetValue<decimal>(out var dd) ? JsonValue.Create(dd.ToString(CultureInfo.InvariantCulture)) : throw BadValue(field, pointer, "a decimal");
             case FieldKind.Ref or FieldKind.Refs or FieldKind.Asset:
             {
-                var idText = text ?? (value is JsonObject reference ? (string?)reference["id"] : null);
+                var idText = text ?? (value is JsonObject reference && reference["id"] is JsonValue given && given.TryGetValue<string>(out var inner) ? inner : null);
                 return idText is not null && Guid.TryParse(idText, out var refId) ? JsonValue.Create(refId.ToString()) : throw BadValue(field, pointer, "an entry id");
             }
             case FieldKind.Instant:
@@ -616,6 +622,34 @@ public static class QueryParser
             default:
                 return text is not null ? JsonValue.Create(text) : value?.DeepClone();
         }
+    }
+
+    /// <summary>The most digits Postgres's <c>numeric</c>, and so <c>jsonb</c>, holds on each side of the decimal point.</summary>
+    private const int MaxWholeDigits = 131072, MaxDecimals = 16383;
+
+    /// <summary>Whether Postgres can read a JSON number, judged by its digits and exponent as written: <c>1e400</c> fits, <c>1e131072</c> and <c>1e-16384</c> don't.</summary>
+    private static bool FitsStorage(ReadOnlySpan<char> number)
+    {
+        number = number.TrimStart('-');
+        var exponent = 0;
+        if (number.IndexOfAny('e', 'E') is >= 0 and var e)
+        {
+            // Postgres also refuses an exponent this large on a zero.
+            if (!int.TryParse(number[(e + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out exponent) || exponent is > int.MaxValue / 2 or < -(int.MaxValue / 2))
+            {
+                return false;
+            }
+            number = number[..e];
+        }
+        var point = number.IndexOf('.');
+        var whole = point < 0 ? number.Length : point;
+        if (number.Length - whole - (point < 0 ? 0 : 1) - exponent > MaxDecimals)
+        {
+            return false;
+        }
+        // Counted from the first digit that isn't 0: 0.001e3 has one digit before the point.
+        var first = number.IndexOfAnyExcept('0', '.');
+        return first < 0 || whole - first + (first > whole ? 1 : 0) + exponent <= MaxWholeDigits;
     }
 
     /// <summary>

@@ -258,6 +258,7 @@ public sealed class WebhookDocumentTests
         await Refused(new JsonObject { ["include"] = "document", ["types"] = new JsonArray("nope") }, "unknownType");
         await Refused(new JsonObject { ["include"] = "document", ["types"] = new JsonArray("article"), ["where"] = new JsonObject { ["heading"] = new JsonObject { ["eq"] = "x" } } }, "notFilterable");
         await Refused(new JsonObject { ["include"] = "document", ["where"] = new JsonObject { ["publishedOn"] = new JsonObject { ["eq"] = "2027-01-01" } } }, "notFilterable");
+        await Refused(new JsonObject { ["include"] = "document", ["types"] = new JsonArray("article"), ["where"] = new JsonObject { ["author"] = new JsonObject { ["id"] = 5 } } }, "badInput");
         await Refused(new JsonObject { ["include"] = "document", ["types"] = new JsonArray("article"), ["select"] = "nope" }, "badSelect");
 
         var ok = (string)(await host.Authoring.PostJson("webhooks", Hook(new JsonObject { ["include"] = "document", ["events"] = new JsonArray("entry.*"), ["types"] = new JsonArray("article") })))

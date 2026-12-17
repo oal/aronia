@@ -1046,7 +1046,9 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   field no such type has, or a sub-selection none of them accepts, is `badSelect`. A catch-all route can so select `heading,author{name}` whatever page it lands on.
 - **`where`** takes bracket syntax over REST and the same structure as JSON (for batch): a field maps to a value
   (equality) or to operators; `and`/`or` take lists, `not` an object. Content fields must be `[Filterable]` in every
-  queried type (a content-field filter needs `type`); values are typed by the field (`usage`/`badInput` otherwise).
+  queried type (a content-field filter needs `type`); values are typed by the field (`usage`/`badInput` otherwise). A text
+  holding U+0000, and a number with more than 131072 digits before the decimal point or 16383 after it, are `badInput`
+  too, on either storage: Postgres can't hold them.
   Operators by kind: text and slugs `eq ne in nin gt gte lt lte exists startsWith`; numbers, dates, times, instants and
   enums the same without `startsWith`; decimals and booleans `eq ne (in nin) exists`; references and assets
   `eq ne in nin exists` (by id); reference lists and lists `contains` (every value given) and `exists`. System fields:
