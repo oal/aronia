@@ -89,6 +89,84 @@ public sealed class WhereValueTests
     }
 
     [Fact]
+    public async Task Texts_are_compared_with_strings_only()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("a", "A", site: "main", extra: new JsonObject
+        {
+            ["summary"] = "5", ["alias"] = "5", ["keywords"] = new JsonArray("5"),
+        }));
+        var wheres = new Dictionary<string, JsonObject>();
+        string[] scalar = ["eq", "ne", "in", "nin", "gt", "gte", "lt", "lte", "startsWith", "match"];
+        foreach (var (field, operators) in new[] { ("summary", scalar), ("alias", scalar), ("keywords", ["contains"]) })
+        {
+            foreach (var op in operators)
+            {
+                foreach (var (kind, value) in new (string, JsonNode)[] { ("number", 5), ("boolean", true), ("object", new JsonObject { ["text"] = "5" }) })
+                {
+                    wheres[$"{field}-{op}-{kind}"] = new JsonObject { [field] = new JsonObject { [op] = value.DeepClone() } };
+                    if (op is "in" or "nin" or "contains")
+                    {
+                        wheres[$"{field}-{op}-{kind}-listed"] = new JsonObject { [field] = new JsonObject { [op] = new JsonArray("5", value.DeepClone()) } };
+                    }
+                }
+            }
+        }
+        wheres["summary-number"] = new JsonObject { ["summary"] = 5 };
+        var answers = await AskAsync(host, "landingPage", "main", wheres);
+        Assert.Equal(wheres.Keys.Select(key => $"{key}: badInput"), wheres.Keys.Select(key => $"{key}: {Found(answers[key]!, new Dictionary<string, string> { [id] = "found" })}"));
+
+        // Only the query with the bad value is refused, not its batch.
+        var mixed = await AskAsync(host, "landingPage", "main", new Dictionary<string, JsonObject>
+        {
+            ["bad"] = new() { ["summary"] = new JsonObject { ["startsWith"] = 5 } },
+            ["good"] = new() { ["summary"] = new JsonObject { ["startsWith"] = "5" } },
+        });
+        Assert.Equal("badInput", (string?)mixed["bad"]!["reason"]);
+        Assert.Equal("/where/summary/startsWith", (string?)mixed["bad"]!["errors"]![0]!["pointer"]);
+        Assert.Equal(id, (string?)mixed["good"]!["items"]![0]!["id"]);
+
+        // A URL's values are strings, whatever they look like; only an object isn't one.
+        Assert.Single((await host.Query.GetJson("entries?site=main&type=landingPage&where[summary][startsWith]=5")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray());
+        (await host.Query.GetJson("entries?site=main&type=landingPage&where[summary][startsWith][text]=5")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+
+        // GraphQL's own types refuse it before the engine does.
+        var graph = new GraphQL.GraphQLHarness(host);
+        foreach (var value in new[] { "5", "true", "{ text: \"5\" }" })
+        {
+            foreach (var where in new[] { $"summary: {{ startsWith: {value} }}", $"keywords: {{ contains: [{value}] }}" })
+            {
+                var answer = await graph.RunAsync($"{{ landingPages(first: 5, where: {{ {where} }}) {{ nodes {{ id }} }} }}");
+                Assert.Equal("usage", (string?)answer["errors"]![0]!["extensions"]!["code"]);
+            }
+        }
+        foreach (var value in new JsonNode[] { 5, true, new JsonObject { ["text"] = "5" } })
+        {
+            var answer = await graph.RunAsync("query ($text: String) { landingPages(first: 5, where: { summary: { startsWith: $text } }) { nodes { id } } }", new JsonObject { ["text"] = value });
+            Assert.Equal("badVariables", (string?)answer["errors"]![0]!["extensions"]!["reason"]);
+        }
+    }
+
+    [Fact]
+    public async Task A_null_beside_a_text_or_on_its_own_is_compared()
+    {
+        await using var host = await Hosts.StartAsync();
+        var names = new Dictionary<string, string>
+        {
+            [await Entries.CreateAndPublishAsync(host, Entries.LandingPage("a", "A", site: "main", extra: new JsonObject { ["summary"] = "5", ["keywords"] = new JsonArray("5") }))] = "five",
+        };
+        names[await Entries.CreateAndPublishAsync(host, Entries.LandingPage("b", "B", site: "main", parent: names.Keys.Single()))] = "bare";
+        var wheres = new Dictionary<string, JsonObject> { ["summary"] = new() { ["summary"] = null } };
+        foreach (var (field, op) in new[] { ("summary", "in"), ("summary", "nin"), ("keywords", "contains") })
+        {
+            wheres[op] = new JsonObject { [field] = new JsonObject { [op] = null } };
+            wheres[op + "-listed"] = new JsonObject { [field] = new JsonObject { [op] = new JsonArray("5", null) } };
+        }
+        var answers = await AskAsync(host, "landingPage", "main", wheres);
+        Assert.Equal("summary: , in: , in-listed: five, nin: bare five, nin-listed: bare, contains: , contains-listed: ", string.Join(", ", wheres.Keys.Select(key => $"{key}: {Found(answers[key]!, names)}")));
+    }
+
+    [Fact]
     public async Task Search_text_in_a_filter_reads_numbers_as_words_and_has_a_longest_length()
     {
         await using var host = await Hosts.StartAsync();
