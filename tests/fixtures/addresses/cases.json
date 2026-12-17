@@ -1,0 +1,89 @@
+{
+  "description": "Where a component's fields are addressed for editing on the page (docs/spec/07-frontend.md#visual-editing), run by Aronia.Core.Tests (AddressFixtureTests: the marks StegaMarker writes), Aronia.Razor.Tests (FixtureTests.Addresses: ViewOf.ScopeOf) and @aronia-cms/preview (addresses.test.ts: componentScope). in: the components around the field, the outermost first. Each is in a field of the one before (or of the entry) that holds a 'list' of components, 'one' component or 'richText', and has a key; sys names a shared component's own entry and the locale its document was read in. field: the field inside the innermost one. address: what names it. unmarked: the read doesn't say the shared entry's locale, so the engine writes no mark and the page's locale is used.",
+  "entry": { "id": "0b9f6a52-3c1e-4d7a-9f00-1c2d3e4f5a6b", "locale": "en" },
+  "cases": [
+    {
+      "name": "a field of the entry",
+      "in": [],
+      "field": "text",
+      "address": "0b9f6a52-3c1e-4d7a-9f00-1c2d3e4f5a6b:en:text"
+    },
+    {
+      "name": "a component of a list is addressed by its key",
+      "in": [{ "field": "list", "holds": "list", "key": "7Hq2" }],
+      "field": "text",
+      "address": "0b9f6a52-3c1e-4d7a-9f00-1c2d3e4f5a6b:en:list[k:7Hq2].text"
+    },
+    {
+      "name": "a field's only component is addressed without its key",
+      "in": [{ "field": "one", "holds": "one", "key": "b1" }],
+      "field": "text",
+      "address": "0b9f6a52-3c1e-4d7a-9f00-1c2d3e4f5a6b:en:one.text"
+    },
+    {
+      "name": "a component in rich text is addressed by its key",
+      "in": [{ "field": "body", "holds": "richText", "key": "q" }],
+      "field": "text",
+      "address": "0b9f6a52-3c1e-4d7a-9f00-1c2d3e4f5a6b:en:body[k:q].text"
+    },
+    {
+      "name": "a field of a plain object in a component",
+      "in": [{ "field": "one", "holds": "one", "key": "b1" }],
+      "field": "source.name",
+      "address": "0b9f6a52-3c1e-4d7a-9f00-1c2d3e4f5a6b:en:one.source.name"
+    },
+    {
+      "name": "a list in a list",
+      "in": [
+        { "field": "list", "holds": "list", "key": "cols" },
+        { "field": "list", "holds": "list", "key": "deep" }
+      ],
+      "field": "text",
+      "address": "0b9f6a52-3c1e-4d7a-9f00-1c2d3e4f5a6b:en:list[k:cols].list[k:deep].text"
+    },
+    {
+      "name": "a component in the rich text of a field's only component, in a list",
+      "in": [
+        { "field": "list", "holds": "list", "key": "a" },
+        { "field": "one", "holds": "one", "key": "b" },
+        { "field": "body", "holds": "richText", "key": "c" }
+      ],
+      "field": "text",
+      "address": "0b9f6a52-3c1e-4d7a-9f00-1c2d3e4f5a6b:en:list[k:a].one.body[k:c].text"
+    },
+    {
+      "name": "a shared component of a list is addressed in its own entry, in the locale it was read in",
+      "in": [{ "field": "list", "holds": "list", "key": "s", "sys": { "ref": "5d0c7a10-aaaa-4bbb-8ccc-0123456789ab", "locale": "nb" } }],
+      "field": "text",
+      "address": "5d0c7a10-aaaa-4bbb-8ccc-0123456789ab:nb:text"
+    },
+    {
+      "name": "a shared component that is a field's only one",
+      "in": [{ "field": "one", "holds": "one", "key": "s", "sys": { "ref": "5d0c7a10-aaaa-4bbb-8ccc-0123456789ab", "locale": "nb" } }],
+      "field": "text",
+      "address": "5d0c7a10-aaaa-4bbb-8ccc-0123456789ab:nb:text"
+    },
+    {
+      "name": "a shared component in rich text",
+      "in": [{ "field": "body", "holds": "richText", "key": "s", "sys": { "ref": "5d0c7a10-aaaa-4bbb-8ccc-0123456789ab", "locale": "nb" } }],
+      "field": "text",
+      "address": "5d0c7a10-aaaa-4bbb-8ccc-0123456789ab:nb:text"
+    },
+    {
+      "name": "a component in a shared one is addressed from the shared entry's root",
+      "in": [
+        { "field": "list", "holds": "list", "key": "s", "sys": { "ref": "5d0c7a10-aaaa-4bbb-8ccc-0123456789ab", "locale": "nb" } },
+        { "field": "list", "holds": "list", "key": "in" }
+      ],
+      "field": "text",
+      "address": "5d0c7a10-aaaa-4bbb-8ccc-0123456789ab:nb:list[k:in].text"
+    },
+    {
+      "name": "a shared component whose read doesn't say its locale",
+      "in": [{ "field": "list", "holds": "list", "key": "s", "sys": { "ref": "5d0c7a10-aaaa-4bbb-8ccc-0123456789ab" } }],
+      "field": "text",
+      "address": "5d0c7a10-aaaa-4bbb-8ccc-0123456789ab:en:text",
+      "unmarked": true
+    }
+  ]
+}

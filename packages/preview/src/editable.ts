@@ -1,5 +1,5 @@
 // Visual-editing attributes (docs/spec/07-frontend.md#visual-editing): `data-aronia="entryId:locale:path"`, with
-// component paths keyed by component key (`sections[k:7Hq2].headline`), so they survive reordering. They render only
+// the components of a list by their key (`sections[k:7Hq2].headline`), so they survive reordering. They render only
 // in preview; outside it the functions return an empty object, which costs nothing.
 
 /** What `editable` needs of an entry: its id, locale and fields. */
@@ -55,9 +55,35 @@ export function editableAttributes<E extends EditableEntry>(entry: E, path: Fiel
 }
 
 /**
- * The attributes for a field of a component in an entry (`sections[k:7Hq2].headline`), when `active`. A shared
- * component's fields are its own entry's: they are addressed there, from its root (`{ref}:{locale}:headline`), in the
- * locale its document was read in (the entry's when the read doesn't say).
+ * Where fields are addressed: an entry, the locale it was read in, and what their paths start with there (`""` at its root,
+ * `sections[k:7Hq2].` in an embedded component).
+ */
+export interface EditableScope {
+  entry: string;
+  locale: string;
+  prefix: string;
+}
+
+/** The scope of an entry's own fields. */
+export function entryScope(entry: { id: string; locale: string }): EditableScope {
+  return { entry: entry.id, locale: entry.locale, prefix: "" };
+}
+
+/**
+ * The scope of the fields of a component in `field` of what `scope` addresses, by the rule Aronia.Razor (`ViewOf.ScopeOf`)
+ * and the engine's marks follow (tests/fixtures/addresses). An embedded component is addressed at its place: with its
+ * `key` in a list or in rich text (`sections[k:7Hq2].`), without one (`null`) when it is the only one the field holds
+ * (`factBox.`). A shared one (`sys.ref`) is addressed in its own entry, from its root, in the locale its document was
+ * read in (the scope's when the read doesn't say).
+ */
+export function componentScope(scope: EditableScope, field: string, key: string | null, sys?: { ref: string | null; locale?: string }): EditableScope {
+  if (sys?.ref) return { entry: sys.ref, locale: sys.locale ?? scope.locale, prefix: "" };
+  return { ...scope, prefix: `${scope.prefix}${field}${key === null ? "" : `[k:${key}]`}.` };
+}
+
+/**
+ * The attributes for a field of a component in an entry, when `active`: `sections[k:7Hq2].headline` in a list,
+ * `factBox.title` in a field that holds one component, and a shared component's in its own entry (`componentScope`).
  */
 export function editableComponentAttributes<E extends EditableEntry, F extends ComponentField<E>, C extends ComponentIn<E, F> & EditableComponent>(
   entry: E,
@@ -67,7 +93,7 @@ export function editableComponentAttributes<E extends EditableEntry, F extends C
   active: boolean,
 ): EditableAttributes {
   if (!active) return {};
-  const shared = component.sys?.ref;
-  if (shared) return { "data-aronia": editableRef(shared, component.sys?.locale ?? entry.locale, path) };
-  return { "data-aronia": editableRef(entry.id, entry.locale, `${field}[k:${component.key}].${path}`) };
+  const inList = Array.isArray((entry.fields as Record<string, unknown>)[field]);
+  const scope = componentScope(entryScope(entry), field, inList ? component.key : null, component.sys);
+  return { "data-aronia": editableRef(scope.entry, scope.locale, scope.prefix + path) };
 }

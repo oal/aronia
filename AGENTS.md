@@ -308,6 +308,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `withoutMarks` in `packages/client/src/marks.ts` (the client can't import the preview package, which depends on it).
   A change to the mark's form or the clean rule is a change to all three and to `tests/fixtures/stega/cases.json`,
   which every suite runs (`StegaFixtureTests`, `stega.test.ts`, `marks.test.ts`).
+- Where a component's fields are addressed for editing on the page is written three times, on purpose: `StegaMarker` (the engine's
+  marks), `ViewOf.ScopeOf` (`Aronia.Razor`) and `componentScope` in `@aronia-cms/preview`'s `editable.ts`. A change to one is a
+  change to all three and to `tests/fixtures/addresses/cases.json`, which every suite runs (`AddressFixtureTests`,
+  `FixtureTests`, `addresses.test.ts`).
 - Markdown is parsed twice, on purpose: `fromMarkdown` in `@aronia-cms/richtext` and `Aronia.Content.Markdown` (server-side
   `{ "$markdown" }` input). A change to one is a change to both and to `tests/fixtures/richtext/markdown`, which both
   test suites run. Both must stay linear in their input: no recursion input can deepen past `MaxNesting`, no rescan

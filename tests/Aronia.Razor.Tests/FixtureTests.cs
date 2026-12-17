@@ -36,6 +36,27 @@ public sealed class FixtureTests
     };
 
     [Fact]
+    public void Addresses()
+    {
+        var fixture = Fixture("addresses/cases.json");
+        var entry = new EditScope(Guid.Parse((string)fixture["entry"]!["id"]!), (string)fixture["entry"]!["locale"]!, "");
+        var cases = fixture["cases"]!.AsArray();
+        Assert.NotEmpty(cases);
+        foreach (var c in cases)
+        {
+            var scope = entry;
+            foreach (var place in c!["in"]!.AsArray())
+            {
+                // A list and rich text give the component's key, a field's only component none, as ComponentList, RichTextView and ComponentItem do.
+                var key = (string)place!["holds"]! == "one" ? null : (string?)place["key"];
+                var shared = (string?)place["sys"]?["ref"] is { } id ? Guid.Parse(id) : (Guid?)null;
+                scope = ViewOf.ScopeOf(scope, (string)place["field"]!, key, shared, (string?)place["sys"]?["locale"])!;
+            }
+            Assert.True((string?)c["address"] == scope.Address((string)c["field"]!), $"{c["name"]}: {scope.Address((string)c["field"]!)}");
+        }
+    }
+
+    [Fact]
     public void Preview()
     {
         var cases = Fixture("preview/cases.json");

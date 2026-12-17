@@ -40,8 +40,8 @@ export {
   safeRedirectPath,
 } from "./server.js";
 export type { PreviewOptions, PreviewSession, RequestResolvers, RequestSite } from "./server.js";
-export { editableAttributes, editableComponentAttributes, editableRef, parseEditableRef } from "./editable.js";
-export type { ComponentField, ComponentIn, EditableAttributes, EditableComponent, EditableEntry, FieldPath } from "./editable.js";
+export { componentScope, editableAttributes, editableComponentAttributes, editableRef, entryScope, parseEditableRef } from "./editable.js";
+export type { ComponentField, ComponentIn, EditableAttributes, EditableComponent, EditableEntry, EditableScope, FieldPath } from "./editable.js";
 export { claimPreviewSlot, installSlotTransport, readSlotState, reloadPreview, withSlotParam, withoutSlotParam } from "./slot.js";
 export type { SlotState } from "./slot.js";
 export { PREVIEW_FEATURES, PREVIEW_PROTOCOL_VERSION, describeStack, holdRefreshes, mountPreviewOverlay, pathWithin, readHighlight, readOpened, readPatch, readPoint, startPreviewBridge } from "./bridge.js";
