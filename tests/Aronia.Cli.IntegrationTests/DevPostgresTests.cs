@@ -66,6 +66,8 @@ public sealed class DevPostgresTests : IAsyncLifetime
     {
         // A Postgres that answers on the port, with the same user and password: what the host must not be given.
         var taken = new NpgsqlConnectionStringBuilder((await AroniaPostgres.GetSharedAsync()).AdminConnectionString).Port;
+        // The image first (the shared server may run in another runtime), so the clock measures no download.
+        await RunAsync("pull", "docker.io/library/postgres:18");
         var clock = Stopwatch.StartNew();
 
         var problem = (await Assert.ThrowsAsync<CliProblemException>(() => DevCommand.StartPostgresAsync(_runtime, _name, taken, hostNetwork: true, create: true,

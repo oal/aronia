@@ -432,9 +432,10 @@ internal static class DevCommand
         }
         string[] ask = ["exec", name, "psql", "-U", "postgres", "-d", "aronia", "-p", hostNetwork ? portText : "5432", "-Atwc",
             "SELECT 'listening' WHERE current_setting('listen_addresses') <> ''"];
+        var answer = "";
         for (var i = 0; i < 120; i++)
         {
-            var (answered, answer) = await RunToEndAsync(runtime, ask, cancellationToken).ConfigureAwait(false);
+            (var answered, answer) = await RunToEndAsync(runtime, ask, cancellationToken).ConfigureAwait(false);
             if (answered == 0 && answer.StartsWith("listening", StringComparison.Ordinal))
             {
                 return;
@@ -447,7 +448,7 @@ internal static class DevCommand
             }
             await Task.Delay(500, cancellationToken).ConfigureAwait(false);
         }
-        throw new CliProblemException(new CliProblem("unavailable", "timeout", $"Postgres in {name} didn't become ready."));
+        throw new CliProblemException(new CliProblem("unavailable", "timeout", $"Postgres in {name} didn't become ready. Its last answer: {answer.Trim()}"));
     }
 
     private static async Task WaitForHostAsync(string baseUrl, Process host, CancellationToken cancellationToken)
