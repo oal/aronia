@@ -357,6 +357,11 @@ absolute on the site's origin; `noindex` in preview and for a site that isn't `i
   anything any of its loaders read changes), and a `private`/`no-store` `Cache-Control` set by any of them wins;
   `pathInput` checks a path sent over the wire. Server functions stay in app code (`createServerFn` is compiled by
   Start's plugin there), so a server function is one line around `loadPage`.
+  A failed read is thrown without the CMS's address, since Start writes a thrown error into the page's HTML: both log the
+  original on the server and throw an `AroniaError` with the same `status`, `code` and `reason` (and trace id and cache tags)
+  but no detail. A `RestrictedError` passes as it is, as do the app's own errors, except one that names the CMS's host or is
+  a failed `fetch`, which becomes a plain error. In development (`isDevelopment()`) the original is thrown, for the starters'
+  error pages to show.
 - `aroniaHandler({ revalidateSecret, cache, purge })` wraps the server entry's `fetch` (`src/server.ts`): the preview
   routes, the revalidate endpoint at `/__aronia/revalidate`, then the page cache for everything else (requests in
   preview bypass it). Without a `cache` option there is one in memory when a revalidate secret is configured, except in

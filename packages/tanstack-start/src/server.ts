@@ -5,6 +5,7 @@
 import { isNotFound, isRedirect, notFound, redirect } from "@tanstack/react-router";
 import { getRequestHeader, getRequestUrl, getResponseHeader, setResponseHeader, setResponseStatus } from "@tanstack/react-start/server";
 import {
+  AroniaError,
   ORIGIN_HEADER,
   createTagCache,
   createTagCollector,
@@ -88,11 +89,39 @@ function tagsOf(value: string | undefined): string[] {
 }
 
 /**
+ * The error a failed read throws, without the CMS's address: Start writes a thrown error into the page's HTML (and into
+ * a server function's answer), and the client's errors name the URL they asked for. The original goes to the server's
+ * log; the thrown one keeps its status, code and reason (and its trace id and cache tags). In development
+ * (`isDevelopment()`) it is the original, which the starters' error pages show there. What passes as it is: a restricted
+ * read (the CMS's own answer about the page, which the error page reads), the router's redirects and not-founds, and the
+ * app's own errors, unless one names the CMS's host or is a failed `fetch` (a TypeError with a cause).
+ */
+function withoutAddress(error: unknown, baseUrl: string): unknown {
+  if (isDevelopment() || isRestrictedError(error) || isRedirect(error) || isNotFound(error) || !(error instanceof Error)) return error;
+  const ours = isAroniaError(error);
+  if (!ours && !(error instanceof TypeError && error.cause !== undefined) && !error.message.includes(hostOf(baseUrl))) return error;
+  (globalThis as { console?: { error(...data: unknown[]): void } }).console?.error("Aronia: a read from the CMS failed.", error);
+  if (!ours) return new Error("A request failed on the server. Its log has the details.");
+  const { status, code, reason, traceId, cacheTags } = error;
+  const title = `The CMS couldn't answer (${reason === null ? code : `${code}: ${reason}`}). The server's log has the details.`;
+  return new AroniaError({ title, status, code, reason, detail: null, hint: null, fix: null, errors: [], ...(traceId === null ? {} : { traceId }) }, { cacheTags });
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host || url;
+  } catch {
+    return url;
+  }
+}
+
+/**
  * Runs server-side reads for the current request: the client is bound to the request's preview token (from the
  * HttpOnly cookie, checked with the CMS) and a tag collector, and the response gets the collected `Cache-Tag` header
  * (failures included, so a 404 is purged when the page appears) and `Cache-Control` (`private, no-store` in preview).
  * A page whose loaders call several server functions gets the union of their tags (the response's header is the
  * request's one collector), and a `private`/`no-store` Cache-Control set by any of them wins.
+ * A failed read is logged and thrown without the CMS's address (`withoutAddress`), except in development.
  */
 export async function withRequest<S extends SchemaShape, T>(
   cms: AroniaClient<S>,
@@ -104,7 +133,10 @@ export async function withRequest<S extends SchemaShape, T>(
   const slot = requestedPreviewSlot(request);
   // The selector cookie only for a load into a frame (a tab of the site's own isn't in a frame's preview).
   const selector = readsPreviewSelector(request);
-  const preview = await previewSessionOf(getRequestHeader("cookie"), { baseUrl: cmsUrl(options), slot, selector, ...(options.fetch ? { fetch: options.fetch } : {}) });
+  const baseUrl = cmsUrl(options);
+  const preview = await previewSessionOf(getRequestHeader("cookie"), { baseUrl, slot, selector, ...(options.fetch ? { fetch: options.fetch } : {}) }).catch((error: unknown) => {
+    throw withoutAddress(error, baseUrl);
+  });
   const tags = createTagCollector();
   const client = (preview ? cms.withToken(preview.token).withStega(previewWantsStega(preview.session, options.stega)) : cms.withVisitor(options.visitor ?? null)).withTags(tags);
   // An error (a 500, the CMS unavailable) is never cached for a year: only a page, a redirect or a not-found is (each
@@ -120,7 +152,7 @@ export async function withRequest<S extends SchemaShape, T>(
       setResponseStatus(error.status);
       setResponseHeader("Cache-Control", "private, no-store");
     }
-    throw error;
+    throw withoutAddress(error, baseUrl);
   } finally {
     const tagHeader = options.tagHeader ?? "Cache-Tag";
     const merged = [...new Set([...tagsOf(getResponseHeader(tagHeader)), ...tags.tags])];
