@@ -802,6 +802,9 @@ public interface IContentStore
     /// <summary>Replaces the routes a drafted tree page derived in its layer for the descendants it moves.</summary>
     ValueTask ReplaceDerivedDraftRoutesAsync(Guid layerId, Guid derivedFrom, IReadOnlyList<DraftRouteRow> routes, CancellationToken cancellationToken);
 
+    /// <summary>The drafted entries that derived a route for any of these entries, and the layers they did it in.</summary>
+    ValueTask<IReadOnlyList<(Guid Layer, Guid DerivedFrom)>> GetDerivingEntriesAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
     /// <summary>A layer's own mount path for a mount key, when the layer moves it.</summary>
     ValueTask<string?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken cancellationToken);
 
@@ -817,8 +820,8 @@ public interface IContentStore
     /// <summary>The layers (and sites) with a draft document of an entry of some types.</summary>
     ValueTask<IReadOnlyList<(Guid Layer, string Site)>> GetDraftedLayersAsync(IReadOnlyCollection<string> types, CancellationToken cancellationToken);
 
-    /// <summary>The pages a layer drafts under a parent (their draft documents' <c>sys.parent</c>).</summary>
-    ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(Guid layerId, Guid parentId, CancellationToken cancellationToken);
+    /// <summary>The pages a layer drafts under some parents (their draft documents' <c>sys.parent</c>), each with its parent there.</summary>
+    ValueTask<IReadOnlyList<(Guid Entry, Guid Parent)>> GetDraftedChildrenAsync(Guid layerId, IReadOnlyCollection<Guid> parentIds, CancellationToken cancellationToken);
 
     /// <summary>The pages any layer drafts under one of these parents.</summary>
     ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken cancellationToken);

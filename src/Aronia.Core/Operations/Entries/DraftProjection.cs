@@ -47,7 +47,7 @@ internal static class DraftProjection
         await ctx.Content.ReplaceDraftDocumentsAsync(layerId, entry.Id, documents, routes, loaded.Layer, source, ct).ConfigureAwait(false);
         if (site is not null && type.IsTreePage)
         {
-            await DeriveSubtreeAsync(ctx, layerId, loaded, site, routes, ct).ConfigureAwait(false);
+            await DeriveSubtreeAsync(ctx, layerId, entry.Id, site, routes, ct).ConfigureAwait(false);
         }
         if (site is not null && (type.IsTreePage || type.IsSingleton))
         {
@@ -170,7 +170,7 @@ internal static class DraftProjection
     private static bool IsOwn(DraftRouteRow route) => route.DerivedFrom is null && route.Kind == RouteRow.Canonical;
 
     /// <summary>Whether entries of a type give other pages a path prefix (a route pattern's reference segment points at it, such as a category's slug).</summary>
-    private static bool IsReferencePrefixSource(ContentSchema schema, ContentTypeSchema type) =>
+    internal static bool IsReferencePrefixSource(ContentSchema schema, ContentTypeSchema type) =>
         schema.Types.Any(t => t.Route?.Reference is { } reference && t.FindField(reference.Field!) is { } field && field.Targets.Contains(type.Key));
 
     /// <summary>
@@ -254,6 +254,7 @@ internal static class DraftProjection
     public static async ValueTask RefreshAsync(OperationContext ctx, IReadOnlyList<Guid> entryIds, CancellationToken ct)
     {
         var inputs = await ctx.Content.GetEntryInputsAsync([.. entryIds.Distinct()], ct).ConfigureAwait(false);
+        var deriving = await ctx.Content.GetDerivingEntriesAsync(entryIds, ct).ConfigureAwait(false);
         var mounts = await MountRefresh.StartAsync(ctx, [.. inputs.Values.Select(i => i.Entry)], ct).ConfigureAwait(false);
         foreach (var entryId in entryIds.Distinct())
         {
@@ -275,6 +276,7 @@ internal static class DraftProjection
             await ctx.Content.DeleteDraftDocumentsAsync(entryId, keep, ct).ConfigureAwait(false);
             mounts?.Keep(entryId, keep);
         }
+        await DeriveAgainAsync(ctx, deriving, ct).ConfigureAwait(false);
         await SyncMountsAsync(ctx, mounts, ct).ConfigureAwait(false);
     }
 
@@ -288,6 +290,7 @@ internal static class DraftProjection
         var changes = await ctx.Content.GetEntryChangesAsync(entryId, ct).ConfigureAwait(false);
         var layers = drafts.Select(d => d.ChangesetId).Concat(changes.Select(c => (Guid?)c.ChangesetId)).Distinct().ToList();
         var entry = await ctx.Content.GetEntryAsync(entryId, ct).ConfigureAwait(false);
+        var deriving = await ctx.Content.GetDerivingEntriesAsync([entryId], ct).ConfigureAwait(false);
         var mounts = entry is null ? null : await MountRefresh.StartAsync(ctx, [entry], ct).ConfigureAwait(false);
         var keep = new List<Guid>();
         foreach (var layer in layers)
@@ -302,7 +305,40 @@ internal static class DraftProjection
         }
         await ctx.Content.DeleteDraftDocumentsAsync(entryId, keep, ct).ConfigureAwait(false);
         mounts?.Keep(entryId, keep);
+        await DeriveAgainAsync(ctx, deriving, ct).ConfigureAwait(false);
         await SyncMountsAsync(ctx, mounts, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Refreshing a page removes the routes drafted entries above it derived for it in layers that don't draft the page
+    /// itself, and the page may have moved or gone in published state: those entries derive theirs again, from what they
+    /// draft (an entry whose draft is gone there has nothing to derive from).
+    /// </summary>
+    private static async ValueTask DeriveAgainAsync(OperationContext ctx, IReadOnlyList<(Guid Layer, Guid DerivedFrom)> deriving, CancellationToken ct)
+    {
+        if (deriving.Count == 0)
+        {
+            return;
+        }
+        // What was projected from them until now read their routes as they were.
+        ctx.ReprojectedChildren.Clear();
+        foreach (var (layer, id) in deriving)
+        {
+            if (!await ctx.Content.HasLayerDocumentAsync(layer, id, ct).ConfigureAwait(false) || await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false) is not { } entry ||
+                ctx.Schema.FindType(entry.Type) is not { } type)
+            {
+                continue;
+            }
+            if (type.IsTreePage && entry.SiteId is { } siteId && ctx.Schema.FindSite(siteId) is { } site)
+            {
+                var own = (await ctx.Content.GetDraftRoutesAsync(layer, id, ct).ConfigureAwait(false)).Where(IsOwn).ToList();
+                await DeriveSubtreeAsync(ctx, layer, id, site, own, ct).ConfigureAwait(false);
+            }
+            if (IsReferencePrefixSource(ctx.Schema, type))
+            {
+                await DeriveBelowReferenceAsync(ctx, layer, id, ct).ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>
@@ -472,10 +508,9 @@ internal static class DraftProjection
     /// published descendants without drafts there get routes derived from its layer path; drafted ones are projected
     /// again (and derive for their own subtrees). ADR 0013: a draft slug change recomputes that layer's subtree routes.
     /// </summary>
-    private static async ValueTask DeriveSubtreeAsync(OperationContext ctx, Guid layerId, LoadedEntry loaded, SiteDefinition site, IReadOnlyList<DraftRouteRow> own,
+    private static async ValueTask DeriveSubtreeAsync(OperationContext ctx, Guid layerId, Guid entryId, SiteDefinition site, IReadOnlyList<DraftRouteRow> own,
         CancellationToken ct)
     {
-        var entryId = loaded.Entry.Id;
         var derived = new List<DraftRouteRow>();
         var reproject = new List<Guid>();
         foreach (var route in own)
@@ -503,12 +538,13 @@ internal static class DraftProjection
                     RouteRow.Canonical, ctx.Now) { DerivedFrom = entryId });
             }
         }
-        // Pages the layer drafts under this one (created in the layer, or drafted there) whose own path in the layer isn't
-        // below this page's path there any more: projected again, so a parent renamed in the layer moves its drafted children.
-        foreach (var child in await ctx.Content.GetDraftedChildrenAsync(layerId, entryId, ct).ConfigureAwait(false))
+        // Pages the layer drafts under this one, or under one it moves (created in the layer, or drafted there), whose own path
+        // in the layer isn't below their parent's there any more: projected again, so a parent renamed in the layer moves them.
+        var parents = own.Concat(derived).ToLookup(r => r.EntryId);
+        foreach (var (child, parent) in await ctx.Content.GetDraftedChildrenAsync(layerId, [entryId, .. derived.Select(r => r.EntryId).Distinct()], ct).ConfigureAwait(false))
         {
             var childRoutes = await ctx.Content.GetDraftRoutesAsync(layerId, child, ct).ConfigureAwait(false);
-            if (own.Any(r => !childRoutes.Any(c => IsOwn(c) && c.Locale == r.Locale && c.Path.StartsWith(r.Path == "/" ? "/" : r.Path + "/", StringComparison.Ordinal)))
+            if (parents[parent].Any(r => !childRoutes.Any(c => IsOwn(c) && c.Locale == r.Locale && c.Path.StartsWith(r.Path == "/" ? "/" : r.Path + "/", StringComparison.Ordinal)))
                 && ctx.ReprojectedChildren.Add((layerId, child)))
             {
                 reproject.Add(child);

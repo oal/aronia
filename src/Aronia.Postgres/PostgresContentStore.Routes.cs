@@ -1016,6 +1016,10 @@ internal sealed partial class PostgresContentStore
         await InsertDraftRoutesAsync(routes, ct).ConfigureAwait(false);
     }
 
+    public async ValueTask<IReadOnlyList<(Guid Layer, Guid DerivedFrom)>> GetDerivingEntriesAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        await ListAsync("SELECT DISTINCT layer_id, derived_from FROM draft_routes WHERE entry_id = ANY($1) AND derived_from IS NOT NULL ORDER BY layer_id, derived_from",
+            r => (r.GetGuid(0), r.GetGuid(1)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+
     public async ValueTask<string?> GetDraftRouteAsync(Guid layerId, string siteId, string locale, Guid entryId, CancellationToken ct)
     {
         // An entry's own draft route wins over one a drafted ancestor derived for it.
@@ -1108,9 +1112,10 @@ internal sealed partial class PostgresContentStore
         await ListAsync("SELECT DISTINCT layer_id, site_id FROM draft_documents WHERE type = ANY($1) AND site_id IS NOT NULL ORDER BY layer_id, site_id",
             r => (r.GetGuid(0), r.GetString(1)), ct, Sql.TextArray(types)).ConfigureAwait(false);
 
-    public async ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(Guid layerId, Guid parentId, CancellationToken ct) =>
-        await ListAsync("SELECT DISTINCT entry_id FROM draft_documents WHERE layer_id = $1 AND doc -> 'sys' ->> 'parent' = $2::text AND NOT tombstone ORDER BY entry_id",
-            r => r.GetGuid(0), ct, Sql.Uuid(layerId), Sql.Uuid(parentId)).ConfigureAwait(false);
+    public async ValueTask<IReadOnlyList<(Guid Entry, Guid Parent)>> GetDraftedChildrenAsync(Guid layerId, IReadOnlyCollection<Guid> parentIds, CancellationToken ct) =>
+        await ListAsync("SELECT DISTINCT entry_id, (doc -> 'sys' ->> 'parent')::uuid FROM draft_documents " +
+            "WHERE layer_id = $1 AND doc -> 'sys' ->> 'parent' = ANY($2::text[]) AND NOT tombstone ORDER BY entry_id",
+            r => (r.GetGuid(0), r.GetGuid(1)), ct, Sql.Uuid(layerId), Sql.UuidArray(parentIds)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken ct) =>
         parentIds.Count == 0
