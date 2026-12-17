@@ -97,7 +97,7 @@ Nothing is published to a registry until these are settled; the code doesn't dec
 - **npm names: decided.** The scope is `@aronia-cms` and the npx wrapper is the unscoped `aronia-cms` (its command is
   `aronia`); the unscoped `aronia` package belongs to an unrelated project ([ADR 0028](../adr/0028-names.md)).
 - **NuGet names: decided (2026-12-08).** The `Aronia.*` ids (every package id was free); `.github/workflows/nuget.yml`
-  packs them at one version and pushes them with nuget.org's trusted publishing (no stored key). Reserving the
+  packs them and the npm packages at one version and publishes both with trusted publishing (no stored key), npm's first. Reserving the
   `Aronia.*` prefix is asked of nuget.org once the first packages are up.
 - **The other package names**: the Homebrew tap and the winget package id (`Aronia.Cli`).
 - **Code signing**: an Apple Developer ID with notarization for the macOS binary, and Windows signing (Azure Trusted
