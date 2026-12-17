@@ -734,7 +734,8 @@ address the admin was opened at where the two share it. `Aronia:Admin:PreviewUrl
 host names of their own, the preview trusts the admin's origin by `Aronia:Admin:Origin`, else `Aronia:Identity:Issuer`.
 
 **The starter** is `dotnet new aronia --frontend razor` ([11](11-dx-testing.md#project-template)): the templates, the layout and the
-styles are in the host's project, with no `web/` folder and no Node.
+styles are in the host's project, with no `web/` folder and no Node. `--starter blog` writes a finished blog the same way: lists with
+cursor paging, a search page, a feed and a component inside rich text, each in a file of its own to copy from.
 
 ### Visitors who sign in
 

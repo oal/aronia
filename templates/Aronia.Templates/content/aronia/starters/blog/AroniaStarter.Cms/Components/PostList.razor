@@ -1,0 +1,37 @@
+@* Posts as cards: in the newest-first lists, under "Read next" and on the search page. *@
+@inherits SiteComponent
+
+<div class="wrap posts">
+    @foreach (var (index, post) in Posts.Index())
+    {
+        var lead = Lead && index == 0;
+        <article class="post @(lead ? "lead" : null)">
+            @if (post.Entry.Hero is null)
+            {
+                <p class="no-image" @attributes="Edit(post, p => p.Summary)">@post.Entry.Summary</p>
+            }
+            else
+            {
+                @* Decorative here: the heading beside it is the link, and says what the post is. *@
+                <Picture Source="post.Entry.Hero" Preset="photo" Sizes="@(lead ? "(min-width: 72rem) 41rem, (min-width: 40rem) 60vw, 100vw" : "(min-width: 72rem) 22rem, (min-width: 40rem) 45vw, 100vw")" Alt="" Priority="lead" />
+            }
+            <div>
+                <p class="meta"><a href="@UrlOf(post.Entry.Category)">@post.Entry.Category.Title</a> · <PostDate Value="post.Entry.PublishedOn" /></p>
+                <h2 @attributes="Edit(post, p => p.Heading)"><a href="@UrlOf(post)">@post.Entry.Heading</a></h2>
+                @if (post.Entry.Hero is not null)
+                {
+                    <p class="muted" @attributes="Edit(post, p => p.Summary)">@post.Entry.Summary</p>
+                }
+            </div>
+        </article>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<EntryRead<Post>> Posts { get; set; } = [];
+
+    /// <summary>Whether the first post is shown larger.</summary>
+    [Parameter]
+    public bool Lead { get; set; }
+}

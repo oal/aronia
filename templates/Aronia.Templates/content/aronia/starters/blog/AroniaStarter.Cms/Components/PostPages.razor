@@ -1,0 +1,46 @@
+@* A query's posts, newest first, a page at a time: ?after= holds the cursor of the page before. Cursors stay right while posts are
+   published; one that isn't valid is the site's 404 page. *@
+@inherits SiteComponent
+
+@if (_page.Items.Count == 0)
+{
+    <p class="wrap muted empty">Nothing here yet.</p>
+}
+else
+{
+    <PostList Posts="_page.Items" Lead="IsLead" />
+    @if (_after is not null || _page.Next is not null)
+    {
+        <nav class="wrap row pager" aria-label="Pages">
+            @if (_after is not null)
+            {
+                <a href="@Request.HttpContext.Request.Path">Newest posts</a>
+            }
+            @if (_page.Next is not null)
+            {
+                <a class="next" href="?after=@Uri.EscapeDataString(_page.Next)">Older posts</a>
+            }
+        </nav>
+    }
+}
+
+@code {
+    private string? _after;
+    private EntryPage<Post> _page = new([], null);
+
+    /// <summary>Which posts: <c>Site.Query&lt;Post&gt;().Where(…)</c>.</summary>
+    [Parameter, EditorRequired]
+    public SiteQuery<Post> Query { get; set; } = null!;
+
+    /// <summary>Whether the newest post is shown larger, on the first page.</summary>
+    [Parameter]
+    public bool Lead { get; set; }
+
+    private bool IsLead => Lead && _after is null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _after = Request.HttpContext.Request.Query["after"];
+        _page = await Query.OrderByDescending(p => p.PublishedOn).After(_after).Take(IsLead ? 7 : 9).ToPageAsync();
+    }
+}

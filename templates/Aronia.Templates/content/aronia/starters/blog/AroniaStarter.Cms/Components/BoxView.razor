@@ -1,0 +1,7 @@
+@* The model's Box, where a post's text has one. Inheriting ComponentView<Box> is what makes this its view. *@
+@inherits ComponentView<Box>
+
+<aside class="box" aria-labelledby="box-@Key">
+    <h2 id="box-@Key" @attributes="Edit(b => b.Title)">@Value.Title</h2>
+    <RichTextView Value="Value.Text" Field="@nameof(Box.Text)" />
+</aside>
