@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -176,8 +177,13 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         if (!context.RequestServices.GetRequiredService<HostNames>().On(context).Site)
         {
             // The CMS's host name, where the site has another: the site's pages and their scripts never run on the admin's origin.
-            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            // Where it is the app's page for a failure, that failure stays what the caller is told.
+            var failure = context.Features.Get<IStatusCodeReExecuteFeature>()?.OriginalStatusCode
+                ?? (context.Features.Get<IExceptionHandlerFeature>() is null ? null : status >= StatusCodes.Status400BadRequest ? status : StatusCodes.Status500InternalServerError);
+            context.Response.StatusCode = failure ?? StatusCodes.Status404NotFound;
             context.Response.Headers.CacheControl = "no-store";
+            context.Response.Headers.Remove("ETag");
+            context.Response.ContentType = null;
             return;
         }
         // What the app puts in it is the app's to call cacheable: it sets Cache-Control itself, before or while it renders.

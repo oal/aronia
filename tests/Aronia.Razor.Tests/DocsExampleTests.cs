@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -141,8 +142,16 @@ public sealed partial class DocsExampleTests
         builder.AddAronia(cms => ExampleApp.Cms(TestDb.Use(cms, content.ConnectionString).AddContentModel<SiteModel>().AddSite<MainSite>().AddSite<HostsSite>()
             .UseNetVips().UseFileSystemBlobs(Path.Combine(Path.GetTempPath(), "aronia-razor-tests"))));
         await using var app = builder.Build();
+        // The app's own pages for failures.
+        app.UseExceptionHandler("/oops");
+        app.UseStatusCodePagesWithReExecute("/status/{0}");
+        app.UseRouting();
         app.MapAronia();
         ExampleApp.Endpoints(app);
+        app.Map("/oops", () => new SitePageResult<ContactPage>(statusCode: StatusCodes.Status500InternalServerError));
+        app.Map("/status/{code:int}", (int code) => new SitePageResult<ContactPage>(statusCode: code));
+        app.MapGet("/refused", () => Results.StatusCode(StatusCodes.Status401Unauthorized));
+        app.MapGet("/fails", string () => throw new InvalidOperationException("It fails."));
         app.MapGet("/latest", () => new SiteFragmentResult<MoreStories>());
         app.MapGet("/ping", () => "pong");
         await app.StartAsync(TestContext.Current.CancellationToken);
@@ -163,6 +172,12 @@ public sealed partial class DocsExampleTests
         {
             var there = await Get((admin ?? "https://www.example.com") + path);
             Assert.Equal((path, shared ? HttpStatusCode.OK : HttpStatusCode.NotFound, !shared), (path, there.Status, there.Text.Length == 0));
+        }
+        // The app's pages for failures leave the failure's status, whether they are shown or not.
+        foreach (var (path, status) in new[] { ("/refused", HttpStatusCode.Unauthorized), ("/fails", HttpStatusCode.InternalServerError) })
+        {
+            var failed = await Get((admin ?? "https://www.example.com") + path);
+            Assert.Equal((path, status, !shared), (path, failed.Status, failed.Text.Length == 0));
         }
         // Any other endpoint of the app's is the app's on every name.
         Assert.Equal((HttpStatusCode.OK, "pong"), await Get((admin ?? "https://www.example.com") + "/ping"));
