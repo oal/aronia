@@ -712,7 +712,9 @@ metadata.
   A publishing or destructive call without a confirm token runs its dry run, then asks the user through form
   elicitation when the host declares it, or returns `{ needsConfirmation, confirmToken, dryRun }`; the user can also
   publish the changeset themselves (CLI, Authoring API). A problem is a tool result with `isError` and its code,
-  reason, message, hint and fix. Server instructions are the rules below, the actor, the environment, what the token
+  reason, message, hint and fix. Arguments that aren't well-formed JSON by the API's rules ([06](06-api.md#authoring-api): half a
+  surrogate pair, a property given twice, bytes that aren't UTF-8) are `usage`/`badInput`, with the place as a JSON Pointer, before
+  any tool runs, SDK tools included; `aronia mcp` checks the first two (its input is decoded text by then). Server instructions are the rules below, the actor, the environment, what the token
   may do, and `Aronia:Mcp:Instructions`. `AddMcp(mcp => mcp.WithTools<T>())` adds SDK tool classes beside them (host
   code, not the executor). M8-B2 added `request_review` (`[McpTool]` on `changesets.requestReview`, in both servers): its
   result carries `approvalUrl` (the host's `/admin/changesets/{id}`) and, where the policy reserves a step for a person,

@@ -268,6 +268,9 @@ public sealed partial class McpToolset
     private static JsonObject Error(string code, string reason, string message, string? hint) =>
         new() { ["error"] = new JsonObject { ["code"] = code, ["reason"] = reason, ["message"] = message, ["hint"] = hint } };
 
+    /// <summary>A call refused before it reached its tool, in the same form as a problem the tool reports.</summary>
+    internal static CallToolResult BadInput(string message) => Result(Error(ProblemCode.Usage.WireName(), "badInput", message, null), isError: true);
+
     private static CallToolResult Result(JsonObject structured, bool isError) => new()
     {
         // The JSON once, as text: the tools declare no output schema, and a host that passes both to the model reads it twice.

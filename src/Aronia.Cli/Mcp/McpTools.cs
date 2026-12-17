@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Aronia.Cli.Codegen;
 using Aronia.Cli.Commands;
 using Aronia.Cli.Host;
+using Aronia.Cli.Json;
 using Aronia.Cli.Output;
 using Aronia.Cli.Skill;
 
@@ -162,6 +163,7 @@ internal sealed class McpTools
         var tool = _tools.FirstOrDefault(t => t.Name == name) ?? throw new McpToolNotFoundException($"There is no tool '{name}'.");
         try
         {
+            CheckArguments(args);
             var result = await tool.Call(args, cancellationToken).ConfigureAwait(false);
             if (name == "request_review" && (string?)result["review"]?["approvalPath"] is { } path)
             {
@@ -192,6 +194,18 @@ internal sealed class McpTools
         catch (Exception e) when (e is not OperationCanceledException)
         {
             return Result(new JsonObject { ["error"] = new JsonObject { ["code"] = "internal", ["reason"] = "unexpected", ["message"] = e.Message } }, isError: true);
+        }
+    }
+
+    private static void CheckArguments(JsonObject args)
+    {
+        try
+        {
+            RequestJson.Check(args);
+        }
+        catch (JsonException e)
+        {
+            throw new CliProblemException(new CliProblem("usage", "badInput", $"The arguments aren't valid JSON: {e.Message}"));
         }
     }
 

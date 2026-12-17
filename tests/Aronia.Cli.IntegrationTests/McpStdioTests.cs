@@ -231,6 +231,37 @@ public sealed class McpStdioTests
         Assert.Contains("\"opened\":false", approve.Out.Replace(" ", "", StringComparison.Ordinal), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Malformed_arguments_are_a_badInput_tool_error()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await SampleHost.StartAsync(listen: true);
+        var address = host.Address!.ToString().TrimEnd('/');
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        (await cli.RunAsync("login", "--env", address)).Ok();
+        File.WriteAllText(Path.Combine(cli.Home, "aronia.json"), new JsonObject { ["environments"] = new JsonObject { ["local"] = new JsonObject { ["url"] = address } } }.ToJsonString());
+        await using var mcp = McpProcess.Start(cli.Home, cli.ConfigDirectory);
+        await mcp.RequestAsync("initialize", new JsonObject { ["protocolVersion"] = "2025-11-25", ["capabilities"] = new JsonObject(), ["clientInfo"] = new JsonObject { ["name"] = "t", ["version"] = "1" } }, ct);
+
+        foreach (var (tool, arguments, problem) in new[]
+        {
+            ("find_entries", """{"q":"\ud800"}""", "The text at '/q' holds half of a surrogate pair."),
+            ("create_entry", """{"type":"article","fields":{"heading":"a","heading":"b"}}""", "The object at '/fields' has a property given twice."),
+            ("whoami", """{"a":{"\ud800":1}}""", "A property name in the object at '/a' holds half of a surrogate pair."),
+            ("describe_schema", """{"type":"article","type":"article"}""", "The object at the top level has a property given twice."),
+        })
+        {
+            var result = await mcp.ReadResponseAsync(await mcp.StartRawCallAsync(tool, arguments, ct), ct);
+            var text = (string)result["content"]![0]!["text"]!;
+            Assert.True((bool)result["isError"]!, $"{tool} {arguments}: {text}");
+            var error = JsonNode.Parse(text)!["error"]!;
+            Assert.Equal("usage", (string?)error["code"]);
+            Assert.Equal("badInput", (string?)error["reason"]);
+            Assert.Equal($"The arguments aren't valid JSON: {problem}", (string?)error["message"]);
+        }
+        Assert.Equal(0, await mcp.CloseAsync(ct));
+    }
+
     /// <summary>The aronia CLI's <c>mcp</c> command as a process, spoken to line by line.</summary>
     private sealed class McpProcess : IAsyncDisposable
     {
@@ -303,6 +334,14 @@ public sealed class McpStdioTests
             return id;
         }
 
+        /// <summary>Sends a tool call whose arguments are written as they are, malformed or not.</summary>
+        public async Task<int> StartRawCallAsync(string tool, string arguments, CancellationToken ct)
+        {
+            var id = ++_id;
+            await WriteLineAsync($$$"""{"jsonrpc":"2.0","id":{{{id}}},"method":"tools/call","params":{"name":"{{{tool}}}","arguments":{{{arguments}}}}}""", ct);
+            return id;
+        }
+
         /// <summary>Reads lines until the server sends a request with <paramref name="method"/>.</summary>
         public Task<JsonObject> ReadServerRequestAsync(string method, CancellationToken ct) => ReadUntilAsync(m => (string?)m["method"] == method, ct);
 
@@ -339,9 +378,11 @@ public sealed class McpStdioTests
 
         public Task NotifyAsync(string method, CancellationToken ct) => WriteAsync(new JsonObject { ["jsonrpc"] = "2.0", ["method"] = method }, ct);
 
-        private async Task WriteAsync(JsonObject message, CancellationToken ct)
+        private Task WriteAsync(JsonObject message, CancellationToken ct) => WriteLineAsync(message.ToJsonString(), ct);
+
+        private async Task WriteLineAsync(string line, CancellationToken ct)
         {
-            await _process.StandardInput.WriteLineAsync(message.ToJsonString().AsMemory(), ct);
+            await _process.StandardInput.WriteLineAsync(line.AsMemory(), ct);
             await _process.StandardInput.FlushAsync(ct);
         }
 

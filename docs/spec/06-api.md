@@ -687,8 +687,8 @@ default; `Kestrel:Limits:MaxRequestBodySize`), which bounds a rich-text document
 limit of its own, but a node limit per part ([Field patches](#field-patches)). A larger body is `usage`/`tooComplex` and a body the server can't read (shorter than its
 `Content-Length`) `usage`/`badInput`, never a 500 (found by the large-content harness). JSON that isn't
 well formed is `usage`/`badInput` too, for the whole request (a batch's or a GraphQL request's included), and so are bytes that aren't
-UTF-8, half a surrogate pair (`"\ud800"`) in a string or a name, and a property given twice in one object. Uploads stream past it to their
-kind's own limit.
+UTF-8, half a surrogate pair (`"\ud800"`) in a string or a name, and a property given twice in one object. A tool call's
+arguments are held to these rules by the MCP servers too ([08](08-agents.md#tools)). Uploads stream past it to their kind's own limit.
 
 ### Field patches
 
