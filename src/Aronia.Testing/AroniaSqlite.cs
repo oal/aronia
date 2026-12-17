@@ -73,6 +73,7 @@ public static class AroniaSqlite
             cms.UseSqlite(file);
             configure(cms);
         });
+        TestDatabase.PrepareTemplate(services);
         await using (var provider = services.BuildServiceProvider())
         {
             await provider.GetRequiredService<AroniaInitializer>().InitializeAsync(CancellationToken.None).ConfigureAwait(false);

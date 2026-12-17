@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Npgsql;
 using Microsoft.AspNetCore.DataProtection;
 using Aronia.AspNetCore;
+using Aronia.Blobs.S3;
 using Aronia.Postgres;
 using Aronia.Testing;
 using Aronia.TestModel;
@@ -56,6 +57,17 @@ public sealed class FreshDatabaseTests
             await using var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)", admin);
             await drop.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
         }
+    }
+
+    [Fact]
+    public async Task A_template_database_is_made_for_a_host_whose_blob_store_is_set_up_in_its_configuration()
+    {
+        var server = await AroniaPostgres.GetSharedAsync();
+        // A hash of its own, so this test makes the template instead of finding another test's.
+        var model = new ContentModel(TestModel.TestModel.Model.ManifestJson, "sha256:" + Guid.NewGuid().ToString("N"), TestModel.TestModel.Model.Types, TestModel.TestModel.Model.Sites);
+        await using var database = await server.CreateDatabaseAsync(model, cms => cms.AddContentModel<TestModel.TestModel>().AddSite<MainSite>().UseS3Blobs(),
+            TestContext.Current.CancellationToken);
+        Assert.StartsWith("aronia_test_", database.Name, StringComparison.Ordinal);
     }
 
     private sealed class Collecting(ConcurrentQueue<string> logged) : ILoggerProvider
