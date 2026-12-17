@@ -299,15 +299,31 @@ public sealed class WebhookFieldRuleTests
     {
         await using var receiver = await FakeReceiver.StartAsync();
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var (author, top) = await Entries.DocsRootAsync(host);
+        var inside = Entries.Article("inside", "Inside", author, parent: top);
+        inside["visibility"] = new JsonArray("members");
+        var linked = await Entries.CreateAndPublishAsync(host, inside);
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
         var webhook = await PublicWebhookAsync(host.Authoring, receiver.Url());
         host.Clock.Advance(TimeSpan.FromSeconds(1));
-        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
         var (open, closed) = (await TagAsync(host, "Hiking"), await TagAsync(host, "Members corner"));
-        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("root", "Root", author, extra: new JsonObject { ["tags"] = new JsonArray(open, closed) }));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("page", "Root", author, parent: top, extra: new JsonObject
+        {
+            ["tags"] = new JsonArray(open, closed),
+            ["body"] = Json($$"""
+                { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [
+                  { "type": "text", "text": "Read more", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "{{linked}}" } } } ] } ] } ] }
+                """),
+        }));
         await BodiesAsync(host, host.Authoring, webhook, 1);
+        static JsonNode? Link(JsonNode data) => data["document"]!["body"]!["fields"]!["body"]!["content"]![0]!["content"]![0]!["marks"]![0]!["attrs"];
 
         receiver.Status = 500;
         var first = await SentAsync(host, receiver);
+        // A first send to an unchanged webhook is what dispatch stored: a rich-text link to an entry the public doesn't read included.
+        var dispatched = (await host.Authoring.GetJson($"webhooks/{webhook}/deliveries?payloads=true")).Expect(HttpStatusCode.OK).Json["items"]![0]!["payload"]!["data"]!;
+        Assert.True(JsonNode.DeepEquals(dispatched["document"], first["document"]), first["document"]!.ToJsonString());
+        Assert.Equal(linked, (string?)Link(first)!["ref"]!["id"]);
         Assert.Equal(["Hiking", "Members corner"], first["document"]!["body"]!["fields"]!["tags"]!.AsArray().Select(t => (string?)t!["fields"]!["label"]));
         Assert.NotNull(first["payload"]);
 
@@ -318,6 +334,7 @@ public sealed class WebhookFieldRuleTests
         var fields = retried["document"]!["body"]!["fields"]!.AsObject();
         Assert.Equal("Root", (string?)fields["heading"]);
         Assert.Equal([open], fields["tags"]!.AsArray().Select(t => (string?)t!["id"]));
+        Assert.True(JsonNode.DeepEquals(Link(dispatched), Link(retried)), Link(retried)?.ToJsonString());
         Assert.DoesNotContain("corner", retried.ToJsonString(), StringComparison.Ordinal);
 
         // Sent again by hand, once the article itself is for members only: ids only, as at dispatch.
@@ -339,6 +356,66 @@ public sealed class WebhookFieldRuleTests
 
         static async Task<string> TagAsync(AroniaTestHost host, string label) =>
             await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = label } });
+    }
+
+    [Fact]
+    public async Task A_send_whose_select_no_longer_fits_the_model_goes_without_its_document_and_the_webhook_says_why()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, Skip);
+        await using var receiver = await FakeReceiver.StartAsync();
+        await using var first = await AroniaTestHost.StartAsync<Versioned>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var webhook = await WebhookAsync(first.Authoring, "article", "heading,summary", receiver.Url());
+        first.Clock.Advance(TimeSpan.FromSeconds(1));
+        var author = await Entries.CreateAndPublishAsync(first, Entries.Author("Kari"));
+        await Entries.CreateAndPublishAsync(first, Entries.Article("root", "Root", author, extra: new JsonObject { ["summary"] = "Short" }));
+        await BodiesAsync(first, first.Authoring, webhook, 1);
+        receiver.Status = 500;
+        Assert.Equal("Short", (string?)(await SentAsync(first, receiver))["document"]!["body"]!["fields"]!["summary"]);
+        Assert.Null((await first.Authoring.GetJson($"webhooks/{webhook}")).Expect(HttpStatusCode.OK).Json["documentWarning"]);
+
+        await using var host = await Versioned.StartAsync(first, "sha256:pruned", manifest => Fields(manifest, "article").Remove(Field(manifest, "article", "summary")));
+        (await host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+        host.Clock.Advance(TimeSpan.FromMinutes(2));
+        var retried = await SentAsync(host, receiver);
+        Assert.Null(retried["document"]);
+        Assert.Equal(WebhookDocuments.Withheld, (string?)retried["documentReason"]);
+        Assert.Contains("no longer fits the model", (string?)(await host.Authoring.GetJson($"webhooks/{webhook}")).Expect(HttpStatusCode.OK).Json["documentWarning"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void What_a_public_webhook_leaves_out_of_a_document_keeps_its_shape()
+    {
+        var (hidden, shown) = (Guid.NewGuid().ToString(), Guid.NewGuid().ToString());
+        var body = Json($$"""
+            {
+              "id": "{{shown}}", "type": "landingPage", "sys": { "title": "Home" },
+              "fields": {
+                "sys": 5, "kind": "internal", "ref": 7, "attrs": "plain",
+                "author": { "id": "{{hidden}}", "type": "author", "sys": { "title": "Kari", "url": null } },
+                "cta": { "kind": "internal", "ref": { "id": "{{hidden}}", "type": "article", "sys": { "title": "Inside" } }, "url": "/inside" },
+                "sections": [ { "key": "s1", "type": "hero", "sys": { "ref": "{{hidden}}" }, "fields": {} }, { "key": "s2", "type": "hero", "sys": { "ref": null }, "fields": {} } ],
+                "content": { "type": "doc", "content": [
+                  { "type": "component", "attrs": { "componentType": "hero", "ref": "{{hidden}}", "sys": { "ref": "{{hidden}}" }, "fields": { "headline": "Shared" } } },
+                  { "type": "paragraph", "content": [ { "type": "text", "text": "Read more", "marks": [
+                    { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "{{hidden}}", "type": "article", "sys": { "title": "Inside", "url": "/inside", "locale": "en" } } } } ] } ] } ] }
+              }
+            }
+            """);
+        var found = new HashSet<Guid>();
+        WebhookDocumentReader.Entries(body, found);
+        Assert.Equal(new[] { hidden, shown }.Order(), found.Select(g => g.ToString()).Order());
+
+        Assert.False(WebhookDocumentReader.LeaveOut(body, id => id.ToString() == hidden));
+        var fields = body["fields"]!;
+        Assert.Equal(5, (int)fields["sys"]!);
+        Assert.Null(fields["author"]);
+        Assert.Null(fields["cta"]);
+        Assert.Equal(["s2"], fields["sections"]!.AsArray().Select(s => (string?)s!["key"]));
+        var content = fields["content"]!["content"]!.AsArray();
+        Assert.Equal("paragraph", (string?)Assert.Single(content)!["type"]);
+        var link = content[0]!["content"]![0]!["marks"]![0]!["attrs"]!["ref"]!;
+        Assert.Equal(hidden, (string?)link["id"]);
+        Assert.Equal("""{"title":null,"url":null,"locale":null}""", link["sys"]!.ToJsonString());
     }
 
     [Fact]

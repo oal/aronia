@@ -631,7 +631,8 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
     /// are read once per webhook, the visibilities once for the claim. The stored payload keeps what is left out when sent;
     /// a document withheld for its reader is gone from it.
     /// </summary>
-    public async ValueTask<IReadOnlyList<DeliveryRow>> AsReadNowAsync(IStorageSession session, IReadOnlyDictionary<Guid, WebhookRow> webhooks, IReadOnlyList<DeliveryRow> claimed, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<DeliveryRow>> AsReadNowAsync(IStorageSession session, IReadOnlyDictionary<Guid, WebhookRow> webhooks, IReadOnlyList<DeliveryRow> claimed,
+        DateTimeOffset now, CancellationToken ct)
     {
         var view = engine.View;
         bool ForThePublic(DeliveryRow d) => webhooks.TryGetValue(d.WebhookId, out var w) && w.Visibility == WebhookDocuments.Public;
@@ -642,7 +643,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
             {
                 ids.Add(entry);
             }
-            Entries(delivery.Payload["data"]?["document"]?["body"], ids);
+            Entries(At(At(delivery.Payload["data"], "document"), "body"), ids);
         }
         var visibilities = ids.Count == 0 ? new Dictionary<Guid, string>() : await session.Content.GetEffectiveVisibilitiesAsync(ids, ct).ConfigureAwait(false);
         // The entry an event is about is public only when known to be, as at dispatch; what a document holds goes only when
@@ -652,6 +653,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         var publicGates = new[] { view.Schema, view.StoredSchema }.Distinct().Select(s => new DocumentGate(s, null, publicOnly: true)).Where(g => !g.IsOpen).ToList();
 
         var readers = new Dictionary<Guid, (bool Reads, IReadOnlyList<DocumentGate> Gates)>();
+        var warnings = new Dictionary<Guid, string?>();
         var result = new List<DeliveryRow>(claimed.Count);
         foreach (var claim in claimed)
         {
@@ -668,32 +670,34 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
                 if (EntryOfDelivery(delivery) is { } entry && !Public(entry))
                 {
                     // As at dispatch: ids only, the entry's visibility kept, so the receiver can drop it.
-                    data["payload"] = null;
-                    data["cacheTags"] = new JsonArray();
-                    data["visibility"] = visibilities.TryGetValue(entry, out var now)
-                        ? new JsonArray([.. Content.VisibilityRule.Parse(now).Requirements.Select(r => (JsonNode)new JsonArray([.. r.Select(n => (JsonNode)n)]))])
+                    data["visibility"] = visibilities.TryGetValue(entry, out var stored)
+                        ? new JsonArray([.. Content.VisibilityRule.Parse(stored).Requirements.Select(r => (JsonNode)new JsonArray([.. r.Select(n => (JsonNode)n)]))])
                         : null;
-                    data["document"] = null;
-                    data["documentReason"] = WebhookDocuments.Withheld;
+                    IdsOnly(data);
                 }
-                else if (data["document"]?["body"] is JsonObject body)
+                else if (At(data["document"], "body") is JsonObject body && !Shaped(data, () =>
                 {
                     LeaveOut(body, Hidden);
                     foreach (var gate in publicGates)
                     {
                         WebhookDocuments.Strip(body, gate);
                     }
+                }))
+                {
+                    IdsOnly(data);
                 }
                 delivery = delivery with { Payload = payload };
             }
-            if (delivery.Payload["data"]?["document"] is not JsonObject)
+            if (At(delivery.Payload["data"], "document") is not JsonObject)
             {
                 result.Add(delivery);
                 continue;
             }
             if (!readers.TryGetValue(webhook.Id, out var reader))
             {
-                var actor = (await ReaderAsync(session, view.ReadSchema, webhook, ct).ConfigureAwait(false)).Actor;
+                var state = await ReaderAsync(session, view.ReadSchema, webhook, ct).ConfigureAwait(false);
+                var actor = state.Actor;
+                warnings[webhook.Id] = state.Warning;
                 readers[webhook.Id] = reader = (actor is not null, actor is null ? [] : [.. WebhookDocuments.GatesOf(view, actor).Where(g => !g.IsOpen)]);
             }
             if (!reader.Reads)
@@ -705,22 +709,58 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
             if (reader.Gates.Count > 0)
             {
                 var payload = delivery == claim ? (JsonObject)delivery.Payload.DeepClone() : delivery.Payload;
-                foreach (var gate in reader.Gates)
+                var data = (JsonObject)payload["data"]!;
+                if (!Shaped(data, () =>
                 {
-                    WebhookDocuments.Strip(payload["data"]!["document"]!["body"], gate);
+                    foreach (var gate in reader.Gates)
+                    {
+                        WebhookDocuments.Strip(At(data["document"], "body"), gate);
+                    }
+                }))
+                {
+                    IdsOnly(data);
                 }
                 delivery = delivery with { Payload = payload };
             }
             result.Add(delivery);
         }
+        if (warnings.Count > 0)
+        {
+            // As at dispatch: the webhook shows why its documents are withheld (a where or select that no longer fits the model,
+            // a reader who can't read), or that nothing is wrong any more.
+            await session.Platform.SetWebhookDocumentWarningsAsync(warnings, now, ct).ConfigureAwait(false);
+        }
         return result;
+
+        // A document that can't be shaped goes out withheld, never held back: a claim that threw would stop the sender on it.
+        static bool Shaped(JsonObject data, Action shape)
+        {
+            try
+            {
+                shape();
+                return true;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                return false;
+            }
+        }
+
+        // Ids only, as dispatch sends what it doesn't send a document of.
+        static void IdsOnly(JsonObject data)
+        {
+            data["payload"] = null;
+            data["cacheTags"] = new JsonArray();
+            data["document"] = null;
+            data["documentReason"] = WebhookDocuments.Withheld;
+        }
 
         // A withheld document, beside what the public webhook's reshaping left out of the rest.
         static JsonObject Withheld(JsonObject stored, JsonObject sent)
         {
             var payload = (JsonObject)sent.DeepClone();
-            payload["data"]!["document"] = stored["data"]?["document"]?.DeepClone();
-            payload["data"]!["documentReason"] = stored["data"]?["documentReason"]?.DeepClone();
+            payload["data"]!["document"] = At(stored["data"], "document")?.DeepClone();
+            payload["data"]!["documentReason"] = At(stored["data"], "documentReason")?.DeepClone();
             return payload;
         }
     }
@@ -728,12 +768,18 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
     /// <summary>The entry an entry event's delivery is about.</summary>
     private static Guid? EntryOfDelivery(DeliveryRow delivery) =>
         EventCatalog.IsEntryEvent(delivery.Type) && delivery.Payload["data"] is JsonObject data &&
-        (Id(data["entryId"]) ?? Id(data["payload"]?["entry"])) is { } id ? id : null;
+        (Id(data["entryId"]) ?? Id(At(data["payload"], "entry"))) is { } id ? id : null;
+
+    /// <summary>A property of an object, and null for anything else (a value where an object was expected never throws).</summary>
+    private static JsonNode? At(JsonNode? node, string key) => node is JsonObject o ? o[key] : null;
+
+    /// <summary>The shared entry a component holds: a list's item (<c>sys.ref</c>) or a rich-text node's attrs (<c>attrs.sys.ref</c>).</summary>
+    private static Guid? SharedOf(JsonObject o) => Id(At(At(o, "sys"), "ref")) ?? Id(At(At(At(o, "attrs"), "sys"), "ref"));
 
     private static Guid? Id(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var text) && Guid.TryParse(text, out var id) ? id : null;
 
     /// <summary>The entries a document holds: references' stubs, expanded documents, internal links and shared components.</summary>
-    private static void Entries(JsonNode? node, HashSet<Guid> ids)
+    internal static void Entries(JsonNode? node, HashSet<Guid> ids)
     {
         switch (node)
         {
@@ -742,7 +788,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
                 {
                     ids.Add(id);
                 }
-                if (Id(o["sys"]?["ref"]) is { } shared)
+                if (SharedOf(o) is { } shared)
                 {
                     ids.Add(shared);
                 }
@@ -765,31 +811,33 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
     /// see it: a stub, an expanded document, a field's internal link and a shared component go (null, or out of their list); a
     /// rich-text link keeps its target's id without its title and URL. Returns whether <paramref name="node"/> itself goes.
     /// </summary>
-    private static bool LeaveOut(JsonNode? node, Func<Guid, bool> hidden)
+    internal static bool LeaveOut(JsonNode? node, Func<Guid, bool> hidden)
     {
         switch (node)
         {
             case JsonObject o:
-                if (Id(o["id"]) is { } id && hidden(id))
+                if (o["kind"] is JsonValue kind && kind.TryGetValue<string>(out var text) && text == "internal" && o["ref"] is JsonObject target && Id(target["id"]) is { } linked && hidden(linked))
                 {
-                    if (o.ContainsKey("type"))
+                    if (o.ContainsKey("url"))
                     {
-                        return true;
+                        return true; // a field's internal link
                     }
-                    if (o["sys"] is JsonObject sys)
+                    // A rich-text link mark: the link stays (its ref is required), without its target's title and URL.
+                    if (target["sys"] is JsonObject linkSys)
                     {
-                        sys["title"] = null;
-                        sys["url"] = null;
-                        sys["locale"] = null;
+                        linkSys["title"] = null;
+                        linkSys["url"] = null;
+                        linkSys["locale"] = null;
                     }
+                    return false;
                 }
-                if (Id(o["sys"]?["ref"]) is { } shared && hidden(shared))
+                if (Id(o["id"]) is { } id && o.ContainsKey("type") && hidden(id))
                 {
-                    return true;
+                    return true; // a stub or an expanded document
                 }
-                if (o["ref"] is JsonObject target && o.ContainsKey("url") && Id(target["id"]) is { } linked && hidden(linked))
+                if (SharedOf(o) is { } shared && hidden(shared))
                 {
-                    return true; // a field's internal link
+                    return true; // a shared component: out of its list, or a rich-text block out of the document's content
                 }
                 foreach (var (key, child) in o.ToList())
                 {

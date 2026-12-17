@@ -309,8 +309,10 @@ time, with the entries' effective visibilities read once for the claimed deliver
 an entry that isn't public any more goes out with ids only (`documentWithheld`, its `visibility` as it is then), and a document
 goes without the fields whose visibility leaves the public out in the model the host runs or the applied one, and without what
 it holds of entries the public doesn't read (a reference's stub or expanded document and a field's internal link are `null` or
-left out of their list, a shared component is left out, a rich-text link keeps its target's id without its title and URL). The
-stored delivery keeps what dispatch made.
+left out of their list, a shared component is left out of its list and a rich-text one out of the document's content, a rich-text
+link keeps its target's id without its title and URL). The stored delivery keeps what dispatch made. A webhook's `documentWarning`
+is set at a send as at dispatch (a `where` or `select` that no longer fits the model, a reader who can't read), and a document
+that can't be shaped at a send goes out withheld (`documentWithheld`, ids only) rather than holding the sender on its claim.
 Without it a webhook reads every field, `Visibility.Nobody` ones included.
 
 ## Jobs

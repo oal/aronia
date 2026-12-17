@@ -395,7 +395,7 @@ public sealed partial class WebhookSender : IDisposable
                 }
                 if (_documents is not null)
                 {
-                    claimed = await _documents.AsReadNowAsync(session, webhooks, claimed, cancellationToken).ConfigureAwait(false);
+                    claimed = await _documents.AsReadNowAsync(session, webhooks, claimed, now, cancellationToken).ConfigureAwait(false);
                 }
                 await session.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
