@@ -148,6 +148,15 @@ internal abstract class SqliteStoreBase(SqliteSession session)
         return changed;
     }
 
+    /// <summary>A write that is left out while someone else writes, so that a read that comes with it never waits: what it notes is noted the next time.</summary>
+    protected async ValueTask ExecuteIfFreeAsync(string sql, CancellationToken ct, params SqliteParameter[] parameters)
+    {
+        if (await session.TryBecomeWriterAsync(ct).ConfigureAwait(false))
+        {
+            await ExecuteAsync(sql, ct, parameters).ConfigureAwait(false);
+        }
+    }
+
     protected async ValueTask WriteAsync(string sql, CancellationToken ct, params SqliteParameter[] parameters) =>
         await ExecuteAsync(sql, ct, parameters).ConfigureAwait(false);
 

@@ -14,9 +14,18 @@ namespace Aronia.Sqlite;
 /// </summary>
 internal sealed class SqliteDb : IDisposable
 {
+    /// <summary>
+    /// How much SQL a connection keeps prepared, and the longest statement it keeps. A prepared statement takes ten times its text and more, and every shape of
+    /// a filter is a statement of its own: without a limit on the text, anyone who may ask a question could fill the host's memory.
+    /// </summary>
+    public const int MaxKept = 128 * 1024, MaxKeptEach = 16 * 1024;
+
     private const int MaxStatements = 200;
     private readonly SqliteConnection _connection;
     private readonly Dictionary<string, SqliteCommand> _statements = new(StringComparer.Ordinal);
+
+    /// <summary>The length of the SQL kept prepared.</summary>
+    public int Kept { get; private set; }
 
     /// <summary>Whether this connection has the temporary tables a preview stack is read through (<see cref="PreviewStack"/>).</summary>
     public bool HasStackTables { get; set; }
@@ -35,7 +44,7 @@ internal sealed class SqliteDb : IDisposable
         try
         {
             _connection.Open();
-            Register(_connection, ThrowIfOver);
+            Register(_connection, InterruptIfOver);
             Run("""
                 PRAGMA foreign_keys = ON;
                 PRAGMA trusted_schema = OFF;
@@ -101,7 +110,16 @@ internal sealed class SqliteDb : IDisposable
         if (_limits is { Over: true } limits)
         {
             limits.Cancelled.ThrowIfCancellationRequested();
-            throw new SqliteException("The read took longer than it may.", SQLitePCL.raw.SQLITE_INTERRUPT);
+            InterruptIfOver();
+        }
+    }
+
+    /// <summary>The same inside a function SQLite calls, which hands on only its own exceptions with their code: <c>List</c> tells the caller who left.</summary>
+    private void InterruptIfOver()
+    {
+        if (_limits is { Over: true })
+        {
+            throw new SqliteException("The read took longer than it may, or nobody waits for it.", SQLitePCL.raw.SQLITE_INTERRUPT);
         }
     }
 
@@ -211,7 +229,11 @@ internal sealed class SqliteDb : IDisposable
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Statements are the provider's own; values are parameters.")]
     private SqliteCommand Take(string sql, SqliteParameter[] parameters)
     {
-        if (!_statements.Remove(sql, out var command))
+        if (_statements.Remove(sql, out var command))
+        {
+            Kept -= sql.Length;
+        }
+        else
         {
             command = _connection.CreateCommand();
             command.CommandText = sql;
@@ -227,15 +249,25 @@ internal sealed class SqliteDb : IDisposable
     private void Keep(string sql, SqliteCommand command)
     {
         command.Parameters.Clear();
-        if (_statements.Count >= MaxStatements)
+        if (sql.Length > MaxKeptEach)
+        {
+            command.Dispose();
+            return;
+        }
+        if (_statements.Count >= MaxStatements || Kept + sql.Length > MaxKept)
         {
             foreach (var old in _statements.Values)
             {
                 old.Dispose();
             }
             _statements.Clear();
+            Kept = 0;
         }
-        if (!_statements.TryAdd(sql, command))
+        if (_statements.TryAdd(sql, command))
+        {
+            Kept += sql.Length;
+        }
+        else
         {
             command.Dispose();
         }

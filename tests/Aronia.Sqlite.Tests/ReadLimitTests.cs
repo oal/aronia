@@ -159,4 +159,53 @@ public sealed class ReadLimitTests
         }
         Assert.Equal(0, await host.CountAsync("test_rows"));
     }
+
+    [Fact]
+    public async Task A_caller_that_leaves_while_a_text_is_read_is_no_error_of_the_databases()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        using var db = host.Services.GetRequiredService<SqliteStorage>().Connections.Connect();
+        using var gone = new CancellationTokenSource();
+        var text = string.Join(' ', Enumerable.Range(0, 20_000).Select(i => "word" + i));
+        using (db.Limit(null, gone.Token))
+        {
+            gone.CancelAfter(100);
+            Assert.ThrowsAny<OperationCanceledException>(() => db.List(
+                "WITH n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000) SELECT count(*) FROM n WHERE text_matches($1 || i, 'english', 'absent')", r => r.GetInt64(0), Sql.Text(text)));
+        }
+    }
+
+    /// <summary>Anyone may ask with filters of any shape, and each is a statement of its own.</summary>
+    [Fact]
+    public async Task Statements_of_many_shapes_are_not_all_kept()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        using var db = host.Services.GetRequiredService<SqliteStorage>().Connections.Connect();
+        db.Number("SELECT " + string.Join(" + ", Enumerable.Repeat("(1)", SqliteDb.MaxKeptEach / 5).Chunk(500).Select(c => "(" + string.Join(" + ", c) + ")")));
+        Assert.Equal(0, db.Kept);
+        for (var shape = 1; shape < 500; shape++)
+        {
+            db.Number("SELECT " + string.Join(" + ", Enumerable.Repeat("1", shape)));
+            Assert.InRange(db.Kept, 1, SqliteDb.MaxKept);
+        }
+        // One that is kept is used again and counted once.
+        db.Number("SELECT 1");
+        var kept = db.Kept;
+        db.Number("SELECT 1");
+        Assert.Equal(kept, db.Kept);
+    }
+
+    [Theory]
+    [InlineData("and")]
+    [InlineData("or")]
+    public async Task A_filter_as_wide_as_the_limit_on_terms_is_answered(string by)
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var where = new JsonObject { [by] = new JsonArray([.. Enumerable.Range(0, 998).Select(_ => (JsonNode)new JsonObject())]) };
+        using var body = new StringContent(new JsonObject { ["all"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "landingPage", ["where"] = where } } }.ToJsonString(),
+            System.Text.Encoding.UTF8, "application/json");
+        using var response = await host.Query.PostAsync(new Uri("/api/query/v1/batch", UriKind.Relative), body, Ct);
+        var answer = JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!;
+        Assert.True(answer["all"]?["items"] is JsonArray { Count: 1 }, answer.ToJsonString());
+    }
 }

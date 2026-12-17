@@ -315,4 +315,94 @@ public sealed class TransactionTests
         await host.RunAsync(new PublishEntry { Entry = page });
         Assert.Equal("after", await host.HeadingAsync("/one"));
     }
+
+    [Fact]
+    public async Task What_a_handlers_operations_wrote_is_there_for_the_next_ones()
+    {
+        var probe = new NoteProbe();
+        await using var host = await HandlerHostAsync(probe);
+        string? label = null;
+        var ids = new List<Guid>();
+        probe.Then = async (context, ct) =>
+        {
+            var created = await context.ExecuteAsync(Tag("From a handler"), ct, context.IdempotencyKey);
+            label = (string?)(await context.ExecuteAsync(new GetEntry { Entry = new EntryRef(created.Entry.Id) }, ct)).Fields["label"];
+            // Asked again with the same key, it answers what it did.
+            ids.Add(created.Entry.Id);
+            ids.Add((await context.ExecuteAsync(Tag("From a handler"), ct, context.IdempotencyKey)).Entry.Id);
+        };
+        await host.PageAsync("one");
+
+        var handled = await HandleAsync(host);
+        Assert.Null(await host.HandlerErrorAsync());
+        Assert.Equal(1, handled);
+        Assert.Equal("From a handler", label);
+        Assert.Equal(ids[0], ids[1]);
+        Assert.Equal(1, await host.CountAsync(Tags));
+    }
+
+    [Fact]
+    public async Task A_read_session_inside_a_writers_reads_what_that_one_wrote_and_one_beside_it_does_not()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        const string pages = "SELECT count(*) FROM published_documents";
+        static long Count(IStorageSession session) => ((SqliteSession)session).Read(db => db.Number(pages), Ct);
+
+        await using var beside = await host.Storage.BeginReadAsync(Ct);
+        var before = Count(beside);
+        Assert.True(before > 0);
+        await using (var writer = (SqliteSession)await host.Storage.BeginAsync(Ct))
+        {
+            await writer.BecomeWriterAsync(Ct);
+            writer.Write(db => db.Execute("DELETE FROM published_documents"));
+            await using (var inside = await host.Storage.BeginReadAsync(Ct))
+            {
+                Assert.Equal(0, Count(inside));
+                await inside.CommitAsync(Ct);
+            }
+            Assert.Equal(before, Count(beside));
+            await writer.RollbackAsync(Ct);
+        }
+        await using var after = await host.Storage.BeginReadAsync(Ct);
+        Assert.Equal(before, Count(after));
+    }
+
+    [Fact]
+    public async Task A_commit_that_was_given_up_commits_nothing()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await using (var session = (SqliteSession)await host.Storage.BeginAsync(Ct))
+        {
+            await session.BecomeWriterAsync(Ct);
+            session.Write(db => db.Execute("DELETE FROM published_documents"));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await session.CommitAsync(new CancellationToken(canceled: true)));
+        }
+        Assert.Equal("home", await host.HeadingAsync("/"));
+    }
+
+    [Fact]
+    public async Task A_read_with_a_token_does_not_wait_for_a_writer_to_note_the_tokens_use()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var token = (await host.RunAsync(new Aronia.Operations.Tokens.CreateToken { Kind = "read", Name = "site", Site = "main" })).Secret;
+        async Task ReadAsync()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/query/v1/sites/main/resolve?path=/", UriKind.Relative));
+            request.Headers.Authorization = new("Bearer", token);
+            using var response = await host.Query.SendAsync(request, Ct).WaitAsync(TimeSpan.FromSeconds(5), Ct);
+            Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        }
+        Task reading;
+        await using (var writer = (SqliteSession)await host.Storage.BeginAsync(Ct))
+        {
+            await writer.BecomeWriterAsync(Ct);
+            using (ExecutionContext.SuppressFlow())
+            {
+                reading = Task.Run(ReadAsync, Ct);
+            }
+            await reading;
+            await writer.RollbackAsync(Ct);
+        }
+        Assert.Equal(0, await host.CountAsync("api_tokens WHERE last_used_at IS NOT NULL"));
+    }
 }

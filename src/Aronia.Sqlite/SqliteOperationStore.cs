@@ -34,7 +34,7 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
         SingleAsync($"SELECT {TokenColumns} FROM api_tokens WHERE id = $1", MapToken, ct, Sql.Uuid(id));
 
     public async ValueTask TouchTokenAsync(Guid id, DateTimeOffset at, CancellationToken ct) =>
-        await ExecuteAsync("UPDATE api_tokens SET last_used_at = $2 WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < $2)", ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
+        await ExecuteIfFreeAsync("UPDATE api_tokens SET last_used_at = $2 WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < $2)", ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
 
     public async ValueTask InsertConfirmTokenAsync(ConfirmTokenRow t, CancellationToken ct) =>
         await ExecuteAsync(

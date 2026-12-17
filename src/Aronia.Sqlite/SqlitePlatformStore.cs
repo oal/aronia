@@ -93,7 +93,7 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
     {
         if (await GetTransformAsync(sha256, paramsHash, ct).ConfigureAwait(false) is { } cached && cached.LastUsedAt < olderThan)
         {
-            await ExecuteAsync("UPDATE transform_cache SET last_used_at = $3 WHERE blob_sha256 = $1 AND params_hash = $2 AND last_used_at < $4",
+            await ExecuteIfFreeAsync("UPDATE transform_cache SET last_used_at = $3 WHERE blob_sha256 = $1 AND params_hash = $2 AND last_used_at < $4",
                 ct, Sql.Text(sha256), Sql.Text(paramsHash), Sql.Time(at), Sql.Time(olderThan)).ConfigureAwait(false);
         }
     }

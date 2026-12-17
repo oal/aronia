@@ -102,12 +102,11 @@ public sealed class PlatformTests
         await using var writer = (SqliteSession)await host.Storage.BeginAsync(Ct);
         await writer.BecomeWriterAsync(Ct);
         await TouchAsync(Now.AddMinutes(30)).WaitAsync(TimeSpan.FromSeconds(5), Ct);
-        // Once an hour the use is written down, which is a write like any other.
-        var late = TouchAsync(Now.AddHours(2));
-        await Task.Delay(100, Ct);
-        Assert.False(late.IsCompleted);
+        // Once an hour the use is written down, unless someone else writes just then: the next request does it.
+        await TouchAsync(Now.AddHours(2)).WaitAsync(TimeSpan.FromSeconds(5), Ct);
         await writer.RollbackAsync(Ct);
-        await late.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        Assert.Equal(0, await host.CountAsync($"transform_cache WHERE last_used_at = '{Sql.TimeText(Now.AddHours(2))}'"));
+        await TouchAsync(Now.AddHours(2)).WaitAsync(TimeSpan.FromSeconds(5), Ct);
         Assert.Equal(1, await host.CountAsync($"transform_cache WHERE last_used_at = '{Sql.TimeText(Now.AddHours(2))}'"));
     }
 

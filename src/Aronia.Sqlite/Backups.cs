@@ -38,8 +38,9 @@ internal sealed class Backups(string database, string folder, int keep)
         {
             File.Delete(partial);
         }
+        // Copies from after now were made while the clock was wrong. They go first, or they would push out every copy made since.
         var copies = List();
-        foreach (var (old, _) in copies.Skip(keep))
+        foreach (var (old, _) in copies.OrderBy(c => c.Path != path).ThenBy(c => c.At > now).Skip(keep))
         {
             File.Delete(old);
         }

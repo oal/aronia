@@ -12,6 +12,8 @@ internal static class StorageFindings
     public static StorageFinding Backup(IReadOnlyList<(string Path, DateTimeOffset At)> copies, string? schedule, string? environment, DateTimeOffset made, DateTimeOffset now)
     {
         const string check = "backup";
+        // One from after now was made while the clock was wrong, and says nothing of how old the newest is.
+        copies = [.. copies.Where(c => c.At <= now)];
         var newest = copies.Count > 0 ? $"The newest of {copies.Count} backup(s) is from {copies[0].At.ToString("yyyy-MM-dd HH:mm'Z'", CultureInfo.InvariantCulture)}." : "There is no backup of the database.";
         if (schedule is null)
         {

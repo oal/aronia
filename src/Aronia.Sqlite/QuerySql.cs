@@ -192,10 +192,14 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         return "(" + string.Join(" OR ", alternatives) + ")";
     }
 
+    /// <summary>Conditions joined by halves: SQLite takes a chain of them as one level each, and refuses more than 1 000 levels.</summary>
+    private static string Joined(string by, ReadOnlySpan<string> conditions) => conditions.Length <= 8 ? "(" + string.Join(by, conditions) + ")"
+        : "(" + Joined(by, conditions[..(conditions.Length / 2)]) + by + Joined(by, conditions[(conditions.Length / 2)..]) + ")";
+
     private string Compile(Predicate predicate) => predicate switch
     {
-        AllOf all => all.Items.Count == 0 ? "true" : "(" + string.Join(" AND ", all.Items.Select(Compile)) + ")",
-        AnyOf any => any.Items.Count == 0 ? "false" : "(" + string.Join(" OR ", any.Items.Select(Compile)) + ")",
+        AllOf all => all.Items.Count == 0 ? "true" : Joined(" AND ", [.. all.Items.Select(Compile)]),
+        AnyOf any => any.Items.Count == 0 ? "false" : Joined(" OR ", [.. any.Items.Select(Compile)]),
         NotPredicate not => "NOT coalesce(" + Compile(not.Item) + ", false)",
         Comparison comparison => comparison.Field.System is { } system ? SystemComparison(system, comparison) : ContentComparison(comparison),
         _ => throw new InvalidOperationException("Unknown predicate."),
@@ -220,7 +224,7 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
             }
             // Contains every value. Nothing indexes the items of a JSON array in SQLite: this reads the type's documents.
             var item = field.Kind == FieldKind.Refs ? "i.value ->> 'id'" : "i.value";
-            return "(" + string.Join(" AND ", c.Values.Select(v => $"EXISTS (SELECT 1 FROM json_each(d.doc, '$.fields.' || {Param(Sql.Text(Quote(field.Key)))}) i WHERE {item} = {Json(v)})")) + ")";
+            return Joined(" AND ", [.. c.Values.Select(v => $"EXISTS (SELECT 1 FROM json_each(d.doc, '$.fields.' || {Param(Sql.Text(Quote(field.Key)))}) i WHERE {item} = {Json(v)})")]);
         }
         var e = field.Kind is FieldKind.Ref or FieldKind.Asset ? $"({json} ->> 'id')" : DocumentSql.Scalar(field.Key);
         return c.Operator switch

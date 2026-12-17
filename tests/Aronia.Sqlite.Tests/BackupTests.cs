@@ -221,4 +221,20 @@ public sealed class BackupTests
         Assert.Equal("30 1 * * *", job.Schedule);
         Assert.False(job.Destructive);
     }
+
+    [Fact]
+    public async Task Copies_made_while_the_clock_was_ahead_go_before_the_new_ones()
+    {
+        await using var host = await SqliteHost.StartAsync(settings: [new("Aronia:Storage:Sqlite:Backup:Keep", "2")]);
+        var storage = host.Services.GetRequiredService<SqliteStorage>();
+        var now = new DateTimeOffset(2027, 3, 1, 2, 45, 0, TimeSpan.Zero);
+        await storage.BackupAsync(now.AddYears(9), Ct);
+        await storage.BackupAsync(now.AddYears(10), Ct);
+
+        var first = await storage.BackupAsync(now, Ct);
+        Assert.True(first.Bytes > 0);
+        var second = await storage.BackupAsync(now.AddDays(1), Ct);
+        Assert.Equal([first.Path, second.Path], Directory.GetFiles(Path.GetDirectoryName(first.Path)!).Order(StringComparer.Ordinal));
+        Assert.Equal("warning", StorageFindings.Backup([("x", now.AddYears(9))], "45 2 * * *", "production", now.AddDays(-30), now).Status);
+    }
 }

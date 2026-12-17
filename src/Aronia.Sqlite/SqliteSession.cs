@@ -96,6 +96,10 @@ internal sealed class SqliteSession : IStorageSession
     /// <summary>
     /// Runs a read of this session, which ends when its request does. Not once the session writes: a stopped statement could undo
     /// the transaction.
+    /// <para>
+    /// Inside a session that has the right to write it reads that one's transaction: what the sessions before it in there wrote is committed with that
+    /// one, and can't be seen from anywhere else. An event handler would otherwise not find the entry it has just created.
+    /// </para>
     /// </summary>
     public T Read<T>(Func<SqliteDb, T> read, CancellationToken ct)
     {
@@ -111,6 +115,22 @@ internal sealed class SqliteSession : IStorageSession
             if (_writing)
             {
                 return read(Db);
+            }
+            for (var outer = _outer; outer is not null; outer = outer._outer)
+            {
+                if (!outer.HoldsWriter)
+                {
+                    continue;
+                }
+                var root = outer.Root;
+                lock (root._gate)
+                {
+                    if (outer.HoldsWriter)
+                    {
+                        ObjectDisposedException.ThrowIf(_completed, this);
+                        return read(root.Db);
+                    }
+                }
             }
             var db = Db;
             using (db.Limit(_timeLimit, ct))
@@ -157,7 +177,12 @@ internal sealed class SqliteSession : IStorageSession
     }
 
     /// <summary>Takes the right to write (waiting for whoever has it) and begins the transaction, unless this session has it.</summary>
-    public async ValueTask BecomeWriterAsync(CancellationToken ct)
+    public async ValueTask BecomeWriterAsync(CancellationToken ct) => await BecomeWriterAsync(wait: true, ct).ConfigureAwait(false);
+
+    /// <summary>The same unless someone else has the right to write now: for what can be left out, such as noting when something was last used.</summary>
+    public ValueTask<bool> TryBecomeWriterAsync(CancellationToken ct) => BecomeWriterAsync(wait: false, ct);
+
+    private async ValueTask<bool> BecomeWriterAsync(bool wait, CancellationToken ct)
     {
         lock (_gate)
         {
@@ -169,7 +194,7 @@ internal sealed class SqliteSession : IStorageSession
                     EnsureJoined();
                     EnsureInTransaction();
                 }
-                return;
+                return true;
             }
             if (_readOnly)
             {
@@ -177,10 +202,13 @@ internal sealed class SqliteSession : IStorageSession
             }
             if (Join())
             {
-                return;
+                return true;
             }
         }
-        await _connections.Writer.WaitAsync(ct).ConfigureAwait(false);
+        if (!await _connections.Writer.WaitAsync(wait ? Timeout.Infinite : 0, ct).ConfigureAwait(false))
+        {
+            return false;
+        }
         var begun = false;
         try
         {
@@ -200,6 +228,7 @@ internal sealed class SqliteSession : IStorageSession
                 _connections.Writer.Release();
             }
         }
+        return true;
     }
 
     /// <summary>Joins the transaction of the session around this one that has the right to write, if one has.</summary>
@@ -361,6 +390,8 @@ internal sealed class SqliteSession : IStorageSession
 
     public ValueTask CommitAsync(CancellationToken cancellationToken)
     {
+        // Nothing here waits, so nothing else would notice: a host that is stopping doesn't commit what it was told to give up.
+        cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_completed, this);
