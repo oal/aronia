@@ -66,7 +66,7 @@ internal static class SyncCommands
                 {
                     throw new CliProblemException(new CliProblem("internal", "syncStalled",
                         $"sync.pull answered the same result twice (step '{(string?)last["step"]}', cursor '{(string?)last["cursor"]}') while it still had more.",
-                        Hint: "Nothing else in the feed is broken; run the sync again after checking the host."));
+                        Hint: "Check the host's version and sync state, then run the sync again."));
                 }
                 previous = last;
                 Tally(last, conflicts, ref written);
