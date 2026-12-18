@@ -67,8 +67,10 @@ app.Run();
   and backups. A burst of reads then waits for a pooled connection instead of making the server refuse connections to
   everyone. `Maximum Pool Size` in the connection string sets the budget (split the same way), and so does
   `UsePostgres(…, o => o.MaxConnections = n)`; a budget under 3 (2 for operations, 1 for reads) stops the host.
-  `Aronia.Search.Vector` keeps a pool of its own of at most 2 beside it. Startup logs a warning, and `system.status` (`connections`, which `aronia
-  doctor` checks) reports it, when the budget plus the listener exceeds the server's `max_connections` less its
+  `Aronia.Search.Vector` keeps a pool of its own of at most 2 beside it, and the event consumers' claims one of 3 (one each
+  for the search indexer, the webhook dispatcher and vector search): a claim holds its connection while the consumer works
+  through its batch and writes on an operations connection, so the loops never take the connections an editor's save needs. Startup logs a warning, and `system.status` (`connections`, which `aronia
+  doctor` checks) reports it, when the budget plus the listener and the claims exceed the server's `max_connections` less its
   reserved slots. `Aronia:Identity` is checked too: outside development, `AllowLoopbackClients` set to
   true, or no `Issuer` (the host's public base URL, else taken from each request's `Host` header), stops the host;
   so do (M8-A) passwords without built-in users, a provider name that isn't lower case letters, digits and dashes, a
