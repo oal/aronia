@@ -361,7 +361,7 @@ internal static class Publisher
     /// Locks the stored descendants of every tree page whose path the publish changes: their routes and documents are
     /// rewritten with it. Call it after validating and before the transaction's first write (entry locks must precede
     /// writes, ADR 0022). Returns the drafted pages to project again after the writes: those below a moved anchor, and
-    /// those drafted under a page whose effective visibility may change.
+    /// those drafted under a page whose path or effective visibility may change, or under one of its descendants.
     /// </summary>
     public static async ValueTask<IReadOnlyCollection<Guid>> LockSubtreesAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
     {

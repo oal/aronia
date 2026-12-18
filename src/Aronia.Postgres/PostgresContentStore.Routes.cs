@@ -1113,6 +1113,16 @@ internal sealed partial class PostgresContentStore
             ORDER BY r.site_id, r.locale, r.entry_id
             """, MapRoute, ct, Sql.Uuid(anchorEntryId)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<RouteRow>> GetRoutesBelowMountAsync(string siteId, string key, CancellationToken ct) =>
+        await ListAsync(
+            """
+            SELECT r.site_id, r.locale, CASE WHEN a.path = '/' THEN '/' || r.path ELSE a.path || '/' || r.path END, r.entry_id, r.kind, r.created_at,
+                   a.anchor_key, a.anchor_entry_id, a.path, r.status, r.location, r.source_entry_id, r.expires_at, r.id, r.anchor_route_id
+            FROM routes a JOIN routes r ON r.anchor_route_id = a.id AND r.kind = 'canonical'
+            WHERE a.kind = 'mount' AND a.site_id = $1 AND a.anchor_key = $2
+            ORDER BY r.locale, r.entry_id
+            """, MapRoute, ct, Sql.Text(siteId), Sql.Text(key)).ConfigureAwait(false);
+
     public async ValueTask<System.Text.Json.Nodes.JsonNode?> GetLayerFieldAsync(Guid layerId, Guid entryId, string siteId, string locale, string field, CancellationToken ct)
     {
         await using var command = await CommandAsync(ct, 
@@ -1135,6 +1145,11 @@ internal sealed partial class PostgresContentStore
             Sql.Uuid(layerId), Sql.Text(siteId), Sql.Text(locale), Sql.Text(key));
         return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
     }
+
+    public async ValueTask<IReadOnlyList<DraftRouteRow>> GetLayerMountsAsync(IReadOnlyCollection<string> keys, CancellationToken ct) =>
+        keys.Count == 0 ? [] : await ListAsync(
+            $"SELECT {DraftRouteColumns} FROM draft_routes WHERE kind = 'mount' AND anchor_key = ANY($1) ORDER BY layer_id, site_id, locale, anchor_key",
+            MapDraftRoute, ct, Sql.TextArray(keys)).ConfigureAwait(false);
 
     public async ValueTask SetLayerMountAsync(Guid layerId, string siteId, string locale, string key, Guid? pageId, string? path, DateTimeOffset now, CancellationToken ct)
     {

@@ -1201,6 +1201,11 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         return rows.Count > 0 ? rows[0] : null;
     }
 
+    public async ValueTask<IReadOnlyList<DraftRouteRow>> GetLayerMountsAsync(IReadOnlyCollection<string> keys, CancellationToken ct) =>
+        keys.Count == 0 ? [] : await ListAsync(
+            $"SELECT {DraftRouteColumns} FROM draft_routes WHERE kind = 'mount' AND anchor_key IN (SELECT value FROM json_each($1)) ORDER BY layer_id, site_id, locale, anchor_key",
+            MapDraftRoute, ct, Sql.TextArray(keys)).ConfigureAwait(false);
+
     public async ValueTask SetLayerMountAsync(Guid layerId, string siteId, string locale, string key, Guid? pageId, string? path, DateTimeOffset now, CancellationToken ct)
     {
         await WriteAsync("DELETE FROM draft_routes WHERE layer_id = $1 AND site_id = $2 AND locale = $3 AND kind = 'mount' AND anchor_key = $4",

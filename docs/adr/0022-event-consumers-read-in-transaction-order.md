@@ -37,7 +37,7 @@ events sort after everything already read. Nothing is skipped, whatever order tr
   transaction id and doesn't hold the horizon back.
 - The change feed and environment sync use the same cursor shape.
 
-## Lock order (as built, M8-B2; changeset rows M9-B1; placement locks M14-A3; sync sources and the reset's tables, #27; the draft-routes lock, #185; removing a created page, #204)
+## Lock order (as built, M8-B2; changeset rows M9-B1; placement locks M14-A3; sync sources and the reset's tables, #27; the draft-routes lock, #185; mounts' settings, #189/#190; removing a created page, #204)
 
 Every transaction takes its locks in one order, so two can't each hold what the other waits for:
 
@@ -80,10 +80,12 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    front after its entry locks.
    Then the draft-routes lock (advisory, #185), for derived routes ([03](../spec/03-content-model.md#routes)): they are made of
    a layer's routes and the published ones together, and a write into a changeset and a publish change the two at once without an
-   entry in common. Projecting the drafts of published pages (a publish, a discard, a move, a schema apply) takes it exclusive; a
-   write that moves pages in a layer (a slug or a place there that differs from the published one, or stops doing so),
-   or drafts a published entry others take a path prefix from, takes it shared, with its layer's own (`draftRoutes:{layer}`) exclusive, and so does
-   removing a changeset's drafts and routes (an abandon, the end of its publish), so a publish never derives routes into a layer that is gone. An ordinary draft write takes neither. It comes after the
+   entry in common. Projecting the drafts of published pages or of a mount's settings (a publish, a discard, a move, a schema
+   apply) takes it exclusive; a write that moves pages in a layer (a slug or a place there that differs from the published one,
+   or stops doing so), drafts a published entry others take a path prefix from, or drafts (or stops drafting) a mount's
+   settings, whose layer mount the published pages below it derive their routes from there, takes it shared, with its layer's
+   own (`draftRoutes:{layer}`) exclusive, and so does removing a changeset's drafts and routes (an abandon, the end of its
+   publish), so a publish never derives routes into a layer that is gone. An ordinary draft write takes neither. It comes after the
    transaction's first write, since what it writes decides whether it needs it, so the waiter's transaction id may be older
    than the holder's. That orders nothing a consumer relies on: the two write no entry in common, and the lock guards derived
    rows only, which no event describes. Everything derived is read after taking it, and it is held to the commit, so whoever comes

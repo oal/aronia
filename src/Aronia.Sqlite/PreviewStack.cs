@@ -58,7 +58,8 @@ internal static class PreviewStack
         UNION ALL
         SELECT {Columns}, priority FROM temp.stack_own_documents
         """,
-        // A layer with a document of the page but no route there hides it. A layer can have two derived routes of one page:
+        // A layer with a document of the page but no route there, or a route without a path (below a mount it has none of), hides
+        // it. A layer can have two derived routes of one page:
         // the newest counts.
         $"""
         CREATE TEMP VIEW stack_own_routes AS
@@ -71,7 +72,7 @@ internal static class PreviewStack
                    (SELECT m.path FROM main.routes m WHERE m.site_id = r.site_id AND m.locale = r.locale AND m.kind = 'mount' AND m.anchor_key = r.anchor_key LIMIT 1)) END,
                NULL, NULL
         FROM temp.stack_layers own CROSS JOIN main.draft_routes r ON r.layer_id = own.id
-        WHERE r.kind = 'canonical' AND NOT {AnyLayer("draft_documents", "r", " AND l.n > own.n")} AND NOT {AnyRoute("r", " AND (l.n, x.rowid) > (own.n, r.rowid)")}
+        WHERE r.kind = 'canonical' AND r.path <> '' AND NOT {AnyLayer("draft_documents", "r", " AND l.n > own.n")} AND NOT {AnyRoute("r", " AND (l.n, x.rowid) > (own.n, r.rowid)")}
           AND NOT EXISTS (SELECT 1 FROM temp.stack_overlay_routes o WHERE o.entry_id = r.entry_id AND o.site_id = r.site_id AND o.locale = r.locale)
         """,
         $"""

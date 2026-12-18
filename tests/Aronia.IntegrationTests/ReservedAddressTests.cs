@@ -295,6 +295,62 @@ public sealed class ReservedAddressTests
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.schema_revisions"));
     }
 
+    private static Action<JsonObject> DocsLocales(string locales) => m =>
+    {
+        ProductsAt("products")(m);
+        var site = m["sites"]!.AsArray().Single(s => (string?)s!["id"] == "docs")!;
+        var list = locales.Split(',');
+        site["urlStrategy"] = "localePrefixExceptDefault";
+        site["locales"] = new JsonArray([.. list.Select(l => (JsonNode)l)]);
+        site["defaultLocale"] = list[0];
+    };
+
+    /// <summary>
+    /// A new default locale takes its pages out from under their prefix: a scheduled changeset's <c>nb</c> article at
+    /// <c>/nb/admin</c> would move to <c>/admin</c>, which the CMS has, so the plan is refused.
+    /// </summary>
+    [Fact]
+    public async Task A_default_locale_that_moves_a_scheduled_page_to_a_reserved_address_is_refused()
+    {
+        EditedModel.Use(DocsLocales("en,nb"));
+        await using var host = await EditedModel.StartAsync(new Dictionary<string, string?>(Apart) { ["Aronia:Admin:Origin"] = "https://docs.example.com" });
+        var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "docs").With("locale", "en"));
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Ola").With("locale", "nb"));
+        var cs = await Cs.CreateAsync(host);
+        // Only in nb (an article's slug is localized): at /nb/admin until nb is the default locale.
+        await Entries.CreateAsync(host, Entries.Article("admin", "Admin", author, root, "nb").With("changeset", cs));
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+
+        var refused = await PlanRefusedAsync(host, DocsLocales("nb,en"));
+
+        Assert.Equal("breaksScheduled", refused.Problem.Reason);
+        Assert.Contains(refused.Problem.Errors, e => e.Code == "addressReserved");
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.schema_revisions"));
+    }
+
+    /// <summary>
+    /// A locale added after the others moves none of their routes: a changeset at an address reserved since it was scheduled
+    /// doesn't refuse the plan.
+    /// </summary>
+    [Fact]
+    public async Task An_added_locale_isnt_refused_by_a_changeset_at_an_address_reserved_since()
+    {
+        EditedModel.Use(DocsLocales("en,nb"));
+        var host = await EditedModel.StartAsync(Apart);
+        var root = await Entries.CreateAsync(host, Entries.LandingPage("home", site: "docs").With("locale", "en"));
+        await Routes.PublishAsync(host, root);
+        var cs = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, Entries.LandingPage("admin", site: "docs", parent: root).With("locale", "en").With("changeset", cs));
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+        await using var shared = await host.RestartAsync(new Dictionary<string, string?> { ["Aronia:Admin:Origin"] = "https://docs.example.com" });
+
+        EditedModel.Use(DocsLocales("en,nb,de"));
+        await using var newer = await shared.StartReplicaAsync();
+
+        Assert.Equal(2, await Database.ScalarAsync(newer, "SELECT count(*) FROM aronia.schema_revisions"));
+        Assert.Equal("scheduled", (string?)(await Cs.GetAsync(newer, cs))["state"]);
+    }
+
     /// <summary>
     /// A host per locale keeps the default locale's prefix (empty) but puts its pages on the locale's own host name.
     /// Where that is the CMS's, the scheduled page at <c>/admin</c> moves onto a reserved address by the plan.

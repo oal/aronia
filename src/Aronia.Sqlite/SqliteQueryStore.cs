@@ -86,6 +86,33 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
                 Sql.Text(siteId), Sql.Text(locale), Sql.Text(path), Sql.Time(now), Sql.TextArray(prefixes)).FirstOrDefault();
         }, ct);
 
+    public ValueTask<IReadOnlyList<RouteMatch>> FindRedirectsAsync(string siteId, IReadOnlyList<string> locales, string path, DateTimeOffset now, CancellationToken ct) =>
+        ReadAsync<IReadOnlyList<RouteMatch>>(db => db.List(RedirectsSql, r => new RouteMatch(SqliteContentStore.MapRoute(r), r.GetText(15), r.GetText(16)),
+            Sql.Text(siteId), Sql.TextArray([.. locales]), Sql.Text(path), Sql.Time(now), Sql.TextArray(Aronia.Content.RoutePaths.Prefixes(path))), ct);
+
+    /// <summary><see cref="RedirectSql"/> over several locales ($2), every candidate, the locales in the order given.</summary>
+    internal const string RedirectsSql = """
+        SELECT u.* FROM (
+            SELECT r.site_id, r.locale, r.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, NULL AS parent, r.status, r.location, r.source_entry_id,
+                   r.expires_at, r.id, r.anchor_route_id, NULL AS rest, NULL AS target
+            FROM routes r
+            WHERE r.site_id = $1 AND r.locale IN (SELECT value FROM json_each($2)) AND r.path = $3 AND r.kind = 'redirect' AND (r.expires_at IS NULL OR r.expires_at > $4)
+            UNION ALL
+            SELECT site_id, locale, path, entry_id, kind, created_at, anchor_key, anchor_entry_id, NULL, status, location, source_entry_id,
+                   expires_at, id, anchor_route_id, rest, target
+            FROM (
+                SELECT r.*, CASE WHEN r.path = '/' THEN substr($3, 2) ELSE substr($3, length(r.path) + 2) END AS rest,
+                       a.path AS target, coalesce(a.path, r.location) AS goes_to
+                FROM routes r LEFT JOIN routes a ON a.id = r.anchor_route_id
+                WHERE r.site_id = $1 AND r.locale IN (SELECT value FROM json_each($2)) AND r.kind = 'prefixRedirect' AND r.path IN (SELECT value FROM json_each($5)) AND (r.expires_at IS NULL OR r.expires_at > $4)
+            ) p
+            WHERE NOT (goes_to IS NOT NULL
+                       AND substr(goes_to, 1, length(p.path) + 1) = CASE WHEN p.path = '/' THEN '/' ELSE p.path || '/' END
+                       AND ($3 = goes_to OR substr($3, 1, length(goes_to) + 1) = goes_to || '/'))
+        ) u
+        ORDER BY (SELECT CAST(j.key AS integer) FROM json_each($2) j WHERE j.value = u.locale), u.kind DESC, u.path DESC, u.source_entry_id NULLS LAST
+        """;
+
     /// <summary>The redirects at a path, then the longest prefix redirect above it, by the rules of the Postgres statement.</summary>
     internal const string RedirectSql = """
         SELECT r.site_id, r.locale, r.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, NULL, r.status, r.location, r.source_entry_id,
@@ -125,7 +152,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
                 WHERE r.entry_id = t.parent AND r.site_id = t.site_id AND r.kind = 'canonical' AND other.n <> t.n)))
             UNION
             SELECT r.entry_id FROM temp.stack_layers l CROSS JOIN draft_routes r ON r.layer_id = l.id
-            WHERE r.site_id = $1 AND r.kind = 'canonical' AND r.anchor_key LIKE 'mount:%' AND EXISTS (
+            WHERE r.site_id = $1 AND r.kind = 'canonical' AND r.anchor_key LIKE 'mount:%' AND r.derived_from IS NULL AND EXISTS (
                 SELECT 1 FROM temp.stack_layers other CROSS JOIN draft_routes m ON m.layer_id = other.id
                 WHERE m.site_id = r.site_id AND m.locale = r.locale AND m.kind = 'mount' AND m.anchor_key = r.anchor_key AND other.n <> l.n)
             ORDER BY 1

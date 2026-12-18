@@ -813,6 +813,17 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route, $"Nothing is published at '{requested}'.").Problem, miss);
         }
         var match = await FindAsync(scope, locale, path, now, ct).ConfigureAwait(false);
+        if (match is null && requestedLocale is null && site.PathsNameLocale)
+        {
+            // A path that was another locale's before the site's default locale or URL strategy changed: its redirects stay
+            // that locale's (and lead to its URLs) while nothing of the path's own locale is there. Only a redirect at a path
+            // in the path's own locale's space counts, never a prefix redirect at the root (another locale's old root would
+            // catch every miss), and the first locale in the site's order wins.
+            var others = site.Locales.Where(l => l != locale).ToList();
+            miss.AddRange(others.Select(other => $"r:{site.Id}:{other}"));
+            match = (await Store.FindRedirectsAsync(site.Id, others, path, now, ct).ConfigureAwait(false))
+                .FirstOrDefault(m => site.LocaleOfPath(m.Route.Path) == locale && (m.Route.Kind == RouteRow.Redirect || m.Route.Path != "/"));
+        }
         if (match is null)
         {
             return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route, $"Nothing is published at '{path}' in '{site.Id}'.").Problem, miss);
@@ -883,6 +894,10 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     location = route.Kind == RouteRow.PrefixRedirect && match.Rest is { Length: > 0 } rest ? target.TrimEnd('/') + "/" + rest : target;
                 }
                 tags.Add($"r:{site.Id}:{locale}");
+                if (route.Locale != locale)
+                {
+                    tags.Add($"r:{site.Id}:{route.Locale}");
+                }
                 return Redirect(location, route.Status ?? 301, tags, targetLocale);
             }
         }

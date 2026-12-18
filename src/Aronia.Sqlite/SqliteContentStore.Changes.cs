@@ -220,6 +220,10 @@ internal sealed partial class SqliteContentStore
         await ListAsync($"{RouteSelect} WHERE a.kind = 'anchor' AND a.anchor_entry_id = $1 AND r.kind = 'canonical' ORDER BY r.site_id, r.locale, r.entry_id",
             MapRoute, ct, Sql.Uuid(anchorEntryId)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<RouteRow>> GetRoutesBelowMountAsync(string siteId, string key, CancellationToken ct) =>
+        await ListAsync($"{RouteSelect} WHERE a.kind = 'mount' AND a.site_id = $1 AND a.anchor_key = $2 AND r.kind = 'canonical' ORDER BY r.locale, r.entry_id",
+            MapRoute, ct, Sql.Text(siteId), Sql.Text(key)).ConfigureAwait(false);
+
     public async ValueTask<JsonNode?> GetLayerFieldAsync(Guid layerId, Guid entryId, string siteId, string locale, string field, CancellationToken ct) =>
         (await ListAsync(
             "SELECT doc -> 'fields' -> $5 FROM draft_documents WHERE layer_id = $1 AND entry_id = $2 AND (site_id = $3 OR site_id IS NULL) AND locale = $4 AND NOT tombstone " +

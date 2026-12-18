@@ -201,12 +201,13 @@ internal static class RouteSql
 
     /// <summary>
     /// The canonical routes a stack's layers give their pages (the highest layer's per site, locale and entry; a layer
-    /// with a document of the page but no route there hides it), as a relation with <see cref="Effective"/>'s columns.
+    /// with a document of the page but no route there, or a route without a path, hides it), as a relation with
+    /// <see cref="Effective"/>'s columns.
     /// </summary>
     private static string Layered(Aronia.Query.StackSource stack) => $"""
         (SELECT er.* FROM (
                 SELECT DISTINCT ON (u.site_id, u.locale, u.entry_id) u.* FROM (
-                    SELECT dr.site_id, dr.locale, dr.path, dr.entry_id, dr.created_at, dr.anchor_key, dr.anchor_entry_id,
+                    SELECT dr.site_id, dr.locale, nullif(dr.path, '') AS path, dr.entry_id, dr.created_at, dr.anchor_key, dr.anchor_entry_id,
                            CASE WHEN dr.anchor_key LIKE 'mount:%' THEN coalesce(
                                (SELECT m.path FROM draft_routes m WHERE m.layer_id = dr.layer_id AND m.site_id = dr.site_id AND m.locale = dr.locale AND m.kind = 'mount' AND m.anchor_key = dr.anchor_key LIMIT 1),
                                (SELECT m.path FROM routes m WHERE m.site_id = dr.site_id AND m.locale = dr.locale AND m.kind = 'mount' AND m.anchor_key = dr.anchor_key LIMIT 1)) END AS anchor_path,
