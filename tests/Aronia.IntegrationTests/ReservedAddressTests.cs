@@ -25,6 +25,13 @@ public sealed class ReservedAddressTests
 
     private static readonly Dictionary<string, string?> Shared = new(Apart) { ["Aronia:Admin:Origin"] = "https://www.example.com" };
 
+    private static readonly Dictionary<string, string?> HostsWithSharedNb = new()
+    {
+        ["Aronia:Sites:hosts:Locales:en:Origin"] = "https://www.example.com",
+        ["Aronia:Sites:hosts:Locales:nb:Origin"] = "https://www.example.no",
+        ["Aronia:Admin:Origin"] = "https://www.example.no",
+    };
+
     private static Task<AroniaTestHost> StartAsync(Dictionary<string, string?> configuration) =>
         AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), configuration: configuration);
 
@@ -207,6 +214,39 @@ public sealed class ReservedAddressTests
 
         Assert.Equal("addressReserved", refused.Problem.Reason);
         Assert.Equal(product, await Routes.EntryAtAsync(host, "/products/bikes/x"));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.schema_revisions"));
+    }
+
+    private static Action<JsonObject> StoriesAt(string literal) => m =>
+        SchemaPlanTests.Type(m, "story")["route"]!["tokens"] = new JsonArray($"literal:{literal}", "slug");
+
+    /// <summary>
+    /// A host-per-locale site whose nb host the CMS shares: a plan whose new pattern moves a live page's nb fallback route
+    /// onto a reserved address (<c>/news/x</c> to <c>/api/x</c>) is refused, though the plan publishes no part and moves no
+    /// page.
+    /// </summary>
+    [Fact]
+    public async Task A_plan_that_moves_a_live_pages_fallback_route_to_a_reserved_address_is_refused()
+    {
+        EditedModel.Use(StoriesAt("news"));
+        await using var host = await AroniaTestHost.StartAsync<EditedModel>(cms => cms.AddSite<HostsSite>(), configuration: HostsWithSharedNb);
+        var story = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "story",
+            ["site"] = "hosts",
+            ["locale"] = "en",
+            ["fields"] = new JsonObject { ["slug"] = "x", ["heading"] = "News", ["publishedOn"] = "2027-03-01" },
+        });
+        // Live in en only: in nb the page is served at its fallback route /news/x.
+        Assert.Equal(story, (string?)(await host.Query.GetJson("sites/hosts/resolve?path=/news/x&locale=nb")).Expect(HttpStatusCode.OK).Json["entry"]!["id"]);
+
+        var refused = await PlanRefusedAsync(host, StoriesAt("api"));
+
+        Assert.Equal("addressReserved", refused.Problem.Reason);
+        Assert.Equal("/api/x", (string?)refused.Problem.Extensions?["path"]);
+        Assert.Equal("nb", (string?)refused.Problem.Extensions?["locale"]);
+        Assert.Equal(story, (string?)(await host.Query.GetJson("sites/hosts/resolve?path=/news/x&locale=nb")).Expect(HttpStatusCode.OK).Json["entry"]!["id"]);
+        (await host.Query.GetJson("sites/hosts/resolve?path=/api/x&locale=nb")).Expect(HttpStatusCode.NotFound);
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.schema_revisions"));
     }
 

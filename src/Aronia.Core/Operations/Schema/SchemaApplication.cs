@@ -782,6 +782,7 @@ internal static class SchemaApplication
 
         var moves = await PrefixMovesAsync(ctx, types, [.. actions.Select(a => a.Site).OfType<string>()], ct).ConfigureAwait(false);
         var earlier = new Dictionary<Guid, Dictionary<(string, string), (string Path, bool PrefixTaken)>>();
+        var earlierFallbacks = new Dictionary<Guid, Dictionary<(string, string), string>>();
         if (moves.Count > 0)
         {
             // Where the pages are now: the routes read after the prefixes moved have them where they never were.
@@ -789,12 +790,21 @@ internal static class SchemaApplication
             var moved = moves.ToDictionary(m => (m.Anchor.SiteId, m.Anchor.Locale, m.Anchor.AnchorKey, m.Anchor.AnchorEntryId), m => taken.Contains((m.Anchor.SiteId, m.Anchor.Locale, m.Anchor.Path)));
             foreach (var batch in ids.Chunk(BatchSize))
             {
-                foreach (var route in (await ctx.Content.GetEntryRoutesAsync(batch, ct).ConfigureAwait(false)).SelectMany(r => r).Where(r => r.Kind == RouteRow.Canonical))
+                foreach (var route in (await ctx.Content.GetEntryRoutesAsync(batch, ct).ConfigureAwait(false)).SelectMany(r => r))
                 {
-                    if (moved.TryGetValue((route.SiteId, route.Locale, route.AnchorKey, route.AnchorEntryId), out var prefixTaken))
+                    if (!moved.TryGetValue((route.SiteId, route.Locale, route.AnchorKey, route.AnchorEntryId), out var prefixTaken))
+                    {
+                        continue;
+                    }
+                    if (route.Kind == RouteRow.Canonical)
                     {
                         earlier.TryAdd(route.EntryId, []);
                         earlier[route.EntryId][(route.SiteId, route.Locale)] = (route.Path, prefixTaken);
+                    }
+                    else if (route.Kind == RouteRow.Fallback)
+                    {
+                        earlierFallbacks.TryAdd(route.EntryId, []);
+                        earlierFallbacks[route.EntryId][(route.SiteId, route.Locale)] = route.Path;
                     }
                 }
             }
@@ -810,7 +820,12 @@ internal static class SchemaApplication
         foreach (var batch in ids.Chunk(BatchSize))
         {
             var inputs = await ctx.Content.GetEntryInputsAsync(batch, ct).ConfigureAwait(false);
-            plans.AddRange(batch.Select(id => new EntryPlan(EntryLoader.Load(ctx, inputs[id], null)) { Reroute = true, EarlierPaths = earlier.GetValueOrDefault(id) }));
+            plans.AddRange(batch.Select(id => new EntryPlan(EntryLoader.Load(ctx, inputs[id], null))
+            {
+                Reroute = true,
+                EarlierPaths = earlier.GetValueOrDefault(id),
+                EarlierFallbackPaths = earlierFallbacks.GetValueOrDefault(id),
+            }));
         }
         if (plans.Count > 0)
         {
