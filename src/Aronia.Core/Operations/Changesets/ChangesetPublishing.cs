@@ -162,21 +162,23 @@ internal static class ChangesetPublishing
     /// fails only with the change is broken by it. One that fails either way is already broken by something else (a
     /// schema change, say) and will fail when due; it doesn't block unrelated work.
     /// </summary>
-    /// <param name="reroutes">
-    /// The change is a schema plan recomputing routes. The state without it isn't what the changeset was valid in: its own
-    /// pages' patterns and the prefixes are the new ones there already. Every change keeps a scheduled changeset's routes
-    /// valid, so a route that fails (a path taken or reserved, a value its new pattern needs) is the plan's doing.
+    /// <param name="rerouted">
+    /// The change is a schema plan recomputing the routes of these types and sites. The state without it isn't what the
+    /// changeset was valid in: its own pages' patterns and the prefixes are the new ones there already. Every other change
+    /// keeps a scheduled changeset's paths free, so a taken one is the plan's doing; and a page whose routes the plan
+    /// recomputes that fails planning them (a path reserved, a value its new pattern needs) fails by the plan. A route that
+    /// fails for a page the plan doesn't reroute (one at an address reserved since it was scheduled) is the old test's.
     /// </param>
     public static async ValueTask GuardScheduledAsync(OperationContext ctx, IEnumerable<ChangesetRow> scheduled, FutureState with, FutureState without, CancellationToken ct,
-        bool reroutes = false)
+        Rerouted? rerouted = null)
     {
         foreach (var changeset in scheduled)
         {
             var (withState, problem) = await TrySimulateAsync(ctx, changeset, with, ct).ConfigureAwait(false);
             var (withoutState, _) = await TrySimulateAsync(ctx, changeset, without, ct).ConfigureAwait(false);
-            if (problem is not null && (withoutState is not null || (reroutes && problem.FromRoutes)))
+            if (problem is not null && (withoutState is not null || (rerouted is not null && (problem.Problem.Reason == "routeTaken" || rerouted.Covers(problem)))))
             {
-                throw BreaksScheduled(changeset, problem.Problem);
+                throw BreaksScheduled(changeset, problem.Problem, rerouted is not null);
             }
             with = withState ?? with;
             without = withoutState ?? without;
@@ -186,12 +188,24 @@ internal static class ChangesetPublishing
     private static JsonObject OwnerJson(ActorRef owner) =>
         new() { ["kind"] = owner.Kind.ToString().ToLowerInvariant(), ["id"] = owner.Id, ["client"] = owner.Client };
 
-    private static ProblemException BreaksScheduled(ChangesetRow changeset, Problem problem)
+    /// <summary>The types and sites a schema plan recomputes the routes of.</summary>
+    public sealed record Rerouted(IReadOnlySet<string> Types, IReadOnlySet<string> Sites)
+    {
+        /// <summary>Whether a problem came from planning the routes of a page the plan reroutes.</summary>
+        internal bool Covers(ProblemException problem) =>
+            problem.RoutesOf is var (type, site) && (Types.Contains(type) || (site is not null && Sites.Contains(site)));
+    }
+
+    private static ProblemException BreaksScheduled(ChangesetRow changeset, Problem problem, bool plan)
     {
         var at = changeset.PublishAt?.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
         return Fail.Validation(ValidationReason.BreaksScheduled, "The change would break a scheduled changeset",
-            $"The changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, would fail when it comes due: {problem.Detail}",
-            "Unschedule that changeset, or make this change in it instead.",
+            plan
+                ? $"With the schema plan's routes, the changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, couldn't publish when it comes due: {problem.Detail}"
+                : $"The changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, would fail when it comes due: {problem.Detail}",
+            plan
+                ? "Unschedule that changeset and change its pages to fit the new routes, then apply the plan again."
+                : "Unschedule that changeset, or make this change in it instead.",
             [new ProblemError($"/scheduled/{changeset.Id}", problem.Reason ?? problem.Code.WireName(), problem.Detail ?? problem.Title), .. problem.Errors],
             new ProblemFix("changesets.unschedule", new JsonObject { ["changeset"] = changeset.Id.ToString() }),
             new JsonObject

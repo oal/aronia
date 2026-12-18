@@ -149,8 +149,9 @@ public sealed class ProblemException(Problem problem) : Exception(problem.Detail
     public Guid? Entry { get; init; }
 
     /// <summary>
-    /// Planning routes raised it (<c>Routing.PlanAsync</c>): a path that is taken or reserved, or a value a URL pattern needs.
-    /// A scheduled changeset that fails so while a schema plan recomputes routes fails by the plan. Not on the wire.
+    /// Planning an entry's routes raised it (<c>Routing.PlanAsync</c>): a path that is taken or reserved, or a value a URL
+    /// pattern needs, for a page of this type in this site. A scheduled changeset whose page fails so while a schema plan
+    /// recomputes that type's or site's routes fails by the plan. Not on the wire.
     /// </summary>
-    internal bool FromRoutes { get; init; }
+    internal (string Type, string? Site)? RoutesOf { get; init; }
 }

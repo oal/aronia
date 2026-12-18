@@ -755,6 +755,8 @@ internal static class SchemaApplication
             return;
         }
         var types = actions.Where(a => a.Kind == SchemaActionKind.RerouteType).Select(a => a.Type!).ToList();
+        // A page under a moved prefix is of a rerouted type (a reference's prefix is its type's) or in a rerouted site (a mount's).
+        var rerouted = new ChangesetPublishing.Rerouted(types.ToHashSet(StringComparer.Ordinal), actions.Where(a => a.Kind == SchemaActionKind.RerouteSite).Select(a => a.Site!).ToHashSet(StringComparer.Ordinal));
         var ids = new SortedSet<Guid>();
         foreach (var type in types)
         {
@@ -809,13 +811,13 @@ internal static class SchemaApplication
         }
         if (plans.Count > 0)
         {
-            await Publisher.RunAsync(ctx, plans, ct).ConfigureAwait(false);
+            await Publisher.RunAsync(ctx, plans, ct, rerouted).ConfigureAwait(false);
         }
         else
         {
             // Nothing live moves, but a scheduled changeset's pages do.
             var state = new FutureState(ctx);
-            await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, state, ct, reroutes: true).ConfigureAwait(false);
+            await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, state, ct, rerouted).ConfigureAwait(false);
         }
     }
 

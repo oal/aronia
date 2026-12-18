@@ -12,13 +12,9 @@ public sealed class OperationContext
     private readonly List<EventRecord> _events = [];
     private readonly List<Action> _onCommitted = [];
 
-    internal OperationContext(OperationDescriptor operation, Actor actor, bool dryRun, TimeProvider clock, IStorageSession session, SchemaRegistry schema, IChangesetPolicy changesetPolicy)
-        : this(operation, actor, dryRun, clock, session, schema, changesetPolicy, confirmed: false)
-    {
-    }
-
+    /// <param name="services">The host's services: what it configures goes onto every context here (<see cref="TakeHostServices"/>).</param>
     internal OperationContext(OperationDescriptor operation, Actor actor, bool dryRun, TimeProvider clock, IStorageSession session, SchemaRegistry schema, IChangesetPolicy changesetPolicy,
-        bool confirmed, SchemaView? view = null)
+        IServiceProvider services, bool confirmed = false, SchemaView? view = null)
     {
         Confirmed = confirmed;
         ChangesetPolicy = changesetPolicy;
@@ -33,6 +29,7 @@ public sealed class OperationContext
         // Postgres keeps microseconds; truncating here keeps write results equal to later reads.
         var now = clock.GetUtcNow();
         Now = now.AddTicks(-(now.Ticks % 10));
+        TakeHostServices(services);
     }
 
     public OperationDescriptor Operation { get; }
@@ -121,10 +118,11 @@ public sealed class OperationContext
 
     /// <summary>
     /// Takes what the host configures from its services: asset URLs, the asset server, the addresses sites share with the
-    /// CMS, history, leases, rich-text limits and the job queue. Every context that runs an operation's rules takes them
-    /// here, so a new path (a background loop) can't leave one out and skip a rule (a page at a reserved address).
+    /// CMS, history, leases, rich-text limits and the job queue. The constructor does, so every context that runs an
+    /// operation's rules has them, and a new path (a background loop) can't leave one out and skip a rule (a page at a
+    /// reserved address).
     /// </summary>
-    internal OperationContext WithHostServices(IServiceProvider services)
+    private void TakeHostServices(IServiceProvider services)
     {
         ArgumentNullException.ThrowIfNull(services);
         AssetUrls = services.GetService(typeof(Media.IAssetUrls)) as Media.IAssetUrls;
@@ -134,7 +132,6 @@ public sealed class OperationContext
         Leases = services.GetService(typeof(Entries.LeaseOptions)) as Entries.LeaseOptions ?? new();
         RichText = services.GetService(typeof(Content.RichTextOptions)) as Content.RichTextOptions ?? new();
         JobQueue = services.GetService(typeof(Jobs.JobQueue)) as Jobs.JobQueue;
-        return this;
     }
 
     /// <summary>Builds asset URLs for the stubs authoring reads return (null when the host has none).</summary>

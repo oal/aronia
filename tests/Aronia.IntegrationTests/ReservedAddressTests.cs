@@ -227,6 +227,28 @@ public sealed class ReservedAddressTests
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.schema_revisions"));
     }
 
+    /// <summary>
+    /// A changeset broken since it was scheduled by a host name the CMS now shares, not by any plan, doesn't refuse a plan that
+    /// reroutes another type: it fails when it comes due, as it would without the plan.
+    /// </summary>
+    [Fact]
+    public async Task A_changeset_at_an_address_reserved_since_it_was_scheduled_doesnt_refuse_a_plan_that_reroutes_another_type()
+    {
+        EditedModel.Use(ProductsAt("products"));
+        var host = await EditedModel.StartAsync(Apart);
+        var root = await Routes.PageAsync(host, "home");
+        var cs = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, Entries.LandingPage("admin", parent: root).With("site", "main").With("changeset", cs));
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+        await using var shared = await host.RestartAsync(new Dictionary<string, string?> { ["Aronia:Admin:Origin"] = "https://www.example.com" });
+
+        EditedModel.Use(ProductsAt("items"));
+        await using var newer = await shared.StartReplicaAsync();
+
+        Assert.Equal(2, await Database.ScalarAsync(newer, "SELECT count(*) FROM aronia.schema_revisions"));
+        Assert.Equal("scheduled", (string?)(await Cs.GetAsync(newer, cs))["state"]);
+    }
+
     [Fact]
     public async Task Pages_below_an_anchor_are_found_by_their_first_segment()
     {

@@ -181,14 +181,7 @@ internal static class Publisher
         }
 
         // Routes: planned in dependency order, then checked for collisions and for the moves they cause.
-        try
-        {
-            await Routing.PlanAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
-        }
-        catch (ProblemException ex) when (!ex.FromRoutes)
-        {
-            throw new ProblemException(ex.Problem) { Entry = ex.Entry, FromRoutes = true };
-        }
+        await Routing.PlanAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
     }
 
     private static async ValueTask ValidateEntryAsync(OperationContext ctx, FutureState state, EntryOutcome outcome, int count, Guid? changesetId, CancellationToken ct)
@@ -442,7 +435,9 @@ internal static class Publisher
     /// The whole pipeline for a change made now (not through a changeset): after-states, validation against the future
     /// state and every scheduled changeset, subtree locks, then the writes.
     /// </summary>
-    public static async ValueTask<List<EntryPublication>> RunAsync(OperationContext ctx, IReadOnlyList<EntryPlan> plans, CancellationToken ct)
+    /// <param name="rerouted">The types and sites a schema plan recomputes the routes of, when it is one (<see cref="ChangesetPublishing.GuardScheduledAsync"/>).</param>
+    public static async ValueTask<List<EntryPublication>> RunAsync(OperationContext ctx, IReadOnlyList<EntryPlan> plans, CancellationToken ct,
+        ChangesetPublishing.Rerouted? rerouted = null)
     {
         // Where the environment policy needs a person's approval, a change made now has nothing to approve: it goes
         // through a changeset (schema actions recomputing routes are Aronia's own and need none).
@@ -454,7 +449,7 @@ internal static class Publisher
         var state = baseline.Clone();
         await ValidateAsync(ctx, state, outcomes, null, ct).ConfigureAwait(false);
         await CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
-        await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, baseline, ct, reroutes: plans.Any(p => p.Reroute)).ConfigureAwait(false);
+        await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, baseline, ct, rerouted).ConfigureAwait(false);
         var drafted = await LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
         return await WriteAsync(ctx, outcomes, null, drafted, ct).ConfigureAwait(false);
     }

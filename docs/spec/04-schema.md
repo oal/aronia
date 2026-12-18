@@ -720,9 +720,11 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
   [reserved address](03-content-model.md#reserved-addresses-m19) (`addressReserved`; a page moved there by a pattern
   is refused even though its stored route already has the new prefix). A scheduled changeset whose pages' new routes
   fail refuses it with `breaksScheduled`: a collision with live pages or between pages only scheduled changesets have,
-  a reserved address, or a value the new pattern takes that the changeset's page leaves empty. Every other change keeps
-  a scheduled changeset's routes valid, so a route of one that fails while the plan recomputes routes counts as the
-  plan's doing, even where it would fail without the plan too. Recomputing routes publishes nothing, so it doesn't validate what is published again: an article that requires
+  a reserved address, or a value the new pattern takes that the changeset's page leaves empty. The state without the
+  plan already has its patterns and prefixes, so the usual comparison (fails only with the change) can't tell: a taken
+  path counts as the plan's doing, and so does any route that fails for a page of a type or in a site whose routes the
+  plan recomputes. A scheduled changeset whose page fails for another reason (an address reserved since it was
+  scheduled, on a type the plan leaves alone) doesn't refuse the plan; it fails when it comes due, as it would without it. Recomputing routes publishes nothing, so it doesn't validate what is published again: an article that requires
   an author whose type became `staff` in the same plan stays live, its author is left out for readers who aren't staff at once,
   and the rule ([09](09-security.md#visibility-m20)) refuses it the next time it is published. A plan gives what its changes give
   applied one at a time. A development host

@@ -69,18 +69,21 @@ internal static class Routing
         await CheckMovesAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
     }
 
-    /// <summary>A problem planning one entry's routes names that entry (as <see cref="Publisher.ValidateAsync"/> does).</summary>
+    /// <summary>A problem planning one entry's routes names that entry (as <see cref="Publisher.ValidateAsync"/> does), and its type and site.</summary>
     private static async ValueTask<T> Named<T>(EntryOutcome outcome, ValueTask<T> planning)
     {
         try
         {
             return await planning.ConfigureAwait(false);
         }
-        catch (ProblemException ex) when (ex.Entry is null)
+        catch (ProblemException ex) when (ex.Entry is null || ex.RoutesOf is null)
         {
-            throw new ProblemException(ex.Problem) { Entry = outcome.After.Entry.Id };
+            throw Name(outcome, ex);
         }
     }
+
+    private static ProblemException Name(EntryOutcome outcome, ProblemException ex) =>
+        new(ex.Problem) { Entry = ex.Entry ?? outcome.After.Entry.Id, RoutesOf = ex.RoutesOf ?? (outcome.After.Entry.Type, outcome.After.Entry.SiteId) };
 
     private static async ValueTask Named(EntryOutcome outcome, ValueTask planning)
     {
@@ -88,9 +91,9 @@ internal static class Routing
         {
             await planning.ConfigureAwait(false);
         }
-        catch (ProblemException ex) when (ex.Entry is null)
+        catch (ProblemException ex) when (ex.Entry is null || ex.RoutesOf is null)
         {
-            throw new ProblemException(ex.Problem) { Entry = outcome.After.Entry.Id };
+            throw Name(outcome, ex);
         }
     }
 
