@@ -27,7 +27,10 @@ sample's Razor host in Production.
 disk stay this machine's.
 
 The site is made up and the same every time: about 100 plan steps with 60 articles (a tenth of them 60 000 characters), 13 pages, a menu of 48
-links, some Norwegian, and two photographs. `--size large` adds 5 000 pages.
+links, some Norwegian, and two photographs. Before the searches that show snippets it adds 40 manuals of 10 000 to 100 000 characters, with
+headings and code full of markup (`<div class="…">`, `List<…>`), as a documentation site has. `--size large` adds 5 000 pages. An article's
+text is searched (`[Searchable]`) since the searches were added, so the seeds and searches of runs before that indexed less: compare them
+with those only roughly.
 
 ## What is measured
 
@@ -45,6 +48,8 @@ links, some Norwegian, and two photographs. `--size large` adds 5 000 pages.
 | `publish 50 pages` | A changeset of edits |
 | `site: a page`, `the front page` | The whole HTML, rendered, with nothing cached |
 | `api: resolve a page`, `api: search` | The Query API, as a headless front end asks it |
+| `api: search as you type` | The Query API's search as a site's search box asks it (`prefix=true`, `limit=8`): a word or two, the last one half typed, each with more hits than it shows |
+| `api: search with snippets` | The same with `snippet=true` (`Search<T>(q).AsYouType().WithSnippets().Take(8)` in Razor): each hit's excerpt, its matches and the heading it is under, from the long texts |
 | `site: 1 000 pages, 16 at once` | The time for all of them, so 10 000 ms is 100 pages a second |
 | `image: upload`, `first rendering` | A PNG of 12 megapixels, then a preset nobody asked for before |
 | `start` | From the process' start to `/health/ready`, on a database that has the content |

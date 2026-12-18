@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What everyday work takes on small machines, and how that changes over time: time, the host's CPU, what it allocates, its SQL and
-# its memory, for seeding, editing, the admin, the site's pages, images, starting and doing nothing. The site, the admin and the
+# its memory, for seeding, editing, the admin, the site's pages, search, images, starting and doing nothing. The site, the admin and the
 # CMS are one process (samples/Example.Razor, Release, in Production), in containers with a small machine's cores and memory.
 # What each action does and how to read the numbers: docs/perf/actions.md.
 #
