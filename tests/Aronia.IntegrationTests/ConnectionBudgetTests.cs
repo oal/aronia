@@ -23,12 +23,30 @@ public sealed class ConnectionBudgetTests
         Assert.Equal((operations, reads), PostgresStorageOptions.ConnectionSplit(total));
 
     [Theory]
-    [InlineData("Host=db;Database=x", null, 65)]
+    [InlineData(1, 10)]
+    [InlineData(2, 12)]
+    [InlineData(4, 24)]
+    [InlineData(8, 48)]
+    [InlineData(32, 65)]
+    public void The_default_budget_follows_the_processors(int processors, int budget) =>
+        Assert.Equal(budget, PostgresStorageOptions.DefaultBudget(processors));
+
+    [Fact]
+    public void Without_a_pool_size_the_budget_is_the_default_for_this_machine() =>
+        Assert.Equal(PostgresStorageOptions.DefaultBudget(Environment.ProcessorCount), new PostgresStorageOptions { ConnectionString = "Host=db;Database=x" }.Budget());
+
+    [Theory]
+    [InlineData("Host=db;Database=x", false)]
+    [InlineData("Host=db;Database=x;Connection Idle Lifetime=600", true)]
+    public void Idle_connections_close_after_a_minute_unless_the_connection_string_says(string connectionString, bool sets) =>
+        Assert.Equal(sets, new PostgresStorageOptions { ConnectionString = connectionString }.SetsIdleLifetime());
+
+    [Theory]
     [InlineData("Host=db;Database=x;Maximum Pool Size=40", null, 40)]
     [InlineData("Host=db;Database=x;Max Pool Size=30", null, 30)]
     [InlineData("Host=db;Database=x;MaxPoolSize=200", null, 200)]
     [InlineData("Host=db;Database=x;Maximum Pool Size=40", 12, 12)]
-    public void The_budget_is_the_option_then_the_connection_strings_pool_size_then_65(string connectionString, int? option, int budget) =>
+    public void The_budget_is_the_option_then_the_connection_strings_pool_size(string connectionString, int? option, int budget) =>
         Assert.Equal(budget, new PostgresStorageOptions { ConnectionString = connectionString, MaxConnections = option }.Budget());
 
     [Theory]
@@ -47,13 +65,15 @@ public sealed class ConnectionBudgetTests
         await using var host = await Hosts.StartAsync();
         var status = (await host.Authoring.GetJson("status")).Expect(HttpStatusCode.OK).Json;
         var connections = status["connections"]!;
-        Assert.Equal(15, (int)connections["operations"]!);
-        Assert.Equal(50, (int)connections["reads"]!);
+        var expected = PostgresStorageOptions.DefaultBudget(Environment.ProcessorCount);
+        var (operations, reads) = PostgresStorageOptions.ConnectionSplit(expected);
+        Assert.Equal(operations, (int)connections["operations"]!);
+        Assert.Equal(reads, (int)connections["reads"]!);
         Assert.Equal(1 + PostgresStorageOptions.ClaimConnections, (int)connections["other"]!);
         var max = (int)connections["serverMax"]!;
         var reserved = (int)connections["reserved"]!;
         Assert.True(max > 0 && reserved >= 0);
-        Assert.Equal(66 + PostgresStorageOptions.ClaimConnections > max - reserved, (bool)connections["exceeds"]!);
+        Assert.Equal(expected + 1 + PostgresStorageOptions.ClaimConnections > max - reserved, (bool)connections["exceeds"]!);
 
         // A budget the server can't take is reported, and startup logs a warning.
         await using var storage = new PostgresStorage(new PostgresStorageOptions { ConnectionString = host.ConnectionString, MaxConnections = max * 2 });

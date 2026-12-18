@@ -62,10 +62,15 @@ app.Run();
   feed always scrubs personal data, on by default outside development, and `MaxResponseBytes`) and `Aronia:Authoring:DevelopmentToken`
   (development only). The connection string is passed to `UsePostgres(…)`, normally from
   `ConnectionStrings:aronia`. Since v1 the host's two connection pools share one budget, weighted for a read-heavy
-  CMS: the Query API's reads get about three quarters and operations (writes, the worker) the rest, 50 and 15 of the
-  default 65, which leaves room under Postgres's default `max_connections` of 100 for the wake-up listener, maintenance
-  and backups. A burst of reads then waits for a pooled connection instead of making the server refuse connections to
-  everyone. `Maximum Pool Size` in the connection string sets the budget (split the same way), and so does
+  CMS: the Query API's reads get about three quarters and operations (writes, the worker) the rest. The default budget follows
+  the host's processors (those its container's CPU limit allows): 6 a processor, at least 10 and at most 65 (12 on two
+  processors, 9 reads and 3 operations; 50 and 15 at the most), which leaves room under Postgres's default `max_connections`
+  of 100 for the wake-up listener, maintenance and backups. Each busy connection keeps 10 to 20 MB of the database server's
+  memory until it closes, and more connections than the processors serve make nothing faster: with the earlier default of
+  65, a small Postgres ran out of memory under a burst of reads that 10 connections served as fast (#184). A burst then
+  waits for a pooled connection instead of making the server refuse connections to everyone or run out of memory. An idle
+  pooled connection closes after a minute (`Connection Idle Lifetime` in the connection string overrides it), so a burst's
+  memory goes back soon after. `Maximum Pool Size` in the connection string sets the budget (split the same way), and so does
   `UsePostgres(…, o => o.MaxConnections = n)`; a budget under 3 (2 for operations, 1 for reads) stops the host.
   `Aronia.Search.Vector` keeps a pool of its own of at most 2 beside it, and the event consumers' claims one of 3 (one each
   for the search indexer, the webhook dispatcher and vector search): a claim holds its connection while the consumer works
@@ -302,6 +307,10 @@ apply` move a few types or one site.
 - `DOTNET_TieredPGO=0` saves about 30 MB more, for slower code. It doesn't make 192 MB enough.
 - `DOTNET_GCHeapHardLimit` doesn't help: most of what is needed isn't the heap.
 - Large images cost the most at once. Where memory is short, upload smaller ones.
+- **With Postgres on the same machine**, most of what the database server needs beside its shared buffers is per connection, 10 to
+  20 MB each while it is busy. The default budget follows the processors (above), so a two-processor server opens 12. With 10, Postgres
+  stayed under 200 MB serving 16 readers at once; with 65 it ran out of memory in 384 MB. Set `Maximum Pool Size` lower still if the
+  database has less.
 
 A small computer with a slow disk or an SD card hasn't been tried. Each commit waits for the disk, so measure before you choose one.
 
