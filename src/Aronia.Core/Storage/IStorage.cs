@@ -1087,6 +1087,13 @@ public interface IQueryStore
     ValueTask<RouteMatch?> FindRouteAsync(string siteId, string locale, string path, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>
+    /// The redirects other locales of a site have at a full path, by <see cref="FindRouteAsync"/>'s rules for redirects within
+    /// a locale, the locales in the order given, in one statement: what a path that names one locale may still have from
+    /// another after the site's default locale or URL strategy changed.
+    /// </summary>
+    ValueTask<IReadOnlyList<RouteMatch>> FindRedirectsAsync(string siteId, IReadOnlyList<string> locales, string path, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>
     /// The stack's overlap in a site: entries with documents in more than one of its layers, and pages drafted in one
     /// layer whose tree parent has a canonical draft route in another (ADR 0013). One indexed query over the layers' rows.
     /// </summary>

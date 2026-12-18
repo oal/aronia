@@ -959,10 +959,14 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   moved with it are derived again, from the nearest page above each that the layer drafts; the rest of the section
   isn't touched). A page has one derived route in a layer, site and locale. When a page's draft in a layer goes
   (discarded, undone, taken out of the changeset), the routes it derived go with it and the pages drafted below it are
-  projected again under its published path. A layer that moves a mount (the
+  projected again under its published path. When a page's new path or place is published, the pages any layer drafts
+  below it or its published descendants (those a changeset creates there included) are projected again under it. A layer that moves a mount (the
   singleton's reference, or the mount page's path) records its own `mount` row, so preview (M4) can resolve draft-only
   paths and pages below a moved mount; the published pages below the published mount that the layer doesn't draft get
-  derived routes below the layer's mount. A layer that clears the reference records a `mount` row without a path: the
+  derived routes below the layer's mount, one per page and locale, written again each time the layer's mount path changes
+  (in a fixed number of round trips: about 50 for 1,000 pages, under 40 ms). A write to a mount's settings holds the layer's
+  draft-routes lock, as a publish of a page below the mount holds every layer's, so neither misses what the other writes
+  (ADR 0022). A layer that clears the reference records a `mount` row without a path: the
   pages below the mount have no address in that layer, as publishing it would leave them. The row lasts as long as the
   layer moves or clears the mount: once the settings, or the
   page the mount is at or one above it, aren't drafted there any more (discarded, undone, taken out of the changeset,

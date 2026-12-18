@@ -119,6 +119,9 @@ public static class RoutePrograms
 
     private static readonly Gen<Dropping> Dropped = Gen.OneOfConst(Dropping.Keep, Dropping.Discard, Dropping.Undo, Dropping.InChangeset);
 
+    /// <summary>A drafted mount kept more often than dropped, so stories publish below a mount a layer moves or clears.</summary>
+    private static readonly Gen<Dropping> Kept = Gen.Frequency((3, Gen.Const(Dropping.Keep)), (1, Dropped));
+
     private static readonly (int, IGen<RouteCommand>)[] Commands =
     [
         (4, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddPage(p, s))),
@@ -129,8 +132,8 @@ public static class RoutePrograms
         (1, Gen.Select(Page, Gen.Bool, (p, c) => (RouteCommand)new DeletePage(p, c))),
         (1, Gen.Select(Page, Gen.Bool, (p, c) => (RouteCommand)new RestorePage(p, c))),
         (2, Page.Select(p => (RouteCommand)new Mount(p))),
-        (2, Slug.Select(s => (RouteCommand)new AddStory(s))),
-        (2, Gen.Select(Gen.Int[-1, 6], Dropped, (p, d) => (RouteCommand)new DraftMount(p < 0 ? null : p, d))),
+        (3, Slug.Select(s => (RouteCommand)new AddStory(s))),
+        (4, Gen.Select(Gen.Int[-1, 6], Kept, (p, d) => (RouteCommand)new DraftMount(p < 0 ? null : p, d))),
         (2, Gen.Select(Page, Slug, Dropped, (p, s, d) => (RouteCommand)new DraftRename(p, s, d))),
         (3, Gen.Select(Page, Slug, Gen.Int[-1, 6], (p, s, a) => (RouteCommand)new AddDraftPage(p, s, a))),
         (4, Gen.Select(Page, Page, Gen.Bool, Gen.Bool, (p, n, b, c) => (RouteCommand)new PlacePage(p, n, b, c))),
@@ -611,6 +614,15 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             ["type"] = "story", ["site"] = site,
             ["fields"] = new JsonObject { ["slug"] = "drafted", ["heading"] = "Story", ["publishedOn"] = "2027-03-01" },
         }));
+        if (field == "slug")
+        {
+            // A page drafted below the renamed one, which goes back below its published path when the rename goes.
+            await SendAsync(HttpMethod.Post, "entries", In(new JsonObject
+            {
+                ["type"] = "landingPage", ["site"] = site, ["parent"] = entry.ToString(),
+                ["fields"] = new JsonObject { ["slug"] = "below", ["heading"] = "Below", ["publishedOn"] = "2027-03-01" },
+            }));
+        }
         switch (dropping)
         {
             case Dropping.Discard:
@@ -1062,9 +1074,33 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             }
             Expect(stale.Count == 0, $"Layers have mounts that aren't theirs: {string.Join("; ", stale)}.");
         }
-        if (!_concurrent)
+        // What a layer previews, also after concurrent rounds: whatever derives the routes below a page or a mount holds the
+        // layer's draft-routes lock until it commits (ADR 0022), so each sees what the other wrote.
         {
             await CheckLayerStoriesAsync(connection);
+            await using var command = connection.Command(Invariants.DraftChildRoutesSql);
+            await using var reader = await command.ExecuteReaderAsync();
+            var misplaced = new List<string>();
+            while (await reader.ReadAsync())
+            {
+                misplaced.Add($"{reader.GetGuid(1)} at {reader.GetString(2)} in {reader.GetGuid(0)}, its parent {reader.GetString(4)} at {reader.GetString(3)}");
+            }
+            if (misplaced.Count > 0)
+            {
+                await reader.DisposeAsync();
+                var rows = new List<string>();
+                await using var dump = connection.Command(
+                    "SELECT 'draft ' || CAST(layer_id AS text) || ' ' || CAST(entry_id AS text) || ' ' || kind || ' ' || path || ' ' || coalesce(CAST(derived_from AS text), '-') FROM aronia.draft_routes WHERE kind = 'canonical' " +
+                    "UNION ALL SELECT 'published ' || CAST(entry_id AS text) || ' ' || path FROM aronia.routes WHERE kind = 'canonical' " +
+                    "UNION ALL SELECT 'place ' || CAST(entry_id AS text) || ' ' || coalesce(CAST(parent_id AS text), '-') FROM aronia.placements " +
+                    "UNION ALL SELECT 'doc ' || CAST(layer_id AS text) || ' ' || CAST(entry_id AS text) || ' ' || coalesce(doc -> 'sys' ->> 'parent', '-') || ' ' || coalesce(doc -> 'fields' ->> 'slug', '-') FROM aronia.draft_documents");
+                await using var all = await dump.ExecuteReaderAsync();
+                while (await all.ReadAsync())
+                {
+                    rows.Add(all.GetString(0));
+                }
+                Expect(false, $"Drafted pages aren't below their parent's path in their layer: {string.Join("; ", misplaced)}.\n{string.Join("\n", rows)}");
+            }
         }
         // The shared draft's tree shows every live unplaced page under its drafted parent (not at the top level).
         foreach (var (page, parent) in await UnplacedAsync(connection))
@@ -1286,6 +1322,14 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             WHERE m.kind = 'mount' AND m.site_id = '{site}'
               AND (m.layer_id = $1 OR EXISTS (SELECT 1 FROM aronia.changesets c WHERE c.id = m.layer_id AND c.state = 'open'))
               AND NOT EXISTS (SELECT 1 FROM aronia.draft_documents d WHERE d.entry_id = r.entry_id AND d.layer_id = m.layer_id)
+            UNION
+            SELECT s.layer_id, a.locale, '', r.entry_id, a.path, r.path FROM aronia.draft_documents s
+            JOIN aronia.routes a ON a.kind = 'mount' AND a.site_id = s.site_id AND a.locale = s.locale AND a.anchor_key = 'mount:settings.newsPage'
+            JOIN aronia.routes r ON r.anchor_route_id = a.id AND r.kind = 'canonical'
+            JOIN aronia.entries e ON e.id = r.entry_id AND e.lifecycle = 'active'
+            WHERE s.type = 'settings' AND s.site_id = '{site}' AND NOT s.tombstone AND s.doc -> 'fields' -> 'newsPage' ->> 'id' IS NULL
+              AND (s.layer_id = $1 OR EXISTS (SELECT 1 FROM aronia.changesets c WHERE c.id = s.layer_id AND c.state = 'open'))
+              AND NOT EXISTS (SELECT 1 FROM aronia.draft_documents d WHERE d.entry_id = r.entry_id AND d.layer_id = s.layer_id)
             """))
         {
             command.Bind(Guid.Empty);

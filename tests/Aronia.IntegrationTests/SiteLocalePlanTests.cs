@@ -159,4 +159,56 @@ public sealed partial class SiteLocalePlanTests
         var child = await Entries.CreateAsync(host, Entries.LandingPage("later", "Later", "docs", guide).With("locale", "en"));
         await Routes.PublishAsync(host, child);
     }
+
+    /// <summary>
+    /// A path without a locale that matches nothing in its own locale takes another locale's redirect at a path in its own
+    /// space (what that locale had there before the site's default locale changed), but never its prefix redirect at the root.
+    /// </summary>
+    [Fact]
+    public async Task Another_locales_redirects_answer_a_miss_only_below_the_root()
+    {
+        EditedModel.Use(Locales("en,nb"));
+        await using var host = await EditedModel.StartAsync();
+        var names = await SeedAsync(host);
+        var home = names.Single(n => n.Value == "home").Key;
+        async Task RedirectAsync(string path, string location) => await Database.ExecuteAsync(host,
+            "INSERT INTO aronia.routes (id, site_id, locale, path, entry_id, kind, status, created_at, location) " +
+            "SELECT $1::uuid, site_id, 'nb', $2, entry_id, 'prefixRedirect', 301, created_at, $3 FROM aronia.routes WHERE entry_id = $4::uuid AND locale = 'en' AND kind = 'canonical'",
+            Guid.CreateVersion7().ToString(), path, location, home);
+        await RedirectAsync("/", "/nb");
+        await RedirectAsync("/old", "/nb/guide");
+
+        (await Routes.ResolveAsync(host, "/missing", "docs")).Expect(HttpStatusCode.NotFound);
+        var moved = (await Routes.ResolveAsync(host, "/old/setup", "docs")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("/nb/guide/setup", (string?)moved["location"]);
+        Assert.Equal("nb", (string?)moved["locale"]);
+    }
+
+    /// <summary>
+    /// A database from before layers kept the routes their own mount gives the published pages below it: any plan that reroutes
+    /// the site derives them, though the layer's mount itself doesn't move.
+    /// </summary>
+    [Fact]
+    public async Task A_plan_that_reroutes_a_site_repairs_the_routes_below_a_layers_mount()
+    {
+        EditedModel.Use(Locales("en,nb"));
+        await using var older = await EditedModel.StartAsync();
+        var names = await SeedAsync(older);
+        var expected = await RoutesAsync(older, names);
+        var settings = names.Single(n => n.Value == "settings").Key;
+        const string Derived = "SELECT count(*) FROM aronia.draft_routes WHERE derived_from = $1::uuid";
+        Assert.True(await Database.ScalarAsync(older, Derived, settings) > 0);
+        await Database.ExecuteAsync(older, "DELETE FROM aronia.draft_routes WHERE derived_from = $1::uuid", settings);
+
+        EditedModel.Use(m =>
+        {
+            Locales("en,nb")(m);
+            m["sites"]!.AsArray().Single(s => (string?)s!["id"] == "docs")!["fallbackRouting"] = "redirect";
+        });
+        await using var host = await older.RestartAsync();
+        // Fallback routes redirect now; everything else is as it was.
+        expected = [.. expected.Where(r => !r.Contains("| fallback |", StringComparison.Ordinal))];
+        var after = (await RoutesAsync(host, names)).Where(r => !r.Contains("| fallback |", StringComparison.Ordinal)).ToList();
+        Assert.True(expected.SequenceEqual(after), "missing:\n" + string.Join('\n', expected.Except(after)) + "\nunexpected:\n" + string.Join('\n', after.Except(expected)));
+    }
 }

@@ -69,6 +69,48 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         return null;
     }
 
+    public async ValueTask<IReadOnlyList<RouteMatch>> FindRedirectsAsync(string siteId, IReadOnlyList<string> locales, string path, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(RedirectsSql, connection);
+        command.Parameters.Add(Sql.Text(siteId));
+        command.Parameters.Add(Sql.TextArray([.. locales]));
+        command.Parameters.Add(Sql.Text(path));
+        command.Parameters.Add(Sql.Time(now));
+        command.Parameters.Add(Sql.TextArray(Aronia.Content.RoutePaths.Prefixes(path)));
+        var matches = new List<RouteMatch>();
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            matches.Add(new RouteMatch(MapHolder(reader), reader.GetText(15), reader.GetText(16)));
+        }
+        return matches;
+    }
+
+    /// <summary><see cref="RedirectSql"/> over several locales ($2), every candidate, the locales in the order given.</summary>
+    internal const string RedirectsSql = """
+        SELECT u.* FROM (
+            SELECT r.site_id, r.locale, r.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, NULL::text AS parent, r.status, r.location, r.source_entry_id,
+                   r.expires_at, r.id, r.anchor_route_id, NULL::text AS rest, NULL::text AS target
+            FROM routes r
+            WHERE r.site_id = $1 AND r.locale = ANY($2) AND r.path = $3 AND r.kind = 'redirect' AND (r.expires_at IS NULL OR r.expires_at > $4)
+            UNION ALL
+            SELECT site_id, locale, path, entry_id, kind, created_at, anchor_key, anchor_entry_id, NULL::text, status, location, source_entry_id,
+                   expires_at, id, anchor_route_id, rest, target
+            FROM (
+                SELECT r.site_id, r.locale, r.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, r.status, r.location, r.source_entry_id,
+                       r.expires_at, r.id, r.anchor_route_id, CASE WHEN r.path = '/' THEN substr($3, 2) ELSE substr($3, length(r.path) + 2) END AS rest,
+                       a.path AS target, coalesce(a.path, r.location) AS goes_to
+                FROM routes r LEFT JOIN routes a ON a.id = r.anchor_route_id
+                WHERE r.site_id = $1 AND r.locale = ANY($2) AND r.kind = 'prefixRedirect' AND r.path = ANY($5) AND (r.expires_at IS NULL OR r.expires_at > $4)
+            ) p
+            WHERE NOT (goes_to IS NOT NULL
+                       AND left(goes_to, length(p.path) + 1) = CASE WHEN p.path = '/' THEN '/' ELSE p.path || '/' END
+                       AND ($3 = goes_to OR left($3, length(goes_to) + 1) = goes_to || '/'))
+        ) u
+        ORDER BY array_position($2, u.locale), u.kind DESC, u.path DESC, u.source_entry_id NULLS LAST
+        """;
+
     /// <summary>
     /// Redirects at a path ($3): a manual one before one from route history, then the longest prefix redirect among the
     /// path's prefixes ($5), manual first. 'redirect' sorts before 'prefixRedirect' descending, so exact redirects come

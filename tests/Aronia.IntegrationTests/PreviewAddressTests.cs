@@ -1,6 +1,9 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json.Nodes;
 using Aronia.Testing;
+using Aronia.TestStorage;
+using Npgsql;
 
 namespace Aronia.IntegrationTests;
 
@@ -55,6 +58,26 @@ public sealed class PreviewAddressTests
         Assert.Equal(child, await AtAsync(host, token, "/guides/child"));
         Assert.Equal(deeper, await AtAsync(host, token, "/guides/setup/deeper"));
         Assert.Null(await AtAsync(host, token, "/manuals/child"));
+    }
+
+    /// <summary>A page a layer creates below a published page follows it when the page's new path is published.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_page_a_layer_creates_below_a_published_one_follows_its_published_rename(bool shared)
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var guides = await Routes.PageAsync(host, "guides", root);
+        var layer = await LayerAsync(host, shared);
+        var child = await Entries.CreateAsync(host, In(Entries.LandingPage("child", "Child", "main", guides), layer));
+
+        (await Routes.SlugAsync(host, guides, "manuals")).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, guides);
+
+        var token = await TokenAsync(host, layer);
+        Assert.Equal(child, await AtAsync(host, token, "/manuals/child"));
+        Assert.Null(await AtAsync(host, token, "/guides/child"));
     }
 
     [Theory]
@@ -148,6 +171,103 @@ public sealed class PreviewAddressTests
             (await host.Authoring.PostConfirmed($"changesets/{layer}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
             Assert.Equal(story, await Routes.EntryAtAsync(host, at + "/2027/told"));
             Assert.Equal(later, await Routes.EntryAtAsync(host, at + "/2027/later"));
+        }
+    }
+
+    /// <summary>
+    /// Pointing the mount at another page in a changeset while a story below it is published: each derives the story's route
+    /// in the changeset from what the other changes, so whoever comes second waits for the first's draft-routes lock (ADR
+    /// 0022), and the story previews below the changeset's mount either way.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Moving_a_mount_and_publishing_a_story_below_it_at_once_previews_the_story_below_the_new_mount(bool publishFirst)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a transaction open with a table lock; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        var other = await Routes.PageAsync(host, "other", root);
+        var settings = await Routes.SettingsAsync(host, news);
+        var story = await Entries.CreateAsync(host, Routes.Story("told"));
+        var changeset = await Cs.CreateAsync(host);
+
+        async Task PointAsync() => (await host.Authoring.PatchJson($"entries/{settings}",
+            new JsonObject { ["set"] = new JsonObject { ["newsPage"] = other }, ["changeset"] = changeset }, r => r.Headers.Add("Idempotency-Key", "point"))).Expect(HttpStatusCode.OK);
+        async Task PublishAsync() => (await host.Authoring.PostJson($"entries/{story}/publish", null, r => r.Headers.Add("Idempotency-Key", "publish"))).Expect(HttpStatusCode.OK);
+
+        Task first, second;
+        await using (var blocker = new NpgsqlConnection(host.ConnectionString))
+        {
+            await blocker.OpenAsync(TestContext.Current.CancellationToken);
+            await using var transaction = await blocker.BeginTransactionAsync(TestContext.Current.CancellationToken);
+            await using (var command = new NpgsqlCommand("LOCK TABLE aronia.idempotency_keys IN SHARE MODE", blocker, transaction))
+            {
+                await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            }
+            // Each stops where it stores its answer, the last thing it does before it commits.
+            first = publishFirst ? PublishAsync() : PointAsync();
+            await WaitingAsync(host, 1);
+            second = publishFirst ? PointAsync() : PublishAsync();
+            await WaitingAsync(host, 2);
+            Assert.True(await TestDb.WaitsForLockAsync(host), "the second waits for the first one's draft-routes lock");
+            await transaction.CommitAsync(TestContext.Current.CancellationToken);
+        }
+        await first;
+        await second;
+
+        var token = await TokenAsync(host, changeset);
+        Assert.Equal(story, await AtAsync(host, token, "/other/2027/told"));
+        Assert.Null(await AtAsync(host, token, "/news/2027/told"));
+        Assert.Equal(story, await Routes.EntryAtAsync(host, "/news/2027/told"));
+    }
+
+    private static async Task WaitingAsync(AroniaTestHost host, int transactions)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (await Database.ScalarAsync(host, "SELECT count(DISTINCT pid) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") < transactions)
+        {
+            Assert.True(DateTime.UtcNow < deadline, $"{transactions} of the host's transactions wait for a lock");
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Moving a mount in a layer derives a route for each published story below it, in a number of round trips that doesn't
+    /// grow with the stories. With ARONIA_PERF=1 it also moves one over 1,000 stories and reports the time.
+    /// </summary>
+    [Fact]
+    public async Task Moving_a_mount_over_more_stories_does_not_cost_more_round_trips()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Counts Postgres round trips; what is read and written is decided in the core, for both storages.");
+        var perf = Environment.GetEnvironmentVariable("ARONIA_PERF") == "1";
+        var trips = new Dictionary<int, long>();
+        foreach (var size in perf ? new[] { 5, 40, 1000 } : [5, 40])
+        {
+            await using var host = await Routes.StartAsync();
+            var root = await Routes.PageAsync(host, "home");
+            var news = await Routes.PageAsync(host, "news", root);
+            var other = await Routes.PageAsync(host, "other", root);
+            var settings = await Routes.SettingsAsync(host, news);
+            var stories = await Cs.CreateAsync(host);
+            for (var i = 0; i < size; i++)
+            {
+                await Entries.CreateAsync(host, In(Routes.Story($"story-{i}"), stories));
+            }
+            (await host.Authoring.PostConfirmed($"changesets/{stories}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+            var layer = await Cs.CreateAsync(host);
+            var clock = Stopwatch.StartNew();
+            trips[size] = await DerivedDraftRouteTests.RoundTripsAsync(host, async () =>
+                (await Cs.PatchAsync(host, settings, layer, new JsonObject { ["newsPage"] = other })).Expect(HttpStatusCode.OK));
+            clock.Stop();
+            Assert.Equal(size, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.draft_routes WHERE layer_id = $1::uuid AND path LIKE '/other/2027/story-%'", layer));
+            TestContext.Current.TestOutputHelper?.WriteLine($"{size} stories: {trips[size]} round trips, {clock.ElapsedMilliseconds} ms");
+        }
+        Assert.Equal(trips[5], trips[40]);
+        if (perf)
+        {
+            Assert.Equal(trips[5], trips[1000]);
         }
     }
 }

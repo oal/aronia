@@ -201,6 +201,29 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
         """;
 
     /// <summary>
+    /// The tree pages a layer drafts whose own route there isn't directly below their parent's path in that layer: the
+    /// parent's own or derived route there, else its published one (what publishing the layer gives). A parent whose draft
+    /// went (discarded, undone, taken out of the changeset) leaves its children below its published path.
+    /// </summary>
+    internal const string DraftChildRoutesSql = """
+        SELECT t.layer_id, t.entry_id, t.path, t.parent_path, t.parent FROM (
+            SELECT c.layer_id, c.entry_id, c.path, d.doc -> 'sys' ->> 'parent' AS parent, coalesce(
+                (SELECT p.path FROM aronia.draft_routes p WHERE p.layer_id = c.layer_id AND p.site_id = c.site_id AND p.locale = c.locale
+                   AND p.entry_id = (d.doc -> 'sys' ->> 'parent')::uuid AND p.kind = 'canonical' ORDER BY p.derived_from IS NOT NULL LIMIT 1),
+                (SELECT p.path FROM aronia.routes p WHERE p.site_id = c.site_id AND p.locale = c.locale
+                   AND p.entry_id = (d.doc -> 'sys' ->> 'parent')::uuid AND p.kind = 'canonical')) AS parent_path
+            FROM aronia.draft_routes c
+            JOIN aronia.draft_documents d ON d.layer_id = c.layer_id AND d.entry_id = c.entry_id AND d.locale = c.locale AND d.site_id = c.site_id
+            WHERE c.kind = 'canonical' AND c.derived_from IS NULL AND c.path <> '' AND NOT d.tombstone AND d.doc -> 'sys' ->> 'parent' IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM aronia.draft_documents pd WHERE pd.layer_id = c.layer_id AND pd.locale = c.locale
+                              AND pd.entry_id = (d.doc -> 'sys' ->> 'parent')::uuid AND pd.tombstone)
+        ) t
+        WHERE t.parent_path IS NOT NULL AND t.parent_path <> ''
+          AND NOT (t.path LIKE (CASE WHEN t.parent_path = '/' THEN '' ELSE t.parent_path END) || '/%'
+                   AND t.path NOT LIKE (CASE WHEN t.parent_path = '/' THEN '' ELSE t.parent_path END) || '/%/%')
+        """;
+
+    /// <summary>
     /// What is wrong with the drafted places (M14-A4), one row per page and problem: every tree page outside changesets
     /// without a placement (active or deleted) has a drafted place with a sort key, under a parent that exists outside
     /// changesets in its site (a deleted parent stays restorable); no other entry has one; and an open changeset's create

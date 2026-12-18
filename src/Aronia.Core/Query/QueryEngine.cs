@@ -816,16 +816,13 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         if (match is null && requestedLocale is null && site.PathsNameLocale)
         {
             // A path that was another locale's before the site's default locale or URL strategy changed: its redirects stay
-            // that locale's (and lead to its URLs) while nothing of the path's own locale is there.
-            foreach (var other in site.Locales.Where(l => l != locale))
-            {
-                miss.Add($"r:{site.Id}:{other}");
-                if (await Store.FindRouteAsync(site.Id, other, path, now, ct).ConfigureAwait(false) is { Route.Kind: RouteRow.Redirect or RouteRow.PrefixRedirect } earlier)
-                {
-                    match = earlier;
-                    break;
-                }
-            }
+            // that locale's (and lead to its URLs) while nothing of the path's own locale is there. Only a redirect at a path
+            // in the path's own locale's space counts, never a prefix redirect at the root (another locale's old root would
+            // catch every miss), and the first locale in the site's order wins.
+            var others = site.Locales.Where(l => l != locale).ToList();
+            miss.AddRange(others.Select(other => $"r:{site.Id}:{other}"));
+            match = (await Store.FindRedirectsAsync(site.Id, others, path, now, ct).ConfigureAwait(false))
+                .FirstOrDefault(m => site.LocaleOfPath(m.Route.Path) == locale && (m.Route.Kind == RouteRow.Redirect || m.Route.Path != "/"));
         }
         if (match is null)
         {
