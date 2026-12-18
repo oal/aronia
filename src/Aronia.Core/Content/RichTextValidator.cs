@@ -277,8 +277,9 @@ public static class RichTextValidator
             }
             if (obj["marks"] is JsonArray marks)
             {
-                foreach (var item in marks)
+                for (var i = 0; i < marks.Count; i++)
                 {
+                    var item = marks[i];
                     if ((string?)item?["type"] is { } mark && !allow.Marks.Contains(mark))
                     {
                         return false;
@@ -287,8 +288,9 @@ public static class RichTextValidator
             }
             if (obj["content"] is JsonArray content)
             {
-                foreach (var item in content)
+                for (var i = 0; i < content.Count; i++)
                 {
+                    var item = content[i];
                     if (!Allowed(item))
                     {
                         return false;
@@ -340,17 +342,18 @@ public static class RichTextValidator
         switch (node)
         {
             case JsonObject obj:
-                foreach (var (_, value) in obj)
+                for (var i = 0; i < obj.Count; i++)
                 {
-                    if (HasNul(value))
+                    if (HasNul(obj.GetAt(i).Value))
                     {
                         return true;
                     }
                 }
                 return false;
             case JsonArray array:
-                foreach (var item in array)
+                for (var i = 0; i < array.Count; i++)
                 {
+                    var item = array[i];
                     if (HasNul(item))
                     {
                         return true;
@@ -436,7 +439,7 @@ public static class RichTextValidator
 
     private static void CheckContent(string fieldKey, Pointer path, JsonObject node, string contentRule, bool isDoc, Action<JsonObject, string>? internalLink)
     {
-        var expected = contentRule.TrimEnd('*', '+');
+        var expected = contentRule[^1] is '*' or '+' ? Expected(contentRule) : contentRule;
         var atLeastOne = contentRule.EndsWith('+');
         var content = node["content"];
         if (content is null)
@@ -524,8 +527,9 @@ public static class RichTextValidator
         {
             throw Invalid(fieldKey, path.With("/attrs"), "must be an object");
         }
-        foreach (var (key, value) in obj)
+        for (var i = 0; i < obj.Count; i++)
         {
+            var (key, value) = obj.GetAt(i);
             if (!rules.TryGetValue(key, out var rule))
             {
                 throw Invalid(fieldKey, path.With($"/attrs/{key}"), $"has the attribute '{key}' on a '{type}' node, which the rich-text schema doesn't allow");
@@ -652,8 +656,9 @@ public static class RichTextValidator
 
     private static void CheckKeys(string fieldKey, Pointer path, JsonObject obj, string[] allowed)
     {
-        foreach (var (key, _) in obj)
+        for (var i = 0; i < obj.Count; i++)
         {
+            var key = obj.GetAt(i).Key;
             if (Array.IndexOf(allowed, key) < 0)
             {
                 throw Invalid(fieldKey, path.With($"/{key}"), $"has the property '{key}', which the rich-text schema doesn't allow here");
@@ -696,6 +701,18 @@ public static class RichTextValidator
             return text.ToString();
         }
     }
+
+    /// <summary>What a content rule (<c>inline*</c>, <c>block+</c>) expects: its node or group without the count.</summary>
+    private static string Expected(string contentRule) => contentRule switch
+    {
+        "block*" or "block+" => "block",
+        "inline*" => "inline",
+        "text*" => "text",
+        "listItem+" => "listItem",
+        "tableRow+" => "tableRow",
+        "cell+" => "cell",
+        _ => contentRule.TrimEnd('*', '+'),
+    };
 
     private static string Describe(string expected) => expected switch
     {
