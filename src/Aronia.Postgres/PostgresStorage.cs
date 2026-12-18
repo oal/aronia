@@ -77,6 +77,8 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     private readonly NpgsqlDataSource _dataSource;
     private readonly NpgsqlDataSource _queryDataSource;
     private readonly int _operationConnections;
+
+    private readonly EntryQueue _entryQueue;
     private readonly int _readConnections;
     private readonly Migrator _migrator;
 
@@ -92,6 +94,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
         // One budget for both pools, most of it for reads: a burst of reads waits for a pooled connection rather than
         // making the server refuse connections to everyone, operations and the worker included (02).
         (_operationConnections, _readConnections) = PostgresStorageOptions.ConnectionSplit(options.Budget());
+        _entryQueue = new EntryQueue(_operationConnections);
         var builder = new NpgsqlDataSourceBuilder(options.ConnectionString);
         // Unqualified table names in every statement resolve to the Aronia schema.
         builder.ConnectionStringBuilder.SearchPath = options.Schema;
@@ -235,7 +238,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
                 await using var command = new NpgsqlCommand("SET TRANSACTION READ ONLY", connection, transaction);
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
-            return new PostgresSession(connection, transaction, Options.Schema, source ?? _dataSource);
+            return new PostgresSession(connection, transaction, Options.Schema, source ?? _dataSource, _entryQueue);
         }
         catch
         {
@@ -251,7 +254,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     }
 }
 
-internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, NpgsqlDataSource? dataSource = null) : IStorageSession
+internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, NpgsqlDataSource? dataSource = null, EntryQueue? queue = null) : IStorageSession
 {
     private bool _completed;
 
@@ -291,7 +294,7 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
 
     private readonly PendingWrites _writes = new(connection, transaction);
 
-    public IContentStore Content => _content ??= new PostgresContentStore(connection, transaction, schema, _writes);
+    public IContentStore Content => _content ??= new PostgresContentStore(connection, transaction, schema, _writes, queue);
 
     private PostgresContentStore? _content;
 

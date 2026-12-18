@@ -518,6 +518,74 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         Assert.Equal(deadlocks, await DeadlocksAsync(host));
     }
 
+    /// <summary>
+    /// Large publishes one after another, from two publishers: a save of another page queues for its share between them, and
+    /// doesn't wait for the whole sequence (a retry would only get in if it landed in the gap between two of them).
+    /// </summary>
+    [Fact]
+    public async Task Saves_get_in_between_large_operations_that_follow_each_other()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        const int Each = SmallLockTable.OneByOne + 30;
+        var pages = await CopiesAsync(host, await Routes.PageAsync(host, "leaflet", root), "leaflet", 12 * Each);
+        var changesets = new List<Guid>();
+        for (var n = 0; n < 12; n++)
+        {
+            var changeset = await host.ExecuteAsync(new CreateChangeset { Title = $"Many {n}" });
+            foreach (var page in pages[(n * Each)..((n + 1) * Each)])
+            {
+                await host.ExecuteAsync(new UpdateEntry { Entry = page, Changeset = changeset.Id, Set = new JsonObject { ["summary"] = $"Round {n}" } });
+            }
+            changesets.Add(changeset.Id);
+        }
+
+        var publishes = Task.WhenAll(Enumerable.Range(0, 2).Select(p => Task.Run(async () =>
+        {
+            for (var n = p; n < changesets.Count; n += 2)
+            {
+                await host.ExecuteAsync(new PublishChangeset { Changeset = changesets[n] });
+            }
+        }, Ct)));
+        var started = Stopwatch.GetTimestamp();
+        var (_, saves, longest) = await EditAsync(host, [Guid.Parse(root)], "tagline", publishes);
+        var all = Stopwatch.GetElapsedTime(started);
+        await publishes;
+
+        output.WriteLine($"{changesets.Count} publishes in {all.TotalMilliseconds:F0} ms; {saves} saves, the longest {longest.TotalMilliseconds:F0} ms");
+        Assert.True(saves >= changesets.Count / 2, $"{saves} saves in {changesets.Count} publishes.");
+        Assert.True(longest < all / 3, $"A save waited {longest.TotalMilliseconds:F0} ms of {all.TotalMilliseconds:F0}.");
+    }
+
+    /// <summary>A plan's run waits for an operation over very many entries as long as it takes, instead of failing.</summary>
+    [Fact]
+    public async Task A_plan_run_waits_for_every_entry_and_goes_on()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Plans:DryRunStepLimit"] = "3", ["Aronia:Plans:ChunkSize"] = "2", ["Aronia:Storage:EntriesWait"] = "00:00:01",
+        });
+        var accepted = (await host.Authoring.PostJson("plans/apply", AuthorsPlan("run", 5))).Expect(HttpStatusCode.Accepted);
+        var run = Guid.Parse((string)accepted.Json["run"]!["id"]!);
+        var processor = host.Services.GetRequiredService<RunProcessor>();
+
+        await using (var bulk = await BeginAsync(host))
+        {
+            await bulk.Content.LockEntriesAsync(Ids(SmallLockTable.OneByOne + 1), Ct);
+            var working = processor.RunPendingAsync(Ct);
+            // Longer than a write waits here (a second), and than one wait in Postgres' queue (two).
+            await Task.Delay(TimeSpan.FromSeconds(6), Ct);
+            Assert.False(working.IsCompleted);
+            Assert.Equal("running", (string?)(await host.Authoring.GetJson($"runs/{run}")).Expect(HttpStatusCode.OK).Json["state"]);
+            await bulk.RollbackAsync(Ct);
+            Assert.Equal(1, await working.WaitAsync(TimeSpan.FromSeconds(30), Ct));
+        }
+        var state = (await host.Authoring.GetJson($"runs/{run}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("succeeded", (string?)state["state"]);
+    }
+
     [Fact]
     public async Task A_full_lock_table_is_a_problem_that_names_the_setting()
     {
@@ -579,5 +647,37 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         Assert.Equal(products[^1], Guid.Parse((await Routes.EntryAtAsync(host, $"/products/bikes/roadster-{pages}"))!));
 
         static double At(List<double> values, double share) => values.Order().ElementAt((int)(values.Count * share));
+    }
+
+    /// <summary>
+    /// A changeset of 2,000 pages publishes, over the default settings' 1,600, beside four editors of other pages: how many saves
+    /// they get through while it does, against as long without it, and the longest.
+    /// </summary>
+    [Fact]
+    public async Task A_changeset_of_2000_pages_publishes_beside_editors()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to measure a large publish beside editors (docs/perf/v2.md).");
+        SkipOnSqlite();
+        await using var standard = await AroniaPostgres.StartAsync(new Dictionary<string, string> { ["max_connections"] = "100", ["max_locks_per_transaction"] = "64" });
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), server: standard);
+        var root = await Routes.PageAsync(host, "home");
+        var leaflet = await Routes.PageAsync(host, "leaflet", root);
+        var pages = await CopiesAsync(host, leaflet, "leaflet", 2004);
+        var changeset = await host.ExecuteAsync(new CreateChangeset { Title = "Many" });
+        foreach (var page in pages[4..])
+        {
+            await host.ExecuteAsync(new UpdateEntry { Entry = page, Changeset = changeset.Id, Set = new JsonObject { ["summary"] = "From the changeset" } });
+        }
+
+        for (var round = 0; round < 3; round++)
+        {
+            var publish = round < 2 ? null : host.ExecuteAsync(new PublishChangeset { Changeset = changeset.Id });
+            var began = Stopwatch.GetTimestamp();
+            var work = publish ?? Task.Delay(TimeSpan.FromSeconds(2.8), Ct);
+            var editors = await Task.WhenAll(pages[..4].Select(page => EditAsync(host, [page], "tagline", work)));
+            await work;
+            output.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"{(publish is null ? "Without a publish" : "Beside the publish")}: {Stopwatch.GetElapsedTime(began).TotalSeconds:F2} s, {editors.Sum(e => e.Saves)} saves, the longest {editors.Max(e => e.Longest).TotalMilliseconds:F0} ms"));
+        }
     }
 }

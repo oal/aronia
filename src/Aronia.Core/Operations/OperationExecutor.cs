@@ -96,7 +96,9 @@ public sealed partial class OperationExecutor(
         CancellationToken cancellationToken)
     {
         var access = (Access.AccessOptions)services.GetService(typeof(Access.AccessOptions))!;
-        var busy = new EntriesBusy(logger, (services.GetService(typeof(StorageOptions)) as StorageOptions)?.EntriesWait ?? TimeSpan.FromSeconds(30));
+        // A run's chunk waits for an operation over very many entries as long as it takes, rather than failing the run: its
+        // worker keeps the lease meanwhile, and a cancel or shutdown stops the wait.
+        var busy = new EntriesBusy(logger, Timeout.InfiniteTimeSpan);
         for (var attempt = 1; ; attempt++)
         {
             try
@@ -588,7 +590,7 @@ public sealed partial class OperationExecutor(
     /// <summary>
     /// An operation's wait for another that holds every entry's lock (ADR 0022's <i>Many entries</i>): its transaction was
     /// rolled back, so it waits without a connection, a little longer each time, and answers <c>entriesBusy</c> after
-    /// <see cref="StorageOptions.EntriesWait"/>.
+    /// <see cref="StorageOptions.EntriesWait"/> (a run's chunk never does).
     /// </summary>
     private sealed class EntriesBusy(ILogger logger, TimeSpan limit)
     {
@@ -598,7 +600,7 @@ public sealed partial class OperationExecutor(
         public Task WaitAsync(string operation, CancellationToken cancellationToken)
         {
             _since ??= Stopwatch.GetTimestamp();
-            if (Stopwatch.GetElapsedTime(_since.Value) >= limit)
+            if (limit != Timeout.InfiniteTimeSpan && Stopwatch.GetElapsedTime(_since.Value) >= limit)
             {
                 LogEntriesBusy(logger, operation);
                 throw Fail.EntriesBusy();

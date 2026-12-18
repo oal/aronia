@@ -3,7 +3,7 @@ using Aronia.Storage;
 
 namespace Aronia.Postgres;
 
-internal sealed partial class PostgresContentStore(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, PendingWrites writes)
+internal sealed partial class PostgresContentStore(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, PendingWrites writes, EntryQueue? queue = null)
     : PostgresStoreBase(connection, transaction, writes), IContentStore
 {
     private readonly long _publishLockKey = Migrator.LockKey("aronia:publish:" + schema);
@@ -252,18 +252,56 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         await using var command = await CommandAsync(ct, sql,
             new NpgsqlParameter { Value = wanted.Select(EntryLockKey).ToArray(), NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bigint },
             Sql.Long(EntriesLockKey(_lockPrefix)));
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        await reader.ReadAsync(ct).ConfigureAwait(false);
-        if (reader.GetBoolean(0))
+        bool shared;
+        await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
-            throw new InvalidOperationException("Entry locks were taken after the transaction's first write; take them before any write (ADR 0022).");
+            await reader.ReadAsync(ct).ConfigureAwait(false);
+            if (reader.GetBoolean(0))
+            {
+                throw new InvalidOperationException("Entry locks were taken after the transaction's first write; take them before any write (ADR 0022).");
+            }
+            _coversEntries = reader.GetBoolean(1);
+            shared = _coversEntries || reader.GetBoolean(3);
         }
-        _coversEntries = reader.GetBoolean(1);
-        if (!_coversEntries && !reader.GetBoolean(3))
+        if (!shared)
+        {
+            await QueueForShareAsync(ct).ConfigureAwait(false);
+        }
+        _sharesEntries = true;
+    }
+
+    /// <summary>
+    /// Waits in Postgres' queue for a share of the covering lock, which another transaction holds or waits for exclusively, so
+    /// that this writer goes before a transaction over very many entries that asks after it, and not only when a retry lands
+    /// between two of them. Only a few at a time (<see cref="EntryQueue"/>), and only for <see cref="EntryQueue.Wait"/>: the
+    /// others, and one that waited that long, give up their transaction (<see cref="EntriesBusyException"/>), and the executor
+    /// runs it again without a connection meanwhile.
+    /// </summary>
+    private async ValueTask QueueForShareAsync(CancellationToken ct)
+    {
+        if (queue is null || !queue.TryEnter())
         {
             throw new EntriesBusyException();
         }
-        _sharesEntries = true;
+        try
+        {
+            // lock_timeout for this one lock: set_config with is_local = true, back to what it was in the same statement.
+            await using var command = await CommandAsync(ct, """
+                SELECT set_config('lock_timeout', $2, true), pg_advisory_xact_lock_shared($1), set_config('lock_timeout', p.v, true)
+                FROM (SELECT current_setting('lock_timeout') AS v) p
+                """,
+                Sql.Long(EntriesLockKey(_lockPrefix)),
+                new NpgsqlParameter { Value = ((long)EntryQueue.Wait.TotalMilliseconds).ToString(System.Globalization.CultureInfo.InvariantCulture) + "ms" });
+            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.LockNotAvailable)
+        {
+            throw new EntriesBusyException(ex);
+        }
+        finally
+        {
+            queue.Exit();
+        }
     }
 
     private readonly HashSet<string> _heldPlacements = new(StringComparer.Ordinal);

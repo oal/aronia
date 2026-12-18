@@ -424,8 +424,12 @@ plan that recomputes a type's routes or documents, the publish of a large change
 
 - **No setting is needed** for it to work, whatever the number of entries.
 - **Writes wait until it is done**: every write that locks an entry that exists already (saves, publishes, moves, writes into changesets, and their
-  dry runs), of other entries too. Creating an entry doesn't. A write waits without holding a database connection, trying again every half second or so, for up to
-  `Aronia:Storage:EntriesWait` (30 seconds); then it answers `unavailable`/`entriesBusy` with `Retry-After`. Reads go on, the site's and the admin's.
+  dry runs), of other entries too. Creating an entry doesn't. Beside a 2,000-page publish (about 2.6 seconds), four editors of other pages saved 31
+  times instead of about 1,900. A few writes wait in the database's queue (a third of the host's connections for operations, two seconds each), the
+  rest without a connection, trying again every half second or so; after `Aronia:Storage:EntriesWait` (30 seconds) in all a write answers
+  `unavailable`/`entriesBusy` with `Retry-After`. A plan's run waits as long as it takes. The site's reads have connections of their own, and the
+  admin's reads, files and tokens not seen before have the two thirds left. Saves of the entries the operation locked one by one before it took the
+  one lock (for a changeset publish whose pages' sections tip it over, every entry in the changeset) wait on connections, as they did before.
   A plan over 40,000 pages takes about a minute ([numbers](../perf/v2.md#a-plan-over-40000-pages-179)), so deploy such a change when few people edit.
 - **To let editors save meanwhile**, raise `max_locks_per_transaction` on the Postgres server (it takes a restart) until a quarter of the product above is more
   than the entries: 1,700 for 40,000 with 100 connections. Each lock takes a few hundred bytes of shared memory.

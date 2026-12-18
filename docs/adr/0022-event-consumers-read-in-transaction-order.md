@@ -127,15 +127,20 @@ no later one gets a share until it is done. A quarter, because the table is the 
 transactions at once, and everyone else's locks, still fit. Raising `max_locks_per_transaction` raises the number, and lets
 larger operations run beside the writers of other entries.
 
-- **Writers try for their share, and don't wait for it.** While a transaction holds the covering lock exclusively, or waits for it, a
-  writer that finds no share gives up its transaction at once, and the executor runs the operation again after a short pause, without
-  a connection meanwhile, for up to `Aronia:Storage:EntriesWait` (30 seconds), then answers `unavailable`/`entriesBusy` with
-  `Retry-After`. A writer waiting on a pooled connection would leave reads that need one (files, tokens, the admin's reads) none,
-  once more writers wait than the pool has connections for operations. The scheduled publisher leaves its changeset for the next tick.
+- **Writers try for their share, and only a few wait for it.** While a transaction holds the covering lock exclusively, or waits for it,
+  a writer that finds no share joins Postgres' queue for it, for up to two seconds (`lock_timeout`, for that lock only), if fewer than a
+  third of its process's connections for operations wait there already. Otherwise, or after those two seconds, it gives up its transaction,
+  and the executor runs the operation again after a short pause, without a connection meanwhile. The queue keeps writers in order: when a
+  large operation ends, those queued before the next one get in before it. Polling alone wouldn't: a retry got in only if it landed in the
+  gap between two large operations, which is milliseconds when they follow each other. Waiting on connections alone would leave reads that
+  need one (files, tokens not yet cached, the admin's reads) none, once more writers wait than the pool has connections for operations.
+  An operation gives up after `Aronia:Storage:EntriesWait` (30 seconds) in all, and answers `unavailable`/`entriesBusy` with `Retry-After`; a
+  plan's run waits as long as it takes (its worker keeps the lease), and the scheduled publisher leaves its changeset for the next tick.
 - **The order within the statement is entry locks, then the covering lock.** A publish locks its page, then perhaps its
   thousands of descendants. A writer waiting for that page must not hold a share meanwhile, or the two wait for each other. So the
-  writers of the entries the transaction locked one by one before it took the covering lock do wait for it, on their connections:
-  a page and the few around it, not every writer.
+  writers of the entries the transaction locked one by one before it took the covering lock do wait for it, on their connections, as
+  before this. That can be all of its entries: a changeset publish of up to 1,600 entries that locking its pages' subtrees tips over the
+  number holds every entry of the changeset one by one.
 - **Deadlocks.** A writer that holds a share waits for nothing that comes after it but the publish lock, and only if it took that lock
   out of order. Whatever publishes takes the publish lock first, plans with `publish: true` too (they took it only in their last step,
   so a small plan holding its share waited for it while a large publish holding it waited for the covering lock). The store refuses
@@ -144,7 +149,9 @@ larger operations run beside the writers of other entries.
   can have an entry a writer with a share asks for in a later statement of its own. Postgres finds that after `deadlock_timeout`
   (a second) and the executor runs the loser again, as for the deadlocks named at the end of the lock order. Two transactions that both
   hold a share and both want the lock exclusively would deadlock too: publishes can't, since they hold the publish lock, and the others
-  (a review, an abandon, a plan of drafts) ask for all their entries in one statement.
+  (a review, an abandon, a plan of drafts) ask for all their entries in one statement. A writer waiting in the queue holds its entries'
+  locks: if a holder of a share then asks for one of them while a transaction waits to take the covering lock exclusively, the three
+  wait for each other, Postgres finds that too, and the loser runs again.
 - **Event order holds.** The covering lock is advisory and comes before the first write, as the entry locks do, so it assigns no
   transaction id. Once a transaction holds it exclusively, no entry lock it asks for can wait, so one asked for after its first
   write is fine.
@@ -152,6 +159,8 @@ larger operations run beside the writers of other entries.
   exclusively until it ends, every write that locks an existing entry (a save, a publish, a move, a write into a changeset; their dry runs
   too) waits for it instead of only those of the entries it touches. Creating an entry locks no existing one, and reads take no such lock.
   Before this, an operation between 1,600 and about 14,000 entries kept only the writers of its own entries waiting; now it keeps all of them.
+  A changeset of 2,000 pages publishes in about 2.6 seconds on Postgres' default settings; four editors of other pages saved about 1,900
+  times in as long without it, and 31 times beside it, the longest waiting 2.6 seconds ([numbers](../perf/v2.md#a-plan-over-40000-pages-179)).
 - **Other locks stay few.** Changeset and user locks are a handful per transaction, placement locks one per parent a chunk of a plan
   (500 steps) places pages under, and row locks aren't in the table.
 - **A full table is a typed problem** all the same (`unavailable`/`lockTableFull`, naming the setting), since other databases and
@@ -175,5 +184,9 @@ Considered instead:
 - **One lock per bucket of entries** (by a hash of the id). Bulk operations would take every bucket, and writers of unrelated
   entries would wait for each other always, not only beside a bulk operation.
 - **Lock the entries' rows.** Rows need no room in shared memory, but a row lock assigns a transaction id, which event order can't have.
-- **Writers that wait for their share**, on their connections, as the first version of this did. Reads that need a connection for
-  operations then waited as long, and answered 503 once the pool's wait ran out.
+- **Writers that wait for their share**, on their connections, as the first version of this did. It is fair, since Postgres grants the
+  queue in order, but reads that need a connection for operations then waited as long, and answered 503 once the pool's wait ran out.
+- **Writers that only try for it**, as the second did. Reads were fine, but a writer lost its place each time it gave up: behind large
+  operations that followed each other it waited for all of them (twelve publishes of 130 entries from two publishers: two saves of
+  another page got through, one after 1.7 seconds, the whole sequence; with a third of the connections queueing, thirteen, none longer
+  than 0.12 seconds).
