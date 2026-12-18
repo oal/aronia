@@ -1172,7 +1172,11 @@ internal static class SyncApplier
         var plans = await ChangesetPublishing.LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct).ConfigureAwait(false);
         var byId = plans.ToDictionary(p => p.Before.Entry.Id);
         var aside = new List<SyncConflict>();
+        // Each validation round's entries, in the order they were set aside: a page before the pages under it and the
+        // drafts referring to it.
+        var rounds = new List<List<SyncConflict>>();
         var setAside = new HashSet<Guid>();
+        IReadOnlyDictionary<Guid, Guid?>? moves = null;
         while (true)
         {
             var subset = plans.Where(p => !setAside.Contains(p.Before.Entry.Id)).ToList();
@@ -1187,6 +1191,8 @@ internal static class SyncApplier
             }
             catch (ProblemException ex) when (ex.Entry is { } bad && byId.ContainsKey(bad) && !setAside.Contains(bad))
             {
+                var round = new List<SyncConflict>();
+                rounds.Add(round);
                 var queue = new Queue<(Guid Entry, string Detail)>([(bad, ex.Problem.Detail ?? ex.Problem.Title)]);
                 while (queue.TryDequeue(out var next))
                 {
@@ -1195,7 +1201,9 @@ internal static class SyncApplier
                         continue;
                     }
                     var plan = byId[next.Entry];
-                    aside.Add(new SyncConflict(next.Entry, plan.Before.Type.Key, "invalid", next.Detail));
+                    var conflict = new SyncConflict(next.Entry, plan.Before.Type.Key, "invalid", next.Detail);
+                    aside.Add(conflict);
+                    round.Add(conflict);
                     if (plan.Before.Entry.CreatedIn == changeset.Id)
                     {
                         // Created in the changeset: drafts there that refer to it go with it.
@@ -1206,6 +1214,15 @@ internal static class SyncApplier
                                 queue.Enqueue((referrer, $"It refers to the entry {next.Entry}, which was set aside."));
                             }
                         }
+                        // So do pages created in it under it (changesets.removeEntry refuses while any are there: draftedChildren).
+                        moves ??= await RemoveChangesetEntryHandler.MovesAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
+                        foreach (var child in await RemoveChangesetEntryHandler.DraftedChildrenAsync(ctx, moves, changeset.Id, next.Entry, ct).ConfigureAwait(false))
+                        {
+                            if (byId.ContainsKey(child))
+                            {
+                                queue.Enqueue((child, $"It is under the page {next.Entry}, which was set aside."));
+                            }
+                        }
                     }
                 }
             }
@@ -1214,11 +1231,21 @@ internal static class SyncApplier
         {
             return null;
         }
-        // The changeset's lock, then the entries' (in id order), before the first write (ADR 0022). Referrers go first:
-        // an entry created in the changeset is removed only once nothing in it refers to it.
+        // The changeset's lock, then the entries' (in id order), then the placement locks under the pages created in it that
+        // go (each removal takes its own, but only the first may come before a write), all before the first write (ADR 0022).
         await ChangesetRules.LockAsync(ctx, changeset.Id, exclusive: false, ct).ConfigureAwait(false);
         await ctx.Content.LockEntriesAsync([.. setAside.Order()], ct).ConfigureAwait(false);
-        foreach (var conflict in Enumerable.Reverse(aside))
+        foreach (var id in setAside.Order())
+        {
+            if (byId[id].Before is { Type.IsTreePage: true, Entry: { CreatedIn: { } createdIn, SiteId: { } siteId } } && createdIn == changeset.Id)
+            {
+                await MoveEntryHandler.LockPlacementAsync(ctx, siteId, changeset.Id, id, ct).ConfigureAwait(false);
+            }
+        }
+        // Referrers and children go first: an entry created in the changeset is removed only once nothing in it refers to it
+        // or sits under it. Within a round they were set aside after it; a later round's entries were never under or
+        // referring to an earlier round's (those went with it), so the rounds go in order.
+        foreach (var conflict in rounds.SelectMany(r => Enumerable.Reverse(r)))
         {
             await ctx.StepAsync(new RemoveChangesetEntryHandler(), new RemoveChangesetEntry { Changeset = changeset.Id, Entry = new EntryRef(conflict.Entry) }, ct).ConfigureAwait(false);
         }

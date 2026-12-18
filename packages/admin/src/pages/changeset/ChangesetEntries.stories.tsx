@@ -1,8 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { changesetHost, changesets, changesetView } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
-import { ChangesetEntries } from "./ChangesetEntries.js";
+import { ChangesetEntries, RemoveEntryDialog } from "./ChangesetEntries.js";
 
 type View = AuthoringResult<"changesets.get">;
 
@@ -33,3 +34,22 @@ export const WithAConflict: Story = {};
 
 /** Read-only (published, or without the rights): no Add or Remove. */
 export const ReadOnly: Story = { args: { id: changesets.published, canAdd: false, canRemove: false }, parameters: { fakeHost: changesetHost(changesets.published) } };
+
+/**
+ * Remove refused: the page has a page created under it in the changeset (`draftedChildren`), which the dialog names,
+ * linked to the editor, with Remove … first.
+ */
+export const RemoveRefused: StoryObj<typeof RemoveDialog> = {
+  render: () => <RemoveDialog />,
+  parameters: { fakeHost: changesetHost(changesets.april, { removeRefused: true }) },
+};
+
+function RemoveDialog() {
+  const view = changesetView(changesets.april) as unknown as View;
+  const [entry, setEntry] = useState<View["entries"][number] | null>(view.entries.find((e) => e.type === "landingPage") ?? null);
+  return (
+    <StoryRouter path={`/changesets/${changesets.april}`}>
+      <RemoveEntryDialog view={view} entry={entry} onClose={() => setEntry(null)} onRemoveInstead={setEntry} />
+    </StoryRouter>
+  );
+}
