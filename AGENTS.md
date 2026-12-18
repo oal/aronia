@@ -714,8 +714,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `samples/web` shows is a change to both: `scripts/e2e-razor.sh` (checks in `scripts/razor-e2e.mjs`) fails on any difference in
   status, headers, head, structured data, text, links or images that it doesn't name. It also drives the admin's preview pane on
   the Razor site, on the site's origin and another, and runs the published site in Production and without its database. Ports
-  55447, 5197 and 3197 (`ARONIA_E2E_RAZOR_{PG_PORT,PORT,WEB_PORT}`); `ARONIA_E2E_RAZOR_ONLY=compare` (`look`, `preview`,
-  `refused`, `siteonly`, `production`) runs one part; pictures of both sites in `artifacts/e2e-razor/shots`. The site-only host runs on
+  55447, 5197 and 3197 (`ARONIA_E2E_RAZOR_{PG_PORT,PORT,WEB_PORT}`); `ARONIA_E2E_RAZOR_ONLY=compare` (`docs`, `look`, `preview`,
+  `refused`, `siteonly`, `production`) runs one part (`compare` holds the help centre at `http://docs.localhost:5197` too, `docs` its
+  preview with a token of its own site); pictures of both sites in `artifacts/e2e-razor/shots`. The site-only host runs on
   5198 (`ARONIA_E2E_RAZOR_SITE_PORT`).
 - Host names (M19-C, [02](docs/spec/02-architecture.md#one-process-two-host-names-m19)): `HostNames` (`Aronia.AspNetCore`) decides from configuration
   whether a site, in one locale, and the CMS (`Aronia:Admin:Origin` and the issuer) share an address, and `On(HttpContext)` what answers
@@ -949,6 +950,13 @@ It renders whatever is published. Seed the sample content from `samples/`:
 `dotnet run --project ../src/Aronia.Cli -- login` then `dotnet run --project ../src/Aronia.Cli -- seed` (pages, articles,
 authors, tags, the site settings, the `main` and `footer` menus and redirects; applying it again changes nothing). The
 first page is the site root `/`.
+
+The sample model has two sites: `main`, the shop's journal, and `docs`, its help centre (`DocsSite`: guides as `docPage`, a type
+only it allows, as `article`, `newsPage` and `siteSettings` are main's alone; both use the shared authors and tags). The seed fills
+both. Both front ends pick the site by host name: the TanStack site serves main at http://localhost:3000 and the help centre at
+http://docs.localhost:3000, the Razor host at http://localhost:5190 and http://docs.localhost:5190 (`*.localhost` is loopback in
+browsers and curl; the origins are in each host's `appsettings.Development.json`). With two sites served, Query API reads, GraphQL
+root fields and creates of pages, singletons and redirects name their site (`site=main`); the harnesses do.
 
 ## Ground rules
 
