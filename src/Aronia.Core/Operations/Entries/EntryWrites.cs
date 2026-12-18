@@ -15,7 +15,7 @@ internal static class EntryWrites
     /// Normalises a patch, resolves the references it contains, and applies it to <paramref name="current"/> (the
     /// entry's view in one locale). Components without keys get new ones, and keys must be unique. <paramref name="stored"/>
     /// is what the values were copied from, when that isn't the entry as it is: a version, or another entry
-    /// (<see cref="UnknownFields"/>).
+    /// (<see cref="UnknownFields"/>). When the patch changes nothing, the outcome's snapshot is <paramref name="current"/> itself.
     /// </summary>
     public static async ValueTask<PatchOutcome> PatchAsync(OperationContext ctx, ContentTypeSchema type, JsonObject current, JsonObject? set, IReadOnlyList<string>? unset,
         string? siteId, CancellationToken ct, Guid? layer = null, JsonObject? stored = null, IReadOnlyDictionary<Guid, EntryHead>? heads = null)
@@ -29,7 +29,8 @@ internal static class EntryWrites
         unknown?.Carry(prepared);
         await ReferenceResolver.ResolveAsync(ctx.Content, normalizer.References, heads, ct, layer, siteId).ConfigureAwait(false);
         await ResolveBlobsAsync(ctx, type, normalizer.Blobs, ct).ConfigureAwait(false);
-        var outcome = Drafts.Apply(current, prepared) with { Notes = normalizer.Notes };
+        // A patch that changes nothing has current itself as its snapshot: every caller builds current for the write alone.
+        var outcome = Drafts.Apply(current, prepared, copyUnchanged: false) with { Notes = normalizer.Notes };
         // Each part's rich text as written stays within its node limit (06).
         normalizer.CheckRichTextNodes(outcome.Snapshot);
         CheckFieldWrites(ctx, type, current, outcome.Snapshot, outcome.ChangedFields);
