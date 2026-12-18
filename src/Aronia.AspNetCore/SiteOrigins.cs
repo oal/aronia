@@ -15,9 +15,9 @@ public sealed class AroniaSiteOptions
     /// The site's origin: a scheme, a host and an optional port, no path (<c>https://www.example.com</c>,
     /// <c>http://localhost:3000</c>). Front ends build absolute URLs from it (<c>GET /sites</c>), and
     /// <c>GET /resolve?url=</c> picks the site by its host. A site with a host per locale has none: each locale has its
-    /// own (<see cref="Locales"/>).
+    /// own (<see cref="Locales"/>). An empty value is none, as for <c>PreviewUrl</c> (a deploy's template can leave it empty).
     /// </summary>
-    public string? Origin { get; set; }
+    public string? Origin { get; set => field = string.IsNullOrWhiteSpace(value) ? null : value; }
 
     /// <summary>
     /// Other host names the site answers on (<c>example.com</c>, <c>www.example.org:8443</c>): a URL on one resolves to a
@@ -53,8 +53,8 @@ public sealed class AroniaSiteOptions
 /// </summary>
 public sealed class AroniaSiteLocaleOptions
 {
-    /// <summary>The locale's origin (<c>https://www.example.no</c>): a scheme, a host and an optional port, no path.</summary>
-    public string? Origin { get; set; }
+    /// <summary>The locale's origin (<c>https://www.example.no</c>): a scheme, a host and an optional port, no path. Empty is none.</summary>
+    public string? Origin { get; set => field = string.IsNullOrWhiteSpace(value) ? null : value; }
 
     /// <summary>Other host names the locale answers on, each redirecting to the same path on the locale's origin.</summary>
     public List<string> Aliases { get; set; } = [];

@@ -8,9 +8,9 @@ away, and everything else is as in production.
 
 ## Deploy
 
-1. Point both domains' DNS at the server: `DOMAIN` (the main site, the admin and the APIs) and `DOCS_DOMAIN` (the second
-   site, the help centre). If another proxy (Caddy, say) terminates TLS in front of Traefik, send both on to Traefik's
-   HTTP port there.
+1. Point the domains' DNS at the server: `DOMAIN` (the main site, the admin and the APIs) and, when you serve it,
+   `DOCS_DOMAIN` (the second site, the help centre). If another proxy (Caddy, say) terminates TLS in front of Traefik,
+   send them on to Traefik's HTTP port there.
 2. In Dokploy, create a Compose service from this repository with the compose path
    `./deploy/kitchensink/docker-compose.yml`. Leave its Domains tab empty: the compose file's labels do the routing.
 3. Set the variables listed at the top of [docker-compose.yml](docker-compose.yml) in the Environment tab, and deploy.
@@ -38,6 +38,11 @@ aronia graphql register web/src/aronia.documents.json --env https://kitchensink.
 
 The seed fills both sites. The help centre is served by the same front end at `https://<DOCS_DOMAIN>`, which picks the
 site by host name; the admin previews its pages there (a preview link made for the docs site opens on that origin).
+
+`DOCS_DOMAIN` is optional. Without it the deploy works as before it existed: the docs site has no origin (an empty
+`Aronia__Sites__docs__Origin` is none), so its content is seeded and can be edited in the admin, but nothing serves it,
+the admin's editor says it has no preview, and `aronia doctor` warns that it has no origin. Set it once its DNS points
+here, and redeploy.
 
 `graphql register` stores the front end's GraphQL documents, without which article pages have no author card. Run it
 again after a deploy that changed them. Invite testers from People in the admin, which gives a link to pass on.
