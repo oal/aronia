@@ -104,6 +104,46 @@ and Settings, which only the sheet holds. Left out for want of data the admin ha
 (the host has none; the origin's host shows), the person's role under their name (the email shows), and a count beside
 Changesets.
 
+### The admin follows the chosen site
+
+With more than one site ([docs/plans/multi-site.md](../plans/multi-site.md)) the **site switcher** offers **All sites**
+and each site, named by its label in the UI language (`sites.list`'s `labels`, then `label`, the model's `[Display]`),
+else its origin's host, else its id. The choice stays per tab (`sessionStorage`, `*` for All sites). Until the tab has
+chosen, it is All sites for someone whose access reaches more than one site (`access.mine`'s `sites`), else the first
+site they read.
+
+- **Follow it:** Home's panels (the changeset panels through `changesets.list`'s `site`, changesets that touch the site;
+  Recently edited keeps the site's entries and the shared ones, which belong to every site), the Changesets list (its
+  `site`, said in the lede) and the palette's search (`entries.search`'s `site`: the site's entries and the shared ones).
+- **Across every site:** the media library, People, System and a changeset's page.
+- **One site always:** Content is one site's. Under All sites it shows the last site chosen in the tab (else the first
+  the person reads) and says so above the page (`content-all-sites`).
+- **Where things are:** with more than one site, the Changesets list, Home's changeset rows and a changeset's page name
+  the sites it touches (`changesets.list`'s and `changesets.get`'s `sites`, `components/ChangesetSites.tsx`: a chip per
+  site, "Touches …" for screen readers). The palette marks a shared entry *Shared*, and under All sites names each
+  result's site; Recently edited marks shared entries (and each entry's site under All sites).
+- **Preview goes by each site's address** (`sites.list`'s `preview`, a locale's own with a host per locale; [Preview](#preview)).
+  The editor previews an entry of a site on its own site. A shared entry (an author) previews through the pages that use
+  it on one site: the chosen one when its pages there use it, else (All sites, or no page there) the first site in
+  `sites.list`'s order whose pages use it and that has a preview address; the pane lists only that site's pages. A page
+  whose site has no preview address says so in the form (`editor-no-preview`, naming `Aronia:Sites:{site}:PreviewUrl`)
+  instead of offering Preview; the full screen says the same for such a site (`fs-no-preview`). A changeset's page and
+  the assistant's changeset card offer Preview when a site the changeset touches has a preview address, and open it on
+  the first of its entries on such a site; when none has, they say so in Preview's place (`changeset-no-preview`).
+  Settings → Sites shows each site's preview address, or why there is none. The editor's frame keeps one
+  `PreviewChannel` for its life and gives it each frame's origin (`attach(frame, origin)`), so a pane that moves to an
+  entry of another site (another origin) keeps working: messages go to, and are taken only from, the frame's own origin.
+- **Shared entries under a site limit** ([09](09-security.md#grant-limits-m21)): a grant limited to a site never
+  changes an entry of no site. The core says so in `entries.get`'s `sys.rights` (empty lists for such an actor), and the
+  editor opens the entry read-only with **Shared across sites** and the reason (`editor-shared-read-only`) instead of
+  the general notice about grant limits; the admin holds no rule of its own here.
+
+Stories: the switcher (All sites, a site chosen, one site in access), Home, the Changesets list and the palette under
+All sites and with a site chosen, a changeset's page touching two sites and one touching only a site without a
+preview address, the editor on a shared author for a site-limited person and on a page of a site without a preview
+address, the full screen on such a site and Settings → Sites (`libraryHost({ twoSites: true })`; the events site has no
+preview address). Tests: `test/multi-site.test.tsx`.
+
 ## Where edits go
 
 - **The shared draft by default.** Opening an entry and typing writes its shared draft, the everyday flow
@@ -694,7 +734,8 @@ leaves open:
 
 - The pane shows the site through a **preview token** for the current layer's stack (`preview.createToken`: the shared
   drafts, or the working changeset), at the site's preview address (`sites.list`'s `preview`, a locale's own with a host per locale:
-  `Aronia:Sites:{site}:PreviewUrl`, else the site's origin; an entry without a site previews on the chosen site's). It reloads through the
+  `Aronia:Sites:{site}:PreviewUrl`, else the site's origin; an entry without a site previews on one site its pages use,
+  [The admin follows the chosen site](#the-admin-follows-the-chosen-site)). It reloads through the
   existing SSE `change` event after each write ([07](07-frontend.md#preview)).
 - **Framing:** the admin's CSP gets a `frame-src` with every site's preview origin. The overlay learns the admin's origin
   from the preview handshake (the token's link carries it, checked against the configured admin origin), not from the
@@ -1542,9 +1583,11 @@ offers "Everyone's connections" only with `tokens.manage`.
 icon neutral, not tinted). Stories: General (the browser's language, no user, a phone), Passkeys (none, one, several)
 and Connections (each kind, none), on `settingsHost`.
 
-*Sites*: `/admin/settings/sites` shows each served site from `sites.list`, read only: its id, its locales (the
-default marked), how its addresses carry the locale, its origin, its aliases and whether search engines may index it,
-headed by the origin's host. A note says these come from the host's configuration in this environment, not from
+*Sites*: `/admin/settings/sites` shows each served site from `sites.list`, read only: its id, its name (the model's
+label in the UI language), its locales (the default marked), how its addresses carry the locale, its origin, its
+aliases, where the admin previews it (`preview`, per locale with a host per locale, or "None: neither a preview URL nor
+an origin here" with a warning naming `Aronia:Sites:{site}:PreviewUrl`) and whether search engines may index it, headed
+by its name ([The admin follows the chosen site](#the-admin-follows-the-chosen-site)). A note says these come from the host's configuration in this environment, not from
 content ([ADR 0029](../adr/0029-site-host-names-in-configuration.md)), and where (`Aronia:Sites:{site}`); a site
 without an origin gets a warning naming the key to set. A site with a host per locale shows each locale's origin and
 aliases instead (`sites.list`'s `origins` and `localeAliases`), and a warning for each locale without an origin, naming
