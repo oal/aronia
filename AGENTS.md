@@ -612,6 +612,14 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   into `artifacts/stress/<mode>-<time>/summary.md`. Defaults: load 10 min at 200 reads/s on 100 000 pages, soak 30 min
   at 50 reads/s on 10 000; `STRESS_DURATION` and the rest are in the script's header. Ports 55450, 5200 and 5201
   (`STRESS_*_PORT`).
+- `scripts/perf/perf.sh` measures everyday work on small machines (`run [profiles]`, `compare a.json b.json`, `trend`; what each
+  action is and how to read it: [docs/perf/actions.md](docs/perf/actions.md)): seeding with the CLI, export, the admin's reads, autosave, publishing, the Razor
+  site's pages, images, starting and idling, as time, host CPU, bytes allocated, SQL statements and memory. The sample's Razor host runs in containers: `tiny`
+  (SQLite, 256 MB, may fail), `small` (SQLite, 384 MB), `vps` (Postgres, 1 GB in all), `desktop`; `-slow` gives any 40 % of its CPU. For a change
+  meant to make something faster or smaller, run the profile before and after and `compare`: allocations and statements are steady, times only on
+  one quiet machine. `--save "label"` writes `docs/perf/history/` and `trend.md`; commit them with the change. `--project <folder>` measures a real site,
+  whose results are never saved in the repository. The numbers inside .NET come from a startup hook (`scripts/perf/probe`). Ports 5217 to 5219
+  (`PERF_PORT`), results in `artifacts/perf/<time>/`. A new everyday action joins `roundOf` in `perf.mjs` and the table in actions.md.
 - `scripts/stress/upgrade.sh` is the upgrade-path harness: it checks out `UPGRADE_FROM` (default `869df03`, main
   with the NuGet previews published; the migrations were squashed into one baseline and the project renamed without
   compatibility before that, so no earlier commit works as a starting point) into a git worktree under `artifacts/upgrade/`, fills a database with the old
