@@ -58,7 +58,10 @@ public sealed class EntryRead<T> where T : class
 
     public DateTimeOffset? UpdatedAt { get; }
 
-    /// <summary>The entry as the Query API returns it for the same selection.</summary>
+    /// <summary>
+    /// The entry as the Query API returns it for the same selection. The model's rich-text values render from it, so treat it
+    /// as read-only: copy it (<c>DeepClone</c>) to change it.
+    /// </summary>
     public JsonObject Document { get; }
 
     private static DateTimeOffset? Instant(JsonNode? value) =>

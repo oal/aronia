@@ -633,7 +633,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   is of another type or that the reader isn't admitted to is left out, as a list leaves it out, and each id's `e:` tag is kept. After a path is resolved, later reads are in its locale unless the
   request named one.
 - **Results are `EntryRead<T>`**: `Entry` is the model's type, and beside it are the id, title, URL, alternates, locale
-  and times, which no model type has a property for. A list is `IReadOnlyList<EntryRead<T>>`, not a list of `T`.
+  and times, which no model type has a property for. A list is `IReadOnlyList<EntryRead<T>>`, not a list of `T`. Its `Document`
+  is the entry as the Query API returns it; the model's rich text renders from it without a copy, so it is read-only.
 - **Cache tags** of everything read collect in `SiteReader.CacheTags`, misses included, and `Personal` says whether a response
   made from the reads must stay out of shared caches.
 - **The query** has `Where(field, value)` (a `null` finds entries without one), `Where(field, Is.AtLeast, value)`, `WhereIn`,

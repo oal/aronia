@@ -269,10 +269,15 @@ source, and run `aronia sync pull`. `scripts/e2e-sqlite.sh` does it both ways an
 
 1. On the old host: make a role with `sync.readPersonalData`, grant it to the person whose token the new host uses, and set
    `Aronia:Sync:RequireScrub=false`. Otherwise personal data arrives scrubbed.
-2. On the new host: `Aronia:Sync:Sources:old:Url` and `Token`, and `AllowPrivateNetworks=true` when the old host is on the same machine or a private network
+2. On the new host: `Aronia:Sync:Sources:old:Url` and `Token` (a token of the old host with `content:read`, of someone who reads
+   all its content: the old host's change feed gives that token the signed URLs of members-only files, step 4), and `AllowPrivateNetworks=true` when the old host is on the same machine or a private network
    (outside development only public addresses are asked). Whoever pulls needs `content.backdate`, or every page counts as first published today.
 3. `aronia sync pull --from old`, until it says there is nothing more.
-4. Copy the folder of uploads. Sync fetches a file from the old site when it is first asked for, and the old site will be gone.
+4. `aronia sync files`, until it says no file still falls through (it counts every source's), then stop the old site. A pull doesn't copy files: each falls through to
+   the old site the first time it is asked for, and the old site will be gone. Copying the folder of uploads doesn't move them either, since the
+   new site keeps each file under a key of its own ([10](10-platform.md#removing-files)), and with S3 or Azure there is no folder. A file it reports
+   `refused` is members-only there and the token in step 2 may not read it: give the new host one that may. Images' sizes and
+   formats aren't fetched: the new site renders them from the files.
 
 | Comes over | Stays behind |
 |---|---|

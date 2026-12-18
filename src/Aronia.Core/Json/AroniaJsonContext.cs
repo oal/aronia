@@ -175,6 +175,8 @@ namespace Aronia.Json;
 [JsonSerializable(typeof(Aronia.Sync.ListSyncSources))]
 [JsonSerializable(typeof(Aronia.Sync.SyncResult))]
 [JsonSerializable(typeof(Aronia.Sync.SyncSourceList))]
+[JsonSerializable(typeof(Aronia.Sync.FetchSyncFiles))]
+[JsonSerializable(typeof(Aronia.Sync.SyncFilesResult))]
 [JsonSerializable(typeof(Aronia.Sync.SyncAppliedPayload))]
 [JsonSerializable(typeof(Aronia.Operations.ResetContent))]
 [JsonSerializable(typeof(Aronia.Operations.ResetResult))]

@@ -312,6 +312,20 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
             await SyncSourceAsync();
             return ("sync/pull", new JsonObject { ["source"] = "prod" });
         }),
+        // A file an asset here uses that falls through to prod with its bytes here already: both calls find it present (the
+        // real one forgets where it falls through to, the dry run rolls that back), and none left.
+        ("sync.fetchFiles", async () =>
+        {
+            var pdf = System.Text.Encoding.ASCII.GetBytes($"%PDF-1.4\n% {Next("falls")}\ntrailer << >>\n%%EOF\n");
+            var sha = (string)(await MediaTests.UploadAsync(host, pdf, "falls.pdf", "application/pdf")).Expect(HttpStatusCode.Created).Json["blob"]!["sha256"]!;
+            var asset = await Entries.CreateAndPublishAsync(host, new JsonObject
+            {
+                ["type"] = "file", ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["title"] = "Falls" },
+            });
+            await Database.ExecuteAsync(host, "UPDATE aronia.blobs SET metadata = jsonb_set(metadata, '{fallthrough}', $1::jsonb) WHERE sha256 = $2",
+                new JsonObject { ["source"] = "prod", ["asset"] = asset, ["name"] = "falls.pdf" }.ToJsonString(), sha);
+            return ("sync/files", new JsonObject { ["source"] = "prod" });
+        }),
         ("sync.push", async () => ("sync/push", new JsonObject { ["changes"] = (await host.Authoring.GetJson("sync/changes")).Expect(HttpStatusCode.OK).Json.DeepClone() })),
     ];
 }

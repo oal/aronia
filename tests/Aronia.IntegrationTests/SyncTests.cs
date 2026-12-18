@@ -46,9 +46,9 @@ public sealed class SyncTests : IDisposable
         AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(_sourceBlobs).UseNetVips(),
             configuration: new Dictionary<string, string?> { ["Aronia:EnvironmentName"] = "prod" }, listen: true);
 
-    private async Task<AroniaTestHost> TargetAsync(AroniaTestHost source, Dictionary<string, string?>? extra = null, FlakySource? flaky = null)
+    private async Task<AroniaTestHost> TargetAsync(AroniaTestHost source, Dictionary<string, string?>? extra = null, FlakySource? flaky = null, string? token = null)
     {
-        var token = (await source.ExecuteAsync(new CreateToken { Name = "Sync to development", Scopes = ["content:read"] })).Secret;
+        token ??= (await source.ExecuteAsync(new CreateToken { Name = "Sync to development", Scopes = ["content:read"] })).Secret;
         var configuration = new Dictionary<string, string?>
         {
             ["Aronia:Sync:Sources:prod:Url"] = source.Address!.ToString(),
@@ -322,6 +322,319 @@ public sealed class SyncTests : IDisposable
         var missing = await target.Query.GetAsync(new Uri($"/api/query/v1/assets/{asset}/lake.jpg?v={sha[..12]}", UriKind.Relative), Ct);
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
         Assert.False(File.Exists(Path.Combine(_targetBlobs, key)));
+    }
+
+    /// <summary>Publishes an image of each size on the source and waits for the feed: (asset, sha256) each.</summary>
+    private static async Task<List<(string Asset, string Sha)>> ImagesAsync(AroniaTestHost source, params int[] widths)
+    {
+        var images = new List<(string Asset, string Sha)>();
+        foreach (var width in widths)
+        {
+            var upload = (await MediaTests.UploadAsync(source, MediaTests.Jpeg(width, 200), $"lake-{width}.jpg", "image/jpeg")).Expect(HttpStatusCode.Created).Json;
+            var sha = (string)upload["blob"]!["sha256"]!;
+            var asset = await Entries.CreateAndPublishAsync(source, new JsonObject
+            {
+                ["type"] = "image",
+                ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["alt"] = "A lake" },
+            });
+            images.Add((asset, sha));
+        }
+        await WaitForFeedAsync(source, items => images.All(i => Shows(items, i.Asset)));
+        return images;
+    }
+
+    /// <summary>Runs sync.fetchFiles page by page (aronia sync files' loop), and returns every page.</summary>
+    private static async Task<List<JsonObject>> FetchFilesAsync(AroniaTestHost target, int limit, bool dryRun = false)
+    {
+        var pages = new List<JsonObject>();
+        string? after = null;
+        for (var i = 0; i < 50; i++)
+        {
+            var input = new JsonObject { ["limit"] = limit };
+            if (after is not null)
+            {
+                input["after"] = after;
+            }
+            var page = (await target.Authoring.PostJson("sync/files" + (dryRun ? "?dryRun=true" : ""), input)).Expect(HttpStatusCode.OK).Json;
+            pages.Add(page);
+            after = (string?)page["next"];
+            if ((bool?)page["more"] != true)
+            {
+                return pages;
+            }
+        }
+        throw new InvalidOperationException("sync.fetchFiles didn't finish");
+    }
+
+    private static List<string> Outcomes(IEnumerable<JsonObject> pages, string outcome) =>
+        [.. pages.SelectMany(p => p["files"]!.AsArray()).Where(f => (string?)f!["outcome"] == outcome).Select(f => (string)f!["sha256"]!)];
+
+    private static Uri AssetUrl(string asset, string sha, string extra = "") => new($"/api/query/v1/assets/{asset}/lake.jpg?v={sha[..12]}{extra}", UriKind.Relative);
+
+    [Fact]
+    public async Task Every_file_that_falls_through_is_fetched_at_once_and_served_after_the_source_stops()
+    {
+        AroniaTestHost? source = await SourceAsync();
+        AroniaTestHost? target = null;
+        try
+        {
+            var images = await ImagesAsync(source, 320, 330, 340);
+            target = await TargetAsync(source);
+            Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+            Assert.Equal(3, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.blobs WHERE metadata -> 'fallthrough' ->> 'source' IS NOT NULL"));
+
+            // One was asked for already, and fell through on first use.
+            Assert.Equal(HttpStatusCode.OK, (await target.Query.GetAsync(AssetUrl(images[0].Asset, images[0].Sha), Ct)).StatusCode);
+
+            // A dry run says what it would fetch, and keeps nothing.
+            var dry = await FetchFilesAsync(target, 2, dryRun: true);
+            Assert.Equal(2, Outcomes(dry, "wouldFetch").Count);
+            Assert.Equal(3, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.blobs WHERE metadata -> 'fallthrough' ->> 'source' IS NOT NULL"));
+
+            // Two pages: the two fetched, checked by their hash, and the one here already; none is left.
+            var pages = await FetchFilesAsync(target, 2);
+            Assert.Equal(2, pages.Count);
+            Assert.Equal(new[] { images[1].Sha, images[2].Sha }.Order(StringComparer.Ordinal), Outcomes(pages, "fetched").Order(StringComparer.Ordinal));
+            Assert.Equal([images[0].Sha], Outcomes(pages, "present"));
+            Assert.Equal(0, (long)pages[^1]["left"]!);
+            var first = pages[0]["files"]![0]!;
+            Assert.Equal("prod", (string?)first["source"]);
+            Assert.NotNull((string?)first["asset"]);
+            Assert.Equal(0, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.blobs WHERE metadata -> 'fallthrough' ->> 'source' IS NOT NULL"));
+            foreach (var (_, sha) in images)
+            {
+                Assert.True(File.Exists(Path.Combine(_targetBlobs, (await Database.ScalarTextAsync(target, "SELECT storage_key FROM aronia.blobs WHERE sha256 = $1", sha))!)));
+            }
+
+            // Again: nothing falls through any more, so nothing is fetched.
+            var again = await FetchFilesAsync(target, 2);
+            Assert.Single(again);
+            Assert.Empty(again[0]["files"]!.AsArray());
+            Assert.Equal(0, (long)again[0]["left"]!);
+
+            // The source stops: every file, and a transform rendered here, is served from this environment's store.
+            await source.DisposeAsync();
+            source = null;
+            foreach (var (asset, sha) in images)
+            {
+                var served = await target.Query.GetAsync(AssetUrl(asset, sha), Ct);
+                Assert.Equal(HttpStatusCode.OK, served.StatusCode);
+                Assert.Equal(sha, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(await served.Content.ReadAsByteArrayAsync(Ct))));
+                Assert.Equal(HttpStatusCode.OK, (await target.Query.GetAsync(AssetUrl(asset, sha, "&w=128"), Ct)).StatusCode);
+            }
+        }
+        finally
+        {
+            if (target is not null)
+            {
+                await target.DisposeAsync();
+            }
+            if (source is not null)
+            {
+                await source.DisposeAsync();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_fetch_that_fails_midway_says_what_failed_and_what_is_left_and_running_it_again_fetches_the_rest()
+    {
+        await using var source = await SourceAsync();
+        var images = await ImagesAsync(source, 320, 330, 340);
+        var flaky = new FlakySource { FilesBeforeFailing = 1 };
+        await using var target = await TargetAsync(source, flaky: flaky);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+
+        // The source goes away after the first file: the others fail, and they still fall through.
+        var pages = await FetchFilesAsync(target, 10);
+        Assert.Single(Outcomes(pages, "fetched"));
+        var failed = pages.SelectMany(p => p["files"]!.AsArray()).Where(f => (string?)f!["outcome"] == "failed").ToList();
+        Assert.Equal(2, failed.Count);
+        Assert.All(failed, f => Assert.Equal("unreachable", (string?)f!["reason"]));
+        Assert.Equal(2, (long)pages[^1]["left"]!);
+        Assert.Equal(2, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.blobs WHERE metadata -> 'fallthrough' ->> 'source' IS NOT NULL"));
+
+        // Back again: a second run fetches only what is left.
+        flaky.FilesBeforeFailing = null;
+        var opened = flaky.FilesOpened;
+        var again = await FetchFilesAsync(target, 10);
+        Assert.Equal(2, Outcomes(again, "fetched").Count);
+        Assert.Equal(opened + 2, flaky.FilesOpened);
+        Assert.Equal(0, (long)again[^1]["left"]!);
+        foreach (var (asset, sha) in images)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await target.Query.GetAsync(AssetUrl(asset, sha), Ct)).StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task On_a_restored_database_no_file_is_fetched_until_it_is_adopted()
+    {
+        await using var source = await SourceAsync();
+        await ImagesAsync(source, 320);
+        var flaky = new FlakySource();
+        var target = await TargetAsync(source, flaky: flaky);
+        try
+        {
+            Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+            await Database.ExecuteAsync(target, "UPDATE aronia.environment SET environment_id = $1, name = 'prod', kind = 'production'", Guid.CreateVersion7());
+            target = await target.RestartAsync();
+
+            (await target.Authoring.PostJson("sync/files", new JsonObject())).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "restoredDatabase");
+            Assert.Equal(0, flaky.FilesOpened);
+            Assert.Equal(1, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.blobs WHERE metadata -> 'fallthrough' ->> 'source' IS NOT NULL"));
+        }
+        finally
+        {
+            await target.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task An_unknown_source_is_not_found_and_what_is_left_counts_every_source()
+    {
+        await using var source = await SourceAsync();
+        await ImagesAsync(source, 320, 330);
+        await using var target = await TargetAsync(source, new() { ["Aronia:Sync:Sources:old:Url"] = "http://127.0.0.1:9/" });
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+
+        // A misspelled source is refused, never "nothing left".
+        (await target.Authoring.PostJson("sync/files", new JsonObject { ["source"] = "prdo" })).Problem(HttpStatusCode.NotFound, "not_found", "syncSource");
+
+        // Another source has no files here, but what is left still counts every source's.
+        var other = (await target.Authoring.PostJson("sync/files", new JsonObject { ["source"] = "old" })).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(other["files"]!.AsArray());
+        Assert.Equal(2, (long)other["left"]!);
+        Assert.False((bool)other["more"]!);
+        Assert.Equal(2, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.blobs WHERE metadata -> 'fallthrough' ->> 'source' IS NOT NULL"));
+    }
+
+    [Fact]
+    public async Task Only_files_their_asset_still_uses_are_fetched_or_counted()
+    {
+        await using var source = await SourceAsync();
+        var images = await ImagesAsync(source, 320, 330);
+        var flaky = new FlakySource();
+        await using var target = await TargetAsync(source, flaky: flaky);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+
+        // The second blob's asset (as the sync recorded it) doesn't use it: nothing here does, so it is the collector's.
+        await Database.ExecuteAsync(target, "UPDATE aronia.blobs SET metadata = jsonb_set(metadata, '{fallthrough,asset}', to_jsonb($1::text)) WHERE sha256 = $2",
+            Guid.NewGuid().ToString(), images[1].Sha);
+
+        var pages = await FetchFilesAsync(target, 10);
+        Assert.Equal([images[0].Sha], Outcomes(pages, "fetched"));
+        Assert.Single(pages.SelectMany(p => p["files"]!.AsArray()));
+        Assert.Equal(0, (long)pages[^1]["left"]!);
+        Assert.Equal(1, flaky.FilesOpened);
+        var key = (await Database.ScalarTextAsync(target, "SELECT storage_key FROM aronia.blobs WHERE sha256 = $1", images[1].Sha))!;
+        Assert.False(File.Exists(Path.Combine(_targetBlobs, key)));
+    }
+
+    [Fact]
+    public async Task A_restricted_file_is_fetched_with_the_signed_url_its_source_gives_the_token_and_refused_once_the_token_is_revoked()
+    {
+        await using var source = await SourceAsync();
+        var images = await ImagesAsync(source, 320, 330, 340);
+        foreach (var (asset, _) in images)
+        {
+            (await source.Authoring.PostJson($"entries/{asset}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") })).Expect(HttpStatusCode.OK);
+        }
+        await WaitForFeedAsync(source, items => images.All(i => Shows(items, i.Asset, item => item.Visibility is not null)));
+        // The source serves them only on a signed URL.
+        Assert.Equal(HttpStatusCode.Forbidden, (await source.Query.GetAsync(AssetUrl(images[0].Asset, images[0].Sha), Ct)).StatusCode);
+        var created = await source.ExecuteAsync(new CreateToken { Name = "Sync to development", Scopes = ["content:read"] });
+        await using var target = await TargetAsync(source, token: created.Secret);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+
+        // On first use: the target's own signed URL for a member, and the file fetched from the source with the one its feed gives the token.
+        var member = (string)(await target.Authoring.PostJson("tokens", new JsonObject
+        {
+            ["kind"] = "read", ["name"] = "Front end", ["site"] = "main", ["groups"] = new JsonArray("members"),
+        })).Expect(HttpStatusCode.Created).Json["secret"]!;
+        var url = (string)(await target.Query.GetJson($"entries/{images[0].Asset}?site=main", r =>
+        {
+            r.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", member);
+            r.Headers.TryAddWithoutValidation("Aronia-Visitor-Groups", "members");
+        })).Expect(HttpStatusCode.OK).Json["fields"]!["blob"]!["url"]!;
+        Assert.Contains("&access=", url, StringComparison.Ordinal);
+        var served = await target.Query.GetAsync(new Uri(url, UriKind.RelativeOrAbsolute), Ct);
+        Assert.Equal(HttpStatusCode.OK, served.StatusCode);
+        Assert.Equal(images[0].Sha, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(await served.Content.ReadAsByteArrayAsync(Ct))));
+
+        // At once: the next one, the same way.
+        var first = (await target.Authoring.PostJson("sync/files", new JsonObject { ["limit"] = 2 })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(2, first["files"]!.AsArray().Count(f => (string?)f!["outcome"] is "fetched" or "present"));
+        Assert.Equal(1, (long)first["left"]!);
+
+        // The source revokes the token: what is left is refused, said so, and still falls through.
+        await source.ExecuteAsync(new RevokeToken { Token = created.Token.Id });
+        var refused = await FetchFilesAsync(target, 10);
+        var failed = Assert.Single(refused.SelectMany(p => p["files"]!.AsArray()));
+        Assert.Equal("failed", (string?)failed!["outcome"]);
+        Assert.Equal("refused", (string?)failed["reason"]);
+        Assert.Equal(1, (long)refused[^1]["left"]!);
+    }
+
+    [Fact]
+    public async Task Review_only_authoring_readers_get_a_restricted_files_signature_and_the_target_keeps_none()
+    {
+        await using var source = await SourceAsync();
+        var images = await ImagesAsync(source, 320);
+        var (asset, sha) = images[0];
+        (await source.Authoring.PostJson($"entries/{asset}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") })).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, asset, item => item.Visibility is not null));
+        var feed = $"sync/changes?entries={asset}";
+        // Anonymous: refused.
+        using (var anonymous = new HttpClient(source.CreateHandler()) { BaseAddress = source.Authoring.BaseAddress })
+        {
+            var r = await anonymous.GetAsync(feed, Ct);
+            Assert.Equal(HttpStatusCode.Unauthorized, r.StatusCode);
+            Assert.DoesNotContain("~", await r.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
+        // A Query API read token of a member (sees the asset there): can't read the feed at all.
+        var member = (string)(await source.Authoring.PostJson("tokens", new JsonObject
+        {
+            ["kind"] = "read", ["name"] = "Front end", ["site"] = "main", ["groups"] = new JsonArray("members"),
+        })).Expect(HttpStatusCode.Created).Json["secret"]!;
+        var preview = (await source.ExecuteAsync(new CreateToken { Name = "Other", Scopes = ["schema:apply"] })).Secret;
+        foreach (var secret in new[] { member, preview })
+        {
+            using var c = new HttpClient(source.CreateHandler()) { BaseAddress = source.Authoring.BaseAddress };
+            c.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", secret);
+            var r = await c.GetAsync(feed, Ct);
+            Assert.True(r.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized, $"{r.StatusCode}");
+            Assert.DoesNotContain("\"access\"", await r.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
+        // A content:read token: signed (as entries.get signs its stubs).
+        var reader = await source.ExecuteAsync(new CreateToken { Name = "Sync", Scopes = ["content:read"] });
+        string access;
+        using (var c = new HttpClient(source.CreateHandler()) { BaseAddress = source.Authoring.BaseAddress })
+        {
+            c.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", reader.Secret);
+            var json = (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(await (await c.GetAsync(feed, Ct)).Content.ReadAsStringAsync(Ct))!;
+            access = (string)json["items"]![0]!["blobs"]![0]!["access"]!;
+        }
+        var mac = access.Split('~')[1];
+        // A public asset: no signature.
+        var open = (await ImagesAsync(source, 330))[0];
+        await WaitForFeedAsync(source, items => Shows(items, open.Asset));
+        Assert.Null((await source.ExecuteAsync(new GetSyncChanges { Entries = open.Asset })).Items[0].Blobs![0].Access);
+
+        await using var target = await TargetAsync(source, token: reader.Secret);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        Assert.Equal("prod", (string?)(await FetchFilesAsync(target, 10)).SelectMany(p => p["files"]!.AsArray()).Select(f => (string?)f!["source"]).Distinct().Single());
+        await using (var db = await TestDb.OpenAsync(target))
+        {
+            foreach (var table in new[] { "blobs", "events", "versions", "drafts", "changesets", "sync_sources", "removed_files" })
+            {
+                Assert.True(await db.RowsNamingAsync(table, mac) == 0, $"{table} keeps the source's signature");
+            }
+        }
+        // The target's own feed signs with its own key, never passes the source's on.
+        var mine = (await target.ExecuteAsync(new GetSyncChanges { Entries = asset })).Items[0].Blobs![0].Access;
+        Assert.NotNull(mine);
+        Assert.NotEqual(access, mine);
     }
 
     [Fact]
@@ -946,6 +1259,9 @@ public sealed class SyncTests : IDisposable
         /// <summary>How long a file takes to start arriving.</summary>
         public TimeSpan FileDelay { get; set; }
 
+        /// <summary>When set, the files after this many can't be reached (as when the source host stops).</summary>
+        public int? FilesBeforeFailing { get; set; }
+
         public int FilesOpened => _opened;
 
         /// <summary>While set, a read of the source's feed waits for it (a pull in flight, holding its source's lock).</summary>
@@ -979,7 +1295,11 @@ public sealed class SyncTests : IDisposable
 
             public async ValueTask<Stream?> OpenAssetAsync(string source, Guid asset, string name, CancellationToken cancellationToken)
             {
-                Interlocked.Increment(ref owner._opened);
+                var opened = Interlocked.Increment(ref owner._opened);
+                if (opened > owner.FilesBeforeFailing)
+                {
+                    throw new HttpRequestException("Connection refused");
+                }
                 await Task.Delay(owner.FileDelay, cancellationToken);
                 return await inner.OpenAssetAsync(source, asset, name, cancellationToken);
             }

@@ -408,7 +408,12 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   records an entry's restore draft it), forks parts unpublished here into it (`changesets.addEntry` from shared) and
   removes the changeset's drafts of parts coming down; anything it writes before `PlanExecutor.ApplyAsync` comes after
   `PlanExecutor.LockAsync`, and a settlement of a changeset a person published (`SettleAsync`) is written after the
-  page's locks too. `FinishAsync` validates an open changeset first and removes the entries publishing's problems name
+  page's locks too. `sync.fetchFiles` (`aronia sync files`, #196) fetches every blob that still falls through (`metadata.fallthrough`)
+  and that its asset uses, a page a call: `FetchSyncFilesPreparer` reads the rows and fetches before the executor opens the
+  transaction (`IOperationPreparer`, `OperationContext.Prepared`: slow work that writes no storage, once per call), and the handler
+  only writes (touch, `removed_files` for a blob collected meanwhile, removing the metadata). A restricted asset's file is fetched
+  with the `access` the source's `sync.changes` signs for the source's `Token` (`SyncBlob.Access`).
+  `FinishAsync` validates an open changeset first and removes the entries publishing's problems name
   (`ProblemException.Entry`, set by `Publisher.ValidateAsync` and `Routing.PlanAsync`), then publishes on the next
   step. `sync.readPersonalData` is an explicit permission (`Permissions.Explicit`: `*` doesn't stand for it; the local
   developer holds it); a test source that should send personal data runs in development or grants it in a role.
