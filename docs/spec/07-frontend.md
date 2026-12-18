@@ -174,7 +174,11 @@ extracts and registers trusted documents. As built (M9-B1): the model build writ
   problem in `errors` (its field null); a request that ran nothing throws a `AroniaError` with the GraphQL error's
   `code`, `reason`, `status` and `hint`. Cache tags (the header and `extensions.cacheTags`) reach the tag collector as a
   REST call's do, and `withToken` sends a preview token, so `@aronia-cms/tanstack-start`'s `withRequest` merges a GraphQL
-  call's tags into the page's `Cache-Tag` (and the page cache) and reads the preview stack with no change.
+  call's tags into the page's `Cache-Tag` (and the page cache) and reads the preview stack with no change. A root field
+  reads the site its arguments name, so a client bound to a site (`cms.forSite(site)`, or `createClient`'s `site`) fills
+  in a `$site` the document's operation declares and the call didn't give (an explicit value, `null` included, stays);
+  a document without a `$site` variable is sent as it is. That is how a page's GraphQL follows the adapters' site per
+  request.
 - **The sample** (`samples/web`) renders the article page's author card and tags through GraphQL: gql.tada over the
   generated introspection (`src/graphql`), the `ArticleDetails` query with its `AuthorCard` fragment, and a server
   function calling `client.graphql` inside `withRequest`; the rest stays on the typed REST client. `scripts/e2e-m1.sh`
@@ -445,8 +449,8 @@ site the CMS says the host is an alias of (`resolve?url=` for the host's root: a
 minute per host). A host that is no site's is the first site's on a probe host (an IP address, `localhost`) or where that
 site isn't indexable, and otherwise a 404 (`not_found`, reason `host`; `no-store`), so a proxy that rewrites `Host` shows up.
 `withRequest` and `loadPage` (TanStack Start) and the middleware (Astro, into `Astro.locals.aronia.client`) bind the
-request's client to that site with `cms.forSite(site)`, so a page's own reads (menus, singletons, listings, GraphQL)
-go to its site, and `cms.site()` is its site for the head. A page whose site was picked per request varies on `Host`
+request's client to that site with `cms.forSite(site)`, so a page's own reads (menus, singletons, listings, and
+GraphQL documents that declare `$site`) go to its site, and `cms.site()` is its site for the head. A page whose site was picked per request varies on `Host`
 (`Vary: Host`), so the page cache keeps a page per site; with a host per locale the locale is then picked within the
 site as before. A server route outside a page's server function (`/sitemap.xml`, `/robots.txt`) takes a client for its
 request's site from `clientForRequest(cms, request)` (TanStack Start) or `Astro.locals.aronia.client`; `sitemap` and

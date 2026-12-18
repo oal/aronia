@@ -154,7 +154,47 @@ const PUNCTUATORS = "!$&()...:=@[]{}|";
 
 /** The document's definitions as normalized token strings, sorted; null when it doesn't tokenize. */
 function definitionsOf(text: string): string[] | null {
-  const definitions: string[] = [];
+  return tokensOf(text)?.map((tokens) => tokens.join(" ")).sort() ?? null;
+}
+
+/**
+ * Whether the operation a document runs (the named one, else its first) declares the variable `$variable`: from a parsed
+ * document's variable definitions, else from the text it is sent as. False when neither is known (a document that carries
+ * only an id).
+ */
+export function declaresVariable<R, V>(document: GraphQLDocument<R, V>, resolved: ResolvedDocument, variable: string): boolean {
+  if (typeof document === "object" && !(document instanceof String) && isNode(document)) {
+    const operations = document.definitions.filter((d) => d.kind === "OperationDefinition");
+    const operation = operations.find((d) => resolved.operationName === null || d.name?.value === resolved.operationName);
+    const definitions = (operation as { variableDefinitions?: readonly { variable?: { name?: { value?: unknown } } }[] } | undefined)?.variableDefinitions;
+    if (definitions !== undefined) return definitions.some((d) => d.variable?.name?.value === variable);
+  }
+  if (resolved.query === null) return false;
+  const definitions = tokensOf(resolved.query);
+  if (definitions === null) return false;
+  for (const tokens of definitions) {
+    if (tokens[0] === "{") {
+      // A query in shorthand has no name and no variables.
+      if (resolved.operationName === null) return false;
+      continue;
+    }
+    if (tokens[0] !== "query" && tokens[0] !== "mutation" && tokens[0] !== "subscription") continue;
+    const named = tokens[1] !== undefined && tokens[1] !== "(" && tokens[1] !== "{" && tokens[1] !== "@" ? tokens[1] : null;
+    if (resolved.operationName !== null && named !== resolved.operationName) continue;
+    let i = named === null ? 1 : 2;
+    if (tokens[i] !== "(") return false;
+    // A variable definition's default value and directives are constants: every `$` before the closing parenthesis declares one.
+    for (i++; i < tokens.length && tokens[i] !== ")"; i++) {
+      if (tokens[i] === "$" && tokens[i + 1] === variable) return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+/** The document's definitions, each as its tokens; null when it doesn't tokenize. */
+function tokensOf(text: string): string[][] | null {
+  const definitions: string[][] = [];
   let current: string[] = [];
   let depth = 0;
   let i = 0;
@@ -174,7 +214,7 @@ function definitionsOf(text: string): string[] | null {
       current.push(c);
       i++;
       if (c === "}" && depth === 0) {
-        definitions.push(current.join(" "));
+        definitions.push(current);
         current = [];
       }
     } else if (c === '"') {
@@ -206,7 +246,7 @@ function definitionsOf(text: string): string[] | null {
     }
   }
   if (current.length > 0 || depth !== 0) return null;
-  return definitions.sort();
+  return definitions;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

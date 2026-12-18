@@ -4,6 +4,7 @@ import { isProduction } from "./env.js";
 import { nestTree } from "./navigation.js";
 import {
   documentId,
+  declaresVariable,
   graphqlProblem,
   resolveDocument,
   type GraphQLDocument,
@@ -641,7 +642,8 @@ export interface AroniaClient<S extends SchemaShape> {
    * `data` comes back typed, a root field's problem in `errors` (its field null), and the cache tags reach the tag
    * collector as a REST response's do. An id the host doesn't know is sent again as text, once (a development host runs
    * it; a production host refuses ad-hoc documents). A request that runs nothing (an invalid document, a refused token,
-   * an ad-hoc document a production host refuses) throws an AroniaError.
+   * an ad-hoc document a production host refuses) throws an AroniaError. A client bound to a site (`forSite`, or
+   * `createClient`'s `site`) fills in a `$site` the operation declares and the variables don't give.
    */
   graphql<TResult, TVariables>(
     document: GraphQLDocument<TResult, TVariables>,
@@ -1027,8 +1029,13 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
     document: GraphQLDocument<TResult, TVariables>,
     ...args: [...VariablesArgument<TVariables>, options?: GraphQLRequestOptions]
   ): Promise<GraphQLResult<TResult>> {
-    const [variables, options] = args as unknown as [TVariables | undefined, GraphQLRequestOptions | undefined];
+    const [given, options] = args as unknown as [TVariables | undefined, GraphQLRequestOptions | undefined];
     const resolved = resolveDocument(document as GraphQLDocument<unknown, unknown>, config.documents);
+    // A client bound to a site (forSite, or createClient's site) gives it to a document that declares `$site` and wasn't given one.
+    const variables =
+      config.site !== null && config.site !== undefined && (given as { site?: unknown } | undefined)?.site === undefined && declaresVariable(document as GraphQLDocument<unknown, unknown>, resolved, "site")
+        ? ({ ...(given ?? {}), site: config.site } as TVariables)
+        : given;
     const trusted = options?.trusted ?? config.trustedDocuments;
     if (resolved.stale) {
       const message = `The trusted documents are stale for the GraphQL operation ${resolved.operationName}: its text there differs from the document's. Rerun aronia codegen (and aronia graphql register where documents are registered).`;
