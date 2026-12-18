@@ -312,6 +312,29 @@ describe("resolve", () => {
     expect(cms.q.resolve("/", { site: "main" })).toEqual({ kind: "resolve", args: { site: "main", path: "/" } });
   });
 
+  it("binds a client to a site with forSite, and points a bare client on several sites at it", async () => {
+    interface TwoSites extends Omit<Schema, "sites"> {
+      sites: { main: { locales: "en" }; docs: { locales: "en" } };
+    }
+    const two = { hash: "sha256:abc", sites: { main: { locales: ["en"], defaultLocale: "en" }, docs: { locales: ["en"], defaultLocale: "en" } } } as const;
+    const { impl, calls } = fakeFetch([() => json(resolved)]);
+    const cms = createClient<TwoSites>({ baseUrl: "http://cms.example.com", schema: two, fetch: impl, token: "arr_x" });
+    expect(cms.siteId).toBeNull();
+    expect(() => cms.q.resolve("/")).toThrow(/several sites.*forSite/);
+    const tags = createTagCollector();
+    const docs = cms.withTags(tags).forSite("docs");
+    expect(docs.siteId).toBe("docs");
+    expect(docs.q.resolve("/")).toEqual({ kind: "resolve", args: { site: "docs", path: "/" } });
+    expect(docs.q.resolve("/", { site: "main" })).toEqual({ kind: "resolve", args: { site: "main", path: "/" } });
+    await docs.resolve("/hello");
+    expect(calls[0]!.url).toContain("/sites/docs/resolve");
+    expect(calls[0]!.headers["Authorization"] ?? calls[0]!.headers["authorization"]).toBe("Bearer arr_x");
+    expect(() => cms.forSite("blog" as "docs")).toThrow(/No site 'blog'/);
+    const main = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
+    expect(main.siteId).toBe("main");
+    expect(main.forSite("main")).toBe(main);
+  });
+
   it("tags resolve misses too, and reads tags from the body's meta", async () => {
     const problem = { title: "Not found", status: 404, code: "not_found", reason: "route", detail: null, hint: null, fix: null, errors: [], meta: { cacheTags: ["s:main"] } };
     const { impl } = fakeFetch([() => json(problem, { status: 404, headers: { "surrogate-key": "r:main:en" } })]);
