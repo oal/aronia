@@ -94,6 +94,111 @@ public sealed class DerivedDraftRouteTests
         Assert.Null(await PathsAsync(host, setup, changeset));
     }
 
+    /// <summary>
+    /// A page created in a changeset under one the changeset renames goes back under the parent's own path when the parent
+    /// leaves the changeset or its rename is undone, with a page created below it (#195).
+    /// </summary>
+    [Theory]
+    [InlineData("remove")]
+    [InlineData("undo")]
+    [InlineData("discard")]
+    public async Task Pages_created_in_a_changeset_follow_their_parent_when_it_is_not_renamed_there_any_more(string how)
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "a", root);
+        var parent = await Routes.PageAsync(host, "a1", section);
+        var changeset = await Cs.CreateAsync(host);
+        var created = await Entries.CreateAsync(host, Entries.LandingPage("n", "N", "main", parent).With("changeset", changeset));
+        var below = await Entries.CreateAsync(host, Entries.LandingPage("m", "M", "main", created).With("changeset", changeset));
+        (await Routes.SlugAsync(host, parent, "renamed", changeset)).Expect(HttpStatusCode.OK);
+        Assert.Equal("/a/renamed/n", await PathsAsync(host, created, changeset));
+        Assert.Equal("/a/renamed/n/m", await PathsAsync(host, below, changeset));
+
+        (how switch
+        {
+            "remove" => await host.Authoring.PostConfirmed($"changesets/{changeset}/entries/{parent}/remove", new JsonObject()),
+            "undo" => await Routes.SlugAsync(host, parent, "a1", changeset),
+            _ => await host.Authoring.PostConfirmed($"entries/{parent}/drafts/discard", new JsonObject { ["changeset"] = changeset }),
+        }).Expect(HttpStatusCode.OK);
+
+        Assert.Equal(how == "undo" ? "/a/a1" : null, await PathsAsync(host, parent, changeset));
+        Assert.Equal("/a/a1/n", await PathsAsync(host, created, changeset));
+        Assert.Equal("/a/a1/n/m", await PathsAsync(host, below, changeset));
+    }
+
+    /// <summary>
+    /// Pages a changeset drafts below a page another publish moves (now or from a changeset) follow it there, whether the
+    /// changeset created them or drafts published ones (#195).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Pages_drafted_in_a_changeset_follow_a_rename_published_above_them(bool fromChangeset)
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "b", root);
+        var parent = await Routes.PageAsync(host, "b1", section);
+        var deep = await Routes.PageAsync(host, "c", parent);
+        var drafted = await Routes.PageAsync(host, "d", deep);
+        var changeset = await Cs.CreateAsync(host);
+        var created = await Entries.CreateAsync(host, Entries.LandingPage("n", "N", "main", parent).With("changeset", changeset));
+        var below = await Entries.CreateAsync(host, Entries.LandingPage("m", "M", "main", created).With("changeset", changeset));
+        var under = await Entries.CreateAsync(host, Entries.LandingPage("u", "U", "main", deep).With("changeset", changeset));
+        (await Cs.PatchAsync(host, drafted, changeset, new JsonObject { ["heading"] = "Drafted" })).Expect(HttpStatusCode.OK);
+        Assert.Equal("/b/b1/n", await PathsAsync(host, created, changeset));
+        Assert.Equal("/b/b1/c/d", await PathsAsync(host, drafted, changeset));
+
+        if (fromChangeset)
+        {
+            var other = await Cs.CreateAsync(host, "Rename");
+            (await Routes.SlugAsync(host, section, "renamed", other)).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostJson($"changesets/{other}/publish")).Expect(HttpStatusCode.OK);
+        }
+        else
+        {
+            (await Routes.SlugAsync(host, section, "renamed")).Expect(HttpStatusCode.OK);
+            await Routes.PublishAsync(host, section);
+        }
+
+        Assert.Equal("/renamed/b1/n", await PathsAsync(host, created, changeset));
+        Assert.Equal("/renamed/b1/n/m", await PathsAsync(host, below, changeset));
+        Assert.Equal("/renamed/b1/c/u", await PathsAsync(host, under, changeset));
+        Assert.Equal("/renamed/b1/c/d", await PathsAsync(host, drafted, changeset));
+        Assert.Null(await PathsAsync(host, deep, changeset));
+    }
+
+    /// <summary>
+    /// A page a changeset creates under one that isn't live has no path there until the parent goes live: published for the
+    /// first time, or again after it was unpublished (#195).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Pages_created_in_a_changeset_get_their_path_when_their_parent_goes_live(bool again)
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        string parent;
+        if (again)
+        {
+            parent = await Routes.PageAsync(host, "p", root);
+            (await host.Authoring.PostConfirmed($"entries/{parent}/unpublish", new JsonObject())).Expect(HttpStatusCode.OK);
+        }
+        else
+        {
+            parent = await Entries.CreateAsync(host, Entries.LandingPage("p", "P", "main", root));
+        }
+        var changeset = await Cs.CreateAsync(host);
+        var created = await Entries.CreateAsync(host, Entries.LandingPage("n", "N", "main", parent).With("changeset", changeset));
+        Assert.Null(await PathsAsync(host, created, changeset));
+
+        await Routes.PublishAsync(host, parent);
+
+        Assert.Equal("/p/n", await PathsAsync(host, created, changeset));
+    }
+
     /// <summary>The same for a page whose path starts with another entry's slug.</summary>
     [Fact]
     public async Task A_page_below_a_category_a_changeset_renames_keeps_its_route_there()

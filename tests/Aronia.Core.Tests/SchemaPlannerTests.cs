@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Aronia.Operations.Schema;
 using Aronia.Schema;
 
 namespace Aronia.Core.Tests;
@@ -189,9 +190,12 @@ public sealed class SchemaPlannerTests
         Assert.Equal([("article", "status", "live"), ("article", "history", "live"), ("article", "tone", "quiet"), ("article", "effective", "live"), ("card", "status", "live")],
             renames.Select(s => (s.Type!, s.Field!, s.From!)));
         Assert.All(renames, s => Assert.False(s.ConsumerSafe || s.ExpandCompatible || s.Destructive));
-        // Nothing filters, sorts or counts by a value inside a component or an object, so those are only read through the rename.
-        var action = Assert.Single(plan.Steps.SelectMany(s => s.Actions));
-        Assert.Equal((SchemaActionKind.RebuildDocuments, "article"), (action.Kind, action.Type));
+        // The article's documents are projected again once for its own fields, and the card's step projects the documents that
+        // embed a card again (#191), which applying the plan does once. A value inside a plain object is only read through the rename.
+        Assert.Equal([(0, SchemaActionKind.RebuildDocuments, "article"), (4, SchemaActionKind.RebuildDocuments, "article")],
+            renames.SelectMany((s, i) => s.Actions.Select(a => (i, a.Kind, a.Type!))));
+        var applied = Assert.Single(SchemaApplication.InOrder(plan));
+        Assert.Equal((SchemaActionKind.RebuildDocuments, "article"), (applied.Kind, applied.Type));
     }
 
     [Fact]
@@ -211,7 +215,7 @@ public sealed class SchemaPlannerTests
         Assert.Equal(("article", "status", "live"), (step.Type, step.Field, step.From));
         Assert.Contains("the URLs of pages with 'live' move when the plan is applied (the old paths redirect)", step.Description, StringComparison.Ordinal);
         Assert.All(plan.Steps.Where(s => s != step), s => Assert.DoesNotContain("URL", s.Description, StringComparison.Ordinal));
-        Assert.Equal([SchemaActionKind.RebuildDocuments, SchemaActionKind.RerouteType], plan.Steps.SelectMany(s => s.Actions).Select(a => a.Kind));
+        Assert.Equal([SchemaActionKind.RebuildDocuments, SchemaActionKind.RerouteType], SchemaApplication.InOrder(plan).Select(a => a.Kind));
     }
 
     [Fact]

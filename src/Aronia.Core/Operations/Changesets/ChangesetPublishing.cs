@@ -286,6 +286,8 @@ internal static class ChangesetPublishing
         // Recorded first, so the changeset's own changes no longer count as pending when draft documents are reprojected.
         await ctx.Content.UpdateChangesetAsync(published, ct).ConfigureAwait(false);
         var publications = await Publisher.WriteAsync(ctx, outcomes, changeset.Id, drafted, ct).ConfigureAwait(false);
+        // Its derived routes go with the layer, under the lock whoever derives them holds (ADR 0022, #195).
+        await ctx.Content.LockDraftRoutesAsync(changeset.Id, ct).ConfigureAwait(false);
         await ctx.Content.DeleteChangesetContentAsync(changeset.Id, ct).ConfigureAwait(false);
 
         var entries = publications

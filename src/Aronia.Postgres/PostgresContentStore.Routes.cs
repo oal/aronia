@@ -1146,6 +1146,9 @@ internal sealed partial class PostgresContentStore
         }
     }
 
+    public async ValueTask DeleteLayerMountsExceptAsync(IReadOnlyCollection<string> keys, CancellationToken ct) =>
+        await WriteAsync("DELETE FROM draft_routes WHERE kind = 'mount' AND NOT (anchor_key = ANY($1))", ct, Sql.TextArray(keys)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<(Guid Layer, string Site)>> GetMountLayersAsync(IReadOnlyCollection<Guid> pageIds, CancellationToken ct) =>
         await ListAsync("SELECT DISTINCT layer_id, site_id FROM draft_routes WHERE entry_id = ANY($1) AND kind = 'mount' ORDER BY layer_id, site_id",
             r => (r.GetGuid(0), r.GetString(1)), ct, Sql.UuidArray(pageIds)).ConfigureAwait(false);

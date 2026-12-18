@@ -799,7 +799,11 @@ public interface IContentStore
     /// <summary>Removes a changeset's structural changes of an entry (of one kind, when given).</summary>
     ValueTask DeleteChangesAsync(Guid changesetId, Guid entryId, string? kind, CancellationToken cancellationToken);
 
-    /// <summary>Removes every draft of a changeset with its reference rows, draft documents (and their search documents) and draft routes.</summary>
+    /// <summary>
+    /// Removes every draft of a changeset with its reference rows, draft documents (and their search documents) and draft
+    /// routes. A caller whose changeset may have drafts holds <see cref="LockDraftRoutesAsync"/> for it first, so no publish
+    /// derives routes into the layer after it is gone.
+    /// </summary>
     ValueTask DeleteChangesetContentAsync(Guid changesetId, CancellationToken cancellationToken);
 
     /// <summary>Removes a changeset that holds nothing (created and found empty in the same operation).</summary>
@@ -861,6 +865,9 @@ public interface IContentStore
 
     /// <summary>Sets (or, with a null path, removes) a layer's own mount path for a mount key.</summary>
     ValueTask SetLayerMountAsync(Guid layerId, string siteId, string locale, string key, Guid? pageId, string? path, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>Removes the layers' own mounts under any key but these: what a schema plan leaves of mounts it renamed (#191).</summary>
+    ValueTask DeleteLayerMountsExceptAsync(IReadOnlyCollection<string> keys, CancellationToken cancellationToken);
 
     /// <summary>The layers (and sites) whose own mounts are at any of these pages.</summary>
     ValueTask<IReadOnlyList<(Guid Layer, string Site)>> GetMountLayersAsync(IReadOnlyCollection<Guid> pageIds, CancellationToken cancellationToken);
