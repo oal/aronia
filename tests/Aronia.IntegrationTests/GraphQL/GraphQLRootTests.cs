@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Aronia.GraphQL;
 using Aronia.Query;
 using Aronia.Search;
+using Aronia.Testing;
 
 namespace Aronia.IntegrationTests.GraphQL;
 
@@ -276,6 +277,22 @@ public sealed class GraphQLRootTests
         Assert.Equal(Tags(new JsonArray([.. rest["meta"]!["cacheTags"]!.AsArray().Concat(settings["meta"]!["cacheTags"]!.AsArray()).Concat(menu["meta"]!["cacheTags"]!.AsArray())
                 .Select(t => (JsonNode)(string)t!).DistinctBy(t => (string)t!)])),
             Tags(body["extensions"]!["cacheTags"]));
+    }
+
+    [Fact]
+    public async Task A_singleton_of_a_type_the_site_doesnt_allow_is_refused_as_its_listing_is()
+    {
+        await using var host = await AroniaTestHost.StartAsync<Example.Model.ExampleModel>(cms => cms.AddSite<Example.Model.MainSite>().AddSite<Example.Model.DocsSite>());
+        // siteSettings is [AllowedIn<MainSite>]: the docs site can never have one, which isn't the same as none published yet.
+        var listing = (await host.Query.GetJson("entries?site=docs&type=siteSettings")).Problem(HttpStatusCode.BadRequest, "usage", "unknownType");
+        var singleton = (await host.Query.GetJson("sites/docs/singletons/siteSettings")).Problem(HttpStatusCode.BadRequest, "usage", "unknownType");
+        Assert.Equal((string?)listing["detail"], (string?)singleton["detail"]);
+        Assert.Equal("unknownType", (string?)singleton["errors"]![0]!["code"]);
+        var gql = new GraphQLHarness(host);
+        var refused = await gql.RunAsync("""{ siteSettings(site: "docs") { newsPage { id } } }""");
+        Assert.Equal(("usage", "unknownType"), ((string?)refused["errors"]![0]!["extensions"]!["code"], (string?)refused["errors"]![0]!["extensions"]!["reason"]));
+        // In main, where none is published yet, it is missing.
+        (await host.Query.GetJson("sites/main/singletons/siteSettings")).Problem(HttpStatusCode.NotFound, "not_found", "singleton");
     }
 
     [Fact]
