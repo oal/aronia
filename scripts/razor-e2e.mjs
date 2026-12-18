@@ -116,7 +116,7 @@ function readPage({ html, base }) {
 const tagsOf = (response) => new Set((response.headers.get('cache-tag') ?? '').split(',').map((t) => t.trim()).filter(Boolean));
 
 /**
- * Compares what the two front ends answer at each path: status, Location, Cache-Control, cache tags (but those `onlyWeb`
+ * Compares what the two front ends answer at each path: status, Location, Cache-Control, whether it varies by host, cache tags (but those `onlyWeb`
  * says only the TanStack site reads), and a page's head, text, outline, landmarks, links and images, read against the
  * site's origin `base`. Collects the images' candidates.
  */
@@ -128,6 +128,9 @@ async function comparePages(parser, target) {
     const location = (r) => r.headers.get('location') && new URL(r.headers.get('location'), base + path).href.replace(WEB, base);
     same(path, 'location', location(razor), location(web));
     same(path, 'Cache-Control', razor.headers.get('cache-control'), web.headers.get('cache-control'));
+    // Both serve two sites and pick one by the host name, so what is at a path depends on it.
+    const variesByHost = (r) => (r.headers.get('vary') ?? '').toLowerCase().split(',').map((n) => n.trim()).includes('host');
+    same(path, 'Vary: Host', variesByHost(razor), variesByHost(web));
     if (razor.status < 300 || razor.status >= 400) {
       // A redirect's body isn't a page, and only the TanStack site reads the menus for one.
       const [razorTags, webTags] = [tagsOf(razor), tagsOf(web)];

@@ -740,8 +740,9 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   `options.CacheControl`, by default `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`, for pages, redirects
   and 404s; `private, max-age=0` for a page read with a visitor's groups; `private, no-store` in a preview; `no-store` for errors
   and host names that aren't the site's. What a template sets as `private` or `no-store` stays, also when it then finds nothing. Only an answer
-  with a cache tag is kept, since nothing else would purge it. `NavigateTo` on the site's own host is sent as a path. `Vary` has `Host` with a host per
-  locale and `Cookie` when the visitor hook is set.
+  with a cache tag is kept, since nothing else would purge it. `NavigateTo` on the site's own host is sent as a path. `Vary` has `Host` when the host name
+  picked the site (a host serving several sites without `options.Site`, as the adapters do) or the locale (a host per locale), and
+  `Cookie` when the visitor hook is set; a host serving one site with paths that name the locale sends no `Vary: Host`.
 - **Visitors.** `options.VisitorGroups` is a function of the `HttpContext`: the groups of the signed-in user, an empty list for
   one in none, `null` for a visitor who isn't signed in. It isn't asked in a preview.
 - **`sitemap.xml`** lists each locale's pages with their alternates and last change, or the request host's locale with a host

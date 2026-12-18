@@ -103,7 +103,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             // Marks are for the page in the admin's pane, and would be junk in a feed or JSON. What the missed read tagged
             // doesn't matter here: a preview is never kept.
             request.Open(context, readers.Open(request.Site.Scope with { Stega = false }, request.RequestedLocale, map.Current.Includes),
-                request.Address, request.Preview, request.OffOrigin);
+                request.Address, request.Preview, request.OffOrigin, request.SitePerRequest);
         }
         switch (await request.Site.ResolveAsync(parent, context.RequestAborted).ConfigureAwait(false))
         {
@@ -120,7 +120,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
                 return true;
             default:
                 // The site's 404 page, read as the path's.
-                request.Open(context, earlier, request.Address, request.Preview, request.OffOrigin);
+                request.Open(context, earlier, request.Address, request.Preview, request.OffOrigin, request.SitePerRequest);
                 return false;
         }
     }
@@ -232,7 +232,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             AssetUrls = _urls,
         }, context.RequestAborted).ConfigureAwait(false);
         var reader = readers.Open(scope with { RateKeys = RateLimiting.CountedKeys(context) }, locale, map.Current.Includes);
-        request.Open(context, reader, address, preview, target.OffOrigin);
+        request.Open(context, reader, address, preview, target.OffOrigin, sitePerRequest: options.Site is null && registry.ServedSites.Count > 1);
         request.RequestedLocale = locale;
         return target;
     }

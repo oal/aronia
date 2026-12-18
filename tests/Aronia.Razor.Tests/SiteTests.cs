@@ -446,8 +446,16 @@ public sealed class SiteTests
     {
         await using var host = await SiteHost.StartAsync(site: null).SeededAsync(Page("home", "start", null, "Start", site: "hosts"));
         Assert.Contains("<h1>Start</h1>", (await host.GetAsync("https://example.com/")).Text, StringComparison.Ordinal);
-        Assert.Contains("<h1>Hjem", (await host.GetAsync("https://www.example.com/en")).Text, StringComparison.Ordinal);
+        var main = await host.GetAsync("https://www.example.com/en");
+        Assert.Contains("<h1>Hjem", main.Text, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.NotFound, (await host.GetAsync("https://proxy.example.net/en")).Status);
+
+        // The host name picked the site, so a cache keeps a page per host, though main's paths name the locale; so for its
+        // feeds, its redirects and what it can't find.
+        Assert.Equal(("Host", Shared), (main.Header("Vary"), main.Header("Cache-Control")));
+        Assert.Equal("Host", (await host.GetAsync("https://www.example.com/sitemap.xml")).Header("Vary"));
+        Assert.Equal("Host", (await host.GetAsync("https://www.example.com/en/nothing-here")).Header("Vary"));
+        Assert.Equal("Host", (await host.GetAsync("https://old.example.com/en/jam")).Header("Vary"));
     }
 
     [Fact]
