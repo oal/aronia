@@ -1,9 +1,10 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:d8f3beadf2238510ae609b383ab3f9a2f7b299cdb8b6013c3e664c13b14c2608",
+  "hash": "sha256:9b0c2b252b6a940e97af4442a611ff729ddc7f53c1a25c45d337c7e7a84db7c0",
   "sites": [
     {
       "id": "main",
+      "label": "Example",
       "locales": ["en", "nb"],
       "defaultLocale": "en",
       "urlStrategy": "localePrefixExceptDefault"
@@ -1078,6 +1079,7 @@
       "redirect.fromLocale": "Spr\u00e5k for adressen",
       "redirect.status": "Statuskode",
       "redirect.to": "Til",
+      "site:main": "Eksempel",
       "siteSettings": "Innstillinger for nettstedet",
       "siteSettings.menu": "Meny (utg\u00e5tt)",
       "siteSettings.menu:description": "Erstattet av hovedmenyen og bunnmenyen.",

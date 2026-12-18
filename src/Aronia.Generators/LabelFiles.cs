@@ -21,7 +21,7 @@ internal sealed record LabelFile(string Language, string Path, EquatableArray<La
 /// project, which the Aronia build passes to the generator as additional files. Keys name what they translate:
 /// <c>{type}</c> and <c>{type}:description</c>; <c>{type}.{field}</c> and <c>{type}.{field}:description</c> (a plain
 /// object's fields by their path in the type, <c>{type}.{field}.{field}</c>, or once for every use as
-/// <c>{object}.{field}</c>); <c>group:{name}</c>; <c>{enum}.{member}</c>; <c>visibility:{group}</c> and <c>visibility:{group}:description</c>. A key the model doesn't have is an error, and
+/// <c>{object}.{field}</c>); <c>group:{name}</c>; <c>{enum}.{member}</c>; <c>visibility:{group}</c> and <c>visibility:{group}:description</c>; <c>site:{id}</c>. A key the model doesn't have is an error, and
 /// a default text (<c>[Display]</c>) a language doesn't translate a warning. The translations go into the manifest's
 /// <c>labels</c>, by language and key.
 /// </summary>
@@ -40,6 +40,9 @@ internal static class LabelFiles
 
     /// <summary>The prefix of a visibility group's key (<c>visibility:members</c>).</summary>
     public const string VisibilityPrefix = "visibility:";
+
+    /// <summary>The prefix of a site's key (<c>site:main</c>).</summary>
+    public const string SitePrefix = "site:";
 
     public static bool IsLabelFile(string path)
     {
@@ -135,7 +138,7 @@ internal static class LabelFiles
     /// warning per file.
     /// </summary>
     public static JObject? Build(IReadOnlyList<LabelFile> files, IReadOnlyList<TypeModel> types, IReadOnlyList<ObjectModel> objects, IReadOnlyList<EnumModel> enums,
-        List<Diagnostic> diagnostics, IReadOnlyList<GroupModel>? groups = null)
+        List<Diagnostic> diagnostics, IReadOnlyList<GroupModel>? groups = null, IReadOnlyList<SiteModel>? sites = null)
     {
         var objectsByName = objects.ToDictionary(o => o.FullName, o => o, StringComparer.Ordinal);
         var known = new HashSet<string>(StringComparer.Ordinal);
@@ -203,6 +206,14 @@ internal static class LabelFiles
                 defaults.Add(VisibilityPrefix + group.Name + DescriptionSuffix);
             }
         }
+        foreach (var site in sites ?? [])
+        {
+            known.Add(SitePrefix + site.Id);
+            if (site.Label is not null)
+            {
+                defaults.Add(SitePrefix + site.Id);
+            }
+        }
         foreach (var e in enums)
         {
             foreach (var member in e.Members)
@@ -231,7 +242,7 @@ internal static class LabelFiles
                 if (!known.Contains(entry.Key))
                 {
                     diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidLabels, entry.Location?.ToLocation(), FileName(file.Path),
-                        $"the model has nothing the key '{entry.Key}' names (keys: {{type}}, {{type}}:description, {{type}}.{{field}}, {{type}}.{{field}}:description, {{object}}.{{field}}, group:{{name}}, {{enum}}.{{member}})"));
+                        $"the model has nothing the key '{entry.Key}' names (keys: {{type}}, {{type}}:description, {{type}}.{{field}}, {{type}}.{{field}}:description, {{object}}.{{field}}, group:{{name}}, {{enum}}.{{member}}, site:{{id}})"));
                     continue;
                 }
                 translations.Add(entry.Key, entry.Value);

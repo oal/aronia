@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Norwegian Bokmål labels for the admin (docs/spec/13-admin.md#languages). Keys: {type}, {type}:description,
-  {type}.{field}, {type}.{field}:description, {object}.{field}, group:{name} and {enum}.{member}. The build writes them
+  {type}.{field}, {type}.{field}:description, {object}.{field}, group:{name}, {enum}.{member} and site:{id}. The build writes them
   into aronia.schema.json; a key the model doesn't have fails it, and a [Display] text missing here is a warning.
 -->
 <root>
@@ -17,6 +17,9 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
+  <data name="site:main" xml:space="preserve">
+    <value>Eksempel</value>
+  </data>
   <data name="article" xml:space="preserve">
     <value>Artikkel</value>
   </data>

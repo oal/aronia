@@ -11,7 +11,7 @@ public sealed partial class ExampleModel : IContentModel;
 
 /// <summary>
 /// The sample site: English and Norwegian. English, the default locale, has no prefix ("/about"); Norwegian
-/// pages sit under "/nb". Entries returned by reference fall back from nb to en.
+/// pages sit under "/nb". Entries returned by reference fall back from nb to en. The admin names it by its label.
 /// </summary>
-[Site("main", "en", "nb", UrlStrategy = UrlStrategy.LocalePrefixExceptDefault)]
+[Site("main", "en", "nb", UrlStrategy = UrlStrategy.LocalePrefixExceptDefault), Display("Example")]
 public sealed partial class MainSite : ISite;
