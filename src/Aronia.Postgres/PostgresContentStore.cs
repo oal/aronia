@@ -231,12 +231,17 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         {
             return;
         }
-        // An operation that found no share before waits for it first, in its turn, holding no entry's lock, and then only tries
-        // for its entries: waiting for one while it holds a share could wait for a transaction that holds that entry and waits
-        // for the covering lock exclusively.
+        // An operation that found no share before waits for it first, in its turn, holding no entry's lock (EntriesInTurnAsync).
         var queued = false;
+        if (!_sharesEntries && turn is not null && wanted.Count <= AlwaysOneByOne)
+        {
+            await EntriesInTurnAsync(wanted, ct).ConfigureAwait(false);
+            _sharesEntries = true;
+            return;
+        }
         if (!_sharesEntries && turn is not null)
         {
+            // Very many: then it only tries for its entries.
             await QueueForShareAsync(ct).ConfigureAwait(false);
             _sharesEntries = queued = true;
         }
@@ -287,6 +292,49 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             throw new EntriesBusyException(queue: false);
         }
         _sharesEntries = true;
+    }
+
+    /// <summary>
+    /// In a turn, one statement waits in Postgres' queue for a share of the covering lock (<see cref="EntryQueue.Wait"/>), then
+    /// for the entries, each for at most <c>deadlock_timeout</c> / (2 × entries). Holding the share, it could wait for a
+    /// transaction that holds one of them and waits for the covering lock exclusively. That one began to wait after this one
+    /// had its share (before, the share would have queued behind it), and so after this statement began; this statement's
+    /// waits for entries end within half of <c>deadlock_timeout</c> of that, before that transaction looks for a deadlock, and
+    /// with no round trip between, whatever the network. Running out of either time gives the turn up
+    /// (<see cref="EntriesBusyException"/>), and the operation waits for another.
+    /// </summary>
+    private async ValueTask EntriesInTurnAsync(List<Guid> wanted, CancellationToken ct)
+    {
+        try
+        {
+            // lock_timeout set with is_local = true, and back to what it was in the same statement. OFFSET 0 keeps the old value
+            // read before the first set_config: Postgres would otherwise pull the subquery up and read it after.
+            await using var command = await CommandAsync(ct, $$"""
+                SELECT pg_current_xact_id_if_assigned() IS NOT NULL,
+                       set_config('lock_timeout', $3, true), pg_advisory_xact_lock_shared($2),
+                       set_config('lock_timeout', greatest(1, (extract(epoch FROM current_setting('deadlock_timeout')::interval) * 1000 / (2 * {{wanted.Count}}))::bigint) || 'ms', true),
+                       (SELECT count(pg_advisory_xact_lock(k)) FROM (SELECT k FROM unnest($1::bigint[]) WITH ORDINALITY AS t(k, n) ORDER BY n) s),
+                       set_config('lock_timeout', p.v, true)
+                FROM (SELECT current_setting('lock_timeout') AS v OFFSET 0) p
+                """,
+                new NpgsqlParameter { Value = wanted.Select(EntryLockKey).ToArray(), NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bigint },
+                Sql.Long(EntriesLockKey(_lockPrefix)),
+                new NpgsqlParameter { Value = ((long)EntryQueue.Wait.TotalMilliseconds).ToString(System.Globalization.CultureInfo.InvariantCulture) + "ms" });
+            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            await reader.ReadAsync(ct).ConfigureAwait(false);
+            if (reader.GetBoolean(0))
+            {
+                throw new InvalidOperationException("Entry locks were taken after the transaction's first write; take them before any write (ADR 0022).");
+            }
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.LockNotAvailable)
+        {
+            throw new EntriesBusyException(queue: true, ex);
+        }
+        finally
+        {
+            turn!.Dispose();
+        }
     }
 
     /// <summary>

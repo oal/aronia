@@ -267,8 +267,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - Entry locks ([ADR 0022](docs/adr/0022-event-consumers-read-in-transaction-order.md#many-entries-179)): every `LockEntriesAsync` also tries for a share of one
   covering lock, and takes it exclusively, instead of a lock per entry, above a quarter of the server's lock table. A writer without its share throws `EntriesBusyException` (`IStorage.IsEntriesBusy`),
   and the executor waits without a connection for a turn (`IStorage.WaitForEntriesAsync`; the process's `EntryQueue`, a third of the operations pool, in order) and
-  runs it again in that turn (`BeginAsync(turn)`): its first `LockEntriesAsync` waits in Postgres' queue for the share (two seconds) before its entries, then only
-  tries for them. Up to `Aronia:Storage:EntriesWait` in all, then it answers `entriesBusy` (a run's chunk waits on); a loop outside the executor that locks entries
+  runs it again in that turn (`BeginAsync(turn)`): its first `LockEntriesAsync` is one statement that waits in Postgres' queue for the share (two seconds) before its entries,
+  then for each entry at most `deadlock_timeout` / (2 × entries), so it gives up before a holder of one that waits for the covering lock looks for a deadlock. Up to `Aronia:Storage:EntriesWait` in all, then it answers `entriesBusy` (a run's chunk waits on); a loop outside the executor that locks entries
   treats it as transient. Lock many entries with one `LockEntriesAsync`, never in a loop,
   and take no other advisory lock per entry (Postgres' lock table would run out). Take the publish lock before entry locks: the store throws otherwise. `ManyEntryLocksTests` runs
   on a server of its own with a tiny lock table; its `A_plan_moves_40000_pages` (`ARONIA_PERF=1`) measures a plan over many pages.

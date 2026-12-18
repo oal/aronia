@@ -426,7 +426,7 @@ plan that recomputes a type's routes or documents, the publish of a large change
 - **Writes wait until it is done**: every write that locks an entry that exists already (saves, publishes, moves, writes into changesets, and their
   dry runs), of other entries too. Creating an entry doesn't. Beside a 2,000-page publish (about 2.6 seconds), four editors of other pages saved 31
   times instead of about 1,900. Writes wait for a turn without a connection, in the order they came; in its turn a write waits in the database's queue
-  for up to two seconds, holding no entry (a third of the host's connections for operations take turns at once); after `Aronia:Storage:EntriesWait` (30 seconds) in all a write answers
+  for up to two seconds, holding no entry, then for its entries for less than half of `deadlock_timeout` (a third of the host's connections for operations take turns at once); after `Aronia:Storage:EntriesWait` (30 seconds) in all a write answers
   `unavailable`/`entriesBusy` with `Retry-After`. A plan's run waits as long as it takes. The site's reads have connections of their own, and the
   admin's reads, files and tokens not seen before have the two thirds left. Saves of the entries the operation locked one by one before it took the
   one lock (for a changeset publish whose pages' sections tip it over, every entry in the changeset) wait on connections, as they did before.

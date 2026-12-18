@@ -214,8 +214,8 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
 
     /// <summary>
     /// An operation that found no share waits for one in its turn before it locks its entries, so writers of those entries don't
-    /// wait behind it, and then only tries for them: waiting for one with a share could wait for a transaction that holds it and
-    /// waits for the covering lock.
+    /// wait behind it, and then waits for them for less than half of <c>deadlock_timeout</c>: waiting longer with a share could
+    /// wait for a transaction that holds one and waits for the covering lock.
     /// </summary>
     [Fact]
     public async Task A_writer_in_its_turn_waits_for_the_covering_lock_holding_no_entry()
@@ -239,10 +239,40 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         await bulk.RollbackAsync(Ct);
         await waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct);
 
-        // Another in its turn has its share at once, and gives up instead of waiting for the page.
+        // Another in its turn has its share at once, waits for the page half of deadlock_timeout (a second), and gives its turn up.
         await using var late = await BeginInTurnAsync(host);
+        var asked = Stopwatch.GetTimestamp();
         var refused = await Assert.ThrowsAsync<EntriesBusyException>(async () => await late.Content.LockEntryAsync(page, Ct));
-        Assert.False(refused.Queue);
+        Assert.InRange(Stopwatch.GetElapsedTime(asked), TimeSpan.FromMilliseconds(450), TimeSpan.FromSeconds(5));
+        Assert.True(refused.Queue);
+        Assert.Equal(0, await DeadlocksAsync(host));
+    }
+
+    /// <summary>
+    /// A writer in its turn waits for an entry with its share, while the entry's holder comes to ask for the covering lock
+    /// exclusively: the writer stops waiting before that one looks for a deadlock, at the default <c>deadlock_timeout</c> and a
+    /// low one, so the large operation goes on and nobody deadlocks.
+    /// </summary>
+    [Theory]
+    [InlineData("1s")]
+    [InlineData("200ms")]
+    public async Task A_writer_in_its_turn_stops_waiting_for_an_entry_before_a_deadlock(string deadlockTimeout)
+    {
+        SkipOnSqlite();
+        await using var first = await server.StartAsync();
+        await Database.ExecuteAsync(first, $"DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET deadlock_timeout = %L', current_database(), '{deadlockTimeout}'); END $$");
+        await using var host = await first.RestartAsync();
+        var page = Guid.CreateVersion7();
+        await using var bulk = await BeginAsync(host);
+        await bulk.Content.LockEntryAsync(page, Ct);
+        await using var turned = await BeginInTurnAsync(host);
+        var waiting = turned.Content.LockEntryAsync(page, Ct).AsTask();
+        await WaitingAsync(host);
+
+        await bulk.Content.LockEntriesAsync(Ids(SmallLockTable.OneByOne + 1), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        var refused = await Assert.ThrowsAsync<EntriesBusyException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct));
+        Assert.True(refused.Queue);
+        Assert.True((await HeldAsync(host)).Covering);
         Assert.Equal(0, await DeadlocksAsync(host));
     }
 
@@ -598,9 +628,10 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
     /// doesn't wait for the whole sequence (a retry would only get in if it landed in the gap between two of them).
     /// </summary>
     [Theory]
-    [InlineData(1)]
-    [InlineData(4)] // More would fill this server's lock table with their relations' locks.
-    public async Task Saves_get_in_between_large_operations_that_follow_each_other(int editors)
+    [InlineData(1, false)]
+    [InlineData(4, false)] // More would fill this server's lock table with their relations' locks.
+    [InlineData(4, true)]
+    public async Task Saves_get_in_between_large_operations_that_follow_each_other(int editors, bool samePage)
     {
         SkipOnSqlite();
         await using var host = await server.StartAsync();
@@ -626,12 +657,13 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
             }
         }, Ct)));
         var started = Stopwatch.GetTimestamp();
-        var edits = await Task.WhenAll(pages[^editors..].Select(page => EditAsync(host, [page], "tagline", publishes)));
+        var edited = samePage ? Enumerable.Repeat(pages[^1], editors) : pages[^editors..];
+        var edits = await Task.WhenAll(edited.Select(page => EditAsync(host, [page], "tagline", publishes)));
         var all = Stopwatch.GetElapsedTime(started);
         await publishes;
 
         var (fewest, longest) = (edits.Min(e => e.Saves), edits.Max(e => e.Longest));
-        output.WriteLine($"{changesets.Count} publishes in {all.TotalMilliseconds:F0} ms; {editors} editors, {edits.Sum(e => e.Saves)} saves, the fewest {fewest}, the longest {longest.TotalMilliseconds:F0} ms");
+        output.WriteLine($"{changesets.Count} publishes in {all.TotalMilliseconds:F0} ms; {editors} editors{(samePage ? " of one page" : "")}, {edits.Sum(e => e.Saves)} saves, the fewest {fewest}, the longest {longest.TotalMilliseconds:F0} ms");
         Assert.True(fewest >= changesets.Count / 2, $"An editor saved {fewest} times in {changesets.Count} publishes.");
         Assert.True(longest < all / 3, $"A save waited {longest.TotalMilliseconds:F0} ms of {all.TotalMilliseconds:F0}.");
     }
