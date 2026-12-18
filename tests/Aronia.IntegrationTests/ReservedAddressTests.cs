@@ -32,6 +32,8 @@ public sealed class ReservedAddressTests
         ["Aronia:Admin:Origin"] = "https://www.example.no",
     };
 
+    private static readonly Dictionary<string, string?> HostsWithApartNb = new(HostsWithSharedNb) { ["Aronia:Admin:Origin"] = "https://cms.example.com" };
+
     private static Task<AroniaTestHost> StartAsync(Dictionary<string, string?> configuration) =>
         AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), configuration: configuration);
 
@@ -248,6 +250,35 @@ public sealed class ReservedAddressTests
         Assert.Equal(story, (string?)(await host.Query.GetJson("sites/hosts/resolve?path=/news/x&locale=nb")).Expect(HttpStatusCode.OK).Json["entry"]!["id"]);
         (await host.Query.GetJson("sites/hosts/resolve?path=/api/x&locale=nb")).Expect(HttpStatusCode.NotFound);
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.schema_revisions"));
+    }
+
+    /// <summary>
+    /// Taking down a locale of a page live there moves its canonical route to a fallback at the same address, which the
+    /// page already had: where that address is the CMS's, the take-down is allowed.
+    /// </summary>
+    [Fact]
+    public async Task Taking_down_a_locale_whose_fallback_is_at_the_same_reserved_address_is_allowed()
+    {
+        EditedModel.Use(StoriesAt("api"));
+        await using var host = await AroniaTestHost.StartAsync<EditedModel>(cms => cms.AddSite<HostsSite>(), configuration: HostsWithApartNb);
+        var story = await Entries.CreateAsync(host, new JsonObject
+        {
+            ["type"] = "story",
+            ["site"] = "hosts",
+            ["locale"] = "en",
+            ["fields"] = new JsonObject { ["slug"] = "x", ["heading"] = "Api", ["publishedOn"] = "2027-03-01" },
+        });
+        (await host.Authoring.PostJson($"entries/{story}/locales", new JsonObject
+        {
+            ["locale"] = "nb",
+            ["fields"] = new JsonObject { ["slug"] = "x", ["heading"] = "Api" },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{story}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(story, (string?)(await host.Query.GetJson("sites/hosts/resolve?path=/api/x&locale=nb")).Expect(HttpStatusCode.OK).Json["entry"]!["id"]);
+
+        await using var shared = await host.RestartAsync(new Dictionary<string, string?> { ["Aronia:Admin:Origin"] = "https://www.example.no" });
+        (await shared.Authoring.PostJson($"entries/{story}/unpublish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        Assert.Equal(story, (string?)(await shared.Query.GetJson("sites/hosts/resolve?path=/api/x&locale=nb")).Expect(HttpStatusCode.OK).Json["entry"]!["id"]);
     }
 
     /// <summary>A plan whose new pattern puts a scheduled changeset's new page at a reserved address breaks that changeset.</summary>

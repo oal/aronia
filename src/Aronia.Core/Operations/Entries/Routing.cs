@@ -323,7 +323,11 @@ internal static class Routing
         }
     }
 
-    /// <summary>Where a page was before this publish in a site's locale: before a schema plan moved its prefix, else its stored route.</summary>
+    /// <summary>
+    /// Where a page was before this publish in a site's locale: before a schema plan moved its prefix, else its stored route.
+    /// A fallback route that had none before falls back to where the page's canonical route was in that locale, as taking
+    /// down the locale moves it to a fallback at the address it already had.
+    /// </summary>
     private static async ValueTask<string?> WasAtAsync(FutureState state, EntryPlan plan, RouteRow route, Guid entry, CancellationToken ct)
     {
         if (route.Kind == RouteRow.Fallback)
@@ -332,7 +336,10 @@ internal static class Routing
             {
                 return wasFallback;
             }
-            return (await state.StoredFallbackRouteAsync(route.SiteId, route.Locale, entry, ct).ConfigureAwait(false))?.Path;
+            if ((await state.StoredFallbackRouteAsync(route.SiteId, route.Locale, entry, ct).ConfigureAwait(false)) is { } storedFallback)
+            {
+                return storedFallback.Path;
+            }
         }
         if (plan.EarlierPaths is { } earlier && earlier.TryGetValue((route.SiteId, route.Locale), out var was))
         {
