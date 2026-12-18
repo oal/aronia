@@ -76,6 +76,23 @@ public sealed class PlanTests
     }
 
     [Fact]
+    public async Task Applying_an_unchanged_plan_again_takes_no_entry_revision()
+    {
+        await using var host = await StartAsync();
+        await host.ApplyAsync(SeedPlan(host));
+        // The second apply writes into a fresh changeset, which forks nothing when no step changes anything.
+        var revisions = await Database.ScalarAsync(host, "SELECT sum(revision) FROM aronia.entries");
+        var entries = await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries");
+
+        var again = await host.ApplyAsync(SeedPlan(host));
+        Assert.All(again.Steps, s => Assert.Equal("unchanged", s.Outcome));
+        await host.ApplyAsync(SeedPlan(host));
+
+        Assert.Equal(entries, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries"));
+        Assert.Equal(revisions, await Database.ScalarAsync(host, "SELECT sum(revision) FROM aronia.entries"));
+    }
+
+    [Fact]
     public async Task A_plan_document_over_http_refers_to_its_entries_by_key_and_a_dry_run_writes_nothing()
     {
         await using var host = await StartAsync();

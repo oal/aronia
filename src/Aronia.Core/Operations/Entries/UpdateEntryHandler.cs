@@ -113,7 +113,9 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         // Writing into a changeset forks the parts the patch touches, from the published version (or, for a part never
         // published, from the shared draft), unless the changeset already has them.
         var working = loaded;
-        long? revision = null;
+        // A fork made before the patch is known to change anything: it is made again with the entry's next revision
+        // only when the patch changes something, so a write that changes nothing takes no revision.
+        Func<long, LoadedEntry>? fork = null;
         if (target.Changeset is { } changeset)
         {
             var touched = TouchedParts(loaded, locale, op);
@@ -125,8 +127,9 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             }
             if (touched.Any(p => p.Draft is null))
             {
-                revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
-                working = Forking.ForkForWrite(ctx, loaded, touched, changes, revision.Value);
+                // The fork's values don't depend on the revision, which only marks what it changed.
+                fork = revision => Forking.ForkForWrite(ctx, loaded, touched, changes, revision);
+                working = fork(loaded.Entry.Revision + 1);
             }
             else
             {
@@ -168,7 +171,11 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             };
         }
 
-        revision ??= await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+        var revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+        if (fork is not null)
+        {
+            working = fork(revision);
+        }
         var after = working;
         foreach (var schema in new[] { type.Invariant, type.Variant })
         {
@@ -191,7 +198,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 part = new PartState(schema, row, null, null) { Layer = target.Layer };
                 if (target.Layer is not null)
                 {
-                    part = Forking.Fork(ctx, part, null, revision.Value, out _);
+                    part = Forking.Fork(ctx, part, null, revision, out _);
                 }
             }
 
@@ -200,14 +207,14 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             {
                 // The part keeps the shared view's field revisions even when its draft goes away, so a stale patch is
                 // still checked against this change.
-                var bumped = ViewRevisions.Bump(part.Part, fields, revision.Value, ctx.Now);
+                var bumped = ViewRevisions.Bump(part.Part, fields, revision, ctx.Now);
                 await ctx.Content.UpdatePartAsync(bumped, ct).ConfigureAwait(false);
                 saved = part with { Part = bumped };
             }
-            var draft = await EntryWrites.SaveDraftAsync(ctx, saved, outcome.Snapshot, working.CurrentParent, revision.Value, ct, fields.Concat(forkChanged)).ConfigureAwait(false);
+            var draft = await EntryWrites.SaveDraftAsync(ctx, saved, outcome.Snapshot, working.CurrentParent, revision, ct, fields.Concat(forkChanged)).ConfigureAwait(false);
             saved = saved with { Draft = draft };
             after = after.WithPart(saved);
-            EntryWrites.EmitDraftSaved(ctx, loaded.Entry.Id, saved, revision.Value, draft?.ChangedFields ?? [], fields);
+            EntryWrites.EmitDraftSaved(ctx, loaded.Entry.Id, saved, revision, draft?.ChangedFields ?? [], fields);
         }
 
         var entryChanges = await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
@@ -218,11 +225,11 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         {
             Entry = await EntryLoader.BuildViewAsync(ctx, after, locale, ct).ConfigureAwait(false),
             Target = target.ToResult(),
-            Draft = remaining.Count == 0 ? null : DraftInfo(remaining, revision.Value),
+            Draft = remaining.Count == 0 ? null : DraftInfo(remaining, revision),
             Changes = outcome.Changes,
             Warnings = [.. EntryLoader.Warnings(ctx, type, outcome.Snapshot), .. outcome.Notes, .. InvariantOnly(type, op)],
             Links = new WriteLinks(null, null, null),
-            Undo = Undo(loaded.Entry.Id, locale, current, outcome, revision.Value, target),
+            Undo = Undo(loaded.Entry.Id, locale, current, outcome, revision, target),
             Unchanged = false,
             DryRun = ctx.DryRun,
         };
