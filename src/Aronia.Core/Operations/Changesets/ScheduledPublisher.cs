@@ -28,7 +28,8 @@ public sealed partial class ScheduledPublisher(
     TimeProvider clock,
     ILogger<ScheduledPublisher> logger,
     Access.AccessOptions access,
-    IApprovalPolicy approvals)
+    IApprovalPolicy approvals,
+    IServiceProvider services)
 {
     /// <summary>Attempts that fail for a reason that isn't the changeset's before it fails.</summary>
     public const int MaxAttempts = 5;
@@ -89,7 +90,7 @@ public sealed partial class ScheduledPublisher(
                 failure = await policy.AuthorizeAsync(actor, descriptor, input, ct).ConfigureAwait(false);
                 if (failure is null)
                 {
-                    var context = new OperationContext(descriptor, actor, dryRun: false, clock, session, registry, changesetPolicy, confirmed: false, view)
+                    var context = new OperationContext(descriptor, actor, dryRun: false, clock, session, registry, changesetPolicy, services, confirmed: false, view)
                     {
                         Approvals = approvals, Access = access, Policy = policy, LimitPermissions = OperationContext.LimitPermissionsOf(descriptor, input),
                     };
@@ -176,7 +177,7 @@ public sealed partial class ScheduledPublisher(
             await session.RollbackAsync(ct).ConfigureAwait(false);
             return;
         }
-        var context = new OperationContext(descriptor, changeset.ScheduledBy ?? Actor.System, dryRun: false, clock, session, registry, changesetPolicy);
+        var context = new OperationContext(descriptor, changeset.ScheduledBy ?? Actor.System, dryRun: false, clock, session, registry, changesetPolicy, services);
         var failed = ChangesetRules.Touch(context, changeset) with
         {
             State = ChangesetStates.Failed,

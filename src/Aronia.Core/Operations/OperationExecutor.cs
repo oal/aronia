@@ -116,19 +116,12 @@ public sealed partial class OperationExecutor(
                 }
                 var view = registry.View;
                 view.EnsureAcceptsWork();
-                var context = new OperationContext(operation, current, false, clock, session, registry, changesetPolicy, confirmed: false, view)
+                var context = new OperationContext(operation, current, false, clock, session, registry, changesetPolicy, services, confirmed: false, view)
                 {
                     Policy = policy,
                     LimitPermissions = OperationContext.LimitPermissionsOf(operation, input),
-                    AssetUrls = services.GetService(typeof(Media.IAssetUrls)) as Media.IAssetUrls,
-                    AssetServer = services.GetService(typeof(Media.AssetServer)) as Media.AssetServer,
-                    SharedAddresses = services.GetService(typeof(Entries.ISharedAddresses)) as Entries.ISharedAddresses,
-                    History = services.GetService(typeof(Entries.HistoryOptions)) as Entries.HistoryOptions ?? new(),
-                    Leases = services.GetService(typeof(Entries.LeaseOptions)) as Entries.LeaseOptions ?? new(),
-                    RichText = services.GetService(typeof(Content.RichTextOptions)) as Content.RichTextOptions ?? new(),
                     Approvals = Approvals,
                     Access = access,
-                    JobQueue = services.GetService(typeof(Jobs.JobQueue)) as Jobs.JobQueue,
                 };
                 try
                 {
@@ -411,20 +404,13 @@ public sealed partial class OperationExecutor(
         // Checked on the view the operation then goes by: another may have come since the call began (a lock it waited for, a retry).
         var view = registry.View;
         EnsureSchema(operation, view);
-        var context = new OperationContext(operation, options.Actor, options.DryRun, clock, session, registry, changesetPolicy, call.Confirm is not null, view)
+        var context = new OperationContext(operation, options.Actor, options.DryRun, clock, session, registry, changesetPolicy, services, call.Confirm is not null, view)
         {
             Policy = policy,
             LimitPermissions = OperationContext.LimitPermissionsOf(operation, call.Input),
             ConfirmsPublishedChanges = confirmationPolicy.RequiresConfirmation(options.Actor, operation),
-            AssetUrls = services.GetService(typeof(Media.IAssetUrls)) as Media.IAssetUrls,
-            AssetServer = services.GetService(typeof(Media.AssetServer)) as Media.AssetServer,
-            SharedAddresses = services.GetService(typeof(Entries.ISharedAddresses)) as Entries.ISharedAddresses,
-            History = services.GetService(typeof(Entries.HistoryOptions)) as Entries.HistoryOptions ?? new(),
-            Leases = services.GetService(typeof(Entries.LeaseOptions)) as Entries.LeaseOptions ?? new(),
-            RichText = services.GetService(typeof(Content.RichTextOptions)) as Content.RichTextOptions ?? new(),
             Approvals = Approvals,
             Access = services.GetService(typeof(Access.AccessOptions)) as Access.AccessOptions ?? new(),
-            JobQueue = services.GetService(typeof(Jobs.JobQueue)) as Jobs.JobQueue,
             Prepared = call.Prepared,
         };
         try

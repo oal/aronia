@@ -1,6 +1,9 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Hosting;
+using Aronia.Operations.Changesets;
+using Aronia.Problems;
 using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
@@ -154,6 +157,192 @@ public sealed class ReservedAddressTests
         await Routes.PublishAsync(shared, page);
         Assert.Equal(child, await Routes.EntryAtAsync(shared, "/administration/below"));
         (await shared.Authoring.PostJson($"entries/{child}/unpublish")).Expect(HttpStatusCode.OK);
+    }
+
+    /// <summary>A changeset scheduled before the CMS shared the site's host name fails when it comes due, keeping its drafts.</summary>
+    [Fact]
+    public async Task A_scheduled_changeset_with_a_page_at_a_reserved_address_fails_when_due()
+    {
+        var host = await StartAsync(Apart);
+        var root = await Routes.PageAsync(host, "home");
+        var cs = await Cs.CreateAsync(host);
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("admin", parent: root).With("site", "main").With("changeset", cs));
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+
+        await using var shared = await host.RestartAsync(new Dictionary<string, string?> { ["Aronia:Admin:Origin"] = "https://www.example.com" });
+        shared.Clock.Advance(TimeSpan.FromHours(2));
+        Assert.Equal(1, await shared.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(TestContext.Current.CancellationToken));
+
+        var view = await Cs.GetAsync(shared, cs);
+        Assert.Equal("failed", (string?)view["state"]);
+        Assert.Equal("addressReserved", (string?)view["failure"]!["reason"]);
+        Assert.Null(await Routes.EntryAtAsync(shared, "/admin"));
+        Assert.Equal(1, await Database.ScalarAsync(shared, "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1", Guid.Parse(page)));
+    }
+
+    private static Action<JsonObject> ProductsAt(string literal) => m =>
+        SchemaPlanTests.Type(m, "product")["route"]!["tokens"] = new JsonArray($"literal:{literal}", "ref:category:slug", "slug");
+
+    private static Task<string> CategoryAsync(AroniaTestHost host) =>
+        Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "category", ["fields"] = new JsonObject { ["name"] = "Bikes", ["slug"] = "bikes" } });
+
+    private static JsonObject Product(string category) =>
+        new() { ["type"] = "product", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "x", ["name"] = "X", ["category"] = category } };
+
+    private static async Task<ProblemException> PlanRefusedAsync(AroniaTestHost host, Action<JsonObject> model)
+    {
+        EditedModel.Use(model);
+        return Assert.IsType<ProblemException>((await Assert.ThrowsAsync<AroniaStartupException>(host.StartReplicaAsync)).InnerException);
+    }
+
+    /// <summary>A plan whose new pattern puts live pages at a reserved address is refused, and nothing moves.</summary>
+    [Fact]
+    public async Task A_plan_that_moves_live_pages_to_a_reserved_address_is_refused()
+    {
+        EditedModel.Use(ProductsAt("products"));
+        await using var host = await EditedModel.StartAsync(Shared);
+        var product = await Entries.CreateAndPublishAsync(host, Product(await CategoryAsync(host)));
+
+        var refused = await PlanRefusedAsync(host, ProductsAt("api"));
+
+        Assert.Equal("addressReserved", refused.Problem.Reason);
+        Assert.Equal(product, await Routes.EntryAtAsync(host, "/products/bikes/x"));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.schema_revisions"));
+    }
+
+    /// <summary>A plan whose new pattern puts a scheduled changeset's new page at a reserved address breaks that changeset.</summary>
+    [Fact]
+    public async Task A_plan_that_moves_a_scheduled_page_to_a_reserved_address_is_refused()
+    {
+        EditedModel.Use(ProductsAt("products"));
+        await using var host = await EditedModel.StartAsync(Shared);
+        var cs = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, Product(await CategoryAsync(host)).With("changeset", cs));
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+
+        var refused = await PlanRefusedAsync(host, ProductsAt("api"));
+
+        Assert.Equal("breaksScheduled", refused.Problem.Reason);
+        Assert.Contains(refused.Problem.Errors, e => e.Code == "addressReserved");
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.schema_revisions"));
+    }
+
+    /// <summary>
+    /// A changeset broken since it was scheduled by a host name the CMS now shares, not by any plan, doesn't refuse a plan that
+    /// reroutes another type: it fails when it comes due, as it would without the plan.
+    /// </summary>
+    [Fact]
+    public async Task A_changeset_at_an_address_reserved_since_it_was_scheduled_doesnt_refuse_a_plan_that_reroutes_another_type()
+    {
+        EditedModel.Use(ProductsAt("products"));
+        var host = await EditedModel.StartAsync(Apart);
+        var root = await Routes.PageAsync(host, "home");
+        var cs = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, Entries.LandingPage("admin", parent: root).With("site", "main").With("changeset", cs));
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+        await using var shared = await host.RestartAsync(new Dictionary<string, string?> { ["Aronia:Admin:Origin"] = "https://www.example.com" });
+
+        EditedModel.Use(ProductsAt("items"));
+        await using var newer = await shared.StartReplicaAsync();
+
+        Assert.Equal(2, await Database.ScalarAsync(newer, "SELECT count(*) FROM aronia.schema_revisions"));
+        Assert.Equal("scheduled", (string?)(await Cs.GetAsync(newer, cs))["state"]);
+    }
+
+    private static Action<JsonObject> Site(string id, string key, string value) => m =>
+    {
+        ProductsAt("products")(m);
+        m["sites"]!.AsArray().Single(s => (string?)s!["id"] == id)![key] = value;
+    };
+
+    /// <summary>
+    /// A site's reroute that moves none of its canonical routes (here its fallback mode) doesn't refuse a plan over a changeset
+    /// at an address reserved since it was scheduled.
+    /// </summary>
+    [Fact]
+    public async Task A_site_reroute_that_moves_no_canonical_route_isnt_refused_by_a_changeset_at_an_address_reserved_since()
+    {
+        EditedModel.Use(ProductsAt("products"));
+        var host = await EditedModel.StartAsync(Apart);
+        var root = await Routes.PageAsync(host, "home");
+        var cs = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, Entries.LandingPage("admin", parent: root).With("site", "main").With("changeset", cs));
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+        await using var shared = await host.RestartAsync(new Dictionary<string, string?> { ["Aronia:Admin:Origin"] = "https://www.example.com" });
+
+        EditedModel.Use(Site("main", "fallbackRouting", "canonical"));
+        await using var newer = await shared.StartReplicaAsync();
+
+        Assert.Equal(2, await Database.ScalarAsync(newer, "SELECT count(*) FROM aronia.schema_revisions"));
+        Assert.Equal("scheduled", (string?)(await Cs.GetAsync(newer, cs))["state"]);
+    }
+
+    /// <summary>A site's new URL strategy that moves a scheduled changeset's page onto a reserved address (<c>/en/admin</c> to <c>/admin</c>) refuses the plan.</summary>
+    [Fact]
+    public async Task A_url_strategy_that_moves_a_scheduled_page_to_a_reserved_address_is_refused()
+    {
+        EditedModel.Use(ProductsAt("products"));
+        await using var host = await EditedModel.StartAsync(new Dictionary<string, string?>(Apart) { ["Aronia:Admin:Origin"] = "https://docs.example.com" });
+        var root = await Routes.PageAsync(host, "home", site: "docs");
+        var cs = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, Entries.LandingPage("admin", parent: root).With("site", "docs").With("changeset", cs));
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+
+        var refused = await PlanRefusedAsync(host, Site("docs", "urlStrategy", "localePrefixExceptDefault"));
+
+        Assert.Equal("breaksScheduled", refused.Problem.Reason);
+        Assert.Contains(refused.Problem.Errors, e => e.Code == "addressReserved");
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.schema_revisions"));
+    }
+
+    /// <summary>
+    /// A host per locale keeps the default locale's prefix (empty) but puts its pages on the locale's own host name.
+    /// Where that is the CMS's, the scheduled page at <c>/admin</c> moves onto a reserved address by the plan.
+    /// </summary>
+    [Fact]
+    public async Task A_host_per_locale_that_puts_the_default_locale_on_the_cms_host_name_is_refused()
+    {
+        EditedModel.Use(Site("docs", "urlStrategy", "localePrefixExceptDefault"));
+        var perLocale = false;
+        await using var host = await AroniaTestHost.StartAsync<EditedModel>(cms =>
+        {
+            cms.AddSite<MainSite>();
+            if (perLocale) { cms.AddSite<DocsPerLocale>(); } else { cms.AddSite<DocsExceptDefault>(); }
+        }, configuration: Apart);
+        var root = await Routes.PageAsync(host, "home", site: "docs");
+        Assert.Equal("/", (string?)(await host.Authoring.GetJson($"entries/{root}")).Expect(HttpStatusCode.OK).Json["sys"]!["url"]);
+        var cs = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, Entries.LandingPage("admin", parent: root).With("site", "docs").With("changeset", cs));
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+
+        EditedModel.Use(Site("docs", "urlStrategy", "hostPerLocale"));
+        perLocale = true;
+        AroniaTestHost? newer = null;
+        var started = await Record.ExceptionAsync(async () => newer = await host.StartReplicaAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Sites:docs:Origin"] = null,
+            ["Aronia:Sites:docs:Locales:en:Origin"] = "https://cms.example.com",
+            ["Aronia:Sites:docs:Locales:nb:Origin"] = "https://nb.docs.example.com",
+        }));
+        if (newer is not null)
+        {
+            await using var _ = newer;
+            var validation = (await newer.Authoring.PostJson($"changesets/{cs}/validate")).Expect(HttpStatusCode.OK).Json;
+            Assert.Fail($"the plan applied (revisions: {await Database.ScalarAsync(newer, "SELECT count(*) FROM aronia.schema_revisions")}); the scheduled changeset now validates as: {validation.ToJsonString()}");
+        }
+        var refused = Assert.IsType<ProblemException>(Assert.IsType<AroniaStartupException>(started).InnerException);
+        Assert.Contains(refused.Problem.Errors, e => e.Code == "addressReserved");
+        Assert.Equal("breaksScheduled", refused.Problem.Reason);
+    }
+
+    private sealed class DocsExceptDefault : ISite
+    {
+        public static SiteDefinition Definition { get; } = new("docs", ["en", "nb"], UrlStrategy.LocalePrefixExceptDefault);
+    }
+
+    private sealed class DocsPerLocale : ISite
+    {
+        public static SiteDefinition Definition { get; } = new("docs", ["en", "nb"], UrlStrategy.HostPerLocale);
     }
 
     [Fact]

@@ -295,6 +295,41 @@ public sealed class SchemaPlanOrderTests
         }
     }
 
+    /// <summary>
+    /// A new pattern that takes a value a scheduled changeset's page leaves empty (a text field, a reference) would make the
+    /// changeset fail when it comes due, so it refuses the plan.
+    /// </summary>
+    [Theory]
+    [InlineData("field:summary")]
+    [InlineData("ref:category:slug")]
+    public async Task A_pattern_that_needs_a_value_a_scheduled_changesets_page_leaves_empty_refuses_the_plan(string token)
+    {
+        static Action<JsonObject> With(string[] story) => m =>
+        {
+            Patterns(["literal:a", "slug"], story)(m);
+            SchemaPlanTests.Type(m, "story")["fields"]!.AsArray().Add(new JsonObject
+            {
+                ["key"] = "summary", ["kind"] = "text", ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
+                ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false,
+            });
+        };
+        EditedModel.Use(With(["literal:b", "slug"]));
+        await using var host = await EditedModel.StartAsync();
+        await CategoryAsync(host);
+        var changeset = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, new JsonObject
+        {
+            ["type"] = "story", ["site"] = "main", ["changeset"] = changeset,
+            ["fields"] = new JsonObject { ["slug"] = "x", ["heading"] = "x", ["publishedOn"] = "2027-03-01" },
+        });
+        await ScheduleAsync(host, changeset);
+
+        var refused = await RefusedAsync(host, With(["literal:b", token, "slug"]));
+
+        Assert.Equal("breaksScheduled", refused.Problem.Reason);
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.schema_revisions"));
+    }
+
     [Fact]
     public async Task A_scheduled_changesets_page_moves_with_types_that_swap_paths()
     {
