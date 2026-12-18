@@ -5,14 +5,11 @@
   "model": "AroniaStarter.Model",
 //#if (web)
   "codegen": { "output": "web/src/aronia.gen.ts" },
-  "preview": { "url": "http://localhost:5181/__aronia/preview?path=/#token={token}" },
 //#if (sqlite)
   "dev": { "host": "AroniaStarter.Cms", "web": "web", "webPort": 5181, "storage": "sqlite" },
 //#else
   "dev": { "host": "AroniaStarter.Cms", "web": "web", "webPort": 5181 },
 //#endif
-//#elseif (razor)
-  "preview": { "url": "http://localhost:5180/__aronia/preview?path=/#token={token}" },
 //#endif
 //#if (!web && sqlite)
   "dev": { "host": "AroniaStarter.Cms", "storage": "sqlite" },

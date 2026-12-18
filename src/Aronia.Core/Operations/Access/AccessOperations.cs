@@ -156,7 +156,7 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
 }
 
 [Operation("sites.list", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "List the sites this host serves: each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}).")]
+    Summary = "List the sites this host serves: each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}); its label (and translations) from the model, and where it is previewed: a template with {token} (Aronia:Sites:{site}:PreviewUrl, else its origin's /__aronia/preview?path=/#token={token}), per locale too.")]
 [HttpEndpoint("GET", "sites")]
 [OperationExample("Every site", "{}")]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -172,7 +172,24 @@ public sealed record SiteList(IReadOnlyList<SiteView> Items);
 /// aliases (<see cref="LocaleAliases"/>, empty otherwise).
 /// </summary>
 public sealed record SiteView(string Id, IReadOnlyList<string> Locales, string DefaultLocale, string UrlStrategy, string? Origin, IReadOnlyList<string> Aliases, bool Indexable,
-    IReadOnlyDictionary<string, string> Origins, IReadOnlyDictionary<string, IReadOnlyList<string>> LocaleAliases);
+    IReadOnlyDictionary<string, string> Origins, IReadOnlyDictionary<string, IReadOnlyList<string>> LocaleAliases)
+{
+    /// <summary>The site's name for people (<c>[Display]</c> on its class), or null when the model gives none: show the id then.</summary>
+    public string? Label { get; init; }
+
+    /// <summary>The label's translations by language (<c>Labels.{language}.resx</c>, key <c>site:{id}</c>).</summary>
+    public IReadOnlyDictionary<string, string> Labels { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>
+    /// Where the site is previewed, with <c>{token}</c> where a preview token goes (<c>Aronia:Sites:{site}:PreviewUrl</c>, else its
+    /// origin with <c>/__aronia/preview?path=/#token={token}</c>; with a host per locale the default locale's). The standard route
+    /// alone (a relative URL) for a site the host renders on the CMS's own address; null when the site has no preview here.
+    /// </summary>
+    public string? Preview { get; init; }
+
+    /// <summary>Each locale's preview template (beside <see cref="Origins"/>; a locale without a preview is left out).</summary>
+    public IReadOnlyDictionary<string, string> Previews { get; init; } = new Dictionary<string, string>();
+}
 
 internal sealed class ListSitesHandler(SchemaRegistry registry, IUrlSites? hosts = null) : IOperationHandler<ListSites, SiteList>
 {
@@ -181,6 +198,12 @@ internal sealed class ListSitesHandler(SchemaRegistry registry, IUrlSites? hosts
         {
             var address = hosts?.AddressOf(s.Id) ?? new SiteAddress(null, [], false);
             return new SiteView(s.Id, s.Locales, s.DefaultLocale, JsonNamingPolicy.CamelCase.ConvertName(s.UrlStrategy.ToString()), address.Origin, address.Aliases, address.Indexable,
-                address.Origins(s.Locales), address.Locales.ToDictionary(l => l.Key, l => l.Value.Aliases, StringComparer.Ordinal));
+                address.Origins(s.Locales), address.Locales.ToDictionary(l => l.Key, l => l.Value.Aliases, StringComparer.Ordinal))
+            {
+                Label = ctx.Schema.Manifest.Sites.FirstOrDefault(m => m.Id == s.Id)?.Label,
+                Labels = ctx.Schema.Manifest.SiteLabels(s.Id),
+                Preview = address.Preview,
+                Previews = address.Previews(s.Locales),
+            };
         })]));
 }

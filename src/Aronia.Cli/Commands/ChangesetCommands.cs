@@ -183,13 +183,13 @@ internal static class ChangesetCommands
         (string?)changeset?["review"]?["approvalPath"] is { } path ? new Uri(connection.BaseUrl, path.TrimStart('/')).ToString()
         : (string?)changeset?["id"] is { } id ? new Uri(connection.BaseUrl, $"admin/changesets/{id}").ToString() : null;
 
-    /// <summary>A preview of changesets over the shared drafts (preview.createToken): the token, and the front end's preview URL when aronia.json configures one.</summary>
+    /// <summary>A preview of changesets over the shared drafts (preview.createToken): the token, and the link the host builds from the site's preview address.</summary>
     public static Command Preview(CliContext context, Func<CliOutput> output)
     {
         var changesets = new Argument<string[]>("changeset") { Description = "The changesets to preview, lowest layer first (default: the current target; for an agent, its own changeset).", Arity = ArgumentArity.ZeroOrMore };
         var site = new Option<string?>("--site") { Description = "The site (default: the only one).", HelpName = "site" };
         var noShared = new Option<bool>("--no-shared") { Description = "Leave the shared drafts out (preview the changesets over published content only)." };
-        var command = new Command("preview", "A preview link for changesets (preview.createToken): a preview token, and the front end's preview URL when aronia.json has preview.url.")
+        var command = new Command("preview", "A preview link for changesets (preview.createToken): a preview token, and the link to open when the site has a preview address on the host (Aronia:Sites:{site}:PreviewUrl, else its origin).")
         {
             changesets, site, noShared,
         };
@@ -199,7 +199,7 @@ internal static class ChangesetCommands
                 : connection.Target is { } t && t != "shared" ? [t]
                 : connection.Context.IsAgent && await AgentChangesetAsync(connection, ct).ConfigureAwait(false) is { } own ? [own] : [];
             var data = await PreviewLinkAsync(connection, ids, parse.GetValue(site), !parse.GetValue(noShared), ct).ConfigureAwait(false);
-            return Exec.Print(output(), data, text: (string?)data["url"] ?? $"preview token: {data["token"]}\n(set preview.url in aronia.json for a link to the front end)");
+            return Exec.Print(output(), data, text: (string?)data["url"] ?? $"preview token: {data["token"]}\n(the site has no preview address on the host: set Aronia:Sites:{data["site"]}:PreviewUrl, or its Origin, for a link)");
         });
         return command;
     }
@@ -218,7 +218,8 @@ internal static class ChangesetCommands
         var input = new JsonObject { ["site"] = site, ["shared"] = shared, ["changesets"] = new JsonArray([.. changesets.Select(c => (JsonNode)c)]) };
         var result = await Exec.RunAsync(connection, "preview.createToken", input, new ExecOptions(), ct).ConfigureAwait(false);
         var secret = (string?)result.Data?["secret"];
-        var url = connection.Config?.PreviewUrl is { } template && secret is not null ? template.Replace("{token}", Uri.EscapeDataString(secret), StringComparison.Ordinal) : null;
+        // The host builds the link from the site's preview address; a site it renders on its own address previews there.
+        var url = (string?)result.Data?["url"] is { } link ? new Uri(connection.BaseUrl, link).ToString() : null;
         return new JsonObject
         {
             ["token"] = secret,

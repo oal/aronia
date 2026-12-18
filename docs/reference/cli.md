@@ -204,7 +204,7 @@ Create a changeset (changesets.create).
 
 ## `aronia cs preview [changeset…]`
 
-A preview link for changesets (preview.createToken): a preview token, and the front end's preview URL when aronia.json has preview.url.
+A preview link for changesets (preview.createToken): a preview token, and the link to open when the site has a preview address on the host (Aronia:Sites:{site}:PreviewUrl, else its origin).
 
 | Option | Description |
 |---|---|

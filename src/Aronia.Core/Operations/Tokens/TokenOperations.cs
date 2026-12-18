@@ -145,7 +145,16 @@ public sealed record TokenView(
 }
 
 /// <summary>A new token: its view and its secret, shown this once.</summary>
-public sealed record CreatedToken(TokenView Token, string Secret);
+public sealed record CreatedToken(TokenView Token, string Secret)
+{
+    /// <summary>
+    /// A preview token's link: the site's preview address with the token in it (<c>sites.list</c>'s <c>preview</c>; with a host
+    /// per locale the default locale's). Relative (the standard route alone) for a site the host renders on the CMS's own
+    /// address; null for other tokens and for a site without a preview.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Url { get; init; }
+}
 
 public sealed record TokenList(IReadOnlyList<TokenView> Items, string? Next);
 
@@ -175,7 +184,7 @@ public sealed record RevokeToken : IOperation<TokenView>
 }
 
 [Operation("preview.createToken", Effect = Effect.Write, Scope = Scopes.ContentRead,
-    Summary = "Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), for one site, short-lived (default 1 hour, at most 24).")]
+    Summary = "Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), for one site, short-lived (default 1 hour, at most 24). url is the site's preview link with the token in it, when the site has a preview address (sites.list's preview).")]
 [HttpEndpoint("POST", "preview-tokens", SuccessStatus = 201)]
 [OperationExample("Preview a changeset over the shared drafts", """{ "site": "main", "changesets": ["0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"], "shared": true }""")]
 [OperationReasons(NotFoundReason.Changeset, NotFoundReason.Site, ConflictReason.ChangesetNotOpen, RefusedReason.MissingPermission)]
@@ -364,7 +373,7 @@ internal sealed class RevokeTokenHandler(AccessOptions access, TokenAuthenticato
     }
 }
 
-internal sealed class CreatePreviewTokenHandler : IOperationHandler<CreatePreviewToken, CreatedToken>
+internal sealed class CreatePreviewTokenHandler(Content.IUrlSites? hosts = null) : IOperationHandler<CreatePreviewToken, CreatedToken>
 {
     public async ValueTask<CreatedToken> Handle(CreatePreviewToken op, OperationContext ctx, CancellationToken ct)
     {
@@ -436,7 +445,10 @@ internal sealed class CreatePreviewTokenHandler : IOperationHandler<CreatePrevie
             ctx.Actor.Id, ctx.Actor.Client, false, [], [], op.Site, details, ctx.Now, ctx.Actor.ToRef(), expires, null, null);
         await ctx.Session.Operations.InsertTokenAsync(row, ct).ConfigureAwait(false);
         TokenEvents.Emit(ctx, EventTypes.TokenCreated, row);
-        return new CreatedToken(TokenView.From(row), secret);
+        return new CreatedToken(TokenView.From(row), secret)
+        {
+            Url = hosts?.AddressOf(op.Site).Preview is { } template ? Content.SiteAddress.PreviewUrl(template, secret) : null,
+        };
     }
 }
 

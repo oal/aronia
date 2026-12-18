@@ -19,8 +19,6 @@ internal sealed record ProjectConfigFile
     /// <summary>The seed plan, applied by <c>aronia seed</c> (default <c>seed/plan.yaml</c>).</summary>
     public string? Seed { get; init; }
 
-    public PreviewEntry? Preview { get; init; }
-
     /// <summary>What <c>aronia dev</c> starts: the host project and the front end.</summary>
     public DevEntry? Dev { get; init; }
 }
@@ -38,12 +36,6 @@ internal sealed record DevEntry
 
     /// <summary>Where the host keeps its content: <c>postgres</c> (the default), which <c>aronia dev</c> starts, or <c>sqlite</c>, a file of the host's own.</summary>
     public string? Storage { get; init; }
-}
-
-internal sealed record PreviewEntry
-{
-    /// <summary>The front end's preview URL, with <c>{token}</c> where the preview token goes (<c>aronia cs preview</c>).</summary>
-    public string? Url { get; init; }
 }
 
 internal sealed record EnvironmentEntry
@@ -77,9 +69,6 @@ internal sealed record ProjectConfig(
 {
     /// <summary>The seed plan's path (<c>seed</c>, default <c>seed/plan.yaml</c> beside aronia.json).</summary>
     public string SeedPlan { get; init; } = "";
-
-    /// <summary>The front end's preview URL template, with <c>{token}</c>; null when not configured.</summary>
-    public string? PreviewUrl { get; init; }
 
     /// <summary>The host project's directory for <c>aronia dev</c> (<c>dev.host</c>); null when not configured.</summary>
     public string? DevHost { get; init; }
@@ -155,7 +144,6 @@ internal sealed record ProjectConfig(
             file.Codegen?.Output is null ? null : System.IO.Path.GetFullPath(System.IO.Path.Combine(directory, file.Codegen.Output)))
         {
             SeedPlan = System.IO.Path.GetFullPath(System.IO.Path.Combine(directory, file.Seed ?? "seed/plan.yaml")),
-            PreviewUrl = file.Preview?.Url,
             DevHost = file.Dev?.Host is null ? null : System.IO.Path.GetFullPath(System.IO.Path.Combine(directory, file.Dev.Host)),
             DevWeb = file.Dev?.Web is null ? null : System.IO.Path.GetFullPath(System.IO.Path.Combine(directory, file.Dev.Web)),
             DevWebPort = file.Dev?.WebPort ?? 5181,

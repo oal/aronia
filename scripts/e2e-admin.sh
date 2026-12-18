@@ -31,7 +31,7 @@
 #      there; each checked over the API, with axe and CSP; screenshots in artifacts/admin-shots/m12-b/.
 #   8. Since M13-A rich text (m13aFlow, artifacts/admin-shots/m13-a/), and since M13-B the preview pane (m13bFlow): the
 #      sample front end (samples/web, built and served on http://localhost, the same site as the host) is the host's
-#      preview site (Aronia:Admin:PreviewUrl); the article's page shows beside the form, an edit shows there after
+#      preview site (Aronia:Sites:main:PreviewUrl); the article's page shows beside the form, an edit shows there after
 #      autosave, a region clicked there focuses its field, a focused field outlines its regions there, an author shows
 #      the pages that use it, the pane is a tab at tablet width and the device toggle sizes the page; axe and CSP;
 #      screenshots in artifacts/admin-shots/m13-b/.
@@ -223,7 +223,8 @@ HOST_ENV=(
   Aronia__Approvals__AgentChangesets=true "Aronia__Approvals__StepUpWindow=00:00:$STEP_UP_SECONDS"
   # Tags need a person's approval to publish (no earlier flow publishes one): M15-A's Request review from the shared draft.
   Aronia__Approvals__Types__0=tag
-  "Aronia__Admin__PreviewUrl=$WEB/__aronia/preview?path=/#token={token}"
+  # The sample site previews at the front end (its origin; the host adds the standard route).
+  "Aronia__Sites__main__PreviewUrl=$WEB"
   # Asset URLs point at the host (the sample front end doesn't proxy /api), so the preview's images load from it.
   "Aronia__Media__BaseUrl=$CMS"
   # M18-C: the sample's demonstration handler (it fails while the flag file exists) and job with input.
@@ -284,7 +285,7 @@ CMS_PID=""
 WEB_CROSS="http://127.0.0.1:$WEB_PORT"
 (
   cd samples/Example.Cms
-  exec env "${HOST_ENV[@]}" "Aronia__Admin__PreviewUrl=$WEB_CROSS/__aronia/preview?path=/#token={token}" "${HOST_COMMAND[@]}"
+  exec env "${HOST_ENV[@]}" "Aronia__Sites__main__PreviewUrl=$WEB_CROSS" "${HOST_COMMAND[@]}"
 ) >"$WORK/cms-cross-site.log" 2>&1 &
 CMS_PID=$!
 for _ in $(seq 1 120); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$CMS_PID" 2>/dev/null || { tail -30 "$WORK/cms-cross-site.log" >&2; fail "the host exited"; }; sleep 0.5; done

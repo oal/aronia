@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:899428160eaa4edabedbde055ebc703293b05c38cc66a131c72a9f3f0f56efef"
+    "x-aronia-catalog-hash": "sha256:74cd146a35905c5473af32a0a86705bf5b698a65866156b0c841a4021d457ff8"
   },
   "servers": [
     {
@@ -7494,7 +7494,7 @@
     "/preview-tokens": {
       "post": {
         "operationId": "preview.createToken",
-        "summary": "Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), for one site, short-lived (default 1 hour, at most 24).",
+        "summary": "Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), for one site, short-lived (default 1 hour, at most 24). url is the site's preview link with the token in it, when the site has a preview address (sites.list's preview).",
         "tags": [
           "preview"
         ],
@@ -8283,7 +8283,7 @@
     "/sites": {
       "get": {
         "operationId": "sites.list",
-        "summary": "List the sites this host serves: each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}).",
+        "summary": "List the sites this host serves: each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}); its label (and translations) from the model, and where it is previewed: a template with {token} (Aronia:Sites:{site}:PreviewUrl, else its origin's /__aronia/preview?path=/#token={token}), per locale too.",
         "tags": [
           "sites"
         ],
@@ -37955,6 +37955,12 @@
           },
           "secret": {
             "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -39064,6 +39070,30 @@
                     "items": {
                       "type": "string"
                     }
+                  }
+                },
+                "label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "labels": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "preview": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "previews": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
                   }
                 }
               },
@@ -40863,6 +40893,12 @@
           },
           "secret": {
             "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

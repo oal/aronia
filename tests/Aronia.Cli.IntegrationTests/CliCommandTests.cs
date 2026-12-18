@@ -233,6 +233,8 @@ public sealed class CliCommandTests
         Assert.Null(all.Envelope["meta"]!["next"]);
         var preview = (await cli.RunAsync("cs", "preview")).Ok();
         Assert.StartsWith("arp_", (string?)preview.Data!["token"]);
+        // The sample site has no origin or preview address on this host: a token only.
+        Assert.Null(preview.Data["url"]);
         Assert.Equal(cs, (string?)preview.Data["changesets"]![0]);
         (await cli.RunAsync("cs", "use", "shared")).Ok();
         Assert.Equal("shared", (string?)(await cli.RunAsync("set", author, "name=Ola N.")).Ok().Data!["target"]!["kind"]);

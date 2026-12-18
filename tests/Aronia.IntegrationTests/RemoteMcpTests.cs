@@ -62,7 +62,7 @@ public sealed partial class RemoteMcpTests
         var configuration = new Dictionary<string, string?>(oidc.HostConfiguration)
         {
             ["Aronia:Access:Grants:kari@example.com:Roles:0"] = role,
-            ["Aronia:Mcp:PreviewUrl"] = "https://www.example.com/__aronia/preview?path=/#token={token}",
+            ["Aronia:Sites:main:PreviewUrl"] = "https://www.example.com",
         };
         foreach (var (key, value) in extra ?? [])
         {

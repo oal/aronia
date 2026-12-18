@@ -50,6 +50,27 @@ public sealed record SiteAddress(string? Origin, IReadOnlyList<string> Aliases, 
     /// <summary>A locale's origin: its own with a host per locale, else the site's; null when none is configured.</summary>
     public string? OriginOf(string locale) => PerLocale ? Locales.GetValueOrDefault(locale)?.Origin : Origin;
 
+    /// <summary>
+    /// Where the site is previewed, with <c>{token}</c> where a preview token goes (<c>Aronia:Sites:{site}:PreviewUrl</c>, else
+    /// its origin with the standard route; with a host per locale the default locale's): an absolute URL, or the standard
+    /// route alone for a site the host renders on the CMS's address (open it there). Null when the site has no preview.
+    /// </summary>
+    public string? Preview { get; init; }
+
+    /// <summary>A locale's preview template: its own with a host per locale, else the site's.</summary>
+    public string? PreviewOf(string locale) => PerLocale ? Locales.GetValueOrDefault(locale)?.Preview : Preview;
+
+    /// <summary>Each of the site's locales that has a preview, with its template (<c>previews</c> on <c>sites.list</c>).</summary>
+    public IReadOnlyDictionary<string, string> Previews(IEnumerable<string> locales) =>
+        locales.Select(l => (Locale: l, Preview: PreviewOf(l))).Where(p => p.Preview is not null).ToDictionary(p => p.Locale, p => p.Preview!, StringComparer.Ordinal);
+
+    /// <summary>A preview template with the token in it.</summary>
+    public static string PreviewUrl(string template, string token)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        return template.Replace("{token}", Uri.EscapeDataString(token), StringComparison.Ordinal);
+    }
+
     /// <summary>Each of the site's locales that has an origin, with it (<c>origins</c> on <c>GET /sites</c>).</summary>
     public IReadOnlyDictionary<string, string> Origins(IEnumerable<string> locales) =>
         locales.Select(l => (Locale: l, Origin: OriginOf(l))).Where(p => p.Origin is not null).ToDictionary(p => p.Locale, p => p.Origin!, StringComparer.Ordinal);
@@ -71,8 +92,12 @@ public sealed record SiteAddress(string? Origin, IReadOnlyList<string> Aliases, 
         System.Buffers.SearchValues.Create("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.-");
 }
 
-/// <summary>A locale's origin (null when none is configured) and aliases, for a site with a host per locale.</summary>
-public sealed record LocaleAddress(string? Origin, IReadOnlyList<string> Aliases);
+/// <summary>A locale's origin (null when none is configured) and aliases, for a site with a host per locale, and where it is previewed.</summary>
+public sealed record LocaleAddress(string? Origin, IReadOnlyList<string> Aliases)
+{
+    /// <summary>The locale's preview template, as <see cref="SiteAddress.Preview"/>.</summary>
+    public string? Preview { get; init; }
+}
 
 /// <summary>
 /// Paths and URLs where operation input names an entry (docs/spec/06-api.md): <c>/docs/routes</c>,

@@ -693,9 +693,10 @@ leaves open:
 ## Preview
 
 - The pane shows the site through a **preview token** for the current layer's stack (`preview.createToken`: the shared
-  drafts, or the working changeset), at the site's preview URL (`Aronia:Admin:PreviewUrl`). It reloads through the
+  drafts, or the working changeset), at the site's preview address (`sites.list`'s `preview`, a locale's own with a host per locale:
+  `Aronia:Sites:{site}:PreviewUrl`, else the site's origin; an entry without a site previews on the chosen site's). It reloads through the
   existing SSE `change` event after each write ([07](07-frontend.md#preview)).
-- **Framing:** the admin's CSP gets a `frame-src` for the preview URL's origin. The overlay learns the admin's origin
+- **Framing:** the admin's CSP gets a `frame-src` with every site's preview origin. The overlay learns the admin's origin
   from the preview handshake (the token's link carries it, checked against the configured admin origin), not from the
   referrer, which the admin doesn't send.
 - **The protocol** is `aronia:focus` (preview to admin, `{ entry, locale, path }`) and `aronia:highlight` (admin to
@@ -1880,7 +1881,7 @@ the browser in both themes and at phone width, with no sideways scroll on a phon
 
 - `packages/admin` stays private, built by `Aronia.Admin`'s own build and embedded, never committed ([AGENTS.md](../../AGENTS.md)).
   Heavy parts (the rich-text editor, the media library, People) load when first opened. The page is configured through
-  the `aronia-config` meta tag (`previewUrl` and the shipped languages; the admin's origin in a preview link is the
+  the `aronia-config` meta tag (the shipped languages and the assistant; each site's preview address is `sites.list`'s; the admin's origin in a preview link is the
   page's own, which the host confirms to the site from `Aronia:Admin:Origin` or its issuer).
 - Vitest with Testing Library on happy-dom against the fake host (`test/harness.tsx`), axe per page, and the catalog
   coverage test. `scripts/e2e-admin.sh` grows with each milestone: editing, autosave and conflicts across two browsers,
@@ -1931,7 +1932,7 @@ the browser in both themes and at phone width, with no sideways scroll on a phon
   theirs, and translation mode beside the editor, each step with axe and the CSP check. Vitest adds
   `test/richtext-editor.test.tsx` and `test/richtext-roundtrip.test.ts`.
 - *As built (M13-B)*: `e2e-admin.sh` builds the sample front end and serves it on `http://localhost` as the host's
-  preview site (`Aronia:Admin:PreviewUrl`, `ARONIA_E2E_ADMIN_WEB_PORT`), checks the admin's CSP frames that origin
+  preview site (`Aronia:Sites:main:PreviewUrl`, `ARONIA_E2E_ADMIN_WEB_PORT`), checks the admin's CSP frames that origin
   only, and `m13bFlow` writes to `artifacts/admin-shots/m13-b/`: the article's page beside its form (the link's token
   and admin origin checked) in English light and Norwegian dark, the summary focused and outlined in the page, the
   hero's headline clicked in the page and focused in the form, the heading edited and shown after autosave, the

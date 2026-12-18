@@ -43,8 +43,8 @@ services:
       Aronia__Environment: test
       Aronia__EnvironmentName: kitchensink
       Aronia__Identity__Issuer: https://${DOMAIN:?set DOMAIN}
+      # The site is public, and previewed, at its origin (the standard preview route).
       Aronia__Sites__main__Origin: https://${DOMAIN}
-      Aronia__Mcp__PreviewUrl: https://${DOMAIN}/__aronia/preview?path=/#token={token}
       Aronia__Access__Grants__owner__User: ${ADMIN_EMAIL:?set ADMIN_EMAIL}
       Aronia__Access__Grants__owner__Roles__0: admin
       # Traefik reaches the host over the Dokploy network; only it may set X-Forwarded-For and -Proto.

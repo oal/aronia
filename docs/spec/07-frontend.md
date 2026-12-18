@@ -750,8 +750,9 @@ same model, content and database as `samples/Example.Cms`. The two sites look th
 they say and drives the admin's preview pane on this one ([11](11-dx-testing.md#the-razor-front-end)). It is written to be read:
 `App.razor`, then `Layouts`, `Templates` (a component per page type) and `Components`.
 
-The host works out the preview URL the admin's pane and preview links open: its own preview route on the site's origin, or on the
-address the admin was opened at where the two share it. `Aronia:Admin:PreviewUrl` overrides it. When the site and the admin have
+The host works out the preview URL the admin's pane and preview links open: its own preview route on the site's origin, or, when the
+site has no origin, on the CMS's address (`Aronia:Admin:Origin`, else wherever the admin was opened). `Aronia:Sites:{site}:PreviewUrl`
+overrides it ([03](03-content-model.md#sites)). When the site and the admin have
 host names of their own, the preview trusts the admin's origin by `Aronia:Admin:Origin`, else `Aronia:Identity:Issuer`.
 
 **The starter** is `dotnet new aronia --frontend razor` ([11](11-dx-testing.md#project-template)): the templates, the layout and the
@@ -1079,7 +1080,8 @@ SSR requests ──with preview token──▶ Query API (overlay; private, no-s
   the cookie swap, `/__aronia/preview/exit`, the badge and the SSE bridge came with M6 (below). `@aronia-cms/client` already takes
   a per-request `token`, so a preview read is `client.run(q, { token })`.
 - As built (M6-A), the handshake's server side: `preview.createToken` (`aronia cs preview`, the `preview_link` MCP
-  tool) makes the token and, with the project's `preview.url`, the link. The adapter's route validates the token it was
+  tool) makes the token and the link: the host puts the token in the site's preview address (`url`, from
+  `Aronia:Sites:{site}:PreviewUrl` or the site's origin, [03](03-content-model.md#sites)). The adapter's route validates the token it was
   posted with `GET /api/query/v1/preview` (`Authorization: Bearer arp_…`): `{ kind: "preview", site, changesets,
   shared, expiresAt }` on success, `unauthenticated` (`invalidToken`, `tokenExpired`, `tokenRevoked`) otherwise. It
   then sets the cookie to expire at `expiresAt` (never later) and redirects to the same-origin relative path. SSR reads
@@ -1189,8 +1191,8 @@ admin's origin and the site must let the admin frame it.
   (`navigator.userActivation.isActive`, which a frame's activation sets for the page that frames it), so a script in the
   previewed site can't move the form's focus by itself.
 - **Origins** are compared as a browser does: scheme, host in ASCII (punycode) and port when it isn't the scheme's
-  default, without user info. The host builds `frame-src` and `adminOrigin` that way from `Aronia:Admin:PreviewUrl` and
-  `Aronia:Admin:Origin`.
+  default, without user info. The host builds `frame-src` and `adminOrigin` that way from every site's preview address
+  (`Aronia:Sites:{site}:PreviewUrl`, else its origin) and `Aronia:Admin:Origin`.
 - **Across sites.** `e2e-admin.sh` runs the preview a second time with the site on `http://127.0.0.1` framed by the
   admin on `http://localhost` (two sites): the page, an unpublished image and an edit all show, through the partitioned
   cookies. Chromium treats both as secure contexts; on plain http under another host name, `Secure` cookies don't

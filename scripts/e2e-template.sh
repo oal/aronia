@@ -275,7 +275,7 @@ razor_pass() {
     [[ -f "$project/$file" ]] || fail "the Razor project has no $file"
   done
   [[ ! -e "$project/web" && ! -e "$project/web-astro" && -z "$(find "$project" -name package.json)" ]] || fail "--frontend razor wrote a Node front end"
-  json '[$.codegen, $.dev.web, $.dev.webPort].every(v => v === undefined) && $.dev.host === "Acme.Web.Cms" && $.preview.url.startsWith(`http://localhost:${process.argv[2]}/__aronia/preview`)' "$CMS_PORT" <"$project/aronia.json" \
+  json '[$.codegen, $.dev.web, $.dev.webPort].every(v => v === undefined) && $.dev.host === "Acme.Web.Cms" && $.preview === undefined' "$CMS_PORT" <"$project/aronia.json" \
     | grep -qx true || { cat "$project/aronia.json" >&2; fail "aronia.json for --frontend razor is wrong"; }
   cp "$WORK/nuget.config" "$project/nuget.config"
   sed -i "s|<UserSecretsId>[^<]*</UserSecretsId>|<UserSecretsId>$SECRETS_ID-razor</UserSecretsId>|" "$project/Acme.Web.AppHost/Acme.Web.AppHost.csproj"
@@ -629,7 +629,7 @@ sed -i "s|<UserSecretsId>[^<]*</UserSecretsId>|<UserSecretsId>$SECRETS_ID</UserS
 for file in Example.Cms/Properties/launchSettings.json aronia.json .mcp.json web/src/server/cms.ts; do
   grep -q "localhost:$CMS_PORT" "$PROJECT/$file" || fail "$file doesn't use --cms-port"
 done
-json '$.dev.webPort === Number(process.argv[2]) && $.preview.url.startsWith(`http://localhost:${process.argv[2]}/`)' "$WEB_PORT" <"$PROJECT/aronia.json" \
+json '$.dev.webPort === Number(process.argv[2]) && $.preview === undefined' "$WEB_PORT" <"$PROJECT/aronia.json" \
   | grep -qx true || fail "aronia.json doesn't use --web-port"
 grep -q "endpoint.Port = aronia.WebPort" "$PROJECT/Example.AppHost/AppHost.cs" || fail "the AppHost doesn't take the front end's port from aronia.json"
 # The AppHost takes the host's port from aronia.json, not the launch profile: a different one there must not matter.
@@ -706,7 +706,7 @@ CHANGESET="$(aronia cs new "Preview check" | json '$.data.id ?? $.data.changeset
 aronia set "$HOME_ID" heading="Draft welcome" --changeset "$CHANGESET" >/dev/null
 aronia cs preview "$CHANGESET" >"$WORK/preview.json"
 PREVIEW_TOKEN="$(json '$.data.token' <"$WORK/preview.json")"
-[[ "$(json '$.data.url' <"$WORK/preview.json")" == "$WEB/__aronia/preview?path=/#token=$PREVIEW_TOKEN" ]] || fail "the preview link isn't the front end's (preview.url in aronia.json)"
+[[ "$(json '$.data.url' <"$WORK/preview.json")" == "$WEB/__aronia/preview?path=/#token=$PREVIEW_TOKEN" ]] || fail "the preview link isn't the front end's (Aronia:Sites:main:PreviewUrl, which aronia dev sets)"
 ok "aronia cs preview gives the front end's link, with the token in the fragment"
 curl -fsS -o "$WORK/bootstrap.html" "$WEB/__aronia/preview?path=/"
 expect_contains "$WORK/bootstrap.html" "location.hash" "the bootstrap page posts the fragment's token"
@@ -792,7 +792,7 @@ for path in web/astro.config.mjs "web/src/pages/[...path].astro" web/src/pages/4
   [[ -f "$ASTRO_PROJECT/$path" ]] || fail "the Astro project has no $path"
 done
 [[ ! -e "$ASTRO_PROJECT/web/vite.config.ts" && ! -e "$ASTRO_PROJECT/web-astro" ]] || fail "the Astro project has the TanStack front end's files"
-json '$.codegen.output === "web/src/aronia.gen.ts" && $.dev.web === "web" && $.dev.webPort === Number(process.argv[2]) && $.preview.url.startsWith(`http://localhost:${process.argv[2]}/__aronia/preview`)' "$WEB_PORT" <"$ASTRO_PROJECT/aronia.json" \
+json '$.codegen.output === "web/src/aronia.gen.ts" && $.dev.web === "web" && $.dev.webPort === Number(process.argv[2]) && $.preview === undefined' "$WEB_PORT" <"$ASTRO_PROJECT/aronia.json" \
   | grep -qx true || { cat "$ASTRO_PROJECT/aronia.json" >&2; fail "aronia.json for --frontend astro doesn't name its front end"; }
 grep -q 'AddJavaScriptApp("web", "../web")' "$ASTRO_PROJECT/AstroSite.AppHost/AppHost.cs" || fail "the AppHost doesn't run the Astro front end"
 json 'Object.entries($.dependencies).filter(([k]) => k.startsWith("@aronia-cms/")).every(([, v]) => v === process.argv[2])' "$VERSION" <"$ASTRO_PROJECT/web/package.json" \

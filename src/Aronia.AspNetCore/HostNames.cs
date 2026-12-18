@@ -131,20 +131,6 @@ internal sealed class HostNames : ISharedAddresses
         return new Surfaces(Cms: !_apart.Value, Site: true, Health: true);
     }
 
-    /// <summary>
-    /// The preview route of the site this host renders, with <c>{token}</c> where the token goes: on the site's origin, or on
-    /// <paramref name="here"/> where the CMS shares it. Null when the host renders no site.
-    /// </summary>
-    public string? PreviewUrl(string here)
-    {
-        if (_rendered is null || _registry.ServedSites.FirstOrDefault(s => _rendered.Renders(s.Id)) is not { } site)
-        {
-            return null;
-        }
-        var origin = Of(site.Id, site.DefaultLocale) is { HostName: null } ? here : _origins.AddressOf(site.Id).OriginOf(site.DefaultLocale);
-        return $"{origin ?? here}{RenderedSite.Path}/preview?path=/#token={{token}}";
-    }
-
     /// <summary>An absolute URL's origin, as the issuer may have a path.</summary>
     private static string? OriginOf(string? url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? $"{uri.Scheme}://{uri.Authority}" : null;

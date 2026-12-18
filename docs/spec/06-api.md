@@ -159,7 +159,7 @@ The catalog today:
 | `sync.fetchFiles` | Write | `POST /sync/files` (`source`, `after`, `limit` 1–100, default 20; content:write; fetches the files that still fall through to a sync source and that their asset uses, a page a call in SHA-256 order, before its transaction opens: each file's `outcome` (`fetched`, `present`, `wouldFetch` in a dry run, `removed`, `failed` with a `reason`), `left` (from every source), `next` and `more`; `not_found`/`syncSource` for an unknown source; `unavailable`/`restoredDatabase` on a restored database, [11](11-dx-testing.md#environment-sync)) |
 | `sync.sources` | Read | `GET /sync/sources` (the cursor and pending changeset kept per source; the configured sources) |
 | `access.mine` | Read | `GET /access` (M11-A, [13](13-admin.md#permissions-in-the-admin): the actor, its scopes, its concrete permissions, `publishDirectly` and `publishApproval`, `approve`, per served site each entry type's permissions, `publishDirectly`, `publishApproval` and `readOnlyFields`, the operations it may run at all, and its `preferences`; M15-B: `unsited`, the same rows for the types whose entries stand outside any site, the approval policy asked for no site) |
-| `sites.list` | Read | `GET /sites` (M11-A: each served site's `id`, `locales`, `defaultLocale` and `urlStrategy`; and from this environment's configuration its `origin` (null when none), `aliases` and `indexable`, [03](03-content-model.md#sites)) |
+| `sites.list` | Read | `GET /sites` (M11-A: each served site's `id`, `locales`, `defaultLocale` and `urlStrategy`, and its `label` (`[Display]` on the site's class, null without one) with `labels`, its translations by language; and from this environment's configuration its `origin` (null when none), `aliases`, `indexable`, and `preview`, the template the site is previewed at (`Aronia:Sites:{site}:PreviewUrl`, else its origin with `/__aronia/preview?path=/#token={token}`; null without a preview), with `previews` per locale beside `origins`, [03](03-content-model.md#sites)) |
 | `sites.tree` | Read | `GET /sites/{site}/tree` (M11-C: `root`, `depth`, `changeset`, `locale`, `limit` 1–200, default 50, `cursor`; the site's pages as the shared drafts or a changeset have them, depth first, [below](#searching-entries-and-the-authoring-tree)) |
 | `entries.search` | Read | `GET /entries/search` (M11-C: `q`, `locale`, `type`, `site`, `changeset`, `limit` 1–50, default 20, `cursor`; full text over the layer's view, drafts included, [below](#searching-entries-and-the-authoring-tree)) |
 | `entries.duplicate` | Write | `POST /entries/{entry}/duplicate` (201; M11-C: `id`, `changeset`, `target`; every part as the layer has it, into a new entry written as a draft, never published; a page's slug is the first of `{slug}-copy`, `{slug}-copy-2`, … no page's path holds, published or drafted in the shared drafts or the layer (after 50, `-copy-` and six hex digits); the copy goes right after the original (in a changeset as a recorded place, in the shared drafts as its draft place,
@@ -179,7 +179,7 @@ M14-A2); a singleton is `usage`/`notSupported`. *M11-C2*: `[Unique]` values othe
 | `tokens.create` | Write | `POST /tokens` (201) |
 | `tokens.list` | Read | `GET /tokens` (`all`, `limit`) |
 | `tokens.revoke` | Write | `POST /tokens/{token}/revoke` |
-| `preview.createToken` | Write | `POST /preview-tokens` (201) |
+| `preview.createToken` | Write | `POST /preview-tokens` (201): the token, its `secret`, and `url`, the site's preview template (`sites.list`'s `preview`, the default locale's with a host per locale) with the token in it, left out when the site has no preview |
 | `runs.get` | Read | `GET /runs/{run}` |
 | `runs.list` | Read | `GET /runs` |
 | `runs.cancel` | Write | `POST /runs/{run}/cancel` |
@@ -1158,7 +1158,8 @@ locale, where each is `Aronia:Sites:{site}:Locales:{locale}:Origin` and `origin`
 without one is left out; empty when there is no origin). `indexable` is
 `Aronia:Sites:{site}:Indexable`, by default true only in a production environment. Aliases are never listed: they are
 the host's business (`resolve?url=` redirects from them), and `sites.list` on the Authoring API shows them (with a host
-per locale, `origins` and `localeAliases` per locale). The
+per locale, `origins` and `localeAliases` per locale), with where each site is previewed (`preview`, `previews`) and its
+label. The
 answer changes only when the host restarts: it carries an ETag and the usual `Cache-Control` (public with `s-maxage`
 without a token), no cache tags, and `Aronia-Schema`. Since nothing purges it (configuration isn't content, so no
 publish names it), a cache may serve the old answer for up to `s-maxage` plus `stale-while-revalidate` after a

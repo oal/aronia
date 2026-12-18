@@ -130,6 +130,16 @@ internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configurat
         if (configuration is not null)
         {
             failures.AddRange(SiteOrigins.ConfigurationProblems(configuration.GetSection(AroniaHostOptions.Section + ":Sites")));
+            // One preview address for every site became one per site (docs/adr/0029-site-host-names-in-configuration.md).
+            foreach (var removed in new[] { "Aronia:Admin:PreviewUrl", "Aronia:Mcp:PreviewUrl" })
+            {
+                if (configuration[removed] is { Length: > 0 })
+                {
+                    var sites = options.Sites.Keys.DefaultIfEmpty("{site}");
+                    failures.Add($"{removed} was removed: each site has its own preview address. Set {string.Join(" and ", sites.Select(s => $"Aronia:Sites:{s}:PreviewUrl"))} " +
+                        "(an origin, to which the standard route /__aronia/preview?path=/#token={token} is added, or a URL with {token}), or leave it out to preview at the site's origin.");
+                }
+            }
         }
         failures.AddRange(SiteOrigins.Problems(options.Sites));
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);

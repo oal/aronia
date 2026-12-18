@@ -5128,6 +5128,7 @@ export interface PreviewCreateTokenResult {
     revokedAt: string | null;
   };
   secret: string;
+  url?: string | null;
 }
 
 export type RolesListInput = { [key: string]: never };
@@ -5361,6 +5362,10 @@ export interface SitesListResult {
     indexable: boolean;
     origins: { [key: string]: string };
     localeAliases: { [key: string]: string[] };
+    label?: string | null;
+    labels?: { [key: string]: string };
+    preview?: string | null;
+    previews?: { [key: string]: string };
   })[];
 }
 
@@ -5719,6 +5724,7 @@ export interface TokensCreateResult {
     revokedAt: string | null;
   };
   secret: string;
+  url?: string | null;
 }
 
 export interface TokensListInput {
@@ -6577,7 +6583,7 @@ export interface AuthoringOperations {
   "passkeys.register": { input: PasskeysRegisterInput; result: PasskeysRegisterResult };
   /** Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. A dry run is the real run, rolled back. */
   "plans.apply": { input: PlansApplyInput; result: PlansApplyResult };
-  /** Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), for one site, short-lived (default 1 hour, at most 24). */
+  /** Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), for one site, short-lived (default 1 hour, at most 24). url is the site's preview link with the token in it, when the site has a preview address (sites.list's preview). */
   "preview.createToken": { input: PreviewCreateTokenInput; result: PreviewCreateTokenResult };
   /** List the roles: the built-in ones (admin, editor, author, viewer) and those in Aronia:Access:Roles, with their permissions. Roles are defined in configuration; users.setRoles grants them. */
   "roles.list": { input: RolesListInput; result: RolesListResult };
@@ -6595,7 +6601,7 @@ export interface AuthoringOperations {
   "schema.get": { input: SchemaGetInput; result: SchemaGetResult };
   /** Diff the applied manifest against the code's manifest: the steps a schema apply would take, each classified as consumer-safe or breaking, destructive or not, with the stored entries it affects. */
   "schema.plan": { input: SchemaPlanInput; result: SchemaPlanResult };
-  /** List the sites this host serves: each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}). */
+  /** List the sites this host serves: each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}); its label (and translations) from the model, and where it is previewed: a template with {token} (Aronia:Sites:{site}:PreviewUrl, else its origin's /__aronia/preview?path=/#token={token}), per locale too. */
   "sites.list": { input: SitesListInput; result: SitesListResult };
   /** A site's page tree as the shared drafts (or a changeset) have it, depth first, a page at a time: published, changed and unpublished pages alike, each with its title, type, status per locale and whether it has children. Paged with next; the cost is the page's, never the tree's. */
   "sites.tree": { input: SitesTreeInput; result: SitesTreeResult };

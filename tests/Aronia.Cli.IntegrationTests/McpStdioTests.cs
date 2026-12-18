@@ -14,7 +14,8 @@ public sealed class McpStdioTests
     public async Task A_coding_agent_finds_updates_previews_and_publishes_an_article_through_aronia_mcp()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var host = await SampleHost.StartAsync(listen: true);
+        // The host builds preview links from the site's preview address.
+        await using var host = await SampleHost.StartAsync(new Dictionary<string, string?> { ["Aronia:Sites:main:PreviewUrl"] = "https://www.example.com/preview?token={token}" }, listen: true);
         var address = host.Address!.ToString().TrimEnd('/');
         using var cli = new CliSession(host, Repo.PathOf("samples"));
         (await cli.RunAsync("login", "--env", address)).Ok();
@@ -24,7 +25,6 @@ public sealed class McpStdioTests
             ["environments"] = new JsonObject { ["local"] = new JsonObject { ["url"] = address } },
             ["model"] = Repo.PathOf("samples", "Example.Model"),
             ["codegen"] = new JsonObject { ["output"] = Path.Combine(cli.Home, "aronia.gen.ts") },
-            ["preview"] = new JsonObject { ["url"] = "https://www.example.com/preview?token={token}" },
         }.ToJsonString());
 
         await using var mcp = McpProcess.Start(cli.Home, cli.ConfigDirectory);

@@ -17,9 +17,6 @@ public sealed class AroniaMcpOptions
 {
     public const string Section = "Aronia:Mcp";
 
-    /// <summary>The front end's preview URL with <c>{token}</c> (as <c>preview.url</c> in aronia.json), for <c>preview_link</c>.</summary>
-    public string? PreviewUrl { get; set; }
-
     /// <summary>The site's own additions to the server instructions.</summary>
     public string? Instructions { get; set; }
 }
@@ -47,12 +44,9 @@ public sealed partial class McpToolset
     private readonly List<ToolEntry> _tools = [];
 
     private readonly Microsoft.Extensions.Logging.ILogger<McpToolset> _logger;
-    private readonly Aronia.AspNetCore.HostNames _names;
 
-    public McpToolset(OperationExecutor executor, HostInfo host, IOptions<AroniaMcpOptions> options, Aronia.Schema.SchemaRegistry schema, Microsoft.Extensions.Logging.ILogger<McpToolset> logger,
-        IServiceProvider services)
+    public McpToolset(OperationExecutor executor, HostInfo host, IOptions<AroniaMcpOptions> options, Aronia.Schema.SchemaRegistry schema, Microsoft.Extensions.Logging.ILogger<McpToolset> logger)
     {
-        _names = services.GetRequiredService<Aronia.AspNetCore.HostNames>();
         _logger = logger;
         _executor = executor;
         _host = host;
@@ -99,7 +93,7 @@ public sealed partial class McpToolset
         }
         if (_executor.Catalog.Find("preview.createToken") is { } preview)
         {
-            Composite("preview_link", "Preview link", "A preview of changesets over the shared drafts, for the user to look at: a preview token and, when the host configures one, the front end's preview URL.",
+            Composite("preview_link", "Preview link", "A preview of changesets over the shared drafts, for the user to look at: a preview token and, when the site has a preview address, the link to open.",
                 new JsonObject
                 {
                     ["type"] = "object",
@@ -187,15 +181,16 @@ public sealed partial class McpToolset
                 result["approval"] = await AskForApprovalAsync(server, url,
                     $"\"{Aronia.Operations.Changesets.ChangesetNames.English(result)}\" is ready for review. A person approves it on its approval page (with their passkey); the assistant can't.", cancellationToken).ConfigureAwait(false);
             }
-            if (entry.Tool.Name == "preview_link" && (string?)result["token"] is { } secret)
+            if (entry.Tool.Name == "preview_link" && result["token"] is not null)
             {
-                if ((_options.PreviewUrl ?? (origin is null ? null : _names.PreviewUrl(origin.TrimEnd('/')))) is { } template)
+                // The host builds the link from the site's preview address; a site it renders on its own address previews here.
+                if ((string?)result["url"] is { } url && url.StartsWith('/'))
                 {
-                    result["url"] = template.Replace("{token}", Uri.EscapeDataString(secret), StringComparison.Ordinal);
+                    result["url"] = origin is null ? null : origin.TrimEnd('/') + url;
                 }
-                else
+                if (result["url"] is null)
                 {
-                    result["note"] = "No preview URL is configured (Aronia:Mcp:PreviewUrl): give the front end's preview route this token.";
+                    result["note"] = $"The site has no preview address here (Aronia:Sites:{(string?)result["site"]}:PreviewUrl, or its Origin): give the front end's preview route this token.";
                 }
             }
             return Result(result, isError: false);
@@ -407,6 +402,7 @@ public sealed partial class McpToolset
         var result = new JsonObject
         {
             ["token"] = secret,
+            ["url"] = created["url"]?.DeepClone(),
             ["expiresAt"] = created["token"]?["expiresAt"]?.DeepClone(),
             ["site"] = site,
         };

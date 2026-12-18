@@ -60,7 +60,7 @@ public sealed class DevEnvironmentTests
     }
 
     [Fact]
-    public void With_a_front_end_the_revalidate_webhook_and_preview_url_are_wired_too()
+    public void With_a_front_end_the_revalidate_webhook_is_wired_too()
     {
         var environment = DevCommand.HostEnvironment(55432, "aru_dev_token", "http://localhost:5180", "http://localhost:5181", "secret");
 
@@ -69,7 +69,6 @@ public sealed class DevEnvironmentTests
             ["Aronia__Webhooks__Endpoints__web__Url"] = "http://localhost:5181/__aronia/revalidate",
             ["Aronia__Webhooks__Endpoints__web__Secret"] = "secret",
             ["Aronia__Webhooks__Endpoints__web__Kind"] = "revalidate",
-            ["Aronia__Mcp__PreviewUrl"] = "http://localhost:5181/__aronia/preview?path=/#token={token}",
         };
         Assert.Equal(expected, environment);
     }
@@ -80,10 +79,13 @@ public sealed class DevEnvironmentTests
         var environment = DevCommand.HostEnvironment(55432, "aru_dev_token", "http://localhost:5180", "http://localhost:5181", "secret", "main");
 
         Assert.Equal("http://localhost:5181", environment["Aronia__Sites__main__Origin"]);
+        // Previews open at the front end too (its origin: the host adds the standard route).
+        Assert.Equal("http://localhost:5181", environment["Aronia__Sites__main__PreviewUrl"]);
         Assert.DoesNotContain("Aronia__Sites__main__Origin", DevCommand.HostEnvironment(55432, "aru_dev_token", "http://localhost:5180", null, "secret", "main").Keys);
         // A host per locale: the front end is the default locale's origin.
         var perLocale = DevCommand.HostEnvironment(55432, "aru_dev_token", "http://localhost:5180", "http://localhost:5181", "secret", "main", "en");
         Assert.Equal("http://localhost:5181", perLocale["Aronia__Sites__main__Locales__en__Origin"]);
+        Assert.Equal("http://localhost:5181", perLocale["Aronia__Sites__main__Locales__en__PreviewUrl"]);
         Assert.DoesNotContain("Aronia__Sites__main__Origin", perLocale.Keys);
     }
 
