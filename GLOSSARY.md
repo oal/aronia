@@ -217,7 +217,9 @@ _Avoid_: Obsolete, hidden
 ## Sites and routing
 
 **Site**:
-A website served from the installation, with its locales, tree and settings, and per environment its origin.
+A website served from the installation, with its locales, tree and settings, and per environment its origin. An entry
+belongs to one site or to none (a **shared entry**, which every site may refer to). One organisation's related sites
+share the model, users, media and deploys; unrelated tenants use separate installations.
 _Avoid_: Application, channel, tenant
 
 **Origin** (site origin):
@@ -413,8 +415,9 @@ _Avoid_: Group (fine for identity-provider groups that map to roles)
 
 **Grant**:
 The assignment of a role to a user, optionally limited to a site, a subtree, content types, locales or their own
-entries. A site limit narrows what the role lets them read and change; the others narrow only what they change. Given in
-configuration, by hand, or by an identity provider's role mapping.
+entries. A site limit narrows what the role lets them read and change; the others narrow only what they change. Entries
+of no site (shared entries) are their own place: a grant limited to a site never changes them, only a grant without a
+site limit. Given in configuration, by hand, or by an identity provider's role mapping.
 _Avoid_: ACL entry, access right
 
 **Permission**:
