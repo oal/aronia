@@ -87,7 +87,7 @@ runs from after it only roughly.
   instead of 2.8, an autosave 0.4 MB instead of 10. Loading the entries something refers to (`GetReferencedAsync`) read their whole documents, for a
   title and an address; since #183 it reads what a stub shows unless the entry's fields are returned (below). (So the two sizes' page and editing numbers aren't comparable with each other.)
 - **An empty host is small.** It needs under 60 MB on SQLite, and up to 1 % of a core.
-- **Postgres' memory follows its connections.** It reached 288 MB with 16. With the default of 65, 16 readers at once had it killed for memory at 384 MB.
+- **Postgres' memory follows its connections.** It reached 288 MB with 16. With 65, the default before #184 (now 12 on 2 cores, with idle connections closed after a minute), 16 readers at once had it killed for memory at 384 MB.
 
 ## Since the baseline
 

@@ -16,7 +16,7 @@
 #   tiny     SQLite, 1 core, 256 MB. The goal: it is reported, and may fail
 #   small    SQLite, 1 core, 384 MB
 #   vps      Postgres and the host on the same 2 cores, 1 GB together (448 MB and 576 MB), and at most
-#            16 connections (with the default, 65, Postgres is killed for memory)
+#            16 connections (with 65, the default before #184, Postgres is killed for memory)
 #   desktop  Postgres and the host without limits
 #
 # Options: --rounds 3, --size small|large, --project <folder>, --save <label>, --only <text> (actions whose name has it; the ones

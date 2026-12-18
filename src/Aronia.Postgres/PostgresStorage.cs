@@ -17,12 +17,26 @@ public sealed partial class PostgresStorageOptions
     /// <summary>
     /// The most pooled connections this process opens, split between the Query API's reads (most) and operations
     /// (<see cref="ConnectionSplit"/>). Null: the connection string's <c>Maximum Pool Size</c> when it sets one, else
-    /// <see cref="DefaultMaxConnections"/>, which leaves room under Postgres's default <c>max_connections</c> (100).
+    /// <see cref="DefaultBudget"/> for the processors the host has.
     /// </summary>
     public int? MaxConnections { get; set; }
 
-    /// <summary>The default budget: 50 connections for reads and 15 for operations (02).</summary>
+    /// <summary>The most a default budget takes: 50 connections for reads and 15 for operations, which leaves room under Postgres's default <c>max_connections</c> (100).</summary>
     public const int DefaultMaxConnections = 65;
+
+    /// <summary>
+    /// The budget when none is set: 6 connections a processor, at least 10 and at most <see cref="DefaultMaxConnections"/> (12 on two
+    /// processors, 48 on eight). Each busy connection keeps 10 to 20 MB of Postgres' memory until it closes, and more connections than
+    /// the processors can serve make nothing faster (#184): on a small server the database ran out of memory long before reads ran out
+    /// of connections. Inside a container .NET counts the processors its CPU limit allows.
+    /// </summary>
+    public static int DefaultBudget(int processors) => Math.Clamp(processors * 6, 10, DefaultMaxConnections);
+
+    /// <summary>
+    /// How long a pooled connection may stay idle before it is closed, when the connection string doesn't say (Npgsql's own default is
+    /// 5 minutes): a closed connection gives back the memory its server process kept, so a burst's connections don't hold it for long.
+    /// </summary>
+    public const int DefaultIdleLifetimeSeconds = 60;
 
     /// <summary>
     /// Connections beside the budget for event consumers' claims (<see cref="IEventLog.ClaimAsync"/>): one each for the loops
@@ -55,7 +69,28 @@ public sealed partial class PostgresStorageOptions
                 return size;
             }
         }
-        return DefaultMaxConnections;
+        return DefaultBudget(Environment.ProcessorCount);
+    }
+
+    /// <summary>Whether the connection string sets <c>Connection Idle Lifetime</c> itself.</summary>
+    internal bool SetsIdleLifetime()
+    {
+        var raw = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = ConnectionString };
+        return raw.ContainsKey("Connection Idle Lifetime") || raw.ContainsKey("ConnectionIdleLifetime");
+    }
+
+    /// <summary>
+    /// Sets a pool's idle lifetime to <see cref="DefaultIdleLifetimeSeconds"/> unless the connection string sets one. Every
+    /// pool Aronia opens over this connection string goes through it. Npgsql refuses a lifetime shorter than the pruning
+    /// interval, so a longer interval the connection string sets is the lifetime then.
+    /// </summary>
+    public void CloseIdleConnections(NpgsqlConnectionStringBuilder pool)
+    {
+        ArgumentNullException.ThrowIfNull(pool);
+        if (!SetsIdleLifetime())
+        {
+            pool.ConnectionIdleLifetime = Math.Max(DefaultIdleLifetimeSeconds, pool.ConnectionPruningInterval);
+        }
     }
 
     internal void Validate()
@@ -108,12 +143,14 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
         // Unqualified table names in every statement resolve to the Aronia schema.
         builder.ConnectionStringBuilder.SearchPath = options.Schema;
         builder.ConnectionStringBuilder.MaxPoolSize = _operationConnections;
+        options.CloseIdleConnections(builder.ConnectionStringBuilder);
         builder.ConnectionStringBuilder.MinPoolSize = Math.Min(builder.ConnectionStringBuilder.MinPoolSize, _operationConnections);
         _dataSource = builder.Build();
         _migrator = new Migrator(_dataSource, options.Schema, newer ?? new NewerDatabase());
         var reads = new NpgsqlDataSourceBuilder(options.ConnectionString);
         reads.ConnectionStringBuilder.SearchPath = options.Schema;
         reads.ConnectionStringBuilder.MaxPoolSize = _readConnections;
+        options.CloseIdleConnections(reads.ConnectionStringBuilder);
         reads.ConnectionStringBuilder.MinPoolSize = Math.Min(reads.ConnectionStringBuilder.MinPoolSize, _readConnections);
         var timeout = (int)(query?.StatementTimeout ?? Aronia.Query.QueryOptions.DefaultStatementTimeout).TotalMilliseconds;
         if (timeout > 0)
@@ -128,6 +165,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
         claims.ConnectionStringBuilder.SearchPath = options.Schema;
         claims.ConnectionStringBuilder.MaxPoolSize = PostgresStorageOptions.ClaimConnections;
         claims.ConnectionStringBuilder.MinPoolSize = 0;
+        options.CloseIdleConnections(claims.ConnectionStringBuilder);
         _claimDataSource = claims.Build();
         EventLog = new PostgresEventLog(_dataSource, _claimDataSource, options.Schema);
     }
