@@ -18,7 +18,7 @@ internal sealed partial class SqliteContentStore
         ORDER BY c.id
         """;
 
-    public async ValueTask<SiteFootprint> GetSiteFootprintAsync(string site, IReadOnlyCollection<string> orphanLocales, int sample, CancellationToken ct)
+    public async ValueTask<SiteFootprint> GetSiteFootprintAsync(string site, IReadOnlyCollection<string> orphanLocales, int sample, DateTimeOffset now, CancellationToken ct)
     {
         var live = ScopeSql(EntryScope.Live);
         var counts = (await ListAsync(
@@ -29,23 +29,16 @@ internal sealed partial class SqliteContentStore
                    (SELECT count(*) FROM versions WHERE entry_id IN {SiteEntries}),
                    (SELECT count(*) FROM routes WHERE site_id = $1 AND kind NOT IN ('redirect', 'prefixRedirect')),
                    (SELECT count(*) FROM routes WHERE site_id = $1 AND kind IN ('redirect', 'prefixRedirect')),
-                   (SELECT count(*) FROM api_tokens WHERE site_id = $1 AND revoked_at IS NULL),
+                   (SELECT count(*) FROM api_tokens WHERE site_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)),
                    (SELECT count(*) FROM grants WHERE site = $1 OR subtree IN {SiteEntries})
             """,
             r => (Entries: r.GetInt32(0), Live: r.GetInt32(1), Drafts: r.GetInt32(2), Versions: r.GetInt32(3), Routes: r.GetInt32(4), Redirects: r.GetInt32(5),
                 Tokens: r.GetInt32(6), Grants: r.GetInt32(7)),
-            ct, Sql.Text(site)).ConfigureAwait(false))[0];
+            ct, Sql.Text(site), Sql.Time(now)).ConfigureAwait(false))[0];
         var entries = await ListAsync("SELECT id FROM entries WHERE site_id = $1 ORDER BY id LIMIT $2", r => r.GetGuid(0), ct, Sql.Text(site), Sql.Int(sample)).ConfigureAwait(false);
         var lives = counts.Live == 0 ? [] : await ListAsync($"SELECT e.id FROM entries e WHERE e.site_id = $1 AND {live} ORDER BY e.id LIMIT $2",
             r => r.GetGuid(0), ct, Sql.Text(site), Sql.Int(sample)).ConfigureAwait(false);
-        // What an active entry outside the site refers to now: its drafts' and its published versions' references.
-        var referencing = await ListAsync(
-            $"""
-            SELECT DISTINCT x.from_entry_id FROM reference_index x JOIN entries f ON f.id = x.from_entry_id
-            WHERE x.to_entry_id IN {SiteEntries} AND (x.draft OR x.published) AND f.lifecycle = 'active' AND f.site_id IS NOT $1
-            ORDER BY 1
-            """,
-            r => r.GetGuid(0), ct, Sql.Text(site)).ConfigureAwait(false);
+        var referencing = await ReferencingAsync(site, ct).ConfigureAwait(false);
         var variants = orphanLocales.Count == 0 ? [] : await ListAsync(
             "SELECT e.id FROM entries e WHERE e.site_id IS NULL AND EXISTS (SELECT 1 FROM parts p WHERE p.entry_id = e.id AND p.locale IN (SELECT value FROM json_each($1))) ORDER BY e.id",
             r => r.GetGuid(0), ct, Sql.TextArray(orphanLocales)).ConfigureAwait(false);
@@ -73,6 +66,27 @@ internal sealed partial class SqliteContentStore
 
     public async ValueTask<IReadOnlyList<Guid>> GetSiteEntryIdsAsync(string site, CancellationToken ct) =>
         await ListAsync("SELECT id FROM entries WHERE site_id = $1 ORDER BY id", r => r.GetGuid(0), ct, Sql.Text(site)).ConfigureAwait(false);
+
+    public async ValueTask<(IReadOnlyList<Guid> Entries, int Count)> HoldSiteEntriesAsync(string site, int sample, CancellationToken ct)
+    {
+        // Nothing to lock: since the publish lock this transaction has been the only writer, so nobody can have made a reference since
+        // the analysis, nor make one before it commits.
+        var referencing = await ReferencingAsync(site, ct).ConfigureAwait(false);
+        return ([.. referencing.Take(sample)], referencing.Count);
+    }
+
+    /// <summary>
+    /// The active entries outside the site whose drafts or published versions refer to its entries (older versions keep theirs
+    /// as history, and lose the rows with the entries).
+    /// </summary>
+    private async ValueTask<IReadOnlyList<Guid>> ReferencingAsync(string site, CancellationToken ct) =>
+        await ListAsync(
+            $"""
+            SELECT DISTINCT x.from_entry_id FROM reference_index x JOIN entries f ON f.id = x.from_entry_id
+            WHERE x.to_entry_id IN {SiteEntries} AND (x.draft OR x.published) AND f.lifecycle = 'active' AND f.site_id IS NOT $1
+            ORDER BY 1
+            """,
+            r => r.GetGuid(0), ct, Sql.Text(site)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<Guid>> RemoveSiteAsync(string site, IReadOnlyCollection<string> orphanLocales, CancellationToken ct)
     {

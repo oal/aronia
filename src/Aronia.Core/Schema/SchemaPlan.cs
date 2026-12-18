@@ -245,6 +245,13 @@ public sealed record SchemaStep
     internal SchemaCheck Check { get; init; }
 
     /// <summary>
+    /// What the plan's hash (and a confirm token) take of the step in place of <see cref="Description"/>, when that carries
+    /// counts that change as people work (a site's removal); null for the description itself.
+    /// </summary>
+    [JsonIgnore]
+    internal string? StableDescription { get; init; }
+
+    /// <summary>
     /// Whether a <see cref="SchemaStepKind.Rename"/> step renames a field: <see cref="From"/> is then the field's earlier key.
     /// A step that renames an enum member names its field too, but its <see cref="From"/> is the member's.
     /// </summary>

@@ -86,8 +86,11 @@ public interface IOperationStore
     /// </summary>
     ValueTask<IReadOnlyList<byte[]>> RevokeTokenAsync(Guid id, DateTimeOffset at, CancellationToken cancellationToken);
 
-    /// <summary>Revokes every token bound to a site (read and preview tokens) and the preview tokens they created; returns their hashes.</summary>
-    ValueTask<IReadOnlyList<byte[]>> RevokeSiteTokensAsync(string site, DateTimeOffset at, CancellationToken cancellationToken);
+    /// <summary>
+    /// Revokes every token bound to a site (read and preview tokens) and the preview tokens they created, leaving those that
+    /// already expired as they are; returns the tokens revoked, as revoked.
+    /// </summary>
+    ValueTask<IReadOnlyList<TokenRow>> RevokeSiteTokensAsync(string site, DateTimeOffset at, CancellationToken cancellationToken);
 
     ValueTask TouchTokenAsync(Guid id, DateTimeOffset at, CancellationToken cancellationToken);
 

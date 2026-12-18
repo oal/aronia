@@ -338,9 +338,9 @@ public interface IIdentityStore
 
     /// <summary>
     /// Removes the stored grants limited to a site, or to a subtree under one of its pages (a site being removed); returns
-    /// the users who held one.
+    /// the grants removed.
     /// </summary>
-    ValueTask<IReadOnlyList<string>> DeleteSiteGrantsAsync(string site, CancellationToken ct);
+    ValueTask<IReadOnlyList<UserGrantRow>> DeleteSiteGrantsAsync(string site, CancellationToken ct);
 
     /// <summary>
     /// Replaces a user's grants from one source with these roles, as granted by <paramref name="grantedBy"/> (through the

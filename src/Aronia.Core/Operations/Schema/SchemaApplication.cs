@@ -30,7 +30,7 @@ internal static class SchemaRules
     /// <summary>
     /// A plan's hash: the manifests it goes from and to, and each step (kind, what it names, its description and whether
     /// it is destructive). What a person approves and <c>schema.apply</c>'s <c>plan</c> names; its analysis (how many entries
-    /// a step affects) isn't part of it.
+    /// a step affects, and what removing a site would remove now) isn't part of it.
     /// </summary>
     public static string PlanHash(SchemaPlan plan)
     {
@@ -38,7 +38,7 @@ internal static class SchemaRules
         foreach (var step in plan.Steps)
         {
             text.Append(step.Kind).Append('|').Append(step.Site).Append('|').Append(step.Type).Append('|').Append(step.Field).Append('|').Append(step.Object).Append('|')
-                .Append(step.From).Append('|').Append(step.Destructive).Append('|').Append(step.Description);
+                .Append(step.From).Append('|').Append(step.Destructive).Append('|').Append(step.StableDescription ?? step.Description);
             if (step.Group is not null)
             {
                 // Appended only for group steps, so the hashes of plans without them (approvals already given) stay as they were.
@@ -48,6 +48,19 @@ internal static class SchemaRules
         }
         return "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString())));
     }
+
+    /// <summary>
+    /// The plan as a confirm token binds to it: as the dry run showed it, but a site's removal by what decides it, as in
+    /// <see cref="PlanHash"/> (whatever its counts say, applying it removes everything of the site, and its refusals are
+    /// checked again when it applies).
+    /// </summary>
+    public static SchemaPlan Bound(SchemaPlan plan) =>
+        plan with
+        {
+            Steps = [.. plan.Steps.Select(s => s.StableDescription is { } stable
+                ? s with { Description = stable, Affected = [], AffectedCount = null, Removal = s.Removal is null ? null : new SiteRemoval { Locales = s.Removal.Locales } }
+                : s)],
+        };
 
     /// <summary>Where a person approves a schema plan in a browser (M8-C serves it), relative to the host.</summary>
     public static string ApprovalPath(string planHash) => "/admin/schema/plans/" + Uri.EscapeDataString(planHash);
@@ -260,7 +273,7 @@ internal static class SchemaAnalysis
     {
         var site = step.Site!;
         var orphans = OrphanLocales(applied, code, site);
-        var footprint = await ctx.Content.GetSiteFootprintAsync(site, orphans, Sample, ct).ConfigureAwait(false);
+        var footprint = await ctx.Content.GetSiteFootprintAsync(site, orphans, Sample, ctx.Now, ct).ConfigureAwait(false);
         var webhooks = (await ctx.Session.Platform.ListWebhooksAsync(ct).ConfigureAwait(false)).Where(w => w.Sites.Contains(site)).ToList();
         var removal = new SiteRemoval
         {
@@ -293,7 +306,7 @@ internal static class SchemaAnalysis
             {
                 result = result with { Affected = footprint.ReferencedFrom, AffectedCount = footprint.ReferencedFromCount };
             }
-            refusals.Add($"{footprint.ReferencedFromCount} entries outside it refer to its entries; point them elsewhere first");
+            refusals.Add(ReferencedFrom(footprint.ReferencedFromCount));
         }
         if (footprint.SharedVariantCount > 0)
         {
@@ -312,7 +325,9 @@ internal static class SchemaAnalysis
         {
             return result with { Destructive = false, Description = step.Description + " (nothing is stored for it, so nothing is removed)" };
         }
-        // The counts are part of the description, and so of the plan's hash: an approval covers removing exactly this much.
+        // The counts are for the person reading the plan, and change as people work (an autosave's checkpoint, a preview link):
+        // the plan's hash and a confirm token cover what decides the removal instead (StableDescription), which the refusals
+        // above keep true when it applies.
         var parts = new List<string>
         {
             $"{removal.Entries} entries", $"{removal.Drafts} drafts", $"{removal.Versions} versions", $"{removal.Routes} routes", $"{removal.Redirects} redirects",
@@ -333,8 +348,14 @@ internal static class SchemaAnalysis
         {
             parts.Add($"{webhooks.Count} webhooks' site filter ({removal.DisabledWebhooks.Count} disabled)");
         }
-        return result with { Description = $"Remove site '{site}': {string.Join(", ", parts)}" };
+        return result with
+        {
+            Description = $"Remove site '{site}': {string.Join(", ", parts)}",
+            StableDescription = orphans.Count == 0 ? step.Description : $"{step.Description}; the locales {string.Join(", ", orphans)} go with it",
+        };
     }
+
+    public static string ReferencedFrom(int count) => $"{count} entries outside it refer to its entries; point them elsewhere first";
 
     /// <summary>Whether a field of a component type or a plain object type has a value in any stored instance (in any version or draft).</summary>
     private static async ValueTask<bool> HasNestedAsync(OperationContext ctx, ContentSchema applied, string? component, string? obj, string field, CancellationToken ct)
@@ -705,19 +726,41 @@ internal static class SchemaApplication
     private static async ValueTask RemoveSiteAsync(OperationContext ctx, string site, ContentSchema? applied, Tokens.TokenAuthenticator? tokens, List<string> tags,
         CancellationToken ct)
     {
+        // The analysis found nothing outside the site referring to its entries, under the publish lock; but a draft write takes
+        // neither that nor the entry it refers to, so it is asked again where no new reference can be made until this commits.
+        var (referencing, count) = await ctx.Content.HoldSiteEntriesAsync(site, SchemaAnalysis.Sample, ct).ConfigureAwait(false);
+        if (count > 0)
+        {
+            var why = $"Remove site '{site}': refused, {SchemaAnalysis.ReferencedFrom(count)}";
+            throw Fail.Usage(UsageReason.NotSupported, $"The schema plan has steps that can't be applied: {why}.",
+                "Point those entries elsewhere, then apply the plan again.",
+                [.. referencing.Select(id => new ProblemError("/plan", "notSupported", $"{why}: {id}"))]);
+        }
         var revoked = await ctx.Session.Operations.RevokeSiteTokensAsync(site, ctx.Now, ct).ConfigureAwait(false);
         if (revoked.Count > 0)
         {
             await ChangesetReviews.VoidRevokedAsync(ctx, ct).ConfigureAwait(false);
         }
-        var holders = await ctx.Session.Identity.DeleteSiteGrantsAsync(site, ct).ConfigureAwait(false);
+        foreach (var token in revoked)
+        {
+            Tokens.TokenEvents.Emit(ctx, Events.EventTypes.TokenRevoked, token);
+        }
+        var removed = await ctx.Session.Identity.DeleteSiteGrantsAsync(site, ct).ConfigureAwait(false);
+        foreach (var held in removed.GroupBy(g => (g.UserId, g.Source)))
+        {
+            // As any change of a user's grants: user.rolesChanged, with the grants of that source before and after.
+            var after = (await ctx.Session.Identity.GetGrantsAsync(held.Key.UserId, ct).ConfigureAwait(false)).Where(g => g.Source == held.Key.Source)
+                .Select(g => new Access.GrantedRole(g.Role, g.Limits)).ToList();
+            Users.UserViews.EmitRolesChanged(ctx, held.Key.UserId, held.Key.Source, [.. after.Concat(held.Select(g => new Access.GrantedRole(g.Role, g.Limits)))], after);
+        }
+        var holders = removed.Select(g => g.UserId).Distinct(StringComparer.Ordinal).ToList();
         if (tokens is not null && (revoked.Count > 0 || holders.Count > 0))
         {
             ctx.OnCommitted(() =>
             {
-                foreach (var hash in revoked)
+                foreach (var token in revoked)
                 {
-                    tokens.Forget(hash);
+                    tokens.Forget(token.TokenHash);
                 }
                 foreach (var user in holders)
                 {

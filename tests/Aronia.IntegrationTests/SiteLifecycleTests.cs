@@ -1,8 +1,10 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Aronia.Hosting;
 using Aronia.Identity;
+using Aronia.Postgres;
 using Aronia.IntegrationTests.Reading;
 using Aronia.Problems;
 using Aronia.Search;
@@ -104,6 +106,46 @@ public sealed class SiteLifecycleTests
     }
 
     private static JsonNode RemoveStep(JsonNode plan) => plan["steps"]!.AsArray().Single(s => (string?)s!["kind"] == "removeSite")!;
+
+    private static JsonNode RemoveStep(JsonNode plan, string site) =>
+        plan["steps"]!.AsArray().Single(s => (string?)s!["kind"] == "removeSite" && (string?)s["site"] == site)!;
+
+    /// <summary>
+    /// After a removal: the property suite's storage invariants over every entry left (and the draft search documents, once
+    /// indexed), the tree's columns and drafted places, and no document in a locale that no site has.
+    /// </summary>
+    private static async Task CheckInvariantsAsync(AroniaTestHost host)
+    {
+        await IndexAsync(host);
+        var ids = new List<Guid>();
+        await using (var connection = await TestDb.OpenAsync(host.ConnectionString))
+        {
+            await using (var command = connection.Command("SELECT id FROM aronia.entries"))
+            await using (var reader = await command.ExecuteReaderAsync(Ct))
+            {
+                while (await reader.ReadAsync(Ct))
+                {
+                    ids.Add(reader.GetGuid(0));
+                }
+            }
+            await using (var command = connection.Command(PropertyTests.Invariants.TreeColumnsSql))
+            {
+                Assert.Equal(0L, Convert.ToInt64(await command.ExecuteScalarAsync(Ct)));
+            }
+            await using (var command = connection.Command(PropertyTests.Invariants.DraftPlacesSql))
+            await using (var reader = await command.ExecuteReaderAsync(Ct))
+            {
+                Assert.False(await reader.ReadAsync(Ct), "a drafted place is wrong");
+            }
+        }
+        Assert.NotEmpty(ids);
+        await new PropertyTests.Invariants(host.ConnectionString, ids).CheckAsync();
+        await PropertyTests.Invariants.CheckDraftSearchAsync(host.ConnectionString, ids);
+        foreach (var table in new[] { "published_documents", "draft_documents", "search_documents", "draft_search_documents", "entry_find_keys" })
+        {
+            Assert.True(0 == await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.{table} WHERE locale <> '' AND locale NOT IN (SELECT code FROM aronia.locales)"), table);
+        }
+    }
 
     private static readonly string[] EntryTables =
     [
@@ -249,6 +291,7 @@ public sealed class SiteLifecycleTests
 
             // And the main site goes on: its changeset publishes, a restart finds nothing to do.
             (await host.Authoring.PostJson($"changesets/{open}/publish")).Expect(HttpStatusCode.OK);
+            await CheckInvariantsAsync(host);
             host = await DeployAsync(host, withoutDocs: true);
             Assert.True((bool)(await host.Authoring.GetJson("schema/plan")).Json["upToDate"]!);
         }
@@ -340,11 +383,180 @@ public sealed class SiteLifecycleTests
             (await host.Authoring.GetJson($"entries/{article}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
             (await host.Authoring.GetJson($"entries/{referrer}")).Expect(HttpStatusCode.OK);
             (await host.Authoring.GetJson($"entries/{author}")).Expect(HttpStatusCode.OK);
+            await CheckInvariantsAsync(host);
         }
         finally
         {
             await host.DisposeAsync();
         }
+    }
+
+    /// <summary>
+    /// The analysis finds nothing outside the site referring to its entries, under the publish lock; a draft write takes
+    /// neither that nor the entry it refers to. One that commits after the analysis (here: on a host still on the older model,
+    /// while the removal waits for an entry's lock) stops the removal with the analysis' own refusal, and nothing is lost.
+    /// </summary>
+    [Fact]
+    public async Task A_reference_made_after_the_analysis_stops_the_removal_where_it_writes()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected,
+            "Two writers at once: on SQLite the removal is the only writer from its analysis on, so no reference can come between (HoldSiteEntriesAsync).");
+        var host = await StartAsync();
+        AroniaTestHost? older = null;
+        try
+        {
+            var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+            var article = await Entries.CreateAsync(host, Entries.Article("home", "Home", author));
+            var referrer = await Entries.CreateAsync(host, new JsonObject { ["type"] = "hero", ["locale"] = "en", ["fields"] = new JsonObject { ["headline"] = "Read on" } });
+            host = await DeployAsync(host, withoutDocs: true);
+            WithoutDocs(false);
+            older = await host.StartReplicaAsync();
+            WithoutDocs(true);
+
+            // The article's lock, held: the removal analyses, finds nothing referring to the site, and waits for it.
+            await using var connection = new NpgsqlConnection(host.ConnectionString);
+            await connection.OpenAsync(Ct);
+            await using var transaction = await connection.BeginTransactionAsync(Ct);
+            var schema = new NpgsqlConnectionStringBuilder(host.ConnectionString).SearchPath?.Split(',')[0] ?? "aronia";
+            await using (var command = new NpgsqlCommand($"SELECT pg_advisory_xact_lock({PostgresContentStore.EntryLockKey($"aronia:{schema}:", Guid.Parse(article))})", connection, transaction))
+            {
+                await command.ExecuteNonQueryAsync(Ct);
+            }
+            var apply = host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true });
+            for (var i = 0; i < 200 && await Database.ScalarAsync(host, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted") == 0; i++)
+            {
+                await Task.Delay(25, Ct);
+            }
+            Assert.False(apply.IsCompleted, "the removal didn't wait for the article's lock");
+
+            // Meanwhile the older host's editor points the shared hero at the article, and that commits.
+            (await older.Authoring.PatchJson($"entries/{referrer}", new JsonObject
+            {
+                ["locale"] = "en", ["set"] = new JsonObject { ["callToAction"] = new JsonObject { ["kind"] = "internal", ["ref"] = article } },
+            })).Expect(HttpStatusCode.OK);
+            await transaction.CommitAsync(Ct);
+
+            var detail = (string?)(await apply).Problem(HttpStatusCode.BadRequest, "usage", "notSupported")["detail"];
+            Assert.Contains("Remove site 'docs': refused, 1 entries outside it refer to its entries", detail, StringComparison.Ordinal);
+            Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE id = $1", Guid.Parse(article)));
+            Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.reference_index WHERE from_entry_id = $1 AND to_entry_id = $2",
+                Guid.Parse(referrer), Guid.Parse(article)));
+            Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.sites WHERE id = 'docs'"));
+        }
+        finally
+        {
+            if (older is not null)
+            {
+                await older.DisposeAsync();
+            }
+            await host.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// What a person approves (the plan's hash, which a dry run's confirm token binds to as well) is the removal, not its
+    /// counts, which change as people work: a token revoked and a checkpoint made meanwhile leave it valid. Expired tokens aren't counted nor touched.
+    /// The removal's revokes and grants removed are events, as elsewhere. With every site that has nb removed, nothing is left
+    /// in nb (the locale's row included), and the storage invariants hold.
+    /// </summary>
+    [Fact]
+    public async Task A_removal_is_approved_by_what_decides_it_and_tells_what_it_revoked()
+    {
+        var host = await StartAsync();
+        try
+        {
+            var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+            var article = await Entries.CreateAsync(host, Entries.Article("home", "Home", author));
+            await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+            var tokens = new List<string>();
+            foreach (var name in new[] { "Docs front end", "Docs staging" })
+            {
+                tokens.Add((string)(await host.Authoring.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = name, ["site"] = "docs" }))
+                    .Expect(HttpStatusCode.Created).Json["token"]!["id"]!);
+            }
+            var expired = (string)(await host.Authoring.PostJson("preview-tokens", new JsonObject
+            {
+                ["site"] = "docs", ["shared"] = true, ["expiresAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O"),
+            })).Expect(HttpStatusCode.Created).Json["token"]!["id"]!;
+            (await host.Authoring.PostJson("users", new JsonObject
+            {
+                ["email"] = "docs@example.com",
+                ["grants"] = new JsonArray(new JsonObject { ["role"] = "docsEditor", ["site"] = "docs" }, new JsonObject { ["role"] = "docsEditor", ["site"] = "main" }),
+            })).Expect(HttpStatusCode.Created);
+            host.Clock.Advance(TimeSpan.FromHours(2));
+
+            // Only main is left: docs, and every other site with nb, go.
+            EditedModel.Use(m =>
+            {
+                var sites = m["sites"]!.AsArray();
+                foreach (var site in sites.Where(s => (string?)s!["id"] != "main").ToList())
+                {
+                    sites.Remove(site);
+                }
+            });
+            host = await host.RestartAsync();
+            var plan = (await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json;
+            var step = RemoveStep(plan["plan"]!, "docs");
+            Assert.True((bool)step["supported"]!, plan.ToJsonString());
+            Assert.Equal(["nb"], JsonAssert.Strings(step["removal"]!["locales"]));
+            Assert.Equal(2, (int)step["removal"]!["tokens"]!);
+            Assert.Contains("2 tokens revoked", (string?)step["description"], StringComparison.Ordinal);
+            var hash = (string)plan["planHash"]!;
+
+            // Meanwhile, on a host still on the older model, a token is revoked and the article's draft checkpointed: the counts
+            // change, what was approved doesn't.
+            var versions = (int)step["removal"]!["versions"]!;
+            WithoutDocs(false);
+            await using (var older = await host.StartReplicaAsync())
+            {
+                (await older.Authoring.PostJson($"tokens/{tokens[1]}/revoke")).Expect(HttpStatusCode.OK);
+                (await older.Authoring.PostJson($"entries/{article}/checkpoints", new JsonObject { ["locale"] = "en" })).Expect(HttpStatusCode.Created);
+            }
+            plan = (await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal(1, (int)RemoveStep(plan["plan"]!, "docs")["removal"]!["tokens"]!);
+            Assert.True((int)RemoveStep(plan["plan"]!, "docs")["removal"]!["versions"]! > versions);
+            Assert.Equal(hash, (string?)plan["planHash"]);
+            (await host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true, ["plan"] = hash })).Expect(HttpStatusCode.OK);
+
+            // The live token's revoke is an event (the one revoked by hand had its own); the expired one is left as it was.
+            Assert.Single(await EventPayloadsAsync(host, "token.revoked", tokens[0]));
+            Assert.Single(await EventPayloadsAsync(host, "token.revoked", tokens[1]));
+            Assert.Empty(await EventPayloadsAsync(host, "token.revoked", expired));
+            Assert.Null(await Database.ScalarTextAsync(host, "SELECT revoked_at::text FROM aronia.api_tokens WHERE id = $1", Guid.Parse(expired)));
+            // The grant limited to docs went, as a change of the user's roles: the one limited to main is what is left.
+            var changed = (await EventPayloadsAsync(host, "user.rolesChanged", "docs@example.com")).Last();
+            Assert.Equal(["docsEditor"], JsonAssert.Strings(changed["roles"]));
+            Assert.Equal("main", (string?)Assert.Single(changed["grants"]!.AsArray())!["limits"]!["site"]);
+
+            (await host.Authoring.GetJson($"entries/{article}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+            Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.published_documents WHERE locale = 'nb'"));
+            Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.locales WHERE code = 'nb'"));
+            (await host.Query.GetJson($"entries/{author}?site=main")).Expect(HttpStatusCode.OK);
+            await CheckInvariantsAsync(host);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+
+    /// <summary>The payloads of the events of a type that name <paramref name="subject"/> (a token's id, a user), oldest first.</summary>
+    private static async Task<List<JsonNode>> EventPayloadsAsync(AroniaTestHost host, string type, string subject)
+    {
+        var payloads = new List<JsonNode>();
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command("SELECT payload::text FROM aronia.events WHERE type = $1 ORDER BY position");
+        command.Bind(type);
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        while (await reader.ReadAsync(Ct))
+        {
+            var payload = JsonNode.Parse(reader.GetString(0))!;
+            if ((string?)payload["token"] == subject || (string?)payload["user"] == subject)
+            {
+                payloads.Add(payload);
+            }
+        }
+        return payloads;
     }
 
     [Fact]

@@ -591,13 +591,19 @@ doesn't start) while:
 - a shared entry has variants in a locale the site was the last to have (removing a locale isn't supported yet).
 
 Otherwise the step is destructive (`allowDestructive`, and outside development the approved plan's hash, as for every
-destructive step) and its description and `removal` list what goes, which the dry run shows and the approval binds to:
+destructive step) and its description and `removal` list what goes, which the dry run shows. What the plan's hash (and so
+an approval, and a dry run's confirm token) binds to is the removal itself (the site, and the locales that go with it), not
+the counts, which change as people work (an autosave's checkpoint, a preview token): applying it removes everything of
+the site whatever they say, and the refusals above are what decide it. Applying checks the references again where it
+writes, after locking the site's entries so no other writer can refer to one until it commits (a draft write takes neither
+the publish lock nor the entry it refers to), and refuses the same way when one appeared since the analysis. What goes:
 the site's entries with their drafts, versions, checkpoints, parts, documents, routes and route history, redirects,
 drafted places, leases, find keys, search documents and sync bookkeeping; their drafts and changes in changesets still
 under way (the changesets stay, with what they hold of other sites and shared entries, and lose an approval as after any
 content change; a changeset left empty can be abandoned), and the history rows finished changesets kept of them. Read and
-preview tokens for the site are revoked (with the tokens made from them, and the approvals given with them voided),
-grants limited to the site or to a subtree in it are removed, and webhooks stop filtering on it: one filtered to the
+preview tokens for the site that haven't expired are revoked (with the tokens made from them, and the approvals given with
+them voided; `token.revoked` for each), grants limited to the site or to a subtree in it are removed (`user.rolesChanged`
+for each user and source, as for any change of grants), and webhooks stop filtering on it: one filtered to the
 site alone is disabled with the reason and keeps its filter, so enabling it again never widens it to every site. Shared
 entries' documents in a locale no remaining site has go, with the locale's row. Files stay with their assets (shared);
 `blobs.collect` takes those nothing refers to any more. Purges carry `s:{site}` and the site's `r:{site}:{locale}`;

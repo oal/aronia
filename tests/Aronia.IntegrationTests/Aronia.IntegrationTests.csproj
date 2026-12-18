@@ -28,4 +28,10 @@
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The property suite's storage invariants, run after operations no program makes (removing a site). -->
+    <Compile Include="../Aronia.PropertyTests/Invariants.cs" Link="PropertyTests/Invariants.cs" />
+    <Compile Include="../Aronia.PropertyTests/SqliteChecks.cs" Link="PropertyTests/SqliteChecks.cs" />
+    <Compile Include="../Aronia.PropertyTests/PropertyFailure.cs" Link="PropertyTests/PropertyFailure.cs" />
+  </ItemGroup>
 </Project>

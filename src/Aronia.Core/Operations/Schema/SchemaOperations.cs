@@ -216,7 +216,7 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy, Tokens.TokenAuthe
                 [.. blocked.Select(s => new ProblemError($"/plan/steps/{SchemaRules.IndexOf(plan.Steps, s)}", "notSupported", s.Description))]);
         }
         // A confirm token binds to the plan the dry run showed.
-        ctx.Observe("schema.plan", JsonSerializer.Serialize(plan, AroniaJson.Context.SchemaPlan));
+        ctx.Observe("schema.plan", JsonSerializer.Serialize(SchemaRules.Bound(plan), AroniaJson.Context.SchemaPlan));
         await SchemaRules.CheckDestructiveAsync(ctx, policy, plan, op.AllowDestructive, op.Plan, ct).ConfigureAwait(false);
         var tags = await SchemaApplication.ApplyAsync(ctx, plan, ct, applied, tokens).ConfigureAwait(false);
 

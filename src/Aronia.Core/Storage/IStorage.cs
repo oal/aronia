@@ -976,10 +976,18 @@ public interface IContentStore
     /// entries with a variant in <paramref name="orphanLocales"/> (the site's locales no other site has), the changesets
     /// that hold its entries, its routes and redirects, and its read and preview tokens and grants limited to it.
     /// </summary>
-    ValueTask<SiteFootprint> GetSiteFootprintAsync(string site, IReadOnlyCollection<string> orphanLocales, int sample, CancellationToken cancellationToken);
+    ValueTask<SiteFootprint> GetSiteFootprintAsync(string site, IReadOnlyCollection<string> orphanLocales, int sample, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>Every entry of a site (any lifecycle, made in a changeset or not), by id.</summary>
     ValueTask<IReadOnlyList<Guid>> GetSiteEntryIdsAsync(string site, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Right before a site's removal: keeps any other transaction from making a new reference to its entries until this one
+    /// ends (on Postgres its entries' rows are locked, which a reference's foreign key check waits for; on SQLite the
+    /// transaction is already the only writer), then returns the active entries outside it whose drafts or published
+    /// versions refer to one (the first <paramref name="sample"/>), and how many there are. Its entries must be locked.
+    /// </summary>
+    ValueTask<(IReadOnlyList<Guid> Entries, int Count)> HoldSiteEntriesAsync(string site, int sample, CancellationToken cancellationToken);
 
     /// <summary>
     /// Removes a site's content for good: its entries with their parts, versions, drafts, recorded changes, references,

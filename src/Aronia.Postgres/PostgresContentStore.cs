@@ -215,7 +215,10 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     /// <summary>The advisory lock every writer of entries shares, and a transaction over very many entries takes exclusively.</summary>
     internal static long EntriesLockKey(string lockPrefix) => Migrator.LockKey(lockPrefix + "entries");
 
-    private long EntryLockKey(Guid id) => Migrator.LockKey(_lockPrefix + "entry:" + id.ToString());
+    private long EntryLockKey(Guid id) => EntryLockKey(_lockPrefix, id);
+
+    /// <summary>An entry's advisory lock (a test holds one to stop a writer at its entry locks).</summary>
+    internal static long EntryLockKey(string lockPrefix, Guid id) => Migrator.LockKey(lockPrefix + "entry:" + id.ToString());
 
     public async ValueTask<EntryRow?> LockEntryAsync(Guid id, CancellationToken ct)
     {
