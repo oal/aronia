@@ -269,7 +269,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 }
             }
             return known;
-        }, new ExpandOptions(DropNotLive: true, scope.AssetUrls ?? engine.AssetUrls) 
+        }, new ExpandOptions(DropNotLive: true, scope.AssetUrls ?? engine.AssetUrls)
         {
             RestrictedAssets = scope.RestrictedAssets, Whole = expanded is { Count: > 0 } ? field => expanded.Contains(field.Key) : null,
         }, ct).ConfigureAwait(false);

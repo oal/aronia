@@ -86,7 +86,10 @@ public sealed class Selection
 
     /// <summary>
     /// The keys of every reference field this selection expands, inside plain objects and components too, but not inside what
-    /// they expand to. Walks a part the selection repeats once (forty component types in each other are millions of places).
+    /// they expand to: a field's <see cref="FieldSelection.Expand"/> isn't followed. GraphQL's selections put a field's
+    /// sub-selection in its <see cref="FieldSelection.Nested"/> too, so for them the keys selected inside what a field expands
+    /// to are here as well; that loads more entries whole than needed, never fewer. Walks a part the selection repeats once
+    /// (forty component types in each other are millions of places).
     /// </summary>
     internal IReadOnlySet<string> Expanded => _expanded ??= CollectExpanded();
 
