@@ -324,6 +324,172 @@ public sealed class SyncTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_targetBlobs, key)));
     }
 
+    /// <summary>Publishes an image of each size on the source and waits for the feed: (asset, sha256) each.</summary>
+    private static async Task<List<(string Asset, string Sha)>> ImagesAsync(AroniaTestHost source, params int[] widths)
+    {
+        var images = new List<(string Asset, string Sha)>();
+        foreach (var width in widths)
+        {
+            var upload = (await MediaTests.UploadAsync(source, MediaTests.Jpeg(width, 200), $"lake-{width}.jpg", "image/jpeg")).Expect(HttpStatusCode.Created).Json;
+            var sha = (string)upload["blob"]!["sha256"]!;
+            var asset = await Entries.CreateAndPublishAsync(source, new JsonObject
+            {
+                ["type"] = "image",
+                ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["alt"] = "A lake" },
+            });
+            images.Add((asset, sha));
+        }
+        await WaitForFeedAsync(source, items => images.All(i => Shows(items, i.Asset)));
+        return images;
+    }
+
+    /// <summary>Runs sync.fetchFiles page by page (aronia sync files' loop), and returns every page.</summary>
+    private static async Task<List<JsonObject>> FetchFilesAsync(AroniaTestHost target, int limit, bool dryRun = false)
+    {
+        var pages = new List<JsonObject>();
+        string? after = null;
+        for (var i = 0; i < 50; i++)
+        {
+            var input = new JsonObject { ["limit"] = limit };
+            if (after is not null)
+            {
+                input["after"] = after;
+            }
+            var page = (await target.Authoring.PostJson("sync/files" + (dryRun ? "?dryRun=true" : ""), input)).Expect(HttpStatusCode.OK).Json;
+            pages.Add(page);
+            after = (string?)page["next"];
+            if ((bool?)page["more"] != true)
+            {
+                return pages;
+            }
+        }
+        throw new InvalidOperationException("sync.fetchFiles didn't finish");
+    }
+
+    private static List<string> Outcomes(IEnumerable<JsonObject> pages, string outcome) =>
+        [.. pages.SelectMany(p => p["files"]!.AsArray()).Where(f => (string?)f!["outcome"] == outcome).Select(f => (string)f!["sha256"]!)];
+
+    private static Uri AssetUrl(string asset, string sha, string extra = "") => new($"/api/query/v1/assets/{asset}/lake.jpg?v={sha[..12]}{extra}", UriKind.Relative);
+
+    [Fact]
+    public async Task Every_file_that_falls_through_is_fetched_at_once_and_served_after_the_source_stops()
+    {
+        AroniaTestHost? source = await SourceAsync();
+        AroniaTestHost? target = null;
+        try
+        {
+            var images = await ImagesAsync(source, 320, 330, 340);
+            target = await TargetAsync(source);
+            Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+            Assert.Equal(3, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.blobs WHERE metadata -> 'fallthrough' ->> 'source' IS NOT NULL"));
+
+            // One was asked for already, and fell through on first use.
+            Assert.Equal(HttpStatusCode.OK, (await target.Query.GetAsync(AssetUrl(images[0].Asset, images[0].Sha), Ct)).StatusCode);
+
+            // A dry run says what it would fetch, and keeps nothing.
+            var dry = await FetchFilesAsync(target, 2, dryRun: true);
+            Assert.Equal(2, Outcomes(dry, "wouldFetch").Count);
+            Assert.Equal(3, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.blobs WHERE metadata -> 'fallthrough' ->> 'source' IS NOT NULL"));
+
+            // Two pages: the two fetched, checked by their hash, and the one here already; none is left.
+            var pages = await FetchFilesAsync(target, 2);
+            Assert.Equal(2, pages.Count);
+            Assert.Equal(new[] { images[1].Sha, images[2].Sha }.Order(StringComparer.Ordinal), Outcomes(pages, "fetched").Order(StringComparer.Ordinal));
+            Assert.Equal([images[0].Sha], Outcomes(pages, "present"));
+            Assert.Equal(0, (long)pages[^1]["left"]!);
+            var first = pages[0]["files"]![0]!;
+            Assert.Equal("prod", (string?)first["source"]);
+            Assert.NotNull((string?)first["asset"]);
+            Assert.Equal(0, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.blobs WHERE metadata -> 'fallthrough' ->> 'source' IS NOT NULL"));
+            foreach (var (_, sha) in images)
+            {
+                Assert.True(File.Exists(Path.Combine(_targetBlobs, (await Database.ScalarTextAsync(target, "SELECT storage_key FROM aronia.blobs WHERE sha256 = $1", sha))!)));
+            }
+
+            // Again: nothing falls through any more, so nothing is fetched.
+            var again = await FetchFilesAsync(target, 2);
+            Assert.Single(again);
+            Assert.Empty(again[0]["files"]!.AsArray());
+            Assert.Equal(0, (long)again[0]["left"]!);
+
+            // The source stops: every file, and a transform rendered here, is served from this environment's store.
+            await source.DisposeAsync();
+            source = null;
+            foreach (var (asset, sha) in images)
+            {
+                var served = await target.Query.GetAsync(AssetUrl(asset, sha), Ct);
+                Assert.Equal(HttpStatusCode.OK, served.StatusCode);
+                Assert.Equal(sha, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(await served.Content.ReadAsByteArrayAsync(Ct))));
+                Assert.Equal(HttpStatusCode.OK, (await target.Query.GetAsync(AssetUrl(asset, sha, "&w=128"), Ct)).StatusCode);
+            }
+        }
+        finally
+        {
+            if (target is not null)
+            {
+                await target.DisposeAsync();
+            }
+            if (source is not null)
+            {
+                await source.DisposeAsync();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_fetch_that_fails_midway_says_what_failed_and_what_is_left_and_running_it_again_fetches_the_rest()
+    {
+        await using var source = await SourceAsync();
+        var images = await ImagesAsync(source, 320, 330, 340);
+        var flaky = new FlakySource { FilesBeforeFailing = 1 };
+        await using var target = await TargetAsync(source, flaky: flaky);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+
+        // The source goes away after the first file: the others fail, and they still fall through.
+        var pages = await FetchFilesAsync(target, 10);
+        Assert.Single(Outcomes(pages, "fetched"));
+        var failed = pages.SelectMany(p => p["files"]!.AsArray()).Where(f => (string?)f!["outcome"] == "failed").ToList();
+        Assert.Equal(2, failed.Count);
+        Assert.All(failed, f => Assert.Equal("unreachable", (string?)f!["reason"]));
+        Assert.Equal(2, (long)pages[^1]["left"]!);
+        Assert.Equal(2, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.blobs WHERE metadata -> 'fallthrough' ->> 'source' IS NOT NULL"));
+
+        // Back again: a second run fetches only what is left.
+        flaky.FilesBeforeFailing = null;
+        var opened = flaky.FilesOpened;
+        var again = await FetchFilesAsync(target, 10);
+        Assert.Equal(2, Outcomes(again, "fetched").Count);
+        Assert.Equal(opened + 2, flaky.FilesOpened);
+        Assert.Equal(0, (long)again[^1]["left"]!);
+        foreach (var (asset, sha) in images)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await target.Query.GetAsync(AssetUrl(asset, sha), Ct)).StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task On_a_restored_database_no_file_is_fetched_until_it_is_adopted()
+    {
+        await using var source = await SourceAsync();
+        await ImagesAsync(source, 320);
+        var flaky = new FlakySource();
+        var target = await TargetAsync(source, flaky: flaky);
+        try
+        {
+            Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+            await Database.ExecuteAsync(target, "UPDATE aronia.environment SET environment_id = $1, name = 'prod', kind = 'production'", Guid.CreateVersion7());
+            target = await target.RestartAsync();
+
+            (await target.Authoring.PostJson("sync/files", new JsonObject())).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "restoredDatabase");
+            Assert.Equal(0, flaky.FilesOpened);
+            Assert.Equal(1, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.blobs WHERE metadata -> 'fallthrough' ->> 'source' IS NOT NULL"));
+        }
+        finally
+        {
+            await target.DisposeAsync();
+        }
+    }
+
     [Fact]
     public async Task Requests_for_a_missing_file_share_one_fetch_a_slow_source_is_not_found_and_a_large_page_fails_the_step()
     {
@@ -946,6 +1112,9 @@ public sealed class SyncTests : IDisposable
         /// <summary>How long a file takes to start arriving.</summary>
         public TimeSpan FileDelay { get; set; }
 
+        /// <summary>When set, the files after this many can't be reached (as when the source host stops).</summary>
+        public int? FilesBeforeFailing { get; set; }
+
         public int FilesOpened => _opened;
 
         /// <summary>While set, a read of the source's feed waits for it (a pull in flight, holding its source's lock).</summary>
@@ -979,7 +1148,11 @@ public sealed class SyncTests : IDisposable
 
             public async ValueTask<Stream?> OpenAssetAsync(string source, Guid asset, string name, CancellationToken cancellationToken)
             {
-                Interlocked.Increment(ref owner._opened);
+                var opened = Interlocked.Increment(ref owner._opened);
+                if (opened > owner.FilesBeforeFailing)
+                {
+                    throw new HttpRequestException("Connection refused");
+                }
                 await Task.Delay(owner.FileDelay, cancellationToken);
                 return await inner.OpenAssetAsync(source, asset, name, cancellationToken);
             }

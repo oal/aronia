@@ -5,7 +5,8 @@
 #      sample's plan), "dev" (a development environment that pulls from prod, configured with prod as a sync source and
 #      a read-only token of it) and "staging" (stamped by a development start, then run as staging).
 #   2. aronia sync pull --from prod --scrub into dev: the seed comes over by id in one sync changeset, published; the
-#      author's email ([PersonalData]) doesn't; the hero image falls through from prod on first use.
+#      author's email ([PersonalData]) doesn't; the hero image falls through from prod on first use, and aronia sync
+#      files fetches every other file at once (a second run fetches nothing).
 #   3. A conflict: dev and prod both change the article; the pull leaves dev's alone and reports it, --theirs takes prod's.
 #   4. A tag prod deletes is deleted on dev; once prod restores and publishes it again, the next pull brings it back.
 #   5. Restored mode: staging starts against a database another environment stamped, reports it (aronia env status,
@@ -192,6 +193,15 @@ curl -fsS -o "$WORK/hero-prod.jpg" "$PROD$HERO_URL" || fail "prod doesn't serve 
 cmp -s "$WORK/hero-dev.jpg" "$WORK/hero-prod.jpg" || fail "dev served other bytes than prod's"
 [[ -n "$(find "$WORK/blobs-dev" -type f)" ]] || fail "dev didn't keep the fetched file"
 ok "dev fetched the hero from prod when it was first asked for (checked by its SHA-256) and kept it"
+
+step "aronia sync files: every other file at once"
+aronia sync files --from prod --env "$DEV" --json >"$WORK/files.json" || { cat "$WORK/files.json" >&2; fail "aronia sync files failed"; }
+[[ "$(json '$.data.failed.length + "/" + $.data.left' <"$WORK/files.json")" == "0/0" ]] || { cat "$WORK/files.json" >&2; fail "aronia sync files left files behind"; }
+[[ "$(json '$.data.present' <"$WORK/files.json")" -ge 1 ]] || { cat "$WORK/files.json" >&2; fail "the hero, fetched on first use, wasn't found here already"; }
+[[ "$(find "$WORK/blobs-dev" -type f | wc -l)" -ge "$(json '$.data.fetched + $.data.present' <"$WORK/files.json")" ]] || fail "dev didn't keep the files it fetched"
+aronia sync files --from prod --env "$DEV" --json >"$WORK/files-again.json" || { cat "$WORK/files-again.json" >&2; fail "aronia sync files failed the second time"; }
+[[ "$(json '$.data.fetched + $.data.present + $.data.left' <"$WORK/files-again.json")" == 0 ]] || { cat "$WORK/files-again.json" >&2; fail "a second run fetched something"; }
+ok "aronia sync files fetched $(json '$.data.fetched' <"$WORK/files.json") file(s), found the hero here, and a second run had nothing to do"
 
 step "A conflict: dev and prod both change the article"
 api "$DEV" PATCH "/entries/$ARTICLE_ID" '{"locale":"en","set":{"heading":"Layering, from dev"}}' >/dev/null

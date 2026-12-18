@@ -294,7 +294,7 @@ writeFileSync(file, JSON.stringify(all, null, 1));
 console.log(pages);
 JS
   }
-  # move FROM-URL FROM-TOKEN TO-URL TO-FOLDER TO-DATABASE: pulls FROM's content into a new site, and asks it for every file while FROM is there.
+  # move FROM-URL FROM-TOKEN TO-URL TO-FOLDER TO-DATABASE: pulls FROM's content into a new site, then fetches every file from FROM (aronia sync files).
   move() {
     local from="$1" from_token="$2" to="$3" folder="$4" database="$5" step_file="$WORK/pull.json"
     mkdir -p "$folder"
@@ -311,9 +311,19 @@ JS
       contents "$to" "$TARGET_TOKEN" "$WORK/to.json" >/dev/null 2>&1 && cmp -s "$WORK/from.json" "$WORK/to.json" && break
       sleep 1
     done
-    # Every file falls through from the old site the first time it is asked for, and is kept. Copying the folder of uploads
-    # doesn't move them: the new site stores each file under a key of its own (#196).
-    files "$to"
+    # A pull doesn't copy files: each falls through to the old site until it is fetched. Copying the folder of uploads doesn't
+    # move them either, since the new site keeps each file under a key of its own (02, "Moving to Postgres, or back", step 4).
+    cli "$to" files-dry sync files --from old --dry-run
+    local expected
+    expected="$(json '$.data.wouldFetch + $.data.present' <"$WORK/files-dry.json")"
+    (( expected > 0 )) || { cat "$WORK/files-dry.json" >&2; fail "no file falls through after the pull"; }
+    cli "$to" files sync files --from old
+    [[ "$(json '$.data.failed.length + "/" + $.data.left' <"$WORK/files.json")" == "0/0" ]] || { cat "$WORK/files.json" >&2; fail "sync files left files behind"; }
+    [[ "$(json '$.data.fetched + $.data.present' <"$WORK/files.json")" == "$expected" ]] || { cat "$WORK/files.json" >&2; fail "sync files didn't fetch every file it listed"; }
+    # Safe to run again: nothing is left to fetch.
+    cli "$to" files-again sync files --from old
+    [[ "$(json '$.data.fetched + $.data.present + $.data.failed.length + $.data.left' <"$WORK/files-again.json")" == 0 ]] || { cat "$WORK/files-again.json" >&2; fail "sync files fetched something again"; }
+    FETCHED="$expected"
   }
   # files URL: every image's file, and the article's hero, are served.
   files() {
@@ -323,6 +333,8 @@ JS
       curl -fsS -o /dev/null "$1$url" || fail "a file wasn't there after the move ($url)"
     done
     curl -fsS -o "$WORK/hero-moved.jpg" "$1$(curl -fsS "$1/api/query/v1/entries/$ARTICLE?select=hero" | json '$.fields.hero.url')" && cmp -s "$WORK/hero-moved.jpg" samples/seed/files/autumn-fjord.jpg || fail "the hero wasn't there after the move"
+    # A preset is rendered here, from the fetched file: transforms aren't fetched.
+    curl -fsS -o "$WORK/card-moved.webp" "$1$(curl -fsS "$1/api/query/v1/entries/$ARTICLE?select=hero:card" | json '$.fields.hero.presets.card')" && [[ "$(head -c 4 "$WORK/card-moved.webp")" == RIFF ]] || fail "the hero's card preset wasn't rendered after the move"
   }
   PG="Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=postgres;Database=aronia_e2e"
   move "$CMS" "$TOKEN" "$OTHER" "$WORK/moved-postgres" "$PG"
@@ -332,7 +344,7 @@ JS
   ok "$(cat "$WORK/pages") pages, the authors, tags and images answer the same on Postgres, the author's email too"
   stop "$CMS_PID"; CMS_PID=""
   files "$OTHER"
-  ok "with every file asked for once before, the files are served with the old host gone"
+  ok "aronia sync files fetched $FETCHED file(s) (a second run nothing); with the old host gone they are served, and the hero's card preset renders"
   [[ "$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TARGET_TOKEN" "$OTHER/api/authoring/v1/entries/$DRAFT")" == 404 ]] || fail "a draft came over (the documentation says it doesn't)"
   [[ "$(curl -fsS -H "Authorization: Bearer $TARGET_TOKEN" "$OTHER/api/authoring/v1/webhooks" | json '$.items.length')" == 0 ]] || fail "a webhook came over (the documentation says it doesn't)"
   [[ "$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "$OTHER/api/authoring/v1/meta")" == 401 ]] || fail "a token of the old site signs in"
@@ -347,7 +359,7 @@ JS
   diff "$WORK/from.json" "$WORK/to.json" >"$WORK/move.diff" || { head -40 "$WORK/move.diff" >&2; fail "the site back on SQLite differs"; }
   stop "$OTHER_PID"; OTHER_PID=""
   files "$CMS"
-  ok "the same pages and files on a new SQLite file"
+  ok "the same pages and files on a new SQLite file ($FETCHED fetched by aronia sync files), and the card preset renders"
 fi
 
 step "SQLite end to end: passed"

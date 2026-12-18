@@ -8,9 +8,9 @@ using Aronia.Cli.Plans;
 namespace Aronia.Cli.Commands;
 
 /// <summary>
-/// <c>sync pull</c> and <c>sync push</c> (docs/spec/11-dx-testing.md#environment-sync): thin loops over the target's
-/// <c>sync.pull</c> and <c>sync.push</c>, one step a call; the rules (the cursor the target keeps, the three-way check,
-/// scrubbing, publishing or waiting for approval) are the host's.
+/// <c>sync pull</c>, <c>sync push</c> and <c>sync files</c> (docs/spec/11-dx-testing.md#environment-sync): thin loops over the
+/// target's <c>sync.pull</c>, <c>sync.push</c> and <c>sync.fetchFiles</c>, one step a call; the rules (the cursor the target
+/// keeps, the three-way check, scrubbing, publishing or waiting for approval, which files fall through) are the host's.
 /// </summary>
 internal static class SyncCommands
 {
@@ -20,7 +20,7 @@ internal static class SyncCommands
     {
         yield return new Command("sync", "Environment sync: pull content from a source into this environment, or push this environment's changes to another as a changeset.")
         {
-            Pull(context, output), Push(context, output),
+            Pull(context, output), Push(context, output), Files(context, output),
         };
     }
 
@@ -128,6 +128,76 @@ internal static class SyncCommands
                 }
             }
             return Report(target, last, conflicts, written);
+        });
+        return command;
+    }
+
+    private static Command Files(CliContext context, Func<CliOutput> output)
+    {
+        var from = new Option<string>("--from") { Description = "Only files from this source (its name in the host's Aronia:Sync:Sources); every source's when left out.", HelpName = "env" };
+        var command = new Command("files",
+            "Fetch every file that still falls through to a sync source into this environment's (--env) blob store now, with sync.fetchFiles, page by page: what a site moved by sync does before its old host stops. Lists what failed and how many are left; run it again to retry them.")
+        {
+            from,
+        };
+        var write = Common.WriteOptions.Add(command);
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var options = write.From(parse);
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var failed = new JsonArray();
+            string? after = null;
+            JsonObject? last = null;
+            for (var step = 0; step < MaxSteps; step++)
+            {
+                var input = new JsonObject { ["limit"] = 100 };
+                if (parse.GetValue(from) is { } source)
+                {
+                    input["source"] = source;
+                }
+                if (after is not null)
+                {
+                    input["after"] = after;
+                }
+                last = (await Exec.RunAsync(connection, "sync.fetchFiles", input, options, ct).ConfigureAwait(false)).Data as JsonObject ?? [];
+                foreach (var file in last["files"]?.AsArray() ?? [])
+                {
+                    var outcome = (string?)file!["outcome"] ?? "";
+                    counts[outcome] = counts.GetValueOrDefault(outcome) + 1;
+                    if (outcome == "failed")
+                    {
+                        failed.Add(file.DeepClone());
+                    }
+                }
+                var previous = after;
+                after = (string?)last["next"];
+                // A page that doesn't move on (an idempotency key answers with the first page again) ends the loop.
+                if ((bool?)last["more"] != true || after == previous)
+                {
+                    break;
+                }
+            }
+            var data = new JsonObject
+            {
+                ["fetched"] = counts.GetValueOrDefault("fetched"),
+                ["present"] = counts.GetValueOrDefault("present"),
+                ["wouldFetch"] = counts.GetValueOrDefault("wouldFetch"),
+                ["failed"] = failed,
+                ["left"] = (long?)last?["left"] ?? 0,
+            };
+            var text = new StringBuilder();
+            text.Append(options.DryRun
+                ? $"{data["wouldFetch"]} file(s) to fetch, {data["present"]} here already"
+                : $"{data["fetched"]} file(s) fetched, {data["present"]} here already, {failed.Count} failed; {data["left"]} still fall through");
+            foreach (var file in failed)
+            {
+                text.Append($"\nfailed {file!["sha256"]} (asset {file["asset"]}, {file["name"]}) from {file["source"]}: {file["reason"]}");
+            }
+            if (!options.DryRun && failed.Count > 0)
+            {
+                text.Append($"\nRun {Invocation.Prefix} sync files again to retry them.");
+            }
+            return Exec.Print(connection.Output, data, text: text.ToString());
         });
         return command;
     }

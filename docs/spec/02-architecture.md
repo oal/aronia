@@ -272,7 +272,10 @@ source, and run `aronia sync pull`. `scripts/e2e-sqlite.sh` does it both ways an
 2. On the new host: `Aronia:Sync:Sources:old:Url` and `Token`, and `AllowPrivateNetworks=true` when the old host is on the same machine or a private network
    (outside development only public addresses are asked). Whoever pulls needs `content.backdate`, or every page counts as first published today.
 3. `aronia sync pull --from old`, until it says there is nothing more.
-4. Copy the folder of uploads. Sync fetches a file from the old site when it is first asked for, and the old site will be gone.
+4. `aronia sync files --from old`, until it says no file still falls through, then stop the old site. A pull doesn't copy files: each falls through to
+   the old site the first time it is asked for, and the old site will be gone. Copying the folder of uploads doesn't move them either, since the
+   new site keeps each file under a key of its own ([10](10-platform.md#removing-files)), and with S3 or Azure there is no folder. Images' sizes and
+   formats aren't fetched: the new site renders them from the files.
 
 | Comes over | Stays behind |
 |---|---|

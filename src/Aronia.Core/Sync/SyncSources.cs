@@ -268,24 +268,24 @@ internal sealed class CappedStream(Stream inner, long cap) : Stream
 public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobStore store, MediaOptions media, ILogger<SyncBlobFallthrough> logger,
     Hosting.EnvironmentState? environment = null, SyncOptions? options = null) : IBlobFallthrough
 {
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<bool>>> _fetching = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<BlobFetch>>> _fetching = new(StringComparer.Ordinal);
 
-    public async Task<bool> FetchAsync(BlobRow blob, CancellationToken cancellationToken)
+    public async Task<BlobFetch> FetchAsync(BlobRow blob, CancellationToken cancellationToken)
     {
         if (blob.Metadata["fallthrough"] is not System.Text.Json.Nodes.JsonObject from || (string?)from["source"] is not { } source
             || !Guid.TryParse((string?)from["asset"], out var asset))
         {
-            return false;
+            return BlobFetch.NotRecorded;
         }
         if (environment is not null && !await environment.AllowsOutboundAsync(cancellationToken).ConfigureAwait(false))
         {
-            return false;
+            return BlobFetch.Restored;
         }
         // One fetch per blob at a time: whoever asks while it runs waits for it (and may stop waiting; the fetch goes on).
-        Lazy<Task<bool>> shared;
+        Lazy<Task<BlobFetch>> shared;
         while (true)
         {
-            shared = _fetching.GetOrAdd(blob.Sha256, _ => new Lazy<Task<bool>>(() => RunAsync(blob, source, asset, (string?)from["name"] ?? "file")));
+            shared = _fetching.GetOrAdd(blob.Sha256, _ => new Lazy<Task<BlobFetch>>(() => RunAsync(blob, source, asset, (string?)from["name"] ?? "file")));
             if (!shared.IsValueCreated || !shared.Value.IsCompleted)
             {
                 break;
@@ -306,7 +306,7 @@ public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobS
         }
     }
 
-    private async Task<bool> RunAsync(BlobRow blob, string source, Guid asset, string name)
+    private async Task<BlobFetch> RunAsync(BlobRow blob, string source, Guid asset, string name)
     {
         await Task.Yield();
         using var timeout = new CancellationTokenSource(options?.Timeout ?? TimeSpan.FromSeconds(30));
@@ -320,7 +320,7 @@ public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobS
                 if (remote is null)
                 {
                     LogMissing(logger, blob.Sha256, source);
-                    return false;
+                    return BlobFetch.Missing;
                 }
                 await using var file = File.Create(temp);
                 using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -333,7 +333,7 @@ public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobS
                     if (size > blob.Size)
                     {
                         LogMismatch(logger, blob.Sha256, source);
-                        return false;
+                        return BlobFetch.Mismatch;
                     }
                     hash.AppendData(buffer, 0, read);
                     await file.WriteAsync(buffer.AsMemory(0, read), timeout.Token).ConfigureAwait(false);
@@ -343,20 +343,20 @@ public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobS
             if (sha != blob.Sha256)
             {
                 LogMismatch(logger, blob.Sha256, source);
-                return false;
+                return BlobFetch.Mismatch;
             }
             await using (var stream = File.OpenRead(temp))
             {
                 await store.PutAsync(blob.StorageKey, stream, timeout.Token).ConfigureAwait(false);
             }
             LogFetched(logger, blob.Sha256, source);
-            return true;
+            return BlobFetch.Fetched;
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
         {
             // Unreachable, cut off or too slow: nothing is kept, and the asset isn't served this time.
             LogFailed(logger, blob.Sha256, source, ex);
-            return false;
+            return BlobFetch.Unreachable;
         }
         finally
         {

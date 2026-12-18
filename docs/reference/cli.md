@@ -738,7 +738,18 @@ Print the agent skill (SKILL.md, then reference.md), for agents without skill su
 
 Environment sync: pull content from a source into this environment, or push this environment's changes to another as a changeset.
 
-Subcommands: `pull`, `push`.
+Subcommands: `files`, `pull`, `push`.
+
+## `aronia sync files`
+
+Fetch every file that still falls through to a sync source into this environment's (--env) blob store now, with sync.fetchFiles, page by page: what a site moved by sync does before its old host stops. Lists what failed and how many are left; run it again to retry them.
+
+| Option | Description |
+|---|---|
+| `--from` `<env>` | Only files from this source (its name in the host's Aronia:Sync:Sources); every source's when left out. |
+| `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
+| `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
+| `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
 
 ## `aronia sync pull`
 

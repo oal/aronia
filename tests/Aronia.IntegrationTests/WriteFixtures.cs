@@ -312,6 +312,8 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
             await SyncSourceAsync();
             return ("sync/pull", new JsonObject { ["source"] = "prod" });
         }),
+        // Nothing falls through on this host: both calls look at no file and find none left.
+        ("sync.fetchFiles", () => Task.FromResult(("sync/files", (JsonObject?)new JsonObject { ["source"] = "prod" }))),
         ("sync.push", async () => ("sync/push", new JsonObject { ["changes"] = (await host.Authoring.GetJson("sync/changes")).Expect(HttpStatusCode.OK).Json.DeepClone() })),
     ];
 }

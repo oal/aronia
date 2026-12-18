@@ -252,5 +252,5 @@ internal sealed class NoBlobFallthrough : Media.IBlobFallthrough
 {
     public static readonly NoBlobFallthrough Instance = new();
 
-    public Task<bool> FetchAsync(BlobRow blob, CancellationToken cancellationToken) => Task.FromResult(false);
+    public Task<Media.BlobFetch> FetchAsync(BlobRow blob, CancellationToken cancellationToken) => Task.FromResult(Media.BlobFetch.NotRecorded);
 }

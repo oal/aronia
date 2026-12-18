@@ -47,6 +47,19 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         await ExecuteAsync("UPDATE blobs SET last_uploaded_at = $3 WHERE sha256 = $1 AND storage_key = $2", ct, Sql.Text(sha256), Sql.Text(storageKey), Sql.Time(at))
             .ConfigureAwait(false) == 1;
 
+    private const string FallsThrough = "metadata ? 'fallthrough' AND ($1::text IS NULL OR metadata -> 'fallthrough' ->> 'source' = $1)";
+
+    public async ValueTask<IReadOnlyList<BlobRow>> ListFallthroughBlobsAsync(string? source, string after, int limit, CancellationToken ct) =>
+        await ListAsync($"SELECT {BlobColumns} FROM blobs WHERE {FallsThrough} AND sha256 > $2 ORDER BY sha256 LIMIT $3",
+            MapBlob, ct, Sql.Text(source), Sql.Text(after), Sql.Int(limit)).ConfigureAwait(false);
+
+    public async ValueTask<long> CountFallthroughBlobsAsync(string? source, CancellationToken ct) =>
+        (await ListAsync($"SELECT count(*) FROM blobs WHERE {FallsThrough}", r => r.GetInt64(0), ct, Sql.Text(source)).ConfigureAwait(false))[0];
+
+    public async ValueTask<bool> ForgetFallthroughAsync(string sha256, string storageKey, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE blobs SET metadata = metadata - 'fallthrough' WHERE sha256 = $1 AND storage_key = $2 AND metadata ? 'fallthrough'", ct,
+            Sql.Text(sha256), Sql.Text(storageKey)).ConfigureAwait(false) == 1;
+
     // created_at is never after last_uploaded_at, and has the index.
     private const string Old = "b.created_at < $1 AND coalesce(b.last_uploaded_at, b.created_at) < $1";
 

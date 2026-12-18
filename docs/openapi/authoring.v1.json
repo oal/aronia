@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:94e295d2f71e2288f93a1eee0838ccc7844aed366a8de848e016889a4fe4c0b1"
+    "x-aronia-catalog-hash": "sha256:ed35580feed6bbba67aadb793a256b15ed707596d6a2d4c75487fa582f06a667"
   },
   "servers": [
     {
@@ -8640,6 +8640,104 @@
               "scrub": true
             }
           }
+        ]
+      }
+    },
+    "/sync/files": {
+      "post": {
+        "operationId": "sync.fetchFiles",
+        "summary": "Fetch the files of pulled assets that still fall through to their sync source, a page a call: each is fetched from the source's Query API, checked by its SHA-256 and kept in this environment's blob store, after which it no longer falls through. Reports what it fetched, what was here already, what failed and how many are left; call it with after set to next until more is false (aronia sync files does). Run it again to retry what failed. Transforms aren't fetched: they are rendered here from the files.",
+        "tags": [
+          "sync"
+        ],
+        "parameters": [
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncFetchFilesInput"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Fetch the first page of files from any source",
+                  "value": {}
+                },
+                "example2": {
+                  "summary": "The next page of files from the source old",
+                  "value": {
+                    "source": "old",
+                    "after": "9f2c4e8a1b3d5f7092a4c6e8b0d2f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2e4b6d8",
+                    "limit": 50
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncFetchFilesResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "content:write",
+        "x-aronia-permissions": [
+          "content.write",
+          "content.write"
+        ],
+        "x-aronia-idempotent": true,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-reasons": [
+          "usage/notSupported",
+          "unavailable/restoredDatabase"
         ]
       }
     },
@@ -39509,6 +39607,109 @@
           "schema",
           "since",
           "items",
+          "next",
+          "more"
+        ]
+      },
+      "SyncFetchFilesInput": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false
+      },
+      "SyncFetchFilesResult": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sha256": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "asset": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "size": {
+                  "type": "integer"
+                },
+                "outcome": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                }
+              },
+              "required": [
+                "sha256",
+                "source",
+                "asset",
+                "name",
+                "size",
+                "outcome"
+              ]
+            }
+          },
+          "left": {
+            "type": "integer"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "dryRun": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "files",
+          "left",
           "next",
           "more"
         ]
