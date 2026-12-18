@@ -99,7 +99,9 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
     {
         // The changeset (locked for sharing) before the entry: the lock order every write into a changeset uses.
         var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id).ConfigureAwait(false);
-        var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: target.Layer).ConfigureAwait(false);
+        // A plan's steps load what the plan read of its entries up front, while nothing wrote them since.
+        var loaded = ctx.PlanEntries?.Take(ctx, op.Entry, target.Layer)
+            ?? await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: target.Layer).ConfigureAwait(false);
         var type = loaded.Type;
         var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, type, op.Locale ?? op.Entry.Locale);
         if (exactRevision && op.BaseRevision != loaded.Revision(locale))
@@ -119,7 +121,9 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         if (target.Changeset is { } changeset)
         {
             var touched = TouchedParts(loaded, locale, op);
-            var changes = await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
+            var changes = ctx.PlanEntries is { } planned
+                ? await planned.ChangesAsync(ctx, changeset.Id, ct).ConfigureAwait(false)
+                : await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
             if (NewVariant(loaded, locale, op))
             {
                 // A variant the write creates is drafted too: not in a changeset that deletes or unpublishes the entry.

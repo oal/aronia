@@ -1,0 +1,120 @@
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Operations;
+using Aronia.Operations.Entries;
+using Aronia.Storage;
+
+namespace Aronia.Plans;
+
+/// <summary>
+/// What a plan's steps read about the entries it locked up front (<see cref="PlanExecutor.LockAsync"/>), read for all of
+/// them at once (<see cref="IContentStore.GetEntryInputsAsync"/>) instead of once per step: their rows, the inputs of the
+/// view <see cref="EntryLoader.LoadAsync"/> builds, and the plan's changeset's changes.
+/// Nobody else writes those entries while the plan holds their locks, and a hit is exactly what a fresh read would return:
+/// a step that writes an entry drops what is kept of it, and anything else that changes something drops everything
+/// (<see cref="OperationContext.StepAsync"/>, <see cref="Forget"/>, <see cref="Clear"/>). The operation's rules don't
+/// change: a step still runs its handler, which authorizes, checks leases and grant limits, and observes what it loads.
+/// </summary>
+internal sealed class PlanEntries
+{
+    private readonly Dictionary<Guid, EntryRow?> _rows = [];
+    private readonly Dictionary<Guid, EntryInputs> _inputs = [];
+    private readonly Dictionary<Guid, IReadOnlyList<ChangeRow>> _changes = [];
+
+    /// <summary>Reads the entries with these ids (locked by the caller) in a fixed number of statements.</summary>
+    public static async ValueTask<PlanEntries> ReadAsync(OperationContext ctx, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        var entries = new PlanEntries();
+        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+        foreach (var id in ids)
+        {
+            if (inputs.TryGetValue(id, out var found))
+            {
+                entries._rows[id] = found.Entry;
+                entries._inputs[id] = found;
+            }
+            else
+            {
+                // Locked, so nobody else creates it meanwhile: there is none until a step creates it (which forgets this).
+                entries._rows[id] = null;
+            }
+        }
+        return entries;
+    }
+
+    /// <summary>The entry's row as <see cref="IContentStore.GetEntryAsync"/> reads it, when it is known (null: there is none).</summary>
+    public bool TryGetRow(Guid id, out EntryRow? row) => _rows.TryGetValue(id, out row);
+
+    /// <summary>
+    /// The entry as <see cref="EntryLoader.LoadAsync"/> loads it in <paramref name="layer"/> (without locking, deleted entries
+    /// not found), when it was read and nothing wrote it since; null otherwise, and for anything that load refuses or reads
+    /// more for (a deleted entry, one created in another changeset, a site the actor doesn't read), which the caller loads
+    /// as usual. Each gets its own copy of the stored values, as a load does: whoever takes them may change them.
+    /// </summary>
+    public LoadedEntry? Take(OperationContext ctx, EntryRef reference, Guid? layer)
+    {
+        if (reference.Version is not null || !_inputs.TryGetValue(reference.Id, out var inputs))
+        {
+            return null;
+        }
+        var entry = inputs.Entry;
+        if ((entry.CreatedIn is { } createdIn && createdIn != layer) || entry.Lifecycle != "active" || !ctx.Actor.ReadsSite(entry.SiteId))
+        {
+            return null;
+        }
+        // The loader reads a drafted place only for an entry outside changesets.
+        return EntryLoader.Load(ctx, Copy(entry.CreatedIn is null ? inputs : inputs with { Place = null }), layer);
+    }
+
+    /// <summary>The inputs with copies of every JSON value the rows hold (a new one in a row needs its copy here).</summary>
+    private static EntryInputs Copy(EntryInputs inputs) => inputs with
+    {
+        Parts = [.. inputs.Parts.Select(p => p with
+        {
+            FieldRevisions = (JsonObject)p.FieldRevisions.DeepClone(),
+            PublishedFieldRevisions = (JsonObject)p.PublishedFieldRevisions.DeepClone(),
+        })],
+        Drafts = [.. inputs.Drafts.Select(d => d with
+        {
+            Data = (JsonObject)d.Data.DeepClone(),
+            Bases = (JsonObject)d.Bases.DeepClone(),
+            Conflicts = (JsonArray)d.Conflicts.DeepClone(),
+            FieldRevisions = (JsonObject?)d.FieldRevisions?.DeepClone(),
+        })],
+        Versions = [.. inputs.Versions.Select(v => v with { Data = (JsonObject)v.Data.DeepClone() })],
+        LastVersions = [.. inputs.LastVersions.Select(v => v with { Data = (JsonObject)v.Data.DeepClone() })],
+        Changes = [.. inputs.Changes.Select(c => c with { Payload = (JsonObject)c.Payload.DeepClone() })],
+    };
+
+    /// <summary>A changeset's structural changes (<see cref="IContentStore.GetChangesAsync(Guid, CancellationToken)"/>), read once until something changes.</summary>
+    public async ValueTask<IReadOnlyList<ChangeRow>> ChangesAsync(OperationContext ctx, Guid changeset, CancellationToken ct)
+    {
+        if (!_changes.TryGetValue(changeset, out var changes))
+        {
+            _changes[changeset] = changes = await ctx.Content.GetChangesAsync(changeset, ct).ConfigureAwait(false);
+        }
+        return changes;
+    }
+
+    /// <summary>A step wrote the entry (its drafts, parts or revision): what is kept of it, and the changes, are read again.</summary>
+    public void Forget(Guid id)
+    {
+        _rows.Remove(id);
+        _inputs.Remove(id);
+        _changes.Clear();
+    }
+
+    /// <summary>
+    /// A step changed something else (created, moved, placed, deleted or unpublished an entry, recorded a change): it may
+    /// have written other entries too (siblings re-keyed, a subtree), so everything is read again.
+    /// </summary>
+    public void Clear()
+    {
+        _rows.Clear();
+        _inputs.Clear();
+        _changes.Clear();
+    }
+
+    /// <summary>Whether anything is still kept.</summary>
+    public bool IsEmpty => _rows.Count == 0 && _changes.Count == 0;
+}

@@ -62,14 +62,46 @@ public sealed class OperationContext
         var inStep = InStep;
         InStep = true;
         LimitPermissions = LimitPermissionsOf(CoreByInput.Value[typeof(TInput)], input);
+        var done = false;
         try
         {
-            return await handler.Handle(input, this, ct).ConfigureAwait(false);
+            var result = await handler.Handle(input, this, ct).ConfigureAwait(false);
+            done = true;
+            Changed(input, result);
+            return result;
         }
         finally
         {
+            if (!done)
+            {
+                // Whatever the step wrote before it failed is read again, should the operation go on.
+                PlanEntries?.Clear();
+            }
             LimitPermissions = outer;
             InStep = inStep;
+        }
+    }
+
+    /// <summary>
+    /// What a plan read of its entries up front (<see cref="Plans.PlanEntries"/>), while its steps run; null otherwise. A step
+    /// that changed nothing keeps it; one that wrote an entry's drafts forgets that entry; any other change forgets all of it.
+    /// </summary>
+    internal Plans.PlanEntries? PlanEntries { get; set; }
+
+    private void Changed<TInput, TResult>(TInput input, TResult result)
+    {
+        switch (PlanEntries, result, input)
+        {
+            case (null, _, _):
+            case (_, global::Aronia.Content.EntryWriteResult { Unchanged: true }, _):
+                return;
+            case ({ } entries, global::Aronia.Content.EntryWriteResult, Entries.UpdateEntry update):
+                // A patch writes the entry's own parts and drafts, nothing of another entry's.
+                entries.Forget(update.Entry.Id);
+                return;
+            case ({ } entries, _, _):
+                entries.Clear();
+                return;
         }
     }
 
