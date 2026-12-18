@@ -147,4 +147,14 @@ public sealed class ProblemException(Problem problem) : Exception(problem.Detail
     /// names it): what lets environment sync set one bad entry aside and publish the rest. Not on the wire.
     /// </summary>
     public Guid? Entry { get; init; }
+
+    /// <summary>
+    /// Planning an entry's routes raised it (<c>Routing.PlanAsync</c>): a path that is taken or reserved, or a value a URL
+    /// pattern needs, for a page of this type in this site. A scheduled changeset whose page fails so while a schema plan
+    /// recomputes that type's or site's routes fails by the plan. Not on the wire.
+    /// </summary>
+    internal (string Type, string? Site)? RoutesOf { get; init; }
+
+    /// <summary>The route a refusal of a reserved address is about (<c>addressReserved</c>): its locale and kind (canonical or fallback). Not on the wire.</summary>
+    internal (string Locale, string Kind)? ReservedRoute { get; init; }
 }

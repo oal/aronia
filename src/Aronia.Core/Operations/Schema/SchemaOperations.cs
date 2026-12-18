@@ -218,7 +218,7 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandl
         // A confirm token binds to the plan the dry run showed.
         ctx.Observe("schema.plan", JsonSerializer.Serialize(plan, AroniaJson.Context.SchemaPlan));
         await SchemaRules.CheckDestructiveAsync(ctx, policy, plan, op.AllowDestructive, op.Plan, ct).ConfigureAwait(false);
-        var tags = await SchemaApplication.ApplyAsync(ctx, plan, ct).ConfigureAwait(false);
+        var tags = await SchemaApplication.ApplyAsync(ctx, plan, ct, applied).ConfigureAwait(false);
 
         await ctx.Session.Schema.InsertRevisionAsync(new SchemaRevisionRow(
             ctx.NewId(), number, code.Hash, code.Json,

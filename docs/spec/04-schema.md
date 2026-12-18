@@ -716,8 +716,19 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
   them in batches of 500, the seam where M3's resumable runs split a plan across transactions. The routes are the exception:
   every type and site the plan reroutes goes in one publish, so only the end state counts. A page may take a path another
   one leaves in the same plan, and two types may swap paths; each old URL redirects to its page unless another page is there
-  now. A collision in the end state refuses the plan (`routeTaken`), and so does one with a scheduled changeset's pages,
-  or between pages only scheduled changesets have (`breaksScheduled`). Recomputing routes publishes nothing, so it doesn't validate what is published again: an article that requires
+  now. A collision in the end state refuses the plan (`routeTaken`), and so does a page that would be at a
+  [reserved address](03-content-model.md#reserved-addresses-m19) (`addressReserved`; a page moved there by a pattern
+  is refused even though its stored route already has the new prefix). A scheduled changeset whose pages' new routes
+  fail refuses it with `breaksScheduled`: a collision with live pages or between pages only scheduled changesets have,
+  a reserved address, or a value the new pattern takes that the changeset's page leaves empty. The state without the
+  plan already has its patterns and prefixes, so the usual comparison (fails only with the change) can't tell. A failure
+  counts as the plan's doing when the route that fails is one the plan moves: a taken path; any route of a page whose
+  type's pattern changed; a reserved address for a canonical route in a site and locale whose address the new URL
+  strategy changes (its path prefix, or its host name: every locale when the site moves to or from a host per locale);
+  or one for a fallback route in a site whose fallback mode, chains or locales' addresses changed. Any other
+  failure gets the usual comparison. A changeset at an address the CMS came to share after it was scheduled doesn't
+  refuse a plan that moves none of its routes (another type's pattern, the site's fallback mode, a strategy that keeps its
+  locale's address, host and prefix); it fails when it comes due, as it would without the plan. Recomputing routes publishes nothing, so it doesn't validate what is published again: an article that requires
   an author whose type became `staff` in the same plan stays live, its author is left out for readers who aren't staff at once,
   and the rule ([09](09-security.md#visibility-m20)) refuses it the next time it is published. A plan gives what its changes give
   applied one at a time. A development host
