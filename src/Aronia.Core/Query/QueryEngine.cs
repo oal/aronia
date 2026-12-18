@@ -521,7 +521,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var fingerprint = TreeCursor.Fingerprint(site.Id, locale, request.Root, depth);
         var after = request.Cursor is { Length: > 0 } cursor ? TreeCursor.Decode(cursor, fingerprint, key, depth) : null;
         var page = await Store.GetTreePageAsync(new TreeQuery(scope.Source, site.Id, locale, request.Root, depth, limit, Math.Max(1, options.TreeBudget), scope.Reader.Filter,
-            [.. treeTypes.Select(t => t.Key)]) { After = after }, ct).ConfigureAwait(false);
+            [.. treeTypes.Select(t => t.Key)]) { After = after, Fields = StoredKeys(selection, treeTypes) }, ct).ConfigureAwait(false);
         var tags = new List<string> { $"r:{site.Id}:{locale}" };
         if (after is null && page.Items.Count == 0 && page.Next is null)
         {
@@ -544,6 +544,33 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             ["next"] = page.Next is { } next ? TreeCursor.Encode(next, fingerprint, key) : null,
         };
         return new QueryResult(body, tags, shaper.Restricted) { Meta = new JsonObject { ["treeVersion"] = page.Version } };
+    }
+
+    /// <summary>
+    /// The stored field keys whose values a selection returns from entries of these types: each selected field's key and every
+    /// key its value may be stored under (<see cref="FieldSchema.ReadKeys"/>), and each key the selection names that no field
+    /// has (a computed value's). Null when it returns every field of one of them.
+    /// </summary>
+    private static List<string>? StoredKeys(Selection selection, IReadOnlyList<ContentTypeSchema> types)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var type in types)
+        {
+            var own = selection.ForEntryType(type.Key);
+            if (own.IncludesAll)
+            {
+                return null;
+            }
+            foreach (var key in own.Fields.Keys)
+            {
+                keys.Add(key);
+                foreach (var field in type.Fields.Where(f => f.Key == key || f.ReadKeys.Contains(key)))
+                {
+                    keys.UnionWith(field.ReadKeys);
+                }
+            }
+        }
+        return [.. keys.Order(StringComparer.Ordinal)];
     }
 
     /// <summary>
@@ -1155,10 +1182,14 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     private static JsonObject SnippetOf(DocumentHit hit, string marked, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields)
     {
         var snippet = SearchSnippets.ToJson(marked);
-        if (fields.TryGetValue(hit.Type, out var searchable) && searchable.Any(f => f.RichText) && JsonNode.Parse(hit.DocumentJson) is JsonObject document
-            && SearchSections.Find(document, searchable, snippet, hit.SnippetTags ?? []) is { } section)
+        if (fields.TryGetValue(hit.Type, out var searchable) && searchable.Any(f => f.RichText))
         {
-            snippet["section"] = section;
+            using var document = System.Text.Json.JsonDocument.Parse(hit.DocumentJson);
+            if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && SearchSections.Find(document.RootElement, searchable, snippet, hit.SnippetTags ?? []) is { } section)
+            {
+                snippet["section"] = section;
+            }
         }
         return snippet;
     }

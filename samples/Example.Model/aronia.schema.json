@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:d8f3beadf2238510ae609b383ab3f9a2f7b299cdb8b6013c3e664c13b14c2608",
+  "hash": "sha256:8c48d327faa9b7e007655caf3a61b598ccc06891577f0985962fc900a8aa80bc",
   "sites": [
     {
       "id": "main",
@@ -82,6 +82,7 @@
           "constraints": {},
           "builtIn": false,
           "components": ["quote"],
+          "searchable": "D",
           "label": "Text"
         },
         {

@@ -119,13 +119,24 @@ internal sealed class TreeWalk(SqliteDb db, TreeQuery query)
         var items = _items.ConvertAll(i => i with
         {
             Document = db.List(
-                $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc FROM {PreviewStack.Documents(query.Source)} d WHERE d.entry_id = $1 AND d.site_id = $2 AND d.locale = $3",
-                SqliteQueryStore.MapHit, Sql.Uuid(i.EntryId), Sql.Text(query.SiteId), Sql.Text(query.Locale)).FirstOrDefault(),
+                $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {(query.Fields is null ? "d.doc" : Cut)} FROM {PreviewStack.Documents(query.Source)} d " +
+                "WHERE d.entry_id = $1 AND d.site_id = $2 AND d.locale = $3",
+                SqliteQueryStore.MapHit, [Sql.Uuid(i.EntryId), Sql.Text(query.SiteId), Sql.Text(query.Locale), .. query.Fields is { } fields ? [Sql.TextArray(fields)] : Array.Empty<SqliteParameter>()]).FirstOrDefault(),
         });
         var version = db.List("SELECT version FROM tree_versions WHERE site_id = $1 AND locale = $2", r => r.GetInt64(0), Sql.Text(query.SiteId), Sql.Text(query.Locale))
             .FirstOrDefault().ToString(CultureInfo.InvariantCulture);
         return new TreePage(items, next, _stack is null ? version : version + "." + _stack.Version());
     }
+
+    /// <summary>
+    /// The document with only the fields in <c>$4</c> whole (<see cref="TreeQuery.Fields"/>): every other field's value is
+    /// <c>true</c> where it isn't null.
+    /// </summary>
+    private const string Cut = """
+        CASE WHEN json_type(d.doc, '$.fields') = 'object' THEN json_patch(d.doc, json_object('fields', (
+            SELECT json_group_object(f.key, json('true')) FROM json_each(d.doc, '$.fields') f
+            WHERE f.type <> 'null' AND f.key NOT IN (SELECT value FROM json_each($4))))) ELSE d.doc END
+        """;
 
     private TreePosition Position(Place? scan = null) =>
         new([.. _path.Select(p => p.Key)], [.. _path.Select(p => p.Id)], Inclusive: scan is not null, scan?.Key, scan?.Id);

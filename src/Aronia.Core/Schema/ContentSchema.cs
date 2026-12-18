@@ -406,6 +406,19 @@ public sealed class FieldSchema
         return false;
     }
 
+    /// <summary>The key <see cref="TryRead"/> finds the field's stored value under in <paramref name="stored"/>, or null when it has none.</summary>
+    internal string? StoredKey(JsonObject stored)
+    {
+        foreach (var key in ReadKeys)
+        {
+            if (stored.ContainsKey(key))
+            {
+                return key;
+            }
+        }
+        return null;
+    }
+
     /// <summary>The type or object that declares the field, for messages.</summary>
     public string Owner { get; }
 
@@ -757,6 +770,54 @@ public sealed class ContentTypeSchema : IFieldSet
             result[field.Key] = field.TryRead(stored, out var value)
                 ? field.UpgradeValue(value?.DeepClone())
                 : field.CreateDefault();
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// What <see cref="Upgrade"/> gives, taking the values out of <paramref name="stored"/> instead of copying them: for a reader
+    /// that parsed the stored values for this read and drops them after (a document can hold megabytes of rich text). A
+    /// value that more than one field reads, or that a computed value is kept from (<see cref="Computed"/>), is copied and
+    /// stays.
+    /// </summary>
+    internal JsonObject UpgradeTaking(JsonObject stored)
+    {
+        var keys = new string?[Fields.Count];
+        var reads = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < Fields.Count; i++)
+        {
+            if (Fields[i].StoredKey(stored) is { } key)
+            {
+                keys[i] = key;
+                reads[key] = reads.GetValueOrDefault(key) + 1;
+            }
+        }
+        foreach (var computed in Computed)
+        {
+            if (reads.ContainsKey(computed.Key))
+            {
+                reads[computed.Key]++;
+            }
+        }
+        var result = new JsonObject();
+        for (var i = 0; i < Fields.Count; i++)
+        {
+            var field = Fields[i];
+            if (keys[i] is not { } key)
+            {
+                result[field.Key] = field.CreateDefault();
+                continue;
+            }
+            var value = stored[key];
+            if (reads[key] == 1)
+            {
+                stored.Remove(key);
+                result[field.Key] = field.UpgradeValue(value);
+            }
+            else
+            {
+                result[field.Key] = field.UpgradeValue(value?.DeepClone());
+            }
         }
         return result;
     }
