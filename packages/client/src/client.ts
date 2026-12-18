@@ -555,6 +555,11 @@ export type PagedKind = "entries" | "search" | "routes" | "tree";
 
 export interface AroniaClient<S extends SchemaShape> {
   readonly q: QueryBuilder<S>;
+  /**
+   * The site queries use unless they name one: `site` from `createClient` or `forSite`, else the schema's only site;
+   * null on a schema with several sites (queries then name theirs, or go through `forSite`).
+   */
+  readonly siteId: SiteOf<S> | null;
   /** Sends a query. */
   run<T>(query: Query<T>, options?: RequestOptions): Promise<T>;
   /**
@@ -660,6 +665,13 @@ export interface AroniaClient<S extends SchemaShape> {
    * The engine filters what the read token's groups unlock down to the visitor's.
    */
   withVisitor(visitor: Visitor | null | undefined): AroniaClient<S>;
+  /**
+   * A client whose queries go to `site` unless they name one (docs/spec/07-frontend.md#which-site-and-locale): what a
+   * front end serving several sites reads a request with, once it knows the request's site. The framework adapters
+   * do it per request (the explicit `site`, the preview token's site, or the request's host name), so a page's own
+   * reads (menus, singletons, listings) go to its site. It keeps the token, visitor, stega and tag collector.
+   */
+  forSite(site: SiteOf<S>): AroniaClient<S>;
 }
 
 /**
@@ -789,7 +801,11 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
   const siteFor = (site: string | undefined): string => {
     const id = site ?? config.site;
     if (!id) {
-      throw new TypeError("No site: pass `site` to createClient or to the query, or pass the generated schema.");
+      throw new TypeError(
+        config.schema !== undefined && Object.keys(config.schema.sites).length > 1
+          ? "No site: the schema has several sites. Read through `cms.forSite(site)` (the framework adapters bind each request's client to its site), or pass `site` to createClient or to the query."
+          : "No site: pass `site` to createClient or to the query, or pass the generated schema.",
+      );
     }
     return id;
   };
@@ -1092,7 +1108,7 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
     }
   }
 
-  return {
+  const client: AroniaClient<S> = {
     q,
     run,
     resolve(path, options) {
@@ -1148,7 +1164,16 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
     withVisitor(visitor) {
       return makeClient<S>(config, inFlight, { ...scope, visitor: visitor !== undefined ? visitorHeader(visitor) : null }, sitesKept);
     },
+    siteId: config.site as SiteOf<S> | null,
+    forSite(site) {
+      if (typeof site !== "string" || site.length === 0) throw new TypeError("forSite needs a site id.");
+      if (config.schema !== undefined && !Object.hasOwn(config.schema.sites, site)) {
+        throw new TypeError(`No site '${site}' in the schema: its sites are ${Object.keys(config.schema.sites).join(", ")}.`);
+      }
+      return site === config.site ? client : makeClient<S>({ ...config, site }, inFlight, scope, sitesKept);
+    },
   };
+  return client;
 }
 
 /** Whether a GraphQL error response says the trusted document's id isn't registered. */
