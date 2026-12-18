@@ -90,6 +90,25 @@ public sealed class WebhookFieldRuleTests
         }
     }
 
+    /// <summary>Runs the sender until a request has reached each of <paramref name="paths"/>: an attempt that fails under load waits for its
+    /// retry, so the clock moves past the first backoff between runs.</summary>
+    private static async Task SendAsync(AroniaTestHost host, FakeReceiver receiver, params string[] paths)
+    {
+        var sender = host.Services.GetRequiredService<WebhookSender>();
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (true)
+        {
+            await sender.RunAsync(Ct);
+            if (paths.All(path => receiver.Requests.Any(r => r.Path == path)))
+            {
+                return;
+            }
+            Assert.True(DateTime.UtcNow < deadline, "the deliveries arrive");
+            host.Clock.Advance(TimeSpan.FromMinutes(1));
+            await Task.Delay(100, Ct);
+        }
+    }
+
     private static JsonObject Json(string text) => JsonNode.Parse(text)!.AsObject();
 
     private static JsonObject Content(string key) =>
@@ -204,9 +223,9 @@ public sealed class WebhookFieldRuleTests
             await Entries.CreateAndPublishAsync(host, Entries.Author("Kari").Also(a => a["fields"]!["portrait"] = asset));
             await BodiesAsync(host, host.Authoring, webhook, 1);
             await BodiesAsync(host, host.Authoring, whole, 1);
-            await host.Services.GetRequiredService<WebhookSender>().RunAsync(Ct);
+            await SendAsync(host, receiver, "/reader", "/whole");
 
-            JsonObject Sent(string path) => Json(receiver.Requests.Single(r => r.Path == "/" + path).Body)["data"]!["document"]!["body"]!["fields"]!["portrait"]!.AsObject();
+            JsonObject Sent(string path) => Json(receiver.Requests.Last(r => r.Path == "/" + path).Body)["data"]!["document"]!["body"]!["fields"]!["portrait"]!.AsObject();
             string[] file = ["url", "mediaType", "width", "height", "focalPoint", "presets"];
             var full = Sent("whole");
             Assert.Equal("A lake", (string?)full["alt"]);

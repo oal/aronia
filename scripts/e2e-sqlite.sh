@@ -294,9 +294,9 @@ writeFileSync(file, JSON.stringify(all, null, 1));
 console.log(pages);
 JS
   }
-  # move FROM-URL FROM-TOKEN FROM-FOLDER TO-URL TO-FOLDER TO-DATABASE: pulls FROM's content into a new site, and copies the files.
+  # move FROM-URL FROM-TOKEN TO-URL TO-FOLDER TO-DATABASE: pulls FROM's content into a new site, and asks it for every file while FROM is there.
   move() {
-    local from="$1" from_token="$2" from_folder="$3" to="$4" folder="$5" database="$6" step_file="$WORK/pull.json"
+    local from="$1" from_token="$2" to="$3" folder="$4" database="$5" step_file="$WORK/pull.json"
     mkdir -p "$folder"
     mapfile -t TARGET < <(site "$to" "$database" "$folder" Aronia__EnvironmentName=moved "Aronia__Sync__Sources__old__Url=$from" "Aronia__Sync__Sources__old__Token=$from_token" Aronia__Sync__Sources__old__AllowPrivateNetworks=true)
     TARGET_TOKEN="$(token "${TARGET[@]}")"
@@ -311,9 +311,11 @@ JS
       contents "$to" "$TARGET_TOKEN" "$WORK/to.json" >/dev/null 2>&1 && cmp -s "$WORK/from.json" "$WORK/to.json" && break
       sleep 1
     done
-    cp -r "$from_folder/blobs/." "$folder/blobs/"
+    # Every file falls through from the old site the first time it is asked for, and is kept. Copying the folder of uploads
+    # doesn't move them: the new site stores each file under a key of its own (#196).
+    files "$to"
   }
-  # The old host is stopped before a file is asked for, so nothing can be fetched from it.
+  # files URL: every image's file, and the article's hero, are served.
   files() {
     local id url
     for id in $(json '$.image.map(i => i.id).join(" ")' <"$WORK/to.json"); do
@@ -323,14 +325,14 @@ JS
     curl -fsS -o "$WORK/hero-moved.jpg" "$1$(curl -fsS "$1/api/query/v1/entries/$ARTICLE?select=hero" | json '$.fields.hero.url')" && cmp -s "$WORK/hero-moved.jpg" samples/seed/files/autumn-fjord.jpg || fail "the hero wasn't there after the move"
   }
   PG="Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=postgres;Database=aronia_e2e"
-  move "$CMS" "$TOKEN" "$WORK/data" "$OTHER" "$WORK/moved-postgres" "$PG"
+  move "$CMS" "$TOKEN" "$OTHER" "$WORK/moved-postgres" "$PG"
   OTHER_PID=$STARTED
   diff "$WORK/from.json" "$WORK/to.json" >"$WORK/move.diff" || { head -40 "$WORK/move.diff" >&2; fail "the site on Postgres differs"; }
   grep -q 'author@example.com' "$WORK/to.json" || fail "the personal data didn't come over"
   ok "$(cat "$WORK/pages") pages, the authors, tags and images answer the same on Postgres, the author's email too"
   stop "$CMS_PID"; CMS_PID=""
   files "$OTHER"
-  ok "with the folder of uploads copied, the files are served with the old host gone"
+  ok "with every file asked for once before, the files are served with the old host gone"
   [[ "$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TARGET_TOKEN" "$OTHER/api/authoring/v1/entries/$DRAFT")" == 404 ]] || fail "a draft came over (the documentation says it doesn't)"
   [[ "$(curl -fsS -H "Authorization: Bearer $TARGET_TOKEN" "$OTHER/api/authoring/v1/webhooks" | json '$.items.length')" == 0 ]] || fail "a webhook came over (the documentation says it doesn't)"
   [[ "$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "$OTHER/api/authoring/v1/meta")" == 401 ]] || fail "a token of the old site signs in"
@@ -340,7 +342,7 @@ JS
 
   step "And back to SQLite"
   POSTGRES_TOKEN="$TARGET_TOKEN"
-  move "$OTHER" "$POSTGRES_TOKEN" "$WORK/moved-postgres" "$CMS" "$WORK/moved-sqlite" "Data Source=$WORK/moved-sqlite/aronia.db"
+  move "$OTHER" "$POSTGRES_TOKEN" "$CMS" "$WORK/moved-sqlite" "Data Source=$WORK/moved-sqlite/aronia.db"
   CMS_PID=$STARTED
   diff "$WORK/from.json" "$WORK/to.json" >"$WORK/move.diff" || { head -40 "$WORK/move.diff" >&2; fail "the site back on SQLite differs"; }
   stop "$OTHER_PID"; OTHER_PID=""
