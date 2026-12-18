@@ -82,6 +82,22 @@ public sealed class SitePreviewTests
         Assert.False(created.ContainsKey("url"));
     }
 
+    /// <summary>A blank preview address is unset, as a blank origin is (a deploy's template can leave either empty): the origin's standard route.</summary>
+    [Fact]
+    public async Task A_blank_preview_address_is_unset()
+    {
+        await using var host = await StartAsync(new()
+        {
+            ["Aronia:Sites:main:Origin"] = "https://www.example.com",
+            ["Aronia:Sites:main:PreviewUrl"] = "  ",
+            ["Aronia:Sites:hosts:Locales:en:Origin"] = "https://en.example.net",
+            ["Aronia:Sites:hosts:Locales:en:PreviewUrl"] = " ",
+        });
+        var sites = (await host.Authoring.GetJson("sites")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("https://www.example.com" + Route, (string?)Site(sites, "main")["preview"]);
+        Assert.Equal("https://en.example.net" + Route, (string?)Site(sites, "hosts")["previews"]!["en"]);
+    }
+
     [Fact]
     public async Task The_sample_sites_label_and_its_translations_come_from_the_model()
     {

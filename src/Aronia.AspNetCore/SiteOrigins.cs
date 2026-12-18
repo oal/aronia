@@ -36,9 +36,9 @@ public sealed class AroniaSiteOptions
     /// Where the admin, MCP, the CLI and the assistant open a preview of the site: an origin (<c>https://preview.example.com</c>),
     /// to which the standard route <c>/__aronia/preview?path=/#token={token}</c> is added, or a URL with <c>{token}</c> where the
     /// preview token goes. Unset: the site's origin with the standard route; without an origin, the site has no preview. With a
-    /// host per locale, the default of every locale's (<see cref="AroniaSiteLocaleOptions.PreviewUrl"/>).
+    /// host per locale, the default of every locale's (<see cref="AroniaSiteLocaleOptions.PreviewUrl"/>). Empty or blank is unset.
     /// </summary>
-    public string? PreviewUrl { get; set; }
+    public string? PreviewUrl { get; set => field = string.IsNullOrWhiteSpace(value) ? null : value; }
 
     /// <summary>
     /// Per locale, for a site with a host per locale (<c>UrlStrategy.HostPerLocale</c>) only: each locale's origin and
@@ -61,9 +61,9 @@ public sealed class AroniaSiteLocaleOptions
 
     /// <summary>
     /// Where the locale is previewed, in place of the site's <see cref="AroniaSiteOptions.PreviewUrl"/>: an origin (the standard
-    /// route is added) or a URL with <c>{token}</c>. Unset: the site's, else the locale's origin with the standard route.
+    /// route is added) or a URL with <c>{token}</c>. Unset (empty or blank): the site's, else the locale's origin with the standard route.
     /// </summary>
-    public string? PreviewUrl { get; set; }
+    public string? PreviewUrl { get; set => field = string.IsNullOrWhiteSpace(value) ? null : value; }
 }
 
 /// <summary>
