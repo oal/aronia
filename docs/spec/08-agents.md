@@ -199,7 +199,9 @@ for a front end's deploy; from CI with a service client's access token in `ARONI
 (`graphql.listDocuments`, each checked against the schema served now). The CLI references no other Aronia assembly
 (the GraphQL schema writer is compiled in as source). M10-B added `sync pull --from <env> [--scrub] [--theirs]
 [--reset]` (calls the `--env` target's `sync.pull` until it is done: `<env>` names a source in that host's
-`Aronia:Sync:Sources`; prints what was written, the conflicts and, when it waits, the approval link), `sync push
+`Aronia:Sync:Sources`; prints what was written, the conflicts and, when it waits, the approval link; `--idempotency-key`
+gives each step a key derived from it, and a step that answers exactly as the previous one did stops with
+`syncStalled`), `sync push
 --to <env> [--theirs] [--reset]` (reads this environment's `sync.changes` from the cursor the target keeps,
 `sync.sources`, sends each page to the target's `sync.push`, uploads the files it lacks, then finishes: published in a
 development target, waiting for approval elsewhere), `sync files [--from <env>] [--limit <n>] [--dry-run]` (calls the

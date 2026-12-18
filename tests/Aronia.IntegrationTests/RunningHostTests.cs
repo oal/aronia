@@ -104,8 +104,17 @@ public sealed class RunningHostTests
     {
         await using var host = await StartAsync();
         var check = host.Services.GetServices<IHostedService>().OfType<BackgroundService>().Single(s => s.GetType().Name == "SchemaFollowService");
-        // SQLite storage has one process, and so nobody else who applies a model.
-        Assert.Equal(SqliteTestStorage.Selected, check.ExecuteTask!.IsCompleted);
+        // SQLite storage has one process, and so nobody else who applies a model: its follow service ends at once, which can
+        // take a moment under load. Postgres storage has one follow service running so another host can apply a model.
+        if (SqliteTestStorage.Selected)
+        {
+            await check.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            Assert.True(check.ExecuteTask.IsCompleted);
+        }
+        else
+        {
+            Assert.False(check.ExecuteTask!.IsCompleted);
+        }
     }
 
     [Fact]

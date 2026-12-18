@@ -197,6 +197,8 @@ public sealed class ToolSupportTests
             Assert.True(DateTime.UtcNow < deadline, "the reset's deliveries arrive");
             await dispatcher.RunAsync(ct);
             await sender.RunAsync(ct);
+            // A first attempt that failed under load waits for its retry, so the clock moves past the backoff between runs.
+            host.Clock.Advance(TimeSpan.FromMinutes(1));
             await Task.Delay(50, ct);
         }
         Assert.All(receiver.Requests, r => Assert.DoesNotContain(kari, r.Body, StringComparison.Ordinal));

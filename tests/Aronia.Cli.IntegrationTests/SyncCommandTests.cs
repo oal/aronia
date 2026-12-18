@@ -35,10 +35,17 @@ public sealed class SyncCommandTests
         {
             ["Aronia:Sync:Sources:old:Url"] = source.Address!.ToString(),
             ["Aronia:Sync:Sources:old:Token"] = token,
+            ["Aronia:Sync:PageSize"] = "5",
         });
         using var cli = new CliSession(target);
         await cli.LoginAsync();
-        (await cli.RunAsync("sync", "pull", "--from", "old")).Ok();
+        // Each step has a key of its own, so an idempotent pull still walks every page and publishes.
+        var pulled = (await cli.RunAsync("sync", "pull", "--from", "old", "--idempotency-key", "pull-1")).Ok();
+        Assert.Equal("published", (string?)pulled.Data!["step"]);
+        Assert.True((int)pulled.Data!["written"]! > 5, pulled.Out);
+        var replayed = (await cli.RunAsync("sync", "pull", "--from", "old", "--idempotency-key", "pull-1")).Ok();
+        Assert.True(JsonNode.DeepEquals(pulled.Data, replayed.Data), $"{pulled.Data}\n{replayed.Data}");
+        Assert.Equal("upToDate", (string?)(await cli.RunAsync("sync", "pull", "--from", "old")).Ok().Data!["step"]);
 
         var unknown = await cli.RunAsync("sync", "files", "--from", "olf");
         Assert.NotEqual(0, unknown.Exit);
