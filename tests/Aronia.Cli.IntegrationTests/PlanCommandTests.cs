@@ -55,6 +55,29 @@ public sealed class PlanCommandTests
     }
 
     [Fact]
+    public async Task On_a_terminal_a_seed_that_changes_nothing_asks_nothing_and_runs_once()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        cli.Interactive = true;
+        cli.Input = "y\n";
+        var first = (await cli.RunAsync("seed")).Ok();
+        Assert.Contains("Go ahead? [y/N]", first.Error, StringComparison.Ordinal);
+        Assert.Contains("published", first.Out, StringComparison.Ordinal);
+
+        // Nothing drifted: the dry run is the answer, with no question and no second run.
+        var changesets = await host.ExecuteAsync(new Operations.Changesets.ListChangesets { Limit = 100 });
+        cli.Input = "";
+        var again = (await cli.RunAsync("seed")).Ok();
+        Assert.DoesNotContain("Go ahead?", again.Error, StringComparison.Ordinal);
+        Assert.Contains("plans.apply: nothing to change.", again.Error, StringComparison.Ordinal);
+        Assert.Contains("changeset (none)", again.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("dry run", again.Out + again.Error, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(changesets.Items.Count, (await host.ExecuteAsync(new Operations.Changesets.ListChangesets { Limit = 100 })).Items.Count);
+    }
+
+    [Fact]
     public async Task No_publish_keeps_the_seed_plans_changeset_open_where_publishing_needs_an_approval()
     {
         // #4 of the v1 stress tests' open findings: a plan with publish: true can't run where publishing needs a person's

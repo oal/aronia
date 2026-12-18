@@ -267,7 +267,9 @@ The rule: a confirmation is not a boundary.
 As built (M5-B), the CLI's side: a command whose operation publishes, deletes or acts outside Aronia (its effect, or
 `destructive`), or one the server answers with `needs_confirmation`, runs its dry run first. On a terminal, run by a
 person, it shows the dry run and asks `Go ahead? [y/N]`, then sends the dry run's token; a plan that publishes is
-asked about the same way (or, when it is too large to dry-run, without a preview). Elsewhere (piped, `--json`, or an
+asked about the same way (or, when it is too large to dry-run, without a preview), unless its dry run changes nothing (every
+step `unchanged`, no changeset left): then the CLI says `plans.apply: nothing to change.`, prints that result and neither asks
+nor runs the plan again. Elsewhere (piped, `--json`, or an
 agent) it stops with exit code 6 and a `needs_confirmation`/`confirmTokenRequired` problem whose `details` carry the
 `dryRun` result and the `confirmToken`, and whose `fix` is the same command line with `--confirm <token>` (started the
 way the CLI was, `dotnet aronia cs publish … --confirm …` in a template project); when the

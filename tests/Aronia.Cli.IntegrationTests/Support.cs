@@ -115,6 +115,9 @@ internal sealed class CliSession : IDisposable
 
     public string Input { get; set; } = "";
 
+    /// <summary>Whether the CLI runs as if a person were at a terminal: text output, and questions read from <see cref="Input"/>.</summary>
+    public bool Interactive { get; set; }
+
     /// <summary>The browser the CLI opens for a browser sign-in (null: the CLI's own, which tests never want).</summary>
     public Func<string, bool> Browser { get; set; } = _ => false;
 
@@ -153,8 +156,8 @@ internal sealed class CliSession : IDisposable
     {
         Out = stdout,
         Error = stderr,
-        IsTerminal = false,
-        IsInteractive = false,
+        IsTerminal = Interactive,
+        IsInteractive = Interactive,
         In = new StringReader(Input),
         WorkingDirectory = WorkingDirectory,
         CreateHttpHandler = _host.CreateHandler,
