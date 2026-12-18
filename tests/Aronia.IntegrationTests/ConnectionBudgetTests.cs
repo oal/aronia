@@ -49,11 +49,11 @@ public sealed class ConnectionBudgetTests
         var connections = status["connections"]!;
         Assert.Equal(15, (int)connections["operations"]!);
         Assert.Equal(50, (int)connections["reads"]!);
-        Assert.Equal(1, (int)connections["other"]!);
+        Assert.Equal(1 + PostgresStorageOptions.ClaimConnections, (int)connections["other"]!);
         var max = (int)connections["serverMax"]!;
         var reserved = (int)connections["reserved"]!;
         Assert.True(max > 0 && reserved >= 0);
-        Assert.Equal(66 > max - reserved, (bool)connections["exceeds"]!);
+        Assert.Equal(66 + PostgresStorageOptions.ClaimConnections > max - reserved, (bool)connections["exceeds"]!);
 
         // A budget the server can't take is reported, and startup logs a warning.
         await using var storage = new PostgresStorage(new PostgresStorageOptions { ConnectionString = host.ConnectionString, MaxConnections = max * 2 });
@@ -63,6 +63,41 @@ public sealed class ConnectionBudgetTests
         var initializer = new AroniaInitializer(storage, host.Services.GetRequiredService<Aronia.Operations.OperationExecutor>(), logs);
         await initializer.InitializeAsync(TestContext.Current.CancellationToken);
         Assert.Contains(logs.Warnings, w => w.Contains($"more than the database's max_connections ({max})", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Consumers_holding_their_claims_leave_the_operations_pool_to_their_writes_and_to_editors()
+    {
+        // #182: with a budget of 10, operations get 2 connections. Two consumers working through a batch each held one of
+        // them for their claim, and their writes (and an editor's save) waited for a third until the pool timed out.
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres' connection pools; SQLite has one connection and one writer.");
+        await using var host = await Hosts.StartAsync();
+        await using var storage = new PostgresStorage(new PostgresStorageOptions { ConnectionString = host.ConnectionString, MaxConnections = 10 });
+        Assert.Equal((2, 8), PostgresStorageOptions.ConnectionSplit(10));
+        var ct = TestContext.Current.CancellationToken;
+
+        var claims = new List<Aronia.Events.IEventBatch>();
+        foreach (var consumer in new[] { "test:a", "test:b", "test:c" })
+        {
+            claims.Add((await storage.EventLog.ClaimAsync(consumer, 10, ct))!);
+        }
+        try
+        {
+            using var soon = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            soon.CancelAfter(TimeSpan.FromSeconds(5));
+            // Two operations at once, as a consumer's write beside an editor's save: both get a connection while the claims are held.
+            var first = storage.EventLog.GetCursorAsync("test:a", soon.Token).AsTask();
+            var second = storage.EventLog.GetCursorAsync("test:b", soon.Token).AsTask();
+            await Task.WhenAll(first, second);
+            Assert.NotNull(await first);
+        }
+        finally
+        {
+            foreach (var claim in claims)
+            {
+                await claim.DisposeAsync();
+            }
+        }
     }
 
     private sealed class ListLogger : ILogger<AroniaInitializer>
