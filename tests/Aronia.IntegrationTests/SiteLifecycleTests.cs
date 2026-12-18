@@ -399,4 +399,25 @@ public sealed class SiteLifecycleTests
 
         (await host.Authoring.GetJson("changesets?site=nowhere")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
     }
+
+    /// <summary>
+    /// A checkpoint of a changeset's draft is history, not something the changeset leaves: once the entry is taken out of
+    /// the changeset, the checkpoint (which stays) doesn't make it touch the entry's site.
+    /// </summary>
+    [Fact]
+    public async Task A_checkpoint_left_by_an_entry_taken_out_of_a_changeset_does_not_tie_it_to_the_site()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, root) = await Entries.DocsRootAsync(host);
+        var changeset = await Cs.CreateAsync(host, "Docs, then not");
+        (await Cs.PatchAsync(host, root, changeset, new JsonObject { ["heading"] = "Docs, edited" }, locale: "en")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{root}/checkpoints", new JsonObject { ["locale"] = "en", ["changeset"] = changeset })).Expect(HttpStatusCode.Created);
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE changeset_id = $1 AND kind = 'checkpoint'", Guid.Parse(changeset)));
+
+        (await host.Authoring.PostConfirmed($"changesets/{changeset}/entries/{root}/remove", new JsonObject())).Expect(HttpStatusCode.OK);
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE changeset_id = $1 AND kind = 'checkpoint'", Guid.Parse(changeset)));
+        var listed = (await host.Authoring.GetJson("changesets?site=docs")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.DoesNotContain(listed, i => (string?)i!["id"] == changeset);
+        Assert.Empty((await Cs.GetAsync(host, changeset))["sites"]!.AsArray());
+    }
 }

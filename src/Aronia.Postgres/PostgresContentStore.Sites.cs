@@ -135,7 +135,7 @@ internal sealed partial class PostgresContentStore
             SELECT DISTINCT t.changeset_id, e.site_id FROM (
                 SELECT changeset_id, entry_id FROM drafts WHERE changeset_id = ANY ($1)
                 UNION SELECT changeset_id, entry_id FROM changes WHERE changeset_id = ANY ($1)
-                UNION SELECT changeset_id, entry_id FROM versions WHERE changeset_id = ANY ($1)
+                UNION SELECT changeset_id, entry_id FROM versions WHERE changeset_id = ANY ($1) AND kind = 'published'
             ) t JOIN entries e ON e.id = t.entry_id
             WHERE e.site_id IS NOT NULL
             ORDER BY 1, 2
