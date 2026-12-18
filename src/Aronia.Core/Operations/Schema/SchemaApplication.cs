@@ -382,6 +382,8 @@ internal static class SchemaApplication
             {
                 // A pattern can name a mount anew (its settings' field renamed) without a live page below it to bring the mount along.
                 await Routing.SyncAnchorsAsync(ctx, [.. ctx.Schema.Sites.Select(s => s.Id)], [], [], ct).ConfigureAwait(false);
+                // And one it names anew leaves nothing under the earlier key, published or in a layer (#191).
+                await Routing.PruneMountsAsync(ctx, ct).ConfigureAwait(false);
             }
             // A drafted page's route reads other entries' documents and routes (a mount's settings and page, a category's
             // slug), so drafts are projected once everything published is in place, and pages after what they hang off.

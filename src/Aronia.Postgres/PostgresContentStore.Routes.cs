@@ -1146,6 +1146,9 @@ internal sealed partial class PostgresContentStore
         }
     }
 
+    public async ValueTask DeleteLayerMountsExceptAsync(IReadOnlyCollection<string> keys, CancellationToken ct) =>
+        await WriteAsync("DELETE FROM draft_routes WHERE kind = 'mount' AND NOT (anchor_key = ANY($1))", ct, Sql.TextArray(keys)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<(Guid Layer, string Site)>> GetMountLayersAsync(IReadOnlyCollection<Guid> pageIds, CancellationToken ct) =>
         await ListAsync("SELECT DISTINCT layer_id, site_id FROM draft_routes WHERE entry_id = ANY($1) AND kind = 'mount' ORDER BY layer_id, site_id",
             r => (r.GetGuid(0), r.GetString(1)), ct, Sql.UuidArray(pageIds)).ConfigureAwait(false);
@@ -1170,8 +1173,10 @@ internal sealed partial class PostgresContentStore
     public async ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken ct) =>
         parentIds.Count == 0
             ? []
-            : await ListAsync("SELECT DISTINCT entry_id FROM draft_documents WHERE doc -> 'sys' ->> 'parent' = ANY($1::text[]) ORDER BY entry_id",
-                r => r.GetGuid(0), ct, Sql.UuidArray(parentIds)).ConfigureAwait(false);
+            : await ListAsync(DraftedChildrenSql, r => r.GetGuid(0), ct, Sql.UuidArray(parentIds)).ConfigureAwait(false);
+
+    /// <summary>The pages drafted under some parents in any layer, through <c>draft_documents_parent</c>.</summary>
+    internal const string DraftedChildrenSql = "SELECT DISTINCT entry_id FROM draft_documents WHERE doc -> 'sys' ->> 'parent' = ANY($1::text[]) ORDER BY entry_id";
 
     public async ValueTask<IReadOnlyList<Guid>> GetDraftedEntriesAsync(Guid? layerId, IReadOnlyCollection<string> types, CancellationToken ct) =>
         await ListAsync("SELECT DISTINCT entry_id FROM draft_documents WHERE ($1::uuid IS NULL OR layer_id = $1) AND type = ANY($2) AND NOT tombstone ORDER BY entry_id",
