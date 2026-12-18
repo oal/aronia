@@ -251,6 +251,15 @@ public sealed class OperationContext
     internal void RecordChangesetWrite(Guid changesetId, bool approved) =>
         _writtenChangesets[changesetId] = approved || _writtenChangesets.GetValueOrDefault(changesetId);
 
+    /// <summary>
+    /// Changesets a write of this operation locked for sharing (<see cref="Changesets.WriteTargets.ResolveAsync"/>), found
+    /// writable and noted (<see cref="RecordChangesetWrite"/>), as it read them: the lock is held to the end of the
+    /// transaction, so later writes into one (a plan's steps) neither lock nor read it again. Not an approved changeset,
+    /// whose lock each write takes exclusively; and an exclusive lock (<see cref="Changesets.ChangesetRules.LockAsync"/>),
+    /// which comes before any change to the row, drops it.
+    /// </summary>
+    internal Dictionary<Guid, Storage.ChangesetRow> WritableChangesets { get; } = [];
+
     private readonly HashSet<Guid> _changedChangesets = [];
 
     /// <summary>The changesets whose content this operation changed without writing to them (a rebase, a schema rewrite).</summary>

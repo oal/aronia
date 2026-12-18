@@ -74,6 +74,11 @@ internal static class ChangesetRules
     public static async ValueTask<ChangesetRow> LockAsync(OperationContext ctx, Guid id, bool exclusive, CancellationToken ct)
     {
         EnsureWithin(ctx.Actor, id);
+        if (exclusive)
+        {
+            // Whoever locks it exclusively changes its row: later writes read it again.
+            ctx.WritableChangesets.Remove(id);
+        }
         return Observed(ctx, await ctx.Content.LockChangesetAsync(id, exclusive, ct).ConfigureAwait(false)
             ?? throw Fail.NotFound(NotFoundReason.Changeset, $"There is no changeset '{id}'.", "List changesets with changesets.list."));
     }
@@ -259,7 +264,8 @@ internal static class ChangesetRules
     {
         if (entry is { } id)
         {
-            await ctx.Content.LockEntryAsync(id, ct).ConfigureAwait(false);
+            // The lock alone: the caller loads the entry (a lock the transaction holds already is taken without a statement).
+            await ctx.Content.LockEntriesAsync([id], ct).ConfigureAwait(false);
         }
     }
 
@@ -344,11 +350,23 @@ internal static class WriteTargets
         ChangesetRules.EnsureWithin(ctx.Actor, changeset);
         if (changeset is { } id)
         {
+            if (writes && ctx.WritableChangesets.TryGetValue(id, out var ready))
+            {
+                // An earlier write of this operation locked it for sharing (held to the end of the transaction), found it
+                // writable and noted the write: a plan's later steps, say.
+                await LockAsync(ctx, entry, ct).ConfigureAwait(false);
+                return new ResolvedTarget(ready);
+            }
             var row = await ChangesetRules.LockAsync(ctx, id, exclusive: false, ct).ConfigureAwait(false);
             ChangesetRules.EnsureWritable(row);
             if (writes)
             {
                 row = await ChangesetRules.ForWriteAsync(ctx, row, ct).ConfigureAwait(false);
+                if (row.State != ChangesetStates.Approved)
+                {
+                    // An approved changeset's lock is taken exclusively for each write, which drops its approval.
+                    ctx.WritableChangesets[id] = row;
+                }
             }
             await LockAsync(ctx, entry, ct).ConfigureAwait(false);
             return new ResolvedTarget(row);
@@ -383,7 +401,8 @@ internal static class WriteTargets
     {
         if (entry is { } id)
         {
-            await ctx.Content.LockEntryAsync(id, ct).ConfigureAwait(false);
+            // The lock alone: the caller loads the entry (a lock the transaction holds already is taken without a statement).
+            await ctx.Content.LockEntriesAsync([id], ct).ConfigureAwait(false);
         }
     }
 
