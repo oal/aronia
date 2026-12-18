@@ -166,9 +166,10 @@ internal static class ChangesetPublishing
     /// <param name="rerouted">
     /// The change is a schema plan recomputing the routes of these types and sites. The state without it isn't what the
     /// changeset was valid in: its own pages' patterns and the prefixes are the new ones there already. Every other change
-    /// keeps a scheduled changeset's paths free, so a taken one is the plan's doing; and a page whose routes the plan
-    /// recomputes that fails planning them (a path reserved, a value its new pattern needs) fails by the plan. A route that
-    /// fails for a page the plan doesn't reroute (one at an address reserved since it was scheduled) is the old test's.
+    /// keeps a scheduled changeset's paths free, so a taken one is the plan's doing; and a route the plan moves that fails
+    /// (a path reserved, a value its new pattern needs) fails by the plan (<see cref="Rerouted.Covers"/>). Any other failure
+    /// gets the usual test: a page of a type the plan doesn't reroute, or in a rerouted site whose route doesn't move (one at
+    /// an address reserved since it was scheduled, while only the site's fallback mode changes).
     /// </param>
     public static async ValueTask GuardScheduledAsync(OperationContext ctx, IEnumerable<ChangesetRow> scheduled, FutureState with, FutureState without, CancellationToken ct,
         Rerouted? rerouted = null)
@@ -191,8 +192,8 @@ internal static class ChangesetPublishing
 
     /// <summary>
     /// What a schema plan's new routes move: the types whose pattern it changes (every route of their pages), the sites'
-    /// locales whose path prefix it changes (canonical routes there), and the sites whose fallback routes it may change
-    /// (their fallback mode or chains, or a prefix).
+    /// locales whose address it changes (canonical routes there: a path prefix, or a host name to or from a host per
+    /// locale), and the sites whose fallback routes it may change (their fallback mode or chains, or a locale's address).
     /// </summary>
     public sealed record Rerouted(IReadOnlySet<string> Types, IReadOnlySet<(string Site, string Locale)> Prefixes, IReadOnlySet<string> Fallbacks)
     {
@@ -218,7 +219,10 @@ internal static class ChangesetPublishing
                     continue;
                 }
                 var before = applied?.FindSite(id);
-                foreach (var locale in site.Locales.Where(l => before is null || before.PathPrefix(l) != site.PathPrefix(l)))
+                // A host per locale keeps the default locale's prefix (none) but puts its pages on the locale's own host name.
+                var hosts = before is not null && before.UrlStrategy != site.UrlStrategy &&
+                    (before.UrlStrategy == UrlStrategy.HostPerLocale || site.UrlStrategy == UrlStrategy.HostPerLocale);
+                foreach (var locale in site.Locales.Where(l => before is null || hosts || before.PathPrefix(l) != site.PathPrefix(l)))
                 {
                     prefixes.Add((id, locale));
                 }

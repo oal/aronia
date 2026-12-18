@@ -295,6 +295,56 @@ public sealed class ReservedAddressTests
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.schema_revisions"));
     }
 
+    /// <summary>
+    /// A host per locale keeps the default locale's prefix (empty) but puts its pages on the locale's own host name.
+    /// Where that is the CMS's, the scheduled page at <c>/admin</c> moves onto a reserved address by the plan.
+    /// </summary>
+    [Fact]
+    public async Task A_host_per_locale_that_puts_the_default_locale_on_the_cms_host_name_is_refused()
+    {
+        EditedModel.Use(Site("docs", "urlStrategy", "localePrefixExceptDefault"));
+        var perLocale = false;
+        await using var host = await AroniaTestHost.StartAsync<EditedModel>(cms =>
+        {
+            cms.AddSite<MainSite>();
+            if (perLocale) { cms.AddSite<DocsPerLocale>(); } else { cms.AddSite<DocsExceptDefault>(); }
+        }, configuration: Apart);
+        var root = await Routes.PageAsync(host, "home", site: "docs");
+        Assert.Equal("/", (string?)(await host.Authoring.GetJson($"entries/{root}")).Expect(HttpStatusCode.OK).Json["sys"]!["url"]);
+        var cs = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, Entries.LandingPage("admin", parent: root).With("site", "docs").With("changeset", cs));
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+
+        EditedModel.Use(Site("docs", "urlStrategy", "hostPerLocale"));
+        perLocale = true;
+        AroniaTestHost? newer = null;
+        var started = await Record.ExceptionAsync(async () => newer = await host.StartReplicaAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Sites:docs:Origin"] = null,
+            ["Aronia:Sites:docs:Locales:en:Origin"] = "https://cms.example.com",
+            ["Aronia:Sites:docs:Locales:nb:Origin"] = "https://nb.docs.example.com",
+        }));
+        if (newer is not null)
+        {
+            await using var _ = newer;
+            var validation = (await newer.Authoring.PostJson($"changesets/{cs}/validate")).Expect(HttpStatusCode.OK).Json;
+            Assert.Fail($"the plan applied (revisions: {await Database.ScalarAsync(newer, "SELECT count(*) FROM aronia.schema_revisions")}); the scheduled changeset now validates as: {validation.ToJsonString()}");
+        }
+        var refused = Assert.IsType<ProblemException>(Assert.IsType<AroniaStartupException>(started).InnerException);
+        Assert.Contains(refused.Problem.Errors, e => e.Code == "addressReserved");
+        Assert.Equal("breaksScheduled", refused.Problem.Reason);
+    }
+
+    private sealed class DocsExceptDefault : ISite
+    {
+        public static SiteDefinition Definition { get; } = new("docs", ["en", "nb"], UrlStrategy.LocalePrefixExceptDefault);
+    }
+
+    private sealed class DocsPerLocale : ISite
+    {
+        public static SiteDefinition Definition { get; } = new("docs", ["en", "nb"], UrlStrategy.HostPerLocale);
+    }
+
     [Fact]
     public async Task Pages_below_an_anchor_are_found_by_their_first_segment()
     {
