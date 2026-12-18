@@ -7,7 +7,7 @@ import type { TrustedDocuments } from "@aronia-cms/client";
 /** Each named query's trusted document: its id (the SHA-256 of its text) and its text. */
 export const documents = {
   "ArticleDetails": {
-    id: "7693ad12e79674edd8adce8a0e4d0155314d8f1ca46a4b28008cbbd98c1208d7",
-    query: "query ArticleDetails($id: ID!, $locale: String) {\n      entry(id: $id, locale: $locale) {\n        __typename\n        ... on Article {\n          author {\n            ...AuthorCard\n          }\n          tags {\n            id\n            label\n          }\n        }\n      }\n    }\n\nfragment AuthorCard on Author {\n    name\n    bio\n  }",
+    id: "3de6da56e94553f81d31805a2fd52947e6c056610932e230fcd719ce7352a417",
+    query: "query ArticleDetails($id: ID!, $site: String, $locale: String) {\n      entry(id: $id, site: $site, locale: $locale) {\n        __typename\n        ... on Article {\n          author {\n            ...AuthorCard\n          }\n          tags {\n            id\n            label\n          }\n        }\n      }\n    }\n\nfragment AuthorCard on Author {\n    name\n    bio\n  }",
   },
 } as const satisfies TrustedDocuments;

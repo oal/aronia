@@ -583,3 +583,146 @@ steps:
         title: Våren 2027 for forhandlere
         description: En første titt på vårkolleksjonen 2027 fra Halvard, for forhandlere.
         noIndex: true
+
+  # The second site: the help centre (docs), on a host name of its own, in English and Norwegian. Its tree: a front page, a care section
+  # with two guides below it, and a guide of its own. The guides' authors and tags are the shared entries above.
+  - create: landingPage
+    key: help-home
+    site: docs
+    locale: en
+    fields:
+      slug: home
+      heading: Halvard Help
+      summary: How to look after your gear, and how to get it mended.
+      body: { $markdown: "@texts/help-home.md" }
+  - set: { $key: help-home }
+    locale: nb
+    fields:
+      slug: home
+      heading: Halvard Hjelp
+      summary: Slik tar du vare på utstyret ditt, og slik får du det reparert.
+      body: { $markdown: "@texts/help-home.nb.md" }
+  - create: landingPage
+    key: care
+    site: docs
+    parent: { $key: help-home }
+    locale: en
+    fields:
+      slug: care
+      heading: Care and repair
+      summary: Washing, reproofing and the small repairs you can do yourself.
+      body: { $markdown: "Most of our gear lasts longer than you think, if you wash it the right way and fix small damage early." }
+  - set: { $key: care }
+    locale: nb
+    fields:
+      slug: stell
+      heading: Stell og vedlikehold
+      summary: Vask, impregnering og små reparasjoner du kan gjøre selv.
+      body: { $markdown: "Det meste av utstyret vårt varer lenger enn du tror, om du vasker det riktig og fikser små skader tidlig." }
+  - create: docPage
+    key: wash-shells
+    site: docs
+    parent: { $key: care }
+    locale: en
+    fields:
+      slug: washing-shells
+      heading: Washing and reproofing shell jackets
+      summary: A dirty shell can't let moisture out. Wash it, and reproof it when water no longer beads on the surface.
+      body: { $markdown: "@texts/wash-shells.md" }
+      author: { $key: ingrid }
+      tags:
+        - { $key: hiking }
+  - set: { $key: wash-shells }
+    locale: nb
+    fields:
+      slug: vask-skalljakker
+      heading: Vask og impregnering av skalljakker
+      summary: En skitten skalljakke slipper ikke ut fukt. Vask den, og gi den ny impregnering når vannet ikke lenger preller av.
+      body: { $markdown: "@texts/wash-shells.nb.md" }
+  - create: docPage
+    key: mend-zips
+    site: docs
+    parent: { $key: care }
+    locale: en
+    fields:
+      slug: zips
+      heading: When a zip gives up
+      summary: A zip that opens behind the slider can often be saved with a pair of pliers.
+      body: { $markdown: "@texts/mend-zips.md" }
+      author: { $key: sunniva }
+  - set: { $key: mend-zips }
+    locale: nb
+    fields:
+      slug: glidelaaser
+      heading: Når glidelåsen svikter
+      summary: En glidelås som går opp bak glideren kan ofte reddes med en tang.
+      body: { $markdown: "@texts/mend-zips.nb.md" }
+  - create: docPage
+    key: pitch-tent
+    site: docs
+    parent: { $key: help-home }
+    locale: en
+    fields:
+      slug: pitching-skjold-2
+      heading: Pitching the Skjold 2
+      summary: From the bag to a taut tent in five minutes, in wind too.
+      body: { $markdown: "@texts/pitch-tent.md" }
+      author: { $key: tor }
+      tags:
+        - { $key: camping }
+        - { $key: field-tests }
+  - set: { $key: pitch-tent }
+    locale: nb
+    fields:
+      slug: sla-opp-skjold-2
+      heading: Slik slår du opp Skjold 2
+      summary: Fra pakken til et stramt telt på fem minutter, også i vind.
+      body: { $markdown: "@texts/pitch-tent.nb.md" }
+
+  # The help centre's menus (the same built-in type, one per key in each site) and an old address of its own.
+  - create: menu
+    key: help-main-menu
+    site: docs
+    locale: en
+    fields:
+      key: main
+      items:
+        - { type: menuItem, key: care, fields: { label: Care, link: { kind: internal, ref: { $key: care } } } }
+        - { type: menuItem, key: tent, fields: { label: Tents, link: { kind: internal, ref: { $key: pitch-tent } } } }
+  - set: { $key: help-main-menu }
+    locale: nb
+    fields:
+      items:
+        - { type: menuItem, key: care, fields: { label: Stell, link: { kind: internal, ref: { $key: care } } } }
+        - { type: menuItem, key: tent, fields: { label: Telt, link: { kind: internal, ref: { $key: pitch-tent } } } }
+  - create: menu
+    key: help-footer-menu
+    site: docs
+    locale: en
+    fields:
+      key: footer
+      items:
+        - type: menuItem
+          key: guides
+          fields:
+            label: Guides
+            items:
+              - { type: menuItem, key: shells, fields: { label: Shell jackets, link: { kind: internal, ref: { $key: wash-shells } } } }
+              - { type: menuItem, key: zips, fields: { label: Zips, link: { kind: internal, ref: { $key: mend-zips } } } }
+  - set: { $key: help-footer-menu }
+    locale: nb
+    fields:
+      items:
+        - type: menuItem
+          key: guides
+          fields:
+            label: Veiledninger
+            items:
+              - { type: menuItem, key: shells, fields: { label: Skalljakker, link: { kind: internal, ref: { $key: wash-shells } } } }
+              - { type: menuItem, key: zips, fields: { label: Glidelåser, link: { kind: internal, ref: { $key: mend-zips } } } }
+  - create: redirect
+    key: help-old-washing
+    site: docs
+    fields:
+      from: /vask
+      to: { kind: internal, ref: { $key: wash-shells } }

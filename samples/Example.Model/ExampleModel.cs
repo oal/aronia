@@ -15,3 +15,12 @@ public sealed partial class ExampleModel : IContentModel;
 /// </summary>
 [Site("main", "en", "nb", UrlStrategy = UrlStrategy.LocalePrefixExceptDefault), Display("Example")]
 public sealed partial class MainSite : ISite;
+
+/// <summary>
+/// The second site: the help centre, guides to looking after the gear, on a host name of its own
+/// (<c>Aronia:Sites:docs:Origin</c>), with its own tree, menus and redirects and the same locales and URLs as the main
+/// site ("/care", "/nb/stell"). Its guides (<see cref="DocPage"/>) belong to it alone; the authors and tags are the
+/// shared entries the main site's articles use too.
+/// </summary>
+[Site("docs", "en", "nb", UrlStrategy = UrlStrategy.LocalePrefixExceptDefault), Display("Docs")]
+public sealed partial class DocsSite : ISite;
