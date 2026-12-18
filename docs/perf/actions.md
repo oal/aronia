@@ -60,6 +60,10 @@ links, some Norwegian, and two photographs. `--size large` adds 5 000 pages.
 runs of the same code (the host is one core that also compiles and collects), and say nothing across machines: run both sides twice before believing one. With more cores than one, allocations come from a
 round of their own: .NET's counter loses some when it changes its number of heaps.
 
+An action with a step before each call (`publish 50 pages`, `editor: publish`, `image: first rendering`) waits for what that step started in the
+background before it measures. The baseline below came before that, and counted some of the step's work in those three: compare them with
+runs from after it only roughly.
+
 ## The baseline
 
 2026-12-17, commit `0363b709`, on a Ryzen 9 9950X: a processor far faster than a small server's, so the times are a floor. p50 of three rounds.
