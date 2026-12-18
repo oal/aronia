@@ -8,6 +8,7 @@ import type { AdminConfig } from "./config.js";
 import { I18nProvider, isUiLanguage, type UiLanguage } from "./i18n/i18n.js";
 import { pickLanguage } from "./i18n/language.js";
 import { FINISHED_STATES, readWorkingIn, writeWorkingIn } from "./model/workingIn.js";
+import { previewTemplateOf } from "./model/site.js";
 import type { Session, SessionToken } from "./session.js";
 
 /** What every page uses: the session, the Authoring API client and the host's configuration. */
@@ -150,6 +151,21 @@ function SiteProvider({ children }: { children: ReactNode }) {
 
 export function useSite(): SiteChoice {
   return useContext(SiteContext);
+}
+
+/** Whether any site has a preview address here (before the page to preview, and with it the site, is known). */
+export function useAnyPreview(): boolean {
+  const { sites } = useSite();
+  return sites.some((s) => previewTemplateOf(s, null) !== null || Object.keys(s.previews ?? {}).length > 0);
+}
+
+/**
+ * Where a site is previewed (sites.list's `preview`, a locale's own with a host per locale): a URL with `{token}`, or null
+ * when the site has none here. Without a site, the chosen one's.
+ */
+export function usePreviewTemplate(site: string | null = null, locale: string | null = null): string | null {
+  const { sites, site: chosen } = useSite();
+  return previewTemplateOf(sites.find((s) => s.id === (site ?? chosen)), locale);
 }
 
 /** An open form's check before the tab's edits go elsewhere: resolves whether the switch may go ahead. */

@@ -21,3 +21,18 @@ export function originOf(site: { readonly origin: string | null; readonly origin
 export function siteLabel(site: { readonly id: string; readonly origin: string | null }): string {
   return site.origin !== null ? hostOf(site.origin) : site.id;
 }
+
+/**
+ * Where a site (a locale of it, with a host per locale) is previewed, as sites.list gives it: a URL with `{token}` where the
+ * preview token goes, or null when the site has no preview here. A template that is a path alone is the standard route of a
+ * site the host renders on the CMS's own address: it opens where the admin is.
+ */
+export function previewTemplateOf(
+  site: { readonly preview?: string | null; readonly previews?: { readonly [locale: string]: string } } | undefined,
+  locale: string | null,
+  here: string = globalThis.location?.origin ?? "",
+): string | null {
+  const template = (locale !== null ? site?.previews?.[locale] : undefined) ?? site?.preview ?? null;
+  if (template === null || !template.includes("{token}")) return null;
+  return template.startsWith("/") ? here + template : template;
+}

@@ -156,6 +156,10 @@ function json(status: number, body: Json, headers: { [name: string]: string } = 
 }
 
 export interface RenderOptions {
+  /**
+   * The preview address every site has where the host's sites.list doesn't give one (the host's
+   * Aronia:Sites:{site}:PreviewUrl): the test's or story's preview site. Default none.
+   */
   previewUrl?: string | null;
   /** The browser's languages (default `en-US`). */
   browserLanguages?: readonly string[];
@@ -170,15 +174,28 @@ export type FakeHost = ReturnType<typeof fakeHost>;
 /** The admin's services (session, Authoring API client, uploads, configuration) against the fake host. */
 export function servicesFor(host: FakeHost, options: RenderOptions = {}): AppServices {
   const session = new Session(host.env);
+  const fetchImpl = withPreview(host.fetch, options.previewUrl ?? null);
   return {
     session,
-    api: authoringFor(session, host.fetch),
-    config: { previewUrl: options.previewUrl ?? null, languages: options.languages ?? ["en", "nb"], assistant: options.assistant ?? null },
+    api: authoringFor(session, fetchImpl),
+    config: { languages: options.languages ?? ["en", "nb"], assistant: options.assistant ?? null },
     navigate: host.env.navigate,
     browserLanguages: options.browserLanguages ?? ["en-US"],
     upload: uploaderFor(session, host.fetch),
     resolvePreview: previewResolverFor(host.fetch),
     assistant: assistantClientFor(session, host.fetch),
+  };
+}
+
+/** The fetch with sites.list's sites given `preview` where they have none (and no `previews`). */
+function withPreview(fetchImpl: typeof fetch, preview: string | null): typeof fetch {
+  if (preview === null) return fetchImpl;
+  return async (input, init) => {
+    const response = await fetchImpl(input, init);
+    if (new URL(String(input), "https://cms.example.com").pathname !== `${BASE}/sites` || !response.ok) return response;
+    const body = (await response.json()) as { items?: { preview?: string | null; previews?: { [locale: string]: string } }[] };
+    const items = (body.items ?? []).map((site) => (site.preview || Object.keys(site.previews ?? {}).length > 0 ? site : { ...site, preview }));
+    return new Response(JSON.stringify({ ...body, items }), { status: response.status, headers: response.headers });
   };
 }
 

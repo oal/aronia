@@ -18,7 +18,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { mayRun, useAccess, useApp, useSite } from "../../app.js";
+import { mayRun, useAccess, useApp, usePreviewTemplate, useSite } from "../../app.js";
 import { Button, EmptyState, Notice } from "../../components/ui.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import { changesetTitle } from "../../model/review.js";
@@ -63,9 +63,9 @@ export const PHONE_QUERY = "(max-width: 759px)";
 /** The page: the full-screen preview for the address, or why there is none. */
 export function FullScreenPreviewPage({ search }: { search: FullScreenSearch }) {
   const { t } = useI18n();
-  const { config } = useApp();
   const access = useAccess();
-  const template = config.previewUrl;
+  // The site's preview address (a host per locale: the locale's); a site without one has no full screen.
+  const template = usePreviewTemplate(search.site ?? null, search.locale ?? null);
   const origin = template ? previewOrigin(template) : null;
   const channel = useMemo(() => (origin ? new PreviewChannel(origin) : null), [origin]);
   const onEditor = useRef<((path: string) => void) | null>(null);

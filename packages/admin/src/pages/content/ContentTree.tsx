@@ -9,7 +9,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover, Separator, Tree, TreeItem, TreeItemContent, useDragAndDrop, type Key } from "react-aria-components";
-import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
+import { mayRun, useAccess, useApp, usePreviewTemplate, useWorkingIn } from "../../app.js";
 import { Icon } from "../../components/icons.js";
 import { SharedOnlyChip, sharedOnly, useAddToChangeset } from "../../components/sharedDraft.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
@@ -169,9 +169,9 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
   const open = (node: TreeNode) =>
     void navigate({ to: "/entries/$id", params: { id: node.id }, search: { ...(node.locale ? { locale: node.locale } : {}), ...(scope.changeset ? { changeset: scope.changeset } : {}) } });
   // Preview (M22-A): the page full screen, in this view's layer and locale; Exit comes back to the tree.
-  const { config } = useApp();
+  const template = usePreviewTemplate(scope.site, scope.locale);
   const here = useRouterState({ select: (s) => hereInAdmin(s.location.href) });
-  const canPreview = config.previewUrl !== null && mayRun(access.data, "preview.createToken");
+  const canPreview = template !== null && mayRun(access.data, "preview.createToken");
   const previewPage = (node: TreeNode) => {
     if (!node.url) return;
     void navigate({ to: "/preview", search: fullScreenSearch({ site: scope.site, changeset: scope.changeset, path: sitePath(node.url), locale: node.locale ?? scope.locale, from: here }) });

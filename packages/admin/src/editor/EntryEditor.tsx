@@ -14,7 +14,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { createPortal, flushSync } from "react-dom";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError, type ProblemError } from "@aronia-cms/client";
-import { useApp, useAccess, useAdminClient, useSessionInfo, useWorkingIn, useSite, mayRun, throughAgent } from "../app.js";
+import { useApp, useAccess, useAdminClient, useSessionInfo, useWorkingIn, useSite, usePreviewTemplate, mayRun, throughAgent } from "../app.js";
 import { Icon } from "../components/icons.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, EntryStatusBadge, Notice, RelativeTime, SelectField } from "../components/ui.js";
@@ -178,6 +178,8 @@ interface EditorChrome {
 /** The preview pane's part that is the form's: what it previews, and what a region clicked or a page followed does. */
 interface PaneSpec {
   site: string;
+  /** The site's preview address (sites.list), with `{token}`. */
+  template: string;
   target: EditorTarget;
   usesLocale: string | null;
   model: FormModel;
@@ -199,6 +201,7 @@ function samePane(a: PaneSpec | null, b: PaneSpec | null): boolean {
   if (a === null || b === null) return a === b;
   return (
     a.site === b.site &&
+    a.template === b.template &&
     a.target.entry === b.target.entry &&
     a.target.locale === b.target.locale &&
     a.target.changeset === b.target.changeset &&
@@ -249,10 +252,12 @@ function useEditorFrame(): EditorFrame {
  */
 function EditorLayout({ pending, editorKey, children }: { pending: boolean; editorKey: string; children: ReactNode }) {
   const { t } = useI18n();
-  const { config } = useApp();
-  const origin = config.previewUrl ? previewOrigin(config.previewUrl) : null;
-  const channel = useMemo(() => (origin ? new PreviewChannel(origin) : null), [origin]);
+  // The chosen site's preview until the form says which site it previews (an entry of another site, or another locale's host).
+  const chosenTemplate = usePreviewTemplate();
   const [chrome, setChromeState] = useState<{ layout: Arrangement; translating: boolean; pane: PaneSpec | null }>({ layout: "plain", translating: false, pane: null });
+  const template = chrome.pane?.template ?? chosenTemplate;
+  const origin = template ? previewOrigin(template) : null;
+  const channel = useMemo(() => (origin ? new PreviewChannel(origin) : null), [origin]);
   const setChrome = useCallback((next: EditorChrome) => {
     setChromeState((before) => {
       const layout = next.layout ?? before.layout;
@@ -327,7 +332,7 @@ function EditorLayout({ pending, editorKey, children }: { pending: boolean; edit
     [header, inspector, channel, layout, pending, sheetOpen, openSheet, closeSheet, announce, setChrome],
   );
   const pane = chrome.pane;
-  const showPane = pane !== null && channel !== null && config.previewUrl !== null && layout !== "plain";
+  const showPane = pane !== null && channel !== null && layout !== "plain";
   return (
     <>
       <div
@@ -350,7 +355,7 @@ function EditorLayout({ pending, editorKey, children }: { pending: boolean; edit
               {paneMade || layout === "canvas" ? (
                 <PreviewPane
                   channel={channel}
-                  template={config.previewUrl!}
+                  template={pane.template}
                   site={pane.site}
                   target={pane.target}
                   usesLocale={pane.usesLocale}
@@ -513,7 +518,6 @@ function Editor({
   // closed): the form shows the shared draft, which no longer has that work, so a notice links to where it is.
   const [movedTo, setMovedTo] = useState<{ id: string; title: string } | null>(null);
   useEffect(() => setMovedTo(null), [target.entry, target.changeset]);
-  const { config } = useApp();
   const { site: chosenSite, sites } = useSite();
 
   useEffect(() => session.setReadOnly(readOnly), [session, readOnly]);
@@ -649,12 +653,14 @@ function Editor({
 
   // The preview: the main area of the Canvas layout on a wide screen, a sheet over the page otherwise; only with a
   // preview route, a site, the right to make a preview token, and a page to show (the entry's own, or one using it).
-  const origin = config.previewUrl ? previewOrigin(config.previewUrl) : null;
   // An entry outside any site (an author, a tag) previews on the site the header has chosen, through its pages.
   const previewSite = sys.site ?? chosenSite;
-  const previewable = config.previewUrl !== null && origin !== null && previewSite !== null && mayRun(access.data, "preview.createToken");
   // An entry without locales is shown on pages in the locale it was opened from, else the site's default.
   const usesLocale = openedIn ?? sites.find((s) => s.id === previewSite)?.defaultLocale ?? null;
+  // The site's preview address (a host per locale: the locale's).
+  const template = usePreviewTemplate(previewSite, target.locale ?? usesLocale);
+  const origin = template ? previewOrigin(template) : null;
+  const previewable = template !== null && origin !== null && previewSite !== null && mayRun(access.data, "preview.createToken");
   const { uses, pages: usedOn } = usePreviewPages(target, usesLocale, previewable && !type.hasRoute);
   const wide = useMediaQuery(CANVAS_QUERY);
   // An asset's form keeps the column at any width: its file (the focal point picker) is what it is about, large; the
@@ -847,9 +853,10 @@ function Editor({
   // What the frame around the form shows: the arrangement, translation mode and the preview of this entry.
   const pane = useMemo(
     (): PaneSpec | null =>
-      previewable && previewSite !== null
+      previewable && previewSite !== null && template !== null
         ? {
             site: previewSite,
+            template,
             target: { entry: target.entry, locale: target.locale, changeset: target.changeset },
             usesLocale,
             model,
@@ -864,7 +871,7 @@ function Editor({
             pointValues,
           }
         : null,
-    [previewable, previewSite, target.entry, target.locale, target.changeset, usesLocale, model, type.hasRoute, sys.url, title, focusFromPreview, follow, pageFields, editFromPage, endPageEdit, pointValues],
+    [previewable, previewSite, template, target.entry, target.locale, target.changeset, usesLocale, model, type.hasRoute, sys.url, title, focusFromPreview, follow, pageFields, editFromPage, endPageEdit, pointValues],
   );
   useLayoutEffect(() => setChrome({ layout: ownLayout, translating, pane }), [setChrome, ownLayout, translating, pane]);
 
