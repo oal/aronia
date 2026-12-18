@@ -1,7 +1,7 @@
 import type { ResolvedEntry, Site } from "@aronia-cms/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { Article, Schema } from "../src/aronia.gen";
+import type { Article, DocPage, Schema } from "../src/aronia.gen";
 import { headOf } from "../src/seo";
 import { templates } from "../src/templates";
 import { formatDate } from "../src/templates/ArticlePage";
@@ -77,7 +77,37 @@ const page: ResolvedEntry<Article> = {
   breadcrumbs: [{ id: "0195f3a2-0000-7000-8000-000000000001", type: "article", sys: { title: "Home", url: "/" } }],
 };
 
+const guide: DocPage = {
+  id: "0195f3a2-0000-7000-8000-000000000020",
+  type: "docPage",
+  locale: "nb",
+  sys: { ...article.sys, site: "docs", title: "Vask", url: "/nb/stell/vask", parent: "0195f3a2-0000-7000-8000-000000000021", requestedLocale: "nb" },
+  fields: {
+    slug: "vask",
+    heading: "Vask <av> skalljakker",
+    summary: "Kort",
+    body: { type: "doc", attrs: { schemaVersion: 1 }, content: [{ type: "paragraph", content: [{ type: "text", text: "Uten tøymykner." }] }] },
+    // The same shared entries an article names.
+    author: article.fields.author,
+    tags: article.fields.tags,
+  },
+};
+
 describe("the template registry", () => {
+  it("renders a help centre guide with its shared author and tags, in its locale", () => {
+    const html = renderToStaticMarkup(
+      <PageTemplate<Schema>
+        templates={templates}
+        page={{ kind: "entry", entry: guide, route: { site: "docs", locale: "nb", path: "/nb/stell/vask" }, breadcrumbs: [{ id: "h", type: "landingPage", sys: { title: "Halvard Hjelp", url: "/nb" } }] }}
+      />,
+    );
+    expect(html).toContain("<h1>Vask &lt;av&gt; skalljakker</h1>");
+    expect(html).toContain('<nav class="breadcrumbs" aria-label="Brødsmuler"><ol><li><a href="/nb">Halvard Hjelp</a></li></ol></nav>');
+    expect(html).toContain('<span class="author">av Ingrid</span>');
+    expect(html).toContain('<ul class="tags" aria-label="Emneord"><li>Hiking</li></ul>');
+    expect(pageHead<Schema>(templates, { kind: "entry", entry: guide, route: { site: "docs", locale: "nb", path: "/nb/stell/vask" }, breadcrumbs: [] }).description).toBe("Kort");
+  });
+
   it("renders the article template for an article, escaping its content", () => {
     const html = renderToStaticMarkup(<PageTemplate<Schema> templates={templates} page={page} />);
     expect(html).toContain("<h1>Layers &lt;and&gt; shells</h1>");

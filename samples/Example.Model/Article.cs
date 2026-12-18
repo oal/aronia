@@ -7,7 +7,7 @@ namespace Example.Model;
 /// ("/journal/2026/layering-for-autumn-hikes"), rather than a child in the tree. Moving or renaming the journal moves
 /// every article with one row and one prefix redirect. Its text is per locale; its date, author and tags are shared by every locale.
 /// </summary>
-[Page("article"), Localized, Display("Article", Description = "A journal story, listed under the journal by year.")]
+[Page("article"), Localized, AllowedIn<MainSite>, Display("Article", Description = "A journal story, listed under the journal by year.")]
 public sealed partial record Article : IPage<Article>
 {
     public static RoutePattern<Article> Route { get; } = RoutePattern.For<Article>()
@@ -70,8 +70,31 @@ public sealed partial record LandingPage : IPage<LandingPage>
     public RichText Body { get; init; } = RichText.Empty;
 }
 
+/// <summary>
+/// A guide in the help centre (the docs site only): how to wash, mend or pitch something. Its author and tags are the
+/// shared entries the journal's articles use too.
+/// </summary>
+[Page("docPage"), Localized, AllowedIn<DocsSite>, Display("Guide", Description = "A page of the help centre.")]
+public sealed partial record DocPage : IPage<DocPage>
+{
+    [Title, MaxLength(120), Display("Heading")]
+    public required string Heading { get; init; }
+
+    [MaxLength(300), MultiLine, Display("Summary", Description = "A sentence or two for the section's list and link previews.")]
+    public string? Summary { get; init; }
+
+    [Display("Text")]
+    public RichText Body { get; init; } = RichText.Empty;
+
+    [Invariant, Display("Author", Group = "Details")]
+    public Ref<Author>? Author { get; init; }
+
+    [Invariant, MaxItems(5), Filterable, Display("Tags", Group = "Details")]
+    public Refs<Tag> Tags { get; init; } = [];
+}
+
 /// <summary>The page articles are mounted under (chosen in the site settings): the journal. In the tree, it takes landing pages as children.</summary>
-[Page("newsPage"), Localized, ChildTypes<LandingPage>, Display("Journal", Description = "Where articles are listed, by year.")]
+[Page("newsPage"), Localized, ChildTypes<LandingPage>, AllowedIn<MainSite>, Display("Journal", Description = "Where articles are listed, by year.")]
 public sealed partial record NewsPage : IPage<NewsPage>
 {
     [Title, MaxLength(120), Display("Heading")]
@@ -81,8 +104,8 @@ public sealed partial record NewsPage : IPage<NewsPage>
     public string? Intro { get; init; }
 }
 
-/// <summary>The site's settings: one per site.</summary>
-[Entry("siteSettings"), Singleton, Display("Site settings")]
+/// <summary>The main site's settings (the docs site has no journal, so none).</summary>
+[Entry("siteSettings"), Singleton, AllowedIn<MainSite>, Display("Site settings")]
 public sealed partial record SiteSettings : IEntry
 {
     /// <summary>Where articles are mounted.</summary>

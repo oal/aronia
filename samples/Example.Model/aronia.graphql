@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:9b0c2b252b6a940e97af4442a611ff729ddc7f53c1a25c45d337c7e7a84db7c0). The model build writes it; don't edit it by hand.
+# manifest (sha256:29bfc30a5797983b0d654221cafd14b760e71c2f10f75810acf48eac6558628b). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -387,6 +387,60 @@ type AuthorConnection {
   totalCount: Int
 }
 
+"DocPage: the page type 'docPage'."
+type DocPage implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  slug: String
+  heading: String
+  summary: String
+  body: RichText
+  author: Author
+  tags: [Tag!]!
+}
+
+input DocPageWhere {
+  and: [DocPageWhere!]
+  or: [DocPageWhere!]
+  not: DocPageWhere
+  tags: IdsFilter
+  id: EntryIdFilter
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum DocPageSort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'docPage' entries."
+type DocPageConnection {
+  nodes: [DocPage!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"The fields 'docPage' entries are counted by."
+enum DocPageCountBy {
+  tags
+}
+
 "FactBox: the component type 'factBox'."
 type FactBox {
   key: String
@@ -673,6 +727,7 @@ type TagConnection {
 enum EntryType {
   article
   author
+  docPage
   image
   landingPage
   menu
@@ -822,6 +877,10 @@ type Query {
   articleCounts(site: String, locale: String, by: ArticleCountBy!, where: ArticleWhere, first: Int): ValueCounts
   "A listing of 'author' entries, filtered, sorted and paged."
   authors(site: String, locale: String, where: AuthorWhere, sort: [AuthorSort!], first: Int, after: String): AuthorConnection
+  "A listing of 'docPage' entries, filtered, sorted and paged."
+  docPages(site: String, locale: String, where: DocPageWhere, sort: [DocPageSort!], first: Int, after: String): DocPageConnection
+  "How many of the 'docPage' entries a listing with the same where has for each value of a field, the largest counts first."
+  docPageCounts(site: String, locale: String, by: DocPageCountBy!, where: DocPageWhere, first: Int): ValueCounts
   "A listing of 'image' entries, filtered, sorted and paged."
   images(site: String, locale: String, where: ImageWhere, sort: [ImageSort!], first: Int, after: String): ImageConnection
   "A listing of 'landingPage' entries, filtered, sorted and paged."

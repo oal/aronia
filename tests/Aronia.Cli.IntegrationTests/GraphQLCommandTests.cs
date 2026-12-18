@@ -68,7 +68,7 @@ public sealed class GraphQLCommandTests
             import { graphql } from "./graphql";
             export const AuthorName = graphql(`fragment AuthorName on Author { name }`);
             export const Authors = graphql(`
-              query Authors($first: Int) { authors(first: $first) { nodes { ...AuthorName } } }
+              query Authors($first: Int, $site: String) { authors(first: $first, site: $site) { nodes { ...AuthorName } } }
             `, [AuthorName]);
             """);
 
@@ -104,7 +104,7 @@ public sealed class GraphQLCommandTests
         var listed = (await cli.RunAsync("graphql", "ls")).Ok();
         Assert.Equal(id, (string?)listed.Data!["items"]![0]!["id"]);
         Assert.True((bool)listed.Data["items"]![0]!["valid"]!);
-        using var run = await host.Query.GetAsync($"graphql?id={id}&variables={Uri.EscapeDataString("{\"first\":1}")}", Ct);
+        using var run = await host.Query.GetAsync($"graphql?id={id}&variables={Uri.EscapeDataString("{\"first\":1,\"site\":\"main\"}")}", Ct);
         Assert.Equal(HttpStatusCode.OK, run.StatusCode);
         var ran = JsonNode.Parse(await run.Content.ReadAsStringAsync(Ct))!;
         Assert.True(ran["errors"] is null, ran.ToJsonString());

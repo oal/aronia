@@ -1,9 +1,11 @@
 # The public demo of the sample site: Postgres, the sample host and its front end, on one domain behind Dokploy's
-# Traefik. The host serves /admin, /api, /auth, /oauth, /mcp and /.well-known; every other path goes to the front end.
+# Traefik. The host serves /admin, /api, /auth, /oauth, /mcp and /.well-known; every other path goes to the front end,
+# which also serves the second site (the help centre, docs) on DOCS_DOMAIN.
 # README.md beside this file has the steps: first deploy, first sign-in, seeding, resetting.
 #
 # Set these in Dokploy (Environment tab), or in a .env file beside this one:
 #   DOMAIN=kitchensink.example.com
+#   DOCS_DOMAIN=<the help centre's (the docs site's) own host name, e.g. help.kitchensink.example.com>
 #   ADMIN_EMAIL=<the administrator's address>
 #   POSTGRES_PASSWORD=<random, letters and digits>
 #   REVALIDATE_SECRET=<random, letters and digits>
@@ -43,8 +45,10 @@ services:
       Aronia__Environment: test
       Aronia__EnvironmentName: kitchensink
       Aronia__Identity__Issuer: https://${DOMAIN:?set DOMAIN}
-      # The site is public, and previewed, at its origin (the standard preview route).
+      # Each site is public, and previewed, at its origin (the standard preview route); the front end picks the site by
+      # the request's host name.
       Aronia__Sites__main__Origin: https://${DOMAIN}
+      Aronia__Sites__docs__Origin: https://${DOCS_DOMAIN:?set DOCS_DOMAIN}
       Aronia__Access__Grants__owner__User: ${ADMIN_EMAIL:?set ADMIN_EMAIL}
       Aronia__Access__Grants__owner__Roles__0: admin
       # Traefik reaches the host over the Dokploy network; only it may set X-Forwarded-For and -Proto.
@@ -93,7 +97,7 @@ services:
       - traefik.enable=true
       - traefik.docker.network=dokploy-network
       - traefik.http.routers.kitchensink-web.entrypoints=web
-      - traefik.http.routers.kitchensink-web.rule=Host(`${DOMAIN}`)
+      - traefik.http.routers.kitchensink-web.rule=Host(`${DOMAIN}`) || Host(`${DOCS_DOMAIN}`)
       - traefik.http.routers.kitchensink-web.priority=1
       - traefik.http.routers.kitchensink-web.service=kitchensink-web
       - traefik.http.services.kitchensink-web.loadbalancer.server.port=3000

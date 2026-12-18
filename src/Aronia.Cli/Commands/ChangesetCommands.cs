@@ -214,8 +214,11 @@ internal static class ChangesetCommands
         var schema = await FieldValues.SchemaAsync(connection, ct).ConfigureAwait(false);
         if (site is null)
         {
-            site = schema.Sites.Count == 1 ? schema.Sites[0].Id
-                : throw new CliProblemException(new CliProblem("usage", "badInput", "Pick a site with --site.", Hint: $"The sites are: {string.Join(", ", schema.Sites.Select(s => s.Id))}."));
+            // The sites the host serves (sites.list), not the model's: a host may serve one of several declared sites.
+            var sites = await Exec.RunAsync(connection, "sites.list", [], new ExecOptions(), ct).ConfigureAwait(false);
+            var served = (sites.Data?["items"]?.AsArray() ?? []).Select(s => (string?)s!["id"]).OfType<string>().ToList();
+            site = served.Count == 1 ? served[0]
+                : throw new CliProblemException(new CliProblem("usage", "badInput", "Pick a site with --site.", Hint: $"The sites are: {string.Join(", ", served)}."));
         }
         // A site with a host per locale: its paths name no locale, so the root's query names the default one.
         var declared = schema.Sites.FirstOrDefault(s => s.Id == site);

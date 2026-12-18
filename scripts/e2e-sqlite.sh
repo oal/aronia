@@ -104,7 +104,8 @@ api() {
   if [[ "$status" -ge 300 ]]; then cat "$out" >&2; fail "$1 $2 returned HTTP $status"; fi
   cat "$out"
 }
-read_api() { curl -fsS "$CMS/api/query/v1$1"; }
+# The sample serves two sites: reads that aren't under /sites/{site} name the main one.
+read_api() { local p="$1"; case "$p" in /entries*|/search*) [[ "$p" == *site=* ]] || { [[ "$p" == *\?* ]] && p="$p&site=main" || p="$p?site=main"; };; esac; curl -fsS "$CMS/api/query/v1$p"; }
 heading() { read_api "/entries/$1" | json '$.fields.heading'; }
 # publish ID HEADING: edits an article and publishes it.
 publish() { api PATCH "/entries/$1" "{\"set\":{\"heading\":\"$2\"}}" >/dev/null; api POST "/entries/$1/publish" '{}' >/dev/null; }
@@ -194,7 +195,7 @@ api POST /webhooks "{\"name\":\"front-end\",\"url\":\"http://127.0.0.1:$HOOK_POR
 api PATCH "/entries/$ARTICLE" '{"set":{"heading":"Layering for rainy mornings"}}' >/dev/null
 [[ "$(heading "$ARTICLE")" == "Layering for autumn hikes" ]] || fail "the draft leaked into a published read"
 PREVIEW="$(api POST /preview-tokens '{"site":"main","shared":true}' | json '$.secret')"
-[[ "$(curl -fsS -H "Authorization: Bearer $PREVIEW" "$CMS/api/query/v1/entries/$ARTICLE" | json '$.fields.heading')" == "Layering for rainy mornings" ]] || fail "the preview doesn't show the draft"
+[[ "$(curl -fsS -H "Authorization: Bearer $PREVIEW" "$CMS/api/query/v1/entries/$ARTICLE?site=main" | json '$.fields.heading')" == "Layering for rainy mornings" ]] || fail "the preview doesn't show the draft"
 api POST "/entries/$ARTICLE/publish" '{}' >/dev/null
 [[ "$(heading "$ARTICLE")" == "Layering for rainy mornings" ]] || fail "the publish isn't served"
 page "$ARTICLE_PATH" '<h1>Layering for rainy mornings</h1>'
@@ -288,7 +289,7 @@ for (const locale of ["en", "nb"]) {
 }
 const pages = Object.keys(all).length;
 if (pages < 10) throw new Error(`only ${pages} pages`);
-for (const type of ["author", "tag", "image"]) all[type] = clean((await read(`/api/query/v1/entries?type=${type}&limit=100`)).items).sort((a, b) => a.id < b.id ? -1 : 1);
+for (const type of ["author", "tag", "image"]) all[type] = clean((await read(`/api/query/v1/entries?site=main&type=${type}&limit=100`)).items).sort((a, b) => a.id < b.id ? -1 : 1);
 for (const author of all.author) all[`email ${author.id}`] = (await read(`/api/authoring/v1/entries/${author.id}`)).entry?.fields?.email ?? null;
 writeFileSync(file, JSON.stringify(all, null, 1));
 console.log(pages);
@@ -329,12 +330,12 @@ JS
   files() {
     local id url
     for id in $(json '$.image.map(i => i.id).join(" ")' <"$WORK/to.json"); do
-      url="$(curl -fsS "$1/api/query/v1/entries?type=image&limit=100" | json '$.items.find(i => i.id === "'"$id"'").fields.blob.url')"
+      url="$(curl -fsS "$1/api/query/v1/entries?site=main&type=image&limit=100" | json '$.items.find(i => i.id === "'"$id"'").fields.blob.url')"
       curl -fsS -o /dev/null "$1$url" || fail "a file wasn't there after the move ($url)"
     done
-    curl -fsS -o "$WORK/hero-moved.jpg" "$1$(curl -fsS "$1/api/query/v1/entries/$ARTICLE?select=hero" | json '$.fields.hero.url')" && cmp -s "$WORK/hero-moved.jpg" samples/seed/files/autumn-fjord.jpg || fail "the hero wasn't there after the move"
+    curl -fsS -o "$WORK/hero-moved.jpg" "$1$(curl -fsS "$1/api/query/v1/entries/$ARTICLE?site=main&select=hero" | json '$.fields.hero.url')" && cmp -s "$WORK/hero-moved.jpg" samples/seed/files/autumn-fjord.jpg || fail "the hero wasn't there after the move"
     # A preset is rendered here, from the fetched file: transforms aren't fetched.
-    curl -fsS -o "$WORK/card-moved.webp" "$1$(curl -fsS "$1/api/query/v1/entries/$ARTICLE?select=hero:card" | json '$.fields.hero.presets.card')" && [[ "$(head -c 4 "$WORK/card-moved.webp")" == RIFF ]] || fail "the hero's card preset wasn't rendered after the move"
+    curl -fsS -o "$WORK/card-moved.webp" "$1$(curl -fsS "$1/api/query/v1/entries/$ARTICLE?site=main&select=hero:card" | json '$.fields.hero.presets.card')" && [[ "$(head -c 4 "$WORK/card-moved.webp")" == RIFF ]] || fail "the hero's card preset wasn't rendered after the move"
   }
   PG="Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=postgres;Database=aronia_e2e"
   move "$CMS" "$TOKEN" "$OTHER" "$WORK/moved-postgres" "$PG"

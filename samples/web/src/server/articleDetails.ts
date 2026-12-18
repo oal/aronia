@@ -16,4 +16,7 @@ export const articleDetails = createServerFn({ method: "GET" })
     }
     return { id, locale };
   })
-  .handler(({ data }): Promise<ArticleDetailsResult> => withRequest(cms, async (client) => (await client.graphql(ArticleDetails, data)).data));
+  // In the request's site: the client is bound to it, but a GraphQL root field reads the site its arguments name.
+  .handler(({ data }): Promise<ArticleDetailsResult> =>
+    withRequest(cms, async (client) => (await client.graphql(ArticleDetails, { ...data, site: client.siteId })).data),
+  );

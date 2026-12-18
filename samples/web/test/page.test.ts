@@ -24,8 +24,9 @@ vi.mock("@tanstack/react-start", () => ({
 vi.mock("@tanstack/react-start/server", () => ({ setResponseStatus: (code: number) => status.set(code) }));
 vi.mock("@aronia-cms/tanstack-start/server", () => ({
   pathInput: (path: unknown) => path,
-  // The real loader reads the request through Start; here it resolves the path through the same client.
-  loadPage: (cms: { resolve: (path: string) => Promise<unknown> }, path: string) => cms.resolve(path),
+  // The real loader reads the request through Start and binds the client to the request's site; here it resolves the
+  // path through the same client, bound to the main site.
+  loadPage: (cms: { forSite: (site: string) => { resolve: (path: string) => Promise<unknown> } }, path: string) => cms.forSite("main").resolve(path),
 }));
 
 import { resolvePage as serverFunction } from "../src/server/page";

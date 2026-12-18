@@ -1478,7 +1478,7 @@ The same page through GraphQL, against the sample's schema (`aronia-test`: the s
 
 ```graphql aronia-test
 query ArticlePage($path: String!) {
-  resolve(path: $path) {
+  resolve(site: "main", path: $path) {
     __typename
     ... on EntryRoute {
       entry {

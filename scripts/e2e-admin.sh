@@ -223,8 +223,9 @@ HOST_ENV=(
   Aronia__Approvals__AgentChangesets=true "Aronia__Approvals__StepUpWindow=00:00:$STEP_UP_SECONDS"
   # Tags need a person's approval to publish (no earlier flow publishes one): M15-A's Request review from the shared draft.
   Aronia__Approvals__Types__0=tag
-  # The sample site previews at the front end (its origin; the host adds the standard route).
-  "Aronia__Sites__main__PreviewUrl=$WEB"
+  # The sample's sites preview at the front end (its origin; the host adds the standard route). One front end
+  # serves both: a preview token names its site, so the help centre needs no host name of its own here.
+  "Aronia__Sites__main__PreviewUrl=$WEB" "Aronia__Sites__docs__PreviewUrl=$WEB"
   # Asset URLs point at the host (the sample front end doesn't proxy /api), so the preview's images load from it.
   "Aronia__Media__BaseUrl=$CMS"
   # M18-C: the sample's demonstration handler (it fails while the flag file exists) and job with input.
@@ -285,7 +286,7 @@ CMS_PID=""
 WEB_CROSS="http://127.0.0.1:$WEB_PORT"
 (
   cd samples/Example.Cms
-  exec env "${HOST_ENV[@]}" "Aronia__Sites__main__PreviewUrl=$WEB_CROSS" "${HOST_COMMAND[@]}"
+  exec env "${HOST_ENV[@]}" "Aronia__Sites__main__PreviewUrl=$WEB_CROSS" "Aronia__Sites__docs__PreviewUrl=$WEB_CROSS" "${HOST_COMMAND[@]}"
 ) >"$WORK/cms-cross-site.log" 2>&1 &
 CMS_PID=$!
 for _ in $(seq 1 120); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$CMS_PID" 2>/dev/null || { tail -30 "$WORK/cms-cross-site.log" >&2; fail "the host exited"; }; sleep 0.5; done

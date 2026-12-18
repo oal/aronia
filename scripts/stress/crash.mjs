@@ -177,6 +177,8 @@ let peakRss = 0;
 async function call(host, method, path, body, { headers = {}, timeoutMs = 60_000, query = false, raw = null } = {}) {
   if (query) {
     headers = { ...headers };
+    // The sample serves two sites: reads that aren't under /sites/{site} name the main one.
+    if (/^\/(entries|search)/.test(path) && !/[?&]site=/.test(path)) path += `${path.includes("?") ? "&" : "?"}site=main`;
   }
   const url = `${host.url}${query ? "/api/query/v1" : "/api/authoring/v1"}${path}`;
   const t0 = now();

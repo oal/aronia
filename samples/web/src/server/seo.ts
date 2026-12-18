@@ -1,10 +1,11 @@
 import { createTagCollector, robots, sitemap, type RouteItem } from "@aronia-cms/client";
-import { schema } from "../aronia.gen";
+import { clientForRequest } from "@aronia-cms/tanstack-start/server";
+import { schema, type SiteId } from "../aronia.gen";
 import { sitemapRoutes } from "../seo";
 import { cms } from "./cms";
 
 /**
- * The origin absolute URLs go on: the site's (`Aronia:Sites:main:Origin` on the host, from `cms.site()`), else the
+ * The origin absolute URLs go on: the site's (`Aronia:Sites:{site}:Origin` on the host, from `cms.site()`), else the
  * request's, for a host configured without one.
  */
 function baseOf(site: { origin: string | null }, request: Request): { baseUrl?: string } {
@@ -19,7 +20,7 @@ function unavailable(what: string): Response {
 }
 
 /**
- * GET /sitemap.xml: every page's canonical route (the Query API's routes listing, paged through) with its `hreflang`
+ * GET /sitemap.xml: the request's site's (by its host name: the shop's, or its help centre's) every page's canonical route (the Query API's routes listing, paged through) with its `hreflang`
  * alternates and last change, absolute on the site's origin, built by the client's `sitemap()`. Pages an editor hid
  * from search engines (an article's `seo.noIndex`, per locale) are left out. The response carries the listings' cache
  * tags, so the page cache keeps it until a publish changes a route or an article; on a site that isn't indexable here
@@ -27,14 +28,15 @@ function unavailable(what: string): Response {
  */
 export async function sitemapResponse(request: Request): Promise<Response> {
   const tags = createTagCollector();
-  const client = cms.withTags(tags);
   try {
+    const client = (await clientForRequest(cms, request)).withTags(tags);
     const site = await client.site();
     const routes: RouteItem[] = [];
     for await (const page of client.pages(client.q.routes({ limit: 500 }))) routes.push(...page.items);
-    // The variants hidden from search engines: an article's seo.noIndex, read per locale with only that field.
+    // The variants hidden from search engines: an article's seo.noIndex, read per locale with only that field (the
+    // journal is the shop's: the help centre has no articles).
     const hidden = new Set<string>();
-    for (const locale of schema.sites.main.locales) {
+    for (const locale of client.siteId === "main" ? schema.sites[client.siteId as SiteId].locales : []) {
       for await (const page of client.pages(client.q.entries("article", { locale, limit: 500, select: { seo: true } }))) {
         for (const article of page.items) if (article.fields.seo.noIndex) hidden.add(`${article.id}:${article.locale}`);
       }
@@ -54,12 +56,12 @@ export async function sitemapResponse(request: Request): Promise<Response> {
 }
 
 /**
- * GET /robots.txt: the client's `robots()` for the site as the host configures it here: on an indexable site everything
+ * GET /robots.txt: the client's `robots()` for the request's site as the host configures it here: on an indexable site everything
  * allowed and the sitemap's absolute URL; elsewhere (staging, development) `Disallow: /`, so a copy is never indexed.
  */
 export async function robotsResponse(request: Request): Promise<Response> {
   try {
-    const site = await cms.site();
+    const site = await (await clientForRequest(cms, request)).site();
     return new Response(robots(site, { sitemap: "/sitemap.xml", ...baseOf(site, request) }), {
       headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=0, s-maxage=3600" },
     });

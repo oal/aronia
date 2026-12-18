@@ -18,7 +18,7 @@ public sealed class DevSignInTests
     {
         await using var host = await SampleHost.StartAsync();
         using var cli = new CliSession(host);
-        var created = (await cli.RunAsync("create", "landingPage", "slug=home", "heading=Home", "--shared")).Ok();
+        var created = (await cli.RunAsync("create", "landingPage", "slug=home", "heading=Home", "--site", "main", "--shared")).Ok();
         Assert.Contains("Signed in to local as the local developer.", created.Error);
         Assert.DoesNotContain("Signed in", created.Out);
         Assert.NotNull((string?)created.Data!["entry"]!["id"]);
@@ -42,7 +42,7 @@ public sealed class DevSignInTests
         await using var host = await SampleHost.StartAsync();
         using var cli = new CliSession(host) { Agent = agent };
         cli.Variables["ARONIA_CONFIG_DIR"] = before.ConfigDirectory;
-        var created = (await cli.RunAsync("create", "landingPage", "slug=home", "heading=Home", "--shared")).Ok();
+        var created = (await cli.RunAsync("create", "landingPage", "slug=home", "heading=Home", "--site", "main", "--shared")).Ok();
         Assert.Contains("a token from an earlier project on the same URL", created.Error);
         Assert.NotEqual(old, StoredToken(cli, agent));
         Assert.Equal(agent, (bool)(await cli.RunAsync("whoami")).Ok().Data!["actor"]!["agent"]!);

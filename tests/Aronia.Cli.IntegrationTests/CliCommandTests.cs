@@ -14,10 +14,10 @@ public sealed class CliCommandTests
         await using var host = await SampleHost.StartAsync();
         using var cli = new CliSession(host);
         await cli.LoginAsync();
-        var home = (string)(await cli.RunAsync("create", "landingPage", "slug=home", "heading=Home", "--shared")).Ok().Data!["entry"]!["id"]!;
+        var home = (string)(await cli.RunAsync("create", "landingPage", "slug=home", "heading=Home", "--site", "main", "--shared")).Ok().Data!["entry"]!["id"]!;
         var dry = await cli.RunAsync("publish", home);
         (await cli.RunAsync("publish", home, "--confirm", (string)dry.Problem["details"]!["confirmToken"]!)).Ok();
-        var about = (string)(await cli.RunAsync("create", "landingPage", "slug=about", "heading=About", "--parent", "/", "--shared")).Ok().Data!["entry"]!["id"]!;
+        var about = (string)(await cli.RunAsync("create", "landingPage", "slug=about", "heading=About", "--parent", "/", "--site", "main", "--shared")).Ok().Data!["entry"]!["id"]!;
         Assert.NotNull(about);
         Assert.Equal(home, (string?)(await cli.RunAsync("get", "/")).Ok().Data!["id"]);
         var missing = await cli.RunAsync("get", "/nowhere");
@@ -147,12 +147,12 @@ public sealed class CliCommandTests
         Assert.Contains("Layering", (await cli.RunAsync("search", "layering", "--text")).Out, StringComparison.Ordinal);
 
         // The tree: the seeded pages; a duplicate is a draft, so only --drafts shows it.
-        var tree = (await cli.RunAsync("tree")).Ok().Data!["items"]!.AsArray();
+        var tree = (await cli.RunAsync("tree", "main")).Ok().Data!["items"]!.AsArray();
         Assert.NotEmpty(tree);
         var page = (string)tree[^1]!["id"]!;
         var copy = (string)(await cli.RunAsync("duplicate", page, "--shared")).Ok().Data!["entry"]!["id"]!;
-        Assert.DoesNotContain((await cli.RunAsync("tree")).Ok().Data!["items"]!.AsArray(), n => (string?)n!["id"] == copy);
-        Assert.Contains((await cli.RunAsync("tree", "--drafts")).Ok().Data!["items"]!.AsArray(), n => (string?)n!["id"] == copy);
+        Assert.DoesNotContain((await cli.RunAsync("tree", "main")).Ok().Data!["items"]!.AsArray(), n => (string?)n!["id"] == copy);
+        Assert.Contains((await cli.RunAsync("tree", "main", "--drafts")).Ok().Data!["items"]!.AsArray(), n => (string?)n!["id"] == copy);
 
         // Discard: kept as a checkpoint, so a person needs no token (an agent confirms it: it is destructive).
         (await cli.RunAsync("set", article, "summary=Not wanted", "--shared")).Ok();
@@ -231,7 +231,7 @@ public sealed class CliCommandTests
         Assert.Equal(2, all.Data!["entries"]!.AsArray().Select(e => (string?)e!["entry"]).Distinct().Count());
         Assert.Null(all.Data["next"]);
         Assert.Null(all.Envelope["meta"]!["next"]);
-        var preview = (await cli.RunAsync("cs", "preview")).Ok();
+        var preview = (await cli.RunAsync("cs", "preview", "--site", "main")).Ok();
         Assert.StartsWith("arp_", (string?)preview.Data!["token"]);
         // The sample site has no origin or preview address on this host: a token only.
         Assert.Null(preview.Data["url"]);

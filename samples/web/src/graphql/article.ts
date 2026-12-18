@@ -11,12 +11,13 @@ export const AuthorCard = graphql(`
 /**
  * The article page's details, read through GraphQL (docs/spec/07-frontend.md#two-ways-to-query-one-engine): its author
  * (expanded, with the bio) and its tags' labels. In production the client sends the trusted document's id, so a CDN
- * caches the GET; its cache tags join the page's.
+ * caches the GET; its cache tags join the page's. The site is a variable: the host serves two, and a root field reads the
+ * site its arguments name.
  */
 export const ArticleDetails = graphql(
   `
-    query ArticleDetails($id: ID!, $locale: String) {
-      entry(id: $id, locale: $locale) {
+    query ArticleDetails($id: ID!, $site: String, $locale: String) {
+      entry(id: $id, site: $site, locale: $locale) {
         __typename
         ... on Article {
           author {

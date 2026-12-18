@@ -48,7 +48,9 @@ builder.AddAronia(cms =>
     const string sqlite = "Data Source=";
     (database.StartsWith(sqlite, StringComparison.OrdinalIgnoreCase) ? cms.UseSqlite(database[sqlite.Length..]) : cms.UsePostgres(database))
         .AddContentModel<ExampleModel>()
+        // Both sites: the shop's own (main) and its help centre (docs), each on its host name (Aronia:Sites:{site}:Origin).
         .AddSite<MainSite>()
+        .AddSite<DocsSite>()
         .UseNetVips()
         .AddMcp()
         .AddAdmin();

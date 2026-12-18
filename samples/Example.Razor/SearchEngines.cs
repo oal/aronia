@@ -9,6 +9,11 @@ public static class SearchEngines
     public static async Task<IReadOnlyCollection<Guid>> HiddenAsync(SiteReader site, CancellationToken cancellationToken)
     {
         var hidden = new List<Guid>();
+        // The journal is the main site's: the help centre has no articles to hide.
+        if (site.Scope.Site.Id != "main")
+        {
+            return hidden;
+        }
         string? next = null;
         do
         {

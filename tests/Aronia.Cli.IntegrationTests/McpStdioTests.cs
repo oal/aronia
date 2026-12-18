@@ -106,7 +106,7 @@ public sealed class McpStdioTests
         Assert.Contains("badCursor", badCursor.ToJsonString(), StringComparison.Ordinal);
 
         // A preview link for the user.
-        var preview = await mcp.CallAsync("preview_link", new JsonObject { ["changesets"] = new JsonArray(changeset) }, ct);
+        var preview = await mcp.CallAsync("preview_link", new JsonObject { ["changesets"] = new JsonArray(changeset), ["site"] = "main" }, ct);
         Assert.StartsWith("https://www.example.com/preview?token=arp_", (string?)preview["url"]);
 
         // Publishing needs a confirmation: the first call returns the dry run and a token, and nothing changes.
