@@ -140,13 +140,31 @@ public static class WebhookPayloads
                 ? new JsonArray([.. Content.VisibilityRule.Parse(stored).Requirements.Select(r => (JsonNode)new JsonArray([.. r.Select(n => (JsonNode)n)]))])
                 : null;
         }
-        return new JsonObject
+        var message = new JsonObject
         {
             ["type"] = logged.Event.Type,
             ["timestamp"] = Serialization.FieldJson.FormatInstant(logged.Event.At),
             ["data"] = data,
         };
+        DropProblemText(message);
+        return message;
     }
+
+    /// <summary>
+    /// Takes a problem's words out of a <c>changeset.failed</c> message made from an event an earlier version wrote, whose
+    /// payload has them as <c>detail</c>.
+    /// </summary>
+    internal static void DropProblemText(JsonObject message)
+    {
+        if (HasProblemText(message))
+        {
+            message["data"]!["payload"]!.AsObject().Remove("detail");
+        }
+    }
+
+    internal static bool HasProblemText(JsonObject message) =>
+        message["type"] is JsonValue type && type.TryGetValue<string>(out var name) && name == EventTypes.ChangesetFailed.Name &&
+        message["data"] is JsonObject data && data["payload"] is JsonObject payload && payload.ContainsKey("detail");
 
     /// <summary>The effective visibility of the entries a batch's entry events name (M20-B), read once per batch.</summary>
     internal static async ValueTask<IReadOnlyDictionary<Guid, string>> VisibilitiesAsync(IStorageSession session, IReadOnlyList<LoggedEvent> events, CancellationToken ct)
@@ -317,10 +335,13 @@ public sealed partial class WebhookSender : IDisposable
 
     private readonly Hosting.EnvironmentState? _environment;
     private readonly Schema.SchemaRegistry? _registry;
+    private readonly WebhookDocumentReader? _documents;
 
     public WebhookSender(IStorage storage, WebhookOptions options, TimeProvider clock, ILogger<WebhookSender> logger, Operations.HostInfo? host = null,
-        HttpMessageHandler? handler = null, Hosting.EnvironmentState? environment = null, Schema.SchemaRegistry? registry = null)
+        HttpMessageHandler? handler = null, Hosting.EnvironmentState? environment = null, Schema.SchemaRegistry? registry = null,
+        Query.QueryEngine? engine = null, Operations.Access.AccessOptions? access = null)
     {
+        _documents = engine is null ? null : new WebhookDocumentReader(storage, engine, access ?? new Operations.Access.AccessOptions());
         _registry = registry;
         _environment = environment;
         _storage = storage;
@@ -372,6 +393,10 @@ public sealed partial class WebhookSender : IDisposable
                     }
                     claimed = sent;
                 }
+                if (_documents is not null)
+                {
+                    claimed = await _documents.AsReadNowAsync(session, webhooks, claimed, now, cancellationToken).ConfigureAwait(false);
+                }
                 await session.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
             if (claimed.Count == 0)
@@ -401,7 +426,13 @@ public sealed partial class WebhookSender : IDisposable
         using var activity = WorkerTelemetry.ActivitySource.StartActivity("aronia webhook delivery");
         activity?.SetTag("aronia.webhook", webhook.Name);
         activity?.SetTag("aronia.webhook.type", delivery.Type);
-        var body = delivery.Payload.ToJsonString();
+        var payload = delivery.Payload;
+        if (WebhookPayloads.HasProblemText(payload))
+        {
+            payload = (JsonObject)payload.DeepClone();
+            WebhookPayloads.DropProblemText(payload);
+        }
+        var body = payload.ToJsonString();
         var timestamp = _clock.GetUtcNow().ToUnixTimeSeconds();
         Attempt attempt;
         try

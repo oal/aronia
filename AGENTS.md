@@ -60,8 +60,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `[McpTool(Assistant = true)]` (`GET /operations`' `mcpTool.assistant`; `list_tree` on `sites.tree` among them) and gives
   it `assistant.use`, `Actor.AssistantClient` with `Actor.Assistant` (a flag only the assistant's own actor sets, never a
   token's name; tests mark one with `TransformActors`; the person's own leases don't count against it, `EditLeases.Own`),
-  `Actor.WithholdsPersonalData` (`EntryLoader.Withhold`, also applied by the executor to write results' changes,
-  undo and conflict markers: a new result that carries field values joins it), `Actor.ConfinedTo` (the one changeset the
+  `Actor.WithholdsPersonalData` (`EntryLoader.Withhold`, also run by the executor on every result, replay and
+  thrown problem: a new result type that carries field values, or text from an exception or a receiver, gets a case there and a line in `WithheldResultTests`, which also runs every operation over an entry with such a value and one of each listed type through it), `Actor.ConfinedTo` (the one changeset the
   assistant's writes may touch; `ChangesetRules.EnsureWithin`, `outsideChangeset`), `changesets.list`'s `authorClient`, `AssistantRules` and the
   `assistant` rate policy (`AssistantCoreTests`; the property suite's `assistantWriter`). The package is `Aronia.Assistant`
   (`AddAssistant()`): `AssistantEndpoints` with the turn at `POST /api/authoring/v1/assistant/turns`, `AssistantTurn`'s loop,
@@ -264,6 +264,14 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - Entry and changeset locks are advisory and must be taken before a transaction's first write (the store throws
   otherwise; ADR 0022). Resolve the write target with `WriteTargets.ResolveAsync(..., entry: id)`, which takes the
   locks in order, then load the entry without locking again.
+- Entry locks ([ADR 0022](docs/adr/0022-event-consumers-read-in-transaction-order.md#many-entries-179)): every `LockEntriesAsync` also tries for a share of one
+  covering lock, and takes it exclusively, instead of a lock per entry, above a quarter of the server's lock table. A writer without its share throws `EntriesBusyException` (`IStorage.IsEntriesBusy`),
+  and the executor waits without a connection for a turn (`IStorage.WaitForEntriesAsync`; the process's `EntryQueue`, a third of the operations pool, in order) and
+  runs it again in that turn (`BeginAsync(turn)`): its first `LockEntriesAsync` is one statement that waits in Postgres' queue for the share (two seconds) before its entries,
+  then for each entry at most `deadlock_timeout` / (2 × entries), so it gives up before a holder of one that waits for the covering lock looks for a deadlock. Up to `Aronia:Storage:EntriesWait` in all, then it answers `entriesBusy` (a run's chunk waits on); a loop outside the executor that locks entries
+  treats it as transient. Lock many entries with one `LockEntriesAsync`, never in a loop,
+  and take no other advisory lock per entry (Postgres' lock table would run out). Take the publish lock before entry locks: the store throws otherwise. `ManyEntryLocksTests` runs
+  on a server of its own with a tiny lock table; its `A_plan_moves_40000_pages` (`ARONIA_PERF=1`) measures a plan over many pages.
 - A model project that uses `JsonElement` on purpose silences `ARN0023` with `NoWarn` (generator diagnostics ignore
   `#pragma`).
 - Every path that revokes tokens calls `ChangesetReviews.VoidRevokedAsync` in its transaction (approvals given with a
@@ -319,6 +327,11 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   per character (use the bracket stack, `TextIndex` and the delimiter stack), no regex that backtracks, whitespace
   only through `IsSpace`/`isMarkdownSpace`. `markdown/adversarial/cases.json` times both; add a case for any new
   construct's worst input. The scratch parity harness idea (feed the same inputs to both and diff) is cheap to redo.
+- Derived draft routes (`draft_routes` with `derived_from`: a page's path in a layer that moves something above it) are written by
+  `DraftProjection.SaveDerivedAsync` only, as differences, under `LockDraftRoutesAsync` (ADR 0022: a publish or discard takes it for
+  every layer, a write that moves pages in a layer for that one), taken before any draft document is written. A refresh derives
+  its own entries' rows (`DeriveForAsync`, from each page's ancestors in bulk); the whole subtree is derived only when the moved page
+  itself is written. `DerivedDraftRouteTests` counts the round trips and holds a rename against a publish.
 - Every change to published state goes through `Publisher` (prepare after-states, validate against a `FutureState`,
   check scheduled changesets with `ChangesetPublishing.GuardScheduledAsync`, write). Don't add a second publishing
   path. Since M10-D it is batched (the publish bar, [docs/perf/v1.md](docs/perf/v1.md)): plans load in bulk
@@ -442,8 +455,12 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `QueryEngine.CheckHidden`; `FieldVisibilityTests` and `GraphQLProperties` (which fails on a hidden value in either
   answer) are the checks. `FieldSchema.Visibility` is the rule reads use: on a host running an older model than the applied one,
   `ContentSchema.Follow` joins the applied model's to it (on a copy, below); a schema plan compares `DeclaredVisibility` (and `DeclaredTitleFields`).
+  It joins `[RequiresPermission]` and `[PersonalData]` the same way: ask `FieldSchema.MissingPermission`/`RequiredPermissions` and `PersonalData` (`ContentTypeSchema.IsPersonal`
+  for a stored key), never `Manifest`'s, which only a plan compares; a new rule about who reads or changes a value is joined in `FieldSchema.FollowRules` (`OlderHostFieldRuleTests`).
   What only the applied model knows is left out by `DocumentShaper` (`PublishedReads.DropUnknown`, and `HideFields` for an unknown
-  type). `OlderSiteHostTests` and `OlderModelTests` hold it. A new field kind or index that holds values must leave fields with a visibility out of search.
+  type). `OlderSiteHostTests` and `OlderModelTests` hold it. Nested fields only the applied
+  model knows go along with writes by `UnknownFields`: a write that copies stored values passes them as `stored` to `EntryWrites.PatchAsync`
+  (`OlderHostNestedFieldTests`). A new field kind or index that holds values must leave fields with a visibility out of search.
 - The applied model while a host runs ([02](docs/spec/02-architecture.md#hosts-on-an-older-model)): `SchemaFollower` (`Hosting/`, driven by `SchemaFollowService` on every host
   over storage that `IsShared`; tests call `FollowAsync`) puts a new `SchemaView` in the `SchemaRegistry`. A view and the `ContentSchema` in it **never
   change** once they are there: attach a history or follow a model on a copy (`ContentSchema.With`), then swap. Whatever reads more than one thing of the
@@ -557,8 +574,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   The dispatcher reads documents at dispatch in bulk (`WebhookDocumentReader`: entry heads once per batch, then one
   `QueryEngine.DeliveryDocumentsAsync` per webhook, source, layer, site and locale); keep reads out of the per-event
   loop. A webhook's reader is a stored actor rechecked per batch (`StoredActors.RecheckAsync`); fields whose
-  `[RequiresPermission]` it lacks are stripped from bodies, and anything that withholds the document still delivers
-  the event with ids only. Tests: `WebhookDocumentTests` (deliveries read through `webhooks/{id}/deliveries?payloads=true`
+  `[RequiresPermission]` it lacks are stripped from bodies (`DocumentGate`, by the type of each object and by every key a
+  field is read from, `FieldSchema.IsReadFrom`; `WebhookFieldRuleTests`), and anything that withholds the document still delivers
+  the event with ids only. Each send strips a document again by its reader's rights then (`WebhookDocumentReader.AsReadNowAsync`, in the
+  sender's claim, once per webhook), retries and redeliveries included, and a `visibility: public` webhook's by what the public reads then (the entries' visibilities read once per claim). Tests: `WebhookDocumentTests` (deliveries read through `webhooks/{id}/deliveries?payloads=true`
   after running `WebhookDispatcher.RunAsync`; advance the fake clock after setup, since a webhook gets events at its
   own creation instant).
 - If `dotnet test Aronia.slnx` hangs at the end on such a setup, MSBuild nodes it left behind (orphaned, parent

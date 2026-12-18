@@ -19,6 +19,10 @@ internal static class Visibilities
     public static VisibilityRule Effective(ContentTypeSchema? type, string own, string? parentEffective) =>
         VisibilityRule.Parse(own).And(type?.MinimumVisibility ?? VisibilityRule.Public).And(VisibilityRule.Parse(parentEffective));
 
+    /// <summary>The same for an entry of which only the type's key is read: it may be one only the applied model has.</summary>
+    public static VisibilityRule Effective(ContentSchema schema, string type, string own, string? parentEffective) =>
+        VisibilityRule.Parse(own).And(schema.MinimumVisibilityOf(type)).And(VisibilityRule.Parse(parentEffective));
+
     /// <summary>
     /// The cache tags a visibility change purges: the entry's, its type's listings, for a routed page (a tree page, a
     /// pattern-routed or mounted one) the routes and trees, and the entries whose published values reference it
@@ -79,7 +83,7 @@ internal static class Visibilities
                 continue;
             }
             var parent = row.ParentId is { } p && known.TryGetValue(p, out var stored) ? stored : null;
-            var effective = Effective(ctx.Schema.FindType(row.Type), row.Visibility, parent).Encoded;
+            var effective = Effective(ctx.Schema, row.Type, row.Visibility, parent).Encoded;
             known[row.EntryId] = effective;
             if (effective != row.EffectiveVisibility)
             {
@@ -130,7 +134,7 @@ internal static class Visibilities
             {
                 var stored = VisibilityRule.Parse(row.EffectiveVisibility);
                 var above = row.ParentId is { } p && known.TryGetValue(p, out var k) ? k.After : null;
-                var computed = Effective(ctx.Schema.FindType(row.Type), row.Visibility, above?.Encoded);
+                var computed = Effective(ctx.Schema, row.Type, row.Visibility, above?.Encoded);
                 known[row.EntryId] = (stored, computed);
                 if (computed != stored)
                 {

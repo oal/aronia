@@ -40,6 +40,18 @@ public sealed record RestorePage(int Page, bool InChangeset) : RouteCommand;
 /// <summary>Points the site settings' news page (the stories' mount) at a page.</summary>
 public sealed record Mount(int Page) : RouteCommand;
 
+/// <summary>How a layer stops drafting what gave it a mount of its own (or doesn't).</summary>
+public enum Dropping { Keep, Discard, Undo, InChangeset }
+
+/// <summary>
+/// Points the settings' news page at a page in a draft only, which a drafted story then hangs off, and drops the draft:
+/// discarded, undone, or made in a changeset and removed from it. Kept, it stays until the next <see cref="Mount"/>.
+/// </summary>
+public sealed record DraftMount(int Page, Dropping Dropping) : RouteCommand;
+
+/// <summary>Changes a page's slug in a draft only (a mount below it moves in the layer), and drops the draft in one of the ways above.</summary>
+public sealed record DraftRename(int Page, int Slug, Dropping Dropping) : RouteCommand;
+
 /// <summary>Creates and publishes a story below the mount.</summary>
 public sealed record AddStory(int Slug) : RouteCommand;
 
@@ -104,6 +116,8 @@ public static class RoutePrograms
     private static readonly Gen<int> Page = Gen.Int[0, 6];
     private static readonly Gen<int> Slug = Gen.Int[0, Slugs.Length - 1];
 
+    private static readonly Gen<Dropping> Dropped = Gen.OneOfConst(Dropping.Keep, Dropping.Discard, Dropping.Undo, Dropping.InChangeset);
+
     private static readonly (int, IGen<RouteCommand>)[] Commands =
     [
         (4, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddPage(p, s))),
@@ -115,6 +129,8 @@ public static class RoutePrograms
         (1, Gen.Select(Page, Gen.Bool, (p, c) => (RouteCommand)new RestorePage(p, c))),
         (2, Page.Select(p => (RouteCommand)new Mount(p))),
         (2, Slug.Select(s => (RouteCommand)new AddStory(s))),
+        (2, Gen.Select(Page, Dropped, (p, d) => (RouteCommand)new DraftMount(p, d))),
+        (2, Gen.Select(Page, Slug, Dropped, (p, s, d) => (RouteCommand)new DraftRename(p, s, d))),
         (3, Gen.Select(Page, Slug, Gen.Int[-1, 6], (p, s, a) => (RouteCommand)new AddDraftPage(p, s, a))),
         (4, Gen.Select(Page, Page, Gen.Bool, Gen.Bool, (p, n, b, c) => (RouteCommand)new PlacePage(p, n, b, c))),
         (3, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddArticle(p, s))),
@@ -541,6 +557,15 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 }
                 await AllowedAsync($"entries/{_settings}/publish");
                 break;
+            case DraftMount(var page, var dropping):
+                if (_settings is { } settings)
+                {
+                    await DraftAndDropAsync(settings, "newsPage", Page(page).ToString(), dropping);
+                }
+                break;
+            case DraftRename(var page, var slug, var dropping):
+                await DraftAndDropAsync(Page(page), "slug", RoutePrograms.Slugs[slug], dropping);
+                break;
             case AddStory(var slug):
             {
                 var (status, json) = await SendAsync(HttpMethod.Post, "entries", new JsonObject
@@ -552,6 +577,50 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 await AllowedAsync($"entries/{json!["entry"]!["id"]}/publish");
                 break;
             }
+        }
+    }
+
+    /// <summary>Sets a field in a draft, drafts a story in the same layer, and drops the first draft.</summary>
+    private async Task DraftAndDropAsync(Guid entry, string field, string value, Dropping dropping)
+    {
+        var (read, before) = await SendAsync(HttpMethod.Get, $"entries/{entry}", null);
+        if (read != HttpStatusCode.OK)
+        {
+            return;
+        }
+        var was = before!["fields"]![field] is JsonObject reference ? reference["id"]!.DeepClone() : before["fields"]![field]?.DeepClone();
+        var changeset = dropping == Dropping.InChangeset ? (await ChangesetAsync()).ToString() : null;
+        JsonObject In(JsonObject body)
+        {
+            body[changeset is null ? "target" : "changeset"] = changeset ?? "shared";
+            return body;
+        }
+        async Task<bool> SetAsync(JsonNode? to)
+        {
+            var (status, json) = await SendAsync(HttpMethod.Patch, $"entries/{entry}", In(new JsonObject { ["set"] = new JsonObject { [field] = to } }));
+            Expect(status == HttpStatusCode.OK || ((int)status is >= 400 and < 500 && json?["code"] is not null), $"drafting {field} of {entry} answered {(int)status}: {json}");
+            return status == HttpStatusCode.OK;
+        }
+        if (!await SetAsync(value))
+        {
+            return;
+        }
+        await SendAsync(HttpMethod.Post, "entries", In(new JsonObject
+        {
+            ["type"] = "story", ["site"] = site,
+            ["fields"] = new JsonObject { ["slug"] = "drafted", ["heading"] = "Story", ["publishedOn"] = "2027-03-01" },
+        }));
+        switch (dropping)
+        {
+            case Dropping.Discard:
+                await ConfirmedAsync($"entries/{entry}/drafts/discard", new JsonObject { ["target"] = "shared" });
+                break;
+            case Dropping.Undo:
+                await SetAsync(was);
+                break;
+            case Dropping.InChangeset:
+                await ConfirmedAsync($"changesets/{changeset}/entries/{entry}/remove", []);
+                break;
         }
     }
 
@@ -978,6 +1047,19 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 broken.Add($"{reader.GetGuid(0)}: {reader.GetString(1)}");
             }
             Expect(broken.Count == 0, $"Drafted places are wrong: {string.Join("; ", broken)}.");
+        }
+        // A layer's own mount is where its drafts put it, and there is none without such a draft. (Concurrent writes may each
+        // project what the other hasn't committed.)
+        if (!_concurrent)
+        {
+            await using var command = connection.Command(Invariants.LayerMountsSql);
+            await using var reader = await command.ExecuteReaderAsync();
+            var stale = new List<string>();
+            while (await reader.ReadAsync())
+            {
+                stale.Add($"{reader.GetString(1)} ({reader.GetString(2)}) in {reader.GetGuid(0)}");
+            }
+            Expect(stale.Count == 0, $"Layers have mounts that aren't theirs: {string.Join("; ", stale)}.");
         }
         // The shared draft's tree shows every live unplaced page under its drafted parent (not at the top level).
         foreach (var (page, parent) in await UnplacedAsync(connection))

@@ -93,9 +93,9 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
 
     /// <summary>
     /// Applies a patch. With <paramref name="exactRevision"/> (a full replacement), the base revision must be the
-    /// current one.
+    /// current one. <paramref name="stored"/> is what the values were copied from, when that isn't the entry as it is.
     /// </summary>
-    internal static async ValueTask<EntryWriteResult> ApplyAsync(UpdateEntry op, OperationContext ctx, CancellationToken ct, bool exactRevision)
+    internal static async ValueTask<EntryWriteResult> ApplyAsync(UpdateEntry op, OperationContext ctx, CancellationToken ct, bool exactRevision, JsonObject? stored = null)
     {
         // The changeset (locked for sharing) before the entry: the lock order every write into a changeset uses.
         var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id).ConfigureAwait(false);
@@ -139,7 +139,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         var current = working.CurrentFields(locale);
 
         var set = FieldOps.Apply(type, current, op.Set, op.Ops, op.Unset);
-        var outcome = await EntryWrites.PatchAsync(ctx, working, current, set, op.Unset, ct).ConfigureAwait(false);
+        var outcome = await EntryWrites.PatchAsync(ctx, working, current, set, op.Unset, ct, stored).ConfigureAwait(false);
         CheckBaseRevision(op, loaded, locale, current, outcome);
         if (outcome.ChangedFields.Contains("parent"))
         {
@@ -302,11 +302,12 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 ["yours"] = outcome.Snapshot[field]?.DeepClone(),
             });
         }
-        throw Fail.Conflict(ConflictReason.FieldConflict,
+        var conflict = Fail.Conflict(ConflictReason.FieldConflict,
             $"{string.Join(", ", conflicts.Select(c => $"'{c}'"))} changed since revision {baseRevision.ToString(CultureInfo.InvariantCulture)}.",
             "Read the entry again, decide which values to keep, and send the patch with the new revision.",
             [.. conflicts.Select(c => new ProblemError("/set/" + c, "fieldConflict", $"'{c}' changed since revision {baseRevision}"))],
             new JsonObject { ["fields"] = details, ["revision"] = revision });
+        throw new ProblemException(conflict.Problem with { EntryType = loaded.Type.Key });
     }
 
     /// <summary>An update that sets the changed top-level fields back to what they were.</summary>

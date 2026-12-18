@@ -415,6 +415,32 @@ language.
   different: a pending schema plan is applied according to policy, which defaults to non-destructive changes only
   outside development (see [04 Schema](04-schema.md#applying-plans)).
 
+### Very many entries at once
+
+Postgres has room for a fixed number of locks, by its `max_locks_per_transaction`, `max_connections` and `max_prepared_transactions`.
+An operation that writes more entries than a quarter of the three multiplied (1,600 with Postgres' default settings: 64 × 100 / 4) takes one lock over all
+entries instead of one each ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#many-entries-179)). It can be a schema
+plan that recomputes a type's routes or documents, the publish of a large changeset, or a new path or visibility for a page with a large section below it.
+
+- **No setting is needed** for it to work, whatever the number of entries.
+- **Writes wait until it is done**: every write that locks an entry that exists already (saves, publishes, moves, writes into changesets, and their
+  dry runs), of other entries too. Creating an entry doesn't. Beside a 2,000-page publish (about 2.6 seconds), four editors of other pages saved 31
+  times instead of about 1,900. Writes wait for a turn without a connection, in the order they came; in its turn a write waits in the database's queue
+  for up to two seconds, holding no entry, then for its entries for less than half of `deadlock_timeout` (a third of the host's connections for operations take turns at once); after `Aronia:Storage:EntriesWait` (30 seconds) in all a write answers
+  `unavailable`/`entriesBusy` with `Retry-After`. A plan's run waits as long as it takes. The site's reads have connections of their own, and the
+  admin's reads, files and tokens not seen before have the two thirds left. Saves of the entries the operation locked one by one before it took the
+  one lock (for a changeset publish whose pages' sections tip it over, every entry in the changeset) wait on connections, as they did before.
+  A plan over 40,000 pages takes about a minute ([numbers](../perf/v2.md#a-plan-over-40000-pages-179)), so deploy such a change when few people edit.
+- **To let editors save meanwhile**, raise `max_locks_per_transaction` on the Postgres server (it takes a restart) until a quarter of the product above is more
+  than the entries: 1,700 for 40,000 with 100 connections. Each lock takes a few hundred bytes of shared memory.
+- **`unavailable`/`lockTableFull`** means the server had no room for a lock all the same, as other databases and applications on it
+  share the room. Nothing was changed. Try again, or raise the setting.
+- **Upgrade every host first.** A version of Aronia from before this lock doesn't know it, so while such a host still runs, a draft saved on it can be
+  lost to any operation this large: a model change, a large changeset's publish, a move of a large section. On a site of this size, run none of them
+  until every host runs the new Aronia.
+
+With [SQLite storage](#sqlite-storage) there is one writer at a time, and none of this applies.
+
 ### Hosts on an older model
 
 Another host can apply a newer content model while this one runs: a rolling deploy, or the CMS's host deployed before a site-only one.
@@ -440,6 +466,11 @@ one process and nobody else to apply a model, so nothing looks.
 - **A manifest this version can't read** (it isn't valid here, or has a kind a newer Aronia added) makes content `unavailable`/`schemaAhead`
   on the Query API, the site's pages, images and files, and the Authoring API's content reads. The host logs why once, tries again every time it looks, and
   goes on by itself when it can read what is applied.
+- **A field's rules are both models'.** A reader gets a field when both admit them ([09](09-security.md#visibility-m20)). Changing it takes the
+  permission of each (`[RequiresPermission]`), at any depth. It is personal data when either says so (`[PersonalData]`): withheld from the
+  assistant and scrubbed by sync, with the newer model's placeholder where it has one. A webhook's stored deliveries are shown by the fields of both models, and
+  a page of a type only the newer model has keeps that type's minimum visibility when a publish here recomputes it. Adding `[PersonalData]` has no step in the schema
+  plan: the manifest is applied and recorded all the same, which is what the other hosts look at, and they go on as beside any compatible change.
 - **A read goes by one model from start to end**, a batch, a GraphQL request and a page with all of its reads included, also when another model is applied meanwhile.
 - **The site's own queries** (typed reads, so Razor pages too) that sort, filter or count by a field the host's model gives the reader and only
   the applied one restricts are `unavailable`/`schemaAhead`, a page 503: the code was right for its model, and is again once it is deployed.

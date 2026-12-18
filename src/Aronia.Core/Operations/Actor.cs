@@ -168,9 +168,9 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
     /// <summary>
     /// Authoring reads leave out the values of <c>[PersonalData]</c> fields for this actor and name them in
     /// <c>withheld</c> instead (docs/spec/08-agents.md#personal-data): the admin assistant's actor, unless
-    /// <c>Aronia:Assistant:SendPersonalData</c>. Best effort, not a boundary: it shapes the entry reads that go through
-    /// <see cref="Entries.EntryLoader"/> (<c>entries.get</c>, write results with their changes, undo and conflict markers,
-    /// <c>entries.getVersion</c>), and refuses no write.
+    /// <c>Aronia:Assistant:SendPersonalData</c>. Best effort, not a boundary: it shapes what operations answer with
+    /// (<see cref="Entries.EntryLoader"/>'s <c>Withhold</c>, which the executor runs on every result and problem), and
+    /// refuses no write.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool WithholdsPersonalData { get; init; }

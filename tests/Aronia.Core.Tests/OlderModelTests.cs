@@ -214,4 +214,127 @@ public sealed class OlderModelTests
         var followed = Followed(older, newer);
         Assert.Equal(steps, SchemaPlanner.Plan(followed, newer).Steps.Select(s => s.Description));
     }
+
+    private static string Ruled(string field, string rules) => rules.Length == 0 ? field : $"{field[..^1]}, {rules} }}";
+
+    private const string Personal = "\"personalData\": true";
+
+    private static string Permission(string name) => $"\"requiresPermission\": \"{name}\"";
+
+    [Theory]
+    [InlineData("", "", false, "")]
+    [InlineData("", Personal, true, "")]
+    [InlineData(Personal, "", true, "")]
+    [InlineData(Personal, Personal, true, "")]
+    [InlineData("", "\"requiresPermission\": \"Seo\"", false, "Seo")]
+    [InlineData("\"requiresPermission\": \"Seo\"", "", false, "Seo")]
+    [InlineData("\"requiresPermission\": \"Seo\"", "\"requiresPermission\": \"Seo\"", false, "Seo")]
+    [InlineData("\"requiresPermission\": \"Seo\"", "\"requiresPermission\": \"Legal\", \"personalData\": true", true, "Seo Legal")]
+    public void A_field_is_personal_data_by_either_model_and_takes_the_permission_of_each(string own, string applied, bool personal, string permissions)
+    {
+        foreach (var (key, from) in new[] { ("cover", (string?)null), ("lead", "cover") })
+        {
+            var older = Older(Ruled(Field("cover", Text), own), Field("image", Text));
+            var article = Read(older, Newer(Ruled(Field(key, Text, from), applied), Field("image", Text)));
+            var cover = article.FindField("cover")!;
+            Assert.Equal((personal, permissions), (cover.PersonalData, string.Join(" ", cover.RequiredPermissions)));
+            Assert.Equal((false, 0), (article.FindField("image")!.PersonalData, article.FindField("image")!.RequiredPermissions.Count));
+            // The model itself is unchanged.
+            Assert.Equal((own == Personal, own.StartsWith("\"req", StringComparison.Ordinal) ? 1 : 0),
+                (older.FindType("article")!.FindField("cover")!.PersonalData, older.FindType("article")!.FindField("cover")!.RequiredPermissions.Count));
+        }
+    }
+
+    [Fact]
+    public void Personal_data_takes_no_plan_step_and_is_known_under_keys_only_the_applied_model_has()
+    {
+        var older = Older(Field("cover", Text));
+        var same = Newer(Ruled(Field("cover", Text), Personal));
+        Assert.Empty(SchemaPlanner.Plan(older, same).Steps);
+        Assert.False(SchemaPlanner.Plan(older, same).IsEmpty);
+
+        var article = Read(older, Newer(Field("cover", Text), Ruled(Field("phone", Text), Personal)));
+        Assert.Equal((true, true, false), (article.HoldsPersonalData, article.IsPersonal("phone"), article.IsPersonal("cover")));
+        Assert.Equal((false, false), (older.FindType("article")!.HoldsPersonalData, older.FindType("article")!.IsPersonal("phone")));
+    }
+
+    [Theory]
+    [InlineData("", "a-{hash}", "a-{hash}")]
+    [InlineData("b-{hash}", "", "b-{hash}")]
+    [InlineData("b-{hash}", "a-{hash}", "a-{hash}")]
+    public void A_placeholder_is_the_applied_models_where_it_has_one(string own, string applied, string expected)
+    {
+        static string With(string placeholder) => Personal + (placeholder.Length == 0 ? "" : $", \"personalDataPlaceholder\": \"{placeholder}\"");
+        Assert.Equal(expected, Read(Older(Ruled(Field("cover", Text), With(own))), Newer(Ruled(Field("cover", Text), With(applied)))).FindField("cover")!.PersonalDataPlaceholder);
+    }
+
+    [Fact]
+    public void Fields_of_components_and_of_objects_inside_objects_take_the_permission_of_each_model()
+    {
+        static ContentSchema Model(string hash, string rules) => TestSchemas.With(hash,
+            ("""{ "key": "summary",""", $$"""{{Field("outer", "\"kind\": \"object\", \"object\": \"Outer\"")}}, { "key": "summary","""),
+            ("""
+                  ]
+                }
+              ]
+            """, $$"""
+                  ]
+                },
+                {{Card(Ruled(Field("strap", Text), rules))}}
+              ],
+              "objects": [
+                { "name": "Outer", "fields": [ {{Field("inner", "\"kind\": \"object\", \"object\": \"Inner\"")}} ] },
+                { "name": "Inner", "fields": [ {{Ruled(Field("code", Text), rules)}} ] }
+              ]
+            """));
+        var older = Model("sha256:older", "");
+        var newer = Model("sha256:newer", Permission("Seo"));
+        // Only the component's field has a step.
+        Assert.Equal("card", Assert.Single(SchemaPlanner.Plan(older, newer).Steps).Type);
+        var followed = Followed(older, newer);
+        Assert.Equal(["Seo"], followed.FindType("card")!.FindField("strap")!.RequiredPermissions);
+        Assert.Equal(["Seo"], followed.FindType("article")!.FindField("outer")!.Object!.FindField("inner")!.Object!.FindField("code")!.RequiredPermissions);
+    }
+
+    [Theory]
+    [InlineData("Outer", "Inner")]
+    [InlineData("Wrapper", "Code")]
+    [InlineData("Inner", "Outer")]
+    public void Object_types_are_matched_through_the_fields_that_hold_them_whatever_their_names(string outer, string inner)
+    {
+        static ContentSchema Model(string hash, string outer, string inner, string code) => TestSchemas.With(hash,
+            ("""{ "key": "summary",""", $$"""{{Field("outer", $"\"kind\": \"object\", \"object\": \"{outer}\"")}}, { "key": "summary","""),
+            ("""
+                  ]
+                }
+              ]
+            """, $$"""
+                  ]
+                }
+              ],
+              "objects": [
+                { "name": "{{outer}}", "fields": [ {{Field("inner", $"\"kind\": \"objects\", \"object\": \"{inner}\"")}} ] },
+                { "name": "{{inner}}", "fields": [ {{code}} ] }
+              ]
+            """));
+        var followed = Followed(Model("sha256:older", "Outer", "Inner", Field("code", Text)),
+            Model("sha256:newer", outer, inner, Ruled(Field("code", Text), Permission("Seo")) + ", " + Field("extra", Text)));
+        var found = followed.FindType("article")!.FindField("outer")!.Object!.FindField("inner")!.Object!;
+        Assert.Equal(["Seo"], found.FindField("code")!.RequiredPermissions);
+        Assert.Equal([inner], found.Applied.Select(o => o.Name));
+        Assert.Equal("extra", Aronia.Content.UnknownFields.AppliedFields(found, "extra").Single().Key);
+    }
+
+    [Fact]
+    public void A_title_comes_from_no_field_the_applied_model_asks_a_permission_for()
+    {
+        static ContentSchema Untitled(ContentSchema model) =>
+            ContentSchema.Parse(System.Text.RegularExpressions.Regex.Replace(model.Json, "\"titleField\":\\s*\"heading\"", "\"titleField\":null"));
+        var older = Untitled(Older(Field("cover", Text)));
+        var newer = Untitled(Newer(Ruled(Field("cover", Text), Permission("Seo"))));
+        var followed = Followed(older, newer);
+        Assert.Contains("cover", older.FindType("article")!.TitleFields);
+        Assert.Equal(newer.FindType("article")!.TitleFields, followed.FindType("article")!.TitleFields);
+        Assert.Equal(SchemaPlanner.Plan(older, newer).Steps.Select(s => s.Description), SchemaPlanner.Plan(followed, newer).Steps.Select(s => s.Description));
+    }
 }

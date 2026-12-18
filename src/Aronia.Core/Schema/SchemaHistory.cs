@@ -139,13 +139,19 @@ public sealed class SchemaHistory
                     changed |= DropStaleInComponent(field, component, revision);
                 }
                 break;
+            case FieldKind.RichText when value is JsonObject doc:
+                foreach (var (attrs, _, _) in Content.ValueWalker.RichTextComponents(doc, ""))
+                {
+                    changed |= DropStaleInComponent(field, attrs, revision);
+                }
+                break;
         }
         return changed;
     }
 
     private bool DropStaleInComponent(FieldSchema field, JsonObject component, int revision)
     {
-        if ((string?)component["type"] is not { } key || component["fields"] is not JsonObject fields ||
+        if ((string?)(component["componentType"] ?? component["type"]) is not { } key || component["fields"] is not JsonObject fields ||
             field.Schema?.FindTypeOrAlias(key) is not { IsComponent: true } type)
         {
             return false;

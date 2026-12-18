@@ -493,6 +493,13 @@ internal static partial class AuthoringEndpoints
                 "The database didn't answer: it is restarting or out of reach, or every pooled connection stayed busy.",
                 "Retry in a moment: the host reconnects by itself. Send writes with an Idempotency-Key, so a retry can't apply one twice if the connection dropped as it committed.").Problem).ConfigureAwait(false);
         }
+        catch (Exception ex) when (ex is not OperationCanceledException && !context.Response.HasStarted
+                                   && context.RequestServices.GetRequiredService<Aronia.Storage.IStorage>().IsOutOfLocks(ex))
+        {
+            var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Aronia.AspNetCore");
+            LogUnhandled(logger, ex, context.Request.Path);
+            await ProblemWriter.WriteAsync(context, Fail.LockTableFull().Problem).ConfigureAwait(false);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException && !context.Response.HasStarted)
         {
             var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Aronia.AspNetCore");

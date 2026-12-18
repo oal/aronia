@@ -16,6 +16,12 @@ public sealed class StorageOptions
     /// (default false). For a rollback: this version then runs its statements on a schema it wasn't written for.
     /// </summary>
     public bool AllowNewerDatabase { get; set; }
+
+    /// <summary>
+    /// How long a write waits, without a connection, for an operation that holds every entry's lock (ADR 0022's <i>Many
+    /// entries</i>) before it answers <c>unavailable</c>/<c>entriesBusy</c> (default 30 seconds).
+    /// </summary>
+    public TimeSpan EntriesWait { get; set; } = TimeSpan.FromSeconds(30);
 }
 
 /// <summary>

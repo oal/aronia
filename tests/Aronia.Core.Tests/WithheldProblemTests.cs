@@ -1,0 +1,136 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Json;
+using Aronia.Operations;
+using Aronia.Operations.Entries;
+using Aronia.Operations.Runs;
+using Aronia.Plans;
+using Aronia.Problems;
+using Aronia.Schema;
+
+namespace Aronia.Core.Tests;
+
+/// <summary>What an actor that withholds personal data gets of a problem and a warning about such a field (docs/spec/08-agents.md#personal-data).</summary>
+public sealed class WithheldProblemTests
+{
+    /// <summary>The test manifest with personal data in an article's <c>minutes</c> and <c>summary</c>.</summary>
+    private static readonly ContentSchema Schema = TestSchemas.With("sha256:personal",
+        ("\"key\": \"minutes\",", "\"key\": \"minutes\", \"personalData\": true,"),
+        ("\"key\": \"summary\",", "\"key\": \"summary\", \"personalData\": true, \"renamedFrom\": [\"about\"],"));
+
+    private static readonly Actor Reader = Actor.LocalDeveloper("test");
+
+    private static readonly Actor Withholding = Reader with { WithholdsPersonalData = true };
+
+    private const string Minimum = "'minutes' is -4321; the minimum is 0";
+
+    private const string Duplicate = "'summary' is \"Kari Nordmann\" in 'en', like entry '0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90'";
+
+    private const string Heading = "'heading' is 12 characters; the maximum is 10";
+
+    private static Problem Refused(string? type, string? detail = null) => new()
+    {
+        Code = ProblemCode.Validation,
+        Reason = "fieldInvalid",
+        Title = "The entry can't be published",
+        Detail = detail ?? $"{Minimum}. {Duplicate}. {Heading}.",
+        Errors = [new("/fields/minutes", "fieldInvalid", Minimum), new("/fields/summary", "notUnique", Duplicate), new("/fields/heading", "fieldInvalid", Heading)],
+        EntryType = type,
+    };
+
+    private static string Json(Problem problem) => JsonSerializer.Serialize(problem, AroniaJson.Context.Problem);
+
+    [Theory]
+    [InlineData("article", null)]
+    [InlineData(null, null)]
+    [InlineData("article", "Three fields break a rule: -4321 and Kari Nordmann among them.")]
+    public void A_message_that_names_a_personal_value_says_it_is_withheld(string? type, string? detail)
+    {
+        var shown = EntryLoader.Withhold(Withholding, Schema, Refused(type, detail));
+
+        Assert.DoesNotContain("4321", Json(shown), StringComparison.Ordinal);
+        Assert.DoesNotContain("Nordmann", Json(shown), StringComparison.Ordinal);
+        Assert.Equal(["/fields/minutes", "/fields/summary", "/fields/heading"], shown.Errors.Select(e => e.Pointer));
+        Assert.All(shown.Errors.Take(2), e => Assert.Contains("withheld", e.Message, StringComparison.Ordinal));
+        Assert.Contains(shown.Errors[0].Message, shown.Detail, StringComparison.Ordinal);
+        Assert.Contains(Heading, shown.Detail, StringComparison.Ordinal);
+        Assert.Equal(Json(shown), Json(EntryLoader.Withhold(Withholding, Schema, shown)));
+        Assert.Equal(Json(Refused(type, detail)), Json(EntryLoader.Withhold(Reader, Schema, Refused(type, detail))));
+    }
+
+    [Fact]
+    public void A_message_about_what_a_personal_field_accepts_stays()
+    {
+        var problem = Refused("article") with
+        {
+            Detail = "'summary' must be a string.",
+            Errors = [new("/fields/summary", "fieldInvalid", "'summary' must be a string"), new("/fields/summary", "requiredMissing", "'summary' is required to publish")],
+        };
+        Assert.Equal(Json(problem), Json(EntryLoader.Withhold(Withholding, Schema, problem)));
+    }
+
+    [Fact]
+    public void A_problem_that_tells_of_another_withholds_the_message_it_repeats()
+    {
+        var cause = Refused("article");
+        var shown = EntryLoader.Withhold(Withholding, Schema, cause with
+        {
+            Detail = "The changeset would fail when it comes due: " + cause.Detail,
+            Errors = [new("/scheduled/1", "fieldInvalid", cause.Detail!), .. cause.Errors],
+            EntryType = null,
+        });
+
+        Assert.StartsWith("The changeset would fail when it comes due: 'minutes' ", shown.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("4321", Json(shown), StringComparison.Ordinal);
+        Assert.DoesNotContain("Nordmann", Json(shown), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("summary")]
+    [InlineData("about")]
+    public void A_conflict_names_the_field_without_either_value(string key)
+    {
+        var problem = Refused("article") with
+        {
+            Detail = "Changed.",
+            Errors = [new("/set/" + key, "fieldConflict", "Changed on both sides")],
+            Extensions = new JsonObject
+            {
+                ["fields"] = new JsonArray(
+                    new JsonObject { ["field"] = key, ["current"] = "Kari Nordmann", ["yours"] = "Ola Nordmann" },
+                    new JsonObject { ["field"] = "heading", ["current"] = "One", ["yours"] = "Two" }),
+            },
+        };
+        var fields = EntryLoader.Withhold(Withholding, Schema, problem).Extensions!["fields"]!.AsArray();
+
+        Assert.Equal($$"""{"field":"{{key}}","current":null,"yours":null,"withheld":true}""", fields[0]!.ToJsonString());
+        Assert.Equal("""{"field":"heading","current":"One","yours":"Two"}""", fields[1]!.ToJsonString());
+        Assert.Equal("Kari Nordmann", (string?)problem.Extensions["fields"]![0]!["current"]);
+    }
+
+    [Fact]
+    public void A_runs_problem_and_its_results_warnings_are_withheld_alike()
+    {
+        var run = new RunView(Guid.NewGuid(), "plans.apply", "failed", new RunProgress(1, 2),
+            new JsonObject { ["warnings"] = new JsonArray(new JsonObject { ["code"] = "fieldInvalid", ["path"] = "/fields/minutes", ["message"] = Minimum }) },
+            (JsonObject)JsonSerializer.SerializeToNode(Refused(null), AroniaJson.Context.Problem)!, false, default, default, null);
+        var plan = new PlanApplyResult(null, [], false, false) { Run = run, Warnings = [new WriteWarning("fieldInvalid", "/fields/minutes", Minimum)] };
+
+        var shown = Assert.IsType<PlanApplyResult>(EntryLoader.Withhold(Withholding, Schema, (object)plan));
+        var text = JsonSerializer.Serialize(shown, AroniaJson.Context.PlanApplyResult);
+        Assert.DoesNotContain("4321", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Nordmann", text, StringComparison.Ordinal);
+        Assert.Contains("withheld", shown.Warnings[0].Message, StringComparison.Ordinal);
+        Assert.Equal("fieldInvalid", (string?)shown.Run!.Problem!["reason"]);
+    }
+
+    [Fact]
+    public void A_value_under_an_earlier_key_is_withheld_under_the_fields_name()
+    {
+        var fields = new JsonObject { ["about"] = "Kari Nordmann", ["heading"] = "One", ["minutes"] = null };
+
+        Assert.Equal(["summary"], EntryLoader.Withhold(Withholding, Schema.FindType("article")!, fields));
+        Assert.Equal("""{"heading":"One","minutes":null}""", fields.ToJsonString());
+    }
+}

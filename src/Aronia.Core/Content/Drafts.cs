@@ -130,9 +130,10 @@ public static partial class Drafts
             {
                 throw BadPath(path, "list items need the content schema");
             }
-            var normalized = replacesItem ? normalizer!.NormalizeItem(field, value, pointer)
-                : normalizer is null ? FieldValues.Normalize(field, value, pointer)
-                : normalizer.Normalize(field, value, pointer);
+            var known = normalizer?.Unknown is { } unknown ? unknown.Take(path, field, segments, value) : value;
+            var normalized = replacesItem ? normalizer!.NormalizeItem(field, known, pointer)
+                : normalizer is null ? FieldValues.Normalize(field, known, pointer)
+                : normalizer.Normalize(field, known, pointer);
             // Replacing an item by its path keeps its key.
             if (segments[^1].Key is { } key && normalized is JsonObject item && item["key"] is null)
             {

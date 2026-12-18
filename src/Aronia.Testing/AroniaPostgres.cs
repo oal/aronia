@@ -118,15 +118,22 @@ public sealed class AroniaPostgres : IAsyncDisposable
     public static Task<AroniaPostgres> StartAsync() =>
         StartAsync(ServerEnvironmentVariable, Environment.GetEnvironmentVariable(ImageEnvironmentVariable) ?? "docker.io/library/postgres:18");
 
-    private static async Task<AroniaPostgres> StartAsync(string serverVariable, string image)
+    /// <summary>
+    /// A server of its own with these Postgres settings (<c>max_locks_per_transaction</c>, say) over the shared server's, for
+    /// the tests of what a setting decides. It is always a container, and whoever starts it disposes it.
+    /// </summary>
+    public static Task<AroniaPostgres> StartAsync(IReadOnlyDictionary<string, string> settings) =>
+        StartAsync(null, Environment.GetEnvironmentVariable(ImageEnvironmentVariable) ?? "docker.io/library/postgres:18", settings);
+
+    private static async Task<AroniaPostgres> StartAsync(string? serverVariable, string image, IReadOnlyDictionary<string, string>? changed = null)
     {
-        if (Environment.GetEnvironmentVariable(serverVariable) is { Length: > 0 } server)
+        if (serverVariable is not null && Environment.GetEnvironmentVariable(serverVariable) is { Length: > 0 } server)
         {
             return new AroniaPostgres(server, null);
         }
 
         ContainerRuntime.Configure();
-        string[] settings = ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=300"];
+        string[] settings = ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=300", .. (changed ?? new Dictionary<string, string>()).SelectMany(c => new[] { "-c", $"{c.Key}={c.Value}" })];
         if (ContainerRuntime.UseHostNetwork)
         {
             // On the host's network Postgres listens on a free port of 127.0.0.1 itself; the wait is pg_isready over TCP

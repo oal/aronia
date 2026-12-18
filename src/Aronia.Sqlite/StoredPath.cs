@@ -5,8 +5,9 @@ namespace Aronia.Sqlite;
 
 /// <summary>
 /// The SQL/JSON paths schema plans ask about stored values with (<c>SchemaPlanner.InstancePaths</c>), which SQLite has no
-/// counterpart for: <c>$."sections"[*] ? (@."type" == "hero" || @."type" == "banner")."fields" ? (exists(@."title"))</c>.
-/// Members, every item, and filters that compare a member with strings or ask whether it exists; anything else is refused.
+/// counterpart for: <c>$.** ? (@."type" == "hero" || @."componentType" == "hero")."fields"."links"[*] ? (exists(@."title"))</c>.
+/// Members, every item, everything at any depth, and filters that compare members with strings or ask whether one exists;
+/// anything else is refused.
 /// As in Postgres's lax mode a member of an array is its items', and <c>[*]</c> of anything else is the thing itself.
 /// </summary>
 internal sealed class StoredPath
@@ -17,8 +18,11 @@ internal sealed class StoredPath
 
     private sealed record Items : Step;
 
-    /// <summary>Keeps what has one of the values under the key, or with none given, the key.</summary>
-    private sealed record Filter(string Key, IReadOnlyList<string>? Values) : Step;
+    /// <summary>The value itself and everything in it, at any depth.</summary>
+    private sealed record Everything : Step;
+
+    /// <summary>Keeps what has one of the values under its key, or for a key with no value given, the key.</summary>
+    private sealed record Filter(IReadOnlyList<(string Key, string? Value)> Any) : Step;
 
     private static readonly ConcurrentDictionary<string, StoredPath> Parsed = new(StringComparer.Ordinal);
 
@@ -32,7 +36,7 @@ internal sealed class StoredPath
         Expect("$");
         while (_at < _path.Length)
         {
-            _steps.Add(Take("[*]") ? new Items() : Take(" ? (") ? ReadFilter() : ReadMember());
+            _steps.Add(Take("[*]") ? new Items() : Take(".**") ? new Everything() : Take(" ? (") ? ReadFilter() : ReadMember());
         }
     }
 
@@ -49,15 +53,22 @@ internal sealed class StoredPath
         }
         switch (_steps[step])
         {
+            case Everything:
+                return Exists(value, step + 1) || value switch
+                {
+                    JsonArray inner => inner.Any(i => Exists(i, step)),
+                    JsonObject inner => inner.Any(p => Exists(p.Value, step)),
+                    _ => false,
+                };
             case Items:
                 return value is JsonArray items ? items.Any(i => Exists(i, step + 1)) : Exists(value, step + 1);
             case { } when value is JsonArray unwrapped:
                 return unwrapped.Any(i => i is not JsonArray && Exists(i, step));
             case Member(var key):
                 return value is JsonObject of && of.TryGetPropertyValue(key, out var member) && Exists(member, step + 1);
-            case Filter(var key, var values):
-                return value is JsonObject filtered && filtered.TryGetPropertyValue(key, out var held)
-                    && (values is null || (held is JsonValue v && v.TryGetValue<string>(out var text) && values.Contains(text))) && Exists(value, step + 1);
+            case Filter(var any):
+                return value is JsonObject filtered && any.Any(a => filtered.TryGetPropertyValue(a.Key, out var held)
+                    && (a.Value is null || (held is JsonValue v && v.TryGetValue<string>(out var text) && text == a.Value))) && Exists(value, step + 1);
             default:
                 return false;
         }
@@ -106,24 +117,18 @@ internal sealed class StoredPath
         {
             var held = ReadQuoted();
             Expect("))");
-            return new Filter(held, null);
+            return new Filter([(held, null)]);
         }
-        string? key = null;
-        var values = new List<string>();
+        var any = new List<(string, string?)>();
         do
         {
             Expect("@.");
             var name = ReadQuoted();
-            if (key is not null && key != name)
-            {
-                throw new NotSupportedException($"The stored value path '{_path}' isn't written for SQLite (a filter over two members).");
-            }
-            key = name;
             Expect(" == ");
-            values.Add(ReadQuoted());
+            any.Add((name, ReadQuoted()));
         }
         while (Take(" || "));
         Expect(")");
-        return new Filter(key, values);
+        return new Filter(any);
     }
 }
