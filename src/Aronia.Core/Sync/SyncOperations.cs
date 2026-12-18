@@ -207,7 +207,7 @@ internal sealed class GetSyncChangesHandler(IStorage storage, SyncOptions option
     {
         // Personal data leaves unscrubbed only where this environment allows it and the reader may read it (09).
         var scrub = op.Scrub == true || (options.RequireScrub ?? (host?.Environment ?? "production") != "development")
-            || !ctx.Actor.HasPermission(Operations.Access.Permissions.SyncReadPersonalData);
+            || !ctx.Actor.HasPermission(Operations.Access.Permissions.SyncReadPersonalData) || ctx.Actor.WithholdsPersonalData;
         var limit = Math.Clamp(op.Limit ?? 100, 1, 500);
         var since = SyncCursor.Parse(op.Since);
         var stored = environment?.Stored;

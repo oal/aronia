@@ -74,14 +74,14 @@ internal sealed class InlineComponentHandler : IOperationHandler<InlineComponent
             throw Fail.Usage(UsageReason.NotSupported, $"The component '{op.Key}' is embedded already.", "Use components.extract to share it instead.");
         }
         var fields = (JsonObject)(component["fields"]?.DeepClone() ?? new JsonObject());
-        var written = await new UpdateEntryHandler().Handle(new UpdateEntry
+        var written = await UpdateEntryHandler.ApplyAsync(new UpdateEntry
         {
             Entry = new EntryRef(loaded.Entry.Id),
             Locale = locale,
             Set = new JsonObject { [path] = new JsonObject { ["key"] = op.Key, ["type"] = component["type"]!.DeepClone(), ["fields"] = fields } },
             Changeset = op.Changeset,
             Target = op.Target,
-        }, ctx, ct).ConfigureAwait(false);
+        }, ctx, ct, exactRevision: false, stored: read.Fields).ConfigureAwait(false);
         return new ComponentResult(written, shared, path);
     }
 }

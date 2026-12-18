@@ -169,34 +169,16 @@ public static class WebhookDocuments
         e.EntryId ?? (e.Payload["entry"] is JsonValue v && v.TryGetValue<string>(out var text) && Guid.TryParse(text, out var id) ? id : null);
 
     /// <summary>
-    /// What of each type a reader may not see: the fields whose <c>[RequiresPermission]</c> it doesn't hold, and the
-    /// <c>sys</c> values derived from them (the title from a gated title field; the URL and alternates from a gated slug
-    /// or a gated field the route names).
+    /// What a reader may not see: the fields whose <c>[RequiresPermission]</c> it doesn't hold, on types, component types and
+    /// plain objects, under every key a value of theirs may be under, and the <c>sys</c> values derived from them (the title
+    /// from a gated title field; the URL and alternates from a gated slug or a gated field the route names). For an actor that
+    /// <see cref="Actor.WithholdsPersonalData"/>, <c>[PersonalData]</c> fields too.
     /// </summary>
     internal static DocumentGate GatedFields(ContentSchema schema, Actor reader)
     {
         ArgumentNullException.ThrowIfNull(schema);
         ArgumentNullException.ThrowIfNull(reader);
-        var gate = new DocumentGate(new(StringComparer.Ordinal), new(StringComparer.Ordinal), new(StringComparer.Ordinal));
-        foreach (var type in schema.Types)
-        {
-            var hidden = type.Fields.Where(f => f.MissingPermission(reader) is not null).SelectMany(f => f.NewerKeys.Prepend(f.Key)).ToHashSet(StringComparer.Ordinal);
-            if (hidden.Count == 0)
-            {
-                continue;
-            }
-            gate.Fields[type.Key] = hidden;
-            if (type.TitleField is { } title && hidden.Contains(title))
-            {
-                gate.Titles.Add(type.Key);
-            }
-            var routeFields = (type.Manifest.Route?.Tokens ?? []).Select(t => t.Split(':')).Where(p => p.Length > 1 && p[0] is "field" or "ref").Select(p => p[1]);
-            if (type.Fields.Any(f => f.Kind == FieldKind.Slug && hidden.Contains(f.Key)) || routeFields.Any(hidden.Contains))
-            {
-                gate.Urls.Add(type.Key);
-            }
-        }
-        return gate;
+        return new DocumentGate(schema, reader);
     }
 
     /// <summary>
@@ -209,52 +191,79 @@ public static class WebhookDocuments
         AllOf all => all.Items.Select(i => GatedIn(i, reader, types)).FirstOrDefault(f => f is not null),
         AnyOf any => any.Items.Select(i => GatedIn(i, reader, types)).FirstOrDefault(f => f is not null),
         NotPredicate not => GatedIn(not.Item, reader, types),
-        Comparison { Field.Content: not null } c when types.Select(t => t.FindField(c.Field.Name)).Append(c.Field.Content)
-            .Any(f => f?.MissingPermission(reader) is not null) => c.Field.Name,
+        Comparison { Field.Content: not null } c when types.SelectMany(t => t.Fields.Where(f => f.IsReadFrom(c.Field.Name, t))).Append(c.Field.Content)
+            .Any(f => f.MissingPermission(reader) is not null) => c.Field.Name,
         _ => null,
     };
 
     /// <summary>
     /// Removes what the reader may not see from a document and every document in it (expanded references and reference
-    /// stubs): gated fields, and the <c>sys</c> values derived from them (nulled).
+    /// stubs), at any depth: gated fields, and what is derived from them: <c>sys</c> values, links' URLs and an asset stub's
+    /// values (nulled). A document
+    /// whose personal data is left out names it in <c>withheld</c>, as an entry read does.
     /// </summary>
     internal static void Strip(JsonNode? node, DocumentGate gate)
     {
         ArgumentNullException.ThrowIfNull(gate);
+        if (gate.Schema is null || gate.IsOpen)
+        {
+            return;
+        }
         switch (node)
         {
             case JsonObject o:
-                if (o["type"] is JsonValue t && t.TryGetValue<string>(out var type) && gate.Fields.TryGetValue(type, out var keys))
+                // An entry, a stub or a component (in rich text its type is componentType).
+                var type = (Text(o["componentType"]) ?? Text(o["type"])) is { } key ? gate.Schema.FindTypeOrAlias(key) : null;
+                var fields = type is null ? null : o["fields"] as JsonObject;
+                if (fields is not null)
                 {
-                    if (o["fields"] is JsonObject fields)
+                    var withheld = new List<string>();
+                    StripFields(type!, fields, gate, withheld);
+                    if (withheld.Count > 0)
                     {
-                        foreach (var key in keys)
-                        {
-                            fields.Remove(key);
-                        }
+                        // Once by each model on a host with an older one: both name what they left out.
+                        o["withheld"] = new JsonArray([.. (o["withheld"] as JsonArray ?? []).Select(Text).OfType<string>().Union(withheld).Select(k => (JsonNode)k)]);
                     }
-                    if (o["sys"] is JsonObject sys)
+                }
+                if (type is not null && o["sys"] is JsonObject sys)
+                {
+                    if (gate.HidesTitle(type) && sys.ContainsKey("title"))
                     {
-                        if (gate.Titles.Contains(type) && sys.ContainsKey("title"))
+                        sys["title"] = null;
+                    }
+                    if (gate.HidesUrl(type))
+                    {
+                        if (sys.ContainsKey("url"))
                         {
-                            sys["title"] = null;
+                            sys["url"] = null;
                         }
-                        if (gate.Urls.Contains(type))
+                        if (sys.ContainsKey("alternates"))
                         {
-                            if (sys.ContainsKey("url"))
-                            {
-                                sys["url"] = null;
-                            }
-                            if (sys.ContainsKey("alternates"))
-                            {
-                                sys["alternates"] = new JsonObject();
-                            }
+                            sys["alternates"] = new JsonObject();
                         }
                     }
                 }
+                if (type?.Manifest.AssetKind is not null)
+                {
+                    // An asset's stub has values of its fields beside sys (a document has none there).
+                    foreach (var (field, values) in DocumentGate.StubValues)
+                    {
+                        foreach (var name in gate.HidesKey(type, field) ? values.Where(o.ContainsKey) : [])
+                        {
+                            o[name] = null;
+                        }
+                    }
+                }
+                if (o["ref"] is JsonObject target && o.ContainsKey("url") && Text(target["type"]) is { } linked && gate.Schema.FindTypeOrAlias(linked) is { } to && gate.HidesUrl(to))
+                {
+                    o["url"] = null; // an internal link: its target's URL
+                }
                 foreach (var (_, child) in o)
                 {
-                    Strip(child, gate);
+                    if (child != fields || child is null)
+                    {
+                        Strip(child, gate);
+                    }
                 }
                 break;
             case JsonArray a:
@@ -265,6 +274,42 @@ public static class WebhookDocuments
                 break;
         }
     }
+
+    private static void StripFields(IFieldSet set, JsonObject fields, DocumentGate gate, List<string> withheld)
+    {
+        foreach (var (key, value) in fields.ToList())
+        {
+            var field = set.Fields.FirstOrDefault(f => f.IsReadFrom(key, set));
+            if (set.Fields.Any(f => gate.Hides(f) && f.IsReadFrom(key, set)))
+            {
+                fields.Remove(key);
+                if (value is not null && gate.Withholds(field!))
+                {
+                    withheld.Add(field!.Key);
+                }
+                continue;
+            }
+            switch (field?.Kind)
+            {
+                case FieldKind.Object when value is JsonObject inner:
+                    StripFields(field.Object!, inner, gate, withheld);
+                    break;
+                case FieldKind.Objects when value is JsonArray items:
+                    foreach (var item in items.OfType<JsonObject>().Select(i => i["fields"]).OfType<JsonObject>())
+                    {
+                        StripFields(field.Object!, item, gate, withheld);
+                    }
+                    break;
+                case FieldKind.Json:
+                    break; // anything at all, none of it the model's
+                default:
+                    Strip(value, gate);
+                    break;
+            }
+        }
+    }
+
+    private static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
     /// <summary>
     /// The key of whose rights read a delivery's document: kind, id and token, so a person signed in through another token
@@ -292,6 +337,7 @@ public static class WebhookDocuments
     internal static JsonObject ForViewer(JsonObject payload, SchemaView view, Actor viewer)
     {
         var copy = (JsonObject)payload.DeepClone();
+        WebhookPayloads.DropProblemText(copy);
         if (copy["data"] is not JsonObject data || data["document"] is not JsonObject)
         {
             return copy;
@@ -302,16 +348,84 @@ public static class WebhookDocuments
             data["documentReason"] = Withheld;
             return copy;
         }
-        foreach (var schema in new[] { view.Schema, view.StoredSchema }.Distinct())
+        foreach (var gate in GatesOf(view, viewer))
         {
-            Strip(data["document"]!["body"], GatedFields(schema, viewer));
+            Strip(data["document"]!["body"], gate);
         }
         return copy;
     }
+
+    /// <summary>
+    /// What a reader may not see of a stored document: by this host's model and, on a host with an older one, by the applied
+    /// model too, since a host on that one may have read it.
+    /// </summary>
+    internal static IReadOnlyList<DocumentGate> GatesOf(SchemaView view, Actor reader) =>
+        [.. new[] { view.Schema, view.StoredSchema }.Distinct().Select(s => GatedFields(s, reader))];
 }
 
-/// <summary>What a reader may not see, per type: gated fields, and types whose title or URL comes from one.</summary>
-internal sealed record DocumentGate(Dictionary<string, HashSet<string>> Fields, HashSet<string> Titles, HashSet<string> Urls);
+/// <summary>What a reader may not see of documents: fields, and the types whose title or URL comes from one (<see cref="WebhookDocuments.GatedFields"/>).</summary>
+internal sealed class DocumentGate
+{
+    private readonly Actor? _reader;
+    private readonly bool _publicOnly;
+    private readonly HashSet<string> _titles = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _urls = new(StringComparer.Ordinal);
+
+    /// <summary>For no reader: nothing is left out.</summary>
+    public static DocumentGate Open { get; } = new(null, null);
+
+    internal DocumentGate(ContentSchema? schema, Actor? reader, bool publicOnly = false)
+    {
+        (Schema, _reader, _publicOnly) = (schema, reader, publicOnly);
+        IsOpen = schema is null || !schema.Types.SelectMany(t => t.Fields).Concat(schema.Objects.SelectMany(o => o.Fields)).Any(Hides);
+        if (IsOpen)
+        {
+            return;
+        }
+        foreach (var type in schema!.Types)
+        {
+            bool Gated(string? key) => key is not null && type.FindField(key) is { } field && Hides(field);
+            // An asset without a title goes by its file's name.
+            if (type.TitleFields.Any(Gated) || (type.Manifest.AssetKind is not null && type.Fields.Any(f => f.Kind == FieldKind.Blob && Hides(f))))
+            {
+                _titles.Add(type.Key);
+            }
+            if (type.Fields.Any(f => f.Kind == FieldKind.Slug && Hides(f)) || (type.Route?.Tokens ?? []).Any(t => t.Kind switch
+            {
+                RouteTokenKind.Field => Gated(t.Field),
+                // The reference, and the field its target gives to the path.
+                RouteTokenKind.Reference => Gated(t.Field) || (type.FindField(t.Field!)?.Targets ?? []).Any(target => schema.FindType(target)?.FindField(t.TargetField!) is { } segment && Hides(segment)),
+                _ => false,
+            }))
+            {
+                _urls.Add(type.Key);
+            }
+        }
+    }
+
+    public ContentSchema? Schema { get; }
+
+    /// <summary>Whether the reader may see every field there is.</summary>
+    public bool IsOpen { get; }
+
+    /// <summary>A field the reader may not see; for what the public reads (a <c>visibility: public</c> webhook), one whose visibility leaves it out.</summary>
+    public bool Hides(FieldSchema field) =>
+        (_reader is not null && (field.MissingPermission(_reader) is not null || Withholds(field))) || (_publicOnly && !field.Admits(Reader.Anonymous));
+
+    /// <summary>Whether the field is left out as personal data.</summary>
+    public bool Withholds(FieldSchema field) => _reader is { WithholdsPersonalData: true } && field.PersonalData;
+
+    /// <summary>The values an asset's stub takes from the asset's fields, by field (<c>ReferenceExpander</c>'s stub, and the presets a selection adds).</summary>
+    public static IReadOnlyList<(string Field, string[] Values)> StubValues { get; } =
+        [("alt", ["alt"]), ("blob", ["url", "mediaType", "width", "height", "focalPoint", "placeholder", "presets"])];
+
+    /// <summary>Whether a value stored under <paramref name="key"/> is of a field the reader may not see.</summary>
+    public bool HidesKey(ContentTypeSchema type, string key) => type.Fields.Any(f => Hides(f) && f.IsReadFrom(key, type));
+
+    public bool HidesTitle(ContentTypeSchema type) => _titles.Contains(type.Key);
+
+    public bool HidesUrl(ContentTypeSchema type) => _urls.Contains(type.Key);
+}
 
 /// <summary>
 /// Turns a batch of events into the deliveries of the webhooks that carry documents
@@ -322,8 +436,6 @@ internal sealed record DocumentGate(Dictionary<string, HashSet<string>> Fields, 
 internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine, AccessOptions access)
 {
     private sealed record Item(WebhookRow Webhook, LoggedEvent Event, Guid Entry, DocumentSource Source, Guid? Layer, SiteDefinition Site, string Locale);
-
-    private static readonly DocumentGate Ungated = new([], [], []);
 
     private sealed record ReaderState(Actor? Actor, string? Warning, Predicate? Where, Selection Selection, IReadOnlyList<string> Types, DocumentGate Gated)
     {
@@ -510,6 +622,245 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         return (deliveries, warnings);
     }
 
+    /// <summary>
+    /// Claimed deliveries as their webhooks' readers may read them now, for each attempt to send one (a retry and a redelivery
+    /// included): a document goes without what its reader may not see any more, and without the document
+    /// (<c>documentWithheld</c>) when the reader reads nothing, as at dispatch. A <c>visibility: public</c> webhook's delivery
+    /// goes by what the public reads now, as at dispatch: ids only for an entry that isn't public any more, and a document
+    /// without the fields whose visibility leaves the public out and the entries in it the public doesn't read. The rights
+    /// are read once per webhook, the visibilities once for the claim. The stored payload keeps what is left out when sent;
+    /// a document withheld for its reader is gone from it.
+    /// </summary>
+    public async ValueTask<IReadOnlyList<DeliveryRow>> AsReadNowAsync(IStorageSession session, IReadOnlyDictionary<Guid, WebhookRow> webhooks, IReadOnlyList<DeliveryRow> claimed,
+        DateTimeOffset now, CancellationToken ct)
+    {
+        var view = engine.View;
+        bool ForThePublic(DeliveryRow d) => webhooks.TryGetValue(d.WebhookId, out var w) && w.Visibility == WebhookDocuments.Public;
+        var ids = new HashSet<Guid>();
+        foreach (var delivery in claimed.Where(ForThePublic))
+        {
+            if (EntryOfDelivery(delivery) is { } entry)
+            {
+                ids.Add(entry);
+            }
+            Entries(At(At(delivery.Payload["data"], "document"), "body"), ids);
+        }
+        var visibilities = ids.Count == 0 ? new Dictionary<Guid, string>() : await session.Content.GetEffectiveVisibilitiesAsync(ids, ct).ConfigureAwait(false);
+        // The entry an event is about is public only when known to be, as at dispatch; what a document holds goes only when
+        // known not to be (an id that isn't an entry's is left alone).
+        bool Public(Guid id) => visibilities.TryGetValue(id, out var stored) && Content.VisibilityRule.Parse(stored).IsPublic;
+        bool Hidden(Guid id) => visibilities.TryGetValue(id, out var stored) && !Content.VisibilityRule.Parse(stored).IsPublic;
+        var publicGates = new[] { view.Schema, view.StoredSchema }.Distinct().Select(s => new DocumentGate(s, null, publicOnly: true)).Where(g => !g.IsOpen).ToList();
+
+        var readers = new Dictionary<Guid, (bool Reads, IReadOnlyList<DocumentGate> Gates)>();
+        var warnings = new Dictionary<Guid, string?>();
+        var result = new List<DeliveryRow>(claimed.Count);
+        foreach (var claim in claimed)
+        {
+            var delivery = claim;
+            if (!webhooks.TryGetValue(delivery.WebhookId, out var webhook))
+            {
+                result.Add(delivery);
+                continue;
+            }
+            if (webhook.Visibility == WebhookDocuments.Public && delivery.Payload["data"] is JsonObject)
+            {
+                var payload = (JsonObject)delivery.Payload.DeepClone();
+                var data = (JsonObject)payload["data"]!;
+                if (EntryOfDelivery(delivery) is { } entry && !Public(entry))
+                {
+                    // As at dispatch: ids only, the entry's visibility kept, so the receiver can drop it.
+                    data["visibility"] = visibilities.TryGetValue(entry, out var stored)
+                        ? new JsonArray([.. Content.VisibilityRule.Parse(stored).Requirements.Select(r => (JsonNode)new JsonArray([.. r.Select(n => (JsonNode)n)]))])
+                        : null;
+                    IdsOnly(data);
+                }
+                else if (At(data["document"], "body") is JsonObject body && !Shaped(data, () =>
+                {
+                    LeaveOut(body, Hidden);
+                    foreach (var gate in publicGates)
+                    {
+                        WebhookDocuments.Strip(body, gate);
+                    }
+                }))
+                {
+                    IdsOnly(data);
+                }
+                delivery = delivery with { Payload = payload };
+            }
+            if (At(delivery.Payload["data"], "document") is not JsonObject)
+            {
+                result.Add(delivery);
+                continue;
+            }
+            if (!readers.TryGetValue(webhook.Id, out var reader))
+            {
+                var state = await ReaderAsync(session, view.ReadSchema, webhook, ct).ConfigureAwait(false);
+                var actor = state.Actor;
+                warnings[webhook.Id] = state.Warning;
+                readers[webhook.Id] = reader = (actor is not null, actor is null ? [] : [.. WebhookDocuments.GatesOf(view, actor).Where(g => !g.IsOpen)]);
+            }
+            if (!reader.Reads)
+            {
+                await session.Platform.WithholdDeliveryDocumentsAsync(webhook.Id, delivery.Id, null, ct).ConfigureAwait(false);
+                result.Add(await session.Platform.GetDeliveryAsync(delivery.Id, ct).ConfigureAwait(false) is { } stored ? stored with { Payload = Withheld(stored.Payload, delivery.Payload) } : delivery);
+                continue;
+            }
+            if (reader.Gates.Count > 0)
+            {
+                var payload = delivery == claim ? (JsonObject)delivery.Payload.DeepClone() : delivery.Payload;
+                var data = (JsonObject)payload["data"]!;
+                if (!Shaped(data, () =>
+                {
+                    foreach (var gate in reader.Gates)
+                    {
+                        WebhookDocuments.Strip(At(data["document"], "body"), gate);
+                    }
+                }))
+                {
+                    IdsOnly(data);
+                }
+                delivery = delivery with { Payload = payload };
+            }
+            result.Add(delivery);
+        }
+        if (warnings.Count > 0)
+        {
+            // As at dispatch: the webhook shows why its documents are withheld (a where or select that no longer fits the model,
+            // a reader who can't read), or that nothing is wrong any more.
+            await session.Platform.SetWebhookDocumentWarningsAsync(warnings, now, ct).ConfigureAwait(false);
+        }
+        return result;
+
+        // A document that can't be shaped goes out withheld, never held back: a claim that threw would stop the sender on it.
+        static bool Shaped(JsonObject data, Action shape)
+        {
+            try
+            {
+                shape();
+                return true;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                return false;
+            }
+        }
+
+        // Ids only, as dispatch sends what it doesn't send a document of.
+        static void IdsOnly(JsonObject data)
+        {
+            data["payload"] = null;
+            data["cacheTags"] = new JsonArray();
+            data["document"] = null;
+            data["documentReason"] = WebhookDocuments.Withheld;
+        }
+
+        // A withheld document, beside what the public webhook's reshaping left out of the rest.
+        static JsonObject Withheld(JsonObject stored, JsonObject sent)
+        {
+            var payload = (JsonObject)sent.DeepClone();
+            payload["data"]!["document"] = At(stored["data"], "document")?.DeepClone();
+            payload["data"]!["documentReason"] = At(stored["data"], "documentReason")?.DeepClone();
+            return payload;
+        }
+    }
+
+    /// <summary>The entry an entry event's delivery is about.</summary>
+    private static Guid? EntryOfDelivery(DeliveryRow delivery) =>
+        EventCatalog.IsEntryEvent(delivery.Type) && delivery.Payload["data"] is JsonObject data &&
+        (Id(data["entryId"]) ?? Id(At(data["payload"], "entry"))) is { } id ? id : null;
+
+    /// <summary>A property of an object, and null for anything else (a value where an object was expected never throws).</summary>
+    private static JsonNode? At(JsonNode? node, string key) => node is JsonObject o ? o[key] : null;
+
+    /// <summary>The shared entry a component holds: a list's item (<c>sys.ref</c>) or a rich-text node's attrs (<c>attrs.sys.ref</c>).</summary>
+    private static Guid? SharedOf(JsonObject o) => Id(At(At(o, "sys"), "ref")) ?? Id(At(At(At(o, "attrs"), "sys"), "ref"));
+
+    private static Guid? Id(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var text) && Guid.TryParse(text, out var id) ? id : null;
+
+    /// <summary>The entries a document holds: references' stubs, expanded documents, internal links and shared components.</summary>
+    internal static void Entries(JsonNode? node, HashSet<Guid> ids)
+    {
+        switch (node)
+        {
+            case JsonObject o:
+                if (Id(o["id"]) is { } id)
+                {
+                    ids.Add(id);
+                }
+                if (SharedOf(o) is { } shared)
+                {
+                    ids.Add(shared);
+                }
+                foreach (var (_, child) in o)
+                {
+                    Entries(child, ids);
+                }
+                break;
+            case JsonArray a:
+                foreach (var child in a)
+                {
+                    Entries(child, ids);
+                }
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Leaves out of a document what is about an entry the public doesn't read, as the shaper does for a reader who doesn't
+    /// see it: a stub, an expanded document, a field's internal link and a shared component go (null, or out of their list); a
+    /// rich-text link keeps its target's id without its title and URL. Returns whether <paramref name="node"/> itself goes.
+    /// </summary>
+    internal static bool LeaveOut(JsonNode? node, Func<Guid, bool> hidden)
+    {
+        switch (node)
+        {
+            case JsonObject o:
+                if (o["kind"] is JsonValue kind && kind.TryGetValue<string>(out var text) && text == "internal" && o["ref"] is JsonObject target && Id(target["id"]) is { } linked && hidden(linked))
+                {
+                    if (o.ContainsKey("url"))
+                    {
+                        return true; // a field's internal link
+                    }
+                    // A rich-text link mark: the link stays (its ref is required), without its target's title and URL.
+                    if (target["sys"] is JsonObject linkSys)
+                    {
+                        linkSys["title"] = null;
+                        linkSys["url"] = null;
+                        linkSys["locale"] = null;
+                    }
+                    return false;
+                }
+                if (Id(o["id"]) is { } id && o.ContainsKey("type") && hidden(id))
+                {
+                    return true; // a stub or an expanded document
+                }
+                if (SharedOf(o) is { } shared && hidden(shared))
+                {
+                    return true; // a shared component: out of its list, or a rich-text block out of the document's content
+                }
+                foreach (var (key, child) in o.ToList())
+                {
+                    if (LeaveOut(child, hidden))
+                    {
+                        o[key] = null;
+                    }
+                }
+                return false;
+            case JsonArray a:
+                for (var i = a.Count - 1; i >= 0; i--)
+                {
+                    if (LeaveOut(a[i], hidden))
+                    {
+                        a.RemoveAt(i);
+                    }
+                }
+                return false;
+            default:
+                return false;
+        }
+    }
+
     /// <summary>Whether the public reads the event's entry now (its effective visibility as dispatched; unknown is no).</summary>
     private static bool ReadByThePublic(LoggedEvent logged, IReadOnlyDictionary<Guid, string>? visibilities) =>
         WebhookDocuments.EntryOf(logged.Event) is { } entry && visibilities is not null && visibilities.TryGetValue(entry, out var stored) &&
@@ -555,7 +906,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         }
         catch (ProblemException problem)
         {
-            return new ReaderState(null, $"The webhook's where or select no longer fits the model: {problem.Message}", null, Selection.All, [], Ungated);
+            return new ReaderState(null, $"The webhook's where or select no longer fits the model: {problem.Message}", null, Selection.All, [], DocumentGate.Open);
         }
         Actor reader;
         if (webhook.Reader is null)
@@ -572,12 +923,12 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
             catch (ProblemException problem)
             {
                 return new ReaderState(null, $"{webhook.Reader.Name ?? webhook.Reader.Id}, whose rights read the documents, can't act any more ({problem.Message}). Save the webhook again to read as yourself.",
-                    null, selection, [], Ungated);
+                    null, selection, [], DocumentGate.Open);
             }
         }
         if (!reader.HasPermission(Permissions.ContentRead))
         {
-            return new ReaderState(null, $"{reader.Name ?? reader.Id}, whose rights read the documents, no longer has the permission {Permissions.ContentRead}.", null, selection, [], Ungated);
+            return new ReaderState(null, $"{reader.Name ?? reader.Id}, whose rights read the documents, no longer has the permission {Permissions.ContentRead}.", null, selection, [], DocumentGate.Open);
         }
         var gated = WebhookDocuments.GatedFields(schema, reader);
         if (WebhookDocuments.GatedIn(where, reader, types) is { } field)

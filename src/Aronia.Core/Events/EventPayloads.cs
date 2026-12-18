@@ -120,9 +120,22 @@ public sealed record ChangesetPublishedPayload(string Title, string ContentHash,
     public Operations.ActorRef? Owner { get; init; }
 }
 
-/// <summary><c>changeset.failed</c>: a scheduled changeset couldn't publish when it came due; it keeps its drafts.</summary>
-public sealed record ChangesetFailedPayload(string Title, string Code, string? Reason, string Detail)
+/// <summary>A place a changeset's failure is about: the JSON Pointer and code of one of the problem's errors, with the entry and locale where the error names them.</summary>
+public sealed record ChangesetFailedPlace(string Pointer, string Code, Guid? Entry, string? Locale);
+
+/// <summary>
+/// <c>changeset.failed</c>: a scheduled changeset couldn't publish when it came due; it keeps its drafts. The problem's code
+/// and reason and the places it is about; its words, which may name values, are in the changeset's <c>failure</c>
+/// (<c>changesets.get</c>).
+/// </summary>
+public sealed record ChangesetFailedPayload(string Title, string Code, string? Reason)
 {
+    /// <summary>The most places one event names.</summary>
+    public const int MaxPlaces = 100;
+
+    /// <summary>The first <see cref="MaxPlaces"/> places the problem names; empty when it names none.</summary>
+    public IReadOnlyList<ChangesetFailedPlace> Places { get; init; } = [];
+
     /// <summary>The changeset's kind (<c>agent</c> ones have no title).</summary>
     public string? Kind { get; init; }
 

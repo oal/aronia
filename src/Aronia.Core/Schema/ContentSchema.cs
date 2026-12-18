@@ -101,9 +101,12 @@ public sealed class FieldSchema
     {
         foreach (var field in fields)
         {
-            field.FollowRules([.. (applied ?? []).Where(f => f.Key == field.Key || f.EarlierKeys.Contains(field.Key) || field.EarlierKeys.Contains(f.Key))]);
+            field.FollowRules([.. (applied ?? []).Where(field.SharesValues)]);
         }
     }
+
+    /// <summary>Whether another model's field holds values this one reads: either has the other's key, now or earlier.</summary>
+    internal bool SharesValues(FieldSchema other) => other.Key == Key || other.EarlierKeys.Contains(Key) || EarlierKeys.Contains(other.Key);
 
     /// <summary>
     /// Whether a Query API reader gets the field: every reader when it has no visibility; never with <c>nobody</c> (a
@@ -370,6 +373,9 @@ public sealed class FieldSchema
         }
     }
 
+    /// <summary>Whether values under <paramref name="key"/> are this field's: its key, or an earlier or newer one that isn't another field's own in its set.</summary>
+    internal bool IsReadFrom(string key, IFieldSet set) => key == Key || (ReadKeys.Contains(key) && set.FindField(key) is null);
+
     /// <summary>The stored value of this field in <paramref name="stored"/>, under its key or an earlier (or newer) one.</summary>
     public bool TryRead(JsonObject? stored, out JsonNode? value)
     {
@@ -450,6 +456,9 @@ public sealed class ObjectSchema : IFieldSet
     public IReadOnlyList<FieldSchema> Fields { get; }
 
     public FieldSchema? FindField(string key) => _fieldsByKey.GetValueOrDefault(key);
+
+    /// <summary>On a host running an older model than the applied one: the applied model's object types whose values this one reads.</summary>
+    internal IReadOnlyList<ObjectSchema> Applied { get; set; } = [];
 
     /// <summary>Field keys the key history says were pruned: their stored values are dropped when read and written.</summary>
     public IReadOnlySet<string> PrunedKeys { get; internal set; } = new HashSet<string>();
@@ -662,10 +671,14 @@ public sealed class ContentTypeSchema : IFieldSet
     /// <summary>Takes in the rules of the applied model's type for each field (and computed value). Null: the applied model has no such type.</summary>
     internal void FollowRules(ContentTypeSchema? applied)
     {
+        Applied = applied;
         FieldSchema.FollowRules(Fields.Concat(Computed), applied?.Fields);
         _titleFields = null;
         _newerPersonalKeys = [.. (applied?.Fields ?? []).Where(f => f.Manifest.PersonalData).SelectMany(f => f.ReadKeys).Where(k => FindField(k) is null)];
     }
+
+    /// <summary>On a host running an older model than the applied one: that model's type, if it has it.</summary>
+    internal ContentTypeSchema? Applied { get; private set; }
 
     /// <summary>Keys of the applied model's personal-data fields that this model has no field for.</summary>
     private HashSet<string> _newerPersonalKeys = [];
@@ -673,8 +686,8 @@ public sealed class ContentTypeSchema : IFieldSet
     /// <summary>Whether the type has a field with personal data, one only the applied model knows included.</summary>
     public bool HoldsPersonalData => _newerPersonalKeys.Count > 0 || Fields.Any(f => f.PersonalData);
 
-    /// <summary>Whether <paramref name="key"/> is of a field with personal data, one only the applied model knows included.</summary>
-    public bool IsPersonal(string key) => FindField(key)?.PersonalData ?? _newerPersonalKeys.Contains(key);
+    /// <summary>Whether <paramref name="key"/> is of a field with personal data, under an earlier key or one only the applied model knows included.</summary>
+    public bool IsPersonal(string key) => _newerPersonalKeys.Contains(key) || Fields.Any(f => f.PersonalData && f.IsReadFrom(key, this));
 
     public IReadOnlyList<FieldSchema> Fields { get; }
 
@@ -953,10 +966,11 @@ public sealed class ContentSchema
         {
             type.FollowRules(applied.FindTypeOrAlias(type.Key));
         }
+        MatchObjects(applied);
         foreach (var obj in Objects)
         {
             // Also where no plan step says so: a permission on a field of an object inside another object has none.
-            FieldSchema.FollowRules(obj.Fields, applied.Objects.FirstOrDefault(o => o.Name == obj.Name)?.Fields);
+            FieldSchema.FollowRules(obj.Fields, [.. obj.Applied.SelectMany(o => o.Fields)]);
         }
         foreach (var type in Types)
         {
@@ -968,6 +982,51 @@ public sealed class ContentSchema
     }
 
     private ContentSchema? _applied;
+
+    /// <summary>The applied model, on a host that follows one newer than its own; else null.</summary>
+    internal ContentSchema? Applied => _applied;
+
+    /// <summary>
+    /// Finds the applied model's object types for each of this one's: those that hold the values of the fields this one's are
+    /// on, whatever they are called there, also inside other objects. One no field leads to goes by its name.
+    /// </summary>
+    private void MatchObjects(ContentSchema applied)
+    {
+        var matches = Objects.ToDictionary(o => o, _ => new HashSet<ObjectSchema>());
+        foreach (var type in Types.Where(t => t.Applied is not null))
+        {
+            Match(type, type.Applied!);
+        }
+        foreach (var obj in Objects)
+        {
+            if (matches[obj].Count == 0 && applied.Objects.FirstOrDefault(o => o.Name == obj.Name) is { } named && matches[obj].Add(named))
+            {
+                Match(obj, named);
+            }
+        }
+        foreach (var obj in Objects)
+        {
+            obj.Applied = [.. matches[obj]];
+        }
+
+        void Match(IFieldSet mine, IFieldSet theirs)
+        {
+            foreach (var field in mine.Fields)
+            {
+                if (field.Object is not { } obj)
+                {
+                    continue;
+                }
+                foreach (var other in theirs.Fields.Where(field.SharesValues).Select(f => f.Object).OfType<ObjectSchema>())
+                {
+                    if (matches[obj].Add(other))
+                    {
+                        Match(obj, other);
+                    }
+                }
+            }
+        }
+    }
 
     /// <summary>
     /// The minimum visibility of entries of a type, by its key: of one only the applied model has, that model's. (Where the

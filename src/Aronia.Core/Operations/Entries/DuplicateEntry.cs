@@ -83,11 +83,12 @@ internal sealed class DuplicateEntryHandler : IOperationHandler<DuplicateEntry, 
         ClearUnique(fields, unique, type.HasVariants ? first : null, cleared);
         // A retired field (at any depth) is read-only: served from the entries that have it, never written to a new one.
         RetiredFields.Strip(ctx.Schema, type, fields);
+        UnknownFields.StripRetired(ctx.Schema, type, fields);
         // The copy goes right after the original wherever it has a place: placed, or at a key its create or drafts recorded.
         var placed = type.IsTreePage && (source.Placement is { SortKey.Length: > 0 } || source.Created is { SortKey.Length: > 0 });
         var changeset = target.Changeset?.Id;
         var writeTarget = changeset is null ? op.Target : null;
-        var result = await new CreateEntryHandler().Handle(new CreateEntry
+        var result = await CreateEntryHandler.CreateAsync(new CreateEntry
         {
             Type = type.Key,
             Id = copyId,
@@ -98,7 +99,7 @@ internal sealed class DuplicateEntryHandler : IOperationHandler<DuplicateEntry, 
             Locale = type.HasVariants ? first : null,
             Changeset = changeset,
             Target = writeTarget,
-        }, ctx, ct).ConfigureAwait(false);
+        }, ctx, ct, stored: fields).ConfigureAwait(false);
         var copy = result.Entry.Id;
         foreach (var locale in locales.Skip(1))
         {
@@ -109,7 +110,8 @@ internal sealed class DuplicateEntryHandler : IOperationHandler<DuplicateEntry, 
             }
             ClearUnique(localized, unique, locale, cleared);
             RetiredFields.Strip(ctx.Schema, type, localized);
-            await new AddLocaleHandler().Handle(new AddLocale { Entry = new EntryRef(copy), Locale = locale, Fields = localized, Changeset = changeset, Target = writeTarget }, ctx, ct)
+            UnknownFields.StripRetired(ctx.Schema, type, localized);
+            await AddLocaleHandler.AddAsync(new AddLocale { Entry = new EntryRef(copy), Locale = locale, Fields = localized, Changeset = changeset, Target = writeTarget }, ctx, ct, stored: localized)
                 .ConfigureAwait(false);
         }
         result = result with { Warnings = [.. result.Warnings, .. cleared] };

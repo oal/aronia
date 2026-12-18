@@ -47,7 +47,9 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   the part, version, number, reason and note; the autosave history writes no event), `changeset.created`, `changeset.updated`,
   `changeset.entryAdded`, `changeset.entryRemoved`, `changeset.changeAdded`, `changeset.scheduled`,
   `changeset.unscheduled`, `changeset.published` (every entry it changed; the cache tags of the whole publish),
-  `changeset.failed` (a scheduled publish that couldn't run: the problem's code, reason and detail),
+  `changeset.failed` (a scheduled publish that couldn't run: the problem's code and reason, and its `places`, up to 100
+  of its errors' `pointer`, `code`, `entry` and `locale`; the problem's words, which may quote a value, are the changeset's
+  `failure` in `changesets.get`, and a message made from an event an earlier version wrote with a `detail` goes without it),
   `changeset.abandoned`, `schema.applied` (the revision, its steps, and the cache tags of anchors the plan moved) and
   `operation.refused`. *M11-C2*: an agent's changeset has an empty title (each surface names it), so the changeset
   events (`changeset.created`, `updated`, `scheduled`, `unscheduled`, `abandoned`, `published`, `failed`,
@@ -237,7 +239,10 @@ As built (M18-B):
   stored whole (`webhooks.reader`) and checked with `StoredActors.RecheckAsync` once per webhook per batch. Field
   permissions in the codebase are edit permissions (`[RequiresPermission<T>]`); there are no read-side site or type
   grants yet. So the closest rule: a field whose permission the reader lacks is left out of the body (at any depth of
-  the body's documents, expanded references included); a `where` naming such a field, a reader without `content.read`,
+  the body's documents: in components, plain objects and lists of them, rich text and expanded references, under the field's
+  key or an earlier or newer one that isn't another field's own, with the title and URL it gives, and the values an asset's
+  reference stub takes from its fields, null: `alt` from its alt text field, and `url`, `mediaType`, `width`, `height`, `focalPoint`,
+  `placeholder` and `presets` from its file, whose name may be its title); a `where` naming such a field by any of these, a reader without `content.read`,
   or a reader who can't act any more (a revoked token, a deleted or disabled user) withholds the document
   (`documentWithheld`; the event still goes out, ids only) and sets the webhook's `documentWarning` (with
   `documentWarningAt`) until documents are read again. Reading drafts needs `content.read` as reading published
@@ -262,15 +267,19 @@ As built (M18-B):
   per event, and the read happens at dispatch, as decided above, so a delivery may carry a newer state than its event.
 - **Verification fixes (M18-C).** A document is read with its reader's rights, so nothing else hands it on with
   them: each delivery records its reader (`webhook_deliveries.reader`: kind, id and token); `webhooks.deliveries` with
-  `payloads` shows a stored document only as the caller may read it (gated fields stripped, no document without
-  `content.read`, then `documentWithheld`); a settings save that changes the reader withholds the documents of that
+  `payloads` shows a stored document only as the caller may read it (gated fields stripped by the same rule, no document without
+  `content.read`, then `documentWithheld`; for a caller that withholds personal data, without those fields, which `withheld` names); a settings save that changes the reader withholds the documents of that
   webhook's undelivered deliveries (`document: null`, `documentWithheld`), and `webhooks.redeliver` does the same to a
   delivery read by someone other than the current reader, since either may now go to a URL the new reader chose.
   The dispatcher reads a webhook before it reads documents and inserts deliveries, so a save in between can leave a
   delivery read by the previous reader; the sender checks each claimed delivery's reader against the webhook's current
   one (`WebhookDocuments.CurrentReaderKey`: none without `include`, the system for a webhook from configuration, else its
   reader) and withholds a document read by another before it posts, in the claim's transaction. A document with no
-  recorded reader (stored before readers were) counts as another's.
+  recorded reader (stored before readers were) counts as another's. Each attempt to send a document (the sender's retries
+  and a redelivery alike) goes by its reader's rights at that time, read once per webhook for the claimed deliveries in the
+  claim's transaction: a field they have lost the permission for is stripped from what is sent (the stored delivery keeps it,
+  shown only as above), and a reader who reads nothing now (one who can't act any more, without `content.read`, or whose
+  webhook's `where` names a field they may not see) gets no document (`document: null`, `documentWithheld`, stored so).
   Retention keeps a revoked OAuth token's row while a webhook's reader names it (`PruneOAuthTokensSql`), so the recheck
   keeps refusing it. Events of an entry whose row is gone by dispatch (a created entry removed, its changeset abandoned)
   go out with ids only and `documentGone`; the webhook's `types` and `sites` filters use what the batch's events say of
@@ -294,7 +303,16 @@ requirements (`[]` public, `[["members"]]`), read when the event is dispatched (
 `visibility: "public"` needs `include` and refuses a `where` on a field with a visibility; `""` on update removes it. Since
 M20-D it withholds draft documents too (events whose document is a draft's go out with ids only): the public reads no draft.
 Since the M20 review "ids only" is literal: such an event's `payload` is `null` and its `cacheTags` empty (they named the
-page's routes, moved paths and changed fields), for every event of an entry the public doesn't read when it is dispatched.
+page's routes, moved paths and changed fields), for every event of an entry the public doesn't read when it is dispatched. Each
+attempt to send such a webhook's delivery (the sender's retries and a redelivery alike) goes by what the public reads at that
+time, with the entries' effective visibilities read once for the claimed deliveries in the claim's transaction: the event of
+an entry that isn't public any more goes out with ids only (`documentWithheld`, its `visibility` as it is then), and a document
+goes without the fields whose visibility leaves the public out in the model the host runs or the applied one, and without what
+it holds of entries the public doesn't read (a reference's stub or expanded document and a field's internal link are `null` or
+left out of their list, a shared component is left out of its list and a rich-text one out of the document's content, a rich-text
+link keeps its target's id without its title and URL). The stored delivery keeps what dispatch made. A webhook's `documentWarning`
+is set at a send as at dispatch (a `where` or `select` that no longer fits the model, a reader who can't read), and a document
+that can't be shaped at a send goes out withheld (`documentWithheld`, ids only) rather than holding the sender on its claim.
 Without it a webhook reads every field, `Visibility.Nobody` ones included.
 
 ## Jobs

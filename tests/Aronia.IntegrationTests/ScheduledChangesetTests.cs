@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Operations.Changesets;
 using Aronia.Testing;
+using Aronia.Webhooks;
 
 namespace Aronia.IntegrationTests;
 
@@ -158,6 +159,7 @@ public sealed class ScheduledChangesetTests
         Assert.Equal("failed", (string?)view["state"]);
         Assert.Equal("fieldInvalid", (string?)view["failure"]!["reason"]);
         Assert.Equal(1, await Database.CountEventsAsync(host, "changeset.failed"));
+        Assert.StartsWith("'heading' is 100 characters", (string?)view["failure"]!["detail"], StringComparison.Ordinal);
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.drafts WHERE changeset_id = $1", Guid.Parse(cs)));
         Assert.Equal("Heading a", await Cs.PublishedHeadingAsync(host, "/a"));
 
@@ -165,6 +167,57 @@ public sealed class ScheduledChangesetTests
         (await host.Authoring.PostJson($"changesets/{cs}/unschedule")).Expect(HttpStatusCode.OK);
         (await Cs.PatchAsync(host, pages[0], cs, new JsonObject { ["heading"] = "Fixed" })).Expect(HttpStatusCode.OK);
         (await ScheduleAsync(host, cs, TimeSpan.FromHours(1))).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_failed_changesets_event_says_why_by_code_and_place_and_the_changeset_in_words()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var receiver = await FakeReceiver.StartAsync();
+        await using var host = await Hosts.StartAsync();
+        var webhook = (string)(await host.Authoring.PostJson("webhooks", new JsonObject
+        {
+            ["name"] = "failures", ["url"] = receiver.Url(), ["events"] = new JsonArray("changeset.failed"),
+        })).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
+        var (_, pages) = await Cs.PagesAsync(host, "a");
+        var cs = await Cs.CreateAsync(host, "Doomed");
+        (await Cs.PatchAsync(host, pages[0], cs, new JsonObject { ["heading"] = "Fine for now" })).Expect(HttpStatusCode.OK);
+        (await ScheduleAsync(host, cs, TimeSpan.FromHours(1))).Expect(HttpStatusCode.OK);
+        await Database.ExecuteAsync(host,
+            "UPDATE aronia.drafts SET data = jsonb_set(data, '{heading}', to_jsonb(repeat('x', 100))) WHERE changeset_id = $1", Guid.Parse(cs));
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(1, await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(ct));
+        var detail = (string)(await Cs.GetAsync(host, cs))["failure"]!["detail"]!;
+        Assert.Contains("100 characters", detail, StringComparison.Ordinal);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'changeset.failed' AND payload ->> 'detail' IS NOT NULL"));
+
+        // As an earlier version wrote it, with the words: they stay out of what is dispatched.
+        await Database.ExecuteAsync(host, "UPDATE aronia.events SET payload = jsonb_set(payload, '{detail}', to_jsonb($1::text)) WHERE type = 'changeset.failed'", detail);
+        async Task<JsonObject> StoredAsync() =>
+            (await host.Authoring.GetJson($"webhooks/{webhook}/deliveries?payloads=true")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().SingleOrDefault() as JsonObject ?? [];
+        for (var i = 0; (await StoredAsync()).Count == 0; i++)
+        {
+            Assert.True(i < 300, "the event is dispatched");
+            await host.Services.GetRequiredService<WebhookDispatcher>().RunAsync(ct);
+            await Task.Delay(25, ct);
+        }
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.webhook_deliveries WHERE payload -> 'data' -> 'payload' ->> 'detail' IS NOT NULL"));
+
+        // And out of a delivery stored before, shown and sent.
+        await Database.ExecuteAsync(host, "UPDATE aronia.webhook_deliveries SET payload = jsonb_set(payload, '{data,payload,detail}', to_jsonb($1::text))", detail);
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.webhook_deliveries WHERE payload -> 'data' -> 'payload' ->> 'detail' IS NOT NULL"));
+        await host.Services.GetRequiredService<WebhookSender>().RunAsync(ct);
+        var sent = JsonNode.Parse(Assert.Single(receiver.Requests).Body)!;
+        foreach (var message in new[] { (await StoredAsync())["payload"]!, sent })
+        {
+            Assert.DoesNotContain("100 characters", message.ToJsonString(), StringComparison.Ordinal);
+            var payload = message["data"]!["payload"]!.AsObject();
+            Assert.False(payload.ContainsKey("detail"));
+            Assert.Equal(("Doomed", "validation", "fieldInvalid"), ((string?)payload["title"], (string?)payload["code"], (string?)payload["reason"]));
+            var place = Assert.Single(payload["places"]!.AsArray())!;
+            Assert.Equal((pages[0], "fieldInvalid"), ((string?)place["entry"], (string?)place["code"]));
+            Assert.EndsWith("/heading", (string?)place["pointer"], StringComparison.Ordinal);
+        }
     }
 
     [Fact]

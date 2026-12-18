@@ -185,7 +185,12 @@ public sealed partial class ScheduledPublisher(
         };
         await session.Content.UpdateChangesetAsync(failed, ct).ConfigureAwait(false);
         context.Emit(EventTypes.ChangesetFailed, null, changeset.Id,
-            new ChangesetFailedPayload(changeset.Title, problem.Code.WireName(), problem.Reason, problem.Detail ?? problem.Title) { Kind = changeset.Kind, Owner = changeset.Owner }, AroniaJson.Context.ChangesetFailedPayload);
+            new ChangesetFailedPayload(changeset.Title, problem.Code.WireName(), problem.Reason)
+            {
+                Places = [.. problem.Errors.Select(e => new ChangesetFailedPlace(e.Pointer, e.Code, e.Entry, e.Locale)).Distinct().Take(ChangesetFailedPayload.MaxPlaces)],
+                Kind = changeset.Kind,
+                Owner = changeset.Owner,
+            }, AroniaJson.Context.ChangesetFailedPayload);
         await session.Events.AppendAsync(context.Events, ct).ConfigureAwait(false);
         await session.CommitAsync(ct).ConfigureAwait(false);
         LogFailed(logger, changeset.Id, ChangesetNames.English(changeset), problem.Reason ?? problem.Code.WireName());

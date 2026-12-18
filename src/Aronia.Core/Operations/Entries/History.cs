@@ -478,6 +478,6 @@ internal sealed class RestoreVersionHandler : IOperationHandler<RestoreVersion, 
             Changeset = op.Changeset,
             Target = op.Target,
         };
-        return await UpdateEntryHandler.ApplyAsync(update, ctx, ct, exactRevision: false).ConfigureAwait(false);
+        return await UpdateEntryHandler.ApplyAsync(update, ctx, ct, exactRevision: false, stored: held).ConfigureAwait(false);
     }
 }
