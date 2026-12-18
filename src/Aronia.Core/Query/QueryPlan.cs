@@ -94,6 +94,14 @@ public sealed record TreeQuery(ReadSource Source, string SiteId, string Locale, 
     IReadOnlyCollection<string>? Visibility, IReadOnlyList<string> TreeTypes)
 {
     public TreePosition? After { get; init; }
+
+    /// <summary>
+    /// The stored field keys whose values the read returns; null for every one. A store may give the value of any other
+    /// field as <c>true</c> where it isn't null (a document can hold megabytes of rich text that a tree of titles never
+    /// shows): shaping needs only to know that such a field is there and whether it has a value (field visibility, field
+    /// fallback), never what the value is.
+    /// </summary>
+    public IReadOnlyCollection<string>? Fields { get; init; }
 }
 
 /// <summary>A system field queries may filter or sort on (06: <c>id</c>, <c>type</c>, <c>parent</c>, <c>ancestor</c>, <c>folder</c>, timestamps, <c>locale</c>).</summary>

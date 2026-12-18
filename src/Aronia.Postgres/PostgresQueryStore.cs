@@ -644,9 +644,13 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         await using (var batch = new NpgsqlBatch(connection, transaction))
         {
             var docs = new NpgsqlBatchCommand(
-                $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc::text FROM {(own is null ? "published_documents" : QuerySql.Relation(stack!))} d " +
-                "WHERE d.site_id = $1 AND d.locale = $2 AND d.entry_id = ANY($3)");
+                $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {(query.Fields is null ? "d.doc::text" : TreeDocument)} " +
+                $"FROM {(own is null ? "published_documents" : QuerySql.Relation(stack!))} d WHERE d.site_id = $1 AND d.locale = $2 AND d.entry_id = ANY($3)");
             docs.Parameters.AddRange((NpgsqlParameter[])[Sql.Text(query.SiteId), Sql.Text(query.Locale), Sql.UuidArray(ordered.Select(i => i.EntryId))]);
+            if (query.Fields is { } fields)
+            {
+                docs.Parameters.Add(Sql.TextArray(fields));
+            }
             batch.BatchCommands.Add(docs);
             var tree = new NpgsqlBatchCommand("SELECT version FROM tree_versions WHERE site_id = $1 AND locale = $2");
             tree.Parameters.AddRange((NpgsqlParameter[])[Sql.Text(query.SiteId), Sql.Text(query.Locale)]);
@@ -677,6 +681,16 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         }
         return new TreePage([.. ordered.Select(i => i with { Document = documents.GetValueOrDefault(i.EntryId) })], next, text);
     }
+
+    /// <summary>
+    /// A tree item's document with only the fields in <c>$4</c> whole (<see cref="TreeQuery.Fields"/>): every other field's value
+    /// is <c>true</c> where it isn't null, so a tree of titles doesn't send every page's text.
+    /// </summary>
+    private const string TreeDocument = """
+        CASE WHEN jsonb_typeof(d.doc -> 'fields') = 'object' THEN (d.doc || jsonb_build_object('fields', (
+            SELECT coalesce(jsonb_object_agg(f.key, CASE WHEN f.key = ANY($4) OR jsonb_typeof(f.value) = 'null' THEN f.value ELSE 'true'::jsonb END), '{}'::jsonb)
+            FROM jsonb_each(d.doc -> 'fields') f)))::text ELSE d.doc::text END
+        """;
 
     /// <summary>Moves a batch's reader past the results of statements that return no rows (a <c>SET</c>).</summary>
     private static async ValueTask NextResultSetAsync(NpgsqlDataReader reader, CancellationToken ct)
