@@ -3,7 +3,7 @@ using Aronia.Storage;
 
 namespace Aronia.Postgres;
 
-internal sealed partial class PostgresContentStore(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, PendingWrites writes, EntryQueue? queue = null)
+internal sealed partial class PostgresContentStore(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, PendingWrites writes, Aronia.Storage.EntriesTurn? turn = null)
     : PostgresStoreBase(connection, transaction, writes), IContentStore
 {
     private readonly long _publishLockKey = Migrator.LockKey("aronia:publish:" + schema);
@@ -231,20 +231,32 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         {
             return;
         }
-        // The covering lock comes after the entries' own, in the same statement: a writer that waits for an entry's lock
-        // then doesn't hold the covering one, which the entry's holder may be about to take exclusively (a page's move locks
+        // An operation that found no share before waits for it first, in its turn, holding no entry's lock, and then only tries
+        // for its entries: waiting for one while it holds a share could wait for a transaction that holds that entry and waits
+        // for the covering lock exclusively.
+        var queued = false;
+        if (!_sharesEntries && turn is not null)
+        {
+            await QueueForShareAsync(ct).ConfigureAwait(false);
+            _sharesEntries = queued = true;
+        }
+        // Otherwise the covering lock comes after the entries' own, in the same statement: a writer that waits for an entry's
+        // lock then doesn't hold the covering one, which the entry's holder may be about to take exclusively (a page's move locks
         // the page, then its subtree). A share is only tried for: while a transaction over very many entries has the covering
         // lock, or waits for it, a writer doesn't wait on a pooled connection but gives it back (EntriesBusyException), and the
-        // executor runs the operation again once it can.
-        const string Each = "(SELECT count(pg_advisory_xact_lock(k)) FROM (SELECT k FROM unnest($1::bigint[]) WITH ORDINALITY AS t(k, n) ORDER BY n) s)";
+        // executor runs the operation again in its turn.
+        var each = queued
+            ? "(SELECT bool_and(pg_try_advisory_xact_lock(k)) FROM unnest($1::bigint[]) AS t(k))"
+            : "(SELECT count(pg_advisory_xact_lock(k)) FROM (SELECT k FROM unnest($1::bigint[]) WITH ORDINALITY AS t(k, n) ORDER BY n) s)";
+        var one = queued ? "pg_try_advisory_xact_lock($1[1])" : "pg_advisory_xact_lock($1[1])";
         var share = _sharesEntries ? "true" : "pg_try_advisory_xact_lock_shared($2)";
         var sql = (held + wanted.Count, wanted.Count) switch
         {
             // Most writes: the plain call, which Postgres plans in a third of the time.
-            ( <= AlwaysOneByOne, 1) => $"SELECT pg_current_xact_id_if_assigned() IS NOT NULL, false, pg_advisory_xact_lock($1[1]), {share}",
-            ( <= AlwaysOneByOne, _) => $"SELECT pg_current_xact_id_if_assigned() IS NOT NULL, false, {Each}, {share}",
+            ( <= AlwaysOneByOne, 1) => $"SELECT pg_current_xact_id_if_assigned() IS NOT NULL, false, {one}, {share}",
+            ( <= AlwaysOneByOne, _) => $"SELECT pg_current_xact_id_if_assigned() IS NOT NULL, false, {each}, {share}",
             _ => $"""
-                SELECT pg_current_xact_id_if_assigned() IS NOT NULL, c.covers, CASE WHEN NOT c.covers THEN {Each} END,
+                SELECT pg_current_xact_id_if_assigned() IS NOT NULL, c.covers, CASE WHEN NOT c.covers THEN {each} END,
                        CASE WHEN c.covers THEN (SELECT true FROM (SELECT pg_advisory_xact_lock($2)) x) ELSE {share} END
                 FROM (SELECT {held + wanted.Count} > {EntriesOneByOne} AS covers) c
                 """,
@@ -252,7 +264,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         await using var command = await CommandAsync(ct, sql,
             new NpgsqlParameter { Value = wanted.Select(EntryLockKey).ToArray(), NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bigint },
             Sql.Long(EntriesLockKey(_lockPrefix)));
-        bool shared;
+        bool locked, shared;
         await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
             await reader.ReadAsync(ct).ConfigureAwait(false);
@@ -261,11 +273,18 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
                 throw new InvalidOperationException("Entry locks were taken after the transaction's first write; take them before any write (ADR 0022).");
             }
             _coversEntries = reader.GetBoolean(1);
+            // Only tried for when queued; otherwise taken, or covered.
+            locked = !queued || reader.IsDBNull(2) || reader.GetBoolean(2);
             shared = _coversEntries || reader.GetBoolean(3);
         }
         if (!shared)
         {
-            await QueueForShareAsync(ct).ConfigureAwait(false);
+            throw new EntriesBusyException(queue: true);
+        }
+        if (!locked)
+        {
+            // Another writer holds one of them: this one gives its share back and runs again as usual.
+            throw new EntriesBusyException(queue: false);
         }
         _sharesEntries = true;
     }
@@ -273,22 +292,20 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     /// <summary>
     /// Waits in Postgres' queue for a share of the covering lock, which another transaction holds or waits for exclusively, so
     /// that this writer goes before a transaction over very many entries that asks after it, and not only when a retry lands
-    /// between two of them. Only a few at a time (<see cref="EntryQueue"/>), and only for <see cref="EntryQueue.Wait"/>: the
-    /// others, and one that waited that long, give up their transaction (<see cref="EntriesBusyException"/>), and the executor
-    /// runs it again without a connection meanwhile.
+    /// between two of them. Only in a turn (<see cref="EntryQueue"/>), which it gives back once it has its share or has waited
+    /// <see cref="EntryQueue.Wait"/>; then it gives up its transaction (<see cref="EntriesBusyException"/>) and waits for
+    /// another turn without a connection.
     /// </summary>
     private async ValueTask QueueForShareAsync(CancellationToken ct)
     {
-        if (queue is null || !queue.TryEnter())
-        {
-            throw new EntriesBusyException();
-        }
         try
         {
-            // lock_timeout for this one lock: set_config with is_local = true, back to what it was in the same statement.
+            // lock_timeout for this one lock: set_config with is_local = true, and back to what it was in the same statement.
+            // OFFSET 0 keeps the old value read before the first set_config: Postgres would otherwise pull the subquery up and
+            // read it after.
             await using var command = await CommandAsync(ct, """
                 SELECT set_config('lock_timeout', $2, true), pg_advisory_xact_lock_shared($1), set_config('lock_timeout', p.v, true)
-                FROM (SELECT current_setting('lock_timeout') AS v) p
+                FROM (SELECT current_setting('lock_timeout') AS v OFFSET 0) p
                 """,
                 Sql.Long(EntriesLockKey(_lockPrefix)),
                 new NpgsqlParameter { Value = ((long)EntryQueue.Wait.TotalMilliseconds).ToString(System.Globalization.CultureInfo.InvariantCulture) + "ms" });
@@ -296,11 +313,11 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.LockNotAvailable)
         {
-            throw new EntriesBusyException(ex);
+            throw new EntriesBusyException(queue: true, ex);
         }
         finally
         {
-            queue.Exit();
+            turn!.Dispose();
         }
     }
 

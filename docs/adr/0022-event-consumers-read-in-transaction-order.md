@@ -127,20 +127,26 @@ no later one gets a share until it is done. A quarter, because the table is the 
 transactions at once, and everyone else's locks, still fit. Raising `max_locks_per_transaction` raises the number, and lets
 larger operations run beside the writers of other entries.
 
-- **Writers try for their share, and only a few wait for it.** While a transaction holds the covering lock exclusively, or waits for it,
-  a writer that finds no share joins Postgres' queue for it, for up to two seconds (`lock_timeout`, for that lock only), if fewer than a
-  third of its process's connections for operations wait there already. Otherwise, or after those two seconds, it gives up its transaction,
-  and the executor runs the operation again after a short pause, without a connection meanwhile. The queue keeps writers in order: when a
-  large operation ends, those queued before the next one get in before it. Polling alone wouldn't: a retry got in only if it landed in the
-  gap between two large operations, which is milliseconds when they follow each other. Waiting on connections alone would leave reads that
-  need one (files, tokens not yet cached, the admin's reads) none, once more writers wait than the pool has connections for operations.
-  An operation gives up after `Aronia:Storage:EntriesWait` (30 seconds) in all, and answers `unavailable`/`entriesBusy` with `Retry-After`; a
-  plan's run waits as long as it takes (its worker keeps the lease), and the scheduled publisher leaves its changeset for the next tick.
+- **Writers try for their share, then wait for it in turn.** While a transaction holds the covering lock exclusively, or waits for it, a
+  writer that finds no share gives up its transaction at once, and the executor waits, without a connection, for a turn: there are a third
+  of the process's connections for operations, given out in the order they were asked for. In its turn the operation runs again and, before
+  it locks its entries, waits in Postgres' queue for its share, for up to two seconds (`lock_timeout`, set for that statement only), then
+  gives the turn back. It holds no entry's lock while it waits there, so writers of the same entries don't wait behind it. With its share it
+  only tries for its entries (below), and if another writer holds one, it gives up and runs again as usual after a short pause. Postgres'
+  queue keeps writers in order: when a large operation ends, those queued before the next one get in before it. Polling alone wouldn't: a
+  retry got in only if it landed in the gap between two large operations, which is milliseconds when they follow each other. Waiting on
+  connections alone would leave reads that need one (files, tokens not yet cached, the admin's reads) none, once more writers wait than the
+  pool has connections for operations. An operation gives up after `Aronia:Storage:EntriesWait` (30 seconds) in all, its waits for a turn
+  included, and answers `unavailable`/`entriesBusy` with `Retry-After`; a plan's run waits as long as it takes (its worker keeps the lease),
+  and the scheduled publisher leaves its changeset for the next tick. What an operation took before its entries it holds while it waits in
+  Postgres' queue: its user's access lock (shared), a changeset's, and for a publish the publish lock, so other publishes can wait behind
+  it, on their connections, for up to those two seconds.
 - **The order within the statement is entry locks, then the covering lock.** A publish locks its page, then perhaps its
   thousands of descendants. A writer waiting for that page must not hold a share meanwhile, or the two wait for each other. So the
   writers of the entries the transaction locked one by one before it took the covering lock do wait for it, on their connections, as
   before this. That can be all of its entries: a changeset publish of up to 1,600 entries that locking its pages' subtrees tips over the
-  number holds every entry of the changeset one by one.
+  number holds every entry of the changeset one by one. A writer in its turn has its share first, so it only tries for the entries of that
+  statement: it waits for none of them.
 - **Deadlocks.** A writer that holds a share waits for nothing that comes after it but the publish lock, and only if it took that lock
   out of order. Whatever publishes takes the publish lock first, plans with `publish: true` too (they took it only in their last step,
   so a small plan holding its share waited for it while a large publish holding it waited for the covering lock). The store refuses
@@ -149,9 +155,10 @@ larger operations run beside the writers of other entries.
   can have an entry a writer with a share asks for in a later statement of its own. Postgres finds that after `deadlock_timeout`
   (a second) and the executor runs the loser again, as for the deadlocks named at the end of the lock order. Two transactions that both
   hold a share and both want the lock exclusively would deadlock too: publishes can't, since they hold the publish lock, and the others
-  (a review, an abandon, a plan of drafts) ask for all their entries in one statement. A writer waiting in the queue holds its entries'
-  locks: if a holder of a share then asks for one of them while a transaction waits to take the covering lock exclusively, the three
-  wait for each other, Postgres finds that too, and the loser runs again.
+  (a review, an abandon, a plan of drafts) ask for all their entries in one statement. A writer waiting in Postgres' queue holds no
+  entry's lock, and with its share it doesn't wait for its first entries, so it can't wait for a transaction that holds one of them and
+  waits for the covering lock. A `lock_timeout` the database or its role sets runs out elsewhere as `55P03`; the executor runs the
+  operation again, as for a deadlock.
 - **Event order holds.** The covering lock is advisory and comes before the first write, as the entry locks do, so it assigns no
   transaction id. Once a transaction holds it exclusively, no entry lock it asks for can wait, so one asked for after its first
   write is fine.
@@ -190,3 +197,8 @@ Considered instead:
   operations that followed each other it waited for all of them (twelve publishes of 130 entries from two publishers: two saves of
   another page got through, one after 1.7 seconds, the whole sequence; with a third of the connections queueing, thirteen, none longer
   than 0.12 seconds).
+- **Writers that queue holding their entries**, after the statement that took them, as the third did, while a slot was free and polling
+  otherwise. Others of the same entries waited behind them on connections, with no bound: 24 saves of three pages kept a file's read
+  waiting 7 seconds, a token's 13 and the admin's 19 (now 15, 52 and 59 ms). And slots went to whoever retried first, so writers beyond
+  them still waited for a whole sequence: twelve editors beside 48 publishes of 280 entries, the longest save 14.5 seconds of 14.5, one
+  editor three saves (now 0.32 seconds, the fewest 69).

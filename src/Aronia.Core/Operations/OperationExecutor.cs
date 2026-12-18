@@ -98,12 +98,15 @@ public sealed partial class OperationExecutor(
         var access = (Access.AccessOptions)services.GetService(typeof(Access.AccessOptions))!;
         // A run's chunk waits for an operation over very many entries as long as it takes, rather than failing the run: its
         // worker keeps the lease meanwhile, and a cancel or shutdown stops the wait.
-        var busy = new EntriesBusy(logger, Timeout.InfiniteTimeSpan);
+        var busy = new EntriesBusy(logger, storage, Timeout.InfiniteTimeSpan);
+        EntriesTurn? turn = null;
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+                using var given = turn;
+                turn = null;
+                await using var session = await storage.BeginAsync(given, cancellationToken).ConfigureAwait(false);
                 var current = await Access.StoredActors.RecheckAsync(session, access, actor, cancellationToken).ConfigureAwait(false);
                 if (await policy.AuthorizeAsync(current, operation, input, cancellationToken).ConfigureAwait(false) is { } refusal)
                 {
@@ -157,7 +160,7 @@ public sealed partial class OperationExecutor(
             {
                 // Not a deadlock, so not an attempt.
                 attempt--;
-                await busy.WaitAsync(operation.Name, cancellationToken).ConfigureAwait(false);
+                turn = await busy.WaitAsync(ex, operation.Name, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not ProblemException && storage.IsOutOfLocks(ex))
             {
@@ -314,7 +317,7 @@ public sealed partial class OperationExecutor(
 
         // Deadlocks and serialization failures roll the transaction back; the operation runs again from the start,
         // with a short randomised backoff (docs/spec/05-storage.md#transactions-and-concurrency).
-        var busy = new EntriesBusy(logger, (services.GetService(typeof(StorageOptions)) as StorageOptions)?.EntriesWait ?? TimeSpan.FromSeconds(30));
+        var busy = new EntriesBusy(logger, storage, (services.GetService(typeof(StorageOptions)) as StorageOptions)?.EntriesWait ?? TimeSpan.FromSeconds(30));
         for (var attempt = 1; ; attempt++)
         {
             try
@@ -331,7 +334,7 @@ public sealed partial class OperationExecutor(
             {
                 // Not a deadlock, so not an attempt.
                 attempt--;
-                await busy.WaitAsync(operation.Name, cancellationToken).ConfigureAwait(false);
+                call.Turn = await busy.WaitAsync(ex, operation.Name, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not ProblemException && storage.IsOutOfLocks(ex))
             {
@@ -370,15 +373,20 @@ public sealed partial class OperationExecutor(
         public string? InputHash { get; } = inputHash;
 
         public ConfirmTokenRow? Confirm { get; set; }
+
+        /// <summary>The turn the next attempt waits for every entry's lock in (<see cref="IStorage.WaitForEntriesAsync"/>).</summary>
+        public EntriesTurn? Turn { get; set; }
     }
 
     private async Task<OperationOutcome> RunOnceAsync(Call call, CancellationToken cancellationToken)
     {
         var (operation, options) = (call.Operation, call.Options);
         var isRead = operation.Metadata.Effect == Effect.Read;
+        using var turn = call.Turn;
+        call.Turn = null;
         await using var session = isRead
             ? await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false)
-            : await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+            : await storage.BeginAsync(turn, cancellationToken).ConfigureAwait(false);
         // Checked on the view the operation then goes by: another may have come since the call began (a lock it waited for, a retry).
         var view = registry.View;
         EnsureSchema(operation, view);
@@ -584,29 +592,40 @@ public sealed partial class OperationExecutor(
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Retrying {Operation} after a deadlock or serialization failure (attempt {Attempt})")]
+    [LoggerMessage(Level = LogLevel.Information, Message = "Retrying {Operation} after a deadlock, serialization failure or lock timeout (attempt {Attempt})")]
     private static partial void LogRetrying(ILogger logger, string operation, int attempt);
 
     /// <summary>
     /// An operation's wait for another that holds every entry's lock (ADR 0022's <i>Many entries</i>): its transaction was
-    /// rolled back, so it waits without a connection, a little longer each time, and answers <c>entriesBusy</c> after
-    /// <see cref="StorageOptions.EntriesWait"/> (a run's chunk never does).
+    /// rolled back, so it waits without a connection, for its turn (<see cref="IStorage.WaitForEntriesAsync"/>) or a little
+    /// longer each time, and answers <c>entriesBusy</c> after <see cref="StorageOptions.EntriesWait"/> (a run's chunk never does).
     /// </summary>
-    private sealed class EntriesBusy(ILogger logger, TimeSpan limit)
+    private sealed class EntriesBusy(ILogger logger, IStorage storage, TimeSpan limit)
     {
         private long? _since;
         private int _tries;
 
-        public Task WaitAsync(string operation, CancellationToken cancellationToken)
+        public async Task<EntriesTurn?> WaitAsync(Exception busy, string operation, CancellationToken cancellationToken)
         {
             _since ??= Stopwatch.GetTimestamp();
+            var left = limit == Timeout.InfiniteTimeSpan ? Timeout.InfiniteTimeSpan : limit - Stopwatch.GetElapsedTime(_since.Value);
+            if (left != Timeout.InfiniteTimeSpan && left <= TimeSpan.Zero)
+            {
+                LogEntriesBusy(logger, operation);
+                throw Fail.EntriesBusy();
+            }
+            if (await storage.WaitForEntriesAsync(busy, left, cancellationToken).ConfigureAwait(false) is { } turn)
+            {
+                return turn;
+            }
             if (limit != Timeout.InfiniteTimeSpan && Stopwatch.GetElapsedTime(_since.Value) >= limit)
             {
                 LogEntriesBusy(logger, operation);
                 throw Fail.EntriesBusy();
             }
             // Not on the TimeProvider, as the retries above.
-            return Task.Delay(TimeSpan.FromMilliseconds(Math.Min(20 << Math.Min(_tries++, 5), 500) + Random.Shared.Next(20)), cancellationToken);
+            await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(20 << Math.Min(_tries++, 5), 500) + Random.Shared.Next(20)), cancellationToken).ConfigureAwait(false);
+            return null;
         }
     }
 

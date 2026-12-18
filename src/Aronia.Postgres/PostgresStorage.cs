@@ -154,7 +154,13 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     {
         for (var ex = exception; ex is not null; ex = ex.InnerException)
         {
-            if (ex is PostgresException { SqlState: PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure })
+            if (ex is EntriesBusyException)
+            {
+                // Its 55P03 is the queue's own two seconds: IsEntriesBusy.
+                return false;
+            }
+            // 55P03: a lock_timeout the database or its role sets ran out.
+            if (ex is PostgresException { SqlState: PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.LockNotAvailable })
             {
                 return true;
             }
@@ -196,6 +202,18 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
         return false;
     }
 
+    public async ValueTask<EntriesTurn?> WaitForEntriesAsync(Exception busy, TimeSpan wait, CancellationToken cancellationToken)
+    {
+        for (var ex = busy; ex is not null; ex = ex.InnerException)
+        {
+            if (ex is EntriesBusyException { Queue: true })
+            {
+                return await _entryQueue.WaitAsync(wait, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        return null;
+    }
+
     public bool IsOutOfLocks(Exception exception)
     {
         for (var ex = exception; ex is not null; ex = ex.InnerException)
@@ -221,13 +239,27 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     public ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken) =>
         BeginAsync(System.Data.IsolationLevel.ReadCommitted, readOnly: false, cancellationToken);
 
+    public async ValueTask<IStorageSession> BeginAsync(EntriesTurn? turn, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await BeginAsync(System.Data.IsolationLevel.ReadCommitted, readOnly: false, cancellationToken, turn: turn).ConfigureAwait(false);
+        }
+        catch
+        {
+            turn?.Dispose();
+            throw;
+        }
+    }
+
     public ValueTask<IStorageSession> BeginReadAsync(CancellationToken cancellationToken) =>
         BeginAsync(System.Data.IsolationLevel.RepeatableRead, readOnly: true, cancellationToken);
 
     public ValueTask<IStorageSession> BeginQueryReadAsync(CancellationToken cancellationToken) =>
         BeginAsync(System.Data.IsolationLevel.RepeatableRead, readOnly: true, cancellationToken, _queryDataSource);
 
-    private async ValueTask<IStorageSession> BeginAsync(System.Data.IsolationLevel isolation, bool readOnly, CancellationToken cancellationToken, NpgsqlDataSource? source = null)
+    private async ValueTask<IStorageSession> BeginAsync(System.Data.IsolationLevel isolation, bool readOnly, CancellationToken cancellationToken, NpgsqlDataSource? source = null,
+        EntriesTurn? turn = null)
     {
         var connection = await (source ?? _dataSource).OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -238,7 +270,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
                 await using var command = new NpgsqlCommand("SET TRANSACTION READ ONLY", connection, transaction);
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
-            return new PostgresSession(connection, transaction, Options.Schema, source ?? _dataSource, _entryQueue);
+            return new PostgresSession(connection, transaction, Options.Schema, source ?? _dataSource, turn);
         }
         catch
         {
@@ -254,7 +286,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     }
 }
 
-internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, NpgsqlDataSource? dataSource = null, EntryQueue? queue = null) : IStorageSession
+internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, NpgsqlDataSource? dataSource = null, EntriesTurn? turn = null) : IStorageSession
 {
     private bool _completed;
 
@@ -294,7 +326,7 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
 
     private readonly PendingWrites _writes = new(connection, transaction);
 
-    public IContentStore Content => _content ??= new PostgresContentStore(connection, transaction, schema, _writes, queue);
+    public IContentStore Content => _content ??= new PostgresContentStore(connection, transaction, schema, _writes, turn);
 
     private PostgresContentStore? _content;
 
@@ -358,6 +390,7 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "An aborted connection's disposal may fail; it is broken either way.")]
     public async ValueTask DisposeAsync()
     {
+        turn?.Dispose();
         if (_aborted)
         {
             try

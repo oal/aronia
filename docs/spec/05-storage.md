@@ -181,7 +181,7 @@ request's time, so preview reads of an unchanged stack agree and sort by `update
 - A unique violation is mapped to the typed conflict it means (`entryExists`, `routeTaken`, otherwise
   `concurrentChange`), never a 500.
 - Writes run in `READ COMMITTED` transactions with explicit locks on the entries and changesets they change
-  (advisory locks, see the lock order below). Deadlocks retry automatically with backoff in the operation executor.
+  (advisory locks, see the lock order below). Deadlocks retry automatically with backoff in the operation executor, as do serialization failures and a lock wait cut short by a `lock_timeout` the database sets.
 - **The publish lock.** Every operation that changes published state takes one global transaction-scoped advisory
   lock (`pg_advisory_xact_lock`) before it validates ([ADR 0019](../adr/0019-global-publish-lock.md)). Row locks
   protect single parts, but not rules that span entries: required references, `[Unique]` and validation against

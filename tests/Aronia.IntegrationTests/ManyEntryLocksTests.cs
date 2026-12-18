@@ -204,6 +204,72 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         Assert.Equal(0, await DeadlocksAsync(host));
     }
 
+    private static async Task<IStorageSession> BeginInTurnAsync(AroniaTestHost host)
+    {
+        var storage = host.Services.GetRequiredService<IStorage>();
+        var turn = await storage.WaitForEntriesAsync(new EntriesBusyException(queue: true), TimeSpan.FromSeconds(20), Ct);
+        Assert.NotNull(turn);
+        return await storage.BeginAsync(turn, Ct);
+    }
+
+    /// <summary>
+    /// An operation that found no share waits for one in its turn before it locks its entries, so writers of those entries don't
+    /// wait behind it, and then only tries for them: waiting for one with a share could wait for a transaction that holds it and
+    /// waits for the covering lock.
+    /// </summary>
+    [Fact]
+    public async Task A_writer_in_its_turn_waits_for_the_covering_lock_holding_no_entry()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync();
+        var page = Guid.CreateVersion7();
+        await using var bulk = await BeginAsync(host);
+        await bulk.Content.LockEntriesAsync(Ids(SmallLockTable.OneByOne + 1), Ct);
+        await using var turned = await BeginInTurnAsync(host);
+        var waiting = turned.Content.LockEntryAsync(page, Ct).AsTask();
+        await WaitingAsync(host);
+
+        await using (var other = await BeginAsync(host))
+        {
+            // Takes the page's lock at once, finds no share, and gives up.
+            var started = Stopwatch.GetTimestamp();
+            await Assert.ThrowsAsync<EntriesBusyException>(async () => await other.Content.LockEntryAsync(page, Ct));
+            Assert.True(Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(1));
+        }
+        await bulk.RollbackAsync(Ct);
+        await waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+
+        // Another in its turn has its share at once, and gives up instead of waiting for the page.
+        await using var late = await BeginInTurnAsync(host);
+        var refused = await Assert.ThrowsAsync<EntriesBusyException>(async () => await late.Content.LockEntryAsync(page, Ct));
+        Assert.False(refused.Queue);
+        Assert.Equal(0, await DeadlocksAsync(host));
+    }
+
+    /// <summary>
+    /// The queue's two seconds are for the covering lock only: a later lock in the same transaction waits as long as it takes, as
+    /// the database has it (none, here).
+    /// </summary>
+    [Fact]
+    public async Task A_writer_that_waited_in_its_turn_waits_for_later_locks_as_long_as_they_take()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync();
+        var page = Guid.CreateVersion7();
+        await using var holder = await BeginAsync(host);
+        await holder.Content.LockEntryAsync(page, Ct);
+        await using var turned = await BeginInTurnAsync(host);
+        await turned.Content.LockEntryAsync(Guid.CreateVersion7(), Ct);
+
+        var started = Stopwatch.GetTimestamp();
+        var waiting = turned.Content.LockEntryAsync(page, Ct).AsTask();
+        await Task.Delay(TimeSpan.FromSeconds(3), Ct);
+        Assert.False(waiting.IsCompleted);
+        await holder.RollbackAsync(Ct);
+        await waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        Assert.True(Stopwatch.GetElapsedTime(started) > EntryQueue.Wait);
+    }
+
     /// <summary>Gives the transaction an id, as its first write does.</summary>
     private static ValueTask WriteAsync(IStorageSession session) =>
         session.Content.InsertEntryAsync(new EntryRow(Guid.CreateVersion7(), "author", null, "active", DateTimeOffset.UnixEpoch, Operations.Actor.System.ToRef(), 1), Ct);
@@ -383,15 +449,21 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
     /// pool has for operations leave reads that need one (a file, a token not yet cached, the admin's reads) unharmed. On the
     /// shared server: two dozen writers at once would fill the small one's lock table with their tables' locks.
     /// </summary>
-    [Fact]
-    public async Task Saves_waiting_for_every_entry_leave_the_connections_to_reads()
+    /// <summary>
+    /// 24 saves, of as many pages or of three: those that wait in Postgres' queue are a few, and hold no entry's lock meanwhile,
+    /// so the others of the same pages don't wait behind them on connections either.
+    /// </summary>
+    [Theory]
+    [InlineData(24)]
+    [InlineData(3)]
+    public async Task Saves_waiting_for_every_entry_leave_the_connections_to_reads(int count)
     {
         SkipOnSqlite();
         var blobs = Path.Combine(Path.GetTempPath(), "aronia-locks-" + Guid.NewGuid().ToString("N"));
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(blobs).UseNetVips());
         var oneByOne = (int)await Database.ScalarAsync(host, $"SELECT {PostgresContentStore.EntriesOneByOne}");
         var root = await Routes.PageAsync(host, "home");
-        var pages = await CopiesAsync(host, await Routes.PageAsync(host, "leaflet", root), "leaflet", 24);
+        var pages = await CopiesAsync(host, await Routes.PageAsync(host, "leaflet", root), "leaflet", count);
         var sha = (string)(await MediaTests.UploadAsync(host, MediaTests.Jpeg(64, 48), "Dot.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!["sha256"]!;
         var asset = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "image", ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["alt"] = "A dot" } });
         var read = (await host.ExecuteAsync(new CreateToken { Name = "Front end", Kind = "read", Site = "main" })).Secret;
@@ -399,14 +471,17 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         await using var bulk = await BeginAsync(host);
         await bulk.Content.LockEntriesAsync(Ids(oneByOne + 1), Ct);
         Assert.True((await HeldAsync(host)).Covering);
-        var saves = pages.Select(page => host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["tagline"] = $"Saved {page}" } })).ToList();
+        var saves = Enumerable.Range(0, 24).Select(n => host.Authoring.PatchJson($"entries/{pages[n % count]}", new JsonObject { ["set"] = new JsonObject { ["tagline"] = $"Saved {pages[n % count]} {n}" } })).ToList();
         await Task.Delay(TimeSpan.FromSeconds(1), Ct);
 
         var started = Stopwatch.GetTimestamp();
         (await host.Query.GetAsync(new Uri($"assets/{asset}/Dot.jpg?v={sha[..12]}", UriKind.Relative), Ct)).EnsureSuccessStatusCode();
+        var file = Stopwatch.GetElapsedTime(started);
         (await host.Query.GetJson($"entries/{root}?site=main", r => r.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", read))).Expect(HttpStatusCode.OK);
+        var token = Stopwatch.GetElapsedTime(started);
         (await host.Authoring.GetJson($"entries/{pages[0]}")).Expect(HttpStatusCode.OK);
-        Assert.True(Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(5), $"The reads took {Stopwatch.GetElapsedTime(started)}.");
+        output.WriteLine($"{count} pages: the file after {file.TotalMilliseconds:F0} ms, the token's read after {token.TotalMilliseconds:F0}, the admin's after {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}");
+        Assert.True(Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(2), $"The reads took {Stopwatch.GetElapsedTime(started)}.");
         Assert.DoesNotContain(saves, s => s.IsCompleted);
 
         await bulk.RollbackAsync(Ct);
@@ -416,7 +491,7 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         }
         foreach (var page in pages)
         {
-            Assert.Equal($"Saved {page}", (string?)(await host.Authoring.GetJson($"entries/{page}")).Expect(HttpStatusCode.OK).Json["fields"]!["tagline"]);
+            Assert.StartsWith($"Saved {page} ", (string?)(await host.Authoring.GetJson($"entries/{page}")).Expect(HttpStatusCode.OK).Json["fields"]!["tagline"], StringComparison.Ordinal);
         }
         Directory.Delete(blobs, recursive: true);
     }
@@ -522,14 +597,16 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
     /// Large publishes one after another, from two publishers: a save of another page queues for its share between them, and
     /// doesn't wait for the whole sequence (a retry would only get in if it landed in the gap between two of them).
     /// </summary>
-    [Fact]
-    public async Task Saves_get_in_between_large_operations_that_follow_each_other()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)] // More would fill this server's lock table with their relations' locks.
+    public async Task Saves_get_in_between_large_operations_that_follow_each_other(int editors)
     {
         SkipOnSqlite();
         await using var host = await server.StartAsync();
         var root = await Routes.PageAsync(host, "home");
         const int Each = SmallLockTable.OneByOne + 30;
-        var pages = await CopiesAsync(host, await Routes.PageAsync(host, "leaflet", root), "leaflet", 12 * Each);
+        var pages = await CopiesAsync(host, await Routes.PageAsync(host, "leaflet", root), "leaflet", 12 * Each + editors);
         var changesets = new List<Guid>();
         for (var n = 0; n < 12; n++)
         {
@@ -549,12 +626,13 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
             }
         }, Ct)));
         var started = Stopwatch.GetTimestamp();
-        var (_, saves, longest) = await EditAsync(host, [Guid.Parse(root)], "tagline", publishes);
+        var edits = await Task.WhenAll(pages[^editors..].Select(page => EditAsync(host, [page], "tagline", publishes)));
         var all = Stopwatch.GetElapsedTime(started);
         await publishes;
 
-        output.WriteLine($"{changesets.Count} publishes in {all.TotalMilliseconds:F0} ms; {saves} saves, the longest {longest.TotalMilliseconds:F0} ms");
-        Assert.True(saves >= changesets.Count / 2, $"{saves} saves in {changesets.Count} publishes.");
+        var (fewest, longest) = (edits.Min(e => e.Saves), edits.Max(e => e.Longest));
+        output.WriteLine($"{changesets.Count} publishes in {all.TotalMilliseconds:F0} ms; {editors} editors, {edits.Sum(e => e.Saves)} saves, the fewest {fewest}, the longest {longest.TotalMilliseconds:F0} ms");
+        Assert.True(fewest >= changesets.Count / 2, $"An editor saved {fewest} times in {changesets.Count} publishes.");
         Assert.True(longest < all / 3, $"A save waited {longest.TotalMilliseconds:F0} ms of {all.TotalMilliseconds:F0}.");
     }
 
