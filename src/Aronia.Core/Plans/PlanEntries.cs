@@ -125,6 +125,4 @@ internal sealed class PlanEntries
         _changes.Clear();
     }
 
-    /// <summary>Whether anything is still kept.</summary>
-    public bool IsEmpty => _rows.Count == 0 && _changes.Count == 0;
 }

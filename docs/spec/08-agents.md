@@ -527,7 +527,7 @@ plan apply (M5-B) reads the files and sends their content. A `$markdown` value i
 inline Markdown, so `"@word"` or `"@kari wrote this"` is text, and Markdown that is exactly such a path is written with
 a backslash (`\@notes.md`). Every step goes through its operation's handler in the plan's
 changeset, so every rule holds; a failing step is named (`Step 1 (set): …`) and nothing of the plan stays. Applying a
-plan again finds its entries by id: steps whose values match report `unchanged` and write nothing (not even an entry's
+plan again finds its entries by id: steps whose values match report `unchanged` and change no content (not even an entry's
 revision), an empty changeset isn't published, and drifted values are written back. The entries a plan names are
 locked up front and read once for all of its steps, the changeset once for its writes; a step reads again only what
 the steps before it wrote. Each step reports `created`, `updated`, `unchanged`, `moved`, `deleted` or

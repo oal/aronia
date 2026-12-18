@@ -93,6 +93,46 @@ public sealed class PlanTests
     }
 
     [Fact]
+    public async Task Steps_on_the_same_entry_see_what_the_steps_before_them_wrote()
+    {
+        // A plan reads its entries once (PlanEntries): every step after a write must still see that write.
+        await using var host = await StartAsync();
+        await Routes.PageAsync(host, "home");
+        static JsonObject Plan(string steps) => (JsonObject)JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Many steps on one entry" }, "steps": [ {{steps}} ], "publish": true }
+            """)!;
+        async Task<List<string>> ApplyAsync(JsonObject plan)
+        {
+            var result = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.OK).Json;
+            return [.. result["steps"]!.AsArray().Select(s => (string)s!["outcome"]!)];
+        }
+
+        await ApplyAsync(Plan("""
+            { "create": "landingPage", "key": "news", "site": "main", "parent": { "path": "/" }, "fields": { "slug": "news", "heading": "News", "publishedOn": "2027-03-01" } },
+            { "create": "landingPage", "key": "team", "site": "main", "parent": { "path": "/" }, "fields": { "slug": "team", "heading": "Team", "publishedOn": "2027-03-01" } }
+            """));
+        var plan = Plan("""
+            { "create": "author", "key": "ola", "fields": { "name": "Ola" } },
+            { "set": { "$key": "ola" }, "fields": { "name": "Ola" } },
+            { "set": { "$key": "ola" }, "fields": { "name": "Ola N." } },
+            { "set": { "$key": "ola" }, "fields": { "name": "Ola M." } },
+            { "set": { "$key": "ola" }, "fields": { "name": "Ola M." } },
+            { "set": { "$key": "team" }, "fields": { "summary": "Who we are" } },
+            { "move": { "$key": "team" }, "parent": { "$key": "news" } },
+            { "set": { "$key": "team" }, "fields": { "summary": "Who we are" } },
+            { "set": { "$key": "team" }, "fields": { "summary": "The people" } },
+            { "set": { "$key": "team" }, "fields": { "summary": "The people" } }
+            """);
+
+        Assert.Equal(["created", "unchanged", "updated", "updated", "unchanged", "updated", "moved", "unchanged", "updated", "unchanged"], await ApplyAsync((JsonObject)plan.DeepClone()));
+        // Applied again into a fresh changeset: the steps that put earlier values back write them, and the steps after them see that.
+        Assert.Equal(["updated", "unchanged", "updated", "updated", "unchanged", "updated", "unchanged", "unchanged", "updated", "unchanged"], await ApplyAsync(plan));
+
+        Assert.Equal("Ola M.", (string?)(await host.Authoring.GetJson($"entries/{DeterministicId.Create(Seed, "ola")}")).Json["fields"]!["name"]);
+        Assert.Equal("The people", (string?)(await Routes.ResolveAsync(host, "/news/team")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!["summary"]);
+    }
+
+    [Fact]
     public async Task A_plan_document_over_http_refers_to_its_entries_by_key_and_a_dry_run_writes_nothing()
     {
         await using var host = await StartAsync();
