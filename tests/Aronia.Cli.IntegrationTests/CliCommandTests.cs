@@ -236,6 +236,17 @@ public sealed class CliCommandTests
         // The sample site has no origin or preview address on this host: a token only.
         Assert.Null(preview.Data["url"]);
         Assert.Equal(cs, (string?)preview.Data["changesets"]![0]);
+        Assert.Empty(preview.Envelope["meta"]!["warnings"]!.AsArray());
+        // aronia.json's preview.url was removed: still there, it is ignored with a warning naming where previews come from now.
+        var file = Path.Combine(cli.Home, "aronia.json");
+        var config = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+        config["preview"] = new JsonObject { ["url"] = "https://www.example.com/preview?token={token}" };
+        File.WriteAllText(file, config.ToJsonString());
+        var warned = (await cli.RunAsync("cs", "preview", "--site", "main")).Ok();
+        Assert.Null(warned.Data!["url"]);
+        var warning = (string?)Assert.Single(warned.Envelope["meta"]!["warnings"]!.AsArray());
+        Assert.Contains("has \"preview\", which was removed and is ignored: the host gives preview links now", warning, StringComparison.Ordinal);
+        Assert.Contains("Aronia:Sites:{site}:PreviewUrl", warning, StringComparison.Ordinal);
         (await cli.RunAsync("cs", "use", "shared")).Ok();
         Assert.Equal("shared", (string?)(await cli.RunAsync("set", author, "name=Ola N.")).Ok().Data!["target"]!["kind"]);
     }

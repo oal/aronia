@@ -21,6 +21,9 @@ internal sealed record ProjectConfigFile
 
     /// <summary>What <c>aronia dev</c> starts: the host project and the front end.</summary>
     public DevEntry? Dev { get; init; }
+
+    /// <summary>The removed <c>preview</c> (<c>{ "url" }</c>): read only to say that the host gives preview links now.</summary>
+    public JsonElement? Preview { get; init; }
 }
 
 internal sealed record DevEntry
@@ -88,6 +91,9 @@ internal sealed record ProjectConfig(
     /// <summary>The globs of <c>codegen.graphql.documents</c>, made absolute.</summary>
     public IReadOnlyList<string> GraphQLDocuments { get; init; } = [];
 
+    /// <summary>What is wrong with the file without stopping the command (a removed key): for <c>meta.warnings</c>.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+
     public const string FileName = "aronia.json";
 
     public string Directory => System.IO.Path.GetDirectoryName(Path)!;
@@ -150,6 +156,11 @@ internal sealed record ProjectConfig(
             Sqlite = file.Dev?.Storage == "sqlite",
             GraphQL = file.Codegen?.GraphQL is not null,
             GraphQLDocuments = [.. (file.Codegen?.GraphQL?.Documents ?? []).Select(g => System.IO.Path.IsPathRooted(g) ? g : System.IO.Path.Combine(directory, g))],
+            Warnings = file.Preview is null ? [] :
+            [
+                $"{context.Display(path)} has \"preview\", which was removed and is ignored: the host gives preview links now, from each site's preview address " +
+                "(Aronia:Sites:{site}:PreviewUrl, else its Origin, in the host's configuration). Remove \"preview\" from aronia.json.",
+            ],
         };
     }
 

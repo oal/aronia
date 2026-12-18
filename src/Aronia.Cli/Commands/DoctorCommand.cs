@@ -47,6 +47,10 @@ internal static class DoctorCommand
             else
             {
                 Add("config", "ok", $"{context.Display(config.Path)} names {config.Environments.Count} environment(s).");
+                foreach (var warning in config.Warnings)
+                {
+                    Add("config", "warning", warning, null);
+                }
                 CheckFiles(context, config, Add);
             }
 

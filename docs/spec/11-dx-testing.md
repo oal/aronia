@@ -129,6 +129,7 @@ files work with older CLIs.
 | `codegen.output` | Where `aronia codegen` writes the TypeScript module. Without it, `src/aronia.gen.ts` in the working directory. |
 | `codegen.graphql` | GraphQL's outputs beside the module (M9-B2): with it, `aronia codegen` writes `aronia.introspection.gen.ts`; its `documents` (globs relative to this file, such as `["web/src/**/*.{ts,tsx}"]`) are extracted as trusted documents into `aronia.documents.gen.ts` and `aronia.documents.json` ([07](07-frontend.md#two-ways-to-query-one-engine)). |
 | `seed` | The seed plan `aronia seed` and `aronia reset` apply. Default `seed/plan.yaml`. |
+| `preview` | Removed: the host gives preview links from each site's preview address (`Aronia:Sites:{site}:PreviewUrl`, else its origin; [03](03-content-model.md#sites)). A file that still has it works, and commands that talk to a host say so in `meta.warnings` (`aronia doctor` as a `config` warning). |
 | `dev` | What `aronia dev` starts: `host` (the host project's directory), `web` (the front end's), `webPort` (default 5181) and `storage`: `postgres` (the default) has `aronia dev` and the AppHost start a database container, `sqlite` has them start none, as the host opens its own file. |
 
 The sample site keeps its `aronia.json` in `samples/`, which plays the role of the project root. It is the website of
