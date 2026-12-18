@@ -302,9 +302,12 @@ internal static class Publisher
     /// page as a child (or the page may be a root), and the page doesn't end up among its own ancestors. With
     /// <paramref name="drafted"/> (a move written as a drafted place or recorded in a changeset, before any publish), the
     /// ancestors of a page that isn't placed are followed through its drafted place, as the shared draft's tree shows them:
-    /// a parent under the page only by its drafted place is in its subtree too.
+    /// a parent under the page only by its drafted place is in its subtree too. With <paramref name="layerParents"/> (a move
+    /// recorded in a changeset: where the changeset's own moves and creates put pages), those come first, so a move under a
+    /// page the changeset has already put below this one is a cycle too.
     /// </summary>
-    public static async ValueTask CheckMoveAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct, bool drafted = false)
+    public static async ValueTask CheckMoveAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct, bool drafted = false,
+        IReadOnlyDictionary<Guid, Guid?>? layerParents = null)
     {
         var entry = after.Entry;
         if (!after.Type.IsTreePage)
@@ -352,6 +355,10 @@ internal static class Publisher
 
         async ValueTask<Guid?> UpAsync(Guid id)
         {
+            if (layerParents is not null && layerParents.TryGetValue(id, out var recorded))
+            {
+                return recorded;
+            }
             var (placed, parent) = await state.ParentAsync(id, ct).ConfigureAwait(false);
             return placed || !drafted ? parent : (await ctx.Content.GetDraftPlaceAsync(id, ct).ConfigureAwait(false))?.ParentId;
         }
@@ -418,6 +425,8 @@ internal static class Publisher
         var stored = await ctx.Content.GetEffectiveVisibilitiesAsync(
             [.. trees.Select(o => ParentOf(o.After)).OfType<Guid>().Where(id => !after.ContainsKey(id)).Distinct()], ct).ConfigureAwait(false);
         var computed = new Dictionary<Guid, string>();
+        // Validation refused loops of parents first (CheckMoveAsync); a page met again on the way up stops the walk all the same.
+        var computing = new HashSet<Guid>();
         return [.. trees.Where(o => Compute(o.After) != o.Before.Entry.EffectiveVisibility).Select(o => o.After.Entry.Id)];
 
         // A page that will be live is placed under its parent, whether or not it is now (the first time, or again after it was taken down).
@@ -427,7 +436,11 @@ internal static class Publisher
         {
             if (!computed.TryGetValue(page.Entry.Id, out var effective))
             {
-                var parent = ParentOf(page) is not { } id ? null : after.TryGetValue(id, out var above) ? Compute(above) : stored.GetValueOrDefault(id);
+                var climbing = computing.Add(page.Entry.Id);
+                var parent = ParentOf(page) is not { } id ? null
+                    : after.TryGetValue(id, out var above) ? climbing ? Compute(above) : null
+                    : stored.GetValueOrDefault(id);
+                computing.Remove(page.Entry.Id);
                 computed[page.Entry.Id] = effective = Visibilities.Effective(page.Type, page.Entry.Visibility, parent).Encoded;
             }
             return effective;

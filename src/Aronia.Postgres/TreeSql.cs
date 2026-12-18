@@ -97,6 +97,9 @@ internal static class TreeSql
             ? $"(EXISTS (SELECT 1 FROM published_documents {a} WHERE {Pub(a)} AND {conditions}) OR (SELECT 1 FROM pg_temp.tree_stack {a} WHERE {conditions} {Ordered(a, "LIMIT 1")}) IS NOT NULL)"
             : $"EXISTS (SELECT 1 FROM published_documents {a} WHERE {Pub(a)} AND {conditions})";
         static string Live(string a) => $"($3::text[] IS NULL OR {a}.visibility = ANY($3::text[]) OR visibility_admits({a}.visibility, $3::text[]))";
+        // A stack can put a page under its own descendant (a changeset's move, then a publish under the moved page): a child that
+        // is already on the path (levels 1 to upTo) is left out, so the walk never goes round the loop. The published tree has none.
+        string OffPath(string a, string upTo) => stack ? $" AND NOT {a}.entry_id = ANY(w.i[1:{upTo}])" : "";
         var order = (string a) => $"ORDER BY {a}.sort_key, {a}.entry_id";
         // A page's first 8 children have one the reader sees.
         string Probe8(string parent) =>
@@ -156,7 +159,7 @@ internal static class TreeSql
                                 -- The deepest level with siblings after the path: a nested loop in generate_series' order
                                 -- (a LATERAL … LIMIT 1 isn't made a semi-join).
                                 SELECT l.lvl FROM generate_series(cardinality(w.i), 2, -1) AS l(lvl)
-                                CROSS JOIN LATERAL (SELECT 1 FROM {{Window("c", "c.parent_id = w.i[l.lvl - 1] AND c.sort_key >= w.k[l.lvl] AND ((c.sort_key, c.entry_id) > (w.k[l.lvl], w.i[l.lvl]) OR (w.mode = 'nexti' AND l.lvl = cardinality(w.i) AND c.entry_id = w.i[l.lvl]))", "LIMIT 1")}}) e
+                                CROSS JOIN LATERAL (SELECT 1 FROM {{Window("c", "c.parent_id = w.i[l.lvl - 1] AND c.sort_key >= w.k[l.lvl] AND ((c.sort_key, c.entry_id) > (w.k[l.lvl], w.i[l.lvl]) OR (w.mode = 'nexti' AND l.lvl = cardinality(w.i) AND c.entry_id = w.i[l.lvl]))" + OffPath("c", "l.lvl - 1"), "LIMIT 1")}}) e
                                 LIMIT 1) END AS tl OFFSET 0) x
                         OFFSET 0
                     ) t
@@ -165,7 +168,7 @@ internal static class TreeSql
                 -- The cut: the window's first page the reader sees that has children and isn't decided by the 8-child probe.
                 LEFT JOIN LATERAL (
                     SELECT c.sort_key, c.entry_id, c.visibility
-                    FROM {{Window("c", "w.mode <> 'probe' AND c.parent_id = t.p AND " + after("c"), order("c") + " LIMIT t.win")}}
+                    FROM {{Window("c", "w.mode <> 'probe' AND c.parent_id = t.p AND " + after("c") + OffPath("c", "t.tl - 1"), order("c") + " LIMIT t.win")}}
                     WHERE {{Live("c")}}
                       AND {{Exists("g", "g.parent_id = c.entry_id")}}
                       AND (t.d < $5 OR (NOT {{Probe8("c.entry_id")}}
@@ -189,7 +192,7 @@ internal static class TreeSql
                         FROM (
                             SELECT c.sort_key, c.entry_id, {{Live("c")}} AS live,
                                    CASE WHEN t.d >= $5 THEN {{Probe8("c.entry_id")}} END AS probe
-                            FROM {{Window("c", "w.mode <> 'probe' AND c.parent_id = t.p AND " + after("c") + " AND (cut.entry_id IS NULL OR (c.sort_key, c.entry_id) < (cut.sort_key, cut.entry_id))", order("c") + " LIMIT t.win")}}
+                            FROM {{Window("c", "w.mode <> 'probe' AND c.parent_id = t.p AND " + after("c") + OffPath("c", "t.tl - 1") + " AND (cut.entry_id IS NULL OR (c.sort_key, c.entry_id) < (cut.sort_key, cut.entry_id))", order("c") + " LIMIT t.win")}}
                             ORDER BY c.sort_key, c.entry_id
                         ) r
                         WINDOW o AS (ORDER BY r.sort_key, r.entry_id)

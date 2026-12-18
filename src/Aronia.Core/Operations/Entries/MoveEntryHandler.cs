@@ -142,7 +142,13 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
         sortKey ??= FractionalIndex.Between(await LastKeyAsync(ctx, changeset.Id, loaded.Entry.SiteId!, parent, loaded.Entry.Id, ct).ConfigureAwait(false), null);
         var moved = loaded with { Placement = new PlacementRow(loaded.Entry.Id, parent, sortKey, loaded.Entry.SiteId!), Moved = true };
         await EntryLimits.RequireMoveAsync(ctx, loaded, parent, ct).ConfigureAwait(false);
-        await CheckAsync(ctx, moved, ct).ConfigureAwait(false);
+        if (parent != loaded.CurrentParent)
+        {
+            // Under another parent: the cycle check reads the changeset's own moves, so two moves into it at once (a under b, b
+            // under a) take turns on its draft-routes lock, which the move's projection takes anyway, and the second sees the first.
+            await ctx.Content.LockDraftRoutesAsync(changeset.Id, ct).ConfigureAwait(false);
+        }
+        await CheckAsync(ctx, moved, ct, changeset.Id).ConfigureAwait(false);
         // A published page under another parent: the pages whose effective visibility it changes when the changeset
         // publishes (from what readers have now). Making them more public needs content.visibility and confirming.
         VisibilityInfo? visibility = null;
@@ -477,11 +483,28 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
             [.. stay.Select(s => s.EntryId)], recordedBy);
     }
 
-    /// <summary>The move's tree rules and cycle check against what is published now (publishing checks them again).</summary>
-    private static async ValueTask CheckAsync(OperationContext ctx, LoadedEntry moved, CancellationToken ct)
+    /// <summary>
+    /// The move's tree rules and cycle check against what is published now (publishing checks them again), as the layer has
+    /// the tree: a changeset's own moves and creates first, then the shared draft's places and the published tree.
+    /// </summary>
+    private static async ValueTask CheckAsync(OperationContext ctx, LoadedEntry moved, CancellationToken ct, Guid? changeset = null)
     {
         var plan = new EntryPlan(moved) { Move = moved.Placement };
         var outcomes = Publisher.Prepare(ctx, [plan], null);
-        await Publisher.CheckMoveAsync(ctx, new FutureState(ctx), outcomes[0].After, ct, drafted: true).ConfigureAwait(false);
+        var layerParents = changeset is { } layer ? await LayerParentsAsync(ctx, layer, ct).ConfigureAwait(false) : null;
+        await Publisher.CheckMoveAsync(ctx, new FutureState(ctx), outcomes[0].After, ct, drafted: true, layerParents).ConfigureAwait(false);
+    }
+
+    /// <summary>Where a changeset's moves and creates put pages (a move over a create), as its tree has them (<c>sites.tree</c>).</summary>
+    internal static async ValueTask<Dictionary<Guid, Guid?>> LayerParentsAsync(OperationContext ctx, Guid changeset, CancellationToken ct)
+    {
+        var parents = new Dictionary<Guid, Guid?>();
+        foreach (var change in (await ctx.Content.GetChangesAsync(changeset, ct).ConfigureAwait(false))
+            .Where(c => c.Kind is ChangeKinds.Move or ChangeKinds.Create && c.Payload.ContainsKey("parent"))
+            .OrderBy(c => c.Kind == ChangeKinds.Move))
+        {
+            parents[change.EntryId] = Guid.TryParse((string?)change.Payload["parent"], out var parent) ? parent : null;
+        }
+        return parents;
     }
 }

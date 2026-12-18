@@ -45,6 +45,15 @@ Site ──routes──▶ Pages (by route pattern; some placed in the site's tr
   leaves them: its earlier recorded moves count, so `after`/`before` can name a page it moved there, and a chain of
   reorders in one changeset publishes in the order they describe. The tree rules and cycles (`treeCycle`) are checked when the move is made (through the drafted places of
   pages that aren't placed, as the shared draft's tree shows them) and again against the future state when it publishes.
+  A move recorded in a changeset walks up from its new parent as the changeset has the tree: its own earlier moves and
+  creates first, then the shared draft's places and the published tree. So in one changeset `a` under `b` and then `b`
+  under `a` (or under any page the changeset has put below `a`) is refused with `treeCycle` (#211); two such moves at once
+  take turns on the changeset's draft-routes lock (ADR 0022), so the second sees the first. A loop can still form across
+  layers: a changeset moves `a` under `b`, then `b` is published under `a`. Each move was fine where it was made; the
+  changeset then can't publish as it stands (`treeCycle`, from `changesets.validate`, its publish and a scheduled
+  publish), as with other changes made after a changeset's, until a move in it takes a page out of the loop. Its pages
+  have no place in that changeset's tree, and every walk of it is bounded: `sites.tree` and the Query API's tree step
+  over a page already on the walk's path, and walks up stop at a page met twice.
 - **Sort keys** are fractional indexes. Reordering one page changes that page's key only, not its siblings'. A key
   between two siblings is a midpoint; a key after the last sibling (or before the first) is a step from it, the key read
   as a base-62 number of at least three digits plus (minus) one, so appending or prepending pages one at a time keeps

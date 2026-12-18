@@ -434,7 +434,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 | `refused` | 403 | 3 | `missingPermission`, `missingScope`, `environmentPolicy`, `approvalRequired`, `personRequired`, `stepUpRequired`, `authorCannotApprove` (M8-B2), `serviceClient` (M8-B2), `publishingDisabled`, `destructiveNotAllowed`, `localIdentityNotAllowed`, `ownUser` (M8-A), `lastRoleManager` (M15-B2), `draftLeased` (only when leases are blocking), `outsideChangeset` (M22-B: the admin assistant writing content outside its conversation's changeset, [08](08-agents.md#its-tools)) |
 | `not_found` | 404 | 2 | `entry`, `version`, `changeset`, `route`, `site`, `operation`, `gone`, `singleton`, `run`, `token`, `migration`, `component`, `user` (M8-A), `endpoint` (content the actor can't read is also `not_found`) |
 | `conflict` | 409 | 5 | `revisionMismatch`, `fieldConflict`, `routeTaken`, `entryExists`, `entryInAnotherChangeset` (a plan's create step), `variantExists`, `concurrentChange`, `changesetNotOpen`, `contentChanged`, `approvalStale`, `idempotencyKeyReused`, `singletonExists`, `runFinished`, `userExists` (M8-A), `noRoomBetween`, `turnRunning` (M22-B: the assistant is already answering the person, [08](08-agents.md#one-turn-at-a-time)) |
-| `validation` | 422 | 5 | `fieldInvalid`, `requiredMissing`, `invariantNotPublished`, `requiredRefNotLive`, `notAllowedChild`, `parentNotLive`, `referenced`, `liveChildren`, `draftedChildren` (removing a page created in a changeset with pages created under it, [03](03-content-model.md#as-built-m2-b)), `notUnique`, `breaksScheduled`, `entryDeleted`, `crossSite`, `addressReserved` (M19-C, [03](03-content-model.md#reserved-addresses-m19)) |
+| `validation` | 422 | 5 | `fieldInvalid`, `requiredMissing`, `invariantNotPublished`, `requiredRefNotLive`, `notAllowedChild`, `treeCycle` (a move under the page itself or one of its descendants, as the target layer has the tree, [03](03-content-model.md#entries)), `parentNotLive`, `referenced`, `liveChildren`, `draftedChildren` (removing a page created in a changeset with pages created under it, [03](03-content-model.md#as-built-m2-b)), `notUnique`, `breaksScheduled`, `entryDeleted`, `crossSite`, `addressReserved` (M19-C, [03](03-content-model.md#reserved-addresses-m19)) |
 | `needs_confirmation` | 428 | 6 | `confirmTokenRequired`, `referencesWillBreak`, `destructiveSteps` |
 | `rate_limited` | 429 | 4 | `tooManyStreams`, `tooManyEmails` (M8-A), `tooManyRequests` (M10-A, [rate limits](#rate-limits)) |
 | `unavailable` | 503 | 4 | `maintenance`, `schemaPending`, `schemaAhead`, `queryTimeout`, `emailUnavailable` (M8-A), `embeddingsUnavailable` (M10-A), `databaseUnavailable`, `lockTableFull` (Postgres had no room for another lock, [02](02-architecture.md#very-many-entries-at-once)), `entriesBusy` (a write waited too long for an operation over very many entries, with `Retry-After`; [02](02-architecture.md#very-many-entries-at-once)), `blobStoreUnavailable` |
@@ -872,7 +872,9 @@ from the site's top level or from `root`, `depth` levels deep, over the layer's 
 the pages that aren't placed (never published, or unpublished) under the parent their shared draft names, among their
 placed siblings by their draft sort keys, a placed page first at an equal key (the keys' `tree_parent` and `tree_key`,
 M14-A2), and in a changeset's view the pages its moves and creates
-put elsewhere (`moved: true`; read once, they are the changeset's size). Unlike the Query API's single recursive
+put elsewhere (`moved: true`; read once, they are the changeset's size). A page already on the walk's path is stepped
+over, so a loop of parents that a changeset's view can have (its move against a later publish, [03](03-content-model.md#entries))
+lists each page at most once, and `effectiveVisibility` stops climbing at a page it met before. Unlike the Query API's single recursive
 statement, it steps through sibling ranges (three index ranges cut at the page size each: placed pages, unplaced pages
 with a draft key, and, keyless ones last by id) and asks which of each range's
 pages have children in one statement, so a page costs a few statements per level it visits, never the tree's size. Each item is the page's
@@ -1267,7 +1269,9 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   id; every read of a page's children merges the published tree index, without the pages the stack has rows of, with
   the stack's rows, each side read in index order and limited on its own. So the walk costs the same for a stack of
   any size, and loading the rows follows the stack (about 1.6 ms per 1 000 rows; docs/perf/v1-readiness.md, the paged
-  tree).
+  tree). Layers can together put a page under its own descendant (a changeset's move against a later publish,
+  [03](03-content-model.md#entries)): a child already on the walk's path is left out, so a `root` inside such a loop lists
+  each page at most once, and from the top the loop's pages are in no tree.
 - **Cache tags:** `r:{site}:{locale}` and `e:{id}` for each page returned.
 - **As built.** `published_documents` carries each tree page's `parent_id` and `sort_key`, kept
   in step with `placements` by every writer that publishes, moves or projects a document again, and checked by the
