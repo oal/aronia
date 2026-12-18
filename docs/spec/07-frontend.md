@@ -235,7 +235,9 @@ Also: timeouts, one retry for GETs on network failures and 502/503/504, in-fligh
 `Cache-Tag`, plus `meta.cacheTags` in the body; failed responses report theirs too, so a resolve miss's
 `r:{site}:{locale}` reaches the page), `withToken(token)` and a per-request `token` (the seam preview tokens use),
 and `AroniaError` (with the failed response's `cacheTags`; a 200 whose body isn't JSON is `internal`/`badResponse`).
-The default site is the schema's only site.
+The default site is the schema's only site. A client on a schema with several sites and no `site` has none (`cms.siteId` is null): a query that
+needs a site and names none throws, pointing at `cms.forSite(site)`, a client bound to one site that keeps the token,
+visitor, stega and tag collector (the adapters bind each request's client so; [several sites](#several-sites-in-one-app)).
 
 **As built (M5-A): the typed query builder.** `cms.q` builds descriptors for every kind: `resolve(path)`,
 `entries(type)`, `counts(type, field)`, `entry(id, { type })`, `tree()`, `singleton(type, { key })`, `routes()`, `search(q, { type })`,
@@ -431,6 +433,25 @@ has a `fallback`. A template may carry `head(entry)`, and `pageHead` builds the 
   test). A cursor the host refuses (`usage`, a database reset) starts over. A static Astro build over a fake Query API, built
   twice, is its test (the second build reads no routes). Draining the feed from the start reads the whole event log
   once; a site with a long history pays that on its first build.
+
+#### Several sites in one app
+
+One TanStack Start or Astro app can serve several sites of a host, as [Razor](#requests) does, in Razor's order. The rule is
+`@aronia-cms/preview`'s `siteOfRequest(cms, request, { site, preview })`: the adapter's `site` option (`RequestOptions.site`,
+`AroniaMiddlewareOptions.site`), else the client's own (`createClient`'s `site`, or the schema's only site), else the
+host's only served site (`cms.sites()`, kept a minute), else the preview token's site in preview (the `site` the preview
+check, `GET /preview`, answers with), else the site one of whose origins (any locale's) is the request's host, else the
+site the CMS says the host is an alias of (`resolve?url=` for the host's root: a redirect to that site's origin, kept a
+minute per host). A host that is no site's is the first site's on a probe host (an IP address, `localhost`) or where that
+site isn't indexable, and otherwise a 404 (`not_found`, reason `host`; `no-store`), so a proxy that rewrites `Host` shows up.
+`withRequest` and `loadPage` (TanStack Start) and the middleware (Astro, into `Astro.locals.aronia.client`) bind the
+request's client to that site with `cms.forSite(site)`, so a page's own reads (menus, singletons, listings, GraphQL)
+go to its site, and `cms.site()` is its site for the head. A page whose site was picked per request varies on `Host`
+(`Vary: Host`), so the page cache keeps a page per site; with a host per locale the locale is then picked within the
+site as before. A server route outside a page's server function (`/sitemap.xml`, `/robots.txt`) takes a client for its
+request's site from `clientForRequest(cms, request)` (TanStack Start) or `Astro.locals.aronia.client`; `sitemap` and
+`robots` take the site they are given. A prerendered Astro page reads the `site` option, else the client's own. A single
+site app asks nothing more than before: its client has its site.
 
 **The sample front end** (`samples/web`) and the starter (`dotnet new aronia`, `web/`) are this pattern: `src/server.ts`
 mounts `aroniaHandler()`, `src/server/page.ts` is `createServerFn(…).validator(pathInput).handler(({ data }) =>
@@ -696,7 +717,7 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   the site has no page and the app has an endpoint for other methods, the answer is ASP.NET Core's 405 with `Allow`; a page and the
   endpoint its form posts to can share an address. A path below `/api/authoring`, `/api/query` or `/__aronia` that nothing answers is the API's 404, never a page. The site's
   endpoints count against the `query` rate-limit policy.
-- **Which site and locale.** The rules are [`resolveOfRequest`](#per-framework)'s. A host that serves several sites renders the
+- **Which site and locale.** The rules are [`resolveOfRequest`](#per-framework)'s and [`siteOfRequest`](#several-sites-in-one-app)'s. A host that serves several sites renders the
   one in `options.Site`, else a preview token's, else the one whose host name the request came to. An alias gets a permanent
   redirect to the origin. On a site whose paths name the locale every other host name shows the page, and its canonical URL names
   the origin. With a host per locale, or several sites in one host, a host name that is nobody's is a 404 where the site is
