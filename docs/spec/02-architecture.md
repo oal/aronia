@@ -302,8 +302,8 @@ apply` move a few types or one site.
 ([numbers](../perf/sqlite.md#in-little-memory)). In 256 MB without swap it does all of it, with little to spare; in 192 MB it is killed.
 
 - **The template's host uses one collector heap that gives memory back** (`ServerGarbageCollection` false and `System.GC.ConserveMemory` 9 in its
-  project, as the samples do; `DOTNET_gcServer=0` and `DOTNET_GCConserveMemory=9` do the same for a host built without them). With Postgres on two
-  processors in 576 MB, the host ended a round of everyday work at 187 MB instead of 292 MB, and 263 MB instead of 375 MB on a desktop without a
+  project, as the samples do; `DOTNET_gcServer=0` and `DOTNET_GCConserveMemory=9` do the same for a host built without them). With Postgres beside it on two
+  processors and 576 MB for the host, it ended a round of everyday work at 187 MB instead of 292 MB, and 263 MB instead of 375 MB on a desktop without a
   limit: a container's limit alone doesn't keep the server collector small. Single requests were as fast; 16 readers at once took a sixth longer on
   two processors, and twice as long on 32. A host on a large machine serving bursts of readers sets `ServerGarbageCollection` true and leaves out
   `ConserveMemory`.
