@@ -290,8 +290,10 @@ public sealed class SchemaRenameTests
         Assert.Equal(("/news/2027/hello", 301), await Routes.RedirectAsync(host, "/news/hello"));
     }
 
-    [Fact]
-    public async Task Drafted_pages_keep_their_routes_in_the_plan_that_renames_what_they_are_mounted_by()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Drafted_pages_keep_their_routes_in_the_plan_that_renames_what_they_are_mounted_by(bool renameType)
     {
         EditedModel.Use(_ => { });
         await using var older = await EditedModel.StartAsync();
@@ -312,9 +314,20 @@ public sealed class SchemaRenameTests
         {
             EditedModel.RenameField(m, "story", "heading", "headline");
             EditedModel.RenameField(m, "settings", "newsPage", "storiesPage");
-            EditedModel.RenameType(m, "settings", "website");
+            if (renameType)
+            {
+                EditedModel.RenameType(m, "settings", "website");
+            }
         });
         await using var host = await older.RestartAsync();
+
+        // The mounts are kept under their new key only, published and in the changeset, as in a database that never had the old one (#191).
+        var key = renameType ? "mount:website.storiesPage" : "mount:settings.storiesPage";
+        foreach (var table in new[] { "routes", "draft_routes" })
+        {
+            Assert.True(await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.{table} WHERE kind = 'mount' AND anchor_key = $1", key) > 0, $"{table} has no mount under '{key}'");
+            Assert.Equal(0, await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.{table} WHERE kind = 'mount' AND anchor_key <> $1", key));
+        }
 
         foreach (var (token, entry, path) in new[]
         {
@@ -324,5 +337,56 @@ public sealed class SchemaRenameTests
         {
             Assert.Equal(entry, (string?)(await host.Query.GetJson($"sites/main/resolve?path={path}", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json["entry"]?["id"]);
         }
+    }
+
+    /// <summary>
+    /// A field or an enum member renamed inside a component (and nothing else of the types that embed it): the documents of the
+    /// entries that embed it hold the new key and member, published and drafted, as in a database that never had the old ones (#191).
+    /// </summary>
+    [Fact]
+    public async Task Documents_that_embed_a_component_hold_its_renamed_field_and_member()
+    {
+        static void HeroStatus(JsonObject m) => SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Add(EditedModel.Field(m, "landingPage", "status").DeepClone());
+        EditedModel.Use(m =>
+        {
+            Older(m);
+            HeroStatus(m);
+        });
+        await using var older = await EditedModel.StartAsync();
+        var (author, docs) = await Entries.DocsRootAsync(older);
+        var article = await Entries.CreateAndPublishAsync(older, Entries.Article("guide", "Guide", author, docs, extra: new JsonObject
+        {
+            ["sections"] = new JsonArray(
+                new JsonObject { ["type"] = "hero", ["key"] = "h", ["fields"] = new JsonObject { ["headline"] = "Ride", ["status"] = "live" } },
+                new JsonObject
+                {
+                    ["type"] = "faq", ["key"] = "f",
+                    ["fields"] = new JsonObject
+                    {
+                        ["items"] = new JsonArray(new JsonObject { ["type"] = "faqItem", ["key"] = "i", ["fields"] = new JsonObject { ["question"] = "Why?", ["answer"] = new JsonObject { ["$markdown"] = "Because." } } }),
+                    },
+                }),
+        }));
+        (await Cs.PatchAsync(older, article, null, new JsonObject { ["heading"] = "Drafted" }, "en")).Expect(HttpStatusCode.OK);
+        var changeset = await Cs.CreateAsync(older);
+        (await Cs.PatchAsync(older, article, changeset, new JsonObject { ["heading"] = "In a changeset" }, "en")).Expect(HttpStatusCode.OK);
+
+        EditedModel.Use(m =>
+        {
+            Newer(m);
+            HeroStatus(m);
+            EditedModel.RenameField(m, "faqItem", "question", "prompt");
+        });
+        await using var host = await older.RestartAsync();
+
+        foreach (var table in new[] { "published_documents", "draft_documents" })
+        {
+            Assert.True(await HoldingAsync(host, article, table, "question") == 0, $"{table} still holds 'question'");
+            Assert.True(await HoldingAsync(host, article, table, "live") == 0, $"{table} still holds 'live'");
+            Assert.True(await HoldingAsync(host, article, table, "prompt") > 0, $"{table} doesn't hold 'prompt'");
+        }
+        var fields = (await host.Query.GetJson($"entries/{article}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
+        Assert.Equal("published", (string?)fields["sections"]![0]!["fields"]!["status"]);
+        Assert.Equal("Why?", (string?)fields["sections"]![1]!["fields"]!["items"]![0]!["fields"]!["prompt"]);
     }
 }

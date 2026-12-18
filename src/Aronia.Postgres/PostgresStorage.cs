@@ -17,12 +17,34 @@ public sealed partial class PostgresStorageOptions
     /// <summary>
     /// The most pooled connections this process opens, split between the Query API's reads (most) and operations
     /// (<see cref="ConnectionSplit"/>). Null: the connection string's <c>Maximum Pool Size</c> when it sets one, else
-    /// <see cref="DefaultMaxConnections"/>, which leaves room under Postgres's default <c>max_connections</c> (100).
+    /// <see cref="DefaultBudget"/> for the processors the host has.
     /// </summary>
     public int? MaxConnections { get; set; }
 
-    /// <summary>The default budget: 50 connections for reads and 15 for operations (02).</summary>
+    /// <summary>The most a default budget takes: 50 connections for reads and 15 for operations, which leaves room under Postgres's default <c>max_connections</c> (100).</summary>
     public const int DefaultMaxConnections = 65;
+
+    /// <summary>
+    /// The budget when none is set: 6 connections a processor, at least 10 and at most <see cref="DefaultMaxConnections"/> (12 on two
+    /// processors, 48 on eight). Each busy connection keeps 10 to 20 MB of Postgres' memory until it closes, and more connections than
+    /// the processors can serve make nothing faster (#184): on a small server the database ran out of memory long before reads ran out
+    /// of connections. Inside a container .NET counts the processors its CPU limit allows.
+    /// </summary>
+    public static int DefaultBudget(int processors) => Math.Clamp(processors * 6, 10, DefaultMaxConnections);
+
+    /// <summary>
+    /// How long a pooled connection may stay idle before it is closed, when the connection string doesn't say (Npgsql's own default is
+    /// 5 minutes): a closed connection gives back the memory its server process kept, so a burst's connections don't hold it for long.
+    /// </summary>
+    public const int DefaultIdleLifetimeSeconds = 60;
+
+    /// <summary>
+    /// Connections beside the budget for event consumers' claims (<see cref="IEventLog.ClaimAsync"/>): one each for the loops
+    /// that claim batches (the search indexer, the webhook dispatcher, vector search). A claim holds its connection while its
+    /// consumer works through the batch and writes on an operations connection; from one pool, two loops holding a claim each
+    /// could take every operations connection and wait on each other, and on an editor's save, until the pool timed out.
+    /// </summary>
+    public const int ClaimConnections = 3;
 
     /// <summary>A budget split for a read-heavy CMS: operations get about a quarter (at least 2), reads the rest (at least 1).</summary>
     public static (int Operations, int Reads) ConnectionSplit(int total)
@@ -47,7 +69,28 @@ public sealed partial class PostgresStorageOptions
                 return size;
             }
         }
-        return DefaultMaxConnections;
+        return DefaultBudget(Environment.ProcessorCount);
+    }
+
+    /// <summary>Whether the connection string sets <c>Connection Idle Lifetime</c> itself.</summary>
+    internal bool SetsIdleLifetime()
+    {
+        var raw = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = ConnectionString };
+        return raw.ContainsKey("Connection Idle Lifetime") || raw.ContainsKey("ConnectionIdleLifetime");
+    }
+
+    /// <summary>
+    /// Sets a pool's idle lifetime to <see cref="DefaultIdleLifetimeSeconds"/> unless the connection string sets one. Every
+    /// pool Aronia opens over this connection string goes through it. Npgsql refuses a lifetime shorter than the pruning
+    /// interval, so a longer interval the connection string sets is the lifetime then.
+    /// </summary>
+    public void CloseIdleConnections(NpgsqlConnectionStringBuilder pool)
+    {
+        ArgumentNullException.ThrowIfNull(pool);
+        if (!SetsIdleLifetime())
+        {
+            pool.ConnectionIdleLifetime = Math.Max(DefaultIdleLifetimeSeconds, pool.ConnectionPruningInterval);
+        }
     }
 
     internal void Validate()
@@ -76,6 +119,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
 {
     private readonly NpgsqlDataSource _dataSource;
     private readonly NpgsqlDataSource _queryDataSource;
+    private readonly NpgsqlDataSource _claimDataSource;
     private readonly int _operationConnections;
 
     private readonly EntryQueue _entryQueue;
@@ -99,12 +143,14 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
         // Unqualified table names in every statement resolve to the Aronia schema.
         builder.ConnectionStringBuilder.SearchPath = options.Schema;
         builder.ConnectionStringBuilder.MaxPoolSize = _operationConnections;
+        options.CloseIdleConnections(builder.ConnectionStringBuilder);
         builder.ConnectionStringBuilder.MinPoolSize = Math.Min(builder.ConnectionStringBuilder.MinPoolSize, _operationConnections);
         _dataSource = builder.Build();
         _migrator = new Migrator(_dataSource, options.Schema, newer ?? new NewerDatabase());
         var reads = new NpgsqlDataSourceBuilder(options.ConnectionString);
         reads.ConnectionStringBuilder.SearchPath = options.Schema;
         reads.ConnectionStringBuilder.MaxPoolSize = _readConnections;
+        options.CloseIdleConnections(reads.ConnectionStringBuilder);
         reads.ConnectionStringBuilder.MinPoolSize = Math.Min(reads.ConnectionStringBuilder.MinPoolSize, _readConnections);
         var timeout = (int)(query?.StatementTimeout ?? Aronia.Query.QueryOptions.DefaultStatementTimeout).TotalMilliseconds;
         if (timeout > 0)
@@ -115,7 +161,13 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
         }
         _queryDataSource = reads.Build();
         Query = new PostgresQueryStore(_queryDataSource, _dataSource);
-        EventLog = new PostgresEventLog(_dataSource, options.Schema);
+        var claims = new NpgsqlDataSourceBuilder(options.ConnectionString);
+        claims.ConnectionStringBuilder.SearchPath = options.Schema;
+        claims.ConnectionStringBuilder.MaxPoolSize = PostgresStorageOptions.ClaimConnections;
+        claims.ConnectionStringBuilder.MinPoolSize = 0;
+        options.CloseIdleConnections(claims.ConnectionStringBuilder);
+        _claimDataSource = claims.Build();
+        EventLog = new PostgresEventLog(_dataSource, _claimDataSource, options.Schema);
     }
 
     public PostgresStorageOptions Options { get; }
@@ -130,8 +182,8 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
             "SELECT current_setting('max_connections')::int, current_setting('superuser_reserved_connections')::int + coalesce(nullif(current_setting('reserved_connections', true), '')::int, 0)");
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-        // The wake-up listener is one connection outside the pools.
-        return new ConnectionBudget(_operationConnections, _readConnections, 1, reader.GetInt32(0), reader.GetInt32(1));
+        // Outside the budget's pools: the wake-up listener, and the event consumers' claims.
+        return new ConnectionBudget(_operationConnections, _readConnections, 1 + PostgresStorageOptions.ClaimConnections, reader.GetInt32(0), reader.GetInt32(1));
     }
 
     public bool IsStatementTimeout(Exception exception) =>
@@ -282,6 +334,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _queryDataSource.DisposeAsync().ConfigureAwait(false);
+        await _claimDataSource.DisposeAsync().ConfigureAwait(false);
         await _dataSource.DisposeAsync().ConfigureAwait(false);
     }
 }
@@ -303,6 +356,10 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
     public async ValueTask AbortAsync()
     {
         _completed = true;
+        if (_released)
+        {
+            return;
+        }
         _aborted = true;
         if (dataSource is null)
         {
@@ -352,6 +409,8 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
 
     public async ValueTask CommitAsync(CancellationToken cancellationToken)
     {
+        // Released by a rollback: the transaction object may be another request's now.
+        ObjectDisposedException.ThrowIf(_released, this);
         try
         {
             if (_content is not null)
@@ -385,12 +444,31 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
         {
             await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
         }
+        // The connection goes back to the pool now, not at disposal: what comes after a rollback (a dry run's confirm token, a
+        // refusal's record) opens a connection of its own, and with a small pool two calls holding theirs would wait on each
+        // other until it timed out (#182). Npgsql hands the same transaction object to the connection's next user, so this
+        // session never touches either again.
+        try
+        {
+            await transaction.DisposeAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _released = true;
+            await connection.DisposeAsync().ConfigureAwait(false);
+        }
     }
+
+    private bool _released;
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "An aborted connection's disposal may fail; it is broken either way.")]
     public async ValueTask DisposeAsync()
     {
         turn?.Dispose();
+        if (_released)
+        {
+            return;
+        }
         if (_aborted)
         {
             try

@@ -49,9 +49,10 @@ internal static class DraftProjection
             await ctx.Content.ReplaceDraftDocumentsAsync(layerId, entry.Id, [], [], loaded.Layer, source, ct).ConfigureAwait(false);
             if (derives)
             {
-                // What it derived goes, and it and those pages follow the next drafted page above them, if any.
+                // What it derived goes, and it and those pages follow the next drafted page above them, if any; so do the
+                // pages the layer drafts under it.
                 var derived = await ctx.Content.GetDerivedDraftRoutesAsync([layerId], [entry.Id], ct).ConfigureAwait(false);
-                await DeriveForAsync(ctx, [entry.Id, .. derived.Select(r => r.EntryId)], layerId, ct, dropped: [(layerId, entry.Id)]).ConfigureAwait(false);
+                await DeriveForAsync(ctx, [entry.Id, .. derived.Select(r => r.EntryId)], layerId, ct, type.IsTreePage ? [(layerId, entry.Id)] : []).ConfigureAwait(false);
             }
             // Undone, the settings or a page give the layer no mount of its own any more.
             await SyncDroppedAsync(ctx, loaded, ct).ConfigureAwait(false);
@@ -322,7 +323,7 @@ internal static class DraftProjection
         bool Dropped(Guid entry, Guid layer) => !keep[entry].Contains(layer == ChangesetRules.SharedLayer ? null : layer);
         var routed = inputs.Values.Where(i => ctx.Schema.FindType(i.Entry.Type) is { } type && (type.IsPage || IsReferencePrefixSource(ctx.Schema, type))).Select(i => i.Entry.Id).ToList();
         var targets = new HashSet<Guid>(routed);
-        List<(Guid Layer, Guid Entry)> dropped = [];
+        List<(Guid Entry, Guid Layer)> dropped = [];
         var settingsTypes = MountSettings(ctx.Schema);
         if (routed.Count > 0 || inputs.Values.Any(i => settingsTypes.Contains(i.Entry.Type)))
         {
@@ -332,7 +333,7 @@ internal static class DraftProjection
         }
         if (routed.Count > 0)
         {
-            dropped = [.. (await ctx.Content.GetDraftingLayersAsync(routed, ct).ConfigureAwait(false)).Where(d => Dropped(d.Entry, d.Layer)).Select(d => (d.Layer, d.Entry))];
+            dropped = [.. (await ctx.Content.GetDraftingLayersAsync(routed, ct).ConfigureAwait(false)).Where(d => Dropped(d.Entry, d.Layer))];
             if (dropped.Count > 0)
             {
                 // The pages an entry derived routes for where it isn't drafted any more follow the next drafted page above them.
@@ -355,7 +356,9 @@ internal static class DraftProjection
         {
             // What was projected until now read the derived routes as they were.
             ctx.ReprojectedChildren.Clear();
-            await DeriveForAsync(ctx, targets, null, ct, dropped).ConfigureAwait(false);
+            // The pages a layer drafts under a tree page it doesn't draft any more take the path the page has there now (#195).
+            await DeriveForAsync(ctx, targets, null, ct,
+                [.. dropped.Where(d => ctx.Schema.FindType(inputs[d.Entry].Entry.Type) is { IsTreePage: true }).Select(d => (d.Layer, d.Entry))]).ConfigureAwait(false);
         }
         await SyncMountsAsync(ctx, mounts, ct).ConfigureAwait(false);
     }
@@ -367,11 +370,11 @@ internal static class DraftProjection
     /// Derives the routes some pages have in the layers (in <paramref name="onlyLayer"/>, when given) that move something
     /// above them without drafting the pages themselves: a tree page's from the nearest page above it that is drafted there,
     /// a page's below a reference prefix from the referenced entry. The reads don't depend on how many pages there are, nor on
-    /// what else is below those above them. Pages the layer drafts below one whose route changed are projected again, as are
-    /// those below a page the layer stopped drafting (<paramref name="dropped"/>): their paths came from its draft.
+    /// what else is below those above them. Pages the layer drafts below one whose route changed are projected again, and
+    /// below the pages in <paramref name="left"/>, which have just stopped having routes of their own in a layer.
     /// </summary>
     private static async ValueTask DeriveForAsync(OperationContext ctx, IReadOnlyCollection<Guid> targets, Guid? onlyLayer, CancellationToken ct,
-        IReadOnlyCollection<(Guid Layer, Guid Entry)>? dropped = null)
+        IReadOnlyCollection<(Guid Layer, Guid Entry)>? left = null)
     {
         var published = await ctx.Content.GetEntryRoutesAsync(targets, ct).ConfigureAwait(false);
         // Nearest first; the last id of a placement's tree path is the page itself.
@@ -427,7 +430,7 @@ internal static class DraftProjection
             .Where(r => r is { Kind: RouteRow.Canonical, AnchorEntryId: null, AnchorPath: not null, AnchorKey: { } key } && key.StartsWith("mount:", StringComparison.Ordinal))], onlyLayer, ct)
             .ConfigureAwait(false));
         var changed = await SaveDerivedAsync(ctx, [.. targets.SelectMany(id => draftRoutes[id]).Where(r => r.DerivedFrom is not null)], derived, ct).ConfigureAwait(false);
-        changed.UnionWith(dropped ?? []);
+        changed.UnionWith(left?.Where(l => targets.Contains(l.Entry)) ?? []);
         if (changed.Count == 0)
         {
             return;

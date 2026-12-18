@@ -370,7 +370,9 @@ internal static class Publisher
         var trees = outcomes.Where(o => o.After.Type.IsTreePage).ToList();
         var routes = await ctx.Content.GetEntryRoutesAsync([.. trees.Select(o => o.After.Entry.Id).Distinct()], ct).ConfigureAwait(false);
         var effective = await EffectiveChangedAsync(ctx, trees, ct).ConfigureAwait(false);
-        // Pages drafted under these aren't placed there, so no subtree has them.
+        // Pages drafted under these aren't placed there, so no subtree has them: below a page whose effective visibility
+        // changes, or whose paths change (it moves, or goes live: a page a layer creates or moves under it takes its parent's
+        // path there, #195).
         var parents = new HashSet<Guid>(effective);
         foreach (var outcome in trees)
         {
@@ -378,16 +380,24 @@ internal static class Publisher
             // A page whose own visibility changes, or that moves under another parent, recomputes its subtree's effective visibility.
             var visibility = effective.Contains(outcome.After.Entry.Id) || outcome.After.Entry.Visibility != outcome.Before.Entry.Visibility ||
                 (outcome.Plan.Move is { } move && outcome.Before.Placement is { } placed && move.ParentId != placed.ParentId);
-            if (!visibility && (stored.Count == 0 || stored.All(s => outcome.Routes.Any(r => r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path))))
+            var moves = stored.Count > 0 && !stored.All(s => outcome.Routes.Any(r => r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path));
+            var gains = outcome.CanonicalRoutes.Any(r => !stored.Any(s => s.Kind == RouteRow.Canonical && r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path));
+            if (!visibility && !moves && !gains)
             {
                 continue;
             }
-            var subtree = await ctx.Content.GetSubtreeAsync(outcome.After.Entry.Id, ct).ConfigureAwait(false);
+            // Subtrees are placements: a page that isn't placed yet (it goes live for the first time, or again) has none below it,
+            // so a changeset of new pages reads no subtree per page.
+            var subtree = outcome.Before.Placement is null ? [] : await ctx.Content.GetSubtreeAsync(outcome.After.Entry.Id, ct).ConfigureAwait(false);
             more.UnionWith(subtree.Where(id => !locked.Contains(id)));
-            // The pages drafted below it or its subtree (a page a changeset creates there, say) are under a path or a
-            // visibility that changes.
-            parents.Add(outcome.After.Entry.Id);
-            parents.UnionWith(subtree);
+            if (moves || gains)
+            {
+                parents.Add(outcome.After.Entry.Id);
+            }
+            if (moves || gains || effective.Contains(outcome.After.Entry.Id))
+            {
+                parents.UnionWith(subtree);
+            }
         }
         // Drafted pages below a moved anchor get their draft documents and routes projected again, in every layer.
         var anchoredTypes = AnchoredTypes(ctx, outcomes);

@@ -15,6 +15,7 @@ internal static class Statistics
         ["draft_documents_entry"] = ("draft_documents", "1000 2"),
         ["draft_documents_key"] = ("draft_documents", "1000 100 90 2 1"),
         ["draft_documents_layer_entry"] = ("draft_documents", "1000 100 2"),
+        ["draft_documents_parent"] = ("draft_documents", "1000 5"),
         ["draft_search_documents_entry"] = ("draft_search_documents", "1000 2"),
         ["draft_search_documents_key"] = ("draft_search_documents", "1000 100 90 2 1"),
         ["drafts_changeset"] = ("drafts", "500 20"),

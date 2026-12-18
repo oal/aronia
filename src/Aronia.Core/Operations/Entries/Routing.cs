@@ -791,6 +791,24 @@ internal static class Routing
     }
 
     /// <summary>
+    /// Removes the mounts stored under keys the model no longer has, which a schema plan leaves when it renames a mount's
+    /// settings type or field (#191): the published ones nothing is mounted under any more (their redirects keep working),
+    /// and the layers' own.
+    /// </summary>
+    public static async ValueTask PruneMountsAsync(OperationContext ctx, CancellationToken ct)
+    {
+        var keys = ctx.Schema.Types.Where(t => t.Route?.Mount is not null).Select(t => t.Route!.AnchorKey!).Distinct(StringComparer.Ordinal).ToList();
+        foreach (var site in ctx.Schema.Sites)
+        {
+            foreach (var anchor in (await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false)).Where(a => a.Kind == RouteRow.Mount && !keys.Contains(a.AnchorKey!)))
+            {
+                await ctx.Content.DeleteAnchorIfUnusedAsync(site.Id, anchor.Locale, RouteRow.Mount, anchor.AnchorKey!, null, ct).ConfigureAwait(false);
+            }
+        }
+        await ctx.Content.DeleteLayerMountsExceptAsync(keys, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Brings the anchors in line with what was just written: each site's mounts (one row per mount key and locale, moved
     /// in place with one prefix redirect, removed when nothing is below them), and the reference prefixes keyed by the
     /// given entries. Returns the mount keys whose path changed.

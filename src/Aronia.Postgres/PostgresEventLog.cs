@@ -12,9 +12,10 @@ namespace Aronia.Postgres;
 /// see only events from transactions older than every transaction still in flight
 /// (<c>tx_id &lt; pg_snapshot_xmin(pg_current_snapshot())</c>), in (<c>tx_id</c>, <c>position</c>) order. A
 /// transaction that is still running has an id at or above that horizon, so its events can only sort after the
-/// cursor of anything read so far, and nothing is ever skipped.
+/// cursor of anything read so far, and nothing is ever skipped. A claim holds a connection of <paramref name="claims"/>, a
+/// pool of its own, while its consumer writes through the operations pool (<see cref="PostgresStorageOptions.ClaimConnections"/>).
 /// </summary>
-internal sealed class PostgresEventLog(NpgsqlDataSource dataSource, string schema) : IEventLog
+internal sealed class PostgresEventLog(NpgsqlDataSource dataSource, NpgsqlDataSource claims, string schema) : IEventLog
 {
     internal const string Columns = "position, tx_id, id, type, retention, entry_id, changeset_id, actor::text, payload::text, cache_tags, at";
 
@@ -65,7 +66,7 @@ internal sealed class PostgresEventLog(NpgsqlDataSource dataSource, string schem
     public async ValueTask<IEventBatch?> ClaimAsync(string consumer, int limit, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(consumer);
-        var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        var connection = await claims.OpenConnectionAsync(ct).ConfigureAwait(false);
         try
         {
             await using (var register = new NpgsqlCommand("INSERT INTO consumers (name, updated_at) VALUES ($1, now()) ON CONFLICT (name) DO NOTHING", connection))

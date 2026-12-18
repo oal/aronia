@@ -158,10 +158,7 @@ public sealed partial class SchemaPlanComparisonTests
                 lines.Add(table + ": " + Ids().Replace(string.Join(" | ", cells), m => names.GetValueOrDefault(m.Value, "#")));
             }
         }
-        // A mount whose setting a plan renames leaves its row behind under the earlier key, which nothing reads and which later plans don't keep up.
-        var mounts = JsonNode.Parse(EditedModel.Model.ManifestJson)!["types"]!.AsArray().SelectMany(t => t!["route"]?["tokens"] as JsonArray ?? []).Select(t => (string)t!)
-            .Where(t => t.StartsWith("mount:", StringComparison.Ordinal)).Select(t => $"| mount | mount:{t["mount:".Length..].Replace(':', '.')} |").ToList();
-        return [.. lines.Where(l => !l.Contains("| mount | mount:", StringComparison.Ordinal) || mounts.Any(l.Contains)).Order(StringComparer.Ordinal)];
+        return [.. lines.Order(StringComparer.Ordinal)];
 
         static string Canonical(string text) => text.StartsWith('{') ? Sorted(JsonNode.Parse(text))!.ToJsonString() : text;
         static JsonNode? Sorted(JsonNode? node) => node switch
