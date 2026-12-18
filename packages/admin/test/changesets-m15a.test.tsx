@@ -2,7 +2,7 @@
 // published after a dry run with its confirm token, abandoned), the editor publishes the shared draft (or requests a
 // review where publishing needs approval), and entries that exist only as a shared draft are marked in a changeset's
 // view with Add to changeset. The admin holds no rules: these check what it sends and what it shows of the answers.
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { browserZone, formatInZone, zonedInstant, zoneLabel } from "../src/pages/changeset/zones.js";
 import { sourcesFor } from "../src/pages/changeset/ChangesetEntries.js";
@@ -364,10 +364,23 @@ describe("a changeset's page", () => {
 
     fireEvent.click(within(children).getByRole("button", { name: "Remove Tulips first" }));
     await waitFor(() => expect(within(screen.getByTestId("remove-entry")).getByRole("heading").textContent).toContain("Tulips"));
+    // The button pressed went with the old content: focus is on the dialog's new title.
+    expect(document.activeElement).toBe(within(screen.getByTestId("remove-entry")).getByRole("heading"));
     await waitFor(() => expect((within(screen.getByTestId("remove-entry")).getByTestId("remove-entry-confirm") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(screen.getByTestId("remove-entry")).getByTestId("remove-entry-confirm"));
     await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/entries/${E3}/remove`).map(isDry)).toEqual([true, false]));
     expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/entries/${E2}/remove`).map(isDry)).toEqual([true]);
+  });
+
+  it("draws the refused Remove in its story (the stories test only runs axe on it)", async () => {
+    const { composeStories, setProjectAnnotations } = await import("@storybook/react-vite");
+    const preview = await import("../.storybook/preview.js");
+    setProjectAnnotations([preview]);
+    const { RemoveRefused } = composeStories(await import("../src/pages/changeset/ChangesetEntries.stories.js"));
+    render(<RemoveRefused />);
+    const children = await screen.findByTestId("remove-entry-children");
+    expect(within(children).getByRole("link", { name: "Spring opening hours" })).toBeTruthy();
+    expect(within(children).getByRole("button", { name: "Remove Spring opening hours first" })).toBeTruthy();
   });
 
   it("abandons after a dry run and a confirmation, and edits the title", async () => {

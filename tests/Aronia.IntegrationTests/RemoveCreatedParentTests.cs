@@ -1,5 +1,8 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Npgsql;
+using Aronia.Testing;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -91,5 +94,80 @@ public sealed class RemoveCreatedParentTests
 
         (await host.Authoring.GetJson($"entries/{parent}")).Expect(HttpStatusCode.NotFound);
         (await host.Authoring.GetJson($"entries/{child}")).Expect(HttpStatusCode.NotFound);
+    }
+
+    /// <summary>
+    /// A page created (or moved, in the changeset) under a page created there while that page is removed from it: the
+    /// removal and the write take the placement lock under it in the changeset, so whoever comes second waits for the first
+    /// to commit and sees what it did. The write after a removal finds no parent (not found, rather than a 500 on the
+    /// drafts' foreign key or a move change naming a removed page); the removal after a create is refused.
+    /// </summary>
+    [Theory]
+    [InlineData("create", true)]
+    [InlineData("create", false)]
+    // A recorded move under a page the changeset created is refused (notAllowedChild) whenever it comes first, so only
+    // the move that waited for the removal is a race.
+    [InlineData("move", true)]
+    public async Task Removing_a_page_and_writing_under_it_at_once_never_leaves_a_page_under_nothing(string write, bool removeFirst)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a transaction open with a table lock; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var other = await Routes.PageAsync(host, "other", root);
+        var changeset = await Cs.CreateAsync(host);
+        var parent = await Entries.CreateAsync(host, Entries.LandingPage("parent", "Parent", "main", root).With("changeset", changeset));
+        var mover = await Entries.CreateAsync(host, Entries.LandingPage("mover", "Mover", "main", other).With("changeset", changeset));
+
+        Task<Reply> RemoveAsync() => host.Authoring.PostJson($"changesets/{changeset}/entries/{parent}/remove", null, r => r.Headers.Add("Idempotency-Key", "remove"));
+        Task<Reply> WriteAsync() => write == "create"
+            ? host.Authoring.PostJson("entries", Entries.LandingPage("child", "Child", "main", parent).With("changeset", changeset), r => r.Headers.Add("Idempotency-Key", "write"))
+            : host.Authoring.PostJson($"entries/{mover}/move", new JsonObject { ["parent"] = parent, ["changeset"] = changeset }, r => r.Headers.Add("Idempotency-Key", "write"));
+
+        Task<Reply> first, second;
+        await using (var blocker = new NpgsqlConnection(host.ConnectionString))
+        {
+            await blocker.OpenAsync(TestContext.Current.CancellationToken);
+            await using var transaction = await blocker.BeginTransactionAsync(TestContext.Current.CancellationToken);
+            await using (var command = new NpgsqlCommand("LOCK TABLE aronia.idempotency_keys IN SHARE MODE", blocker, transaction))
+            {
+                await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            }
+            // Each stops where it stores its answer, the last thing it does before it commits.
+            first = removeFirst ? RemoveAsync() : WriteAsync();
+            await WaitingAsync(host, 1);
+            second = removeFirst ? WriteAsync() : RemoveAsync();
+            await WaitingAsync(host, 2);
+            Assert.True(await TestDb.WaitsForLockAsync(host), "the second waits for the first one's placement lock");
+            await transaction.CommitAsync(TestContext.Current.CancellationToken);
+        }
+        var (removed, written) = removeFirst ? (await first, await second) : (await second, await first);
+
+        if (removeFirst)
+        {
+            removed.Expect(HttpStatusCode.OK);
+            written.Problem(HttpStatusCode.NotFound, "not_found", "entry");
+            (await host.Authoring.GetJson($"entries/{parent}?changeset={changeset}")).Expect(HttpStatusCode.NotFound);
+            var moved = (await host.Authoring.GetJson($"entries/{mover}?changeset={changeset}")).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal(other, (string?)moved["sys"]!["parent"]);
+            Assert.Single((await Cs.GetAsync(host, changeset))["entries"]!.AsArray());
+        }
+        else
+        {
+            written.Expect(write == "create" ? HttpStatusCode.Created : HttpStatusCode.OK);
+            var child = write == "create" ? (string)written.Json["entry"]!["id"]! : mover;
+            var refused = removed.Problem(HttpStatusCode.UnprocessableEntity, "validation", "draftedChildren");
+            Assert.Equal([child], JsonAssert.Strings(refused["children"]));
+            (await host.Authoring.GetJson($"entries/{parent}?changeset={changeset}")).Expect(HttpStatusCode.OK);
+        }
+    }
+
+    private static async Task WaitingAsync(AroniaTestHost host, int transactions)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (await Database.ScalarAsync(host, "SELECT count(DISTINCT pid) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") < transactions)
+        {
+            Assert.True(DateTime.UtcNow < deadline, $"{transactions} of the host's transactions wait for a lock");
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
     }
 }

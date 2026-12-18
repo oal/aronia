@@ -292,7 +292,13 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
             }
             // Pages created in the changeset under it name it as their parent: they would be left under nothing. Refused, as
             // references are, rather than removed along with it (#204); moving an existing page under it is refused already.
-            var children = await DraftedChildrenAsync(ctx, changeset.Id, entryId, ct).ConfigureAwait(false);
+            // A create or a recorded move under it takes the placement lock under it in the changeset first, so taking it
+            // here (after the entry's lock, before reading: ADR 0022) keeps one from landing between the check and the purge.
+            if (loaded.Type.IsTreePage && loaded.Entry.SiteId is { } siteId)
+            {
+                await MoveEntryHandler.LockPlacementAsync(ctx, siteId, changeset.Id, entryId, ct).ConfigureAwait(false);
+            }
+            var children = await DraftedChildrenAsync(ctx, await MovesAsync(ctx, changeset.Id, ct).ConfigureAwait(false), changeset.Id, entryId, ct).ConfigureAwait(false);
             if (children.Count > 0)
             {
                 throw Fail.Validation(ValidationReason.DraftedChildren, "Pages are drafted under the entry",
@@ -324,19 +330,23 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
         return await ChangesetViews.BuildAsync(ctx, changeset, ct).ConfigureAwait(false);
     }
 
+    /// <summary>The parent each page the changeset moves goes under there (null: the site's top).</summary>
+    internal static async ValueTask<IReadOnlyDictionary<Guid, Guid?>> MovesAsync(OperationContext ctx, Guid changesetId, CancellationToken ct) =>
+        (await ctx.Content.GetChangesAsync(changesetId, ct).ConfigureAwait(false))
+            .Where(c => c.Kind == ChangeKinds.Move)
+            .ToDictionary(c => c.EntryId, c => Guid.TryParse((string?)c.Payload["parent"], out var p) ? p : (Guid?)null);
+
     /// <summary>
     /// The pages the changeset has under the entry: those its drafts (or drafted places) name as their parent, unless the
-    /// changeset moves them elsewhere, and those it moves there. A draft keeps the parent it was written under; a move in
-    /// the changeset is a change of its own, which wins (EntryLoader).
+    /// changeset moves them elsewhere (<paramref name="moves"/>, from <see cref="MovesAsync"/>), and those it moves there. A
+    /// draft keeps the parent it was written under; a move in the changeset is a change of its own, which wins (EntryLoader).
     /// </summary>
-    internal static async ValueTask<IReadOnlyList<Guid>> DraftedChildrenAsync(OperationContext ctx, Guid changesetId, Guid entryId, CancellationToken ct)
+    internal static async ValueTask<IReadOnlyList<Guid>> DraftedChildrenAsync(OperationContext ctx, IReadOnlyDictionary<Guid, Guid?> moves, Guid changesetId, Guid entryId,
+        CancellationToken ct)
     {
-        var moves = (await ctx.Content.GetChangesAsync(changesetId, ct).ConfigureAwait(false))
-            .Where(c => c.Kind == ChangeKinds.Move && c.EntryId != entryId)
-            .ToDictionary(c => c.EntryId, c => Guid.TryParse((string?)c.Payload["parent"], out var p) ? p : (Guid?)null);
-        var drafted = await ctx.Content.GetDraftedChildrenAsync(entryId, ct).ConfigureAwait(false);
+        var drafted = await ctx.Content.GetDraftsUnderAsync(changesetId, entryId, ct).ConfigureAwait(false);
         return [.. drafted.Where(c => !moves.TryGetValue(c, out var parent) || parent == entryId)
-            .Concat(moves.Where(m => m.Value == entryId).Select(m => m.Key))
+            .Concat(moves.Where(m => m.Value == entryId && m.Key != entryId).Select(m => m.Key))
             .Distinct().Order()];
     }
 }
@@ -585,7 +595,7 @@ internal sealed class AbandonChangesetHandler : IOperationHandler<AbandonChanges
         {
             if (created.Contains(id))
             {
-                await ctx.Content.PurgeUnpublishedEntryAsync(id, ct).ConfigureAwait(false);
+                await ctx.Content.PurgeUnpublishedEntryAsync(id, changeset.Id, ct).ConfigureAwait(false);
             }
             else
             {

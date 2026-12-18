@@ -37,7 +37,7 @@ events sort after everything already read. Nothing is skipped, whatever order tr
   transaction id and doesn't hold the horizon back.
 - The change feed and environment sync use the same cursor shape.
 
-## Lock order (as built, M8-B2; changeset rows M9-B1; placement locks M14-A3; sync sources and the reset's tables, #27; the draft-routes lock, #185)
+## Lock order (as built, M8-B2; changeset rows M9-B1; placement locks M14-A3; sync sources and the reset's tables, #27; the draft-routes lock, #185; removing a created page, #204)
 
 Every transaction takes its locks in one order, so two can't each hold what the other waits for:
 
@@ -72,7 +72,11 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    placed first and re-keyed by the next move beside it. The rule: whoever chooses a sort key takes the placement lock
    under its parent first. Since M14-A4 an unplaced page's key lives in `draft_places` (05), written by those same
    writers under the same locks, and by publishing (which records the key a page already had, under the publish lock),
-   so the order above is unchanged.
+   so the order above is unchanged. `changesets.removeEntry` of a tree page the changeset created takes the placement lock
+   under that page in the changeset (after its entry lock, before it reads what is under it, #204), so a create under
+   it can't land between its check and its purge; a write that waited for it reads the parent again once it holds the
+   lock and finds it gone (not found). Sync's set-aside, which removes several in one transaction, takes them all up
+   front after its entry locks.
    Then the draft-routes lock (advisory, #185), for derived routes ([03](../spec/03-content-model.md#routes)): they are made of
    a layer's routes and the published ones together, and a write into a changeset and a publish change the two at once without an
    entry in common. Projecting the drafts of published pages (a publish, a discard, a move, a schema apply) takes it exclusive; a

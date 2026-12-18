@@ -416,7 +416,7 @@ internal static class PlanExecutor
                     $"The entry '{id}' was left in the changeset {(other is null ? createdIn.ToString() : $"{ChangesetLabels.Of(other)} ({other.Id}, {other.State})")}, and other content names it, so the plan can't create it afresh.",
                     "Give the step another key or id.", extensions: extensions);
             }
-            await ctx.Content.PurgeUnpublishedEntryAsync(id, ct).ConfigureAwait(false);
+            await ctx.Content.PurgeUnpublishedEntryAsync(id, createdIn, ct).ConfigureAwait(false);
             return null;
         }
         var hint = other.State switch

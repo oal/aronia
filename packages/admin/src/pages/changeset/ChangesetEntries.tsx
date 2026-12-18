@@ -132,29 +132,48 @@ export function ChangesetEntries({ view, canAdd, canRemove }: { view: View; canA
   );
 }
 
+/** A page the core named as under an entry it won't remove: its title and where the changeset lists it, if it does. */
+export interface NamedChild {
+  id: string;
+  title: string | null;
+  held: Held | null;
+}
+
 /**
  * The pages the core named as drafted under an entry it won't remove (`draftedChildren`), as the changeset holds them:
- * each is created in it, so it is in its list (an id it doesn't list stays an untitled page).
+ * each is created in it, so it is in its list (an id it doesn't list stays an untitled page that can't be removed here).
  */
-export function draftedChildren(error: unknown, view: View): Held[] {
+export function draftedChildren(error: unknown, view: View): NamedChild[] {
   if (!isAroniaError(error) || error.reason !== "draftedChildren") return [];
   const ids = error.extensions["children"];
   if (!Array.isArray(ids)) return [];
-  return ids.flatMap((id) => {
+  return ids.flatMap((id): NamedChild[] => {
     if (typeof id !== "string") return [];
-    return [view.entries.find((e) => e.id === id) ?? ({ id, title: null } as Held)];
+    const held = view.entries.find((e) => e.id === id) ?? null;
+    return [{ id, title: held?.title ?? null, held }];
   });
 }
 
-function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { view: View; entry: Held | null; onClose: () => void; onRemoveInstead: (entry: Held) => void }) {
+/**
+ * Remove an entry from the changeset, after its dry run: what removing it does, the core's refusal if any (for
+ * `draftedChildren`, the pages under it, each with Remove … first, which turns the dialog to that page and moves focus
+ * to its title, since the button pressed goes with the old content).
+ */
+export function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { view: View; entry: Held | null; onClose: () => void; onRemoveInstead: (entry: Held) => void }) {
   const { t } = useI18n();
   const { api } = useApp();
   const client = useQueryClient();
   const [checked, setChecked] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const title = useRef<HTMLHeadingElement>(null);
+  const turned = useRef(false);
   useEffect(() => {
     if (entry === null) return;
+    if (turned.current) {
+      turned.current = false;
+      title.current?.focus();
+    }
     let live = true;
     setChecked(false);
     setError(null);
@@ -183,13 +202,18 @@ function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { view: Vi
       .catch((err: unknown) => setError(err))
       .finally(() => setBusy(false));
   };
+  const children = draftedChildren(error, view);
+  const removeFirst = (held: Held) => {
+    turned.current = true;
+    onRemoveInstead(held);
+  };
   return (
     <ModalOverlay className="modal-overlay" isOpen={entry !== null} onOpenChange={(o) => (o ? undefined : onClose())} isDismissable={!busy}>
       <Modal className="modal">
         <Dialog role="alertdialog" className="dialog" data-testid="remove-entry">
           {entry === null ? null : (
             <>
-              <Heading slot="title" className="dialog-title">
+              <Heading slot="title" className="dialog-title" ref={title} tabIndex={-1}>
                 {t("csEntries.removeTitle", { title: entry.title ?? t("entry.untitled") })}
               </Heading>
               <div className="dialog-body">
@@ -197,18 +221,19 @@ function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { view: Vi
                 {!checked && !error ? <Loading label={t("content.action.checking")} /> : null}
                 {error ? (
                   <ProblemNotice error={error}>
-                    {draftedChildren(error, view).length > 0 ? (
+                    {children.length > 0 ? (
                       <ul className="cs-entry-children" data-testid="remove-entry-children">
-                        {draftedChildren(error, view).map((child) => {
-                          const title = child.title ?? t("entry.untitled");
+                        {children.map((child) => {
+                          const name = child.title ?? t("entry.untitled");
+                          const held = child.held;
                           return (
                             <li key={child.id}>
                               <Link to="/entries/$id" params={{ id: child.id }} search={{ changeset: view.id }} className="text-link">
-                                {title}
-                              </Link>{" "}
-                              {view.entries.some((e) => e.id === child.id) ? (
-                                <Button size="sm" variant="quiet" onPress={() => onRemoveInstead(child)}>
-                                  {t("csEntries.removeFirst", { title })}
+                                {name}
+                              </Link>
+                              {held ? (
+                                <Button size="sm" variant="quiet" onPress={() => removeFirst(held)}>
+                                  {t("csEntries.removeFirst", { title: name })}
                                 </Button>
                               ) : null}
                             </li>
