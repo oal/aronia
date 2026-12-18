@@ -18,7 +18,7 @@ internal static class EntryWrites
     /// (<see cref="UnknownFields"/>).
     /// </summary>
     public static async ValueTask<PatchOutcome> PatchAsync(OperationContext ctx, ContentTypeSchema type, JsonObject current, JsonObject? set, IReadOnlyList<string>? unset,
-        string? siteId, CancellationToken ct, Guid? layer = null, JsonObject? stored = null)
+        string? siteId, CancellationToken ct, Guid? layer = null, JsonObject? stored = null, IReadOnlyDictionary<Guid, EntryHead>? heads = null)
     {
         var unknown = UnknownFields.For(ctx.Schema, type, current, stored);
         var normalizer = new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes, MarkdownKeys = ctx.MarkdownKeys, Unknown = unknown };
@@ -27,7 +27,7 @@ internal static class EntryWrites
         RetiredFields.Carry(ctx.Schema, current, prepared);
         // And so does a nested field only a newer content model has.
         unknown?.Carry(prepared);
-        await ReferenceResolver.ResolveAsync(ctx.Content, normalizer.References, ct, layer, siteId).ConfigureAwait(false);
+        await ReferenceResolver.ResolveAsync(ctx.Content, normalizer.References, heads, ct, layer, siteId).ConfigureAwait(false);
         await ResolveBlobsAsync(ctx, type, normalizer.Blobs, ct).ConfigureAwait(false);
         var outcome = Drafts.Apply(current, prepared) with { Notes = normalizer.Notes };
         // Each part's rich text as written stays within its node limit (06).
@@ -502,6 +502,6 @@ internal static class EntryWrites
     /// changesets, or in the changeset written to.
     /// </summary>
     public static ValueTask<PatchOutcome> PatchAsync(OperationContext ctx, LoadedEntry loaded, JsonObject current, JsonObject? set, IReadOnlyList<string>? unset, CancellationToken ct,
-        JsonObject? stored = null) =>
-        PatchAsync(ctx, loaded.Type, current, set, unset, loaded.Entry.SiteId, ct, loaded.Layer, stored);
+        JsonObject? stored = null, IReadOnlyDictionary<Guid, EntryHead>? heads = null) =>
+        PatchAsync(ctx, loaded.Type, current, set, unset, loaded.Entry.SiteId, ct, loaded.Layer, stored, heads);
 }

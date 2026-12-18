@@ -21,14 +21,39 @@ public static class ReferenceResolver
     /// site and to shared entries. A shared entry is served in every site, so it may point to a site-scoped entry only
     /// with an optional reference or a link (null where that site isn't the one read), never a required one.
     /// </param>
-    public static async ValueTask ResolveAsync(IContentStore store, IReadOnlyList<PendingReference> pending, CancellationToken ct, Guid? layer = null, string? siteId = null)
+    public static ValueTask ResolveAsync(IContentStore store, IReadOnlyList<PendingReference> pending, CancellationToken ct, Guid? layer = null, string? siteId = null) =>
+        ResolveAsync(store, pending, null, ct, layer, siteId);
+
+    /// <param name="known">
+    /// Heads read beforehand of entries nobody else can change meanwhile (a plan's locked entries, <see cref="Plans.PlanEntries"/>):
+    /// the targets among them aren't read again. Only entries that exist are in it; the others are read.
+    /// </param>
+    internal static async ValueTask ResolveAsync(IContentStore store, IReadOnlyList<PendingReference> pending, IReadOnlyDictionary<Guid, EntryHead>? known, CancellationToken ct,
+        Guid? layer = null, string? siteId = null)
     {
         if (pending.Count == 0)
         {
             return;
         }
         var ids = pending.Select(p => Guid.Parse((string)p.Node["id"]!)).Distinct().ToList();
-        var heads = await store.GetEntryHeadsAsync(ids, ct).ConfigureAwait(false);
+        IReadOnlyDictionary<Guid, EntryHead> heads;
+        if (known is not null && ids.All(known.ContainsKey))
+        {
+            heads = known;
+        }
+        else if (known is not null && ids.Any(known.ContainsKey))
+        {
+            var read = new Dictionary<Guid, EntryHead>(await store.GetEntryHeadsAsync([.. ids.Where(id => !known.ContainsKey(id))], ct).ConfigureAwait(false));
+            foreach (var id in ids.Where(known.ContainsKey))
+            {
+                read[id] = known[id];
+            }
+            heads = read;
+        }
+        else
+        {
+            heads = await store.GetEntryHeadsAsync(ids, ct).ConfigureAwait(false);
+        }
         foreach (var reference in pending)
         {
             var id = Guid.Parse((string)reference.Node["id"]!);

@@ -133,7 +133,7 @@ internal static class PlanExecutor
             // publish holding it may be waiting for those entries, or for the lock that covers them all.
             await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
         }
-        await LockAsync(ctx, plan, IdOf, ct, keyless.Values).ConfigureAwait(false);
+        var locked = await LockAsync(ctx, plan, IdOf, ct, keyless.Values).ConfigureAwait(false);
 
         // The changeset: the open one the plan names, or a new one.
         Guid changesetId;
@@ -161,13 +161,13 @@ internal static class PlanExecutor
             ctx.ObserveAs(changesetId, "plan-changeset");
         }
 
-        var createdFirst = await CreateFirstAsync(ctx, plan, 0, plan.Steps.Count, changesetId, names, keyless, ct).ConfigureAwait(false);
         var results = new List<PlanStepResult>();
         var warnings = new List<WriteWarning>();
-        // Markdown's key links (aronia:$routes) name the plan's entries as $key does.
-        ctx.MarkdownKeys = key => IdOf(key);
         try
         {
+            var createdFirst = await CreateFirstAsync(ctx, plan, 0, plan.Steps.Count, changesetId, names, keyless, locked, ct).ConfigureAwait(false);
+            // Markdown's key links (aronia:$routes) name the plan's entries as $key does.
+            ctx.MarkdownKeys = key => IdOf(key);
             for (var index = 0; index < plan.Steps.Count; index++)
             {
                 var step = plan.Steps[index];
@@ -185,6 +185,7 @@ internal static class PlanExecutor
         finally
         {
             ctx.MarkdownKeys = null;
+            ctx.PlanEntries = null;
         }
 
         var published = false;
@@ -230,12 +231,12 @@ internal static class PlanExecutor
         var keyless = KeylessIds(ctx, plan, offset, chunk.Steps.Count);
         // The entries of later chunks that this chunk makes first (CreateFirstAsync) are written here too, and may replace an
         // entry left behind in a finished changeset (ExistingAsync): they are locked with the chunk's own.
-        await LockAsync(ctx, chunk, IdOf, ct, [.. keyless.Values, .. LaterCreates(ctx, plan, offset, chunk.Steps.Count, names)]).ConfigureAwait(false);
-        var created = await CreateFirstAsync(ctx, plan, offset, chunk.Steps.Count, changesetId, names, keyless, ct).ConfigureAwait(false);
+        var locked = await LockAsync(ctx, chunk, IdOf, ct, [.. keyless.Values, .. LaterCreates(ctx, plan, offset, chunk.Steps.Count, names)]).ConfigureAwait(false);
         var results = new List<PlanStepResult>();
-        ctx.MarkdownKeys = key => IdOf(key);
         try
         {
+            var created = await CreateFirstAsync(ctx, plan, offset, chunk.Steps.Count, changesetId, names, keyless, locked, ct).ConfigureAwait(false);
+            ctx.MarkdownKeys = key => IdOf(key);
             for (var i = 0; i < chunk.Steps.Count; i++)
             {
                 var step = chunk.Steps[i];
@@ -252,6 +253,7 @@ internal static class PlanExecutor
         finally
         {
             ctx.MarkdownKeys = null;
+            ctx.PlanEntries = null;
         }
         return results;
     }
@@ -265,10 +267,14 @@ internal static class PlanExecutor
         }
         var result = await ApplyActionAsync(ctx, step, index, changeset, idOf, warnings, names, created, ct).ConfigureAwait(false);
         if (step.PublishedAt is { } publishedAt && result.Outcome != "created"
-            && await OriginalPublishTimes.SetAsync(ctx, result.Entry, changeset, publishedAt, $"/steps/{index}/publishedAt", ct).ConfigureAwait(false) && result.Outcome == "unchanged")
+            && await OriginalPublishTimes.SetAsync(ctx, result.Entry, changeset, publishedAt, $"/steps/{index}/publishedAt", ct).ConfigureAwait(false))
         {
-            // An entry the plan made before isn't published yet, and takes the time it gives now.
-            result = result with { Outcome = "updated" };
+            ctx.PlanEntries?.Clear();
+            if (result.Outcome == "unchanged")
+            {
+                // An entry the plan made before isn't published yet, and takes the time it gives now.
+                result = result with { Outcome = "updated" };
+            }
         }
         if (step.Visibility is not { } visibility)
         {
@@ -311,6 +317,8 @@ internal static class PlanExecutor
                     if ((step.After ?? step.Before) is not null)
                     {
                         await CreateEntryHandler.PlaceAsync(ctx, changeset, made, Neighbour(step.After, idOf), Neighbour(step.Before, idOf), ct).ConfigureAwait(false);
+                        // Placing may re-key its siblings.
+                        ctx.PlanEntries?.Clear();
                     }
                     return new PlanStepResult(index, "create", made, "created");
                 }
@@ -399,7 +407,7 @@ internal static class PlanExecutor
     /// </summary>
     private static async ValueTask<EntryRow?> ExistingAsync(OperationContext ctx, Guid id, Guid changeset, CancellationToken ct)
     {
-        var row = await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false);
+        var row = ctx.PlanEntries?.TryGetRow(id, out var known) == true ? known : await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false);
         if (row?.CreatedIn is not { } createdIn || createdIn == changeset)
         {
             return row;
@@ -417,6 +425,7 @@ internal static class PlanExecutor
                     "Give the step another key or id.", extensions: extensions);
             }
             await ctx.Content.PurgeUnpublishedEntryAsync(id, createdIn, ct).ConfigureAwait(false);
+            ctx.PlanEntries?.Clear();
             return null;
         }
         var hint = other.State switch
@@ -491,18 +500,25 @@ internal static class PlanExecutor
     /// create steps then write their fields. Returns the entry each such step created, by step index.
     /// </summary>
     private static async ValueTask<Dictionary<int, Guid>> CreateFirstAsync(OperationContext ctx, PlanDocument plan, int offset, int count, Guid changeset,
-        PlanNames names, IReadOnlyDictionary<int, Guid> keyless, CancellationToken ct)
+        PlanNames names, IReadOnlyDictionary<int, Guid> keyless, IReadOnlyCollection<Guid> locked, CancellationToken ct)
     {
         Guid IdOf(string key) => names.IdOf(key);
         var creates = CreateSteps(plan, names);
         var wanted = WantedSteps(plan, offset, count, names, creates);
         wanted.UnionWith(keyless.Keys);
 
+        // The steps read the entries the plan locked from what is read of them here, once (PlanEntries).
+        ctx.PlanEntries = await PlanEntries.ReadAsync(ctx, locked, ct).ConfigureAwait(false);
         var made = new Dictionary<int, Guid>();
         var visiting = new HashSet<int>();
         foreach (var index in wanted)
         {
             await MakeAsync(index).ConfigureAwait(false);
+        }
+        if (made.Count > 0)
+        {
+            // Creating them wrote what was read: read again, with the entries just made.
+            ctx.PlanEntries = await PlanEntries.ReadAsync(ctx, locked, ct).ConfigureAwait(false);
         }
         return made;
 
@@ -715,9 +731,10 @@ internal static class PlanExecutor
 
     /// <summary>
     /// Locks, in one statement and in id order, the entries the plan's steps name (and parents), and, when it publishes,
-    /// the stored subtrees of the tree pages among them and the drafted pages below anchors they may move.
+    /// the stored subtrees of the tree pages among them and the drafted pages below anchors they may move. Returns the
+    /// entries the steps name (the subtrees left out), which the steps then read from <see cref="PlanEntries"/>.
     /// </summary>
-    internal static async ValueTask LockAsync(OperationContext ctx, PlanDocument plan, Func<string, Guid> idOf, CancellationToken ct,
+    internal static async ValueTask<IReadOnlyCollection<Guid>> LockAsync(OperationContext ctx, PlanDocument plan, Func<string, Guid> idOf, CancellationToken ct,
         IEnumerable<Guid>? keyless = null)
     {
         // The steps' placement locks come as each step places a page, after the steps before it wrote.
@@ -747,9 +764,10 @@ internal static class PlanExecutor
                 ids.Add(AssetId(asset.Sha256, idOf));
             }
         }
+        IReadOnlyCollection<Guid> named = [.. ids];
         if (plan.Publish)
         {
-            var existing = await ctx.Content.GetEntryHeadsAsync([.. ids], ct).ConfigureAwait(false);
+            var existing = await ctx.Content.GetEntryHeadsAsync(named, ct).ConfigureAwait(false);
             foreach (var head in existing.Values.Where(h => ctx.Schema.FindType(h.Type)?.IsTreePage == true))
             {
                 ids.UnionWith(await ctx.Content.GetSubtreeAsync(head.Id, ct).ConfigureAwait(false));
@@ -761,6 +779,7 @@ internal static class PlanExecutor
             }
         }
         await ctx.Content.LockEntriesAsync([.. ids], ct).ConfigureAwait(false);
+        return named;
     }
 
     /// <summary>An asset a plan names with <c>$asset</c>: the blob, the file name, the asset type (null: by the blob's kind), and the asset's other fields.</summary>
