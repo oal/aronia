@@ -107,6 +107,11 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
         await WriteListAsync("UPDATE api_tokens SET revoked_at = $2 WHERE (id = $1 OR details ->> 'parent' = $1) AND revoked_at IS NULL RETURNING token_hash",
             r => r.GetBytes(0), ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<byte[]>> RevokeSiteTokensAsync(string site, DateTimeOffset at, CancellationToken ct) =>
+        await WriteListAsync(
+            "UPDATE api_tokens SET revoked_at = $2 WHERE (site_id = $1 OR details ->> 'parent' IN (SELECT id FROM api_tokens WHERE site_id = $1)) AND revoked_at IS NULL RETURNING token_hash",
+            r => r.GetBytes(0), ct, Sql.Text(site), Sql.Time(at)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<TokenRow>> ListTokensAsync(string? userId, int limit, CancellationToken ct) =>
         await ListAsync($"SELECT {TokenColumns} FROM api_tokens WHERE ($1 IS NULL OR user_id = $1) ORDER BY created_at DESC, id DESC LIMIT $2",
             MapToken, ct, Sql.Text(userId), Sql.Int(limit)).ConfigureAwait(false);

@@ -437,6 +437,11 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
     public async ValueTask<IReadOnlyList<UserGrantRow>> GetGrantsAsync(string userId, CancellationToken ct) =>
         await ListAsync($"SELECT {RoleGrantColumns} FROM grants WHERE user_id = $1 ORDER BY role, source, limits_key", MapRoleGrant, ct, Sql.Text(userId)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<string>> DeleteSiteGrantsAsync(string site, CancellationToken ct) =>
+        await ListAsync(
+            "WITH gone AS (DELETE FROM grants WHERE site = $1 OR subtree IN (SELECT id FROM entries WHERE site_id = $1) RETURNING user_id) SELECT DISTINCT user_id FROM gone ORDER BY 1",
+            r => r.GetString(0), ct, Sql.Text(site)).ConfigureAwait(false);
+
     public async ValueTask SetGrantsAsync(string userId, string source, IReadOnlyCollection<Operations.Access.GrantedRole> grants, DateTimeOffset now, CancellationToken ct,
         Operations.ActorRef? grantedBy = null, bool localDeveloper = false)
     {

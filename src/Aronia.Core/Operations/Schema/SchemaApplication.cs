@@ -168,6 +168,10 @@ internal static class SchemaAnalysis
             var result = step with { Affected = entries, AffectedCount = count };
             return count == 0 ? result : Refused(result, $"entries still name it in their visibility; give them another visibility first (entries.setVisibility), or rename the group with RenamedFrom");
         }
+        if (step.Check == SchemaCheck.RemoveSite)
+        {
+            return await AnalyzeRemovalAsync(ctx, step, applied, code, ct).ConfigureAwait(false);
+        }
         var typeKey = step.Type!;
         var stored = StoredKey(plan, typeKey);
         var type = code.FindType(typeKey);
@@ -241,6 +245,95 @@ internal static class SchemaAnalysis
             default:
                 return step;
         }
+    }
+
+    /// <summary>The locales of a site being removed that no site of the code's model has.</summary>
+    public static IReadOnlyList<string> OrphanLocales(ContentSchema? applied, ContentSchema code, string site) =>
+        [.. (applied?.FindSite(site)?.Locales ?? []).Except(code.AllLocales, StringComparer.Ordinal)];
+
+    /// <summary>
+    /// A site being removed (docs/spec/04-schema.md#removing-a-site): refused while any entry of it is live, a scheduled
+    /// changeset holds one, an entry outside it refers to one, or a shared entry has a variant in a locale only it has;
+    /// otherwise everything applying the step removes or changes is listed. With nothing stored, it isn't destructive.
+    /// </summary>
+    private static async ValueTask<SchemaStep> AnalyzeRemovalAsync(OperationContext ctx, SchemaStep step, ContentSchema applied, ContentSchema code, CancellationToken ct)
+    {
+        var site = step.Site!;
+        var orphans = OrphanLocales(applied, code, site);
+        var footprint = await ctx.Content.GetSiteFootprintAsync(site, orphans, Sample, ct).ConfigureAwait(false);
+        var webhooks = (await ctx.Session.Platform.ListWebhooksAsync(ct).ConfigureAwait(false)).Where(w => w.Sites.Contains(site)).ToList();
+        var removal = new SiteRemoval
+        {
+            Entries = footprint.EntryCount,
+            Drafts = footprint.Drafts,
+            Versions = footprint.Versions,
+            Routes = footprint.Routes,
+            Redirects = footprint.Redirects,
+            Changesets = footprint.Changesets,
+            Tokens = footprint.Tokens,
+            Grants = footprint.Grants,
+            Webhooks = [.. webhooks.Where(w => w.Sites.Count > 1).Select(w => w.Name)],
+            DisabledWebhooks = [.. webhooks.Where(w => w.Sites.Count == 1).Select(w => w.Name)],
+            Locales = orphans,
+        };
+        var result = step with { Affected = footprint.Entries, AffectedCount = footprint.EntryCount, Removal = removal };
+        var refusals = new List<string>();
+        if (footprint.LiveCount > 0)
+        {
+            result = result with { Affected = footprint.Live, AffectedCount = footprint.LiveCount };
+            refusals.Add($"{footprint.LiveCount} of its entries are live; unpublish them first (through a changeset and its review, as usual)");
+        }
+        if (footprint.ScheduledChangesets.Count > 0)
+        {
+            refusals.Add($"changesets scheduled to publish hold its entries ({string.Join(", ", footprint.ScheduledChangesets)}); unschedule them first");
+        }
+        if (footprint.ReferencedFromCount > 0)
+        {
+            if (refusals.Count == 0)
+            {
+                result = result with { Affected = footprint.ReferencedFrom, AffectedCount = footprint.ReferencedFromCount };
+            }
+            refusals.Add($"{footprint.ReferencedFromCount} entries outside it refer to its entries; point them elsewhere first");
+        }
+        if (footprint.SharedVariantCount > 0)
+        {
+            if (refusals.Count == 0)
+            {
+                result = result with { Affected = footprint.SharedVariants, AffectedCount = footprint.SharedVariantCount };
+            }
+            refusals.Add($"{footprint.SharedVariantCount} shared entries have variants in {string.Join(", ", orphans)}, which no other site has (removing a locale isn't supported yet)");
+        }
+        if (refusals.Count > 0)
+        {
+            return Refused(result, string.Join("; ", refusals));
+        }
+        var anything = footprint.EntryCount > 0 || footprint.Routes > 0 || footprint.Redirects > 0 || footprint.Tokens > 0 || footprint.Grants > 0 || webhooks.Count > 0;
+        if (!anything)
+        {
+            return result with { Destructive = false, Description = step.Description + " (nothing is stored for it, so nothing is removed)" };
+        }
+        // The counts are part of the description, and so of the plan's hash: an approval covers removing exactly this much.
+        var parts = new List<string>
+        {
+            $"{removal.Entries} entries", $"{removal.Drafts} drafts", $"{removal.Versions} versions", $"{removal.Routes} routes", $"{removal.Redirects} redirects",
+        };
+        if (removal.Changesets.Count > 0)
+        {
+            parts.Add($"their drafts and changes in {removal.Changesets.Count} changesets");
+        }
+        if (removal.Tokens > 0)
+        {
+            parts.Add($"{removal.Tokens} tokens revoked");
+        }
+        if (removal.Grants > 0)
+        {
+            parts.Add($"{removal.Grants} grants");
+        }
+        if (webhooks.Count > 0)
+        {
+            parts.Add($"{webhooks.Count} webhooks' site filter ({removal.DisabledWebhooks.Count} disabled)");
+        }
+        return result with { Description = $"Remove site '{site}': {string.Join(", ", parts)}" };
     }
 
     /// <summary>Whether a field of a component type or a plain object type has a value in any stored instance (in any version or draft).</summary>
@@ -353,7 +446,9 @@ internal static class SchemaApplication
 
     /// <summary>Applies the plan's actions; returns the cache tags of what changed without an entry's own event (anchors, re-projected documents).</summary>
     /// <param name="applied">The model as applied before the plan: what a site's reroute moves is read from it.</param>
-    public static async ValueTask<IReadOnlyList<string>> ApplyAsync(OperationContext ctx, SchemaPlan plan, CancellationToken ct, ContentSchema? applied = null)
+    /// <param name="tokens">The token cache, which forgets the tokens a removed site's revoke revoked once the apply commits.</param>
+    public static async ValueTask<IReadOnlyList<string>> ApplyAsync(OperationContext ctx, SchemaPlan plan, CancellationToken ct, ContentSchema? applied = null,
+        Tokens.TokenAuthenticator? tokens = null)
     {
         var actions = InOrder(plan);
         var tags = new List<string>();
@@ -374,6 +469,11 @@ internal static class SchemaApplication
             var narrowed = new SortedSet<Guid>();
             foreach (var action in actions.Where(a => !Reroutes(a)))
             {
+                if (action.Kind == SchemaActionKind.RemoveSite)
+                {
+                    await RemoveSiteAsync(ctx, action.Site!, applied, tokens, tags, ct).ConfigureAwait(false);
+                    continue;
+                }
                 await RunAsync(ctx, action, tags, narrowed, ct).ConfigureAwait(false);
             }
             var reroutes = actions.Where(Reroutes).ToList();
@@ -486,6 +586,10 @@ internal static class SchemaApplication
                     break;
                 case SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex or SchemaActionKind.DropSearchDocuments or SchemaActionKind.PurgeType:
                     break;
+                case SchemaActionKind.RemoveSite:
+                    // Nothing outside the site refers to its entries (the analysis refuses that), so its own are all it writes.
+                    ids.UnionWith(await ctx.Content.GetSiteEntryIdsAsync(action.Site!, ct).ConfigureAwait(false));
+                    break;
                 case SchemaActionKind.RenameGroup:
                     ids.UnionWith((await ctx.Content.GetEntriesNamingGroupAsync(action.From!, int.MaxValue, ct).ConfigureAwait(false)).Entries);
                     break;
@@ -590,6 +694,55 @@ internal static class SchemaApplication
                 break;
             }
         }
+    }
+
+    /// <summary>
+    /// Removes a site (docs/spec/04-schema.md#removing-a-site), whose analysis found nothing of it live: its read and
+    /// preview tokens are revoked (voiding approvals given with them, as every revoke does), the grants limited to it go,
+    /// webhooks stop filtering on it (one filtered to it alone is disabled, its filter kept), and then its content. The
+    /// changesets under way that lose drafts or changes have their approval dropped, as for any change to their content.
+    /// </summary>
+    private static async ValueTask RemoveSiteAsync(OperationContext ctx, string site, ContentSchema? applied, Tokens.TokenAuthenticator? tokens, List<string> tags,
+        CancellationToken ct)
+    {
+        var revoked = await ctx.Session.Operations.RevokeSiteTokensAsync(site, ctx.Now, ct).ConfigureAwait(false);
+        if (revoked.Count > 0)
+        {
+            await ChangesetReviews.VoidRevokedAsync(ctx, ct).ConfigureAwait(false);
+        }
+        var holders = await ctx.Session.Identity.DeleteSiteGrantsAsync(site, ct).ConfigureAwait(false);
+        if (tokens is not null && (revoked.Count > 0 || holders.Count > 0))
+        {
+            ctx.OnCommitted(() =>
+            {
+                foreach (var hash in revoked)
+                {
+                    tokens.Forget(hash);
+                }
+                foreach (var user in holders)
+                {
+                    tokens.ForgetUser(user);
+                }
+            });
+        }
+        foreach (var webhook in await ctx.Session.Platform.ListWebhooksAsync(ct).ConfigureAwait(false))
+        {
+            if (!webhook.Sites.Contains(site))
+            {
+                continue;
+            }
+            await ctx.Session.Platform.UpdateWebhookAsync(webhook.Sites.Count == 1
+                ? webhook with { Enabled = false, DisabledReason = $"The site '{site}' it was filtered to was removed.", UpdatedAt = ctx.Now }
+                : webhook with { Sites = [.. webhook.Sites.Where(s => s != site)], UpdatedAt = ctx.Now }, ct).ConfigureAwait(false);
+        }
+        var orphans = SchemaAnalysis.OrphanLocales(applied, ctx.Schema, site);
+        foreach (var changeset in await ctx.Content.RemoveSiteAsync(site, orphans, ct).ConfigureAwait(false))
+        {
+            ctx.RecordContentChange(changeset);
+        }
+        // Whatever still serves the site's responses (or shared entries' in a locale gone with it) drops them.
+        tags.Add($"s:{site}");
+        tags.AddRange((applied?.FindSite(site)?.Locales ?? []).Select(l => $"r:{site}:{l}"));
     }
 
     /// <summary>

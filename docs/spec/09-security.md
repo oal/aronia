@@ -567,6 +567,11 @@ As built (M21-A):
   `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. A site
   limit doesn't narrow the feeds (`sync.changes`, the change feed, the event log), nor the Query API (read and preview
   tokens are their own grants).
+- **Shared entries are their own place.** An entry of no site (an author, a term, a shared component) belongs to no
+  site, so a grant limited to a site never changes it, whichever site uses it: only a grant without a site limit does (a
+  types grant on `author`, say, or no limit at all). Reading stays open to every grant (above). This is the rule, not a
+  gap: a shared entry shows in every site that refers to it, so a person who may change one site's entries mustn't change
+  what the others show.
 - **Field permissions** a limited grant gives (`[RequiresPermission]`) hold only at its places: the patch notes them and
   the entry's draft write (or a create's place) asks for them where the entry is.
 - **No escalation.** `users.setRoles` and `users.invite` need, for every grant added or removed, a grant of the caller's
@@ -578,8 +583,8 @@ As built (M21-A):
   every entry of the type there, and `limited` lists each narrower grant (`{ permissions, subtree, locales, ownOnly }`).
 
 Deviations: the media library has no folders yet, so a subtree names a page only, and a types limit covers assets. A
-locale limit never covers the invariant part (shared fields, an entry's place, deleting or moving it). An entry of no
-site isn't in a site limit's reach for changes (a types grant without a site covers it). Changing the settings entry
+locale limit never covers the invariant part (shared fields, an entry's place, deleting or moving it). Shared entries are
+outside every site limit's reach for changes (above). Changing the settings entry
 that mounts a collection is checked as an edit of that entry, not as a move of every entry mounted there.
 
 As built (M21-B):
