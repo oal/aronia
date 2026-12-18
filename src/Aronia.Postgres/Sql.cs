@@ -202,7 +202,8 @@ internal static class RouteSql
     /// <summary>
     /// The canonical routes a stack's layers give their pages (the highest layer's per site, locale and entry; a layer
     /// with a document of the page but no route there, or a route without a path, hides it), as a relation with
-    /// <see cref="Effective"/>'s columns.
+    /// <see cref="Effective"/>'s columns. Within a layer, the page's own route wins over one derived for it (a draft write and
+    /// a mount move in one layer at once can leave both for a moment).
     /// </summary>
     private static string Layered(Aronia.Query.StackSource stack) => $"""
         (SELECT er.* FROM (
@@ -211,15 +212,15 @@ internal static class RouteSql
                            CASE WHEN dr.anchor_key LIKE 'mount:%' THEN coalesce(
                                (SELECT m.path FROM draft_routes m WHERE m.layer_id = dr.layer_id AND m.site_id = dr.site_id AND m.locale = dr.locale AND m.kind = 'mount' AND m.anchor_key = dr.anchor_key LIMIT 1),
                                (SELECT m.path FROM routes m WHERE m.site_id = dr.site_id AND m.locale = dr.locale AND m.kind = 'mount' AND m.anchor_key = dr.anchor_key LIMIT 1)) END AS anchor_path,
-                           NULL::uuid AS id, NULL::uuid AS anchor_route_id, layer.n AS priority
+                           NULL::uuid AS id, NULL::uuid AS anchor_route_id, layer.n AS priority, dr.derived_from IS NULL AS own
                     FROM draft_routes dr JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON dr.layer_id = layer.id
                     WHERE dr.kind = 'canonical'
                     UNION ALL
-                    SELECT dd.site_id, dd.locale, NULL::text, dd.entry_id, NULL::timestamptz, NULL::text, NULL::uuid, NULL::text, NULL::uuid, NULL::uuid, layer.n
+                    SELECT dd.site_id, dd.locale, NULL::text, dd.entry_id, NULL::timestamptz, NULL::text, NULL::uuid, NULL::text, NULL::uuid, NULL::uuid, layer.n, true
                     FROM draft_documents dd JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON dd.layer_id = layer.id
                     WHERE dd.site_id IS NOT NULL AND NOT EXISTS (
                         SELECT 1 FROM draft_routes x WHERE x.layer_id = dd.layer_id AND x.site_id = dd.site_id AND x.locale = dd.locale AND x.entry_id = dd.entry_id AND x.kind = 'canonical')
-                ) u ORDER BY u.site_id, u.locale, u.entry_id, u.priority DESC
+                ) u ORDER BY u.site_id, u.locale, u.entry_id, u.priority DESC, u.own DESC
              ) er WHERE er.path IS NOT NULL)
         """;
 

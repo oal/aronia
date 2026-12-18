@@ -175,6 +175,52 @@ public sealed class PreviewAddressTests
     }
 
     /// <summary>
+    /// A layer with both its own route of a story and one derived for it (a draft write and a mount move in the layer at once
+    /// can leave both for a moment) previews the story at its own route, whichever was written last.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_storys_own_route_in_a_layer_wins_over_one_derived_for_it(bool derivedLast)
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        var other = await Routes.PageAsync(host, "other", root);
+        var settings = await Routes.SettingsAsync(host, news);
+        var story = await Entries.CreateAndPublishAsync(host, Routes.Story("told"));
+        var layer = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, settings, layer, new JsonObject { ["newsPage"] = other })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, story, layer, new JsonObject { ["heading"] = "Drafted" })).Expect(HttpStatusCode.OK);
+
+        var copy = "SELECT layer_id, site_id, locale, '/other/2027/stale', entry_id, kind, created_at, anchor_key, anchor_entry_id, $2::uuid FROM aronia.draft_routes " +
+            "WHERE layer_id = $1 AND entry_id = $3 AND kind = 'canonical' AND derived_from IS NULL";
+        if (derivedLast)
+        {
+            await Database.ExecuteAsync(host, $"INSERT INTO aronia.draft_routes (layer_id, site_id, locale, path, entry_id, kind, created_at, anchor_key, anchor_entry_id, derived_from) {copy}",
+                Guid.Parse(layer), Guid.Parse(settings), Guid.Parse(story));
+        }
+        else
+        {
+            // The derived row first, then the story's own written again after it.
+            await Database.ExecuteAsync(host, "CREATE TABLE aronia.own_copy AS SELECT * FROM aronia.draft_routes WHERE layer_id = $1 AND entry_id = $2 AND kind = 'canonical' AND derived_from IS NULL",
+                Guid.Parse(layer), Guid.Parse(story));
+            await Database.ExecuteAsync(host, $"INSERT INTO aronia.draft_routes (layer_id, site_id, locale, path, entry_id, kind, created_at, anchor_key, anchor_entry_id, derived_from) {copy}",
+                Guid.Parse(layer), Guid.Parse(settings), Guid.Parse(story));
+            await Database.ExecuteAsync(host, "DELETE FROM aronia.draft_routes WHERE layer_id = $1 AND entry_id = $2 AND kind = 'canonical' AND derived_from IS NULL",
+                Guid.Parse(layer), Guid.Parse(story));
+            await Database.ExecuteAsync(host, "INSERT INTO aronia.draft_routes SELECT * FROM aronia.own_copy");
+            await Database.ExecuteAsync(host, "DROP TABLE aronia.own_copy");
+        }
+        Assert.Equal(2L, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.draft_routes WHERE layer_id = $1 AND entry_id = $2 AND kind = 'canonical' AND locale = 'en'",
+            Guid.Parse(layer), Guid.Parse(story)));
+
+        var token = await TokenAsync(host, layer);
+        Assert.Equal(story, await AtAsync(host, token, "/other/2027/told"));
+        Assert.Null(await AtAsync(host, token, "/other/2027/stale"));
+    }
+
+    /// <summary>
     /// Pointing the mount at another page in a changeset while a story below it is published: each derives the story's route
     /// in the changeset from what the other changes, so whoever comes second waits for the first's draft-routes lock (ADR
     /// 0022), and the story previews below the changeset's mount either way.

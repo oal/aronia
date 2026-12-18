@@ -185,11 +185,41 @@ public sealed partial class SiteLocalePlanTests
     }
 
     /// <summary>
+    /// A miss takes another locale's exact redirect at its path too, and when several locales have one there, the first of
+    /// them in the site's order wins, whichever was written first.
+    /// </summary>
+    [Theory]
+    [InlineData("en,nb,de", "nb")]
+    [InlineData("en,de,nb", "de")]
+    public async Task Another_locales_exact_redirect_answers_a_miss_and_the_first_locale_wins(string locales, string winner)
+    {
+        EditedModel.Use(Locales(locales));
+        await using var host = await EditedModel.StartAsync();
+        var names = await SeedAsync(host);
+        var home = names.Single(n => n.Value == "home").Key;
+        async Task RedirectAsync(string locale, string path, string location) => await Database.ExecuteAsync(host,
+            "INSERT INTO aronia.routes (id, site_id, locale, path, entry_id, kind, status, created_at, location) " +
+            "SELECT $1::uuid, site_id, $2, $3, entry_id, 'redirect', 301, created_at, $4 FROM aronia.routes WHERE entry_id = $5::uuid AND locale = 'en' AND kind = 'canonical'",
+            Guid.CreateVersion7().ToString(), locale, path, location, home);
+        await RedirectAsync("nb", "/gone", "/nb/guide");
+        await RedirectAsync("de", "/both", "/de/guide");
+        await RedirectAsync("nb", "/both", "/nb/guide");
+
+        var gone = (await Routes.ResolveAsync(host, "/gone", "docs")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("/nb/guide", (string?)gone["location"]);
+        Assert.Equal("nb", (string?)gone["locale"]);
+        var both = (await Routes.ResolveAsync(host, "/both", "docs")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal($"/{winner}/guide", (string?)both["location"]);
+        Assert.Equal(winner, (string?)both["locale"]);
+    }
+
+    /// <summary>
     /// A database from before layers kept the routes their own mount gives the published pages below it: any plan that reroutes
-    /// the site derives them, though the layer's mount itself doesn't move.
+    /// derives them, though the layer's mount itself doesn't move. This one reroutes products only, so nothing republishes the
+    /// stories below the mount.
     /// </summary>
     [Fact]
-    public async Task A_plan_that_reroutes_a_site_repairs_the_routes_below_a_layers_mount()
+    public async Task A_plan_that_reroutes_repairs_the_routes_below_a_layers_mount()
     {
         EditedModel.Use(Locales("en,nb"));
         await using var older = await EditedModel.StartAsync();
@@ -203,12 +233,11 @@ public sealed partial class SiteLocalePlanTests
         EditedModel.Use(m =>
         {
             Locales("en,nb")(m);
-            m["sites"]!.AsArray().Single(s => (string?)s!["id"] == "docs")!["fallbackRouting"] = "redirect";
+            SchemaPlanTests.Type(m, "product")["route"]!["tokens"] = new JsonArray("literal:items", "ref:category:slug", "slug");
         });
         await using var host = await older.RestartAsync();
-        // Fallback routes redirect now; everything else is as it was.
-        expected = [.. expected.Where(r => !r.Contains("| fallback |", StringComparison.Ordinal))];
-        var after = (await RoutesAsync(host, names)).Where(r => !r.Contains("| fallback |", StringComparison.Ordinal)).ToList();
+        Assert.True(await Database.ScalarAsync(host, Derived, settings) > 0);
+        var after = await RoutesAsync(host, names);
         Assert.True(expected.SequenceEqual(after), "missing:\n" + string.Join('\n', expected.Except(after)) + "\nunexpected:\n" + string.Join('\n', after.Except(expected)));
     }
 }
