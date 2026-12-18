@@ -577,6 +577,67 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
+    public async Task Review_only_authoring_readers_get_a_restricted_files_signature_and_the_target_keeps_none()
+    {
+        await using var source = await SourceAsync();
+        var images = await ImagesAsync(source, 320);
+        var (asset, sha) = images[0];
+        (await source.Authoring.PostJson($"entries/{asset}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") })).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, asset, item => item.Visibility is not null));
+        var feed = $"sync/changes?entries={asset}";
+        // Anonymous: refused.
+        using (var anonymous = new HttpClient(source.CreateHandler()) { BaseAddress = source.Authoring.BaseAddress })
+        {
+            var r = await anonymous.GetAsync(feed, Ct);
+            Assert.Equal(HttpStatusCode.Unauthorized, r.StatusCode);
+            Assert.DoesNotContain("~", await r.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
+        // A Query API read token of a member (sees the asset there): can't read the feed at all.
+        var member = (string)(await source.Authoring.PostJson("tokens", new JsonObject
+        {
+            ["kind"] = "read", ["name"] = "Front end", ["site"] = "main", ["groups"] = new JsonArray("members"),
+        })).Expect(HttpStatusCode.Created).Json["secret"]!;
+        var preview = (await source.ExecuteAsync(new CreateToken { Name = "Other", Scopes = ["schema:apply"] })).Secret;
+        foreach (var secret in new[] { member, preview })
+        {
+            using var c = new HttpClient(source.CreateHandler()) { BaseAddress = source.Authoring.BaseAddress };
+            c.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", secret);
+            var r = await c.GetAsync(feed, Ct);
+            Assert.True(r.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized, $"{r.StatusCode}");
+            Assert.DoesNotContain("\"access\"", await r.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
+        // A content:read token: signed (as entries.get signs its stubs).
+        var reader = await source.ExecuteAsync(new CreateToken { Name = "Sync", Scopes = ["content:read"] });
+        string access;
+        using (var c = new HttpClient(source.CreateHandler()) { BaseAddress = source.Authoring.BaseAddress })
+        {
+            c.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", reader.Secret);
+            var json = (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(await (await c.GetAsync(feed, Ct)).Content.ReadAsStringAsync(Ct))!;
+            access = (string)json["items"]![0]!["blobs"]![0]!["access"]!;
+        }
+        var mac = access.Split('~')[1];
+        // A public asset: no signature.
+        var open = (await ImagesAsync(source, 330))[0];
+        await WaitForFeedAsync(source, items => Shows(items, open.Asset));
+        Assert.Null((await source.ExecuteAsync(new GetSyncChanges { Entries = open.Asset })).Items[0].Blobs![0].Access);
+
+        await using var target = await TargetAsync(source, token: reader.Secret);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        Assert.Equal("prod", (string?)(await FetchFilesAsync(target, 10)).SelectMany(p => p["files"]!.AsArray()).Select(f => (string?)f!["source"]).Distinct().Single());
+        await using (var db = await TestDb.OpenAsync(target))
+        {
+            foreach (var table in new[] { "blobs", "events", "versions", "drafts", "changesets", "sync_sources", "removed_files" })
+            {
+                Assert.True(await db.RowsNamingAsync(table, mac) == 0, $"{table} keeps the source's signature");
+            }
+        }
+        // The target's own feed signs with its own key, never passes the source's on.
+        var mine = (await target.ExecuteAsync(new GetSyncChanges { Entries = asset })).Items[0].Blobs![0].Access;
+        Assert.NotNull(mine);
+        Assert.NotEqual(access, mine);
+    }
+
+    [Fact]
     public async Task Requests_for_a_missing_file_share_one_fetch_a_slow_source_is_not_found_and_a_large_page_fails_the_step()
     {
         await using var source = await SourceAsync();

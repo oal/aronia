@@ -159,12 +159,13 @@ internal sealed class FetchSyncFilesPreparer(SyncOptions options, IBlobFallthrou
 /// <summary>What <see cref="FetchSyncFilesPreparer"/> did: the page's files, the rows whose bytes are here now, where it stopped.</summary>
 internal sealed record FetchedPage(List<SyncFile> Files, List<(BlobRow Row, bool Fetched)> Kept, string? Next, bool More);
 
-internal sealed class FetchSyncFilesHandler(FetchSyncFilesPreparer preparer, IStorage storage) : IOperationHandler<FetchSyncFiles, SyncFilesResult>
+internal sealed class FetchSyncFilesHandler : IOperationHandler<FetchSyncFiles, SyncFilesResult>
 {
     public async ValueTask<SyncFilesResult> Handle(FetchSyncFiles op, OperationContext ctx, CancellationToken ct)
     {
-        // Prepared by the executor before this transaction; prepared here only if it ran some other way (nothing does today).
-        var page = ctx.Prepared as FetchedPage ?? await preparer.PrepareAsync(op, storage, ctx.DryRun, ct).ConfigureAwait(false);
+        // Prepared by the executor before this transaction, never here: no source is asked while it is open.
+        var page = ctx.Prepared as FetchedPage
+            ?? throw new InvalidOperationException("sync.fetchFiles ran without its preparation step (FetchSyncFilesPreparer), which fetches before the transaction opens.");
         var files = page.Files;
         foreach (var (row, fetched) in page.Kept)
         {

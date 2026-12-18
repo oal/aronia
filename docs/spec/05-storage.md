@@ -183,6 +183,13 @@ request's time, so preview reads of an unchanged stack agree and sort by `update
 - Writes run in `READ COMMITTED` transactions with explicit locks on the entries and changesets they change
   (advisory locks, see the lock order below). Deadlocks retry automatically with backoff in the operation executor, as do serialization failures and a lock wait cut short by a `lock_timeout` the database sets (four attempts; a plan's run then goes on
   later, as after an interruption).
+- **Work before the transaction.** A write operation may have a preparation step (`IOperationPreparer`, today only
+  `sync.fetchFiles`, whose step asks sync sources for files). The executor runs it once per call, after authorization,
+  validation, an idempotency key's replay and the confirm token's check, before the transaction opens and outside the
+  retries, and hands its result to the handler (`OperationContext.Prepared`). It writes nothing to storage and holds no
+  connection or lock while it waits. What it read may be stale by the time the handler writes, so the handler checks
+  again whatever its writes depend on (`sync.fetchFiles` touches each blob by its key and forgets where it falls through
+  only for the row it fetched).
 - **The publish lock.** Every operation that changes published state takes one global transaction-scoped advisory
   lock (`pg_advisory_xact_lock`) before it validates ([ADR 0019](../adr/0019-global-publish-lock.md)). Row locks
   protect single parts, but not rules that span entries: required references, `[Unique]` and validation against
