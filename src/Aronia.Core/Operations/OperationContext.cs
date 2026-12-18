@@ -119,20 +119,38 @@ public sealed class OperationContext
 
     public IPlatformStore Platform => Session.Platform;
 
+    /// <summary>
+    /// Takes what the host configures from its services: asset URLs, the asset server, the addresses sites share with the
+    /// CMS, history, leases, rich-text limits and the job queue. Every context that runs an operation's rules takes them
+    /// here, so a new path (a background loop) can't leave one out and skip a rule (a page at a reserved address).
+    /// </summary>
+    internal OperationContext WithHostServices(IServiceProvider services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        AssetUrls = services.GetService(typeof(Media.IAssetUrls)) as Media.IAssetUrls;
+        AssetServer = services.GetService(typeof(Media.AssetServer)) as Media.AssetServer;
+        SharedAddresses = services.GetService(typeof(Entries.ISharedAddresses)) as Entries.ISharedAddresses;
+        History = services.GetService(typeof(Entries.HistoryOptions)) as Entries.HistoryOptions ?? new();
+        Leases = services.GetService(typeof(Entries.LeaseOptions)) as Entries.LeaseOptions ?? new();
+        RichText = services.GetService(typeof(Content.RichTextOptions)) as Content.RichTextOptions ?? new();
+        JobQueue = services.GetService(typeof(Jobs.JobQueue)) as Jobs.JobQueue;
+        return this;
+    }
+
     /// <summary>Builds asset URLs for the stubs authoring reads return (null when the host has none).</summary>
-    public Media.IAssetUrls? AssetUrls { get; init; }
+    public Media.IAssetUrls? AssetUrls { get; private set; }
 
     /// <summary>The host's asset server: what signs restricted assets' URLs in authoring reads (M20-C); null when the host has none.</summary>
-    public Media.AssetServer? AssetServer { get; init; }
+    public Media.AssetServer? AssetServer { get; private set; }
 
     /// <summary>Where sites share an address with the CMS, so its addresses are refused to pages (null when the host shares none).</summary>
-    public Entries.ISharedAddresses? SharedAddresses { get; init; }
+    public Entries.ISharedAddresses? SharedAddresses { get; private set; }
 
     /// <summary>How draft history is kept: the autosave bucket (<c>Aronia:History</c>).</summary>
-    public Entries.HistoryOptions History { get; init; } = new();
+    public Entries.HistoryOptions History { get; private set; } = new();
 
     /// <summary>The host's job queue (the executor sets it), which <see cref="Jobs"/> joins to the operation's transaction.</summary>
-    internal Jobs.JobQueue? JobQueue { get; init; }
+    internal Jobs.JobQueue? JobQueue { get; private set; }
 
     private Jobs.IJobQueue? _jobs;
 
@@ -144,7 +162,7 @@ public sealed class OperationContext
         .In(Session, callback => { if (!DryRun) { OnCommitted(callback); } }, Actor.ToRef());
 
     /// <summary>How edit leases behave (<c>Aronia:Leases</c>).</summary>
-    public Entries.LeaseOptions Leases { get; init; } = new();
+    public Entries.LeaseOptions Leases { get; private set; } = new();
 
     private readonly List<Content.WriteWarning> _warnings = [];
 
@@ -173,7 +191,7 @@ public sealed class OperationContext
     internal HashSet<Guid> CreatedEntries { get; } = [];
 
     /// <summary>Limits on rich-text values (<c>Aronia:RichText</c>).</summary>
-    public Content.RichTextOptions RichText { get; init; } = new();
+    public Content.RichTextOptions RichText { get; private set; } = new();
 
     public SchemaRegistry Registry { get; }
 

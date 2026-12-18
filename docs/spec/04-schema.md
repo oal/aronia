@@ -716,8 +716,13 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
   them in batches of 500, the seam where M3's resumable runs split a plan across transactions. The routes are the exception:
   every type and site the plan reroutes goes in one publish, so only the end state counts. A page may take a path another
   one leaves in the same plan, and two types may swap paths; each old URL redirects to its page unless another page is there
-  now. A collision in the end state refuses the plan (`routeTaken`), and so does one with a scheduled changeset's pages,
-  or between pages only scheduled changesets have (`breaksScheduled`). Recomputing routes publishes nothing, so it doesn't validate what is published again: an article that requires
+  now. A collision in the end state refuses the plan (`routeTaken`), and so does a page that would be at a
+  [reserved address](03-content-model.md#reserved-addresses-m19) (`addressReserved`; a page moved there by a pattern
+  is refused even though its stored route already has the new prefix). A scheduled changeset whose pages' new routes
+  fail refuses it with `breaksScheduled`: a collision with live pages or between pages only scheduled changesets have,
+  a reserved address, or a value the new pattern takes that the changeset's page leaves empty. Every other change keeps
+  a scheduled changeset's routes valid, so a route of one that fails while the plan recomputes routes counts as the
+  plan's doing, even where it would fail without the plan too. Recomputing routes publishes nothing, so it doesn't validate what is published again: an article that requires
   an author whose type became `staff` in the same plan stays live, its author is left out for readers who aren't staff at once,
   and the rule ([09](09-security.md#visibility-m20)) refuses it the next time it is published. A plan gives what its changes give
   applied one at a time. A development host

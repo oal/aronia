@@ -181,7 +181,14 @@ internal static class Publisher
         }
 
         // Routes: planned in dependency order, then checked for collisions and for the moves they cause.
-        await Routing.PlanAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+        try
+        {
+            await Routing.PlanAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (!ex.FromRoutes)
+        {
+            throw new ProblemException(ex.Problem) { Entry = ex.Entry, FromRoutes = true };
+        }
     }
 
     private static async ValueTask ValidateEntryAsync(OperationContext ctx, FutureState state, EntryOutcome outcome, int count, Guid? changesetId, CancellationToken ct)

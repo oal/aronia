@@ -298,7 +298,8 @@ internal static class Routing
     /// <summary>
     /// Refuses a planned route at an address of the CMS or the front end (docs/spec/03-content-model.md#reserved-addresses-m19).
     /// A page that was there before the address was reserved stays: taking down another of its locales doesn't meet the
-    /// rule, but publishing it there again does.
+    /// rule, but publishing it there again does. Where a schema plan moved the page's prefix, it was where it was before the
+    /// plan (<see cref="EntryPlan.EarlierPaths"/>): the stored route already has the new prefix.
     /// </summary>
     private static async ValueTask CheckReservedAsync(OperationContext ctx, FutureState state, EntryOutcome outcome, CancellationToken ct)
     {
@@ -311,12 +312,17 @@ internal static class Routing
             }
             if (outcome.Published.Any(p => p.After.IsInvariant || p.After.Locale == route.Locale || route.Kind == RouteRow.Fallback) ||
                 (route.Kind == RouteRow.Fallback ? outcome.Plan.Move is not null
-                    : (await state.StoredCanonicalRouteAsync(route.SiteId, route.Locale, entry, ct).ConfigureAwait(false))?.Path != route.Path))
+                    : await WasAtAsync(state, outcome.Plan, route, entry, ct).ConfigureAwait(false) != route.Path))
             {
                 throw refusal;
             }
         }
     }
+
+    /// <summary>Where a page was before this publish in a site's locale: before a schema plan moved its prefix, else its stored route.</summary>
+    private static async ValueTask<string?> WasAtAsync(FutureState state, EntryPlan plan, RouteRow route, Guid entry, CancellationToken ct) =>
+        plan.EarlierPaths is { } earlier && earlier.TryGetValue((route.SiteId, route.Locale), out var was) ? was.Path
+            : (await state.StoredCanonicalRouteAsync(route.SiteId, route.Locale, entry, ct).ConfigureAwait(false))?.Path;
 
     /// <summary>Refuses a planned canonical route whose full path another entry will hold.</summary>
     private static async ValueTask CheckTakenAsync(FutureState state, EntryOutcome outcome, CancellationToken ct)

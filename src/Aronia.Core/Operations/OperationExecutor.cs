@@ -120,16 +120,9 @@ public sealed partial class OperationExecutor(
                 {
                     Policy = policy,
                     LimitPermissions = OperationContext.LimitPermissionsOf(operation, input),
-                    AssetUrls = services.GetService(typeof(Media.IAssetUrls)) as Media.IAssetUrls,
-                    AssetServer = services.GetService(typeof(Media.AssetServer)) as Media.AssetServer,
-                    SharedAddresses = services.GetService(typeof(Entries.ISharedAddresses)) as Entries.ISharedAddresses,
-                    History = services.GetService(typeof(Entries.HistoryOptions)) as Entries.HistoryOptions ?? new(),
-                    Leases = services.GetService(typeof(Entries.LeaseOptions)) as Entries.LeaseOptions ?? new(),
-                    RichText = services.GetService(typeof(Content.RichTextOptions)) as Content.RichTextOptions ?? new(),
                     Approvals = Approvals,
                     Access = access,
-                    JobQueue = services.GetService(typeof(Jobs.JobQueue)) as Jobs.JobQueue,
-                };
+                }.WithHostServices(services);
                 try
                 {
                     await work(context, cancellationToken).ConfigureAwait(false);
@@ -401,16 +394,9 @@ public sealed partial class OperationExecutor(
             Policy = policy,
             LimitPermissions = OperationContext.LimitPermissionsOf(operation, call.Input),
             ConfirmsPublishedChanges = confirmationPolicy.RequiresConfirmation(options.Actor, operation),
-            AssetUrls = services.GetService(typeof(Media.IAssetUrls)) as Media.IAssetUrls,
-            AssetServer = services.GetService(typeof(Media.AssetServer)) as Media.AssetServer,
-            SharedAddresses = services.GetService(typeof(Entries.ISharedAddresses)) as Entries.ISharedAddresses,
-            History = services.GetService(typeof(Entries.HistoryOptions)) as Entries.HistoryOptions ?? new(),
-            Leases = services.GetService(typeof(Entries.LeaseOptions)) as Entries.LeaseOptions ?? new(),
-            RichText = services.GetService(typeof(Content.RichTextOptions)) as Content.RichTextOptions ?? new(),
             Approvals = Approvals,
             Access = services.GetService(typeof(Access.AccessOptions)) as Access.AccessOptions ?? new(),
-            JobQueue = services.GetService(typeof(Jobs.JobQueue)) as Jobs.JobQueue,
-        };
+        }.WithHostServices(services);
         try
         {
             if (!isRead && options.Actor.Kind == ActorKind.User)

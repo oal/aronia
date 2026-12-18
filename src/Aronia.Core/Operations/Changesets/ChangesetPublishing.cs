@@ -136,6 +136,12 @@ internal static class ChangesetPublishing
     /// </summary>
     public static async ValueTask<(FutureState? State, Problem? Problem)> SimulateAsync(OperationContext ctx, ChangesetRow changeset, FutureState state, CancellationToken ct)
     {
+        var (next, problem) = await TrySimulateAsync(ctx, changeset, state, ct).ConfigureAwait(false);
+        return (next, problem?.Problem);
+    }
+
+    private static async ValueTask<(FutureState? State, ProblemException? Problem)> TrySimulateAsync(OperationContext ctx, ChangesetRow changeset, FutureState state, CancellationToken ct)
+    {
         try
         {
             var plans = await LoadPlansAsync(ctx, changeset, state, lockEntries: false, ct).ConfigureAwait(false);
@@ -146,7 +152,7 @@ internal static class ChangesetPublishing
         }
         catch (ProblemException ex)
         {
-            return (null, ex.Problem);
+            return (null, ex);
         }
     }
 
@@ -158,19 +164,19 @@ internal static class ChangesetPublishing
     /// </summary>
     /// <param name="reroutes">
     /// The change is a schema plan recomputing routes. The state without it isn't what the changeset was valid in: its own
-    /// pages' patterns and the prefixes are the new ones there already. Every change keeps a scheduled changeset's paths
-    /// free, so a taken one is the plan's doing.
+    /// pages' patterns and the prefixes are the new ones there already. Every change keeps a scheduled changeset's routes
+    /// valid, so a route that fails (a path taken or reserved, a value its new pattern needs) is the plan's doing.
     /// </param>
     public static async ValueTask GuardScheduledAsync(OperationContext ctx, IEnumerable<ChangesetRow> scheduled, FutureState with, FutureState without, CancellationToken ct,
         bool reroutes = false)
     {
         foreach (var changeset in scheduled)
         {
-            var (withState, problem) = await SimulateAsync(ctx, changeset, with, ct).ConfigureAwait(false);
-            var (withoutState, _) = await SimulateAsync(ctx, changeset, without, ct).ConfigureAwait(false);
-            if (problem is not null && (withoutState is not null || (reroutes && problem.Reason == "routeTaken")))
+            var (withState, problem) = await TrySimulateAsync(ctx, changeset, with, ct).ConfigureAwait(false);
+            var (withoutState, _) = await TrySimulateAsync(ctx, changeset, without, ct).ConfigureAwait(false);
+            if (problem is not null && (withoutState is not null || (reroutes && problem.FromRoutes)))
             {
-                throw BreaksScheduled(changeset, problem);
+                throw BreaksScheduled(changeset, problem.Problem);
             }
             with = withState ?? with;
             without = withoutState ?? without;
