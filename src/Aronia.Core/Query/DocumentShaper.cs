@@ -133,8 +133,19 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     expanded.UnionWith(selection.Expanded);
                 }
             }
-            // Rich text that can't hold a link or a component isn't walked, so it is never built into nodes here.
-            var plain = new HashSet<JsonObject>(group.Where(n => !n.Lent && HasNothingToExpand(n.Hit.DocumentJson)).Select(n => n.Fields), ReferenceEqualityComparer.Instance);
+            // Rich text that can't hold a link or a component isn't walked, so it is never built into nodes here: an entry's own,
+            // as stored. What expanding brings in (a shared component's fields) isn't in the set, and is walked.
+            var plain = new HashSet<JsonObject>(ReferenceEqualityComparer.Instance);
+            foreach (var node in group.Where(n => !n.Lent && HasNothingToExpand(n.Hit.DocumentJson)))
+            {
+                foreach (var site in ValueWalker.Fields(Schema, node.Type!, node.Fields))
+                {
+                    if (site.Field.Kind == FieldKind.RichText && site.Value is JsonObject doc)
+                    {
+                        plain.Add(doc);
+                    }
+                }
+            }
             await ExpandAsync([.. group.Select(n => ((IFieldSet)n.Type!, n.Fields))], group.Key.Locale, group.Key.UrlLocale, loaded, expanded, plain).ConfigureAwait(false);
         }
 
@@ -284,7 +295,8 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     /// <summary>
     /// Whether a stored document's rich text has nothing for the expander: no internal link (<c>"kind": "internal"</c>) and no
     /// embedded component (<c>"type": "component"</c>). Both are JSON strings that System.Text.Json and jsonb write without
-    /// escapes, so their absence from the text is exact; a text that only mentions the word costs the walk, nothing more.
+    /// escapes, so their absence from the text is exact for the document's own values; a text that only mentions the word costs
+    /// the walk, nothing more. What expanding brings in (a shared component's fields) isn't in the text, and is always walked.
     /// </summary>
     internal static bool HasNothingToExpand(string json) =>
         !json.Contains("\"internal\"", StringComparison.Ordinal) && !json.Contains("\"component\"", StringComparison.Ordinal);

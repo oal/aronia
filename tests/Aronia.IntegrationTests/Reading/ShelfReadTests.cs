@@ -253,6 +253,23 @@ public sealed class ShelfReadTests : IDisposable
     }
 
     [Fact]
+    public async Task A_shared_components_rich_text_has_its_links_expanded_on_a_page_with_none_of_its_own()
+    {
+        // The page's own document has no link and no component in rich text, so its own rich text needs no walk; the shared
+        // saying's words, which come in as the saying is expanded, do.
+        await using var host = await StartAsync(steps: [
+            """{ "create": "saying", "key": "linked", "fields": { "text": "Linked", "words": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "Home", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "$key": "home" } } } ] } ] } ] } } }""",
+            Page("lends", "\"mood\": \"calm\", \"blocks\": [ { \"type\": \"saying\", \"key\": \"lent\", \"ref\": { \"$key\": \"linked\" } } ]")]);
+        var rest = (await host.Query.GetJson("sites/shelf/resolve?path=/en/lends")).Expect(HttpStatusCode.OK);
+        var words = rest.Json["entry"]!["fields"]!["blocks"]![0]!["fields"]!["words"]!;
+        Assert.Equal("/en", (string?)words["content"]![0]!["content"]![0]!["marks"]![0]!["attrs"]!["ref"]!["sys"]!["url"]);
+
+        var site = await OpenAsync(host);
+        var page = Assert.IsType<ResolvedPage>(await site.ResolveAsync("/en/lends", Ct)).Page;
+        Assert.True(JsonNode.DeepEquals(rest.Json["entry"]!["fields"]!["blocks"], page.Document["fields"]!["blocks"]));
+    }
+
+    [Fact]
     public async Task Fields_fall_back_and_decimals_are_exact()
     {
         await using var host = await StartAsync(steps: Page("priced", "\"mood\": \"calm\", \"summary\": \"In English.\", \"price\": \"12345678901234567.89\""));
