@@ -242,7 +242,7 @@ function recent(changeset: string | null): Json[] {
 }
 
 /** A type's list (articles, or anything else: the same few, typed as asked). */
-function typeList(type: string): Json[] {
+export function typeList(type: string): Json[] {
   const titles: { [type: string]: [string, Status, Status | null][] } = {
     article: [
       ["Five books for a rainy weekend", "published", "published"],
@@ -261,8 +261,10 @@ function typeList(type: string): Json[] {
     ],
   };
   const rows = titles[type] ?? [["Garden talk in April", "published", "published"]];
+  // The type in the id's last digits, so two types' lists don't share ids in the demonstration.
+  const typeBase = 0x1000 + ([...type].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 0x600) * 0x10;
   return rows.map(([title, en, nb], i) => ({
-    id: `0195f3b0-0000-7000-8000-0000000001${String(i).padStart(2, "0")}`,
+    id: `0195f3b0-0000-7000-8000-${(typeBase + i).toString(16).padStart(12, "0")}`,
     type,
     locale: "en",
     title,

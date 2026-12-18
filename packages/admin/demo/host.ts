@@ -1,15 +1,19 @@
 // The demonstration's host: the fake host's Handler (testing/fakeHost.tsx) over content kept in memory, so the real
-// admin runs on it with nothing behind it. It answers what the entry editor and the changeset review use: the article
-// in each layer (published, shared drafts, a changeset's drafts), entries.update applying the patch (as the core would,
-// without its rules) with an autosave checkpoint before the first write and an activity event, history (versions,
-// diffs, restore, checkpoints), the preview token, and the changesets with their diff, review requests, approval,
-// rejection and publishing. Approving needs no step-up here (the host simply accepts it): this is a demonstration, not
-// a place to learn the rules from. Everything resets when the page loads again. Never imported by the app.
+// admin runs on it with nothing behind it. This file answers the article "A weekend in Bergen" and its changesets
+// (editing with autosave and activity, history, diffs, checkpoints, restore, the preview token, review requests,
+// approval, rejection and publishing). The other sections answer from their own in-memory hosts beside this one:
+// assets and the author in extra-entries.ts, People in people.ts, Settings in settings.ts and System in system.ts.
+// Approving needs no step-up here (the host simply accepts it): this is a demonstration, not a place to learn the
+// rules from. Everything resets when the page loads again. Never imported by the app.
 import type { JsonValue } from "@aronia-cms/client";
 import { canonical, type JsonObject } from "../src/model/diff.js";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
 import { accessOf, type Answer, type Call, type Handler, type Json } from "../testing/fakeHost.js";
 import { claude, claudeNb, ids, ingrid, manifest, publishedEn, SITE, springIssueEn, urlOf, type Actor, type Fields } from "./content.js";
+import { createExtraEntries } from "./extra-entries.js";
+import { createPeopleHost, demoRoles } from "./people.js";
+import { createSettingsHost, type SettingsState } from "./settings.js";
+import { createSystemHost } from "./system.js";
 
 const BASE = "/api/authoring/v1";
 const SHARED = "shared";
@@ -70,11 +74,128 @@ export interface DemoStore {
 }
 
 const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
+const inHours = (hours: number): string => new Date(Date.now() + hours * 3_600_000).toISOString();
 const now = (): string => new Date().toISOString();
+
+const assetIds = {
+  bergen: "0195f3b0-0000-7000-8000-00000000a1a1",
+  bryggen: "0195f3b0-0000-7000-8000-00000000a1a2",
+  floyen: "0195f3b0-0000-7000-8000-00000000a1a3",
+  guide: "0195f3b0-0000-7000-8000-00000000a1a4",
+} as const;
+
+const blob = (sha: string, name: string, mediaType: string): Json => ({
+  sha256: sha,
+  name,
+  mediaType,
+  size: mediaType === "application/pdf" ? 1_024_000 : 284_160,
+  width: mediaType === "application/pdf" ? null : 1600,
+  height: mediaType === "application/pdf" ? null : 1067,
+  focalPoint: null,
+});
+
+const journalPeople = (): Json[] => [
+  {
+    id: "ingrid@example.com",
+    email: "ingrid@example.com",
+    name: "Ingrid Berg",
+    state: "active",
+    roles: [{ role: "admin", source: "configuration" }],
+    signIn: { passkeys: 2, password: false, providers: [] },
+    createdAt: ago(60 * 24 * 120),
+    lastSignInAt: ago(5),
+    invitedAt: ago(60 * 24 * 120),
+    disabledAt: null,
+  },
+  {
+    id: "nora@example.com",
+    email: "nora@example.com",
+    name: "Nora Berg",
+    state: "active",
+    roles: [{ role: "editor", source: "assigned" }],
+    signIn: { passkeys: 1, password: false, providers: ["https://login.example.com"], providerNames: ["login.example.com"] },
+    createdAt: ago(60 * 24 * 80),
+    lastSignInAt: ago(60 * 3),
+    invitedAt: ago(60 * 24 * 80),
+    disabledAt: null,
+  },
+  {
+    id: "kari@example.com",
+    email: "kari@example.com",
+    name: "Kari Nilsen",
+    state: "active",
+    roles: [{ role: "author", source: "assigned" }],
+    signIn: { passkeys: 0, password: false, providers: ["https://login.example.com"], providerNames: ["login.example.com"] },
+    createdAt: ago(60 * 24 * 60),
+    lastSignInAt: ago(60 * 26),
+    invitedAt: ago(60 * 24 * 60),
+    disabledAt: null,
+  },
+  {
+    id: "per.hansen@example.com",
+    email: "per.hansen@example.com",
+    name: "Per Hansen",
+    state: "invited",
+    roles: [{ role: "author", source: "assigned" }],
+    signIn: { passkeys: 0, password: false, providers: [] },
+    createdAt: ago(60 * 30),
+    lastSignInAt: null,
+    invitedAt: ago(60 * 2),
+    disabledAt: null,
+    invitationExpiresAt: inHours(24 * 6),
+  },
+];
+
+const journalPasskeys = (): Json[] => [
+  { id: "q83vEjRWeJA", name: "Work laptop", createdAt: ago(60 * 24 * 60), lastUsedAt: ago(5), backedUp: true, transports: ["internal", "hybrid"] },
+  { id: "Zm9vYmFyMTI", name: "Phone", createdAt: ago(60 * 24 * 20), lastUsedAt: ago(60 * 24 * 3), backedUp: true, transports: ["hybrid"] },
+];
+
+const journalConnections = (): Json[] => [
+  {
+    id: "c1",
+    user: "ingrid@example.com",
+    clientId: "https://claude.example.com/oauth/client.json",
+    client: "Claude",
+    kind: "metadata",
+    scopes: ["content:read", "content:write"],
+    audience: "mcp",
+    createdAt: ago(60 * 24 * 14),
+    expiresAt: inHours(24 * 16),
+    revokedAt: null,
+    lastUsedAt: ago(12),
+  },
+  {
+    id: "c2",
+    user: "ingrid@example.com",
+    clientId: "aronia-cli",
+    client: "Aronia CLI",
+    kind: "cli",
+    scopes: ["content:read", "content:write", "content:publish", "admin"],
+    audience: null,
+    createdAt: ago(60 * 24 * 21),
+    expiresAt: inHours(24 * 16),
+    revokedAt: null,
+    lastUsedAt: ago(60 * 24),
+  },
+  {
+    id: "c3",
+    user: "nora@example.com",
+    clientId: "dcr_7f3a",
+    client: "Newsletter importer",
+    kind: "dynamic",
+    scopes: ["content:read"],
+    audience: null,
+    createdAt: ago(60 * 24 * 9),
+    expiresAt: inHours(24 * 16),
+    revokedAt: null,
+    lastUsedAt: null,
+  },
+];
 const copy = (fields: Fields): Fields => JSON.parse(JSON.stringify(fields)) as Fields;
 const ok = (body: unknown, headers?: { [name: string]: string }): Answer => ({ status: 200, body: body as Json, ...(headers ? { headers } : {}) });
 const created = (body: unknown): Answer => ({ status: 201, body: body as Json });
-const refused = (status: number, code: string, reason: string, detail: string): Answer => ({ status, body: { type: "about:blank", title: "Refused", status, code, reason, detail, hint: "This is a demonstration: only the article and the two changesets exist." } });
+const refused = (status: number, code: string, reason: string, detail: string): Answer => ({ status, body: { type: "about:blank", title: "Refused", status, code, reason, detail, hint: "This is a demonstration: everything lives in memory for this page." } });
 
 function hashOf(text: string): string {
   let h = 2166136261;
@@ -190,14 +311,6 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       fields,
     };
   };
-
-  const authorView = () => ({
-    id: ids.ingrid,
-    type: "author",
-    locale: null,
-    sys: { site: SITE, version: null, revision: 1, status: "published", title: "Ingrid Berg", url: null, locales: [], createdAt: ago(60 * 24 * 30), updatedAt: ago(60 * 24 * 30), publishedAt: ago(60 * 24 * 30), firstPublishedAt: ago(60 * 24 * 30), parent: null, leases: [] },
-    fields: { name: "Ingrid Berg" },
-  });
 
   const summaryOf = (layer: Layer, locale: string) => {
     const view = entryView(layer, locale)!;
@@ -354,6 +467,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     "entries.find",
     "entries.search",
     "entries.get",
+    "entries.create",
     "entries.update",
     "entries.publish",
     "entries.diff",
@@ -363,6 +477,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     "entries.whereUsed",
     "entries.restoreVersion",
     "drafts.lease",
+    "drafts.releaseLease",
     "drafts.discard",
     "drafts.checkpoint",
     "preview.createToken",
@@ -374,6 +489,113 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     "changesets.approve",
     "changesets.reject",
     "changesets.publish",
+    "users.list",
+    "users.get",
+    "users.invite",
+    "users.recover",
+    "users.setRoles",
+    "users.disable",
+    "users.enable",
+    "users.delete",
+    "users.revokeInvitation",
+    "users.setPreferences",
+    "roles.list",
+    "passkeys.list",
+    "passkeys.delete",
+    "passkeys.beginRegistration",
+    "passkeys.register",
+    "connections.list",
+    "connections.revoke",
+    "uploads.create",
+    "uploads.file",
+    "webhooks.list",
+    "webhooks.get",
+    "webhooks.create",
+    "webhooks.update",
+    "webhooks.delete",
+    "webhooks.test",
+    "webhooks.deliveries",
+    "webhooks.redeliver",
+    "events.types",
+    "jobs.list",
+    "jobs.get",
+    "jobs.getRun",
+    "jobs.run",
+    "handlers.list",
+    "handlers.failures",
+    "handlers.replay",
+    "handlers.skip",
+    "handlers.forget",
+  ];
+
+  const settingsState: SettingsState = { language: null };
+  const people = createPeopleHost({ site: SITE, origin: "https://journal.example.com", rows: journalPeople(), roles: demoRoles });
+  const settings = createSettingsHost({
+    actorId: ingrid.id,
+    passkeys: journalPasskeys(),
+    connections: journalConnections(),
+    state: settingsState,
+  });
+  const system = createSystemHost({
+    actor: { kind: "user", id: ingrid.id, client: null },
+    fields: ["slug", "heading", "summary", "body", "name", "alt", "title"],
+  });
+  const extra = createExtraEntries({
+    site: SITE,
+    actor: ingrid,
+    notify,
+    seed: [
+      { id: ids.ingrid, type: "author", localized: false, fields: { name: "Ingrid Berg" }, createdAt: ago(60 * 24 * 120), updatedAt: ago(60 * 24 * 30), publishedAt: ago(60 * 24 * 30) },
+      {
+        id: assetIds.bergen,
+        type: "image",
+        localized: false,
+        fields: { alt: "Bergen's harbour under the mountains", blob: blob("b1".repeat(32), "bergen-harbour.jpg", "image/jpeg") },
+        createdAt: ago(60 * 24 * 30),
+        updatedAt: ago(60 * 12),
+        publishedAt: ago(60 * 24 * 2),
+      },
+      {
+        id: assetIds.bryggen,
+        type: "image",
+        localized: false,
+        fields: { alt: "Bryggen's wooden houses at dawn", blob: blob("b2".repeat(32), "bryggen-at-dawn.jpg", "image/jpeg") },
+        createdAt: ago(60 * 24 * 26),
+        updatedAt: ago(60 * 24),
+        publishedAt: ago(60 * 24 * 2),
+      },
+      {
+        id: assetIds.floyen,
+        type: "image",
+        localized: false,
+        fields: { alt: "The view from Fløyen over the harbour", blob: blob("b3".repeat(32), "floyen-view.jpg", "image/jpeg") },
+        createdAt: ago(60 * 24 * 18),
+        updatedAt: ago(60 * 30),
+        publishedAt: ago(60 * 24 * 2),
+      },
+      {
+        id: assetIds.guide,
+        type: "document",
+        localized: false,
+        fields: { title: "A weekend in Bergen: printable guide", blob: blob("b4".repeat(32), "weekend-guide.pdf", "application/pdf") },
+        createdAt: ago(60 * 24 * 10),
+        updatedAt: ago(60 * 15),
+        publishedAt: ago(60 * 24),
+      },
+    ],
+  });
+  const journalPermissions = [
+    "content.read",
+    "content.write",
+    "content.publish",
+    "content.visibility",
+    "changesets.approve",
+    "tokens.manage",
+    "users.manage",
+    "roles.manage",
+    "webhooks.manage",
+    "jobs.run",
+    "handlers.manage",
   ];
 
   const stateOf = (name: string, layer: Layer, locale: string): Fields | null => {
@@ -400,10 +622,20 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     const get = call.method === "GET";
     const segments = path.split("/").filter((s) => s.length > 0);
 
-    if (path === "/access") return ok(accessOf({ actor: { ...ingrid, agent: false }, operations, approve: true, sites: [{ site: SITE, types: [] }] }));
-    if (path === "/sites") return ok({ items: [{ id: SITE, locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: "https://journal.example.com", aliases: [], indexable: true }] });
+    if (path === "/access") {
+      return ok(
+        accessOf({
+          actor: { ...ingrid, agent: false },
+          operations,
+          permissions: journalPermissions,
+          preferences: { language: settingsState.language },
+          approve: true,
+          sites: [{ site: SITE, types: [] }],
+        }),
+      );
+    }
+    if (path === "/sites") return ok({ items: [{ id: SITE, locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: "https://journal.example.com", aliases: ["journal.example.org"], indexable: true }] });
     if (path === "/schema") return ok({ hash: "demo", applied: true, appliedHash: "demo", manifest });
-    if (path === "/users/me/preferences") return ok({ language: body["language"] ?? null });
     if (path === `/sites/${SITE}/tree`) return ok({ site: SITE, changeset: q.get("changeset"), items: [], next: null });
     if (path === "/preview-tokens") {
       const layer = Array.isArray(body["changesets"]) && typeof body["changesets"][0] === "string" ? body["changesets"][0] : SHARED;
@@ -413,24 +645,36 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       });
     }
 
+    // The other admin sections, each its own in-memory host.
+    const section = people(call) ?? settings(call) ?? system(call);
+    if (section !== undefined) return section;
+
     // Entries
     if (path === "/entries" && get) {
       const layer = layerOf(q.get("changeset"));
       const types = q.getAll("type");
+      const text = (q.get("q") ?? "").toLowerCase();
       if (q.get("deleted")) return ok({ items: [], next: null });
-      if (types.includes("author")) return ok({ items: [{ id: ids.ingrid, type: "author", locale: null, title: "Ingrid Berg", status: "published", site: SITE, url: null, locales: [], parent: null, updatedAt: ago(60 * 24 * 30) }], next: null });
-      if (types.length === 0 || types.includes("article")) return ok({ items: [summaryOf(layer, "en")], next: null });
-      return ok({ items: [], next: null });
+      const extras = extra.rows(layer).filter((row) => (types.length === 0 || types.includes(row["type"] as string)) && (text.length === 0 || String(row["title"] ?? "").toLowerCase().includes(text)));
+      const includeArticle = types.length === 0 || types.includes("article");
+      const article = includeArticle ? [summaryOf(layer, "en")] : [];
+      const items = [...article, ...extras].sort((a, b) => String((b as { updatedAt?: Json })["updatedAt"] ?? "").localeCompare(String((a as { updatedAt?: Json })["updatedAt"] ?? "")));
+      return ok({ items, next: null });
     }
     if (path === "/entries/search") {
+      const layer = layerOf(q.get("changeset"));
       const text = (q.get("q") ?? "").toLowerCase();
-      const hits = [
-        { entry: { ...summaryOf(layerOf(q.get("changeset")), "en") }, score: 1, highlights: [] },
-        { entry: { id: ids.ingrid, type: "author", locale: null, title: "Ingrid Berg", status: "published", site: SITE, url: null, locales: [], parent: null, updatedAt: ago(60 * 24 * 30) }, score: 1, highlights: [] },
-      ].filter((h) => text.length === 0 || (h.entry.title ?? "").toLowerCase().includes(text));
+      const rows = [
+        { ...summaryOf(layer, "en") },
+        ...extra.rows(layer),
+      ];
+      const hits = rows
+        .filter((row) => text.length === 0 || String(row["title"] ?? "").toLowerCase().includes(text))
+        .map((entry) => ({ entry, score: 1, highlights: [] }));
       return ok({ items: hits, next: null });
     }
-    if (segments[0] === "entries" && segments[1] === ids.ingrid && segments.length === 2 && get) return ok(authorView());
+    const extraAnswer = extra.handler(call);
+    if (extraAnswer !== undefined) return extraAnswer;
     if (segments[0] !== "entries" || segments[1] !== ids.article) return undefined;
 
     const rest = segments.slice(2).join("/");

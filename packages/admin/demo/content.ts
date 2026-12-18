@@ -40,10 +40,40 @@ export const manifest: Json = {
       ],
     },
     { key: "author", kind: "entry", name: "Author", label: "Author", titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] },
+    {
+      key: "image",
+      kind: "asset",
+      name: "Image",
+      label: "Image",
+      assetKind: "image",
+      titleField: "alt",
+      fields: [
+        { key: "alt", kind: "text", label: "Alt text", description: "What the picture shows, for those who can't see it.", nullable: true, constraints: { maxLength: 200 } },
+        { key: "blob", kind: "blob", label: "File", required: true },
+      ],
+    },
+    {
+      key: "document",
+      kind: "asset",
+      name: "Document",
+      label: "Document",
+      assetKind: "file",
+      titleField: "title",
+      fields: [
+        { key: "title", kind: "text", label: "Title", nullable: true },
+        { key: "blob", kind: "blob", label: "File", required: true },
+      ],
+    },
   ],
   objects: [],
   enums: [],
-  labels: {},
+  labels: {
+    nb: {
+      image: "Bilde",
+      document: "Dokument",
+      "image.alt": "Alternativ tekst",
+    },
+  },
 };
 
 const doc = (...content: Json[]): Json => ({ type: "doc", attrs: { schemaVersion: 1 }, content });
