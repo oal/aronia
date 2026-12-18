@@ -289,6 +289,31 @@ public sealed class DerivedDraftRouteTests
         Assert.Equal(extra[5], extra[40]);
     }
 
+    /// <summary>
+    /// Publishing a changeset of new pages costs the same however many pages it holds: a page going live has nothing placed below
+    /// it, so no subtree is read for it, and the pages drafted under the new pages are found in one statement.
+    /// </summary>
+    [Fact]
+    public async Task Publishing_a_changeset_of_new_pages_does_not_read_for_each()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Counts Postgres round trips; what is read and written is decided in the core, for both storages.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var trips = new Dictionary<int, long>();
+        foreach (var size in new[] { 10, 100 })
+        {
+            var section = await Routes.PageAsync(host, $"section-{size}", root);
+            var changeset = await Cs.CreateAsync(host);
+            for (var i = 0; i < size; i++)
+            {
+                await Entries.CreateAsync(host, Entries.LandingPage($"page-{i}", $"Page {i}", "main", section).With("changeset", changeset));
+            }
+            trips[size] = await RoundTripsAsync(host, async () => (await host.Authoring.PostConfirmed($"changesets/{changeset}/publish", new JsonObject())).Expect(HttpStatusCode.OK));
+            Assert.Equal(size, await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.routes WHERE kind = 'canonical' AND path LIKE '/section-{size}/page-%'"));
+        }
+        Assert.Equal(trips[10], trips[100]);
+    }
+
     /// <summary>How many times the host's database was asked something while <paramref name="act"/> ran (a batch counts once).</summary>
     private static async Task<long> RoundTripsAsync(AroniaTestHost host, Func<Task> act)
     {

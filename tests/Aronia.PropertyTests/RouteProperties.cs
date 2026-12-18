@@ -186,6 +186,25 @@ public static class RoutePrograms
         (2, Page.Select(p => (RouteCommand)new UnpublishNb(p))),
     ]).Array[1, 18];
 
+    /// <summary>
+    /// Mostly the open changeset's commands, among the published and shared-draft writes that change the paths above its pages:
+    /// a run of the default length meets a layer's routes going stale (#195), where <see cref="Program"/> needs hundreds.
+    /// </summary>
+    public static readonly Gen<RouteCommand[]> LayerProgram = Gen.Frequency(
+    [
+        .. Pending.Select(p => (p.Item1 * 4, p.Item2)),
+        (4, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddPage(p, s))),
+        (4, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new Rename(p, s, c))),
+        (4, Gen.Select(Page, Page, Gen.Bool, (p, q, c) => (RouteCommand)new MovePage(p, q, c))),
+        (2, Page.Select(p => (RouteCommand)new UnpublishPage(p))),
+        (2, Page.Select(p => (RouteCommand)new RepublishPage(p))),
+        (2, Gen.Select(Page, Slug, Dropped, (p, s, d) => (RouteCommand)new DraftRename(p, s, d))),
+        (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new RevertEdit(p, d))),
+        (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new DiscardEdit(p, d))),
+        (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new ChangesetEdit(p, d))),
+        (2, Page.Select(p => (RouteCommand)new UnpublishLocale(p))),
+    ]).Array[6, 20];
+
     /// <summary>The commands above with moves by a person limited to the section's subtree, into, out of and within it.</summary>
     public static readonly Gen<RouteCommand[]> LimitedProgram = Gen.Frequency(
     [
@@ -221,6 +240,26 @@ public sealed class RouteProperties
             },
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
             iter: Iterations,
+            threads: 1,
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
+
+    /// <summary>
+    /// Programs weighted to the open changeset's writes: its pages' routes stay what its drafts imply while the pages above
+    /// them are renamed, moved, published and taken down, and its own renames are undone, discarded or removed (#195).
+    /// </summary>
+    [Fact]
+    public async Task Changeset_layers_keep_the_paths_their_drafts_imply()
+    {
+        // At least 60 programs (about 20 seconds): fewer let a stale layer route through on most runs.
+        await RoutePrograms.LayerProgram.SampleAsync(
+            async program =>
+            {
+                await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
+                await new RouteRunner(host).RunAsync(program);
+            },
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Math.Max(60, Iterations),
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
     }
@@ -1443,15 +1482,17 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
         foreach (var layer in drafted.Keys.Select(k => k.Layer).Concat(own.Keys.Select(k => k.Layer)).Concat(derived.Keys.Select(k => k.Layer)).Distinct().Where(l => !removing.Contains(l)))
         {
             var memo = new Dictionary<Guid, string?>();
+            var walking = new HashSet<Guid>();
             string? PathIn(Guid entry, int depth)
             {
-                if (depth > 64)
-                {
-                    throw new PropertyFailure($"The pages above {entry} in {layer} make a cycle.");
-                }
                 if (memo.TryGetValue(entry, out var known))
                 {
                     return known;
+                }
+                if (!walking.Add(entry))
+                {
+                    // Pages above a cycle in the layer have no path there (a changeset can still record one, #211): publishing it is refused.
+                    return null;
                 }
                 (Guid? Parent, string? Slug)? at = drafted.TryGetValue((layer, entry), out var draft) ? draft
                     : paths.ContainsKey(entry) && live.TryGetValue(entry, out var published) && placements.TryGetValue(entry, out var placement) ? (placement.Parent, published.Slug)

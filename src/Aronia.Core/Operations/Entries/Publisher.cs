@@ -386,7 +386,9 @@ internal static class Publisher
             {
                 continue;
             }
-            var subtree = await ctx.Content.GetSubtreeAsync(outcome.After.Entry.Id, ct).ConfigureAwait(false);
+            // Subtrees are placements: a page that isn't placed yet (it goes live for the first time, or again) has none below it,
+            // so a changeset of new pages reads no subtree per page.
+            var subtree = outcome.Before.Placement is null ? [] : await ctx.Content.GetSubtreeAsync(outcome.After.Entry.Id, ct).ConfigureAwait(false);
             more.UnionWith(subtree.Where(id => !locked.Contains(id)));
             if (moves || gains)
             {
