@@ -156,7 +156,7 @@ step "Starting dev at $DEV with prod as its sync source"
 DEV_PID="$(host dev "$DEV_PORT" aronia_dev Development Aronia__Sync__Sources__prod__Url="$PROD" Aronia__Sync__Sources__prod__Token="$SOURCE_TOKEN")"
 wait_for "$DEV/api/query/v1/schema" "dev"
 aronia login --env "$DEV" --json >"$WORK/login-dev.json" || { cat "$WORK/login-dev.json" >&2; fail "aronia login (dev) failed"; }
-curl -fsS -o /dev/null -w '%{http_code}' "$DEV/api/query/v1/entries/$ARTICLE_ID" 2>/dev/null | grep -q 200 && fail "dev has the article before any sync"
+curl -fsS -o /dev/null -w '%{http_code}' "$DEV/api/query/v1/entries/$ARTICLE_ID?site=main" 2>/dev/null | grep -q 200 && fail "dev has the article before any sync"
 ok "dev is up and empty"
 
 step "aronia sync pull --from prod --scrub into dev"
@@ -174,9 +174,9 @@ pull "$WORK/pull.json" --scrub
 [[ "$(json '$.data.step' <"$WORK/pull.json")" == "published" ]] || { cat "$WORK/pull.json" >&2; fail "the pull didn't publish its sync changeset"; }
 CHANGESET="$(json '$.data.changeset' <"$WORK/pull.json")"
 [[ "$(api "$DEV" GET "/changesets/$CHANGESET" | json '$.kind')" == "sync" ]] || fail "the pull didn't write a sync changeset"
-curl -fsS "$DEV/api/query/v1/entries/$ARTICLE_ID?select=heading,hero" >"$WORK/dev-article.json"
+curl -fsS "$DEV/api/query/v1/entries/$ARTICLE_ID?site=main&select=heading,hero" >"$WORK/dev-article.json"
 [[ "$(json '$.fields.heading' <"$WORK/dev-article.json")" == "Layering for autumn hikes" ]] || { cat "$WORK/dev-article.json" >&2; fail "dev doesn't serve the article by its id"; }
-curl -fsS "$DEV/api/query/v1/entries/$AUTHOR_ID" >"$WORK/dev-author.json"
+curl -fsS "$DEV/api/query/v1/entries/$AUTHOR_ID?site=main" >"$WORK/dev-author.json"
 [[ "$(json '$.fields.name' <"$WORK/dev-author.json")" == "Ingrid Haugland" ]] || { cat "$WORK/dev-author.json" >&2; fail "dev doesn't serve the author"; }
 [[ "$(json '$.fields.email' <"$WORK/dev-author.json")" == "null" ]] || fail "the author's email ([PersonalData]) came over despite --scrub"
 ok "the seed came over by id in sync changeset $CHANGESET, published; the author's email was scrubbed"
@@ -214,10 +214,10 @@ for _ in $(seq 1 30); do
   sleep 0.5
 done
 [[ "$(json '$.data.conflicts[0].entry' <"$WORK/pull-conflict.json")" == "$ARTICLE_ID" ]] || { cat "$WORK/pull-conflict.json" >&2; fail "the pull didn't report the article as a conflict"; }
-[[ "$(curl -fsS "$DEV/api/query/v1/entries/$ARTICLE_ID" | json '$.fields.heading')" == "Layering, from dev" ]] || fail "the pull overwrote dev's change"
+[[ "$(curl -fsS "$DEV/api/query/v1/entries/$ARTICLE_ID?site=main" | json '$.fields.heading')" == "Layering, from dev" ]] || fail "the pull overwrote dev's change"
 ok "the pull reported the article as a conflict and left dev's change"
 aronia sync pull --from prod --theirs --env "$DEV" --json >"$WORK/pull-theirs.json" || { cat "$WORK/pull-theirs.json" >&2; fail "the pull with --theirs failed"; }
-[[ "$(curl -fsS "$DEV/api/query/v1/entries/$ARTICLE_ID" | json '$.fields.heading')" == "Layering, from prod" ]] || { cat "$WORK/pull-theirs.json" >&2; fail "--theirs didn't take prod's change"; }
+[[ "$(curl -fsS "$DEV/api/query/v1/entries/$ARTICLE_ID?site=main" | json '$.fields.heading')" == "Layering, from prod" ]] || { cat "$WORK/pull-theirs.json" >&2; fail "--theirs didn't take prod's change"; }
 ok "--theirs took prod's state"
 
 step "An entry deleted on prod, then restored and published there, comes back on dev"
@@ -235,12 +235,12 @@ pull_until() {
 api "$PROD" POST /entries '{"type":"tag","fields":{"label":"Restorable"}}' >"$WORK/restorable.json"
 RESTORABLE="$(json '$.entry.id' <"$WORK/restorable.json")"
 api "$PROD" POST "/entries/$RESTORABLE/publish" >/dev/null
-pull_until "$DEV/api/query/v1/entries/$RESTORABLE" 200
+pull_until "$DEV/api/query/v1/entries/$RESTORABLE?site=main" 200
 api "$PROD" POST "/entries/$RESTORABLE/delete" >/dev/null
-pull_until "$DEV/api/query/v1/entries/$RESTORABLE" 404
+pull_until "$DEV/api/query/v1/entries/$RESTORABLE?site=main" 404
 api "$PROD" POST "/entries/$RESTORABLE/restore" >/dev/null
 api "$PROD" POST "/entries/$RESTORABLE/publish" >/dev/null
-pull_until "$DEV/api/query/v1/entries/$RESTORABLE" 200
+pull_until "$DEV/api/query/v1/entries/$RESTORABLE?site=main" 200
 aronia sync pull --from prod --env "$DEV" --json >"$WORK/pull-after-restore.json" || { cat "$WORK/pull-after-restore.json" >&2; fail "a pull after the restore failed"; }
 ok "the tag was deleted on dev with prod, came back once prod restored it, and pulls go on"
 
@@ -291,13 +291,13 @@ PUSHED="$(json '$.data.changeset' <"$WORK/push.json")"
 [[ "$(json '$.data.approvalUrl' <"$WORK/push.json")" == "$STAGING/admin/changesets/$PUSHED" ]] || fail "the push gave no approval link"
 STATE="$(curl -fsS "$STAGING/api/authoring/v1/changesets/$PUSHED" -H "Authorization: Bearer $STAGING_TOKEN" | json '$.state')"
 [[ "$STATE" == "in_review" ]] || fail "the pushed changeset is $STATE, not in_review"
-curl -sS -o /dev/null -w '%{http_code}' "$STAGING/api/query/v1/entries/$TAG_ID" | grep -q 404 || fail "the pushed tag is published on staging before approval"
+curl -sS -o /dev/null -w '%{http_code}' "$STAGING/api/query/v1/entries/$TAG_ID?site=main" | grep -q 404 || fail "the pushed tag is published on staging before approval"
 ok "the push became sync changeset $PUSHED on staging, in review, nothing published yet"
 
 step "A person publishes the push on staging; the next push applies a change with no conflicts"
 curl -fsS -X POST "$STAGING/api/authoring/v1/changesets/$PUSHED/publish" -H "Authorization: Bearer $STAGING_TOKEN" -H 'Content-Type: application/json' \
   --data '{}' >"$WORK/publish-push.json" || { cat "$WORK/publish-push.json" >&2; fail "publishing the pushed changeset on staging failed"; }
-[[ "$(curl -sS -o /dev/null -w '%{http_code}' "$STAGING/api/query/v1/entries/$TAG_ID")" == "200" ]] || fail "the tag isn't published on staging"
+[[ "$(curl -sS -o /dev/null -w '%{http_code}' "$STAGING/api/query/v1/entries/$TAG_ID?site=main")" == "200" ]] || fail "the tag isn't published on staging"
 api "$DEV" PATCH "/entries/$TAG_ID" '{"set":{"label":"Synced again"}}' >/dev/null
 api "$DEV" POST "/entries/$TAG_ID/publish" >/dev/null
 for _ in $(seq 1 30); do

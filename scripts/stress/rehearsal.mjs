@@ -733,7 +733,7 @@ await step(5, "Approvals: four-eyes with step-up in /admin; direct publishes ref
   c.expect(real.code === 0, "Dana published the approved changeset", `publish: ${real.stdout.slice(0, 400)}`);
   const home = await query("sites/main/resolve?path=/");
   c.expect(home.status === 200 && home.json?.entry?.fields?.heading === "Halvard Outdoor", "the Query API serves the seeded front page through the proxy", `resolve /: ${home.status} ${home.text.slice(0, 200)}`);
-  const article = await query("entries?type=article&limit=1");
+  const article = await query("entries?site=main&type=article&limit=1");
   const articleId = article.json?.items?.[0]?.id ?? article.json?.entries?.[0]?.id;
   state.articleId = articleId;
   // A direct publish of an article (no changeset) is refused here: there is nothing to approve.
@@ -759,7 +759,7 @@ await step(5, "Approvals: four-eyes with step-up in /admin; direct publishes ref
       `four-eyes: approve ${ap.status} ${ap.text.slice(0, 200)}; publish ${pu.status} ${pu.text.slice(0, 200)}`);
     await api("POST", `changesets/${ownId}/abandon`, olaToken, {});
   }
-  const pages = await query("entries?type=landingPage&limit=5");
+  const pages = await query("entries?site=main&type=landingPage&limit=5");
   const about = (pages.json?.items ?? []).find((x) => x.fields?.slug === "about");
   if (about) {
     const e2 = await api("PATCH", `entries/${about.id}`, state.admin, { locale: "en", set: { summary: "About, published directly." } });
@@ -773,7 +773,7 @@ await step(6, "Blobs on S3: the hero's original and transforms through the proxy
   const keys = await bucketKeys();
   const blobs = keys.filter((k) => k.startsWith("blobs/"));
   c.expect(blobs.length > 0, `the bucket holds ${blobs.length} blob(s) (${blobs.slice(0, 2).join(", ")})`, `no blobs in the bucket: ${keys.join(", ") || "(empty)"}`);
-  const articles = await query("entries?type=article&limit=10");
+  const articles = await query("entries?site=main&type=article&limit=10");
   const asset = (articles.json?.items ?? []).map((x) => x.fields?.hero).find((h) => h);
   const url = asset?.url;
   c.note(`the hero: ${JSON.stringify(asset).slice(0, 300)}`);
@@ -968,14 +968,14 @@ await step(10, "Backup and restore into a staging host: restored mode, outbound 
       c.expect(p.status === 200 && strip(p.json) === strip(s.json), `staging reads ${path} as production does`, `${path}: prod ${p.status}, staging ${s.status}; differ`);
     }
     // Blobs: the bucket is shared.
-    const stArticles = await query("entries?type=article&limit=10", staging);
+    const stArticles = await query("entries?site=main&type=article&limit=10", staging);
     const url = (stArticles.json?.items ?? []).map((x) => x.fields?.hero?.url).find((u) => u);
     if (url) {
       const res = await request(new URL(url, staging).toString());
       c.expect(res.status === 200, `staging serves the asset from the shared bucket (${res.status})`, `staging asset: ${res.status}`);
     }
     // Outbound held: a publish on staging sends no webhook; an invitation sends no email.
-    const pages = await query("entries?type=landingPage&limit=5", staging);
+    const pages = await query("entries?site=main&type=landingPage&limit=5", staging);
     const about = (pages.json?.items ?? []).find((x) => x.fields?.slug === "about");
     const e = await api("PATCH", `entries/${about.id}`, state.admin, { locale: "en", set: { summary: "Changed on staging." } }, { base: staging });
     const p = await api("POST", `entries/${about.id}/publish`, state.admin, { locales: ["en"] }, { base: staging });

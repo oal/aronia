@@ -403,7 +403,7 @@ async function load(name, { rate, duration, host }) {
     await timed('publish', () => author('POST', `/entries/${id}/publish`, {}));
     const article = half(1).id;
     await author('PATCH', `/entries/${article}`, { set: { hero: id } }); await author('POST', `/entries/${article}/publish`, {});
-    const hero = (await read(`/entries/${article}?select=hero:card`)).fields.hero;
+    const hero = (await read(`/entries/${article}?site=main&select=hero:card`)).fields.hero;
     for (const url of Object.values(hero.presets)) await timed('rendering', async () => { const r = await call('GET', url, { raw: true }); if (r.status !== 200) throw new Error(`${r.status} for a rendering`); });
   };
   const admin = async () => {

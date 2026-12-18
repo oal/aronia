@@ -139,11 +139,14 @@ async function publishedSnapshot(extraPaths = [], previous = null) {
   for (const t of types) {
     if (t.kind === 'component' || t.kind === 'object') continue;
     for (const loc of t.localized ? ['en', 'nb'] : ['en']) {
-      const r = await put(`${Q}/entries?type=${t.key}&locale=${loc}&limit=500`);
+      // The sample serves two sites since the help centre (docs); its own types aren't listed on the main site.
+      const url = `${Q}/entries?site=main&type=${t.key}&locale=${loc}&limit=500`, r = await getJson(url);
+      if (r.status === 400 && r.body?.reason === 'unknownType') continue;
+      snap[url.replace(BASE, '')] = r;
       for (const it of r.body?.items ?? []) ids.add(it.id);
     }
   }
-  for (const id of [...ids].sort()) for (const loc of ['en', 'nb']) await put(`${Q}/entries/${id}?locale=${loc}`);
+  for (const id of [...ids].sort()) for (const loc of ['en', 'nb']) await put(`${Q}/entries/${id}?site=main&locale=${loc}`);
   for (const loc of ['en', 'nb']) snap[`${Q}/sites/main/tree?depth=6&locale=${loc}`.replace(BASE, '')] = await treeSnapshot(`${Q}/sites/main/tree?depth=6&locale=${loc}`);
   for (const loc of ['en', 'nb']) await put(`${Q}/sites/main/singletons/siteSettings?locale=${loc}`);
   // The same reads as the snapshot compared against, even where the model no longer suggests them (a type that lost
@@ -269,7 +272,7 @@ async function tokenChecks(state) {
   const out = {};
   out.personal = (await api('GET', '/changesets?limit=1', state.tokens.personal)).status;
   out.service = (await api('GET', '/changesets?limit=1', state.tokens.service)).status;
-  out.read = (await send('GET', `${Q}/entries?type=article&limit=1`, { headers: bearer(state.tokens.read) })).status;
+  out.read = (await send('GET', `${Q}/entries?site=main&type=article&limit=1`, { headers: bearer(state.tokens.read) })).status;
   out.preview = (await send('GET', `${Q}/sites/main/resolve?path=/fresh`, { headers: bearer(state.tokens.preview) })).status;
   out.cliSaved = state.tokens.cli ? (await api('GET', '/changesets?limit=1', state.tokens.cli)).status : null;
   return out;
@@ -390,7 +393,7 @@ async function fill() {
   }
 
   log('fill: the hero asset');
-  const article = await getJson(`${Q}/entries/${ids.hello}?select=hero`);
+  const article = await getJson(`${Q}/entries/${ids.hello}?site=main&select=hero`);
   const heroUrl = article.body?.fields?.hero?.url ?? article.body?.hero?.url;
   if (heroUrl) {
     const r = await send('GET', heroUrl.startsWith('http') ? heroUrl : `${BASE}${heroUrl}`, { raw: true });
@@ -466,7 +469,7 @@ function upgradeAllowance(url, d) {
 // entries.find (shared view), and entries.search over the draft search documents (the indexer trails, so it is polled).
 async function untitledChecks(state) {
   const { published, draft, names } = state.untitled;
-  const pub = await getJson(`${Q}/entries/${published}?locale=en`);
+  const pub = await getJson(`${Q}/entries/${published}?site=main&locale=en`);
   check('an untitled published upload\'s sys.title is its file\'s name', pub.body?.sys?.title === names[published], JSON.stringify({ status: pub.status, title: pub.body?.sys?.title }));
   const found = (await api('GET', '/entries?type=image&locale=en&limit=100', DEV_TOKEN)).json;
   const titleOf = (id) => (found?.items ?? []).find((it) => (it.id ?? it.entry?.id) === id);
@@ -519,7 +522,7 @@ async function checkDev() {
   if (state.asset) {
     const r = await send('GET', state.asset.url.startsWith('http') ? state.asset.url : `${BASE}${state.asset.url}`, { raw: true });
     check('the uploaded asset still serves the same bytes', r.status === 200 && sha256(r.buf) === state.asset.sha256, `${r.status} ${r.headers['content-type']}`);
-    const preset = await getJson(`${Q}/entries/${state.ids.hello}?select=hero:card`);
+    const preset = await getJson(`${Q}/entries/${state.ids.hello}?site=main&select=hero:card`);
     const card = JSON.stringify(preset.body).match(/"(\/api\/query\/v1\/assets\/[^"]+)"/)?.[1];
     if (card) {
       const c = await send('GET', `${BASE}${card.replace(/\\u0026/g, '&')}`, { raw: true });
@@ -538,7 +541,7 @@ async function checkDev() {
   check('the open changeset publishes', pub.status === 200, `${pub.status} ${pub.text.slice(0, 300)}`);
   const fresh = await getJson(`${Q}/sites/main/resolve?path=/fresh`);
   check('its created page is live', fresh.status === 200, String(fresh.status));
-  const plans = await getJson(`${Q}/entries/${state.ids.plans}?locale=en`);
+  const plans = await getJson(`${Q}/entries/${state.ids.plans}?site=main&locale=en`);
   check('its edit is published', JSON.stringify(plans.body).includes('A guide to plans (open changeset)'));
 
   const due = Date.parse(state.soonAt);
@@ -552,7 +555,7 @@ async function checkDev() {
     if (soonState?.state !== 'scheduled') break;
     await sleep(2000);
   }
-  const about = await getJson(`${Q}/entries/${state.ids.about}?locale=en`);
+  const about = await getJson(`${Q}/entries/${state.ids.about}?site=main&locale=en`);
   check('HEAD\'s worker publishes the scheduled changeset when due', soonState?.state === 'published' && JSON.stringify(about.body).includes('Published by the schedule after the upgrade.'),
     `${soonState?.state} ${Math.round((Date.now() - due) / 1000)} s after due`);
 
@@ -592,7 +595,7 @@ async function checkProd() {
   const ev = await psql(`SELECT type || ' ' || payload::text FROM events WHERE changeset_id = '${state.far}' ORDER BY position DESC LIMIT 3;`);
   check('a changeset the local developer scheduled fails when due outside development (09: changeset.failed, tokenRevoked)',
     cs?.state !== 'published' && /changeset\.failed/.test(ev), `state ${cs?.state}; events: ${ev.slice(0, 500)}`);
-  const news = await getJson(`${Q}/entries/${state.ids.news}?locale=en`);
+  const news = await getJson(`${Q}/entries/${state.ids.news}?site=main&locale=en`);
   check('its edit was not published', !JSON.stringify(news.body).includes('Published by the far schedule.'));
   const errs = logErrors(args['host-log']);
   check('HEAD (Production) logged no errors', errs.lines.length === 0, errs.lines.slice(0, 8).join(' || '));
@@ -612,9 +615,9 @@ async function loadRun() {
   const paths = (load('expand-v1')['/routes'].body).map((r) => r.path);
   const urls = [
     ...paths.map((p) => `${Q}/sites/main/resolve?path=${encodeURIComponent(p)}`),
-    `${Q}/entries?type=landingPage&locale=en&limit=20&select=heading`,
-    `${Q}/entries?type=article&locale=en&limit=20`,
-    `${Q}/entries?type=author&limit=20`,
+    `${Q}/entries?site=main&type=landingPage&locale=en&limit=20&select=heading`,
+    `${Q}/entries?site=main&type=article&locale=en&limit=20`,
+    `${Q}/entries?site=main&type=author&limit=20`,
     `${Q}/sites/main/tree?depth=3`,
   ];
   const seconds = new Map();
@@ -702,7 +705,7 @@ async function expand() {
   const un = compare(`v${v}: published reads against v${v - 1}`, prev, now, expandAllowance(v));
   check(`v${v}: published values unchanged where the change doesn't touch them`, un.length === 0, `${un.length} unexplained difference(s)`);
   if (v === 2) {
-    const lp = await getJson(`${Q}/entries/${seed('about')}?locale=en`);
+    const lp = await getJson(`${Q}/entries/${seed('about')}?site=main&locale=en`);
     const f = lp.body?.fields ?? {};
     check('v2: the renamed field is served under its new key and its alias', f.teaser !== undefined && f.teaser === f.summary, JSON.stringify({ teaser: f.teaser, summary: f.summary }));
   }
