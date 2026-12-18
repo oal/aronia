@@ -1,0 +1,475 @@
+// The journal world's other entries: its author, its images and documents (with uploads), and entries the visitor
+// creates. Article edits remain in host.ts; this is the in-memory store for everything else the entry editor opens,
+// with the same answers the Authoring API gives where the editor reads them. Demonstration content only.
+import type { JsonValue } from "@aronia-cms/client";
+import { canonical } from "../src/model/diff.js";
+import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
+import type { Answer, Call, Json } from "../testing/fakeHost.js";
+import type { Actor, Fields } from "./content.js";
+
+const BASE = "/api/authoring/v1";
+type Row = { [key: string]: Json };
+
+const ok = (body: Json, headers?: { [name: string]: string }): Answer => ({ status: 200, body, ...(headers === undefined ? {} : { headers }) });
+const copy = <T extends Json>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+const now = (): string => new Date().toISOString();
+const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
+const refused = (status: number, code: string, reason: string, detail: string): Answer => ({
+  status,
+  body: { type: "about:blank", title: "Refused", status, code, reason, detail, hint: "This is a demonstration: entries live in memory for this page." },
+});
+
+export interface ExtraEntrySeed {
+  id: string;
+  type: string;
+  localized: boolean;
+  fields: Fields;
+  createdAt?: string;
+  updatedAt?: string;
+  publishedAt?: string | null;
+}
+
+interface ExtraEntry {
+  id: string;
+  type: string;
+  localized: boolean;
+  fields: Map<string, Fields>;
+  published: Map<string, Fields>;
+  revision: Map<string, number>;
+  versions: Row[];
+  createdAt: string;
+  updatedAt: string;
+  publishedAt: string | null;
+  deleted: boolean;
+}
+
+export interface BlobInfo {
+  sha256: string;
+  name: string;
+  mediaType: string;
+  size: number;
+  width: number | null;
+  height: number | null;
+  duration?: number | null;
+  focalPoint?: { x: number; y: number } | null;
+  createdAt?: string;
+}
+
+const svg = (background: string, shapes: string): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1067" viewBox="0 0 640 427"><rect width="640" height="427" fill="${background}"/>${shapes}</svg>`;
+
+/** The journal's own pictures, drawn as SVG so the demonstration needs no files. */
+export const journalPictures: { [sha: string]: string } = {
+  ["b1".repeat(32)]: svg("#cfe6f2", '<path d="M0 260 110 120l70 90 80-70 120 120 80-50 180 90v127H0z" fill="#5d6f86"/><path d="M180 180l40-34 26 32-22-4-10 14-12-14z" fill="#f4f6f9"/><rect y="300" width="640" height="127" fill="#2f4f6e"/><g fill="#c0392b"><rect x="50" y="270" width="40" height="30"/><rect x="96" y="264" width="36" height="36" fill="#e7c15a"/><rect x="140" y="272" width="40" height="28" fill="#f4f1ea"/><rect x="188" y="264" width="38" height="36"/></g>'),
+  ["b2".repeat(32)]: svg("#3b3f5c", '<g fill="#c99a5b"><rect x="80" y="160" width="150" height="150"/><rect x="260" y="140" width="150" height="170" fill="#d8a96a"/><rect x="440" y="170" width="130" height="140"/></g><g fill="#f6e3b0"><rect x="105" y="190" width="30" height="40"/><rect x="155" y="190" width="30" height="40"/><rect x="290" y="170" width="34" height="44"/><rect x="346" y="170" width="34" height="44"/><rect x="465" y="195" width="28" height="38"/></g>'),
+  ["b3".repeat(32)]: svg("#dfe9e3", '<path d="M0 330 170 190l120 90 120-100 230 160v87H0z" fill="#6b9a7a"/><rect y="330" width="640" height="97" fill="#4d6f90"/><circle cx="500" cy="90" r="44" fill="#f6d98b"/>'),
+  ["b4".repeat(32)]: svg("#fde8c8", '<rect x="120" y="90" width="400" height="260" rx="12" fill="#fff8ec"/><g fill="#b8a88e"><rect x="160" y="130" width="220" height="16"/><rect x="160" y="170" width="310" height="10"/><rect x="160" y="195" width="280" height="10"/><rect x="160" y="220" width="300" height="10"/></g><rect x="440" y="250" width="50" height="60" fill="#e46f4f"/>'),
+};
+
+const svgOf = (sha: string): string | undefined => journalPictures[sha] ?? svg("#e6e3f0", `<rect x="180" y="150" width="280" height="170" rx="16" fill="#7260c4"/><circle cx="320" cy="220" r="46" fill="#f6d98b"/>`);
+
+function mediaTypeOf(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".pdf")) return "application/pdf";
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".svg")) return "image/svg+xml";
+  return "image/jpeg";
+}
+
+function hashHex(text: string): string {
+  let out = "";
+  for (let i = 0; i < 4; i++) {
+    let h = 2166136261;
+    for (let j = 0; j < text.length; j++) h = Math.imul(h ^ text.charCodeAt(j) ^ (i * 31), 16777619);
+    out += (h >>> 0).toString(16).padStart(8, "0");
+  }
+  return out;
+}
+
+const fieldChanges = (before: Fields | null, after: Fields | null): { path: string; before: JsonValue; after: JsonValue }[] => {
+  const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])];
+  return keys
+    .filter((key) => canonical((before?.[key] ?? null) as JsonValue) !== canonical((after?.[key] ?? null) as JsonValue))
+    .map((key) => ({ path: key, before: (before?.[key] ?? null) as JsonValue, after: (after?.[key] ?? null) as JsonValue }));
+};
+
+export interface ExtraEntriesOptions {
+  site: string;
+  actor: Actor;
+  seed: ExtraEntrySeed[];
+  /** Called after a write so the demonstration's preview and other listeners can follow. */
+  notify: () => void;
+}
+
+export type SyncHandler = (call: Call) => Answer | undefined;
+
+export interface ExtraEntries {
+  handler: SyncHandler;
+  /** entries.find rows for everything this store owns, in a layer. */
+  rows: (layer?: string) => Row[];
+  /** Entry ids the store owns (so the journal host can route them here). */
+  has: (id: string) => boolean;
+}
+
+/** The entry store behind the journal world's non-article entries and uploads. */
+export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
+  const entries = new Map<string, ExtraEntry>();
+  const blobs = new Map<string, BlobInfo>();
+  const uploads = new Map<string, BlobInfo>();
+  let seq = 0;
+  let versionSeq = 0;
+  const actorJson: Json = { kind: options.actor.kind, id: options.actor.id, client: options.actor.client, name: options.actor.name };
+
+  const localeKey = (locale: string | null): string => (locale === null ? "" : locale);
+  const layerOf = (changeset: unknown): string => (typeof changeset === "string" && changeset.length > 0 ? changeset : "shared");
+  const keyOf = (layer: string, locale: string | null): string => `${layer}|${localeKey(locale)}`;
+  const titleOf = (entry: Pick<ExtraEntry, "type">, fields: Fields): string => {
+    if (entry.type === "author") return typeof fields["name"] === "string" ? fields["name"] : "Author";
+    if (entry.type === "image") return typeof fields["alt"] === "string" ? fields["alt"] : "Untitled image";
+    if (entry.type === "document") return typeof fields["title"] === "string" ? fields["title"] : "Untitled document";
+    if (typeof fields["heading"] === "string") return fields["heading"];
+    if (typeof fields["title"] === "string") return fields["title"];
+    return "Untitled";
+  };
+  const blobOf = (fields: Fields | null | undefined): BlobInfo | null => {
+    const blob = fields?.["blob"];
+    if (typeof blob !== "object" || blob === null || Array.isArray(blob)) return null;
+    const b = blob as Row;
+    if (typeof b["sha256"] !== "string") return null;
+    const known = blobs.get(b["sha256"]) ?? uploads.get(b["sha256"]);
+    return {
+      sha256: b["sha256"],
+      name: typeof b["name"] === "string" ? b["name"] : (known?.name ?? "file"),
+      mediaType: typeof b["mediaType"] === "string" ? b["mediaType"] : (known?.mediaType ?? "image/jpeg"),
+      size: typeof b["size"] === "number" ? b["size"] : (known?.size ?? 2048),
+      width: b["width"] === null ? null : typeof b["width"] === "number" ? b["width"] : (known?.width ?? 1600),
+      height: b["height"] === null ? null : typeof b["height"] === "number" ? b["height"] : (known?.height ?? 1067),
+      focalPoint: (typeof b["focalPoint"] === "object" && b["focalPoint"] !== null && !Array.isArray(b["focalPoint"]) ? (b["focalPoint"] as { x: number; y: number }) : (known?.focalPoint ?? null)),
+    };
+  };
+  const blobField = (info: BlobInfo): Row => ({
+    sha256: info.sha256,
+    name: info.name,
+    mediaType: info.mediaType,
+    size: info.size,
+    width: info.width,
+    height: info.height,
+    focalPoint: info.focalPoint ?? null,
+  });
+
+  const addVersion = (entry: ExtraEntry, locale: string | null, kind: "published" | "checkpoint", fields: Fields, reason: string | null, note: string | null, changeset: string | null): Row => {
+    const id = `0195f3b0-ca00-7000-8000-${(++versionSeq).toString(16).padStart(12, "0")}`;
+    const number = entry.versions.filter((v) => v["locale"] === locale).length + 1;
+    const version: Row = { id, number, locale, kind, reason, note, changeset, actor: actorJson, createdAt: now(), parents: [], current: kind === "published", fields: copy(fields) };
+    for (const other of entry.versions) if (other["locale"] === locale && other["kind"] === "published") other["current"] = false;
+    entry.versions.unshift(version);
+    return version;
+  };
+  const versionItem = (v: Row): Row => ({
+    id: v["id"] ?? null,
+    number: v["number"] ?? 1,
+    locale: v["locale"] ?? null,
+    kind: v["kind"] ?? null,
+    reason: v["reason"] ?? null,
+    note: v["note"] ?? null,
+    changeset: v["changeset"] ?? null,
+    actor: v["actor"] ?? null,
+    createdAt: v["createdAt"] ?? null,
+    parents: v["parents"] ?? [],
+    current: v["current"] === true,
+  });
+
+  // The seeded pictures can be fetched by their blob URL.
+  for (const [sha, name] of [
+    ["b1".repeat(32), "bergen-harbour.jpg"],
+    ["b2".repeat(32), "bryggen-at-dawn.jpg"],
+    ["b3".repeat(32), "floyen-view.jpg"],
+    ["b4".repeat(32), "weekend-guide.pdf"],
+  ] as const) {
+    blobs.set(sha, { sha256: sha, name, mediaType: name.endsWith(".pdf") ? "application/pdf" : "image/jpeg", size: 284_160, width: name.endsWith(".pdf") ? null : 1600, height: name.endsWith(".pdf") ? null : 1067, focalPoint: null });
+  }
+  for (const seed of options.seed) {
+    const fields = copy(seed.fields);
+    const blob = blobOf(fields);
+    if (blob && fields["blob"]) fields["blob"] = blobField(blob);
+    const entry: ExtraEntry = {
+      id: seed.id,
+      type: seed.type,
+      localized: seed.localized,
+      fields: new Map(),
+      published: new Map(),
+      revision: new Map(),
+      versions: [],
+      createdAt: seed.createdAt ?? ago(60 * 24 * 20),
+      updatedAt: seed.updatedAt ?? ago(60 * 6),
+      publishedAt: seed.publishedAt === undefined ? ago(60 * 24 * 2) : seed.publishedAt,
+      deleted: false,
+    };
+    const k = keyOf("shared", seed.localized ? "en" : null);
+    entry.fields.set(k, copy(fields));
+    entry.published.set(k, copy(fields));
+    entry.revision.set(k, 2);
+    if (entry.publishedAt !== null) addVersion(entry, seed.localized ? "en" : null, "published", fields, null, null, null);
+    entries.set(seed.id, entry);
+  }
+
+  const fieldsOf = (entry: ExtraEntry, layer: string, locale: string | null): Fields | null => {
+    const k = keyOf(layer, locale);
+    return entry.fields.get(k) ?? (layer !== "shared" ? entry.fields.get(keyOf("shared", locale)) : undefined) ?? entry.published.get(keyOf("shared", locale)) ?? entry.published.get(k) ?? null;
+  };
+  const publishedOf = (entry: ExtraEntry, locale: string | null): Fields | null => entry.published.get(keyOf("shared", locale)) ?? entry.fields.get(keyOf("shared", locale)) ?? null;
+  const statusOf = (entry: ExtraEntry, layer: string, locale: string | null): "published" | "unpublished" | "changed" => {
+    if (entry.deleted) return "unpublished";
+    const live = publishedOf(entry, locale);
+    const draft = fieldsOf(entry, layer, locale);
+    if (draft === null) return "unpublished";
+    if (live === null) return "unpublished";
+    return fieldChanges(live, draft).length > 0 ? "changed" : "published";
+  };
+  const urlOf = (entry: ExtraEntry, fields: Fields): string | null => {
+    if (entry.type !== "article") return null;
+    const slug = typeof fields["slug"] === "string" ? fields["slug"] : "untitled";
+    return `/journal/${slug}`;
+  };
+  const viewOf = (entry: ExtraEntry, layer: string, locale: string | null): Row | null => {
+    const fields = fieldsOf(entry, layer, locale);
+    if (fields === null) return null;
+    const live = publishedOf(entry, locale);
+    const locales = entry.localized ? ["en", "nb"].filter((l) => fieldsOf(entry, layer, l) !== null || l === "en") : [];
+    return {
+      id: entry.id,
+      type: entry.type,
+      locale: entry.localized ? (locale ?? "en") : null,
+      sys: {
+        site: entry.localized ? options.site : null,
+        version: null,
+        revision: entry.revision.get(keyOf(layer, locale)) ?? 2,
+        status: statusOf(entry, layer, locale),
+        title: titleOf(entry, fields),
+        url: urlOf(entry, fields),
+        locales,
+        createdAt: entry.createdAt,
+        updatedAt: entry.updatedAt,
+        publishedAt: entry.publishedAt,
+        firstPublishedAt: entry.publishedAt,
+        parent: null,
+        leases: [],
+      },
+      fields: copy(fields),
+    };
+  };
+  const findRow = (entry: ExtraEntry, layer: string, locale: string | null): Row => {
+    const fields = fieldsOf(entry, layer, locale) ?? {};
+    const blob = blobOf(fields);
+    return {
+      id: entry.id,
+      type: entry.type,
+      locale: entry.localized ? (locale ?? "en") : null,
+      title: titleOf(entry, fields),
+      status: statusOf(entry, layer, locale),
+      site: entry.type === "author" ? null : entry.type === "article" ? options.site : null,
+      url: urlOf(entry, fields),
+      locales: entry.localized ? ["en", "nb"] : [],
+      parent: null,
+      updatedAt: entry.updatedAt,
+      lastEdit: { at: entry.updatedAt, by: actorJson },
+      leases: [],
+      ...(blob ? { asset: blobField(blob) } : {}),
+      ...(entry.deleted ? { deleted: true } : {}),
+    };
+  };
+  const entryLocale = (entry: ExtraEntry, requested: string | null): string | null => (entry.localized ? (requested === "nb" ? "nb" : "en") : null);
+
+  const publish = (entry: ExtraEntry, layer: string, locale: string | null, dryRun: boolean): Answer => {
+    const before = publishedOf(entry, locale);
+    const draft = fieldsOf(entry, layer, locale);
+    if (draft === null) return refused(404, "not_found", "variantNotFound", "The entry has nothing to publish in that language here.");
+    const changes = fieldChanges(before, draft);
+    if (dryRun) return ok({ entry: viewOf(entry, layer, locale), draft: null, changes, sideEffects: [], warnings: [], links: { preview: null, admin: null, live: null }, undo: null }, { "aronia-confirm-token": "ct_publish" });
+    entry.published.set(keyOf("shared", locale), copy(draft));
+    entry.fields.set(keyOf("shared", locale), copy(draft));
+    if (layer !== "shared") entry.fields.delete(keyOf(layer, locale));
+    const revision = (entry.revision.get(keyOf(layer, locale)) ?? 2) + 1;
+    entry.revision.set(keyOf("shared", locale), revision);
+    entry.updatedAt = now();
+    entry.publishedAt = now();
+    addVersion(entry, locale, "published", draft, null, null, layer === "shared" ? null : layer);
+    options.notify();
+    return ok({ entry: viewOf(entry, "shared", locale), draft: null, changes, sideEffects: [], warnings: [], links: { preview: null, admin: null, live: null }, undo: null });
+  };
+
+  const handler: SyncHandler = (call: Call): Answer | undefined => {
+    const url = new URL(call.path, "https://journal.example.com");
+    const path = url.pathname;
+    const q = url.searchParams;
+    const body = (call.body ?? {}) as Row;
+    const dry = q.get("dryRun") === "true";
+
+    // ---- Uploads ----
+    if (path === `${BASE}/uploads` && call.method === "POST") {
+      const name = call.file ?? "upload.jpg";
+      const mediaType = mediaTypeOf(name);
+      const sha = hashHex(`${name}|${++seq}|${Date.now()}`);
+      const info: BlobInfo = { sha256: sha, name, mediaType, size: 184_320, width: mediaType.startsWith("image/") ? 1600 : null, height: mediaType.startsWith("image/") ? 1067 : null, duration: null, createdAt: now() };
+      uploads.set(sha, info);
+      return { status: 201, body: { blob: info as unknown as Json, created: true } };
+    }
+    const uploadFile = new RegExp(`^${BASE}/uploads/([^/]+)/file$`).exec(path);
+    if (uploadFile && call.method === "GET") {
+      const sha = decodeURIComponent(uploadFile[1] ?? "");
+      const info = blobs.get(sha) ?? uploads.get(sha);
+      if (!info) return refused(404, "not_found", "blob", "No file has that fingerprint.");
+      const picture = svgOf(sha);
+      if (info.mediaType === "application/pdf") return ok("<html><body>Demonstration PDF</body></html>" as Json, { "content-type": "text/html" });
+      return ok((picture ?? svgOf("")) as Json, { "content-type": "image/svg+xml" });
+    }
+    const uploadGet = new RegExp(`^${BASE}/uploads/([^/]+)$`).exec(path);
+    if (uploadGet && call.method === "GET") {
+      const sha = decodeURIComponent(uploadGet[1] ?? "");
+      const info = blobs.get(sha) ?? uploads.get(sha);
+      return info ? ok(info as unknown as Json) : refused(404, "not_found", "blob", "No file has that fingerprint.");
+    }
+
+    // ---- Entry creation ----
+    if (path === `${BASE}/entries` && call.method === "POST") {
+      const type = typeof body["type"] === "string" ? body["type"] : "";
+      const localized = type === "article";
+      const locale = localized ? (typeof body["locale"] === "string" && body["locale"].length > 0 ? body["locale"] : "en") : null;
+      const id = `0195f3b0-0000-7000-8000-${(0xc000 + ++seq).toString(16).padStart(12, "0")}`;
+      const fields: Fields = copy(((body["fields"] as Row | undefined) ?? {}) as Fields);
+      const blob = blobOf(fields);
+      if (blob) {
+        const info = uploads.get(blob.sha256) ?? blobs.get(blob.sha256) ?? blob;
+        blobs.set(info.sha256, info);
+        fields["blob"] = blobField(info);
+      }
+      if (type === "image" && typeof fields["alt"] !== "string") fields["alt"] = "";
+      if (type === "document" && typeof fields["title"] !== "string") fields["title"] = "";
+      const entry: ExtraEntry = {
+        id,
+        type,
+        localized,
+        fields: new Map(),
+        published: new Map(),
+        revision: new Map(),
+        versions: [],
+        createdAt: now(),
+        updatedAt: now(),
+        publishedAt: null,
+        deleted: false,
+      };
+      const layer = layerOf(body["changeset"] ?? (body["target"] === "shared" ? null : body["changeset"]));
+      const k = keyOf(layer, locale);
+      entry.fields.set(k, fields);
+      entry.revision.set(k, 1);
+      entries.set(id, entry);
+      options.notify();
+      return {
+        status: 201,
+        body: {
+          entry: viewOf(entry, layer, locale),
+          target: { kind: layer === "shared" ? "shared" : "changeset" },
+          draft: { revision: 1, changedFields: Object.keys(fields), conflicts: [] },
+          changes: [],
+          sideEffects: [],
+          warnings: [],
+        },
+      };
+    }
+
+    // ---- Entries ----
+    const match = new RegExp(`^${BASE}/entries/([^/]+)(/.*)?$`).exec(path);
+    if (!match) return undefined;
+    const id = decodeURIComponent(match[1] ?? "");
+    const entry = entries.get(id);
+    if (!entry) return undefined;
+    const rest = match[2] ?? "";
+    const layer = layerOf(call.method === "GET" ? q.get("changeset") : body["changeset"]);
+    const locale = entryLocale(entry, typeof (call.method === "GET" ? q.get("locale") : body["locale"]) === "string" ? String(call.method === "GET" ? q.get("locale") : body["locale"]) : null);
+
+    if (rest === "" && call.method === "GET") {
+      const view = viewOf(entry, layer, locale);
+      return view ? ok(view) : refused(404, "not_found", "variantNotFound", "The entry has no variant in that language here.");
+    }
+    if (rest === "" && call.method === "PATCH") {
+      const before = fieldsOf(entry, layer, locale);
+      if (before === null) return refused(404, "not_found", "variantNotFound", "The entry has no variant in that language here.");
+      const patch = body as { set?: { [path: string]: JsonValue }; unset?: string[]; ops?: ListOp[] };
+      const changes: Change[] = [
+        ...Object.entries(patch.set ?? {}).map(([path, value]): Change => ({ kind: "set", path, value, base: undefined })),
+        ...(patch.unset ?? []).map((path): Change => ({ kind: "unset", path, value: null, base: undefined })),
+        ...(patch.ops ?? []).map((op): Change => ({ kind: "op", op })),
+      ];
+      const next = applyAsPatch(before as { [key: string]: JsonValue }, changes) as Fields;
+      const touched = [...new Set(changes.map((c) => (c.kind === "op" ? c.op.path : c.path).split(/[.[]/)[0] ?? ""))].filter((f) => f.length > 0);
+      if (!dry) {
+        entry.fields.set(keyOf(layer, locale), next);
+        entry.revision.set(keyOf(layer, locale), (entry.revision.get(keyOf(layer, locale)) ?? 2) + 1);
+        entry.updatedAt = now();
+        options.notify();
+      }
+      const view = viewOf(entry, layer, locale)!;
+      return ok({ entry: dry ? { ...view, fields: copy(next) } : view, draft: { revision: entry.revision.get(keyOf(layer, locale)) ?? 2, changedFields: fieldChanges(publishedOf(entry, locale), next).map((c) => c.path), conflicts: [] }, warnings: [] });
+    }
+    if (rest === "/publish" && call.method === "POST") return publish(entry, layer, locale, dry);
+    if (rest === "/discard" || rest === "/drafts/discard") {
+      const changes = fieldChanges(fieldsOf(entry, layer, locale), publishedOf(entry, locale));
+      if (dry) return ok({ entry: viewOf(entry, layer, locale), target: { kind: layer === "shared" ? "shared" : "changeset" }, discarded: [{ locale }], changes }, { "aronia-confirm-token": "ct_discard" });
+      entry.fields.delete(keyOf(layer, locale));
+      const view = viewOf(entry, layer, locale)!;
+      options.notify();
+      return ok({ entry: view, target: { kind: layer === "shared" ? "shared" : "changeset" }, discarded: [{ locale }], changes });
+    }
+    if (rest === "/leases") {
+      return ok({ entry: id, locale, changeset: layer === "shared" ? null : layer, held: true, lease: null, takenOver: false, renewAfter: 30 });
+    }
+    if (rest === "/leases/release") return ok({ released: true });
+    if (rest === "/references") return ok({ items: [], next: null });
+    if (rest === "/events") return ok({ items: [], next: null });
+    if (rest === "/versions" && call.method === "GET") {
+      return ok({ items: entry.versions.filter((v) => entry.localized ? v["locale"] === locale : true).map(versionItem), next: null });
+    }
+    const versionRestore = new RegExp(`^/versions/([^/]+)/restore$`).exec(rest);
+    if (versionRestore) {
+      const v = entry.versions.find((x) => x["id"] === versionRestore[1]);
+      if (!v) return refused(404, "not_found", "versionNotFound", "No version has that id.");
+      const fields = copy(v["fields"] as Fields);
+      const changes = fieldChanges(fieldsOf(entry, layer, locale), fields);
+      if (dry) return ok({ entry: viewOf(entry, layer, locale), target: { kind: layer === "shared" ? "shared" : "changeset" }, draft: { revision: 1, changedFields: changes.map((c) => c.path), conflicts: [] }, changes, sideEffects: [], unchanged: changes.length === 0, warnings: [] }, { "aronia-confirm-token": "ct_restore" });
+      entry.fields.set(keyOf(layer, locale), fields);
+      entry.revision.set(keyOf(layer, locale), (entry.revision.get(keyOf(layer, locale)) ?? 2) + 1);
+      entry.updatedAt = now();
+      options.notify();
+      return ok({ entry: viewOf(entry, layer, locale), target: { kind: layer === "shared" ? "shared" : "changeset" }, draft: { revision: entry.revision.get(keyOf(layer, locale)) ?? 2, changedFields: changes.map((c) => c.path), conflicts: [] }, changes, sideEffects: [], unchanged: changes.length === 0, warnings: [] });
+    }
+    const versionGet = new RegExp(`^/versions/([^/]+)$`).exec(rest);
+    if (versionGet && call.method === "GET") {
+      const v = entry.versions.find((x) => x["id"] === versionGet[1]);
+      return v ? ok({ entry: id, type: entry.type, version: versionItem(v), parent: null, fields: copy(v["fields"] as Fields) }) : refused(404, "not_found", "versionNotFound", "No version has that id.");
+    }
+    if (rest === "/checkpoints" && call.method === "POST") {
+      const fields = fieldsOf(entry, layer, locale);
+      if (fields === null) return refused(404, "not_found", "variantNotFound", "The entry has no variant in that language here.");
+      const v = addVersion(entry, locale, "checkpoint", fields, "manual", typeof body["note"] === "string" && body["note"].length > 0 ? body["note"] : null, layer === "shared" ? null : layer);
+      return { status: 201, body: { entry: id, target: { kind: layer === "shared" ? "shared" : "changeset" }, versions: [versionItem(v)] } };
+    }
+    if (rest === "/diff" && call.method === "GET") {
+      const from = q.get("from") ?? "published";
+      const to = q.get("to") ?? "draft";
+      const before = from === "published" ? publishedOf(entry, locale) : fieldsOf(entry, layer, locale);
+      const after = to === "published" ? publishedOf(entry, locale) : fieldsOf(entry, layer, locale);
+      return ok({ entry: id, type: entry.type, from, to, parts: [{ locale, before: before !== null, after: after !== null, changes: fieldChanges(before, after) }] });
+    }
+    return undefined;
+  };
+
+  return {
+    handler,
+    has: (id) => entries.has(id),
+    rows: (layer = "shared") => [...entries.values()].filter((e) => !e.deleted).map((e) => {
+      const locale = e.localized ? "en" : null;
+      return findRow(e, layer, locale);
+    }),
+  };
+}

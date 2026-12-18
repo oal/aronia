@@ -1,5 +1,6 @@
 // The demonstration's library world (demo/scenes.ts): the website's docs frame it live, so what a scene shows first works.
 import { describe, expect, it } from "vitest";
+import { demoHost } from "../demo/host.js";
 import { libraryWorld, sceneOf } from "../demo/scenes.js";
 import type { Handler, Json } from "../testing/fakeHost.js";
 import { assetIds, changesetRecords, changesets, ids } from "../testing/fixtures.js";
@@ -11,6 +12,12 @@ async function ask(host: Handler, method: string, path: string, body: Json = nul
   const answer = await host({ method, path: `${BASE}${path}`, body, authorization: null, idempotencyKey: null, file: null, confirmToken: null });
   expect(answer?.status, `${method} ${path}`).toBe(200);
   return answer!.body as Body;
+}
+
+async function send(host: Handler, method: string, path: string, body: Json = null): Promise<{ status: number; body: Body }> {
+  const answer = await host({ method, path: `${BASE}${path}`, body, authorization: null, idempotencyKey: null, file: null, confirmToken: null });
+  expect(answer?.status, `${method} ${path}`).toBeDefined();
+  return { status: answer!.status, body: answer!.body as Body };
 }
 
 describe("the demonstration's scenes", () => {
@@ -61,5 +68,73 @@ describe("the demonstration's scenes", () => {
 
   it("names the section a grant is limited to", async () => {
     expect(((await ask(libraryWorld(), "GET", `/entries/${ids.news}`))["sys"] as Body)["title"]).toBe("News");
+  });
+
+  it("answers every section, in the journal world too", async () => {
+    const host = demoHost().handler;
+    const access = await ask(host, "GET", "/access");
+    expect(access["preferences"]).toEqual({ language: null });
+    expect(access["permissions"]).toEqual(expect.arrayContaining(["users.manage", "roles.manage", "webhooks.manage", "jobs.run", "handlers.manage"]));
+    expect((await ask(host, "GET", "/users"))["items"]).toHaveLength(4);
+    expect((await ask(host, "GET", "/roles"))["items"]).toHaveLength(4);
+    expect(((await ask(host, "GET", "/passkeys"))["items"] as Body[]).length).toBe(2);
+    expect(((await ask(host, "GET", "/connections"))["items"] as Body[]).length).toBe(2);
+    expect(((await ask(host, "GET", "/entries?type=image"))["items"] as Body[]).length).toBe(3);
+    expect(((await ask(host, "GET", "/webhooks"))["items"] as Body[]).length).toBe(4);
+    expect(((await ask(host, "GET", "/jobs"))["items"] as Body[]).length).toBe(3);
+    expect(((await ask(host, "GET", "/handlers"))["items"] as Body[]).length).toBe(3);
+  });
+
+  it("keeps the journal world's people, settings and assets in memory", async () => {
+    const host = demoHost().handler;
+    expect((await send(host, "POST", "/users", { email: "solveig@example.com", name: "Solveig Strand", roles: ["author"] })).status).toBe(201);
+    expect(((await ask(host, "GET", "/users"))["items"] as Body[]).some((u) => u["email"] === "solveig@example.com")).toBe(true);
+    await ask(host, "PUT", "/users/me/preferences", { language: "nb" });
+    expect((await ask(host, "GET", "/access"))["preferences"]).toEqual({ language: "nb" });
+    const passkeys = (await ask(host, "GET", "/passkeys"))["items"] as Body[];
+    const removed = await ask(host, "POST", `/passkeys/${String(passkeys[0]?.["id"])}/delete`, {});
+    expect((removed["items"] as Body[]).length).toBe(1);
+    const images = (await ask(host, "GET", "/entries?type=image"))["items"] as Body[];
+    const asset = await ask(host, "GET", `/entries/${String(images[0]?.["id"])}`);
+    const alt = (asset["fields"] as Body)["alt"] as string;
+    const saved = await ask(host, "PATCH", `/entries/${asset["id"] as string}`, { set: { alt: `${alt} (edited)` } });
+    expect((((saved["entry"] as Body)["fields"] as Body)["alt"] as string).endsWith("(edited)")).toBe(true);
+  });
+
+  it("answers Settings, entries, uploads, a new changeset and a move in the library world", async () => {
+    const host = libraryWorld();
+    expect(((await ask(host, "GET", "/passkeys"))["items"] as Body[]).length).toBe(2);
+    expect(((await ask(host, "GET", "/connections"))["items"] as Body[]).length).toBe(3);
+    const about = await ask(host, "GET", `/entries/${ids.about}`);
+    expect((about["sys"] as Body)["title"]).toBe("About us");
+    const saved = await ask(host, "PATCH", `/entries/${ids.about}`, { locale: "en", set: { title: "About the library" } });
+    expect(((saved["entry"] as Body)["fields"] as Body)["title"]).toBe("About the library");
+    const kept = await ask(host, "GET", `/entries/${ids.about}?locale=en`);
+    expect((kept["fields"] as Body)["title"]).toBe("About the library");
+
+    const created = (await send(host, "POST", "/changesets", { title: "Winter series" })).body;
+    expect(created["state"]).toBe("open");
+    expect((await ask(host, "GET", `/changesets/${created["id"] as string}`))["title"]).toBe("Winter series");
+
+    const moved = await ask(host, "POST", `/entries/${ids.contact}/move`, { parent: ids.gardenTalk });
+    expect((moved["entry"] as Body)["id"]).toBe(ids.contact);
+    const children = await ask(host, "GET", `/sites/main/tree?root=${ids.gardenTalk}`);
+    expect((children["items"] as Body[]).map((i) => i["id"])).toContain(ids.contact);
+
+    const upload = await host({ method: "POST", path: `${BASE}/uploads`, body: null, authorization: null, idempotencyKey: null, file: "harbour.png", confirmToken: null });
+    expect(upload?.status).toBe(201);
+    const blob = (upload!.body as Body)["blob"] as Body;
+    const made = await host({
+      method: "POST",
+      path: `${BASE}/entries`,
+      body: { type: "image", target: "shared", fields: { blob: { sha256: blob["sha256"] as string, name: "harbour.png" } } },
+      authorization: null,
+      idempotencyKey: null,
+      file: null,
+      confirmToken: null,
+    });
+    expect(made?.status).toBe(201);
+    const assets = await ask(host, "GET", "/entries?type=image&type=document");
+    expect((assets["items"] as Body[]).some((a) => (a["asset"] as Body | undefined)?.["name"] === "harbour.png")).toBe(true);
   });
 });
