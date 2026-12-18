@@ -295,6 +295,12 @@ public sealed record DocumentStub(string? SiteId, string Locale, string? Title, 
 /// <summary>A referenced entry as a read finds it: its type, and its published document in the first live locale of a fallback chain.</summary>
 public sealed record ReferencedRow(Guid Id, string Type, string? Locale, string? DocumentJson)
 {
+    /// <summary>
+    /// Whether <see cref="DocumentJson"/> is the whole document. Otherwise it is cut to what a stub shows:
+    /// <c>sys.title</c>, <c>sys.url</c>, and the fields <c>blob</c> and <c>alt</c> (an asset's), each null where the document has none.
+    /// </summary>
+    public bool Whole { get; init; } = true;
+
     /// <summary>The entry's current canonical URL in the document's site and locale (anchored routes included), when it has one.</summary>
     public string? Url { get; init; }
 

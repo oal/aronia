@@ -54,13 +54,16 @@ public sealed class OperationContext
     /// <summary>
     /// Runs another operation's handler as a step of this one (a plan's delete, a sync's restore): while it runs, grant limits
     /// ask what that operation asks where each entry is (<see cref="LimitPermissionsOf"/> of its descriptor and input),
-    /// not what the outer operation declared (docs/spec/09-security.md#grant-limits-m21).
+    /// not what the outer operation declared (docs/spec/09-security.md#grant-limits-m21). The step's result names the entry
+    /// it wrote and says what happened to it; its view of the entry is empty (<see cref="InStep"/>).
     /// </summary>
     internal async ValueTask<TResult> StepAsync<TInput, TResult>(IOperationHandler<TInput, TResult> handler, TInput input, CancellationToken ct)
         where TInput : IOperation<TResult>
     {
         ArgumentNullException.ThrowIfNull(handler);
         var outer = LimitPermissions;
+        var inStep = InStep;
+        InStep = true;
         LimitPermissions = LimitPermissionsOf(CoreByInput.Value[typeof(TInput)], input);
         try
         {
@@ -69,8 +72,15 @@ public sealed class OperationContext
         finally
         {
             LimitPermissions = outer;
+            InStep = inStep;
         }
     }
+
+    /// <summary>
+    /// Whether another operation's handler is running as a step of this one (<see cref="StepAsync"/>): whoever runs it reads
+    /// what it did, never the entry's view, which <see cref="Entries.EntryLoader.BuildViewAsync"/> then leaves empty.
+    /// </summary>
+    internal bool InStep { get; private set; }
 
     /// <summary>Entries whose place grant limits were checked up front (a create, by its parent): their draft writes in this operation aren't asked again.</summary>
     internal HashSet<Guid> LimitChecked { get; } = [];

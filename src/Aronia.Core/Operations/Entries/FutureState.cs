@@ -460,7 +460,7 @@ internal sealed class FutureState
             }
             return null;
         }
-        var rows = await _ctx.Content.GetReferencedAsync(site.Id, chain, [entryId], ct).ConfigureAwait(false);
+        var rows = await _ctx.Content.GetReferencedAsync(site.Id, chain, [entryId], null, ct).ConfigureAwait(false);
         return rows.FirstOrDefault()?.DocumentJson is { } json && JsonNode.Parse(json)?["fields"]?[field] is { } value ? value.DeepClone() : null;
     }
 

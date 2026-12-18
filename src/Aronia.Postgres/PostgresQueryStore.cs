@@ -205,7 +205,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             ct, Sql.Uuid(entryId), Sql.Text(siteId), Sql.TextArray(locales), Sql.Bool(includeSelf)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(ReadSource source, string siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids,
-        ReadLocaleUrls? urls, CancellationToken ct)
+        IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls, CancellationToken ct)
     {
         if (ids.Count == 0)
         {
@@ -213,7 +213,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         }
         return await ListAsync(source is PublishedSource ? Referenced.Sql : Referenced.SqlFor(source), Referenced.Map, ct,
             Sql.UuidArray(ids), Sql.Text(siteId), Sql.TextArray(locales), Sql.Text(urls?.Locale), urls is null ? Sql.NullTextArray() : Sql.TextArray(urls.Chain),
-            urls?.Visibilities is { } seen ? Sql.TextArray(seen) : Sql.NullTextArray()).ConfigureAwait(false);
+            urls?.Visibilities is { } seen ? Sql.TextArray(seen) : Sql.NullTextArray(), whole is null ? Sql.NullUuidArray() : Sql.UuidArray(whole)).ConfigureAwait(false);
     }
 
     public async ValueTask<IReadOnlyList<LocaleUrlRow>> GetUrlsInLocaleAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, ReadLocaleUrls urls,

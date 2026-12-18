@@ -86,12 +86,17 @@ internal static class Referenced
     // document: a route below an anchor moves with the anchor without rewriting the documents below it. With $4 (the
     // locale read in, on a site with a host per locale; $5 its fallback chain, $6 the visibilities the reader sees) the
     // URL is the reading locale's when the document is another locale's and the reader sees what that URL serves
-    // (RouteSql.InLocale); else the URL is the document's, in its locale.
+    // (RouteSql.InLocale); else the URL is the document's, in its locale. The documents of $7 (null for all) come whole, the
+    // others cut to what a stub shows (ReferencedRow.Whole).
     public static string SqlFor(Aronia.Query.ReadSource source) => $"""
-        SELECT e.id, e.type, d.locale, d.doc::text, coalesce(l.path, u.path),
+        SELECT e.id, e.type, d.locale,
+               CASE WHEN d.locale IS NULL THEN NULL WHEN $7::uuid[] IS NULL OR e.id = ANY($7::uuid[]) THEN d.doc::text
+                    ELSE jsonb_build_object('sys', jsonb_build_object('title', d.doc -> 'sys' -> 'title', 'url', d.doc -> 'sys' -> 'url'),
+                                            'fields', jsonb_build_object('blob', d.doc -> 'fields' -> 'blob', 'alt', d.doc -> 'fields' -> 'alt'))::text END,
+               coalesce(l.path, u.path),
                CASE WHEN l.path IS NOT NULL THEN l.anchor_route_id ELSE u.anchor_route_id END,
                d.visibility, d.site_id, e.site_id, CASE WHEN l.path IS NULL THEN d.locale ELSE $4::text END,
-               l.path IS NOT NULL, l.visibility
+               l.path IS NOT NULL, l.visibility, $7::uuid[] IS NULL OR e.id = ANY($7::uuid[])
         FROM unnest($1::uuid[]) AS ids(id)
         JOIN entries e ON e.id = ids.id
         LEFT JOIN LATERAL (
@@ -116,7 +121,7 @@ internal static class Referenced
         new(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetText(3))
         {
             Url = r.GetText(4), AnchorRouteId = r.GetUuid(5), Visibility = r.GetText(6) ?? "public", SiteId = r.GetText(7), EntrySiteId = r.GetText(8),
-            UrlLocale = r.GetText(9), UrlInReadLocale = !r.IsDBNull(10) && r.GetBoolean(10), UrlVisibility = r.GetText(11),
+            UrlLocale = r.GetText(9), UrlInReadLocale = !r.IsDBNull(10) && r.GetBoolean(10), UrlVisibility = r.GetText(11), Whole = r.GetBoolean(12),
         };
 }
 

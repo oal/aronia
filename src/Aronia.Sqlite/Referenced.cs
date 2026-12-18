@@ -59,8 +59,10 @@ internal static class RouteSql
 /// </summary>
 internal static class Referenced
 {
-    public static IReadOnlyList<ReferencedRow> Read(SqliteDb db, ReadSource source, string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, ReadLocaleUrls? urls)
+    public static IReadOnlyList<ReferencedRow> Read(SqliteDb db, ReadSource source, string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids,
+        IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls)
     {
+        var wanted = whole?.ToHashSet();
         var result = new List<ReferencedRow>(ids.Count);
         foreach (var id in ids)
         {
@@ -69,10 +71,11 @@ internal static class Referenced
             {
                 continue;
             }
-            var document = Document(db, source, id, siteId, locales);
+            var all = wanted is null || wanted.Contains(id);
+            var document = Document(db, source, id, siteId, locales, all);
             if (document is not { } d)
             {
-                result.Add(new ReferencedRow(id, entries[0].Type, null, null) { EntrySiteId = entries[0].Site });
+                result.Add(new ReferencedRow(id, entries[0].Type, null, null) { EntrySiteId = entries[0].Site, Whole = all });
                 continue;
             }
             var own = d.Site is null ? null : RouteSql.Serving(db, source, id, d.Site, d.Locale, d.Locale);
@@ -81,18 +84,24 @@ internal static class Referenced
             {
                 Url = local?.Path ?? own?.Path, AnchorRouteId = local is null ? own?.Anchor : local.AnchorRouteId, Visibility = d.Visibility,
                 SiteId = d.Site, EntrySiteId = entries[0].Site, UrlLocale = local is null ? d.Locale : urls!.Locale,
-                UrlInReadLocale = local is not null, UrlVisibility = local?.Visibility,
+                UrlInReadLocale = local is not null, UrlVisibility = local?.Visibility, Whole = all,
             });
         }
         return result;
     }
 
-    /// <summary>An entry's document in the first of the locales that has one, in the site or shared.</summary>
-    private static (string Locale, string Json, string? Site, string Visibility)? Document(SqliteDb db, ReadSource source, Guid id, string? siteId, IReadOnlyList<string> locales)
+    /// <summary>What a stub shows of a document (<see cref="ReferencedRow.Whole"/>), read in the database: the rest never becomes a string.</summary>
+    private const string Cut = """
+        json_object('sys', json_object('title', d.doc -> '$.sys.title', 'url', d.doc -> '$.sys.url'),
+                    'fields', json_object('blob', d.doc -> '$.fields.blob', 'alt', d.doc -> '$.fields.alt'))
+        """;
+
+    /// <summary>An entry's document in the first of the locales that has one, in the site or shared: whole, or cut to what a stub shows.</summary>
+    private static (string Locale, string Json, string? Site, string Visibility)? Document(SqliteDb db, ReadSource source, Guid id, string? siteId, IReadOnlyList<string> locales, bool whole)
     {
         var rows = db.List(
             $"""
-            SELECT d.locale, d.doc, d.site_id, d.visibility FROM {PreviewStack.Documents(source)} d JOIN json_each($3) chain ON chain.value = d.locale
+            SELECT d.locale, {(whole ? "d.doc" : Cut)}, d.site_id, d.visibility FROM {PreviewStack.Documents(source)} d JOIN json_each($3) chain ON chain.value = d.locale
             WHERE d.entry_id = $1 AND ($2 IS NULL OR d.site_id = $2 OR d.site_id IS NULL)
             ORDER BY chain.key, d.site_id NULLS LAST LIMIT 1
             """,

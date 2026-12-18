@@ -91,6 +91,9 @@ public sealed record ReferencedEntry(Guid Id, string Type, string? Title, string
     /// it as <c>sys.locale</c>, so its fields can be addressed in its own entry. Null for one that isn't live.
     /// </summary>
     public string? Locale { get; init; }
+
+    /// <summary>Whether <see cref="Fields"/> are all the entry's, not only an asset stub's (<see cref="Storage.ReferencedRow.Whole"/>).</summary>
+    public bool Whole { get; init; } = true;
 }
 
 /// <summary>How references are returned.</summary>
@@ -103,6 +106,9 @@ public sealed record ExpandOptions(bool DropNotLive, Media.IAssetUrls? Assets = 
 {
     /// <summary>Signs restricted assets' stub URLs (M20-C); null leaves them plain (a preview, or no assets served).</summary>
     public Media.RestrictedAssetSigner? RestrictedAssets { get; init; }
+
+    /// <summary>The fields whose targets the caller returns as entries, not stubs: their documents are loaded whole. Null for none.</summary>
+    public Func<FieldSchema, bool>? Whole { get; init; }
 }
 
 /// <summary>
@@ -117,7 +123,11 @@ public static class ReferenceExpander
 {
     private const int MaxRounds = ValueNormalizer.MaxComponentDepth + 1;
 
-    public delegate ValueTask<IReadOnlyDictionary<Guid, ReferencedEntry>> Loader(IReadOnlyCollection<Guid> ids, CancellationToken ct);
+    /// <summary>
+    /// Loads the entries references point at: those in <paramref name="whole"/> (some of <paramref name="ids"/>) with all
+    /// their fields, for shared components and what the caller expands; of the others only what a stub shows is needed.
+    /// </summary>
+    public delegate ValueTask<IReadOnlyDictionary<Guid, ReferencedEntry>> Loader(IReadOnlyCollection<Guid> ids, IReadOnlyCollection<Guid> whole, CancellationToken ct);
 
     /// <summary>Expands every reference in <paramref name="values"/> in place.</summary>
     public static ValueTask ExpandAsync(ContentSchema schema, IFieldSet set, JsonObject values, Loader load, ExpandOptions options, CancellationToken ct) =>
@@ -133,10 +143,23 @@ public static class ReferenceExpander
         var known = new Dictionary<Guid, ReferencedEntry>();
         for (var round = 0; round < MaxRounds; round++)
         {
-            var wanted = targets.SelectMany(t => Unexpanded(schema, t.Set, t.Values)).Where(id => !known.ContainsKey(id)).ToHashSet();
+            var wanted = new HashSet<Guid>();
+            var whole = new HashSet<Guid>();
+            foreach (var (id, all) in targets.SelectMany(t => Unexpanded(schema, t.Set, t.Values, options.Whole)))
+            {
+                // An entry a stub named in an earlier round is loaded again when a component needs its fields.
+                if (!known.TryGetValue(id, out var have) || (all && !have.Whole))
+                {
+                    wanted.Add(id);
+                    if (all)
+                    {
+                        whole.Add(id);
+                    }
+                }
+            }
             if (wanted.Count > 0)
             {
-                var loaded = await load(wanted, ct).ConfigureAwait(false);
+                var loaded = await load(wanted, whole, ct).ConfigureAwait(false);
                 foreach (var id in wanted)
                 {
                     // An id storage doesn't know is returned as an unresolvable reference, never left in stored form.
@@ -155,50 +178,51 @@ public static class ReferenceExpander
         }
     }
 
-    /// <summary>The ids of references not yet expanded.</summary>
-    private static IEnumerable<Guid> Unexpanded(ContentSchema schema, IFieldSet set, JsonObject values)
+    /// <summary>The ids of references not yet expanded, and whether the whole entry is needed (a shared component, a field the caller expands).</summary>
+    private static IEnumerable<(Guid Id, bool Whole)> Unexpanded(ContentSchema schema, IFieldSet set, JsonObject values, Func<FieldSchema, bool>? expanded)
     {
         foreach (var site in ValueWalker.Fields(schema, set, values))
         {
+            var whole = expanded?.Invoke(site.Field) == true;
             switch (site.Field.Kind)
             {
                 case FieldKind.Ref or FieldKind.Asset when IsStored(site.Value):
-                    yield return Id(site.Value!);
+                    yield return (Id(site.Value!), whole);
                     break;
                 case FieldKind.Refs when site.Value is JsonArray items:
                     foreach (var item in items.Where(IsStored))
                     {
-                        yield return Id(item!);
+                        yield return (Id(item!), whole);
                     }
                     break;
                 case FieldKind.Link when site.Value is JsonObject { } link && (string?)link["kind"] == "internal" && IsStored(link["ref"]):
-                    yield return Id(link["ref"]!);
+                    yield return (Id(link["ref"]!), whole);
                     break;
                 case FieldKind.RichText when site.Value is JsonObject doc:
                     foreach (var (node, _) in ValueWalker.RichTextLinks(doc, ""))
                     {
                         if (IsStored(node))
                         {
-                            yield return Id(node);
+                            yield return (Id(node), false);
                         }
                     }
                     foreach (var (attrs, _, _) in ValueWalker.RichTextComponents(doc, ""))
                     {
                         if (attrs["ref"] is JsonValue sharedNode && !attrs.ContainsKey("sys"))
                         {
-                            yield return Guid.Parse(sharedNode.GetValue<string>());
+                            yield return (Guid.Parse(sharedNode.GetValue<string>()), true);
                         }
                     }
                     break;
                 case FieldKind.Component when site.Value is JsonObject item && item["ref"] is JsonValue shared:
-                    yield return Guid.Parse(shared.GetValue<string>());
+                    yield return (Guid.Parse(shared.GetValue<string>()), true);
                     break;
                 case FieldKind.Components when site.Value is JsonArray items:
                     foreach (var item in items.OfType<JsonObject>())
                     {
                         if (item["ref"] is JsonValue sharedItem)
                         {
-                            yield return Guid.Parse(sharedItem.GetValue<string>());
+                            yield return (Guid.Parse(sharedItem.GetValue<string>()), true);
                         }
                     }
                     break;
@@ -209,6 +233,8 @@ public static class ReferenceExpander
     /// <summary>Replaces what can be replaced with what is known. Returns whether anything changed.</summary>
     private static bool Replace(ContentSchema schema, IFieldSet set, JsonObject values, Dictionary<Guid, ReferencedEntry> known, ExpandOptions options)
     {
+        // A shared component waits for a round that loads all its fields: a stub may have named its entry before.
+        bool Waits(JsonValue shared) => !known.TryGetValue(Guid.Parse(shared.GetValue<string>()), out var entry) || !entry.Whole;
         var changed = false;
         foreach (var site in ValueWalker.Fields(schema, set, values))
         {
@@ -275,7 +301,7 @@ public static class ReferenceExpander
                         for (var i = blocks.Count - 1; i >= 0; i--)
                         {
                             if (blocks[i] is JsonObject { } block && (string?)block["type"] == "component" && block["attrs"] is JsonObject attrs &&
-                                attrs["ref"] is JsonValue sharedNode && !attrs.ContainsKey("sys") && known.TryGetValue(Guid.Parse(sharedNode.GetValue<string>()), out var component))
+                                attrs["ref"] is JsonValue sharedNode && !attrs.ContainsKey("sys") && known.TryGetValue(Guid.Parse(sharedNode.GetValue<string>()), out var component) && component.Whole)
                             {
                                 if (!component.Live && options.DropNotLive)
                                 {
@@ -293,7 +319,7 @@ public static class ReferenceExpander
                     }
                     break;
                 case FieldKind.Component when site.Value is JsonObject item && NeedsExpansion(item):
-                    if (item["ref"] is JsonValue waiting && !known.ContainsKey(Guid.Parse(waiting.GetValue<string>())))
+                    if (item["ref"] is JsonValue waiting && Waits(waiting))
                     {
                         break;
                     }
@@ -309,7 +335,7 @@ public static class ReferenceExpander
                         {
                             result.Add(item.DeepClone());
                         }
-                        else if (item["ref"] is JsonValue pending && !known.ContainsKey(Guid.Parse(pending.GetValue<string>())))
+                        else if (item["ref"] is JsonValue pending && Waits(pending))
                         {
                             result.Add(item.DeepClone());
                         }

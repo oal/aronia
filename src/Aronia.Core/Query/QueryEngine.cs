@@ -121,9 +121,11 @@ public sealed class QueryCache
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Chain, Guid Id), ReferencedRow> _referenced = new();
 
-    internal bool TryGet(string chain, Guid id, out ReferencedRow row) => _referenced.TryGetValue((chain, id), out row!);
+    /// <summary>The row loaded for an entry; with <paramref name="whole"/> only one with its whole document.</summary>
+    internal bool TryGet(string chain, Guid id, bool whole, out ReferencedRow row) => _referenced.TryGetValue((chain, id), out row!) && (row.Whole || !whole);
 
-    internal void Add(string chain, ReferencedRow row) => _referenced[(chain, row.Id)] = row;
+    /// <summary>Keeps a row; one cut to what a stub shows never takes a whole one's place.</summary>
+    internal void Add(string chain, ReferencedRow row) => _referenced.AddOrUpdate((chain, row.Id), row, (_, kept) => kept.Whole && !row.Whole ? kept : row);
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Site, StackSource Stack), Lazy<Task<StackOverlay>>> _overlays = new();
 
@@ -430,7 +432,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
         var site = scope.Site;
         var requested = Locale(site, locale);
-        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, site.FallbackChain(requested), [id], null, ct).ConfigureAwait(false);
+        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, site.FallbackChain(requested), [id], null, null, ct).ConfigureAwait(false);
         var row = rows.FirstOrDefault();
         if (row is { DocumentJson: not null, Locale: not null } && !scope.Reader.Sees(row.Visibility) && scope.Schema.FindType(row.Type) is not null)
         {
@@ -951,7 +953,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         List<string> tags, List<string> miss, CancellationToken ct)
     {
         var site = scope.Site;
-        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, [route.Locale], [route.EntryId], null, ct).ConfigureAwait(false);
+        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, [route.Locale], [route.EntryId], null, null, ct).ConfigureAwait(false);
         var row = rows.FirstOrDefault();
         if (row is { DocumentJson: not null } && scope.View!.IsOlder && scope.Reader.Sees(row.Visibility) && scope.Schema.FindType(row.Type) is null)
         {

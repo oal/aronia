@@ -614,9 +614,11 @@ public interface IContentStore
 
     /// <summary>
     /// For each id, the published document in the first locale of <paramref name="locales"/> that has one, in the site
-    /// (or shared); entries without one come back with a null document.
+    /// (or shared); entries without one come back with a null document. The documents of <paramref name="whole"/> (null for
+    /// every id) come whole, the others cut to what a stub shows (<see cref="ReferencedRow.Whole"/>).
     /// </summary>
-    ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+    ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, IReadOnlyCollection<Guid>? whole,
+        CancellationToken cancellationToken);
 
     /// <summary>Whether a live entry of a type, other than those in <paramref name="except"/>, has a field value in a site and locale (for <c>[Unique]</c>).</summary>
     ValueTask<Guid?> FindLiveDuplicateAsync(string type, string? siteId, string locale, string field, string valueJson, IReadOnlyCollection<Guid> except, CancellationToken cancellationToken);
@@ -1109,10 +1111,12 @@ public interface IQueryStore
     /// For each id, the entry's type and site and its document in the first locale of <paramref name="locales"/> that has
     /// one, in the site or shared: what reference stubs and shared components are expanded from. With
     /// <paramref name="urls"/> (the locale read in, on a site with a host per locale), a document from another locale
-    /// takes that locale's URL (<see cref="GetUrlsInLocaleAsync"/>) when it has one the reader may see.
+    /// takes that locale's URL (<see cref="GetUrlsInLocaleAsync"/>) when it has one the reader may see. The documents of
+    /// <paramref name="whole"/> (null for every id) come whole, the others cut to what a stub shows (<see cref="ReferencedRow.Whole"/>):
+    /// a menu of fifty links doesn't read fifty pages.
     /// </summary>
     ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(Query.ReadSource source, string siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids,
-        ReadLocaleUrls? urls, CancellationToken cancellationToken);
+        IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls, CancellationToken cancellationToken);
 
     /// <summary>
     /// Pages' URLs on a locale's host (a site with a host per locale), for entries read from another locale's document:

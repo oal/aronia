@@ -85,6 +85,47 @@ public sealed class Selection
     private int? _depth;
 
     /// <summary>
+    /// The keys of every reference field this selection expands, inside plain objects and components too, but not inside what
+    /// they expand to: a field's <see cref="FieldSelection.Expand"/> isn't followed. GraphQL's selections put a field's
+    /// sub-selection in its <see cref="FieldSelection.Nested"/> too, so for them the keys selected inside what a field expands
+    /// to are here as well; that loads more entries whole than needed, never fewer. Walks a part the selection repeats once
+    /// (forty component types in each other are millions of places).
+    /// </summary>
+    internal IReadOnlySet<string> Expanded => _expanded ??= CollectExpanded();
+
+    private IReadOnlySet<string>? _expanded;
+
+    private HashSet<string> CollectExpanded()
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        var seen = new HashSet<Selection>(ReferenceEqualityComparer.Instance);
+        var waiting = new Stack<Selection>([this]);
+        while (waiting.TryPop(out var selection))
+        {
+            if (selection.Depth == 0 || !seen.Add(selection))
+            {
+                continue;
+            }
+            foreach (var (key, field) in selection.Fields)
+            {
+                if (field.Expand is not null)
+                {
+                    keys.Add(key);
+                }
+                if (field.Nested is { } nested)
+                {
+                    waiting.Push(nested);
+                }
+            }
+            foreach (var fragment in selection.Fragments.Values)
+            {
+                waiting.Push(fragment);
+            }
+        }
+        return keys;
+    }
+
+    /// <summary>
     /// What checking this selection came to, for one that is read with again and again (the includes a front end's
     /// templates declare); null for a request's own, which is checked once.
     /// </summary>

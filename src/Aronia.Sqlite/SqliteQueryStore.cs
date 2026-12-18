@@ -204,8 +204,8 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
         }, ct);
 
     public ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(ReadSource source, string siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids,
-        ReadLocaleUrls? urls, CancellationToken ct) =>
-        ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<ReferencedRow>>([]) : ReadAsync(source, db => Referenced.Read(db, source, siteId, locales, ids, urls), ct);
+        IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls, CancellationToken ct) =>
+        ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<ReferencedRow>>([]) : ReadAsync(source, db => Referenced.Read(db, source, siteId, locales, ids, whole, urls), ct);
 
     public ValueTask<IReadOnlyList<LocaleUrlRow>> GetUrlsInLocaleAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, ReadLocaleUrls urls, CancellationToken ct) =>
         ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<LocaleUrlRow>>([])

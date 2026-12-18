@@ -84,7 +84,24 @@ runs from after it only roughly.
 - **Work allocates far more than its content.** A seed that changes nothing allocates 510 MB, a page of the site 12 MB, an autosave 8 to 10 MB. Live
   objects after all the work are 11 to 23 MB.
 - **What a page links to decides the cost.** With `--size large` the pages worked on are short and link to nothing: resolving one allocates 0.09 MB
-  instead of 2.8, an autosave 0.4 MB instead of 10. Loading the entries something refers to (`GetReferencedAsync`) reads their whole documents, for a
-  title and an address. (So the two sizes' page and editing numbers aren't comparable with each other.)
+  instead of 2.8, an autosave 0.4 MB instead of 10. Loading the entries something refers to (`GetReferencedAsync`) read their whole documents, for a
+  title and an address; since #183 it reads what a stub shows unless the entry's fields are returned (below). (So the two sizes' page and editing numbers aren't comparable with each other.)
 - **An empty host is small.** It needs under 60 MB on SQLite, and up to 1 % of a core.
 - **Postgres' memory follows its connections.** It reached 288 MB with 16. With the default of 65, 16 readers at once had it killed for memory at 384 MB.
+
+## Since the baseline
+
+**Referenced entries as stubs show them (#183).** Storage cuts a referenced entry's document to its title, address and (an asset's) file and alternative
+text, unless its fields are returned (a shared component's, a reference the selection expands), and a plan's steps no longer build a view of each
+entry. Measured against the same base (`8f7c29f9`, main with the harness), allocations:
+
+| | `tiny` | `small` | `vps` |
+|---|---|---|---|
+| Seed, nothing changed | 513 → 320 MB | 512 → 320 MB | 512 → 324 MB |
+| Autosave | 10.1 → 8.1 MB | 10.2 → 8.2 MB | 7.7 → 5.6 MB |
+| A page of the site | 12.4 → 3.5 MB | 12.3 → 3.6 MB | 12.4 → 3.2 MB |
+| 1 000 pages, 16 at once | 12.4 → 3.4 GB | 12.2 → 3.5 GB | 12.4 → 3.2 GB |
+| The host at most | 242 → 204 MB | 322 → 201 MB | 368 → 284 MB |
+
+`tiny` finished all three rounds. The seed that changes nothing still costs 320 MB and 1 350 statements: plans read and compare entry by entry.
+
