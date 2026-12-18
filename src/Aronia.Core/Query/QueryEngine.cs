@@ -813,6 +813,20 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route, $"Nothing is published at '{requested}'.").Problem, miss);
         }
         var match = await FindAsync(scope, locale, path, now, ct).ConfigureAwait(false);
+        if (match is null && requestedLocale is null && site.PathsNameLocale)
+        {
+            // A path that was another locale's before the site's default locale or URL strategy changed: its redirects stay
+            // that locale's (and lead to its URLs) while nothing of the path's own locale is there.
+            foreach (var other in site.Locales.Where(l => l != locale))
+            {
+                miss.Add($"r:{site.Id}:{other}");
+                if (await Store.FindRouteAsync(site.Id, other, path, now, ct).ConfigureAwait(false) is { Route.Kind: RouteRow.Redirect or RouteRow.PrefixRedirect } earlier)
+                {
+                    match = earlier;
+                    break;
+                }
+            }
+        }
         if (match is null)
         {
             return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route, $"Nothing is published at '{path}' in '{site.Id}'.").Problem, miss);
@@ -883,6 +897,10 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     location = route.Kind == RouteRow.PrefixRedirect && match.Rest is { Length: > 0 } rest ? target.TrimEnd('/') + "/" + rest : target;
                 }
                 tags.Add($"r:{site.Id}:{locale}");
+                if (route.Locale != locale)
+                {
+                    tags.Add($"r:{site.Id}:{route.Locale}");
+                }
                 return Redirect(location, route.Status ?? 301, tags, targetLocale);
             }
         }

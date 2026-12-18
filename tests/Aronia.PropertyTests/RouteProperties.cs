@@ -45,9 +45,10 @@ public enum Dropping { Keep, Discard, Undo, InChangeset }
 
 /// <summary>
 /// Points the settings' news page at a page in a draft only, which a drafted story then hangs off, and drops the draft:
-/// discarded, undone, or made in a changeset and removed from it. Kept, it stays until the next <see cref="Mount"/>.
+/// discarded, undone, or made in a changeset and removed from it. Kept, it stays until the next <see cref="Mount"/>. A null
+/// page clears the news page in the draft: the stories below the published mount have no address in that layer.
 /// </summary>
-public sealed record DraftMount(int Page, Dropping Dropping) : RouteCommand;
+public sealed record DraftMount(int? Page, Dropping Dropping) : RouteCommand;
 
 /// <summary>Changes a page's slug in a draft only (a mount below it moves in the layer), and drops the draft in one of the ways above.</summary>
 public sealed record DraftRename(int Page, int Slug, Dropping Dropping) : RouteCommand;
@@ -129,7 +130,7 @@ public static class RoutePrograms
         (1, Gen.Select(Page, Gen.Bool, (p, c) => (RouteCommand)new RestorePage(p, c))),
         (2, Page.Select(p => (RouteCommand)new Mount(p))),
         (2, Slug.Select(s => (RouteCommand)new AddStory(s))),
-        (2, Gen.Select(Page, Dropped, (p, d) => (RouteCommand)new DraftMount(p, d))),
+        (2, Gen.Select(Gen.Int[-1, 6], Dropped, (p, d) => (RouteCommand)new DraftMount(p < 0 ? null : p, d))),
         (2, Gen.Select(Page, Slug, Dropped, (p, s, d) => (RouteCommand)new DraftRename(p, s, d))),
         (3, Gen.Select(Page, Slug, Gen.Int[-1, 6], (p, s, a) => (RouteCommand)new AddDraftPage(p, s, a))),
         (4, Gen.Select(Page, Page, Gen.Bool, Gen.Bool, (p, n, b, c) => (RouteCommand)new PlacePage(p, n, b, c))),
@@ -560,7 +561,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             case DraftMount(var page, var dropping):
                 if (_settings is { } settings)
                 {
-                    await DraftAndDropAsync(settings, "newsPage", Page(page).ToString(), dropping);
+                    await DraftAndDropAsync(settings, "newsPage", page is { } p ? Page(p).ToString() : null, dropping);
                 }
                 break;
             case DraftRename(var page, var slug, var dropping):
@@ -581,7 +582,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
     }
 
     /// <summary>Sets a field in a draft, drafts a story in the same layer, and drops the first draft.</summary>
-    private async Task DraftAndDropAsync(Guid entry, string field, string value, Dropping dropping)
+    private async Task DraftAndDropAsync(Guid entry, string field, string? value, Dropping dropping)
     {
         var (read, before) = await SendAsync(HttpMethod.Get, $"entries/{entry}", null);
         if (read != HttpStatusCode.OK)
@@ -1061,6 +1062,10 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             }
             Expect(stale.Count == 0, $"Layers have mounts that aren't theirs: {string.Join("; ", stale)}.");
         }
+        if (!_concurrent)
+        {
+            await CheckLayerStoriesAsync(connection);
+        }
         // The shared draft's tree shows every live unplaced page under its drafted parent (not at the top level).
         foreach (var (page, parent) in await UnplacedAsync(connection))
         {
@@ -1262,6 +1267,60 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                     ?? fallbacks.Where(f => f.Path == path).Select(f => f.Entry.ToString()).Min(StringComparer.Ordinal);
                 Expect(resolved.Status == HttpStatusCode.OK && shown == served,
                     $"Resolving the fallback route '{path}' of {entry} in {locale} gave {(int)resolved.Status}: {resolved.Json}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Every live story below the published mount that a layer moves or clears, and that the layer doesn't draft, previews in
+    /// that layer where publishing the layer would put it: below the layer's mount, or nowhere when the layer clears it.
+    /// </summary>
+    private async Task CheckLayerStoriesAsync(TestDb connection)
+    {
+        var stories = new List<(Guid Layer, string Locale, string Mount, Guid Story, string Published, string Relative)>();
+        await using (var command = connection.Command($"""
+            SELECT m.layer_id, m.locale, m.path, r.entry_id, a.path, r.path FROM aronia.draft_routes m
+            JOIN aronia.routes a ON a.kind = 'mount' AND a.site_id = m.site_id AND a.locale = m.locale AND a.anchor_key = m.anchor_key
+            JOIN aronia.routes r ON r.anchor_route_id = a.id AND r.kind = 'canonical'
+            JOIN aronia.entries e ON e.id = r.entry_id AND e.lifecycle = 'active'
+            WHERE m.kind = 'mount' AND m.site_id = '{site}'
+              AND (m.layer_id = $1 OR EXISTS (SELECT 1 FROM aronia.changesets c WHERE c.id = m.layer_id AND c.state = 'open'))
+              AND NOT EXISTS (SELECT 1 FROM aronia.draft_documents d WHERE d.entry_id = r.entry_id AND d.layer_id = m.layer_id)
+            """))
+        {
+            command.Bind(Guid.Empty);
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                stories.Add((reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetGuid(3), reader.GetString(4), reader.GetString(5)));
+            }
+        }
+        static string Below(string mount, string relative) => mount == "/" ? "/" + relative : mount + "/" + relative;
+        var tokens = new Dictionary<Guid, string>();
+        foreach (var (layer, locale, mount, story, published, relative) in stories)
+        {
+            if (!tokens.TryGetValue(layer, out var token))
+            {
+                var (status, json) = await SendAsync(HttpMethod.Post, "preview-tokens", layer == Guid.Empty
+                    ? new JsonObject { ["site"] = site, ["shared"] = true }
+                    : new JsonObject { ["site"] = site, ["shared"] = false, ["changesets"] = new JsonArray(layer.ToString()) });
+                Expect(status == HttpStatusCode.Created, $"making a preview token for {layer}: {json}");
+                tokens[layer] = token = (string)json!["secret"]!;
+            }
+            async Task<string?> AtAsync(string path)
+            {
+                var (status, json) = await QueryAsync($"sites/{site}/resolve?path={Uri.EscapeDataString(path)}&locale={locale}", token);
+                return status == HttpStatusCode.OK && (string?)json?["kind"] == "entry" ? (string?)json["entry"]!["id"] : null;
+            }
+            if (mount.Length == 0)
+            {
+                Expect(await AtAsync(Below(published, relative)) != story.ToString(),
+                    $"The story {story} previews at its published path {Below(published, relative)} in {layer} ({locale}), which clears the mount.");
+            }
+            else
+            {
+                Expect(await AtAsync(Below(mount, relative)) == story.ToString(),
+                    $"The story {story} doesn't preview at {Below(mount, relative)} in {layer} ({locale}), below the layer's mount (published at {published}).");
             }
         }
     }

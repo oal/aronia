@@ -31,7 +31,12 @@ public sealed partial class SchemaPlanComparisonTests
         ("notes", m => SchemaPlanTests.Type(m, m["types"]!.AsArray().Any(t => (string?)t!["key"] == "memo") ? "memo" : "note")["visibility"] = new JsonArray("members")),
         ("fallback", m => Site(m)["fallbackRouting"] = "redirect"),
         ("strategy", m => (Site(m)["urlStrategy"], Site(m, "main")["urlStrategy"]) = ("localePrefixExceptDefault", "localePrefix")),
+        ("locale", m => Site(m)["locales"]!.AsArray().Add("de")),
+        ("default", m => Locales(Site(m), ["nb", .. Site(m)["locales"]!.AsArray().Select(l => (string)l!).Where(l => l != "nb")])),
     ];
+
+    private static void Locales(JsonObject site, string[] locales) =>
+        (site["locales"], site["defaultLocale"]) = (new JsonArray([.. locales.Select(l => (JsonNode)l)]), locales[0]);
 
     private static JsonArray Tokens(JsonObject m, string type) => SchemaPlanTests.Type(m, type)["route"]!["tokens"]!.AsArray();
 

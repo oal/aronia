@@ -125,7 +125,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
                 WHERE r.entry_id = t.parent AND r.site_id = t.site_id AND r.kind = 'canonical' AND other.n <> t.n)))
             UNION
             SELECT r.entry_id FROM temp.stack_layers l CROSS JOIN draft_routes r ON r.layer_id = l.id
-            WHERE r.site_id = $1 AND r.kind = 'canonical' AND r.anchor_key LIKE 'mount:%' AND EXISTS (
+            WHERE r.site_id = $1 AND r.kind = 'canonical' AND r.anchor_key LIKE 'mount:%' AND r.derived_from IS NULL AND EXISTS (
                 SELECT 1 FROM temp.stack_layers other CROSS JOIN draft_routes m ON m.layer_id = other.id
                 WHERE m.site_id = r.site_id AND m.locale = r.locale AND m.kind = 'mount' AND m.anchor_key = r.anchor_key AND other.n <> l.n)
             ORDER BY 1

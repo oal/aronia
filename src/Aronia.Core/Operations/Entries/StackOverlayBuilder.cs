@@ -317,7 +317,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
             return _routes[parentId].FirstOrDefault(r => r.Locale == locale)?.Path;
         }
 
-        /// <summary>A mount's path in the stack: the highest layer that has the mount (moved there), else the published one.</summary>
+        /// <summary>A mount's path in the stack: the highest layer that has the mount (moved there, or none), else the published one.</summary>
         private async ValueTask<string?> MountPathAsync(string key, string locale, CancellationToken ct)
         {
             if (_mounts.TryGetValue((key, locale), out var known))
@@ -334,7 +334,8 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
                 _anchors ??= await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false);
                 path = _anchors.FirstOrDefault(a => a.Kind == RouteRow.Mount && a.AnchorKey == key && a.Locale == locale)?.Path;
             }
-            return _mounts[(key, locale)] = path;
+            // The highest layer with a mount of its own has none there: no page has a path below it in the stack.
+            return _mounts[(key, locale)] = path == DraftProjection.NoPath ? null : path;
         }
 
         /// <summary>

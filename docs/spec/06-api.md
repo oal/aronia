@@ -1004,7 +1004,11 @@ with `Cache-Tag` naming the target entry and `r:{site}:{locale}`); a path whose 
 reason `gone`, and a path that never had a route a 404 with reason `route`. In a site's `canonical` fallback mode the
 fallback locale's document is returned with `route.canonical`. `sys.url` and `sys.alternates` come from the routes
 when read (so they follow anchor moves), and so does every reference stub's URL. A mounted page's breadcrumbs are its
-mount page and that page's ancestors.
+mount page and that page's ancestors. On a site whose paths name their locale, a path without `locale` that matches
+nothing in the locale it names is looked up in the site's other locales' redirects (manual, route history and prefix
+redirects only, never their pages): a path that belonged to another locale before the site's default locale or URL
+strategy changed still redirects. The redirect carries the locale it was found in, and a miss is tagged with every
+locale's `r:{site}:{locale}`.
 
 ### As built (M4-A): the query engine and the REST endpoints
 

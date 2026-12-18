@@ -174,10 +174,20 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
     /// <summary>
     /// The layers' own mounts that don't follow from what the layer drafts: at another page than its settings point to (as
     /// drafted there, else as published), at another path than that page has in the layer, or where the published one is.
+    /// A mount without a path (the layer clears the news page) names the settings, which the layer drafts without a news
+    /// page, and hides a published mount.
     /// </summary>
     internal const string LayerMountsSql = """
         SELECT m.layer_id, m.path, m.locale FROM aronia.draft_routes m
-        WHERE m.kind = 'mount' AND (
+        WHERE m.kind = 'mount' AND m.path = '' AND (
+            NOT EXISTS (
+                SELECT 1 FROM aronia.entries s
+                JOIN aronia.draft_documents d ON d.entry_id = s.id AND d.layer_id = m.layer_id AND d.locale = m.locale
+                WHERE s.id = m.entry_id AND s.type = 'settings' AND s.site_id = m.site_id AND d.doc -> 'fields' -> 'newsPage' ->> 'id' IS NULL)
+            OR NOT EXISTS (SELECT 1 FROM aronia.routes r WHERE r.kind = 'mount' AND r.site_id = m.site_id AND r.locale = m.locale AND r.anchor_key = m.anchor_key))
+        UNION ALL
+        SELECT m.layer_id, m.path, m.locale FROM aronia.draft_routes m
+        WHERE m.kind = 'mount' AND m.path <> '' AND (
             NOT EXISTS (
                 SELECT 1 FROM aronia.entries s
                 LEFT JOIN aronia.draft_documents d ON d.entry_id = s.id AND d.layer_id = m.layer_id AND d.locale = m.locale

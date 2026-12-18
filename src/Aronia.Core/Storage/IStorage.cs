@@ -856,10 +856,13 @@ public interface IContentStore
     /// </summary>
     ValueTask<bool> LockDraftRoutesAsync(Guid? layerId, CancellationToken cancellationToken);
 
-    /// <summary>A layer's own mount path for a mount key, when the layer moves it.</summary>
+    /// <summary>A layer's own mount path for a mount key, when the layer moves it (empty when the layer has no mount where the published one is).</summary>
     ValueTask<string?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken cancellationToken);
 
-    /// <summary>Sets (or, with a null path, removes) a layer's own mount path for a mount key.</summary>
+    /// <summary>Every layer's own mounts of some mount keys, in every site and locale (an empty path: the layer has none).</summary>
+    ValueTask<IReadOnlyList<DraftRouteRow>> GetLayerMountsAsync(IReadOnlyCollection<string> keys, CancellationToken cancellationToken);
+
+    /// <summary>Sets (or, with a null path, removes) a layer's own mount path for a mount key; an empty path says the layer has no mount there.</summary>
     ValueTask SetLayerMountAsync(Guid layerId, string siteId, string locale, string key, Guid? pageId, string? path, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>The layers (and sites) whose own mounts are at any of these pages.</summary>
@@ -888,6 +891,9 @@ public interface IContentStore
     /// is, such as a category's), with full paths, the anchor's key and path.
     /// </summary>
     ValueTask<IReadOnlyList<RouteRow>> GetRoutesBelowReferenceAsync(Guid anchorEntryId, CancellationToken cancellationToken);
+
+    /// <summary>The published canonical routes below a site's mount of a key, in every locale, with full paths, the mount's key and path.</summary>
+    ValueTask<IReadOnlyList<RouteRow>> GetRoutesBelowMountAsync(string siteId, string key, CancellationToken cancellationToken);
 
     /// <summary>A field of an entry's draft document in a layer, in a site (or shared) and locale; null when the layer has no live document of it.</summary>
     ValueTask<System.Text.Json.Nodes.JsonNode?> GetLayerFieldAsync(Guid layerId, Guid entryId, string siteId, string locale, string field, CancellationToken cancellationToken);

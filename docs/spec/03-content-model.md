@@ -957,11 +957,17 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   its descendants in that layer (drafted descendants are projected again, and so are pages drafted below a descendant
   it moves; when a descendant is published, moved or taken out of the layer, its own route and those of the pages that
   moved with it are derived again, from the nearest page above each that the layer drafts; the rest of the section
-  isn't touched). A page has one derived route in a layer, site and locale. A layer that moves a mount (the
+  isn't touched). A page has one derived route in a layer, site and locale. When a page's draft in a layer goes
+  (discarded, undone, taken out of the changeset), the routes it derived go with it and the pages drafted below it are
+  projected again under its published path. A layer that moves a mount (the
   singleton's reference, or the mount page's path) records its own `mount` row, so preview (M4) can resolve draft-only
-  paths and pages below a moved mount. The row lasts as long as the layer moves the mount: once the settings, or the
+  paths and pages below a moved mount; the published pages below the published mount that the layer doesn't draft get
+  derived routes below the layer's mount. A layer that clears the reference records a `mount` row without a path: the
+  pages below the mount have no address in that layer, as publishing it would leave them. The row lasts as long as the
+  layer moves or clears the mount: once the settings, or the
   page the mount is at or one above it, aren't drafted there any more (discarded, undone, taken out of the changeset,
-  published), it goes, and the pages the layer drafts below it are projected again under the published mount.
+  published), it goes with the routes derived from it, and the pages the layer drafts below it are projected again under
+  the published mount. In every case a layer's preview shows the addresses publishing the layer would give.
 
 ## Invariants (summary)
 

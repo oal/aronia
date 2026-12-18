@@ -105,7 +105,8 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         }
         // Per (site, entry, locale): the highest layer's row and how many layers have one. Overlap: more than one layer,
         // a page whose parent (as its highest layer has it) has a canonical draft route in another layer, or a mounted
-        // page with a route in one layer under a mount that another layer moves.
+        // page with a route of its own in one layer under a mount that another layer moves (each layer derives the routes of
+        // pages it doesn't draft below its own mount, and the highest one's count).
         return await ListAsync(
             $"""
             SELECT DISTINCT t.entry_id FROM (
@@ -120,7 +121,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 WHERE r.entry_id = t.parent::uuid AND r.site_id = t.site_id AND r.kind = 'canonical' AND other.n <> t.n)))
             UNION
             SELECT r.entry_id FROM draft_routes r JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON r.layer_id = layer.id
-            WHERE r.site_id = $1 AND r.kind = 'canonical' AND r.anchor_key LIKE 'mount:%' AND EXISTS (
+            WHERE r.site_id = $1 AND r.kind = 'canonical' AND r.anchor_key LIKE 'mount:%' AND r.derived_from IS NULL AND EXISTS (
                 SELECT 1 FROM draft_routes m JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS other(id, n) ON m.layer_id = other.id
                 WHERE m.site_id = r.site_id AND m.locale = r.locale AND m.kind = 'mount' AND m.anchor_key = r.anchor_key AND other.n <> layer.n)
             ORDER BY 1
