@@ -74,8 +74,9 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    writers under the same locks, and by publishing (which records the key a page already had, under the publish lock),
    so the order above is unchanged. `changesets.removeEntry` of a tree page the changeset created takes the placement lock
    under that page in the changeset (after its entry lock, before it reads what is under it, #204), so a create under
-   it can't land between its check and its purge; a write that waited for it reads the parent again once it holds the
-   lock and finds it gone (not found). Sync's set-aside, which removes several in one transaction, takes them all up
+   it can't land between its check and its purge. A create with a parent takes that lock before it reads the parent, so
+   one that waited finds it gone (not found); a recorded move under a page a changeset created is refused anyway
+   (`notAllowedChild`, from its own check after the lock). Sync's set-aside, which removes several in one transaction, takes them all up
    front after its entry locks.
    Then the draft-routes lock (advisory, #185), for derived routes ([03](../spec/03-content-model.md#routes)): they are made of
    a layer's routes and the published ones together, and a write into a changeset and a publish change the two at once without an

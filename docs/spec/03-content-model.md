@@ -434,8 +434,8 @@ comes due.
   created in the changeset are under it there (`draftedChildren`, naming them in `children` and `errors`): those pages
   would be left under nothing, so they are removed (or moved under another page) first, never along with it. A page
   the changeset moved elsewhere no longer counts, though its draft was written under it. The removal takes the placement lock under the
-  page in the changeset first, as a create under it does, so the two take turns: a create that waited finds its parent
-  gone (`not_found`). Only pages created in the
+  page in the changeset first, as a create under it does before it reads its parent, so the two take turns: a create
+  that waited finds its parent gone (`not_found`). Only pages created in the
   changeset can be under one, since moving an existing page there is refused (`notAllowedChild`).
 - **Structural changes** are recorded with `entries.unpublish`, `entries.delete` and `entries.restore` given a
   `changeset`, and take effect when it publishes (an unpublish with `publishAt` is an expiry). With neither a

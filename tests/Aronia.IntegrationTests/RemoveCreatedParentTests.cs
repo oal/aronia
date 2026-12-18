@@ -99,8 +99,9 @@ public sealed class RemoveCreatedParentTests
     /// <summary>
     /// A page created (or moved, in the changeset) under a page created there while that page is removed from it: the
     /// removal and the write take the placement lock under it in the changeset, so whoever comes second waits for the first
-    /// to commit and sees what it did. The write after a removal finds no parent (not found, rather than a 500 on the
-    /// drafts' foreign key or a move change naming a removed page); the removal after a create is refused.
+    /// to commit and sees what it did. A create after a removal finds no parent (not found, rather than a 500 on the drafts'
+    /// foreign key), a move after it is refused as a move under a created page always is (rather than recording a move
+    /// under a removed page), and a removal after a create is refused.
     /// </summary>
     [Theory]
     [InlineData("create", true)]
@@ -145,7 +146,14 @@ public sealed class RemoveCreatedParentTests
         if (removeFirst)
         {
             removed.Expect(HttpStatusCode.OK);
-            written.Problem(HttpStatusCode.NotFound, "not_found", "entry");
+            if (write == "create")
+            {
+                written.Problem(HttpStatusCode.NotFound, "not_found", "entry");
+            }
+            else
+            {
+                written.Problem(HttpStatusCode.UnprocessableEntity, "validation", "notAllowedChild");
+            }
             (await host.Authoring.GetJson($"entries/{parent}?changeset={changeset}")).Expect(HttpStatusCode.NotFound);
             var moved = (await host.Authoring.GetJson($"entries/{mover}?changeset={changeset}")).Expect(HttpStatusCode.OK).Json;
             Assert.Equal(other, (string?)moved["sys"]!["parent"]);

@@ -49,6 +49,10 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
                         : $"'{type.Key}' isn't a page, so it has no tree parent.",
                     "Leave out 'parent'.");
             }
+            // The placement lock under the parent before reading it: changesets.removeEntry takes it under a page the changeset
+            // created before it purges the page, so a create that waited reads the parent as the removal left it (#204).
+            // The lock taken below, before the siblings' keys are read, is then the same one.
+            await MoveEntryHandler.LockPlacementAsync(ctx, siteId!, target.Changeset?.Id, parentRef.Id, ct).ConfigureAwait(false);
             parentId = await CheckParentAsync(ctx, type, parentRef, siteId!, target.Layer, ct).ConfigureAwait(false);
         }
         else if (type.IsTreePage && !type.AllowsRoot)

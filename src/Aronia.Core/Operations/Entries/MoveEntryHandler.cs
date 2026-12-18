@@ -208,22 +208,10 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
     /// Takes the placement lock under <paramref name="parent"/> in the layer (<see cref="IContentStore.LockPlacementAsync"/>):
     /// before reading the siblings' keys to choose one, so two writers never choose the same key. A plan's steps take it
     /// as they go, and a changeset the operation created itself (an agent's first write) needs none: nobody else sees it.
-    /// In a changeset the parent is read again once the lock is held: a page the changeset created goes with
-    /// changesets.removeEntry, which takes this lock under it first, so a create or move that waited for it finds it gone
-    /// (not found) rather than writing under it.
     /// </summary>
-    internal static async ValueTask LockPlacementAsync(OperationContext ctx, string siteId, Guid? layer, Guid? parent, CancellationToken ct)
-    {
-        if (layer is { } created && ctx.CreatedChangesets.Contains(created))
-        {
-            return;
-        }
-        await ctx.Content.LockPlacementAsync(siteId, layer, parent, beforeWrites: !ctx.PlacesInSteps, ct).ConfigureAwait(false);
-        if (layer is not null && parent is { } id && await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false) is null)
-        {
-            throw Fail.NotFound(NotFoundReason.Entry, $"The parent '{id}' doesn't exist (it was removed from the changeset).");
-        }
-    }
+    internal static ValueTask LockPlacementAsync(OperationContext ctx, string siteId, Guid? layer, Guid? parent, CancellationToken ct) =>
+        layer is { } created && ctx.CreatedChangesets.Contains(created) ? ValueTask.CompletedTask
+            : ctx.Content.LockPlacementAsync(siteId, layer, parent, beforeWrites: !ctx.PlacesInSteps, ct);
 
     /// <summary>A sibling's new sort key: an unplaced page's draft key in the shared draft, or the key a changeset's change records.</summary>
     internal readonly record struct ReKey(Guid Entry, Guid? Parent, string Key, ChangeRow? Change);
