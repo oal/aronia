@@ -308,16 +308,18 @@ public sealed class TreeTests
     }
 
     [Fact]
-    public async Task A_cycle_made_by_two_moves_in_one_changeset_is_refused_when_it_publishes()
+    public async Task A_cycle_made_by_two_moves_in_one_changeset_is_refused_at_the_second_move()
     {
+        // #211: the second move's walk up from its new parent follows the changeset's first move.
         await using var host = await Routes.StartAsync();
         var root = await Routes.PageAsync(host, "home");
         var a = await Routes.PageAsync(host, "a", root);
         var b = await Routes.PageAsync(host, "b", root);
         var cs = await Cs.CreateAsync(host);
         (await Routes.MoveAsync(host, a, new JsonObject { ["parent"] = b, ["changeset"] = cs })).Expect(HttpStatusCode.OK);
-        (await Routes.MoveAsync(host, b, new JsonObject { ["parent"] = a, ["changeset"] = cs })).Expect(HttpStatusCode.OK);
-        (await host.Authoring.PostJson($"changesets/{cs}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeCycle");
+        (await Routes.MoveAsync(host, b, new JsonObject { ["parent"] = a, ["changeset"] = cs })).Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeCycle");
+        (await host.Authoring.PostJson($"changesets/{cs}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(a, await Routes.EntryAtAsync(host, "/b/a"));
     }
 
     [Fact]

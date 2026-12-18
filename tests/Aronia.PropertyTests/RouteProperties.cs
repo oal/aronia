@@ -108,8 +108,17 @@ public sealed record PendingRename(int Page, int Slug) : RouteCommand;
 /// <summary>Creates a page in the open changeset, under a page or (with <c>UnderPending</c>) under one created there.</summary>
 public sealed record PendingAdd(int Parent, int Slug, bool UnderPending) : RouteCommand;
 
-/// <summary>Moves a page under another in the open changeset.</summary>
+/// <summary>
+/// Moves a page under another in the open changeset. The runner predicts <c>treeCycle</c> from the tree as the changeset has
+/// it: its own moves and creates, then the shared draft's places and the published tree (#211).
+/// </summary>
 public sealed record PendingMove(int Page, int Parent) : RouteCommand;
+
+/// <summary>
+/// Moves a page under itself or one of its descendants as the open changeset has the tree (one the changeset's moves put
+/// there, on purpose): always refused with <c>treeCycle</c> (#211).
+/// </summary>
+public sealed record PendingLoop(int Page, int Below) : RouteCommand;
 
 /// <summary>Changes a page's heading in the open changeset: it is drafted there without moving.</summary>
 public sealed record PendingEdit(int Page) : RouteCommand;
@@ -171,6 +180,7 @@ public static class RoutePrograms
         (3, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new PendingRename(p, s))),
         (3, Gen.Select(Page, Slug, Gen.Bool, (p, s, u) => (RouteCommand)new PendingAdd(p, s, u))),
         (2, Gen.Select(Page, Page, (p, q) => (RouteCommand)new PendingMove(p, q))),
+        (1, Gen.Select(Page, Page, (p, q) => (RouteCommand)new PendingLoop(p, q))),
         (2, Page.Select(p => (RouteCommand)new PendingEdit(p))),
         (2, Gen.Select(Page, Gen.Bool, (p, c) => (RouteCommand)new PendingRemove(p, c))),
         (1, Gen.Bool.Select(a => (RouteCommand)new PendingClose(a))),
@@ -657,8 +667,38 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 break;
             }
             case PendingMove(var page, var parent):
-                await MoveAsync(Page(page), new JsonObject { ["parent"] = Page(parent).ToString(), ["changeset"] = (await OpenAsync()).ToString() });
+                await PendingMoveAsync(Page(page), Page(parent), loop: false);
                 break;
+            case PendingLoop(var page, var below):
+            {
+                // A landing page (articles take no children) under itself or a page below it in the changeset's tree.
+                var moved = Page(page);
+                bool isArticle;
+                lock (_gate)
+                {
+                    isArticle = _articles.Contains(moved);
+                }
+                if (isArticle)
+                {
+                    break;
+                }
+                var open = await OpenAsync();
+                var outside = await LayerTreeAsync(null);
+                // Below it only by the changeset's own moves first (the walk that missed those is what #211 was): when there
+                // is none, the changeset first moves another page under it, if that is no loop itself.
+                var layered = await LayerTreeAsync(open);
+                if (!_concurrent && Page(below) is var other && other != moved && !layered.Above(moved).Contains(other)
+                    && !_pages.Any(p => p != moved && layered.Above(p).Contains(moved) && !outside.Above(p).Contains(moved)))
+                {
+                    await PendingMoveAsync(other, moved, loop: false);
+                }
+                var tree = await LayerTreeAsync(open);
+                var under = _pages.Where(p => p != moved && tree.Above(p).Contains(moved)).Order().ToList();
+                var theirs = under.Where(p => !outside.Above(p).Contains(moved)).ToList();
+                var pick = theirs.Count > 0 ? theirs : under;
+                await PendingMoveAsync(moved, pick.Count == 0 ? moved : pick[below % pick.Count], loop: true);
+                break;
+            }
             case PendingEdit(var page):
                 await WriteAsync(HttpMethod.Patch, $"entries/{Page(page)}",
                     new JsonObject { ["changeset"] = (await OpenAsync()).ToString(), ["set"] = new JsonObject { ["heading"] = "Pending edit" } });
@@ -924,6 +964,113 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
     /// <summary>
     /// A move, confirmed with its dry run's token when it moves a published page now (M14-A2); true when it took effect.
     /// </summary>
+    /// <summary>
+    /// A move into the open changeset, checked against the tree as the changeset has it: under the page itself or a page
+    /// below it there, the dry run and the call are refused with <c>treeCycle</c> (when the parent could hold it otherwise:
+    /// an active landing page not created in a changeset); elsewhere, never with <c>treeCycle</c> (#211).
+    /// </summary>
+    private async Task PendingMoveAsync(Guid page, Guid parent, bool loop)
+    {
+        var open = await OpenAsync();
+        var body = new JsonObject { ["parent"] = parent.ToString(), ["changeset"] = open.ToString() };
+        if (_concurrent)
+        {
+            await MoveAsync(page, body);
+            return;
+        }
+        var tree = await LayerTreeAsync(open);
+        var cycle = parent == page || tree.Above(parent).Contains(page);
+        Expect(!loop || cycle, $"{parent} was picked below {page} in {open}, but the changeset's tree doesn't have it there.");
+        var holds = tree.Holds(parent);
+        foreach (var dryRun in (bool[])[true, false])
+        {
+            var (status, json, _) = await SendWithTokenAsync($"entries/{page}/move" + (dryRun ? "?dryRun=true" : ""), (JsonObject)body.DeepClone(), null);
+            var reason = (string?)json?["reason"];
+            if (cycle && holds)
+            {
+                Expect(status == HttpStatusCode.UnprocessableEntity && reason == "treeCycle",
+                    $"moving {page} under {parent}, which the changeset has below it, answered {(int)status} {reason}{(dryRun ? " (dry run)" : "")}: {json}");
+            }
+            else
+            {
+                Expect(status == HttpStatusCode.OK || ((int)status is >= 400 and < 500 && json?["code"] is not null && (!cycle ? reason != "treeCycle" : true)),
+                    $"moving {page} under {parent} answered {(int)status} {reason}{(dryRun ? " (dry run)" : "")}: {json}");
+            }
+            if (status != HttpStatusCode.OK)
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>The tree as a changeset has it: each page's parent (its move or create there, else its placement, else its drafted place).</summary>
+    private sealed class LayerTree(Dictionary<Guid, Guid?> parents, Dictionary<Guid, (string Type, bool Active, bool Created)> entries)
+    {
+        /// <summary>The pages above a page, nearest first, up to the top or the first page met twice.</summary>
+        public List<Guid> Above(Guid page)
+        {
+            var above = new List<Guid>();
+            for (var current = parents.GetValueOrDefault(page); current is { } id && !above.Contains(id); current = parents.GetValueOrDefault(id))
+            {
+                above.Add(id);
+            }
+            return above;
+        }
+
+        /// <summary>Whether a page could take a landing page or article as a child, apart from where it is.</summary>
+        public bool Holds(Guid parent) => entries.TryGetValue(parent, out var e) && e.Type == "landingPage" && e.Active && !e.Created;
+    }
+
+    /// <summary>The tree as a changeset has it, or (null) as the shared draft and the published tree have it.</summary>
+    private async Task<LayerTree> LayerTreeAsync(Guid? layer)
+    {
+        var parents = new Dictionary<Guid, Guid?>();
+        var entries = new Dictionary<Guid, (string, bool, bool)>();
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using (var command = connection.Command("SELECT id, type, lifecycle, CASE WHEN created_in IS NULL THEN 0 ELSE 1 END FROM aronia.entries"))
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                entries[reader.GetGuid(0)] = (reader.GetString(1), reader.GetString(2) == "active", Convert.ToInt64(reader.GetValue(3)) == 1);
+            }
+        }
+        await using (var command = connection.Command("SELECT entry_id, parent_id FROM aronia.draft_places"))
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                parents[reader.GetGuid(0)] = reader.IsDBNull(1) ? null : reader.GetGuid(1);
+            }
+        }
+        await using (var command = connection.Command("SELECT entry_id, parent_id FROM aronia.placements"))
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                parents[reader.GetGuid(0)] = reader.IsDBNull(1) ? null : reader.GetGuid(1);
+            }
+        }
+        var changes = new List<(Guid Entry, string Kind, string Payload)>();
+        await using (var command = connection.Command("SELECT entry_id, kind, payload::text FROM aronia.changes WHERE changeset_id = $1 AND kind IN ('create', 'move')"))
+        {
+            command.Bind(layer ?? Guid.Empty);
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                changes.Add((reader.GetGuid(0), reader.GetString(1), reader.GetString(2)));
+            }
+        }
+        foreach (var (entry, _, payload) in changes.OrderBy(c => c.Kind == "move"))
+        {
+            if (JsonNode.Parse(payload) is JsonObject json && json.ContainsKey("parent"))
+            {
+                parents[entry] = Guid.TryParse((string?)json["parent"], out var parent) ? parent : null;
+            }
+        }
+        return new LayerTree(parents, entries);
+    }
+
     private async Task<bool> MoveAsync(Guid page, JsonObject body)
     {
         var (dryStatus, dry, token) = await SendWithTokenAsync($"entries/{page}/move?dryRun=true", (JsonObject)body.DeepClone(), null);
@@ -1593,21 +1740,37 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 Expect(into.TryAdd(key, reader.GetString(3)), $"{key.Item2} has more than one {(into == own ? "own" : "derived")} route in {key.Item1} ({locale}).");
             }
         }
+        // The pages each changeset moves or creates: where its own changes put them.
+        var moves = new HashSet<(Guid Layer, Guid Entry)>();
+        await using (var command = connection.Command("SELECT changeset_id, entry_id FROM aronia.changes WHERE kind IN ('move', 'create')"))
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                moves.Add((reader.GetGuid(0), reader.GetGuid(1)));
+            }
+        }
         foreach (var layer in drafted.Keys.Select(k => k.Layer).Concat(own.Keys.Select(k => k.Layer)).Concat(derived.Keys.Select(k => k.Layer)).Distinct().Where(l => !removing.Contains(l)))
         {
             var memo = new Dictionary<Guid, string?>();
-            var walking = new HashSet<Guid>();
+            var chain = new List<Guid>();
             string? PathIn(Guid entry, int depth)
             {
                 if (memo.TryGetValue(entry, out var known))
                 {
                     return known;
                 }
-                if (!walking.Add(entry))
+                if (chain.IndexOf(entry) is var at0 and >= 0)
                 {
-                    // Pages above a cycle in the layer have no path there (a changeset can still record one, #211): publishing it is refused.
+                    // A loop of parents in the layer: its pages have no path there, and publishing it is refused. A changeset
+                    // never records one itself (#211): only a later change outside it (a publish) closes one, so some page in it
+                    // is where the layer's own moves and creates don't put it.
+                    var loop = chain[at0..];
+                    Expect(loop.Any(w => !moves.Contains((layer, w))),
+                        $"{string.Join(" → ", loop)} are under each other in {layer} by its own moves and creates alone ({locale}).");
                     return null;
                 }
+                chain.Add(entry);
                 (Guid? Parent, string? Slug)? at = drafted.TryGetValue((layer, entry), out var draft) ? draft
                     : paths.ContainsKey(entry) && live.TryGetValue(entry, out var published) && placements.TryGetValue(entry, out var placement) ? (placement.Parent, published.Slug)
                     : null;
@@ -1620,6 +1783,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 {
                     path = (above == "/" ? "" : above) + "/" + slug;
                 }
+                chain.RemoveAt(chain.Count - 1);
                 return memo[entry] = path;
             }
             foreach (var (key, _) in drafted.Where(d => d.Key.Layer == layer))

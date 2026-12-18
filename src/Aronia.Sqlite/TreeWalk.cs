@@ -65,8 +65,22 @@ internal sealed class TreeWalk(SqliteDb db, TreeQuery query)
         return published is null || (own is not null && Compare(own.Key, own.Id, published.Key, published.Id) < 0) ? own : published;
     }
 
-    /// <summary>Steps to a parent's next child, seen or hidden; null after the last.</summary>
+    /// <summary>
+    /// Steps to a parent's next child, seen or hidden; null after the last. A stack can put a page under its own descendant (a
+    /// changeset's move, then a publish under the moved page): a child already on the path is stepped over, so the walk never
+    /// goes round the loop.
+    /// </summary>
     private Page? Next(Guid parent, Place place)
+    {
+        var next = NextAny(parent, place);
+        while (next is not null && _stack is not null && _path.Any(p => !ReferenceEquals(p, place) && p.Id == next.Id))
+        {
+            next = NextAny(parent, place);
+        }
+        return next;
+    }
+
+    private Page? NextAny(Guid parent, Place place)
     {
         if (!place.IsRead)
         {
