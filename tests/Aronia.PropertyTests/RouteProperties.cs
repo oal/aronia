@@ -98,7 +98,27 @@ public sealed record UnpublishNb(int Page) : RouteCommand;
 /// </summary>
 public sealed record SetVisibility(int Page, int Value, bool InChangeset) : RouteCommand;
 
-/// <summary>Generators for route programs.</summary>
+/// <summary>
+/// Renames a page in the open changeset, which stays open: the pages below it that it doesn't draft get routes derived
+/// there, and the ones it drafts follow it (#195). The next commands below act on the same changeset until it is published.
+/// </summary>
+public sealed record PendingRename(int Page, int Slug) : RouteCommand;
+
+/// <summary>Creates a page in the open changeset, under a page or (with <c>UnderPending</c>) under one created there.</summary>
+public sealed record PendingAdd(int Parent, int Slug, bool UnderPending) : RouteCommand;
+
+/// <summary>Moves a page under another in the open changeset.</summary>
+public sealed record PendingMove(int Page, int Parent) : RouteCommand;
+
+/// <summary>Changes a page's heading in the open changeset: it is drafted there without moving.</summary>
+public sealed record PendingEdit(int Page) : RouteCommand;
+
+/// <summary>Takes a page (with <c>Created</c>, one created there) out of the open changeset.</summary>
+public sealed record PendingRemove(int Page, bool Created) : RouteCommand;
+
+/// <summary>Publishes the open changeset (or, with <c>Abandon</c>, abandons it); the next command above opens another.</summary>
+public sealed record PendingClose(bool Abandon) : RouteCommand;
+
 /// <summary>
 /// entries.move by a person whose editor grant is limited to the subtree of the section page (grant limits, M21-A): now,
 /// or recorded in a changeset they then publish. The runner predicts the refusal from where both ends are in the tree.
@@ -141,18 +161,49 @@ public static class RoutePrograms
         (3, Gen.Select(Page, Gen.Int[0, Visibilities.Length - 1], Gen.Bool, (p, v, c) => (RouteCommand)new SetVisibility(p, v, c))),
     ];
 
+    /// <summary>Commands on a changeset that stays open across steps, so its derived routes meet everything else (#195).</summary>
+    private static readonly (int, IGen<RouteCommand>)[] Pending =
+    [
+        (3, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new PendingRename(p, s))),
+        (3, Gen.Select(Page, Slug, Gen.Bool, (p, s, u) => (RouteCommand)new PendingAdd(p, s, u))),
+        (2, Gen.Select(Page, Page, (p, q) => (RouteCommand)new PendingMove(p, q))),
+        (2, Page.Select(p => (RouteCommand)new PendingEdit(p))),
+        (2, Gen.Select(Page, Gen.Bool, (p, c) => (RouteCommand)new PendingRemove(p, c))),
+        (1, Gen.Bool.Select(a => (RouteCommand)new PendingClose(a))),
+    ];
+
     public static readonly Gen<RouteCommand> Command = Gen.Frequency(Commands);
 
-    public static readonly Gen<RouteCommand[]> Program = Command.Array[1, 16];
+    public static readonly Gen<RouteCommand[]> Program = Gen.Frequency([.. Commands, .. Pending]).Array[1, 16];
 
     /// <summary>A site with two locales: the commands above, and nb variants published, renamed, moved (with their page) and unpublished.</summary>
     public static readonly Gen<RouteCommand[]> TwoLocaleProgram = Gen.Frequency(
     [
         .. Commands,
+        .. Pending,
         (8, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new PublishNb(p, s, c))),
         (3, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddArticle(p, s))),
         (2, Page.Select(p => (RouteCommand)new UnpublishNb(p))),
     ]).Array[1, 18];
+
+    /// <summary>
+    /// Mostly the open changeset's commands, among the published and shared-draft writes that change the paths above its pages:
+    /// a run of the default length meets a layer's routes going stale (#195), where <see cref="Program"/> needs hundreds.
+    /// </summary>
+    public static readonly Gen<RouteCommand[]> LayerProgram = Gen.Frequency(
+    [
+        .. Pending.Select(p => (p.Item1 * 4, p.Item2)),
+        (4, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddPage(p, s))),
+        (4, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new Rename(p, s, c))),
+        (4, Gen.Select(Page, Page, Gen.Bool, (p, q, c) => (RouteCommand)new MovePage(p, q, c))),
+        (2, Page.Select(p => (RouteCommand)new UnpublishPage(p))),
+        (2, Page.Select(p => (RouteCommand)new RepublishPage(p))),
+        (2, Gen.Select(Page, Slug, Dropped, (p, s, d) => (RouteCommand)new DraftRename(p, s, d))),
+        (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new RevertEdit(p, d))),
+        (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new DiscardEdit(p, d))),
+        (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new ChangesetEdit(p, d))),
+        (2, Page.Select(p => (RouteCommand)new UnpublishLocale(p))),
+    ]).Array[6, 20];
 
     /// <summary>The commands above with moves by a person limited to the section's subtree, into, out of and within it.</summary>
     public static readonly Gen<RouteCommand[]> LimitedProgram = Gen.Frequency(
@@ -189,6 +240,26 @@ public sealed class RouteProperties
             },
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
             iter: Iterations,
+            threads: 1,
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
+
+    /// <summary>
+    /// Programs weighted to the open changeset's writes: its pages' routes stay what its drafts imply while the pages above
+    /// them are renamed, moved, published and taken down, and its own renames are undone, discarded or removed (#195).
+    /// </summary>
+    [Fact]
+    public async Task Changeset_layers_keep_the_paths_their_drafts_imply()
+    {
+        // At least 60 programs (about 20 seconds): fewer let a stale layer route through on most runs.
+        await RoutePrograms.LayerProgram.SampleAsync(
+            async program =>
+            {
+                await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
+                await new RouteRunner(host).RunAsync(program);
+            },
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Math.Max(60, Iterations),
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
     }
@@ -566,6 +637,60 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             case DraftRename(var page, var slug, var dropping):
                 await DraftAndDropAsync(Page(page), "slug", RoutePrograms.Slugs[slug], dropping);
                 break;
+            case PendingRename(var page, var slug):
+                await WriteAsync(HttpMethod.Patch, $"entries/{Page(page)}",
+                    new JsonObject { ["changeset"] = (await OpenAsync()).ToString(), ["set"] = new JsonObject { ["slug"] = RoutePrograms.Slugs[slug] } });
+                break;
+            case PendingAdd(var parent, var slug, var underPending):
+            {
+                var pending = await CreatedInOpenAsync();
+                var under = underPending && pending.Count > 0 ? pending[parent % pending.Count] : Page(parent);
+                await WriteAsync(HttpMethod.Post, "entries", new JsonObject
+                {
+                    ["type"] = "landingPage", ["site"] = site, ["changeset"] = (await OpenAsync()).ToString(), ["parent"] = under.ToString(),
+                    ["fields"] = new JsonObject { ["slug"] = RoutePrograms.Slugs[slug], ["heading"] = "Pending", ["publishedOn"] = "2027-03-01" },
+                });
+                break;
+            }
+            case PendingMove(var page, var parent):
+                await MoveAsync(Page(page), new JsonObject { ["parent"] = Page(parent).ToString(), ["changeset"] = (await OpenAsync()).ToString() });
+                break;
+            case PendingEdit(var page):
+                await WriteAsync(HttpMethod.Patch, $"entries/{Page(page)}",
+                    new JsonObject { ["changeset"] = (await OpenAsync()).ToString(), ["set"] = new JsonObject { ["heading"] = "Pending edit" } });
+                break;
+            case PendingRemove(var page, var createdThere):
+            {
+                if (_open is not { } open)
+                {
+                    break;
+                }
+                // Not a page with pages drafted under it: that answers 500 until #204 decides what removing it does.
+                var pending = await CreatedInOpenAsync(withoutChildren: true);
+                var entry = createdThere && pending.Count > 0 ? pending[page % pending.Count] : Page(page);
+                await ConfirmedAsync($"changesets/{open}/entries/{entry}/remove", []);
+                break;
+            }
+            case PendingClose(var abandon):
+            {
+                if (_open is not { } open)
+                {
+                    break;
+                }
+                var pending = await CreatedInOpenAsync();
+                if (abandon ? await ConfirmedAsync($"changesets/{open}/abandon", []) : await AllowedAsync($"changesets/{open}/publish"))
+                {
+                    _open = null;
+                    if (!abandon)
+                    {
+                        lock (_gate)
+                        {
+                            _pages.AddRange(pending);
+                        }
+                    }
+                }
+                break;
+            }
             case AddStory(var slug):
             {
                 var (status, json) = await SendAsync(HttpMethod.Post, "entries", new JsonObject
@@ -578,6 +703,40 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 break;
             }
         }
+    }
+
+    /// <summary>The changeset the pending commands write into: opened by the first of them after the last one was closed.</summary>
+    private Guid? _open;
+
+    private async Task<Guid> OpenAsync() => _open ??= await ChangesetAsync();
+
+    /// <summary>The pages created in the open changeset that are still there.</summary>
+    private async Task<List<Guid>> CreatedInOpenAsync(bool withoutChildren = false)
+    {
+        var created = new List<Guid>();
+        if (_open is not { } open)
+        {
+            return created;
+        }
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command("SELECT id FROM aronia.entries e WHERE created_in = $1 AND lifecycle = 'active' AND type = 'landingPage'" +
+            (withoutChildren ? " AND NOT EXISTS (SELECT 1 FROM aronia.drafts d WHERE d.parent_id = e.id AND d.entry_id <> e.id)" : "") + " ORDER BY id");
+        command.Bind(open);
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            created.Add(reader.GetGuid(0));
+        }
+        return created;
+    }
+
+    /// <summary>A write that answers what it made or changed, or a typed refusal; true when it took effect.</summary>
+    private async Task<bool> WriteAsync(HttpMethod method, string path, JsonObject body)
+    {
+        var (status, json) = await SendAsync(method, path, body);
+        Expect(status is HttpStatusCode.OK or HttpStatusCode.Created || ((int)status is >= 400 and < 500 && json?["code"] is not null),
+            $"{method} {path} answered {(int)status}: {json}");
+        return status is HttpStatusCode.OK or HttpStatusCode.Created;
     }
 
     /// <summary>Sets a field in a draft, drafts a story in the same layer, and drops the first draft.</summary>
@@ -1190,6 +1349,11 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 Expect(paths[entry] == expected, $"The page {entry} is at '{paths[entry]}' in {locale}, but its pattern gives '{expected}'.");
             }
 
+            if (!_concurrent)
+            {
+                await CheckLayerRoutesAsync(connection, locale, placements, live, paths);
+            }
+
             // Resolve finds every live page at its path, and every redirect leads to a live page's URL or reports it gone.
             foreach (var (entry, path) in paths)
             {
@@ -1262,6 +1426,105 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                     ?? fallbacks.Where(f => f.Path == path).Select(f => f.Entry.ToString()).Min(StringComparer.Ordinal);
                 Expect(resolved.Status == HttpStatusCode.OK && shown == served,
                     $"Resolving the fallback route '{path}' of {entry} in {locale} gave {(int)resolved.Status}: {resolved.Json}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// A layer's tree page routes are what publishing the layer would give (#195): each page drafted there is at its
+    /// parent's path in the layer and its slug there, and each published page it doesn't draft is at its published path,
+    /// or, when a page above it moves in the layer, at the path that gives, in a route derived there. The parent's path in a
+    /// layer is the same, from the top. Layers that delete or unpublish a page are left out (publishing them may be refused),
+    /// and so is a page whose parent has no path in the layer.
+    /// </summary>
+    private async Task CheckLayerRoutesAsync(TestDb connection, string locale, Dictionary<Guid, (Guid? Parent, string TreePath)> placements,
+        Dictionary<Guid, (string Type, string Slug)> live, Dictionary<Guid, string> paths)
+    {
+        var drafted = new Dictionary<(Guid Layer, Guid Entry), (Guid? Parent, string? Slug)>();
+        var removing = new HashSet<Guid>();
+        await using (var command = connection.Command(
+            $"""
+            SELECT layer_id, entry_id, CASE WHEN tombstone THEN 1 ELSE 0 END, doc->'fields'->>'slug', doc->'sys'->>'parent', type
+            FROM aronia.draft_documents WHERE site_id = '{site}' AND locale = '{locale}'
+            """))
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                var layer = reader.GetGuid(0);
+                if (Convert.ToInt64(reader.GetValue(2)) == 1)
+                {
+                    removing.Add(layer);
+                }
+                else if (reader.GetString(5) is "landingPage" or "article")
+                {
+                    drafted[(layer, reader.GetGuid(1))] = (reader.IsDBNull(4) ? null : Guid.Parse(reader.GetString(4)), reader.IsDBNull(3) ? null : reader.GetString(3));
+                }
+            }
+        }
+        var own = new Dictionary<(Guid Layer, Guid Entry), string>();
+        var derived = new Dictionary<(Guid Layer, Guid Entry), string>();
+        await using (var command = connection.Command(
+            $"""
+            SELECT r.layer_id, r.entry_id, CASE WHEN r.derived_from IS NULL THEN 0 ELSE 1 END, r.path
+            FROM aronia.draft_routes r JOIN aronia.entries e ON e.id = r.entry_id
+            WHERE r.site_id = '{site}' AND r.locale = '{locale}' AND r.kind = 'canonical' AND e.type IN ('landingPage', 'article')
+            """))
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                var key = (reader.GetGuid(0), reader.GetGuid(1));
+                var into = Convert.ToInt64(reader.GetValue(2)) == 0 ? own : derived;
+                Expect(into.TryAdd(key, reader.GetString(3)), $"{key.Item2} has more than one {(into == own ? "own" : "derived")} route in {key.Item1} ({locale}).");
+            }
+        }
+        foreach (var layer in drafted.Keys.Select(k => k.Layer).Concat(own.Keys.Select(k => k.Layer)).Concat(derived.Keys.Select(k => k.Layer)).Distinct().Where(l => !removing.Contains(l)))
+        {
+            var memo = new Dictionary<Guid, string?>();
+            var walking = new HashSet<Guid>();
+            string? PathIn(Guid entry, int depth)
+            {
+                if (memo.TryGetValue(entry, out var known))
+                {
+                    return known;
+                }
+                if (!walking.Add(entry))
+                {
+                    // Pages above a cycle in the layer have no path there (a changeset can still record one, #211): publishing it is refused.
+                    return null;
+                }
+                (Guid? Parent, string? Slug)? at = drafted.TryGetValue((layer, entry), out var draft) ? draft
+                    : paths.ContainsKey(entry) && live.TryGetValue(entry, out var published) && placements.TryGetValue(entry, out var placement) ? (placement.Parent, published.Slug)
+                    : null;
+                string? path = null;
+                if (at is { Parent: null })
+                {
+                    path = "/";
+                }
+                else if (at is { Parent: { } parent, Slug: { } slug } && PathIn(parent, depth + 1) is { } above)
+                {
+                    path = (above == "/" ? "" : above) + "/" + slug;
+                }
+                return memo[entry] = path;
+            }
+            foreach (var (key, _) in drafted.Where(d => d.Key.Layer == layer))
+            {
+                if (PathIn(key.Entry, 0) is { } expected)
+                {
+                    Expect(own.GetValueOrDefault(key) == expected,
+                        $"{key.Entry}, drafted in {layer}, is at '{own.GetValueOrDefault(key)}' there in {locale}; its parent's path and its slug there give '{expected}'.");
+                }
+            }
+            foreach (var (entry, published) in paths.Where(p => live.TryGetValue(p.Key, out var l) && l.Type is "landingPage" or "article" && !drafted.ContainsKey((layer, p.Key))))
+            {
+                if (PathIn(entry, 0) is not { } expected)
+                {
+                    continue;
+                }
+                var shown = derived.GetValueOrDefault((layer, entry));
+                Expect(expected == published ? shown is null : shown == expected,
+                    $"{entry}, published at '{published}' and not drafted in {layer}, has the derived route '{shown}' there in {locale}; the pages above it there give '{expected}'.");
             }
         }
     }

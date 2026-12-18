@@ -77,7 +77,8 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    a layer's routes and the published ones together, and a write into a changeset and a publish change the two at once without an
    entry in common. Projecting the drafts of published pages (a publish, a discard, a move, a schema apply) takes it exclusive; a
    write that moves pages in a layer (a slug or a place there that differs from the published one, or stops doing so),
-   or drafts a published entry others take a path prefix from, takes it shared, with its layer's own (`draftRoutes:{layer}`) exclusive. An ordinary draft write takes neither. It comes after the
+   or drafts a published entry others take a path prefix from, takes it shared, with its layer's own (`draftRoutes:{layer}`) exclusive, and so does
+   removing a changeset's drafts and routes (an abandon, the end of its publish), so a publish never derives routes into a layer that is gone. An ordinary draft write takes neither. It comes after the
    transaction's first write, since what it writes decides whether it needs it, so the waiter's transaction id may be older
    than the holder's. That orders nothing a consumer relies on: the two write no entry in common, and the lock guards derived
    rows only, which no event describes. Everything derived is read after taking it, and it is held to the commit, so whoever comes

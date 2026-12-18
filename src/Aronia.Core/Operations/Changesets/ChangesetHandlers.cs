@@ -551,6 +551,8 @@ internal sealed class AbandonChangesetHandler : IOperationHandler<AbandonChanges
         ctx.Observe($"changeset-content:{changeset.Id}", $"{hash}:{string.Join(',', entries)}");
         ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Abandoning a changeset needs confirming",
             $"Abandoning changeset '{changeset.Title}' discards its drafts and removes the entries created in it, and can't be undone.");
+        // A publish may be deriving routes into the layer: it goes first, or finds the layer gone (ADR 0022, #195).
+        await ctx.Content.LockDraftRoutesAsync(changeset.Id, ct).ConfigureAwait(false);
         await ctx.Content.DeleteChangesetContentAsync(changeset.Id, ct).ConfigureAwait(false);
         foreach (var id in entries)
         {

@@ -60,6 +60,16 @@ public sealed class ListingTests
     }
 
     [Fact]
+    public async Task Pages_drafted_under_a_parent_are_found_through_an_index()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await using var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        var plan = session.Db.List("EXPLAIN QUERY PLAN " + SqliteContentStore.DraftedChildrenSql, r => r.GetString(3), Sql.UuidArray([host.Home, Guid.NewGuid()]));
+        Assert.Contains(plan, step => step.Contains("draft_documents_parent", StringComparison.Ordinal));
+        Assert.DoesNotContain(plan, step => step.StartsWith("SCAN draft_documents", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task An_entrys_routes_are_found_by_the_entry()
     {
         await using var host = await SqliteHost.StartAsync();
