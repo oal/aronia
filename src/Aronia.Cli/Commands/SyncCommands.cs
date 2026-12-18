@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Aronia.Cli.Host;
@@ -41,6 +42,7 @@ internal static class SyncCommands
             var options = write.From(parse);
             var conflicts = new JsonArray();
             var written = 0;
+            JsonObject? previous = null;
             JsonObject? last = null;
             for (var step = 0; step < MaxSteps; step++)
             {
@@ -57,7 +59,16 @@ internal static class SyncCommands
                 {
                     input["reset"] = true;
                 }
-                last = (await Exec.RunAsync(connection, "sync.pull", input, options, ct).ConfigureAwait(false)).Data as JsonObject ?? [];
+                // Each step is a call of its own, so a retry gets a key of its own for each step.
+                var stepOptions = options.IdempotencyKey is { } key ? options with { IdempotencyKey = StepKey(key, step) } : options;
+                last = (await Exec.RunAsync(connection, "sync.pull", input, stepOptions, ct).ConfigureAwait(false)).Data as JsonObject ?? [];
+                if (previous is not null && JsonNode.DeepEquals(previous, last))
+                {
+                    throw new CliProblemException(new CliProblem("internal", "syncStalled",
+                        $"sync.pull answered the same result twice (step '{(string?)last["step"]}', cursor '{(string?)last["cursor"]}') while it still had more.",
+                        Hint: "Check the host's version and sync state, then run the sync again."));
+                }
+                previous = last;
                 Tally(last, conflicts, ref written);
                 // A dry run changes nothing, so the next step would be the same one.
                 if (options.DryRun || (bool?)last["more"] != true || (string?)last["step"] is "awaitingApproval" or "upToDate" or "abandoned")
@@ -205,6 +216,18 @@ internal static class SyncCommands
             return Exec.Print(connection.Output, data, text: text.ToString());
         });
         return command;
+    }
+
+    /// <summary>An idempotency key for one step of a pull: a key of its own for each step, the same one when the verb is run again with the same key.</summary>
+    private static string StepKey(string key, int step)
+    {
+        // Leave a key the server refuses as it is, so its refusal is what the user sees.
+        if (key.Length is 0 or > 255 || key.Any(char.IsControl))
+        {
+            return key;
+        }
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+        return $"sync-pull:{step}:{hash}";
     }
 
     /// <summary>Sends a page; when the target lacks files the page names, downloads them here, uploads them there and sends it again.</summary>

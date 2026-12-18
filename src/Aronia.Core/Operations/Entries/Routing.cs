@@ -302,7 +302,8 @@ internal static class Routing
     /// Refuses a planned route at an address of the CMS or the front end (docs/spec/03-content-model.md#reserved-addresses-m19).
     /// A page that was there before the address was reserved stays: taking down another of its locales doesn't meet the
     /// rule, but publishing it there again does. Where a schema plan moved the page's prefix, it was where it was before the
-    /// plan (<see cref="EntryPlan.EarlierPaths"/>): the stored route already has the new prefix.
+    /// plan (<see cref="EntryPlan.EarlierPaths"/>): the stored route already has the new prefix. A fallback route is compared
+    /// the same way, as a plan that recomputes routes publishes no part and moves no page.
     /// </summary>
     private static async ValueTask CheckReservedAsync(OperationContext ctx, FutureState state, EntryOutcome outcome, CancellationToken ct)
     {
@@ -314,18 +315,38 @@ internal static class Routing
                 continue;
             }
             if (outcome.Published.Any(p => p.After.IsInvariant || p.After.Locale == route.Locale || route.Kind == RouteRow.Fallback) ||
-                (route.Kind == RouteRow.Fallback ? outcome.Plan.Move is not null
-                    : await WasAtAsync(state, outcome.Plan, route, entry, ct).ConfigureAwait(false) != route.Path))
+                (route.Kind == RouteRow.Fallback && outcome.Plan.Move is not null) ||
+                await WasAtAsync(state, outcome.Plan, route, entry, ct).ConfigureAwait(false) != route.Path)
             {
                 throw new ProblemException(refusal.Problem) { ReservedRoute = (route.Locale, route.Kind) };
             }
         }
     }
 
-    /// <summary>Where a page was before this publish in a site's locale: before a schema plan moved its prefix, else its stored route.</summary>
-    private static async ValueTask<string?> WasAtAsync(FutureState state, EntryPlan plan, RouteRow route, Guid entry, CancellationToken ct) =>
-        plan.EarlierPaths is { } earlier && earlier.TryGetValue((route.SiteId, route.Locale), out var was) ? was.Path
-            : (await state.StoredCanonicalRouteAsync(route.SiteId, route.Locale, entry, ct).ConfigureAwait(false))?.Path;
+    /// <summary>
+    /// Where a page was before this publish in a site's locale: before a schema plan moved its prefix, else its stored route.
+    /// A fallback route that had none before falls back to where the page's canonical route was in that locale, as taking
+    /// down the locale moves it to a fallback at the address it already had.
+    /// </summary>
+    private static async ValueTask<string?> WasAtAsync(FutureState state, EntryPlan plan, RouteRow route, Guid entry, CancellationToken ct)
+    {
+        if (route.Kind == RouteRow.Fallback)
+        {
+            if (plan.EarlierFallbackPaths is { } earlierFallback && earlierFallback.TryGetValue((route.SiteId, route.Locale), out var wasFallback))
+            {
+                return wasFallback;
+            }
+            if ((await state.StoredFallbackRouteAsync(route.SiteId, route.Locale, entry, ct).ConfigureAwait(false)) is { } storedFallback)
+            {
+                return storedFallback.Path;
+            }
+        }
+        if (plan.EarlierPaths is { } earlier && earlier.TryGetValue((route.SiteId, route.Locale), out var was))
+        {
+            return was.Path;
+        }
+        return (await state.StoredCanonicalRouteAsync(route.SiteId, route.Locale, entry, ct).ConfigureAwait(false))?.Path;
+    }
 
     /// <summary>Refuses a planned canonical route whose full path another entry will hold.</summary>
     private static async ValueTask CheckTakenAsync(FutureState state, EntryOutcome outcome, CancellationToken ct)

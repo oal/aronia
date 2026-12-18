@@ -262,6 +262,17 @@ internal sealed class FutureState
         return route;
     }
 
+    /// <summary>A stored fallback route (full path), cached for the validation.</summary>
+    public async ValueTask<RouteRow?> StoredFallbackRouteAsync(string siteId, string locale, Guid entryId, CancellationToken ct)
+    {
+        if (!_stored.Routes.TryGetValue(entryId, out var routes))
+        {
+            routes = await _ctx.Content.GetEntryRoutesAsync(entryId, ct).ConfigureAwait(false);
+            _stored.Routes[entryId] = routes;
+        }
+        return routes.FirstOrDefault(r => r.Kind == RouteRow.Fallback && r.SiteId == siteId && r.Locale == locale);
+    }
+
     /// <summary>A stored placement, cached for the validation.</summary>
     public async ValueTask<PlacementRow?> StoredPlacementAsync(Guid entryId, CancellationToken ct)
     {

@@ -35,6 +35,12 @@ internal sealed record EntryPlan(LoadedEntry Before)
     /// </summary>
     public IReadOnlyDictionary<(string Site, string Locale), (string Path, bool PrefixTaken)>? EarlierPaths { get; init; }
 
+    /// <summary>
+    /// Where a rerouted page's fallback routes were (by site and locale) before the schema plan moved the prefix they hang
+    /// off: the stored route already has the new prefix.
+    /// </summary>
+    public IReadOnlyDictionary<(string Site, string Locale), string>? EarlierFallbackPaths { get; init; }
+
     /// <summary>The plan publishes nothing and changes nothing but routes.</summary>
     public bool OnlyReroutes => Reroute && (this with { Reroute = false }).IsEmpty;
 
