@@ -82,7 +82,9 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    than the holder's. That orders nothing a consumer relies on: the two write no entry in common, and the lock guards derived
    rows only, which no event describes. Everything derived is read after taking it, and it is held to the commit, so whoever comes
    second reads what the first committed. It can't close a cycle with the locks above, which are all taken before the first
-   write, nor with draft documents and routes, which are written only after it. A transaction that writes drafts and then
+   write, nor with draft documents and routes, which are written only after it. The covering lock (#179) is one of those: shares are
+   only tried for (or, in a turn, waited for before the first write), and it is asked for exclusively only with entry locks, before
+   the first write, so a holder of the draft-routes lock never waits for it. A transaction that writes drafts and then
    needs it, or needs it exclusive after holding it shared (a plan's steps; `changesets.addEntry` with a discard), can deadlock with
    another one, and is retried.
 3. Row locks of identity rows, in the order users → connections (`authorizations`) and their grants (`oauth_grants`)
@@ -164,7 +166,7 @@ larger operations run beside the writers of other entries.
   number holds every entry of the changeset one by one. A writer in its turn has its share first, so it waits for the entries of that
   statement for less than half of `deadlock_timeout` in all, and gives up after that.
 - **Deadlocks.** A writer that holds a share waits for nothing that comes after it but the publish lock, and only if it took that lock
-  out of order. Whatever publishes takes the publish lock first, plans with `publish: true` too (they took it only in their last step,
+  out of order, or the draft-routes lock, whose holders don't wait for the covering lock. Whatever publishes takes the publish lock first, plans with `publish: true` too (they took it only in their last step,
   so a small plan holding its share waited for it while a large publish holding it waited for the covering lock). The store refuses
   the publish lock after entry locks, so a new path can't bring that back. A transaction that takes the covering lock at once waits
   only for holders of shares, which then wait for nothing it holds. One that locked a few entries first (a page, then its descendants)
