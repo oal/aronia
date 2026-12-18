@@ -200,6 +200,17 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
 
         var fingerprint = Fingerprint(site.Id, layer, op.Root, maxDepth);
         var stack = new List<(TreeChildRow Row, int Depth)>();
+        // A child already on the walk's path is above itself: the view has a loop of parents (a changeset's move against a
+        // later publish), which the walk steps over, so it never goes round the loop.
+        async ValueTask<TreeChildRow?> NextOffPathAsync(Guid? parent, TreeChildRow? after, int want)
+        {
+            var next = await NextAsync(parent, after, want).ConfigureAwait(false);
+            while (next is not null && stack.Any(s => s.Row.EntryId == next.EntryId))
+            {
+                next = await NextAsync(parent, next, want).ConfigureAwait(false);
+            }
+            return next;
+        }
         var emitted = new List<(TreeChildRow Row, int Depth, Guid? Parent)>();
         IReadOnlyList<TreeChildRow>? nextPath = null;
         void Emit(TreeChildRow row, int depth)
@@ -241,7 +252,7 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
         while (emitted.Count <= limit && stack.Count > 0)
         {
             var (top, depth) = stack[^1];
-            if (depth < maxDepth && !childless.Contains(top.EntryId) && await NextAsync(top.EntryId, null, limit + 1 - emitted.Count).ConfigureAwait(false) is { } child)
+            if (depth < maxDepth && !childless.Contains(top.EntryId) && await NextOffPathAsync(top.EntryId, null, limit + 1 - emitted.Count).ConfigureAwait(false) is { } child)
             {
                 Emit(child, depth + 1);
                 continue;
@@ -256,7 +267,7 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
                     break; // the root's siblings aren't part of the walk
                 }
                 var parent = stack.Count > 0 ? stack[^1].Row.EntryId : (Guid?)null;
-                if (await NextAsync(parent, current, limit + 1 - emitted.Count).ConfigureAwait(false) is { } sibling)
+                if (await NextOffPathAsync(parent, current, limit + 1 - emitted.Count).ConfigureAwait(false) is { } sibling)
                 {
                     Emit(sibling, level);
                     found = true;
@@ -297,11 +308,18 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
         // Each page's effective visibility in the view: its parent's first (the walk emits parents before children); a
         // parent above the page (a root, a cursor's path) is read with its own ancestors, a statement per level at most.
         var viewVisibility = new Dictionary<Guid, string>();
+        // The pages being worked out, below the one asked: a loop of parents the view has (a changeset's move against a later
+        // publish) ends where it meets itself, as if the page had nothing above it.
+        var resolving = new HashSet<Guid>();
         async ValueTask<string?> ViewVisibilityAsync(Guid id, LoadedEntry? known)
         {
             if (viewVisibility.TryGetValue(id, out var cached))
             {
                 return cached;
+            }
+            if (!resolving.Add(id))
+            {
+                return null;
             }
             LoadedEntry? entry = known;
             if (entry is null)
@@ -309,12 +327,14 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
                 var read = await ctx.Content.GetEntryInputsAsync([id], ct).ConfigureAwait(false);
                 if (!read.TryGetValue(id, out var input))
                 {
+                    resolving.Remove(id);
                     return null;
                 }
                 entry = FindEntriesHandler.LoadForSummaryWithLayer(ctx, input, layer).Layer;
             }
             var parentId = overrides.TryGetValue(id, out var moved) ? moved.Parent : entry.CurrentParent;
             var above = entry.Type.IsTreePage && parentId is { } p ? await ViewVisibilityAsync(p, null).ConfigureAwait(false) : null;
+            resolving.Remove(id);
             return viewVisibility[id] = Visibilities.Effective(entry.Type, entry.Visibility, above).Encoded;
         }
         var items = new List<SiteTreeNode>();

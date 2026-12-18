@@ -37,7 +37,7 @@ events sort after everything already read. Nothing is skipped, whatever order tr
   transaction id and doesn't hold the horizon back.
 - The change feed and environment sync use the same cursor shape.
 
-## Lock order (as built, M8-B2; changeset rows M9-B1; placement locks M14-A3; sync sources and the reset's tables, #27; the draft-routes lock, #185; mounts' settings, #189/#190; removing a created page, #204)
+## Lock order (as built, M8-B2; changeset rows M9-B1; placement locks M14-A3; sync sources and the reset's tables, #27; the draft-routes lock, #185; mounts' settings, #189/#190; removing a created page, #204; recorded moves' cycle check, #211)
 
 Every transaction takes its locks in one order, so two can't each hold what the other waits for:
 
@@ -85,7 +85,10 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    or stops doing so), drafts a published entry others take a path prefix from, or drafts (or stops drafting) a mount's
    settings, whose layer mount the published pages below it derive their routes from there, takes it shared, with its layer's
    own (`draftRoutes:{layer}`) exclusive, and so does removing a changeset's drafts and routes (an abandon, the end of its
-   publish), so a publish never derives routes into a layer that is gone. An ordinary draft write takes neither. It comes after the
+   publish), so a publish never derives routes into a layer that is gone. A move recorded in a changeset under another parent
+   takes its layer's before its cycle check, which reads the changeset's own moves (#211): two moves into one changeset that would
+   put two pages under each other take turns, and the second sees the first (the move's projection takes the same lock anyway).
+   An ordinary draft write takes neither. It comes after the
    transaction's first write, since what it writes decides whether it needs it, so the waiter's transaction id may be older
    than the holder's. That orders nothing a consumer relies on: the two write no entry in common, and the lock guards derived
    rows only, which no event describes. Everything derived is read after taking it, and it is held to the commit, so whoever comes
