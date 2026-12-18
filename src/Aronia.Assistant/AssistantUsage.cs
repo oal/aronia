@@ -29,6 +29,7 @@ public sealed class AssistantUsageStore : IAssistantUsageStore, IAsyncDisposable
         var builder = new NpgsqlDataSourceBuilder(storage.ConnectionString);
         builder.ConnectionStringBuilder.SearchPath = storage.Schema;
         builder.ConnectionStringBuilder.MaxPoolSize = MaxConnections;
+        storage.CloseIdleConnections(builder.ConnectionStringBuilder);
         _dataSource = builder.Build();
     }
 

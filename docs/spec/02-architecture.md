@@ -69,10 +69,10 @@ app.Run();
   memory until it closes, and more connections than the processors serve make nothing faster: with the earlier default of
   65, a small Postgres ran out of memory under a burst of reads that 10 connections served as fast (#184). A burst then
   waits for a pooled connection instead of making the server refuse connections to everyone or run out of memory. An idle
-  pooled connection closes after a minute (`Connection Idle Lifetime` in the connection string overrides it), so a burst's
+  pooled connection closes after a minute, in every pool Aronia opens (`Connection Idle Lifetime` in the connection string overrides it, and a longer `Connection Pruning Interval` lengthens it), so a burst's
   memory goes back soon after. `Maximum Pool Size` in the connection string sets the budget (split the same way), and so does
   `UsePostgres(…, o => o.MaxConnections = n)`; a budget under 3 (2 for operations, 1 for reads) stops the host.
-  `Aronia.Search.Vector` keeps a pool of its own of at most 2 beside it, and the event consumers' claims one of 3 (one each
+  `Aronia.Search.Vector` and `Aronia.Assistant` each keep a pool of their own of at most 2 beside it, and the event consumers' claims one of 3 (one each
   for the search indexer, the webhook dispatcher and vector search): a claim holds its connection while the consumer works
   through its batch and writes on an operations connection, so the loops never take the connections an editor's save needs. Startup logs a warning, and `system.status` (`connections`, which `aronia
   doctor` checks) reports it, when the budget plus the listener and the claims exceed the server's `max_connections` less its

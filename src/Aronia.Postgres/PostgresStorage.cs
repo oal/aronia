@@ -79,6 +79,20 @@ public sealed partial class PostgresStorageOptions
         return raw.ContainsKey("Connection Idle Lifetime") || raw.ContainsKey("ConnectionIdleLifetime");
     }
 
+    /// <summary>
+    /// Sets a pool's idle lifetime to <see cref="DefaultIdleLifetimeSeconds"/> unless the connection string sets one. Every
+    /// pool Aronia opens over this connection string goes through it. Npgsql refuses a lifetime shorter than the pruning
+    /// interval, so a longer interval the connection string sets is the lifetime then.
+    /// </summary>
+    public void CloseIdleConnections(NpgsqlConnectionStringBuilder pool)
+    {
+        ArgumentNullException.ThrowIfNull(pool);
+        if (!SetsIdleLifetime())
+        {
+            pool.ConnectionIdleLifetime = Math.Max(DefaultIdleLifetimeSeconds, pool.ConnectionPruningInterval);
+        }
+    }
+
     internal void Validate()
     {
         if (string.IsNullOrWhiteSpace(ConnectionString))
@@ -128,16 +142,15 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
         var builder = new NpgsqlDataSourceBuilder(options.ConnectionString);
         // Unqualified table names in every statement resolve to the Aronia schema.
         builder.ConnectionStringBuilder.SearchPath = options.Schema;
-        var idle = options.SetsIdleLifetime() ? (int?)null : PostgresStorageOptions.DefaultIdleLifetimeSeconds;
         builder.ConnectionStringBuilder.MaxPoolSize = _operationConnections;
-        builder.ConnectionStringBuilder.ConnectionIdleLifetime = idle ?? builder.ConnectionStringBuilder.ConnectionIdleLifetime;
+        options.CloseIdleConnections(builder.ConnectionStringBuilder);
         builder.ConnectionStringBuilder.MinPoolSize = Math.Min(builder.ConnectionStringBuilder.MinPoolSize, _operationConnections);
         _dataSource = builder.Build();
         _migrator = new Migrator(_dataSource, options.Schema, newer ?? new NewerDatabase());
         var reads = new NpgsqlDataSourceBuilder(options.ConnectionString);
         reads.ConnectionStringBuilder.SearchPath = options.Schema;
         reads.ConnectionStringBuilder.MaxPoolSize = _readConnections;
-        reads.ConnectionStringBuilder.ConnectionIdleLifetime = idle ?? reads.ConnectionStringBuilder.ConnectionIdleLifetime;
+        options.CloseIdleConnections(reads.ConnectionStringBuilder);
         reads.ConnectionStringBuilder.MinPoolSize = Math.Min(reads.ConnectionStringBuilder.MinPoolSize, _readConnections);
         var timeout = (int)(query?.StatementTimeout ?? Aronia.Query.QueryOptions.DefaultStatementTimeout).TotalMilliseconds;
         if (timeout > 0)
@@ -152,7 +165,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
         claims.ConnectionStringBuilder.SearchPath = options.Schema;
         claims.ConnectionStringBuilder.MaxPoolSize = PostgresStorageOptions.ClaimConnections;
         claims.ConnectionStringBuilder.MinPoolSize = 0;
-        claims.ConnectionStringBuilder.ConnectionIdleLifetime = idle ?? claims.ConnectionStringBuilder.ConnectionIdleLifetime;
+        options.CloseIdleConnections(claims.ConnectionStringBuilder);
         _claimDataSource = claims.Build();
         EventLog = new PostgresEventLog(_dataSource, _claimDataSource, options.Schema);
     }

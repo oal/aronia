@@ -42,6 +42,21 @@ public sealed class ConnectionBudgetTests
         Assert.Equal(sets, new PostgresStorageOptions { ConnectionString = connectionString }.SetsIdleLifetime());
 
     [Theory]
+    [InlineData("Host=db;Database=x", 60)]
+    [InlineData("Host=db;Database=x;Connection Idle Lifetime=600", 600)]
+    [InlineData("Host=db;Database=x;connectionidlelifetime=30", 30)]
+    [InlineData("Host=db;Database=x;Connection Pruning Interval=120", 120)]
+    public void A_pools_idle_lifetime_is_a_minute_or_what_the_connection_string_needs(string connectionString, int seconds)
+    {
+        var options = new PostgresStorageOptions { ConnectionString = connectionString };
+        var pool = new Npgsql.NpgsqlConnectionStringBuilder(connectionString);
+        options.CloseIdleConnections(pool);
+        Assert.Equal(seconds, pool.ConnectionIdleLifetime);
+        // Npgsql refuses a lifetime under the pruning interval when it builds a pool.
+        new Npgsql.NpgsqlDataSourceBuilder(pool.ConnectionString).Build().Dispose();
+    }
+
+    [Theory]
     [InlineData("Host=db;Database=x;Maximum Pool Size=40", null, 40)]
     [InlineData("Host=db;Database=x;Max Pool Size=30", null, 30)]
     [InlineData("Host=db;Database=x;MaxPoolSize=200", null, 200)]

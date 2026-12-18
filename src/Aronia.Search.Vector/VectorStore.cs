@@ -40,6 +40,7 @@ public sealed class VectorStore : IAsyncDisposable
         builder.ConnectionStringBuilder.SearchPath = storage.Schema;
         // Outside the host's connection budget (02): startup and the indexer use one connection at a time.
         builder.ConnectionStringBuilder.MaxPoolSize = MaxConnections;
+        storage.CloseIdleConnections(builder.ConnectionStringBuilder);
         _dataSource = builder.Build();
         Schema = storage.Schema;
     }
