@@ -318,6 +318,10 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
     public async ValueTask AbortAsync()
     {
         _completed = true;
+        if (_released)
+        {
+            return;
+        }
         _aborted = true;
         if (dataSource is null)
         {
@@ -400,12 +404,25 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
         {
             await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
         }
+        // The connection goes back to the pool now, not at disposal: what comes after a rollback (a dry run's confirm token, a
+        // refusal's record) opens a connection of its own, and with a small pool two calls holding theirs would wait on each
+        // other until it timed out (#182). Npgsql hands the same transaction object to the connection's next user, so this
+        // session never touches either again.
+        _released = true;
+        await transaction.DisposeAsync().ConfigureAwait(false);
+        await connection.DisposeAsync().ConfigureAwait(false);
     }
+
+    private bool _released;
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "An aborted connection's disposal may fail; it is broken either way.")]
     public async ValueTask DisposeAsync()
     {
         turn?.Dispose();
+        if (_released)
+        {
+            return;
+        }
         if (_aborted)
         {
             try

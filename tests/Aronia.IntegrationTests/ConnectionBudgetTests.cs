@@ -77,12 +77,12 @@ public sealed class ConnectionBudgetTests
         var ct = TestContext.Current.CancellationToken;
 
         var claims = new List<Aronia.Events.IEventBatch>();
-        foreach (var consumer in new[] { "test:a", "test:b", "test:c" })
-        {
-            claims.Add((await storage.EventLog.ClaimAsync(consumer, 10, ct))!);
-        }
         try
         {
+            foreach (var consumer in new[] { "test:a", "test:b", "test:c" })
+            {
+                claims.Add((await storage.EventLog.ClaimAsync(consumer, 10, ct))!);
+            }
             using var soon = CancellationTokenSource.CreateLinkedTokenSource(ct);
             soon.CancelAfter(TimeSpan.FromSeconds(5));
             // Two operations at once, as a consumer's write beside an editor's save: both get a connection while the claims are held.
@@ -98,6 +98,25 @@ public sealed class ConnectionBudgetTests
                 await claim.DisposeAsync();
             }
         }
+    }
+
+    [Fact]
+    public async Task A_rolled_back_session_gives_its_connection_back_before_it_is_disposed()
+    {
+        // A dry run rolls back and then issues its confirm token on a connection of its own, while its session is still in
+        // scope: two dry runs at once on an operations pool of 2 waited on each other until the pool timed out (#182).
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres' connection pools; SQLite has one connection and one writer.");
+        await using var host = await Hosts.StartAsync();
+        await using var storage = new PostgresStorage(new PostgresStorageOptions { ConnectionString = host.ConnectionString, MaxConnections = 10 });
+        var ct = TestContext.Current.CancellationToken;
+        await using var first = await storage.BeginAsync(null, ct);
+        await using var second = await storage.BeginAsync(null, ct);
+        await first.RollbackAsync(ct);
+        await second.RollbackAsync(ct);
+
+        using var soon = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        soon.CancelAfter(TimeSpan.FromSeconds(5));
+        await Task.WhenAll(storage.EventLog.GetCursorAsync("test:a", soon.Token).AsTask(), storage.EventLog.GetCursorAsync("test:b", soon.Token).AsTask());
     }
 
     private sealed class ListLogger : ILogger<AroniaInitializer>
