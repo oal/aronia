@@ -371,6 +371,8 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
 
     public async ValueTask CommitAsync(CancellationToken cancellationToken)
     {
+        // Released by a rollback: the transaction object may be another request's now.
+        ObjectDisposedException.ThrowIf(_released, this);
         try
         {
             if (_content is not null)
@@ -408,9 +410,15 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
         // refusal's record) opens a connection of its own, and with a small pool two calls holding theirs would wait on each
         // other until it timed out (#182). Npgsql hands the same transaction object to the connection's next user, so this
         // session never touches either again.
-        _released = true;
-        await transaction.DisposeAsync().ConfigureAwait(false);
-        await connection.DisposeAsync().ConfigureAwait(false);
+        try
+        {
+            await transaction.DisposeAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _released = true;
+            await connection.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     private bool _released;
