@@ -72,7 +72,7 @@ export async function seed({ host, ola, kari, dev }) {
   const asOla = caller(host, ola);
   const asKari = caller(host, kari);
   const asDev = caller(host, dev);
-  const home = (await asDev("GET", "entries?type=landingPage&limit=1")).items[0]?.id ?? fail("no front page to put pages under");
+  const home = (await asDev("GET", "entries?type=landingPage&site=main&limit=1")).items[0]?.id ?? fail("no front page to put pages under");
 
   // Ola's pages, published, and her drafts.
   const page = async (slug, heading, summary, body) => {
@@ -668,7 +668,7 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   // and a Norwegian variant as a draft.
   // Articles live under the news page the site settings name: both made and published first. (The settings' own menu
   // is retired; the site's menus are the built-in `menu` entries.)
-  const home = (await asDev("GET", "entries?type=landingPage&limit=1")).items[0]?.id ?? fail("no front page");
+  const home = (await asDev("GET", "entries?type=landingPage&site=main&limit=1")).items[0]?.id ?? fail("no front page");
   const news = (await asDev("POST", "entries", { type: "newsPage", site: "main", parent: home, locale: "en", fields: { slug: "news", heading: "News", intro: "What's growing at the nursery." } })).entry.id;
   await asDev("POST", `entries/${news}/publish`, {});
   const settings = (await asDev("POST", "entries", { type: "siteSettings", site: "main", fields: { newsPage: news } })).entry.id;
@@ -3334,7 +3334,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
     await page.getByText("Published.", { exact: true }).waitFor({ timeout: 15_000 });
   };
 
-  const homeId = (await asDev("GET", "entries?type=landingPage&limit=50")).items.find((i) => i.url === "/")?.id ?? fail("no front page");
+  const homeId = (await asDev("GET", "entries?type=landingPage&site=main&limit=50")).items.find((i) => i.url === "/")?.id ?? fail("no front page");
   const page = async (slug, heading, summary, { publish: live = false, as = asOla } = {}) => {
     const made = (await as("POST", "entries", { type: "landingPage", site: "main", parent: homeId, locale: "en", target: "shared", fields: { slug, heading, summary, body: md(summary) } })).entry.id;
     if (live) await asDev("POST", `entries/${made}/publish`, {});
@@ -3705,7 +3705,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   const kit = flowKit({ browser, host, out, asDev, written });
   const { open, check, shoot, until, changesetOf, waitState, approve, publish, mailTo, invitationLink } = kit;
   const user = (id) => asDev("GET", `users/${encodeURIComponent(id)}`);
-  const homeId = (await asDev("GET", "entries?type=landingPage&limit=50")).items.find((i) => i.url === "/")?.id ?? fail("no front page");
+  const homeId = (await asDev("GET", "entries?type=landingPage&site=main&limit=50")).items.find((i) => i.url === "/")?.id ?? fail("no front page");
 
   // 1. People in English (light, desktop): Kari (an editor in configuration, signed in through the identity provider
   // as Claude's user) is listed with her configured role.
@@ -4030,7 +4030,7 @@ export async function fourEyesFlow({ browser, host, storageState, out, dev, pass
   const o = await open({ storageState, passkeys });
   await o.page.goto(`${host}/admin/`);
   const asOla = caller(host, await sessionToken(o.page));
-  const homeId = (await asDev("GET", "entries?type=landingPage&limit=50")).items.find((i) => i.url === "/")?.id ?? fail("no front page");
+  const homeId = (await asDev("GET", "entries?type=landingPage&site=main&limit=50")).items.find((i) => i.url === "/")?.id ?? fail("no front page");
 
   // 1. Ola writes a changeset and asks for review: she can't approve it herself.
   const summer = (await asOla("POST", "changesets", { title: "Summer opening hours" })).id;
@@ -4841,7 +4841,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   };
 
   // An article of its own, with a photo, formatted text and sections.
-  const about = (await asDev("GET", "entries?type=landingPage&limit=20")).items.find((i) => i.sys?.title?.startsWith("About") || i.title?.startsWith("About"))?.id ?? (await asDev("GET", "entries?type=landingPage&limit=1")).items[0].id;
+  const about = (await asDev("GET", "entries?type=landingPage&limit=20")).items.find((i) => i.sys?.title?.startsWith("About") || i.title?.startsWith("About"))?.id ?? (await asDev("GET", "entries?type=landingPage&site=main&limit=1")).items[0].id;
   const blob = await upload(host, dev, "autumn-fjord.jpg", readFileSync(join(root, "samples/seed/files/autumn-fjord.jpg")), "image/jpeg");
   const image = (await asDev("POST", "entries", { type: "image", locale: "en", fields: { blob: { sha256: blob.sha256, name: "autumn-fjord.jpg" }, alt: "Mountains reflected in a still fjord" } })).entry.id;
   await asDev("POST", `entries/${image}/publish`, {});
@@ -5261,7 +5261,7 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
   const turnTries = live ? 1600 : 160;
   // A published page for the assistant to delete (it asks first).
   const slug = `old-winter-exhibition-${Date.now().toString(36)}`;
-  const home = (await asDev("GET", "entries?type=landingPage&limit=1")).items[0]?.id ?? fail("no front page");
+  const home = (await asDev("GET", "entries?type=landingPage&site=main&limit=1")).items[0]?.id ?? fail("no front page");
   const old = (await asDev("POST", "entries", { type: "landingPage", site: "main", parent: home, locale: "en", target: "shared", fields: { slug, heading: "Old winter exhibition" } })).entry.id;
   await asDev("POST", `entries/${old}/publish`, {});
   const sharedSummary = (await asDev("GET", `entries/${article}?locale=en`)).fields.summary;
@@ -5626,5 +5626,185 @@ export async function m22Flow({ browser, host, storageState, out, dev, article, 
   ok("in Norwegian and dark, and as a sheet at phone width (shrunk while pointing): the conversation, Point and the chip, axe and CSP clean");
 
   if (cs !== null && !live) await asDev("POST", `changesets/${cs}/abandon`, {}).catch(() => {});
+  return written;
+}
+
+/**
+ * Several sites (docs/spec/13-admin.md#the-admin-follows-the-chosen-site): the sample's two, Example (main) and Docs, on the real host. The
+ * switcher lists All sites and both by their labels (Docs as Dokumentasjon in Norwegian); choosing one changes the page
+ * tree; the Content index and the palette's New … offer a type only in the sites it is allowed in (`[AllowedIn]`: a guide
+ * in Docs, an article in Example); a shared author is labelled Shared in the palette's results; the editor's preview pane
+ * opens each site's page at that site's preview address (sites.list's `preview`); the Changesets list follows the chosen
+ * site, with each changeset's sites; and a guide made in a changeset in Docs is published from the changeset's page.
+ * Screenshots in artifacts/admin-shots/multisite/.
+ */
+export async function multisiteFlow({ browser, host, storageState, out, dev, article, tag = "" }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot, until, waitState, publish } = flowKit({ browser, host, out, asDev, written });
+  const sites = (await asDev("GET", "sites")).items;
+  const main = sites.find((s) => s.id === "main") ?? fail("the host serves no site 'main'");
+  const docs = sites.find((s) => s.id === "docs") ?? fail("the host serves no site 'docs'");
+  if (main.label !== "Example" || docs.label !== "Docs") fail(`the sites' labels: ${main.label}, ${docs.label}`);
+  if (!main.preview?.includes("{token}") || !docs.preview?.includes("{token}")) fail(`a site has no preview address: ${main.preview}, ${docs.preview}`);
+  // Each site's preview address, the part before the token (an origin with the standard route).
+  const previewBase = (site) => new URL(site.preview.replace("{token}", "x").split("#")[0]);
+  const mainTop = (await asDev("GET", "sites/main/tree?depth=0&limit=20")).items;
+  const mainHome = mainTop.find((n) => n.title === "Welcome") ?? mainTop[0] ?? fail("main has no top-level page");
+
+  // The docs site's own content: its front page, published, and a changeset for the main site to tell the lists apart.
+  // (`tag` tells a run against a kept host from the one before it.)
+  const docsTop = (await asDev("GET", "sites/docs/tree?depth=0&limit=20")).items;
+  const helpHome =
+    docsTop.find((n) => n.title === "Help centre")?.id ??
+    (await asDev("POST", "entries", { type: "landingPage", site: "docs", locale: "en", target: "shared", fields: { slug: "home", heading: "Help centre", summary: "How to look after your gear." } })).entry.id;
+  await asDev("POST", `entries/${helpHome}/publish`, {});
+  const journalTitle = `Journal edits${tag}`;
+  const guidesTitle = `A guide to washing shells${tag}`;
+  const slugTag = tag.replace(/[^a-z0-9]+/gi, "").toLowerCase();
+  const slug = (base) => (slugTag ? `${base}-${slugTag}` : base);
+  const author = (await asDev("GET", "entries?type=author&limit=20")).items.find((a) => a.title === "Ingrid Berg") ?? fail("no shared author Ingrid Berg");
+  if (author.site !== null && author.site !== undefined) fail(`the author belongs to a site: ${author.site}`);
+  const journalEdits = (await asDev("POST", "changesets", { title: journalTitle })).id;
+  await asDev("POST", "entries", { type: "landingPage", site: "main", parent: mainHome.id, locale: "en", changeset: journalEdits, fields: { slug: slug("opening-hours"), heading: "Opening hours" } });
+  const guides = (await asDev("POST", "changesets", { title: guidesTitle })).id;
+  const guide = (
+    await asDev("POST", "entries", {
+      type: "docPage", site: "docs", parent: helpHome, locale: "en", changeset: guides,
+      fields: { slug: slug("washing-shells"), heading: "Washing shell jackets", summary: "Wash it, then reproof it.", author: author.id },
+    })
+  ).entry.id;
+
+  // 1. The switcher: All sites, Example and Docs; choosing one changes the page tree.
+  const a = await open({ storageState });
+  await a.page.goto(`${host}/admin/content`);
+  const switcher = a.page.getByTestId("site-switcher");
+  const choose = async (page, name) => {
+    await page.getByTestId("site-switcher").locator("button").first().click();
+    await page.getByRole("option", { name, exact: true }).click();
+    await page.getByTestId("site-switcher").locator(".site-switcher-value").filter({ hasText: name }).waitFor({ timeout: 15_000 });
+  };
+  await switcher.locator("button").first().click();
+  const options = (await a.page.getByRole("listbox").getByRole("option").allInnerTexts()).map((o) => o.trim());
+  if (options.join("|") !== "All sites|Example|Docs") fail(`the switcher offers ${options.join(", ")}`);
+  await check(a.page, a.errors, "the site switcher open (en, light, desktop)");
+  await shoot(a.page, "switcher-en-light-desktop");
+  await a.page.getByRole("option", { name: "Example", exact: true }).click();
+  const tree = a.page.getByRole("treegrid");
+  const row = (title) => tree.getByRole("row", { name: title, exact: true });
+  await row(mainHome.title).waitFor({ timeout: 15_000 }).catch(() => fail(`Example's tree doesn't show ${mainHome.title}`));
+  if ((await row("Help centre").count()) !== 0) fail("Example's tree shows the docs site's front page");
+  const index = a.page.locator(".content-index");
+  const indexed = async () => (await index.locator(".content-index-link, a").allInnerTexts()).map((t) => t.trim());
+  let types = await indexed();
+  if (!types.includes("Article") || !types.includes("Site settings") || types.includes("Guide")) fail(`Example's Content index lists ${types.join(", ")}`);
+  await check(a.page, a.errors, "the page tree in Example (en, light, desktop)");
+  await shoot(a.page, "tree-example-en-light-desktop");
+  await choose(a.page, "Docs");
+  await row("Help centre").waitFor({ timeout: 15_000 }).catch(() => fail("Docs' tree doesn't show Help centre"));
+  if ((await row(mainHome.title).count()) !== 0) fail(`Docs' tree shows ${mainHome.title}, main's front page`);
+  types = await indexed();
+  if (!types.includes("Guide") || types.includes("Article") || types.includes("Journal") || types.includes("Site settings")) fail(`Docs' Content index lists ${types.join(", ")}`);
+  await check(a.page, a.errors, "the page tree in Docs (en, light, desktop)");
+  await shoot(a.page, "tree-docs-en-light-desktop");
+  ok("the switcher lists All sites, Example and Docs; each site's tree and Content index are its own (a guide only in Docs, an article only in Example)");
+
+  // 2. The palette: New … offers the site's types; the shared author is labelled Shared.
+  const palette = async (text) => {
+    await a.page.getByTestId("search-button").click();
+    await a.page.getByTestId("palette-input").fill(text);
+    await a.page.waitForTimeout(600);
+    return (await a.page.getByTestId("palette-list").getByRole("option").allInnerTexts()).map((o) => o.replace(/\s+/g, " ").trim());
+  };
+  const closePalette = async () => {
+    await a.page.keyboard.press("Escape");
+    await a.page.getByTestId("palette").waitFor({ state: "detached", timeout: 10_000 });
+  };
+  let offered = await palette("New");
+  if (!offered.some((o) => o.startsWith("New guide")) || offered.some((o) => o.startsWith("New article"))) fail(`in Docs the palette offers ${offered.join(" | ")}`);
+  await closePalette();
+  await palette("Ingrid");
+  const hit = a.page.getByTestId("palette-list").getByRole("option", { name: /Ingrid Berg/ }).first();
+  await hit.waitFor({ timeout: 15_000 }).catch(() => fail("the palette doesn't find the shared author"));
+  const where = (await hit.getByTestId("palette-site").innerText().catch(() => "")).trim();
+  if (where !== "Shared") fail(`the shared author's hit says ${where || "nothing"} about its site`);
+  await check(a.page, a.errors, "the palette with a shared author (en, light, desktop)");
+  await shoot(a.page, "palette-shared-author-en-light-desktop");
+  await closePalette();
+  await choose(a.page, "Example");
+  offered = await palette("New");
+  if (!offered.some((o) => o.startsWith("New article")) || offered.some((o) => o.startsWith("New guide"))) fail(`in Example the palette offers ${offered.join(" | ")}`);
+  await closePalette();
+  ok("the palette's New … offers a guide in Docs and an article in Example, and labels the shared author Shared");
+
+  // 3. The preview pane opens each site's page at its own preview address.
+  const previewOf = async (id, base, heading, changeset = null) => {
+    await a.page.goto(`${host}/admin/entries/${id}?locale=en${changeset ? `&changeset=${changeset}` : ""}`);
+    await a.page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+    await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail(`the preview of ${heading} didn't load`));
+    const src = new URL(await a.page.getByTestId("preview-frame").getAttribute("src"));
+    if (src.origin !== base.origin || src.pathname !== base.pathname) fail(`${heading} previews at ${src.origin}${src.pathname}, not ${base.origin}${base.pathname}`);
+    await a.page.frameLocator('[data-testid="preview-frame"]').locator("h1", { hasText: heading }).waitFor({ timeout: 20_000 }).catch(() => fail(`the preview doesn't show ${heading}`));
+    return src;
+  };
+  const articleHeading = (await asDev("GET", `entries/${article}?locale=en`)).fields.heading;
+  const mainSrc = await previewOf(article, previewBase(main), articleHeading);
+  await check(a.page, a.errors, "an article previewed in Example (en, light, desktop)");
+  await shoot(a.page, "preview-example-en-light-desktop");
+  const docsSrc = await previewOf(guide, previewBase(docs), "Washing shell jackets", guides);
+  await check(a.page, a.errors, "a guide previewed in Docs (en, light, desktop)");
+  await shoot(a.page, "preview-docs-en-light-desktop");
+  ok(`the editor previews the article at ${mainSrc.origin} and the guide at ${docsSrc.origin}, each site's own preview address`);
+
+  // 4. The Changesets list follows the chosen site, and names each changeset's sites.
+  // (The editor has no sidebar: the switcher is chosen on the list's page.)
+  await a.page.goto(`${host}/admin/changesets`);
+  const listed = async (site) => {
+    await choose(a.page, site);
+    await a.page.locator("table, .empty-state").first().waitFor({ timeout: 15_000 });
+    await a.page.waitForLoadState("networkidle").catch(() => {});
+    return (await a.page.getByRole("link").allInnerTexts()).map((l) => l.trim()).filter((l) => l === journalTitle || l === guidesTitle);
+  };
+  let titles = await listed("Docs");
+  if (titles.join("|") !== guidesTitle) fail(`in Docs the Changesets list shows ${titles.join(", ") || "neither"}`);
+  await check(a.page, a.errors, "the Changesets list in Docs (en, light, desktop)");
+  await shoot(a.page, "changesets-docs-en-light-desktop");
+  titles = await listed("Example");
+  if (titles.join("|") !== journalTitle) fail(`in Example the Changesets list shows ${titles.join(", ") || "neither"}`);
+  titles = await listed("All sites");
+  if (titles.length !== 2) fail(`under All sites the Changesets list shows ${titles.join(", ")}`);
+  const chips = (await a.page.getByRole("row").filter({ hasText: guidesTitle }).getByTestId("changeset-sites").locator(".chip-site").allInnerTexts()).map((c) => c.trim()).join(", ");
+  if (chips !== "Docs") fail(`the guide's changeset names its sites as ${chips}`);
+  await check(a.page, a.errors, "the Changesets list under All sites (en, light, desktop)");
+  await shoot(a.page, "changesets-all-sites-en-light-desktop");
+  ok("the Changesets list shows the guide's changeset in Docs, Journal edits in Example, and both, with their sites, under All sites");
+
+  // 5. The guide published from its changeset's page; the docs site serves it, main doesn't.
+  await a.page.goto(`${host}/admin/changesets/${guides}`);
+  await a.page.getByText("Washing shell jackets").first().waitFor({ timeout: 15_000 });
+  await shoot(a.page, "changeset-guide-en-light-desktop", { fullPage: true });
+  await publish(a.page, guides);
+  const path = (await asDev("GET", `entries/${guide}?locale=en`)).sys.url ?? fail("the published guide has no address");
+  const read = async (site) => fetch(`${host}/api/query/v1/sites/${site}/resolve?path=${encodeURIComponent(path)}`);
+  await until(`the docs site doesn't resolve ${path} after the publish`, async () => (await read("docs")).ok);
+  if ((await read("main")).ok) fail(`the main site resolves the guide's path ${path}`);
+  await a.context.close();
+  ok(`the guide was published from its changeset's page and is live in Docs at ${path}, not in Example`);
+
+  // 6. Norwegian and dark: the docs site by its Norwegian label.
+  const nb = await open({ storageState, lang: "nb", theme: "dark" });
+  await nb.page.goto(`${host}/admin/content`);
+  await nb.page.getByTestId("site-switcher").locator("button").first().click();
+  const nbOptions = (await nb.page.getByRole("listbox").getByRole("option").allInnerTexts()).map((o) => o.trim());
+  if (!nbOptions.includes("Dokumentasjon") || !nbOptions.includes("Alle nettsteder")) fail(`in Norwegian the switcher offers ${nbOptions.join(", ")}`);
+  await nb.page.getByRole("option", { name: "Dokumentasjon", exact: true }).click();
+  await nb.page.getByRole("treegrid").getByRole("row", { name: "Help centre", exact: true }).waitFor({ timeout: 15_000 });
+  await check(nb.page, nb.errors, "the page tree in Docs (nb, dark, desktop)");
+  await shoot(nb.page, "tree-docs-nb-dark-desktop");
+  await nb.context.close();
+  await asDev("POST", `changesets/${journalEdits}/abandon`, {});
+  await waitState(guides, "published", "at the end");
+  ok("in Norwegian and dark the switcher names the docs site Dokumentasjon");
   return written;
 }

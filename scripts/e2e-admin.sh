@@ -131,6 +131,11 @@
 #      room, an entry someone else has open read-only. On a phone, by touch: the tap's offer, the drawer, one tap to another
 #      field, a simulated on-screen keyboard, the handle tapped and dragged, a swipe down, a link selected before it is
 #      followed; a phone on its side; Norwegian and dark. Screenshots in artifacts/admin-shots/m23/. E2E_ONLY=m23.
+#  22. Several sites (scripts/admin-shots.mjs multisiteFlow, in the main pass): the sample's Example and Docs. The switcher
+#      lists All sites and both; each site's tree, Content index and palette's New … are its own (a guide only in Docs, an
+#      article only in Example); the shared author is labelled Shared; the editor previews each site's page at its own
+#      preview address (Docs' on 127.0.0.1); the Changesets list follows the site; a guide made in a changeset in Docs is
+#      published from its page; Norwegian and dark. Screenshots in artifacts/admin-shots/multisite/. E2E_ONLY=multisite.
 #
 # Playwright (playwright-core) and its headless Chromium are installed once into ARONIA_E2E_ADMIN_PLAYWRIGHT (default
 # ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright), never into the repository or globally. Everything the script starts is
@@ -158,6 +163,8 @@ CMS="http://localhost:$CMS_PORT"
 OIDC="http://127.0.0.1:$OIDC_PORT"
 # The preview site on localhost too: the same site as the host, as a front end beside its CMS usually is.
 WEB="http://localhost:$WEB_PORT"
+# The help centre's (the docs site's) preview address: the same front end by another name.
+WEB_DOCS="http://127.0.0.1:$WEB_PORT"
 DEV_TOKEN="aru_dev_local_example_token"
 STORAGE="${ARONIA_E2E_STORAGE:-postgres}"
 CONTAINER_CLI="$(command -v podman || command -v docker || true)"
@@ -224,8 +231,9 @@ HOST_ENV=(
   # Tags need a person's approval to publish (no earlier flow publishes one): M15-A's Request review from the shared draft.
   Aronia__Approvals__Types__0=tag
   # The sample's sites preview at the front end (its origin; the host adds the standard route). One front end
-  # serves both: a preview token names its site, so the help centre needs no host name of its own here.
-  "Aronia__Sites__main__PreviewUrl=$WEB" "Aronia__Sites__docs__PreviewUrl=$WEB"
+  # serves both: a preview token names its site, so the help centre needs no host name of its own. It previews on
+  # 127.0.0.1 all the same, so each site's preview address is its own (multisiteFlow checks the pane opens each there).
+  "Aronia__Sites__main__PreviewUrl=$WEB" "Aronia__Sites__docs__PreviewUrl=$WEB_DOCS"
   # Asset URLs point at the host (the sample front end doesn't proxy /api), so the preview's images load from it.
   "Aronia__Media__BaseUrl=$CMS"
   # M18-C: the sample's demonstration handler (it fails while the flag file exists) and job with input.
@@ -243,7 +251,10 @@ for _ in $(seq 1 120); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null
 curl -fsS -o /dev/null "$CMS/health/ready" || fail "the host didn't become ready"
 curl -fsS "$CMS/admin/" | grep -q '<div id="root">' || fail "the host doesn't serve the review UI at /admin"
 ok "the host is ready at $CMS and serves the review UI at $CMS/admin/"
-grep -qi "^content-security-policy:.*frame-src $WEB" <(curl -fsS -D - -o /dev/null "$CMS/admin/") || fail "the admin's CSP doesn't allow framing the preview site ($WEB) only"
+CSP_HEADER="$(curl -fsS -D - -o /dev/null "$CMS/admin/" | tr -d '\r' | grep -i '^content-security-policy:')"
+for origin in "$WEB" "$WEB_DOCS"; do
+  grep -qiE "frame-src [^;]*$origin( |;|$)" <<<"$CSP_HEADER" || fail "the admin's CSP doesn't allow framing the preview site $origin: $CSP_HEADER"
+done
 (
   cd samples/web
   NODE_ENV=production ARONIA_URL="$CMS" exec node node_modules/srvx/bin/srvx.mjs serve --prod --entry ./dist/server/server.js \
@@ -252,7 +263,7 @@ grep -qi "^content-security-policy:.*frame-src $WEB" <(curl -fsS -D - -o /dev/nu
 WEB_PID=$!
 for _ in $(seq 1 60); do curl -fsS -o /dev/null "http://127.0.0.1:$WEB_PORT/__aronia/preview?path=/" 2>/dev/null && break; kill -0 "$WEB_PID" 2>/dev/null || { tail -30 "$WORK/web.log" >&2; fail "the front end exited"; }; sleep 0.5; done
 curl -fsS -o /dev/null "http://127.0.0.1:$WEB_PORT/__aronia/preview?path=/" || fail "the front end didn't start"
-ok "the sample front end is the preview site at $WEB; the admin's CSP frames it and nothing else"
+ok "the sample front end is the preview site at $WEB (and the docs site's at $WEB_DOCS); the admin's CSP frames them"
 
 step "A published front page, and Ola invited"
 HOME_ID="$(curl -fsS -X POST "$CMS/api/authoring/v1/entries" -H "Authorization: Bearer $DEV_TOKEN" -H 'Content-Type: application/json' \
@@ -338,7 +349,7 @@ E2E_PHASE=assistant E2E_ASSISTANT_LIVE="$ASSISTANT_LIVE" E2E_HOST="$CMS" E2E_INV
   E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser-assistant.log" >&2) || fail "the assistant run failed"
 fi
 
-printf '\n\033[32mThe admin E2E passed on '"$STORAGE"': a person signed in with a passkey and landed on Home, opened the approval URL an assistant got, saw the rendered diff, stepped up and approved; the changeset published; an edit after an approval showed it dropped; Settings and sign-out work; the entry editor autosaves, adds and moves components, uploads in place, shows conflicts and leases; it adds a locale, translates with Copy, restores from the history, discards, resolves a conflict marker, works in a changeset and creates an entry from a picker; it edits rich text; the preview pane shows the page beside the form, follows edits and links regions and fields both ways; the Content section tree moves pages by keyboard, drag and Move to…, makes child pages, lists types with filters, deletes and restores, works in a changeset; the preview shows an unpublished image, keeps two tabs on their own layers and works from another site; the media library uploads dropped files with their progress and refusals from the core, the focal point moves by keyboard, where used and the asset picker show, Ctrl-K searches and opens a pasted address, and a delete warns about the pages it hides; changesets are created, filled, scheduled in a time zone and published after a dry run, a changeset an agent wrote is reviewed, edited and published, Request review moves a shared draft that needs approval into a changeset, and shared-draft-only entries are added to a changeset from the library and the tree; People invites, sets roles (configuration'"'"'s read-only), shows the core'"'"'s refusals, disables and enables; a person invited in Norwegian goes the whole way in Norwegian and her changeset is approved and published; keyboard only, reflow at 320 and 640 px and reduced motion hold; four-eyes keeps an author from approving and another person approves; an author limited to one section from People sees the rest of the tree and its pages read-only; text the front end does not mark finds its field from its stega mark, the page follows the form and plain text is edited on the page; a changeset opens in full screen, the site is walked and edited there and Exit returns; the assistant streams a request into its changeset, asks before a delete, keeps its conversation and abandons its changeset on New conversation; in full screen it is pointed at a heading, shortens it, and the preview follows its changeset; any field of the page opens over the full screen, beside its region, in a dialog or in a drawer on a phone; every page is axe and CSP clean in English and Norwegian, light and dark (screenshots in artifacts/admin-shots/m16, m12-a, m12-b, m12-b2, m13-a, m13-b, m14-a, m14-b, m15-a, m15-b, m17-a, m17-b, m17-c, m22-a, m22-b, m22-c and m23).\033[0m\n'
+printf '\n\033[32mThe admin E2E passed on '"$STORAGE"': a person signed in with a passkey and landed on Home, opened the approval URL an assistant got, saw the rendered diff, stepped up and approved; the changeset published; an edit after an approval showed it dropped; Settings and sign-out work; the entry editor autosaves, adds and moves components, uploads in place, shows conflicts and leases; it adds a locale, translates with Copy, restores from the history, discards, resolves a conflict marker, works in a changeset and creates an entry from a picker; it edits rich text; the preview pane shows the page beside the form, follows edits and links regions and fields both ways; the Content section tree moves pages by keyboard, drag and Move to…, makes child pages, lists types with filters, deletes and restores, works in a changeset; the preview shows an unpublished image, keeps two tabs on their own layers and works from another site; the media library uploads dropped files with their progress and refusals from the core, the focal point moves by keyboard, where used and the asset picker show, Ctrl-K searches and opens a pasted address, and a delete warns about the pages it hides; changesets are created, filled, scheduled in a time zone and published after a dry run, a changeset an agent wrote is reviewed, edited and published, Request review moves a shared draft that needs approval into a changeset, and shared-draft-only entries are added to a changeset from the library and the tree; People invites, sets roles (configuration'"'"'s read-only), shows the core'"'"'s refusals, disables and enables; a person invited in Norwegian goes the whole way in Norwegian and her changeset is approved and published; keyboard only, reflow at 320 and 640 px and reduced motion hold; four-eyes keeps an author from approving and another person approves; an author limited to one section from People sees the rest of the tree and its pages read-only; text the front end does not mark finds its field from its stega mark, the page follows the form and plain text is edited on the page; a changeset opens in full screen, the site is walked and edited there and Exit returns; the assistant streams a request into its changeset, asks before a delete, keeps its conversation and abandons its changeset on New conversation; in full screen it is pointed at a heading, shortens it, and the preview follows its changeset; any field of the page opens over the full screen, beside its region, in a dialog or in a drawer on a phone; the switcher changes the site, each site offers its own types and previews at its own address, the Changesets list follows it and a guide is published in Docs; every page is axe and CSP clean in English and Norwegian, light and dark (screenshots in artifacts/admin-shots/m16, m12-a, m12-b, m12-b2, m13-a, m13-b, m14-a, m14-b, m15-a, m15-b, m17-a, m17-b, m17-c, m22-a, m22-b, m22-c, m23 and multisite).\033[0m\n'
 if [[ "${ARONIA_E2E_ADMIN_KEEP:-0}" == "1" ]]; then
   echo "The host stays at $CMS (Ctrl-C stops it). The tour again: E2E_HOST=$CMS node scripts/admin-shots.mjs $PLAYWRIGHT $WORK"
   wait "$CMS_PID"

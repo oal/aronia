@@ -133,6 +133,9 @@ site they read.
   Settings → Sites shows each site's preview address, or why there is none. The editor's frame keeps one
   `PreviewChannel` for its life and gives it each frame's origin (`attach(frame, origin)`), so a pane that moves to an
   entry of another site (another origin) keeps working: messages go to, and are taken only from, the frame's own origin.
+- **Types by site:** a type with `[AllowedIn]` (the manifest's `allowedSites`, `TypeDef.sites`) is offered only in
+  its sites: the Content index, New page and New child page in the tree, and the palette's New … (`allowedIn` in
+  `model/form.ts`). The core refuses the rest as before.
 - **Shared entries under a site limit** ([09](09-security.md#grant-limits-m21)): a grant limited to a site never
   changes an entry of no site. The core says so in `entries.get`'s `sys.rights` (empty lists for such an actor), and the
   editor opens the entry read-only with **Shared across sites** and the reason (`editor-shared-read-only`) instead of
@@ -142,7 +145,11 @@ Stories: the switcher (All sites, a site chosen, one site in access), Home, the 
 All sites and with a site chosen, a changeset's page touching two sites and one touching only a site without a
 preview address, the editor on a shared author for a site-limited person and on a page of a site without a preview
 address, the full screen on such a site and Settings → Sites (`libraryHost({ twoSites: true })`; the events site has no
-preview address). Tests: `test/multi-site.test.tsx`.
+preview address). Tests: `test/multi-site.test.tsx` (and `test/content.test.tsx` for types by site). The browser proof is
+`multisiteFlow` in `scripts/admin-shots.mjs`, run by `e2e-admin.sh` (`E2E_ONLY=multisite`) on the sample's two sites,
+Example and Docs, each previewing at its own address: the switcher, each site's tree, Content index and palette types,
+the shared author marked *Shared*, each site's page in the editor's pane, the Changesets list by site, and a guide
+published in Docs; screenshots in `artifacts/admin-shots/multisite/`.
 
 ## Where edits go
 
