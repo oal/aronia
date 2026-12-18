@@ -146,7 +146,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         var current = working.CurrentFields(locale);
 
         var set = FieldOps.Apply(type, current, op.Set, op.Ops, op.Unset);
-        var outcome = await EntryWrites.PatchAsync(ctx, working, current, set, op.Unset, ct, stored).ConfigureAwait(false);
+        var outcome = await EntryWrites.PatchAsync(ctx, working, current, set, op.Unset, ct, stored, ctx.PlanEntries?.Heads).ConfigureAwait(false);
         CheckBaseRevision(op, loaded, locale, current, outcome);
         if (outcome.ChangedFields.Contains("parent"))
         {

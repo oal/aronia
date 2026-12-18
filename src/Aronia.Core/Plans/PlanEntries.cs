@@ -9,7 +9,7 @@ namespace Aronia.Plans;
 /// <summary>
 /// What a plan's steps read about the entries it locked up front (<see cref="PlanExecutor.LockAsync"/>), read for all of
 /// them at once (<see cref="IContentStore.GetEntryInputsAsync"/>) instead of once per step: their rows, the inputs of the
-/// view <see cref="EntryLoader.LoadAsync"/> builds, and the plan's changeset's changes.
+/// view <see cref="EntryLoader.LoadAsync"/> builds, their heads for references, and the plan's changeset's changes.
 /// Nobody else writes those entries while the plan holds their locks, and a hit is exactly what a fresh read would return:
 /// a step that writes an entry drops what is kept of it, and anything else that changes something drops everything
 /// (<see cref="OperationContext.StepAsync"/>, <see cref="Forget"/>, <see cref="Clear"/>). The operation's rules don't
@@ -19,6 +19,7 @@ internal sealed class PlanEntries
 {
     private readonly Dictionary<Guid, EntryRow?> _rows = [];
     private readonly Dictionary<Guid, EntryInputs> _inputs = [];
+    private readonly Dictionary<Guid, EntryHead> _heads = [];
     private readonly Dictionary<Guid, IReadOnlyList<ChangeRow>> _changes = [];
 
     /// <summary>Reads the entries with these ids (locked by the caller) in a fixed number of statements.</summary>
@@ -32,6 +33,7 @@ internal sealed class PlanEntries
             {
                 entries._rows[id] = found.Entry;
                 entries._inputs[id] = found;
+                entries._heads[id] = new EntryHead(id, found.Entry.Type, found.Entry.SiteId, found.Entry.Lifecycle, found.Entry.CreatedIn);
             }
             else
             {
@@ -41,6 +43,12 @@ internal sealed class PlanEntries
         }
         return entries;
     }
+
+    /// <summary>
+    /// The heads of the entries read that exist, for checking references (<see cref="Content.ReferenceResolver"/>). An
+    /// entry that doesn't exist isn't among them, so a reference to it is read from storage.
+    /// </summary>
+    public IReadOnlyDictionary<Guid, EntryHead> Heads => _heads;
 
     /// <summary>The entry's row as <see cref="IContentStore.GetEntryAsync"/> reads it, when it is known (null: there is none).</summary>
     public bool TryGetRow(Guid id, out EntryRow? row) => _rows.TryGetValue(id, out row);
@@ -101,6 +109,7 @@ internal sealed class PlanEntries
     {
         _rows.Remove(id);
         _inputs.Remove(id);
+        _heads.Remove(id);
         _changes.Clear();
     }
 
@@ -112,6 +121,7 @@ internal sealed class PlanEntries
     {
         _rows.Clear();
         _inputs.Clear();
+        _heads.Clear();
         _changes.Clear();
     }
 
