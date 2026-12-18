@@ -105,3 +105,16 @@ entry. Measured against the same base (`8f7c29f9`, main with the harness), alloc
 
 `tiny` finished all three rounds. The seed that changes nothing still costs 320 MB and 1 350 statements: plans read and compare entry by entry.
 
+
+**The samples' host uses one collector heap that gives memory back.** `ServerGarbageCollection` false and `System.GC.ConserveMemory` 9 in
+`Example.Cms`, `Example.Razor` and the template's host ([02](../spec/02-architecture.md#on-a-small-machine)). Measured with the settings in the
+environment on the same build (one round each):
+
+| | `vps` | `desktop` |
+|---|---|---|
+| The host after the work | 292 → 187 MB | 375 → 263 MB |
+| The host at most | 311 → 212 MB | 374 → 276 MB |
+| 1 000 pages, 16 at once | 6.6 → 7.7 s | 1.3 → 2.5 s |
+| A page of the site, p50 | 12.8 → 11.4 ms | 10.8 → 10.3 ms |
+
+Results before this compare with later ones in memory only with that in mind.
