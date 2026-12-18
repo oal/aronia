@@ -131,9 +131,16 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             }
             if (touched.Any(p => p.Draft is null))
             {
+                foreach (var part in touched)
+                {
+                    Forking.EnsureNotTakenDown(part, changes);
+                }
                 // The fork's values don't depend on the revision, which only marks what it changed.
                 fork = revision => Forking.ForkForWrite(ctx, loaded, touched, changes, revision);
-                working = fork(loaded.Entry.Revision + 1);
+                if (touched.Any(ForkChangesView))
+                {
+                    working = fork(loaded.Entry.Revision + 1);
+                }
             }
             else
             {
@@ -263,6 +270,16 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
     /// <summary>Whether the patch writes localized fields in a locale the entry has no variant in yet (the write creates it).</summary>
     private static bool NewVariant(LoadedEntry loaded, string? locale, UpdateEntry op) =>
         loaded.Type.HasVariants && locale is not null && loaded.Variant(locale) is null && TouchedFields(loaded, op).Any(f => f.Localized);
+
+    /// <summary>
+    /// Whether forking <paramref name="part"/> into its changeset changes what the changeset's view of it shows, so the
+    /// patch must be compared with the fork. A part the changeset has no draft of shows its base (the published version,
+    /// else the last one, else the defaults), and its fork copies that base with no changed fields, which shows the same
+    /// values (<see cref="Forking.Fork"/>), unless the part was never published and has a shared draft, whose changed
+    /// fields the fork takes. Otherwise the patch is compared with the view as loaded, and the fork is made only when the
+    /// patch changes something.
+    /// </summary>
+    private static bool ForkChangesView(PartState part) => part.Draft is null && part.Published is null && part.SharedDraft is not null;
 
     private static List<PartState> TouchedParts(LoadedEntry loaded, string? locale, UpdateEntry op)
     {
