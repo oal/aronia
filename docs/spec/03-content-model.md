@@ -966,7 +966,7 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   its descendants in that layer (drafted descendants are projected again, and so are pages drafted below a descendant
   it moves; when a descendant is published, moved or taken out of the layer, its own route and those of the pages that
   moved with it are derived again, from the nearest page above each that the layer drafts; the rest of the section
-  isn't touched). A page has one derived route in a layer, site and locale. Pages a layer drafts (creates, moves or
+  isn't touched). A page has one derived route in a layer, site and locale. Where a layer has both a page's own route and one derived for it (a draft write and a mount move in the layer at once can leave both for a moment), preview takes its own. Pages a layer drafts (creates, moves or
   edits) below a page take that page's path in the layer as it is now: they are projected again when it stops being
   drafted there (discarded, undone, taken out of the changeset), and when a publish elsewhere moves it or one above it, or
   makes it live. A layer that moves a mount (the
