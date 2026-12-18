@@ -4,6 +4,17 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);data/**</DefaultItemExcludes>
   </PropertyGroup>
   <!--
+    One collector heap that gives memory back (docs/spec/02-architecture.md#on-a-small-machine): about 100 MB less for a host on a small
+    server, in a container with a memory limit too, and single requests as fast. On a machine with many cores that serves many readers
+    at once, ServerGarbageCollection true without ConserveMemory serves bursts faster, for that memory.
+  -->
+  <PropertyGroup>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
+  </ItemGroup>
+  <!--
     The host as a native AOT binary (docs/spec/02-architecture.md#native-aot): `dotnet publish samples/Example.Cms -p:ExampleAot=true`.
     A host of your own sets PublishAot in its project. It is set here and not on the command line because a property given there reaches
     every referenced project, the netstandard2.0 source generator included, which can't take it. The publish restores the compiler's

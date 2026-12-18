@@ -7,6 +7,17 @@
     <!-- Uploads and image transforms (data/blobs) aren't part of the project: dotnet watch would restart the host on each. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);data/**</DefaultItemExcludes>
   </PropertyGroup>
+  <!--
+    One collector heap that gives memory back (docs/spec/02-architecture.md#on-a-small-machine): about 100 MB less for a host on a small
+    server, in a container with a memory limit too, and single requests as fast. On a machine with many cores that serves many readers
+    at once, ServerGarbageCollection true without ConserveMemory serves bursts faster, for that memory.
+  -->
+  <PropertyGroup>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Example.Model/Example.Model.csproj" />
     <ProjectReference Include="../../src/Aronia.AspNetCore/Aronia.AspNetCore.csproj" />

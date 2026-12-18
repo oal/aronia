@@ -301,9 +301,12 @@ apply` move a few types or one site.
 **Give a site of some thousand pages 384 MB or more, and 256 MB at the least.** With 10 000 pages, editors at work and large images uploaded, the host needs about 220 MB
 ([numbers](../perf/sqlite.md#in-little-memory)). In 256 MB without swap it does all of it, with little to spare; in 192 MB it is killed.
 
-- **In a container with a memory limit no setting is needed.** .NET reads the limit and keeps its heap within it.
-- **Without a limit** .NET takes what the machine has to offer. `DOTNET_gcServer=0` and `DOTNET_GCConserveMemory=9` then save about 70 MB, for reads
-  that are up to a fifth slower.
+- **The template's host uses one collector heap that gives memory back** (`ServerGarbageCollection` false and `System.GC.ConserveMemory` 9 in its
+  project, as the samples do; `DOTNET_gcServer=0` and `DOTNET_GCConserveMemory=9` do the same for a host built without them). With Postgres beside it on two
+  processors and 576 MB for the host, it ended a round of everyday work at 187 MB instead of 292 MB, and 263 MB instead of 375 MB on a desktop without a
+  limit: a container's limit alone doesn't keep the server collector small. Single requests were as fast; 16 readers at once took a sixth longer on
+  two processors, and twice as long on 32. A host on a large machine serving bursts of readers sets `ServerGarbageCollection` true and leaves out
+  `ConserveMemory`.
 - `DOTNET_TieredPGO=0` saves about 30 MB more, for slower code. It doesn't make 192 MB enough.
 - `DOTNET_GCHeapHardLimit` doesn't help: most of what is needed isn't the heap.
 - Large images cost the most at once. Where memory is short, upload smaller ones.
