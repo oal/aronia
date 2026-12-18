@@ -1155,10 +1155,14 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     private static JsonObject SnippetOf(DocumentHit hit, string marked, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields)
     {
         var snippet = SearchSnippets.ToJson(marked);
-        if (fields.TryGetValue(hit.Type, out var searchable) && searchable.Any(f => f.RichText) && JsonNode.Parse(hit.DocumentJson) is JsonObject document
-            && SearchSections.Find(document, searchable, snippet, hit.SnippetTags ?? []) is { } section)
+        if (fields.TryGetValue(hit.Type, out var searchable) && searchable.Any(f => f.RichText))
         {
-            snippet["section"] = section;
+            using var document = System.Text.Json.JsonDocument.Parse(hit.DocumentJson);
+            if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && SearchSections.Find(document.RootElement, searchable, snippet, hit.SnippetTags ?? []) is { } section)
+            {
+                snippet["section"] = section;
+            }
         }
         return snippet;
     }
