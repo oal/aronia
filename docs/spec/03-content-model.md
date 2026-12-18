@@ -876,7 +876,9 @@ CMS. Publishing there is refused.
   says which host name is shared.
 - A publish that would put a page or a manual redirect at one of them is `validation`/`addressReserved`, with the path, the
   entry, the site and locale, and the shared host name. It is checked with route uniqueness when a publish is validated, so the admin, the CLI, MCP, plans,
-  moves, restores, environment sync, dry runs and scheduled changesets all get it. Moving a page that has published pages below it checks theirs too.
+  moves, restores, environment sync, dry runs and scheduled changesets all get it (a changeset scheduled before the host name
+  was shared fails when it comes due). Moving a page that has published pages below it checks theirs too, and so does a
+  schema plan whose new pattern moves live pages or a scheduled changeset's pages ([04](04-schema.md#applying-plans)).
 - A page already at such an address stays published. `system.status` (`addresses`) and `aronia doctor` list it. It can be
   unpublished or moved, and its next publish is refused until it has another address.
 - The Query API of a headless site on a host name of its own isn't affected, as its pages never share one with the CMS.

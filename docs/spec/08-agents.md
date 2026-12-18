@@ -165,7 +165,7 @@ Aronia enforces every rule in the domain core.
 | Read | `get <ref> [--select] [--locale] [--version] [--changeset] [--path <field>]`, `find <type> [--where] [--sort]`, `tree [<ref>] [--depth]`, `resolve <url>`, `refs <ref> [--in\|--out]`, `history <ref> [<version>]`, `diff <ref> [--from] [--to]`, `search <q>`, `types`, `type <name>` (fields, constraints, and the C# file and line that defines it), `whoami` |
 | Write | `create <type> [--parent] [--locale] field=value…`, `set <ref> field=value… [field=@file] [--markdown]`, `component add\|set\|move\|remove <ref> <field> [--key] [--after\|--before]`, `move <ref> --parent [--before\|--after]`, `locale add <ref> <locale> [--from <locale>]`, `delete <ref>`, `restore <ref>`, `publish <ref>`, `unpublish <ref>`, `checkpoint <ref> [--note]`, `restore-version <ref> <version> [--field]` |
 | Changesets | `cs new <title>`, `cs ls [--all] [--state]`, `cs show`, `cs diff [--limit] [--cursor] [--all]`, `cs use <id>\|shared` (current write target for this repository), `cs add <ref> [--from shared]` (fork into the changeset), `cs validate`, `cs review`, `cs approve` (opens the browser for a passkey), `cs schedule --at`, `cs publish`, `cs abandon`, `cs preview` (a preview URL) |
-| Plans | `apply <plan> [--dry-run] [--no-publish]`, `export <refs\|--subtree\|--type> -o <dir> [--with-refs]`, `upload <file>`, `sync pull --from <env> [--scrub] [--theirs] [--reset]`, `sync push --to <env> [--theirs] [--reset]` |
+| Plans | `apply <plan> [--dry-run] [--no-publish]`, `export <refs\|--subtree\|--type> -o <dir> [--with-refs]`, `upload <file>`, `sync pull --from <env> [--scrub] [--theirs] [--reset]`, `sync push --to <env> [--theirs] [--reset]`, `sync files [--from <env>] [--limit <n>] [--dry-run]` |
 | Platform | `jobs ls\|show\|run <name> [--allow-destructive]`, `webhooks ls\|test <id>\|deliveries <id>`, `env status\|adopt` |
 | Schema | `schema status\|plan\|apply\|prune\|pull`, `codegen [--watch] [--graphql] [--graphql-documents <glob>]`, `graphql register\|ls` |
 | Dev | `dev`, `doctor`, `seed [--no-publish]`, `reset` (refused on any environment that isn't `development` or `test`), `skill install\|print`, `mcp` (stdio), `op <name> --input <json>`, `ops` |
@@ -202,7 +202,10 @@ for a front end's deploy; from CI with a service client's access token in `ARONI
 `Aronia:Sync:Sources`; prints what was written, the conflicts and, when it waits, the approval link), `sync push
 --to <env> [--theirs] [--reset]` (reads this environment's `sync.changes` from the cursor the target keeps,
 `sync.sources`, sends each page to the target's `sync.push`, uploads the files it lacks, then finishes: published in a
-development target, waiting for approval elsewhere), and `env status|adopt` (the database's environment identity and
+development target, waiting for approval elsewhere), `sync files [--from <env>] [--limit <n>] [--dry-run]` (calls the
+`--env` target's `sync.fetchFiles` page by page; prints how many files it fetched, how many were there already, each that
+failed and why, and how many still fall through from every source; no `--idempotency-key`, since each page is a call of
+its own and running it again is the retry), and `env status|adopt` (the database's environment identity and
 `environment.adopt`, [11](11-dx-testing.md#environment-sync)). Its trim, AOT and single-file
   analyzers fail the build on a warning; a native AOT publish is warning-free.
 - Every operation in the catalog, including those added by modules, is reachable through

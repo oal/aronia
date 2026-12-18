@@ -219,6 +219,8 @@ public sealed class AroniaBuilder
             ? new Sync.SyncBlobFallthrough(sp.GetRequiredService<Sync.ISyncSourceClient>(), store, sp.GetRequiredService<Media.MediaOptions>(),
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Sync.SyncBlobFallthrough>>(), sp.GetService<EnvironmentState>(), sp.GetService<Sync.SyncOptions>())
             : NoBlobFallthrough.Instance);
+        Services.TryAddSingleton<Sync.FetchSyncFilesPreparer>();
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton<Operations.IOperationPreparer, Sync.FetchSyncFilesPreparer>(sp => sp.GetRequiredService<Sync.FetchSyncFilesPreparer>()));
         Services.TryAddSingleton<Webhooks.WebhookDispatcher>();
         Services.TryAddSingleton<Webhooks.WebhookSender>();
         // The database's environment identity first: a restored database is recognised before anything else starts.
@@ -252,5 +254,5 @@ internal sealed class NoBlobFallthrough : Media.IBlobFallthrough
 {
     public static readonly NoBlobFallthrough Instance = new();
 
-    public Task<bool> FetchAsync(BlobRow blob, CancellationToken cancellationToken) => Task.FromResult(false);
+    public Task<Media.BlobFetch> FetchAsync(BlobRow blob, CancellationToken cancellationToken) => Task.FromResult(Media.BlobFetch.NotRecorded);
 }

@@ -60,9 +60,16 @@ public interface ISyncSourceClient
     /// <summary>A page of the source's change feed after <paramref name="since"/>, or (with <paramref name="entries"/>) those entries' state now.</summary>
     ValueTask<SyncChanges> GetChangesAsync(string source, string? since, int limit, bool scrub, CancellationToken cancellationToken, IReadOnlyList<Guid>? entries = null);
 
-    /// <summary>A published asset's file from the source (its Query API), or null when the source has none.</summary>
+    /// <summary>
+    /// A published asset's file from the source (its Query API), or null when the source has none. A restricted asset's file
+    /// (M20-C) is asked for with the signed <c>access</c> the source's change feed gives this host's <c>Token</c>; throws
+    /// <see cref="SyncSourceRefusedException"/> when the source refuses that token.
+    /// </summary>
     ValueTask<Stream?> OpenAssetAsync(string source, Guid asset, string name, CancellationToken cancellationToken);
 }
+
+/// <summary>A sync source refused this host's token what a fetch needs (a restricted asset's signed URL).</summary>
+public sealed class SyncSourceRefusedException(string message) : Exception(message);
 
 /// <summary>
 /// <see cref="ISyncSourceClient"/> over the source's HTTP APIs, through <see cref="Webhooks.SafeHttp"/> (no private targets
@@ -99,7 +106,12 @@ public sealed class HttpSyncSourceClient : ISyncSourceClient, IDisposable
         return (source, baseUri, source.AllowPrivateNetworks ? _private : _public);
     }
 
-    public async ValueTask<SyncChanges> GetChangesAsync(string source, string? since, int limit, bool scrub, CancellationToken cancellationToken, IReadOnlyList<Guid>? entries = null)
+    public ValueTask<SyncChanges> GetChangesAsync(string source, string? since, int limit, bool scrub, CancellationToken cancellationToken, IReadOnlyList<Guid>? entries = null) =>
+        ReadChangesAsync(source, since, limit, scrub, cancellationToken, entries, refusal: false);
+
+    /// <param name="refusal">Whether the source refusing the token (401, 403) throws <see cref="SyncSourceRefusedException"/>.</param>
+    private async ValueTask<SyncChanges> ReadChangesAsync(string source, string? since, int limit, bool scrub, CancellationToken cancellationToken, IReadOnlyList<Guid>? entries,
+        bool refusal)
     {
         var (options, baseUri, http) = Source(source);
         var query = $"api/authoring/v1/sync/changes?limit={limit}{(scrub ? "&scrub=true" : "")}{(since is { Length: > 0 } ? "&since=" + Uri.EscapeDataString(since) : "")}"
@@ -116,6 +128,10 @@ public sealed class HttpSyncSourceClient : ISyncSourceClient, IDisposable
         try
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            if (refusal && response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
+            {
+                throw new SyncSourceRefusedException($"The sync source '{source}' answered {(int)response.StatusCode} to sync.changes: its token can't read the change feed, which signs restricted files.");
+            }
             if (!response.IsSuccessStatusCode)
             {
                 // Only the start of a refusal is reported: read at most a few KiB of it (and never past MaxResponseBytes).
@@ -181,18 +197,64 @@ public sealed class HttpSyncSourceClient : ISyncSourceClient, IDisposable
     public async ValueTask<Stream?> OpenAssetAsync(string source, Guid asset, string name, CancellationToken cancellationToken)
     {
         var (options, baseUri, http) = Source(source);
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUri, $"api/query/v1/assets/{asset}/{Uri.EscapeDataString(name)}"));
-        if (options.ReadToken is { Length: > 0 } token)
+        var path = $"api/query/v1/assets/{asset}/{Uri.EscapeDataString(name)}";
+        var response = await GetFileAsync(http, new Uri(baseUri, path), options.ReadToken, cancellationToken).ConfigureAwait(false);
+        if (response.StatusCode == System.Net.HttpStatusCode.Forbidden)
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            // Restricted there (members-only): its file is served only on a signed URL, which the source's change feed gives
+            // a token that may read it (sync.changes signs the files of the entries it names).
+            response.Dispose();
+            var access = await AccessAsync(source, asset, cancellationToken).ConfigureAwait(false);
+            if (access is null)
+            {
+                return null;
+            }
+            response = await GetFileAsync(http, new Uri(baseUri, path + "?access=" + Uri.EscapeDataString(access)), options.ReadToken, cancellationToken).ConfigureAwait(false);
+            if (response.StatusCode == System.Net.HttpStatusCode.Forbidden)
+            {
+                response.Dispose();
+                throw new SyncSourceRefusedException($"The sync source '{source}' refused the signed URL it gave for the asset {asset}'s file.");
+            }
         }
-        var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
             response.Dispose();
             return null;
         }
         return await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<HttpResponseMessage> GetFileAsync(HttpClient http, Uri uri, string? token, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        if (token is { Length: > 0 })
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+        return await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The signed <c>access</c> for a restricted asset's file, from the source's change feed as this host's <c>Token</c> reads
+    /// it; null when the feed has no live asset with that file. Throws <see cref="SyncSourceRefusedException"/> when the source
+    /// refuses the token (or gives no signature: a token that can't read the file).
+    /// </summary>
+    private async ValueTask<string?> AccessAsync(string source, Guid asset, CancellationToken cancellationToken)
+    {
+        SyncChanges changes;
+        try
+        {
+            changes = await ReadChangesAsync(source, null, 1, scrub: true, cancellationToken, [asset], refusal: true).ConfigureAwait(false);
+        }
+        catch (ProblemException ex)
+        {
+            throw new HttpRequestException(ex.Problem.Detail, ex);
+        }
+        if (changes.Items.FirstOrDefault(i => i.Entry == asset) is not { Live: true, Blobs: [var blob, ..] })
+        {
+            return null;
+        }
+        return blob.Access ?? throw new SyncSourceRefusedException($"The sync source '{source}' gave no signed URL for the asset {asset}'s restricted file.");
     }
 
     public void Dispose()
@@ -268,24 +330,24 @@ internal sealed class CappedStream(Stream inner, long cap) : Stream
 public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobStore store, MediaOptions media, ILogger<SyncBlobFallthrough> logger,
     Hosting.EnvironmentState? environment = null, SyncOptions? options = null) : IBlobFallthrough
 {
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<bool>>> _fetching = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<BlobFetch>>> _fetching = new(StringComparer.Ordinal);
 
-    public async Task<bool> FetchAsync(BlobRow blob, CancellationToken cancellationToken)
+    public async Task<BlobFetch> FetchAsync(BlobRow blob, CancellationToken cancellationToken)
     {
         if (blob.Metadata["fallthrough"] is not System.Text.Json.Nodes.JsonObject from || (string?)from["source"] is not { } source
             || !Guid.TryParse((string?)from["asset"], out var asset))
         {
-            return false;
+            return BlobFetch.NotRecorded;
         }
         if (environment is not null && !await environment.AllowsOutboundAsync(cancellationToken).ConfigureAwait(false))
         {
-            return false;
+            return BlobFetch.Restored;
         }
         // One fetch per blob at a time: whoever asks while it runs waits for it (and may stop waiting; the fetch goes on).
-        Lazy<Task<bool>> shared;
+        Lazy<Task<BlobFetch>> shared;
         while (true)
         {
-            shared = _fetching.GetOrAdd(blob.Sha256, _ => new Lazy<Task<bool>>(() => RunAsync(blob, source, asset, (string?)from["name"] ?? "file")));
+            shared = _fetching.GetOrAdd(blob.Sha256, _ => new Lazy<Task<BlobFetch>>(() => RunAsync(blob, source, asset, (string?)from["name"] ?? "file")));
             if (!shared.IsValueCreated || !shared.Value.IsCompleted)
             {
                 break;
@@ -306,7 +368,7 @@ public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobS
         }
     }
 
-    private async Task<bool> RunAsync(BlobRow blob, string source, Guid asset, string name)
+    private async Task<BlobFetch> RunAsync(BlobRow blob, string source, Guid asset, string name)
     {
         await Task.Yield();
         using var timeout = new CancellationTokenSource(options?.Timeout ?? TimeSpan.FromSeconds(30));
@@ -320,7 +382,7 @@ public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobS
                 if (remote is null)
                 {
                     LogMissing(logger, blob.Sha256, source);
-                    return false;
+                    return BlobFetch.Missing;
                 }
                 await using var file = File.Create(temp);
                 using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -333,7 +395,7 @@ public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobS
                     if (size > blob.Size)
                     {
                         LogMismatch(logger, blob.Sha256, source);
-                        return false;
+                        return BlobFetch.Mismatch;
                     }
                     hash.AppendData(buffer, 0, read);
                     await file.WriteAsync(buffer.AsMemory(0, read), timeout.Token).ConfigureAwait(false);
@@ -343,20 +405,25 @@ public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobS
             if (sha != blob.Sha256)
             {
                 LogMismatch(logger, blob.Sha256, source);
-                return false;
+                return BlobFetch.Mismatch;
             }
             await using (var stream = File.OpenRead(temp))
             {
                 await store.PutAsync(blob.StorageKey, stream, timeout.Token).ConfigureAwait(false);
             }
             LogFetched(logger, blob.Sha256, source);
-            return true;
+            return BlobFetch.Fetched;
+        }
+        catch (SyncSourceRefusedException ex)
+        {
+            LogFailed(logger, blob.Sha256, source, ex);
+            return BlobFetch.Refused;
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
         {
             // Unreachable, cut off or too slow: nothing is kept, and the asset isn't served this time.
             LogFailed(logger, blob.Sha256, source, ex);
-            return false;
+            return BlobFetch.Unreachable;
         }
         finally
         {

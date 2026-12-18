@@ -62,6 +62,26 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
     public async ValueTask<IReadOnlyList<BlobRow>> ListUnreferencedBlobsAsync(DateTimeOffset before, int limit, CancellationToken ct) =>
         await ListAsync(Unreferenced, MapBlob, ct, Sql.Time(before), Sql.Int(limit)).ConfigureAwait(false);
 
+    // Referenced as DeleteUnreferencedBlobAsync decides it (the hash in the text), but only by the asset the sync recorded the
+    // blob for: its versions and drafts, by the entry's index.
+    private const string FallsThrough = """
+        json_type(b.metadata, '$.fallthrough') = 'object' AND ($1 IS NULL OR b.metadata ->> '$.fallthrough.source' = $1)
+        AND (EXISTS (SELECT 1 FROM versions v WHERE v.entry_id = b.metadata ->> '$.fallthrough.asset' AND instr(v.data, b.sha256) > 0)
+             OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = b.metadata ->> '$.fallthrough.asset'
+                        AND (instr(d.data, b.sha256) > 0 OR instr(coalesce(d.conflicts, ''), b.sha256) > 0)))
+        """;
+
+    public async ValueTask<IReadOnlyList<BlobRow>> ListFallthroughBlobsAsync(string? source, string after, int limit, CancellationToken ct) =>
+        await ListAsync($"SELECT {BlobColumns} FROM blobs b WHERE {FallsThrough} AND b.sha256 > $2 ORDER BY b.sha256 LIMIT $3",
+            MapBlob, ct, Sql.Text(source), Sql.Text(after), Sql.Int(limit)).ConfigureAwait(false);
+
+    public async ValueTask<long> CountFallthroughBlobsAsync(CancellationToken ct) =>
+        (await ListAsync($"SELECT count(*) FROM blobs b WHERE {FallsThrough}", r => r.GetInt64(0), ct, Sql.Text(null)).ConfigureAwait(false))[0];
+
+    public async ValueTask<bool> ForgetFallthroughAsync(string sha256, string storageKey, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE blobs SET metadata = json_remove(metadata, '$.fallthrough') WHERE sha256 = $1 AND storage_key = $2 AND json_type(metadata, '$.fallthrough') = 'object'", ct,
+            Sql.Text(sha256), Sql.Text(storageKey)).ConfigureAwait(false) == 1;
+
     public async ValueTask<bool> TouchBlobAsync(string sha256, string storageKey, DateTimeOffset at, CancellationToken ct) =>
         await ExecuteAsync("UPDATE blobs SET last_uploaded_at = $3 WHERE sha256 = $1 AND storage_key = $2", ct, Sql.Text(sha256), Sql.Text(storageKey), Sql.Time(at))
             .ConfigureAwait(false) == 1;

@@ -15,7 +15,8 @@ public static class RichTextReading
     public static string ToPlainText(this RichText text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return Stega.Clean(Blocks(text.ToJson(), "\n\n"));
+        // What the read resolved (link targets, shared components' fields) adds no text, and the marks are cleaned: no copy needed.
+        return Stega.Clean(Blocks(text.Rendered, "\n\n"));
     }
 
     private static string Blocks(JsonObject parent, string separator) => string.Join(separator, Children(parent).Select(Block).Where(t => t.Length > 0));

@@ -5451,6 +5451,7 @@ export interface SyncChangesResult {
       height: number | null;
       duration: number | null;
       name: string | null;
+      access?: string | null;
     })[] | null;
     visibility?: (string[])[] | null;
     firstPublishedAt?: string | null;
@@ -5458,6 +5459,28 @@ export interface SyncChangesResult {
   next: string;
   more: boolean;
   scrubbed?: boolean;
+}
+
+export interface SyncFetchFilesInput {
+  source?: string | null;
+  after?: string | null;
+  limit?: number | null;
+}
+
+export interface SyncFetchFilesResult {
+  files: ({
+    sha256: string;
+    source: string | null;
+    asset: string | null;
+    name: string | null;
+    size: number;
+    outcome: string;
+    reason?: string | null;
+  })[];
+  left: number;
+  next: string | null;
+  more: boolean;
+  dryRun?: boolean;
 }
 
 export interface SyncPullInput {
@@ -5520,6 +5543,7 @@ export interface SyncPushInput {
         height: number | null;
         duration: number | null;
         name: string | null;
+        access?: string | null;
       })[] | null;
       visibility?: (string[])[] | null;
       firstPublishedAt?: string | null;
@@ -6577,6 +6601,8 @@ export interface AuthoringOperations {
   "sites.tree": { input: SitesTreeInput; result: SitesTreeResult };
   /** This environment's change feed in sync's form: every entry whose published state changed after the cursor, with that state (its invariant part's and published variants' values, parent, blobs), and the environment and schema it comes from. What sync pull reads from a source and sync push sends to a target; scrub replaces [PersonalData] values. */
   "sync.changes": { input: SyncChangesInput; result: SyncChangesResult };
+  /** Fetch the files of pulled assets that still fall through to their sync source, a page a call: each is fetched from the source's Query API, checked by its SHA-256 and kept in this environment's blob store, after which it no longer falls through. Reports what it fetched, what was here already, what failed and how many are left; call it with after set to next until more is false (aronia sync files does). Run it again to retry what failed. Transforms aren't fetched: they are rendered here from the files. */
+  "sync.fetchFiles": { input: SyncFetchFilesInput; result: SyncFetchFilesResult };
   /** Pull content from a configured source environment (Aronia:Sync:Sources): one step a call. It reads the source's change feed from the cursor this environment keeps and writes the next page into a sync changeset (upserting by id; entries changed here since the last sync are conflicts left alone unless theirs), and once the feed is read to its end publishes the changeset (or asks for a review where publishing needs an approval). Call it until more is false; aronia sync pull does. */
   "sync.pull": { input: SyncPullInput; result: SyncPullResult };
   /** Receive a page of another environment's change feed (sync.changes) into a sync changeset here, upserting by id (entries changed here since its last push are conflicts unless theirs); with finish, publish the changeset in a development environment, or ask for a review everywhere else (it waits for approval). aronia sync push sends the pages. */
@@ -6724,6 +6750,7 @@ export const AUTHORING_ROUTES = {
   "sites.list": { method: "GET", path: "sites", params: [], status: 200, dryRun: false, file: false },
   "sites.tree": { method: "GET", path: "sites/{site}/tree", params: ["site"], status: 200, dryRun: false, file: false },
   "sync.changes": { method: "GET", path: "sync/changes", params: [], status: 200, dryRun: false, file: false },
+  "sync.fetchFiles": { method: "POST", path: "sync/files", params: [], status: 200, dryRun: true, file: false },
   "sync.pull": { method: "POST", path: "sync/pull", params: [], status: 200, dryRun: true, file: false },
   "sync.push": { method: "POST", path: "sync/push", params: [], status: 200, dryRun: true, file: false },
   "sync.sources": { method: "GET", path: "sync/sources", params: [], status: 200, dryRun: false, file: false },

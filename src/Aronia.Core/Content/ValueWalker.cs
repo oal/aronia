@@ -226,6 +226,48 @@ public static class ValueWalker
         }
     }
 
+    /// <summary>
+    /// Every internal link's <c>ref</c> in a rich-text document, in no particular order and without where it is: one list, no
+    /// path strings and no nested iterators, for callers that only collect or rewrite the references (a document can be
+    /// thousands of nodes, and is read on every page). <see cref="RichTextLinks"/> gives their pointers.
+    /// </summary>
+    public static List<JsonObject> RichTextLinkRefs(JsonObject doc)
+    {
+        ArgumentNullException.ThrowIfNull(doc);
+        var found = new List<JsonObject>();
+        var stack = new Stack<JsonArray>();
+        if (doc["content"] is JsonArray top)
+        {
+            stack.Push(top);
+        }
+        while (stack.TryPop(out var content))
+        {
+            foreach (var item in content)
+            {
+                if (item is not JsonObject node)
+                {
+                    continue;
+                }
+                if (node["marks"] is JsonArray marks)
+                {
+                    foreach (var mark in marks)
+                    {
+                        if (mark is JsonObject m && (string?)m["type"] == "link" &&
+                            m["attrs"] is JsonObject attrs && (string?)attrs["kind"] == "internal" && attrs["ref"] is JsonObject reference)
+                        {
+                            found.Add(reference);
+                        }
+                    }
+                }
+                if (node["content"] is JsonArray inner)
+                {
+                    stack.Push(inner);
+                }
+            }
+        }
+        return found;
+    }
+
     /// <summary>The path of a list item: by key (<c>sections[k:7Hq2]</c>), or by position for a component without one yet.</summary>
     public static string ItemPath(string listPath, JsonObject item, int index) =>
         item["key"] is JsonValue key && key.GetValueKind() == JsonValueKind.String ? $"{listPath}[k:{key.GetValue<string>()}]" : $"{listPath}[{index}]";

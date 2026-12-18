@@ -31,8 +31,8 @@ internal sealed class EditedModel : IContentModel
         Current.Value = new ContentModel(manifest.ToJsonString(), hash, [.. TestModel.TestModel.Model.Types.Where(t => keys.Contains(t.Key))], TestModel.TestModel.Model.Sites);
     }
 
-    public static Task<AroniaTestHost> StartAsync() =>
-        AroniaTestHost.StartAsync<EditedModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+    public static Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null) =>
+        AroniaTestHost.StartAsync<EditedModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), configuration: configuration);
 
     public static JsonObject Field(JsonObject manifest, string type, string key) =>
         (JsonObject)SchemaPlanTests.Type(manifest, type)["fields"]!.AsArray().Single(f => (string?)f!["key"] == key)!;

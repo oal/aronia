@@ -20,6 +20,8 @@ public sealed partial class ConsistencyTests
     private static Task<AroniaTestHost> StartAsync() =>
         AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms
             .AddSite<MainSite>().AddSite<DocsSite>()
+            // A blob store, so sync.fetchFiles' case has a file to look at.
+            .UseFileSystemBlobs(Directory.CreateTempSubdirectory("aronia-consistency-blobs-").FullName)
             .AddOperations(TestModuleOperations.Descriptors, TestModuleOperations.AddHandlers, TestModuleJsonContext.Default)
             // The sign-in pages and the development email sender, so users.invite has somewhere to send people.
             .AddIdentity());
