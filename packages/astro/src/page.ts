@@ -70,6 +70,7 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
   options: { path?: string; select?: X } = {},
 ): Promise<PageResult<S, X>> {
   const aronia = aroniaOf(astro.locals);
+  if (aronia.unknownHost) return { kind: "notFound", response: new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } }) };
   try {
     // The site is for the head (a host that can't say leaves the page without absolute URLs and `noindex`: seoHead
     // fails closed on a null site) and, with a host per locale, for the request's locale. It is kept a minute
@@ -90,7 +91,7 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
     // With a host per locale the page depends on the host (the page cache keys it by host only then), and a page for a
     // host that is no origin of the site (a health check's IP, a staging copy's dev server) is noindex and kept out of
     // caches, so made-up hosts never take a cached page's place. The middleware applies the headers.
-    if (site?.urlStrategy === "hostPerLocale") aronia.responseHeaders?.append("Vary", "Host");
+    if (site?.urlStrategy === "hostPerLocale") aronia.responseHeaders?.set("Vary", "Host");
     // A page rendered without the site (noindex, no absolute URLs) or for a host that is no origin of the site is never
     // kept: a cached noindex page would outlive the blip that made it.
     if (offOrigin || (site === null && !inPreview)) aronia.responseHeaders?.set("Cache-Control", "no-store");

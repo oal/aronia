@@ -4,13 +4,33 @@
 // a tag collector) in Astro.locals.aronia and sets the response's Cache-Tag and Cache-Control from what was read.
 
 import type { MiddlewareHandler } from "astro";
-import { ORIGIN_HEADER, createRevalidateHandler, createTagCache, createTagCollector, isDevelopment, type AroniaClient, type SchemaShape, type TagCache, type Visitor } from "@aronia-cms/client";
-import { handlePreviewRequest, previewSessionOfRequest, previewTokenOfRequest, previewWantsStega, withMarksInTextOnly } from "@aronia-cms/preview";
+import {
+  ORIGIN_HEADER,
+  createRevalidateHandler,
+  createTagCache,
+  createTagCollector,
+  isAroniaError,
+  isDevelopment,
+  type AroniaClient,
+  type AroniaError,
+  type SchemaShape,
+  type SiteOf,
+  type TagCache,
+  type Visitor,
+} from "@aronia-cms/client";
+import { handlePreviewRequest, previewSessionOfRequest, previewTokenOfRequest, previewWantsStega, siteOfRequest, withMarksInTextOnly } from "@aronia-cms/preview";
 import { setAronia } from "./locals.js";
 
 export interface AroniaMiddlewareOptions {
   /** The CMS's base URL, for the preview check and the preview stream. Default `ARONIA_URL`. */
   baseUrl?: string;
+  /**
+   * The site to read, by id, for an app that serves several (docs/spec/07-frontend.md#which-site-and-locale). Without it
+   * the client's own site is read (`createClient`'s `site`, or the schema's only one); on a schema with several sites,
+   * the host's only served site, else the preview token's site in preview, else the site the request's host name is
+   * an origin (or an alias) of. A prerendered page reads this site, else the client's own.
+   */
+  site?: string;
   /** The revalidate webhook's secret (`whsec_…`). Default `ARONIA_REVALIDATE_SECRET`; without one the endpoint answers 404. */
   revalidateSecret?: string;
   /**
@@ -102,7 +122,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
 
   return async (context, next) => {
     if (context.isPrerendered) {
-      setAronia(context.locals, { client: cms, preview: null, tags: createTagCollector() });
+      setAronia(context.locals, { client: options.site !== undefined ? cms.forSite(options.site as SiteOf<S>) : cms, preview: null, tags: createTagCollector() });
       return next();
     }
     const request = context.request;
@@ -137,9 +157,23 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       const session = await previewSessionOfRequest(request, { baseUrl: baseUrl(), ...(options.fetch ? { fetch: options.fetch } : {}) });
       const tags = createTagCollector();
       const stega = session !== null && previewWantsStega(session.session, options.stega);
-      const client = (session ? cms.withToken(session.token).withStega(stega) : cms.withVisitor(visitor)).withTags(tags);
       const added = new Headers();
-      setAronia(context.locals, { client, preview: session?.session ?? null, tags, responseHeaders: added });
+      // The request's site (the option, the client's own, the preview token's, or the host name's): every read through
+      // the client goes there. An app serving several sites picks it per request, so its pages vary on the host. A host
+      // that is no site's leaves the client unbound and resolvePage answers 404.
+      let bound: AroniaClient<S> = cms;
+      let unknownHost: AroniaError | undefined;
+      try {
+        const { site, perRequest } = await siteOfRequest(cms, request, { site: options.site ?? null, preview: session?.session ?? null });
+        bound = cms.forSite(site as SiteOf<S>);
+        if (perRequest) added.set("Vary", "Host");
+      } catch (error) {
+        if (!isAroniaError(error, "not_found")) throw error;
+        unknownHost = error;
+        added.set("Cache-Control", "no-store");
+      }
+      const client = (session ? bound.withToken(session.token).withStega(stega) : bound.withVisitor(visitor)).withTags(tags);
+      setAronia(context.locals, { client, preview: session?.session ?? null, tags, responseHeaders: added, ...(unknownHost ? { unknownHost } : {}) });
       const response = await next();
       // Read a page whole (unless streaming), so what its components read while it streamed is in its tags too.
       const html = !options.stream && (response.headers.get("content-type") ?? "").startsWith("text/html") && response.body !== null;
