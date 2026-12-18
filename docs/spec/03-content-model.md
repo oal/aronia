@@ -429,7 +429,12 @@ comes due.
 - **Entries created in a changeset** exist only there until it publishes: other layers don't find them, and only drafts
   in the same changeset can reference them. Removing one from its changeset (or abandoning the changeset) removes it:
   abandoning removes every entry created in the changeset, whether or not a `create` change still names it, so no
-  entry is ever left existing only in a published or abandoned changeset (the property suite checks it).
+  entry is ever left existing only in a published or abandoned changeset (the property suite checks it). Removing one
+  with `changesets.removeEntry` is refused while other drafts in the changeset refer to it (`referenced`) or while pages
+  created in the changeset are under it there (`draftedChildren`, naming them in `children` and `errors`): those pages
+  would be left under nothing, so they are removed (or moved under another page) first, never along with it. A page
+  the changeset moved elsewhere no longer counts, though its draft was written under it. Only pages created in the
+  changeset can be under one, since moving an existing page there is refused (`notAllowedChild`).
 - **Structural changes** are recorded with `entries.unpublish`, `entries.delete` and `entries.restore` given a
   `changeset`, and take effect when it publishes (an unpublish with `publishAt` is an expiry). With neither a
   changeset nor `target: "shared"`, the same `IChangesetPolicy` as for draft writes decides: an agent client's

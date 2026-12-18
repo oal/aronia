@@ -286,7 +286,20 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
             {
                 throw Fail.Validation(ValidationReason.Referenced, "The entry is still referenced in the changeset",
                     $"Other drafts in the changeset refer to '{entryId}': {string.Join(", ", referrers.Select(r => $"'{r.FieldPath}' of '{r.FromEntryId}'").Distinct())}.",
-                    "Change those references first.");
+                    "Change those references first.",
+                    [.. referrers.Select(r => (r.FromEntryId, r.FieldPath)).Distinct().Select((r, i) => new ProblemError($"/referrers/{i}", "referenced",
+                        $"'{r.FieldPath}' of entry '{r.FromEntryId}' refers to it"))]);
+            }
+            // Pages created in the changeset under it name it as their parent: they would be left under nothing. Refused, as
+            // references are, rather than removed along with it (#204); moving an existing page under it is refused already.
+            var children = await DraftedChildrenAsync(ctx, changeset.Id, entryId, ct).ConfigureAwait(false);
+            if (children.Count > 0)
+            {
+                throw Fail.Validation(ValidationReason.DraftedChildren, "Pages are drafted under the entry",
+                    $"{children.Count} page(s) created in the changeset sit under '{entryId}' ({string.Join(", ", children)}).",
+                    "Remove those pages from the changeset first (changesets.removeEntry), or move them under another page.",
+                    [.. children.Select((c, i) => new ProblemError($"/children/{i}", "draftedChildren", $"Entry '{c}' is drafted under it"))],
+                    extensions: new JsonObject { ["children"] = new JsonArray([.. children.Select(c => (JsonNode)c.ToString())]) });
             }
             await DraftDiscards.PurgeCreatedAsync(ctx, entryId, changeset.Id, ct).ConfigureAwait(false);
             await DraftProjection.SyncDroppedAsync(ctx, loaded, ct).ConfigureAwait(false);
@@ -309,6 +322,22 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
         ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id,
             new ChangesetEntryPayload(entryId, [.. parts.Select(p => p.IsInvariant ? null : p.Locale)], null), AroniaJson.Context.ChangesetEntryPayload);
         return await ChangesetViews.BuildAsync(ctx, changeset, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The pages the changeset has under the entry: those its drafts (or drafted places) name as their parent, unless the
+    /// changeset moves them elsewhere, and those it moves there. A draft keeps the parent it was written under; a move in
+    /// the changeset is a change of its own, which wins (EntryLoader).
+    /// </summary>
+    internal static async ValueTask<IReadOnlyList<Guid>> DraftedChildrenAsync(OperationContext ctx, Guid changesetId, Guid entryId, CancellationToken ct)
+    {
+        var moves = (await ctx.Content.GetChangesAsync(changesetId, ct).ConfigureAwait(false))
+            .Where(c => c.Kind == ChangeKinds.Move && c.EntryId != entryId)
+            .ToDictionary(c => c.EntryId, c => Guid.TryParse((string?)c.Payload["parent"], out var p) ? p : (Guid?)null);
+        var drafted = await ctx.Content.GetDraftedChildrenAsync(entryId, ct).ConfigureAwait(false);
+        return [.. drafted.Where(c => !moves.TryGetValue(c, out var parent) || parent == entryId)
+            .Concat(moves.Where(m => m.Value == entryId).Select(m => m.Key))
+            .Distinct().Order()];
     }
 }
 

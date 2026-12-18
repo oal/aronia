@@ -1,11 +1,14 @@
 // A changeset's entries on its page (docs/spec/13-admin.md#changesets): each entry it holds with its type, whether it
 // is new or changes structure, the fields it changes per locale, and its conflicts (linked to the editor, where they
 // are resolved); Add an entry (a picker over the shared view, then changesets.addEntry from the shared draft, or a
-// move, or from what is published) and Remove one (changesets.removeEntry, after a dry run). The core decides.
+// move, or from what is published) and Remove one (changesets.removeEntry, after a dry run). The core decides: when it
+// refuses because pages created in the changeset sit under the entry (draftedChildren), the dialog names them and offers
+// to remove one of them first.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
 import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup, Text } from "react-aria-components";
+import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp } from "../../app.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
@@ -124,12 +127,26 @@ export function ChangesetEntries({ view, canAdd, canRemove }: { view: View; canA
         </ul>
       )}
       <AddEntryDialog view={view} isOpen={adding} onClose={() => setAdding(false)} />
-      <RemoveEntryDialog view={view} entry={removing} onClose={() => setRemoving(null)} />
+      <RemoveEntryDialog view={view} entry={removing} onClose={() => setRemoving(null)} onRemoveInstead={setRemoving} />
     </section>
   );
 }
 
-function RemoveEntryDialog({ view, entry, onClose }: { view: View; entry: Held | null; onClose: () => void }) {
+/**
+ * The pages the core named as drafted under an entry it won't remove (`draftedChildren`), as the changeset holds them:
+ * each is created in it, so it is in its list (an id it doesn't list stays an untitled page).
+ */
+export function draftedChildren(error: unknown, view: View): Held[] {
+  if (!isAroniaError(error) || error.reason !== "draftedChildren") return [];
+  const ids = error.extensions["children"];
+  if (!Array.isArray(ids)) return [];
+  return ids.flatMap((id) => {
+    if (typeof id !== "string") return [];
+    return [view.entries.find((e) => e.id === id) ?? ({ id, title: null } as Held)];
+  });
+}
+
+function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { view: View; entry: Held | null; onClose: () => void; onRemoveInstead: (entry: Held) => void }) {
   const { t } = useI18n();
   const { api } = useApp();
   const client = useQueryClient();
@@ -178,7 +195,29 @@ function RemoveEntryDialog({ view, entry, onClose }: { view: View; entry: Held |
               <div className="dialog-body">
                 <p>{entry.created ? t("csEntries.removeCreated") : t("csEntries.removeText")}</p>
                 {!checked && !error ? <Loading label={t("content.action.checking")} /> : null}
-                {error ? <ProblemNotice error={error} /> : null}
+                {error ? (
+                  <ProblemNotice error={error}>
+                    {draftedChildren(error, view).length > 0 ? (
+                      <ul className="cs-entry-children" data-testid="remove-entry-children">
+                        {draftedChildren(error, view).map((child) => {
+                          const title = child.title ?? t("entry.untitled");
+                          return (
+                            <li key={child.id}>
+                              <Link to="/entries/$id" params={{ id: child.id }} search={{ changeset: view.id }} className="text-link">
+                                {title}
+                              </Link>{" "}
+                              {view.entries.some((e) => e.id === child.id) ? (
+                                <Button size="sm" variant="quiet" onPress={() => onRemoveInstead(child)}>
+                                  {t("csEntries.removeFirst", { title })}
+                                </Button>
+                              ) : null}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : null}
+                  </ProblemNotice>
+                ) : null}
               </div>
               <div className="dialog-actions">
                 <Button onPress={onClose}>{t("common.cancel")}</Button>

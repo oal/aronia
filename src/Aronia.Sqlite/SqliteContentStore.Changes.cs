@@ -95,6 +95,14 @@ internal sealed partial class SqliteContentStore
                 OR EXISTS (SELECT 1 FROM draft_places WHERE parent_id = $1 AND entry_id <> $1)
             """, ct, Sql.Uuid(entryId));
 
+    public async ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(Guid entryId, CancellationToken ct) =>
+        await ListAsync("""
+            SELECT entry_id FROM drafts WHERE parent_id = $1 AND entry_id <> $1
+            UNION
+            SELECT entry_id FROM draft_places WHERE parent_id = $1 AND entry_id <> $1
+            ORDER BY entry_id
+            """, r => r.GetGuid(0), ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+
     public async ValueTask PurgeUnpublishedEntryAsync(Guid entryId, CancellationToken ct)
     {
         TouchFindKeys(entryId);
@@ -106,6 +114,9 @@ internal sealed partial class SqliteContentStore
             "DELETE FROM draft_routes WHERE entry_id = $1 OR derived_from = $1",
             "DELETE FROM changes WHERE entry_id = $1",
             "DELETE FROM drafts WHERE entry_id = $1",
+            // What still names it as a parent is from before a move took the page elsewhere (the move change says where it is).
+            "UPDATE drafts SET parent_id = NULL WHERE parent_id = $1",
+            "UPDATE versions SET parent_id = NULL WHERE parent_id = $1 AND kind = 'checkpoint' AND entry_id <> $1",
             // Never published, so its only versions are its drafts' checkpoints.
             "DELETE FROM versions WHERE entry_id = $1 AND kind = 'checkpoint'",
             "DELETE FROM parts WHERE entry_id = $1",

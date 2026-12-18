@@ -1206,6 +1206,14 @@ internal static class SyncApplier
                                 queue.Enqueue((referrer, $"It refers to the entry {next.Entry}, which was set aside."));
                             }
                         }
+                        // So do pages created in it under it (changesets.removeEntry refuses while any are there: draftedChildren).
+                        foreach (var child in await RemoveChangesetEntryHandler.DraftedChildrenAsync(ctx, changeset.Id, next.Entry, ct).ConfigureAwait(false))
+                        {
+                            if (byId.ContainsKey(child))
+                            {
+                                queue.Enqueue((child, $"It is under the page {next.Entry}, which was set aside."));
+                            }
+                        }
                     }
                 }
             }
@@ -1214,8 +1222,8 @@ internal static class SyncApplier
         {
             return null;
         }
-        // The changeset's lock, then the entries' (in id order), before the first write (ADR 0022). Referrers go first:
-        // an entry created in the changeset is removed only once nothing in it refers to it.
+        // The changeset's lock, then the entries' (in id order), before the first write (ADR 0022). Referrers and children go
+        // first: an entry created in the changeset is removed only once nothing in it refers to it or sits under it.
         await ChangesetRules.LockAsync(ctx, changeset.Id, exclusive: false, ct).ConfigureAwait(false);
         await ctx.Content.LockEntriesAsync([.. setAside.Order()], ct).ConfigureAwait(false);
         foreach (var conflict in Enumerable.Reverse(aside))

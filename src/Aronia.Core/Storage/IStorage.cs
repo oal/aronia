@@ -673,8 +673,16 @@ public interface IContentStore
     ValueTask<bool> IsUnpublishedEntryHeldAsync(Guid entryId, CancellationToken cancellationToken);
 
     /// <summary>
+    /// The entries with a draft or a drafted place under the entry, in any layer (other than the entry itself), in id
+    /// order: what keeps an entry a changeset created from being removed (changesets.removeEntry's <c>draftedChildren</c>).
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid>> GetDraftedChildrenAsync(Guid entryId, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Removes an entry that only ever existed in a changeset, with its parts, drafts, changes, draft documents (and their search documents) and
-    /// reference rows. Only for entries that were never published.
+    /// reference rows. Only for entries that were never published. Other entries' drafts and checkpoints that still name it as their parent (written
+    /// before a move in the changeset took them elsewhere, which its move change records) are left naming none; whoever purges refuses first while
+    /// pages are still under it (changesets.removeEntry's <c>draftedChildren</c>).
     /// </summary>
     ValueTask PurgeUnpublishedEntryAsync(Guid entryId, CancellationToken cancellationToken);
 

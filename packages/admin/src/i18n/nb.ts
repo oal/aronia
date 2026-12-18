@@ -84,6 +84,9 @@ export const nb: Catalog = {
   "reason.turnRunning": "Assistenten svarer deg allerede",
   "reason.turnRunning.text": "Den svarer på én melding om gangen, i denne fanen eller en annen.",
   "reason.turnRunning.hint": "Vent til den er ferdig, eller stopp den der, og send dette på nytt.",
+  "reason.draftedChildren": "Det ligger sider under denne siden",
+  "reason.draftedChildren.text": "Sider som er opprettet i dette endringssettet, ligger under den, så de ville blitt stående uten en side over seg om den ble fjernet.",
+  "reason.draftedChildren.hint": "Fjern de sidene fra endringssettet først, eller flytt dem under en annen side.",
 
   "home.greeting": "Hei, {name}",
   "home.lede": "Det som venter på deg i dag, og det du jobbet med sist.",
@@ -1080,6 +1083,7 @@ export const nb: Catalog = {
   "csEntries.removeTitle": "Fjerne {title} fra endringssettet?",
   "csEntries.removeText": "Utkastene i dette endringssettet forkastes. Felles utkast og det som er publisert, endres ikke.",
   "csEntries.removeCreated": "Den ble opprettet i dette endringssettet, så den fjernes helt.",
+  "csEntries.removeFirst": "Fjern {title} først",
   "csEntries.addTitle": "Legg til en oppføring i endringssettet",
   "csEntries.addHow": "Legg til {title}",
   "csEntries.alreadyIn": "Er allerede med",

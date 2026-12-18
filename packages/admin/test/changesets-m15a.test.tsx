@@ -341,6 +341,35 @@ describe("a changeset's page", () => {
     await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/entries/${E2}/remove`).map(isDry)).toEqual([true, false]));
   });
 
+  it("names the pages created under an entry it can't remove, and removes one of them first", async () => {
+    const child = { id: E3, type: "article", title: "Tulips", created: true, parts: [{ locale: "en", revision: 1, changedFields: ["heading"], conflicts: [] }], changes: [{ kind: "create", locale: null }] };
+    const withChild = view("open", { entries: [...((view("open") as { entries: Json[] }).entries), child] });
+    const fake = host("open", (call) => {
+      if (pathOf(call) === `${BASE}/changesets/${CS}` && call.method === "GET") return { status: 200, body: withChild };
+      if (pathOf(call) === `${BASE}/changesets/${CS}/entries/${E2}/remove`) {
+        return problem(422, "validation", "draftedChildren", `1 page(s) created in the changeset sit under '${E2}' (${E3}).`, "Remove those pages from the changeset first.", { children: [E3] });
+      }
+      if (pathOf(call) === `${BASE}/changesets/${CS}/entries/${E3}/remove`) return { status: 200, body: view("open") };
+      return undefined;
+    });
+    renderAt(`/admin/changesets/${CS}`, fake);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Bulbs for autumn from the changeset" }));
+    const dialog = await screen.findByTestId("remove-entry");
+    // The page's own words for the refusal, and the page under it by its title.
+    expect(await within(dialog).findByText("Pages are under this page")).toBeTruthy();
+    const children = await within(dialog).findByTestId("remove-entry-children");
+    expect(within(children).getByRole("link", { name: "Tulips" })).toBeTruthy();
+    expect((within(dialog).getByTestId("remove-entry-confirm") as HTMLButtonElement).disabled).toBe(true);
+    expect(await axeViolations()).toEqual([]);
+
+    fireEvent.click(within(children).getByRole("button", { name: "Remove Tulips first" }));
+    await waitFor(() => expect(within(screen.getByTestId("remove-entry")).getByRole("heading").textContent).toContain("Tulips"));
+    await waitFor(() => expect((within(screen.getByTestId("remove-entry")).getByTestId("remove-entry-confirm") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(screen.getByTestId("remove-entry")).getByTestId("remove-entry-confirm"));
+    await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/entries/${E3}/remove`).map(isDry)).toEqual([true, false]));
+    expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/entries/${E2}/remove`).map(isDry)).toEqual([true]);
+  });
+
   it("abandons after a dry run and a confirmation, and edits the title", async () => {
     const fake = host("open", (call) => {
       if (pathOf(call) === `${BASE}/changesets/${CS}/abandon`) return { status: 200, body: view("abandoned") };

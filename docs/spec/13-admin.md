@@ -1396,7 +1396,9 @@ page; the working-in switch's **New changeset…** works in it where the person 
   notice above the page counts the open conflicts. **Add an entry…** searches the shared view (`entries.search`, else the
   latest edited) and, once one is chosen, asks how it comes in by its status: a copy of the shared draft (the default),
   moving the shared draft in, or what is published. **Remove** runs `changesets.removeEntry`'s dry run, then removes (an
-  entry created in the changeset goes entirely).
+  entry created in the changeset goes entirely). When the core refuses because pages created in the changeset are under
+  it (`draftedChildren`), the dialog says so and lists them by their titles in the changeset, each linked to the editor
+  and with **Remove … first**, which turns the dialog to that page.
 - The page reads `changesets.get` every 30 seconds and when the tab comes back into view; its state and review badges
   come from it, and when its content hash changes the diff and validation are read again, so an approval dropped by a
   later edit (an agent's, say) shows without a reload (and the last decision's "Approved" message goes); Home's cards
