@@ -54,6 +54,12 @@ internal sealed record ExecOptions(bool DryRun = false, string? Confirm = null, 
 {
     /// <summary>Confirm before running, whatever the operation's metadata says (a plan that publishes).</summary>
     public bool ForceConfirmation { get; init; }
+
+    /// <summary>
+    /// Whether a dry run's result says the call would change nothing (a plan whose every step is unchanged): then there is
+    /// nothing to ask about or run again, and the dry run's result is the answer.
+    /// </summary>
+    public Func<JsonNode?, bool>? ChangesNothing { get; init; }
 }
 
 /// <summary>
@@ -90,7 +96,7 @@ internal static class Exec
         }
         else if (operation.NeedsConfirmation || (options.ForceConfirmation && context.IsInteractive && !context.IsAgent && !output.IsJson))
         {
-            result = await ConfirmThenRunAsync(connection, operation, input, call, cancellationToken, forced: !operation.NeedsConfirmation).ConfigureAwait(false);
+            result = await ConfirmThenRunAsync(connection, operation, input, call, options, cancellationToken, forced: !operation.NeedsConfirmation).ConfigureAwait(false);
         }
         else
         {
@@ -101,7 +107,7 @@ internal static class Exec
             catch (CliProblemException e) when (e.Problem.Code == "needs_confirmation")
             {
                 // The server asked for confirmation (an agent changing published content, say): the same flow.
-                result = await ConfirmThenRunAsync(connection, operation, input, call, cancellationToken).ConfigureAwait(false);
+                result = await ConfirmThenRunAsync(connection, operation, input, call, options, cancellationToken).ConfigureAwait(false);
             }
         }
         output.DryRun = result.DryRun;
@@ -125,7 +131,8 @@ internal static class Exec
     }
 
     /// <param name="forced">The command asks a person on a terminal even without a token (a plan that publishes); otherwise a dry run that issues no token means there is nothing to confirm.</param>
-    private static async Task<CallResult> ConfirmThenRunAsync(Connection connection, CatalogOperation operation, JsonObject input, CallOptions call, CancellationToken cancellationToken, bool forced = false)
+    private static async Task<CallResult> ConfirmThenRunAsync(Connection connection, CatalogOperation operation, JsonObject input, CallOptions call, ExecOptions options,
+        CancellationToken cancellationToken, bool forced = false)
     {
         var context = connection.Context;
         var output = connection.Output;
@@ -138,6 +145,16 @@ internal static class Exec
         {
             // Too large to dry-run (a plan applied in chunks): ask without a preview.
             dry = new CallResult(new JsonObject { ["preview"] = e.Problem.Message }, true, null, 200);
+        }
+        if (options.ChangesNothing?.Invoke(dry.Data) == true)
+        {
+            // The real call would do what the dry run did, which is nothing: don't ask, and don't run it again.
+            output.Note($"{operation.Name}: nothing to change.");
+            if (dry.Data is JsonObject data && data.ContainsKey("dryRun"))
+            {
+                data["dryRun"] = false;
+            }
+            return dry with { DryRun = false, ConfirmToken = null };
         }
         if (dry.ConfirmToken is null && !forced)
         {

@@ -66,9 +66,15 @@ internal static class PlanCommands
         // Files the plan names with $asset go up first (only those the host doesn't have).
         await PlanAssets.UploadAsync(connection, document, ct).ConfigureAwait(false);
         var publishes = (bool?)document["publish"] == true;
-        var result = await Exec.RunAsync(connection, "plans.apply", new JsonObject { ["plan"] = document }, options with { ForceConfirmation = publishes }, ct).ConfigureAwait(false);
+        var result = await Exec.RunAsync(connection, "plans.apply", new JsonObject { ["plan"] = document }, options with { ForceConfirmation = publishes, ChangesNothing = ChangesNothing }, ct).ConfigureAwait(false);
         return Exec.Print(connection.Output, result.Data, text: PlanText(result.Data));
     }
+
+    /// <summary>A plan's dry run that leaves nothing behind: no changeset, nothing published, every step unchanged, nothing it couldn't dry-run.</summary>
+    private static bool ChangesNothing(JsonNode? data) =>
+        data?["steps"] is JsonArray steps && data["changeset"] is null && (bool?)data["published"] != true && data["run"] is null
+        && steps.All(s => (string?)s?["outcome"] == "unchanged")
+        && !(data["warnings"]?.AsArray() ?? []).Any(w => (string?)w?["code"] == "notDryRun");
 
     private static string PlanText(JsonNode? data)
     {
