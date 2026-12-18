@@ -168,6 +168,11 @@ public sealed class VectorSearchTests
         // Hybrid: a full-text match ranks first, and a match by meaning alone still comes back.
         var hybrid = Ids((await host.Query.GetJson("search?site=docs&q=chocolate&mode=hybrid")).Expect(HttpStatusCode.OK).Json);
         Assert.Equal(cakes, hybrid[0]);
+        // With snippets too (their statement runs after settings of its own).
+        var snipped = (await host.Query.GetJson("search?site=docs&q=chocolate&mode=hybrid&snippet=true")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(hybrid, Ids(snipped));
+        var snippet = snipped["items"]![0]!["meta"]!["snippet"]!.AsObject();
+        Assert.Equal("chocolate", ((string)snippet["text"]!)[(int)snippet["matches"]![0]!["start"]!..(int)snippet["matches"]![0]!["end"]!]);
         Assert.Contains(cars, Ids((await host.Query.GetJson("search?site=docs&q=automobile&mode=hybrid")).Expect(HttpStatusCode.OK).Json));
         Assert.Equal(cars, Ids((await host.Query.GetJson("search?site=docs&q=automobile&mode=hybrid")).Expect(HttpStatusCode.OK).Json)[0]);
 

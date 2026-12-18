@@ -767,7 +767,14 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     public async ValueTask<DocumentPage> SearchAsync(SearchQuery query, CancellationToken ct)
     {
         var (sql, parameters) = SearchSql.Compile(query);
-        return await PageAsync(sql, null, parameters, 1, ct, query.Mode == SearchMode.Fts ? null : SearchSql.VectorPrelude).ConfigureAwait(false);
+        // Without JIT when there are snippets: the planner takes each hit's walk of its document for a thousand rows, so
+        // from about 15 hits the statement was compiled, for some 20 ms more, and nothing in it runs long enough to gain.
+        string? prelude = query.Snippet ? "SET LOCAL jit = off" : null;
+        if (query.Mode != SearchMode.Fts)
+        {
+            prelude = prelude is null ? SearchSql.VectorPrelude : prelude + "; " + SearchSql.VectorPrelude;
+        }
+        return await PageAsync(sql, null, parameters, 1, ct, prelude).ConfigureAwait(false);
     }
 
     public async ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now,
