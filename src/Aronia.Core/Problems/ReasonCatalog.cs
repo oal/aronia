@@ -58,6 +58,8 @@ public static class ReasonCatalog
         ReasonRef.From(UnavailableReason.SchemaPending),
         ReasonRef.From(UnavailableReason.Maintenance),
         ReasonRef.From(UnavailableReason.DatabaseUnavailable),
+        ReasonRef.From(UnavailableReason.LockTableFull),
+        ReasonRef.From(UnavailableReason.EntriesBusy),
     ];
 
     public static IReadOnlyList<ReasonInfo> All { get; } =
@@ -208,6 +210,8 @@ public static class ReasonCatalog
             "Check Aronia:Sync:Sources:{name}:Url and Token (a token of the source with content:read), and that the source runs the same Aronia version."),
         Info(UnavailableReason.DatabaseUnavailable, "The database didn't answer: it is restarting, or the connection to it was lost. Nothing was written.",
             "Retry in a moment (Retry-After); the host reconnects by itself."),
+        Info(UnavailableReason.LockTableFull, "The database had no room for another lock, so the operation was rolled back.", "Try again when less is running; if it happens again, raise max_locks_per_transaction on the Postgres server and restart it."),
+        Info(UnavailableReason.EntriesBusy, "Another operation was writing very many entries at once and held every entry's lock for longer than a write waits. Nothing was changed.", "Try again when it is done (Retry-After); raising max_locks_per_transaction on the Postgres server lets larger operations run beside other writes."),
         Info(UnavailableReason.AssistantOff, "The admin assistant is off on this host: no model is configured (Aronia:Assistant:Models), the database was restored from another environment, or this is a site-only host.", "Configure a model, or adopt the database (aronia env adopt); aronia doctor says why it is off."),
         Info(UnavailableReason.BlobStoreUnavailable, "The blob store didn't take the file (a folder that isn't writable, a bucket or container out of reach). Nothing was uploaded.",
             "Upload it again later; the host's log says why."),

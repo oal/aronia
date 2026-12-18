@@ -415,6 +415,32 @@ language.
   different: a pending schema plan is applied according to policy, which defaults to non-destructive changes only
   outside development (see [04 Schema](04-schema.md#applying-plans)).
 
+### Very many entries at once
+
+Postgres has room for a fixed number of locks, by its `max_locks_per_transaction`, `max_connections` and `max_prepared_transactions`.
+An operation that writes more entries than a quarter of the three multiplied (1,600 with Postgres' default settings: 64 × 100 / 4) takes one lock over all
+entries instead of one each ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#many-entries-179)). It can be a schema
+plan that recomputes a type's routes or documents, the publish of a large changeset, or a new path or visibility for a page with a large section below it.
+
+- **No setting is needed** for it to work, whatever the number of entries.
+- **Writes wait until it is done**: every write that locks an entry that exists already (saves, publishes, moves, writes into changesets, and their
+  dry runs), of other entries too. Creating an entry doesn't. Beside a 2,000-page publish (about 2.6 seconds), four editors of other pages saved 31
+  times instead of about 1,900. Writes wait for a turn without a connection, in the order they came; in its turn a write waits in the database's queue
+  for up to two seconds, holding no entry, then for its entries for less than half of `deadlock_timeout` (a third of the host's connections for operations take turns at once); after `Aronia:Storage:EntriesWait` (30 seconds) in all a write answers
+  `unavailable`/`entriesBusy` with `Retry-After`. A plan's run waits as long as it takes. The site's reads have connections of their own, and the
+  admin's reads, files and tokens not seen before have the two thirds left. Saves of the entries the operation locked one by one before it took the
+  one lock (for a changeset publish whose pages' sections tip it over, every entry in the changeset) wait on connections, as they did before.
+  A plan over 40,000 pages takes about a minute ([numbers](../perf/v2.md#a-plan-over-40000-pages-179)), so deploy such a change when few people edit.
+- **To let editors save meanwhile**, raise `max_locks_per_transaction` on the Postgres server (it takes a restart) until a quarter of the product above is more
+  than the entries: 1,700 for 40,000 with 100 connections. Each lock takes a few hundred bytes of shared memory.
+- **`unavailable`/`lockTableFull`** means the server had no room for a lock all the same, as other databases and applications on it
+  share the room. Nothing was changed. Try again, or raise the setting.
+- **Upgrade every host first.** A version of Aronia from before this lock doesn't know it, so while such a host still runs, a draft saved on it can be
+  lost to any operation this large: a model change, a large changeset's publish, a move of a large section. On a site of this size, run none of them
+  until every host runs the new Aronia.
+
+With [SQLite storage](#sqlite-storage) there is one writer at a time, and none of this applies.
+
 ### Hosts on an older model
 
 Another host can apply a newer content model while this one runs: a rolling deploy, or the CMS's host deployed before a site-only one.

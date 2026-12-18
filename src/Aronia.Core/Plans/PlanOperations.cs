@@ -127,6 +127,12 @@ internal static class PlanExecutor
         // Every entry the plan touches is locked before its first write (ADR 0022), with what publishing it may move;
         // the entries keyless create steps make get their ids now, so they are among them.
         var keyless = KeylessIds(ctx, plan, 0, plan.Steps.Count);
+        if (plan.Publish)
+        {
+            // A plan that publishes takes the publish lock before its entries, as every publish does (ADR 0022's order): a
+            // publish holding it may be waiting for those entries, or for the lock that covers them all.
+            await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
+        }
         await LockAsync(ctx, plan, IdOf, ct, keyless.Values).ConfigureAwait(false);
 
         // The changeset: the open one the plan names, or a new one.

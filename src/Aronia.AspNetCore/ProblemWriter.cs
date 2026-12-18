@@ -22,6 +22,11 @@ public static class ProblemWriter
             // Until a deploy or a schema plan is done; the host looks for another applied model this often.
             response.Headers.RetryAfter = "10";
         }
+        else if (problem.Code == ProblemCode.Unavailable && problem.Reason is "entriesBusy" && response.Headers.RetryAfter.Count == 0)
+        {
+            // An operation over very many entries takes seconds to a minute.
+            response.Headers.RetryAfter = "5";
+        }
 
         await using var writer = new Utf8JsonWriter(response.BodyWriter, AroniaJson.WriterOptions);
         Write(writer, problem, Activity.Current?.Id ?? context.TraceIdentifier);

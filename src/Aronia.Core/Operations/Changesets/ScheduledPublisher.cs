@@ -111,7 +111,7 @@ public sealed partial class ScheduledPublisher(
                 // A failure validation couldn't foresee, such as a database constraint: the changeset fails, keeping its drafts.
                 failure = new Problem { Code = ProblemCode.Internal, Title = "The changeset couldn't be published", Detail = ex.Message };
             }
-            catch (Exception ex) when (ex is not OperationCanceledException && (storage.IsTransient(ex) || storage.IsUnavailable(ex)))
+            catch (Exception ex) when (ex is not OperationCanceledException && (storage.IsTransient(ex) || storage.IsUnavailable(ex) || storage.IsEntriesBusy(ex)))
             {
                 // A deadlock, a serialization failure or the database going away says nothing about the changeset: it stays
                 // scheduled for the next tick, without counting an attempt.
@@ -124,7 +124,7 @@ public sealed partial class ScheduledPublisher(
                 // Anything else is a bug that may happen every time. It must not block the changesets due after this one:
                 // count the attempt, back off, and move on; after MaxAttempts the changeset fails with the error.
                 await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
-                await RecordAttemptAsync(changesetId, descriptor, ex, ct).ConfigureAwait(false);
+                await RecordAttemptAsync(changesetId, descriptor, storage.IsOutOfLocks(ex) ? Fail.LockTableFull() : ex, ct).ConfigureAwait(false);
                 return true;
             }
             await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);

@@ -181,7 +181,8 @@ request's time, so preview reads of an unchanged stack agree and sort by `update
 - A unique violation is mapped to the typed conflict it means (`entryExists`, `routeTaken`, otherwise
   `concurrentChange`), never a 500.
 - Writes run in `READ COMMITTED` transactions with explicit locks on the entries and changesets they change
-  (advisory locks, see the lock order below). Deadlocks retry automatically with backoff in the operation executor.
+  (advisory locks, see the lock order below). Deadlocks retry automatically with backoff in the operation executor, as do serialization failures and a lock wait cut short by a `lock_timeout` the database sets (four attempts; a plan's run then goes on
+  later, as after an interruption).
 - **The publish lock.** Every operation that changes published state takes one global transaction-scoped advisory
   lock (`pg_advisory_xact_lock`) before it validates ([ADR 0019](../adr/0019-global-publish-lock.md)). Row locks
   protect single parts, but not rules that span entries: required references, `[Unique]` and validation against
@@ -206,6 +207,10 @@ request's time, so preview reads of an unchanged stack agree and sort by `update
   first (serialising the agent's first writes), looks again, and only then locks the entry and creates the changeset,
   so a concurrent first write finds the new changeset and locks it in the usual order. The
   scheduled-publishing worker takes the publish lock, then locks the first due changeset and reads it again.
+- **Very many entries.** Every transaction that locks entries also tries for, in the same statement, a share of one lock that covers them all, and
+  without one gives up and runs again later. One that comes to more entries than a quarter of Postgres' lock table takes that lock exclusively instead of one per entry
+  ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#many-entries-179),
+  [what it means for a deploy](02-architecture.md#very-many-entries-at-once)).
 - **A user's access (M8-B1).** Every write a user makes through the operation executor first takes a shared advisory
   lock on the user (before any other lock or write, so it assigns no transaction id), then checks that the token it came
   with still exists and isn't revoked. `users.delete` takes that lock exclusively before anything else, so it waits for

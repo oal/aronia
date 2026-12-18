@@ -30,6 +30,23 @@ public interface IStorage
     ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken);
 
     /// <summary>
+    /// <see cref="BeginAsync(CancellationToken)"/> for an operation that <see cref="WaitForEntriesAsync"/> gave a turn: its first
+    /// entry locks wait for every entry's lock first (ADR 0022's <i>Many entries</i>). The session gives the turn back.
+    /// </summary>
+    ValueTask<IStorageSession> BeginAsync(EntriesTurn? turn, CancellationToken cancellationToken)
+    {
+        turn?.Dispose();
+        return BeginAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// After <see cref="IsEntriesBusy"/>: waits, without a connection and for at most <paramref name="wait"/>, until the
+    /// operation may run again, in turn with the process's other operations that wait for every entry's lock. Null: run it
+    /// again after a short pause (or, if <paramref name="wait"/> passed, give up).
+    /// </summary>
+    ValueTask<EntriesTurn?> WaitForEntriesAsync(Exception busy, TimeSpan wait, CancellationToken cancellationToken) => default;
+
+    /// <summary>
     /// Opens a read-only transaction over one consistent snapshot (REPEATABLE READ), so a read made of several
     /// statements never mixes states from before and after a concurrent commit.
     /// </summary>
@@ -66,7 +83,7 @@ public interface IStorage
     /// </summary>
     bool IsDataError(Exception exception);
 
-    /// <summary>Whether an exception is a deadlock or serialization failure, which running the transaction again can fix.</summary>
+    /// <summary>Whether an exception is a deadlock, a serialization failure or a lock wait the database timed out, which running the transaction again can fix.</summary>
     bool IsTransient(Exception exception);
 
     /// <summary>
@@ -75,6 +92,19 @@ public interface IStorage
     /// database is back (surfaces answer <c>unavailable</c>/<c>databaseUnavailable</c>).
     /// </summary>
     bool IsUnavailable(Exception exception) => false;
+
+    /// <summary>
+    /// Whether an exception is the database having no room for another lock (Postgres' <c>max_locks_per_transaction</c>). The
+    /// transaction failed whole; surfaces answer <c>unavailable</c>/<c>lockTableFull</c> (<see cref="Problems.Fail.LockTableFull"/>).
+    /// </summary>
+    bool IsOutOfLocks(Exception exception) => false;
+
+    /// <summary>
+    /// Whether an exception is a transaction given up because another one writes very many entries and holds every entry's
+    /// lock (ADR 0022's <i>Many entries</i>). Nothing was written; the operation runs again once it can, without holding a
+    /// connection meanwhile.
+    /// </summary>
+    bool IsEntriesBusy(Exception exception) => false;
 }
 
 /// <summary>One transaction. Disposing a session that wasn't committed rolls it back.</summary>
@@ -235,7 +265,8 @@ public interface IContentStore
 
     /// <summary>
     /// Takes <see cref="LockEntryAsync"/>'s lock on many entries in one statement, in the order given (callers sort
-    /// the ids, so every caller locks in the same order). Like it, call it before the transaction's first write.
+    /// the ids, so every caller locks in the same order). Like it, call it before the transaction's first write. Over a
+    /// number of entries the provider decides, one lock that covers every entry stands for theirs.
     /// </summary>
     ValueTask LockEntriesAsync(IReadOnlyList<Guid> sortedIds, CancellationToken cancellationToken);
 
@@ -1218,3 +1249,19 @@ public sealed record StorageStatus(string Provider, IReadOnlyList<StorageFinding
 /// do about it. Anyone who may read <c>system.status</c> sees it, so it names no folder of the server.
 /// </summary>
 public sealed record StorageFinding(string Check, string Status, string Message, string? Fix);
+
+/// <summary>
+/// An operation's turn to wait for every entry's lock (<see cref="IStorage.WaitForEntriesAsync"/>), passed to the next
+/// <see cref="IStorage.BeginAsync(EntriesTurn?, CancellationToken)"/>. Disposing it gives it back; it can be disposed more than once.
+/// </summary>
+public abstract class EntriesTurn : IDisposable
+{
+    public void Dispose()
+    {
+        Release();
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>Gives the turn back, once.</summary>
+    protected abstract void Release();
+}
