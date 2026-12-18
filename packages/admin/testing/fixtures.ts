@@ -202,28 +202,29 @@ function changeset(id: string, title: string, owner: Json, state: string, extra:
     reviewRequestedAt: null,
     authors: [{ ...(owner as { [key: string]: Json }), agent: false, firstAt: ago(60 * 24 * 3) }],
     entries: [],
+    sites: ["main"],
     ...extra,
   };
 }
 
 /** Every changeset the stories know, by id. */
 export const changesetRecords: { [id: string]: { [key: string]: Json } } = {
-  [changesets.april]: changeset(changesets.april, "April programme", people.ola, "open", { description: "The talks and courses for April, and the spring opening hours." }),
+  [changesets.april]: changeset(changesets.april, "April programme", people.ola, "open", { description: "The talks and courses for April, and the spring opening hours.", sites: ["events", "main"] }),
   [changesets.claude]: changeset(changesets.claude, "", people.claude, "open", { kind: "agent", authors: [{ ...people.claude, agent: true, firstAt: ago(40) }] }),
   [changesets.newsletter]: changeset(changesets.newsletter, "Autumn newsletter", people.nora, "in_review", { reviewRequestedAt: ago(50) }),
-  [changesets.summer]: changeset(changesets.summer, "Summer reading", people.ola, "scheduled", { publishAt: inHours(50) }),
+  [changesets.summer]: changeset(changesets.summer, "Summer reading", people.ola, "scheduled", { publishAt: inHours(50), sites: ["events"] }),
   [changesets.published]: changeset(changesets.published, "Holiday closing", people.kari, "published", { publishedAt: ago(20) }),
 };
 
 /** The entries Ola edited last (Home's Recently edited). */
 function recent(changeset: string | null): Json[] {
-  const entry = (id: string, type: string, title: string, status: Status, minutes: number): Json => ({
+  const entry = (id: string, type: string, title: string, status: Status, minutes: number, site: string | null = "main"): Json => ({
     id,
     type,
     locale: "en",
     title,
     status,
-    site: "main",
+    site,
     url: null,
     locales: ["en", "nb"],
     parent: ids.home,
@@ -237,7 +238,7 @@ function recent(changeset: string | null): Json[] {
     entry(ids.volunteer, "landingPage", "Volunteer with us", "changed", 45),
     entry(ids.board, "landingPage", "Board members", "unpublished", 60 * 5),
     entry("0195f3b0-0000-7000-8000-0000000000a1", "article", "Five books for a rainy weekend", "published", 60 * 26),
-    entry("0195f3b0-0000-7000-8000-0000000000a2", "author", "Ingrid Berg", "published", 60 * 49),
+    entry("0195f3b0-0000-7000-8000-0000000000a2", "author", "Ingrid Berg", "published", 60 * 49, null),
   ];
 }
 
@@ -281,8 +282,13 @@ export function typeList(type: string): Json[] {
 }
 
 export interface LibraryOptions {
-  /** The second site (events.example.org) beside the library's: the site switcher shows. */
+  /**
+   * The second site (events.example.org, without a preview address) beside the library's: the site switcher shows, and
+   * Ola reads both, so the tab starts on All sites.
+   */
   twoSites?: boolean;
+  /** With two sites, Ola reads the library's only (a grant limited to it): the tab starts on the library. */
+  oneSiteAccess?: boolean;
   /** The second site has no origin configured (Settings → Sites warns). */
   noEventsOrigin?: boolean;
   /** A third site (the journal) with each locale on its own host, nb's origin missing (Settings → Sites warns). */
@@ -352,19 +358,27 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
     const path = url.pathname;
     const q = url.searchParams;
     const layer = q.get("changeset");
-    if (path === `${BASE}/access`) return ok(options.limitedTo ? limitedAccess(options.limitedTo) : accessOf({ operations, approve: options.approve ?? true }));
+    const readsBoth = options.twoSites && !options.oneSiteAccess;
+    if (path === `${BASE}/access`)
+      return ok(
+        options.limitedTo
+          ? limitedAccess(options.limitedTo)
+          : accessOf({ operations, approve: options.approve ?? true, ...(readsBoth ? { sites: [{ site: "main", types: [] }, { site: "events", types: [] }] } : {}) }),
+      );
     if (path === `${BASE}/sites`)
       return ok({
         items: [
           {
             id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: "https://library.example.com", aliases: ["library.example.org"], indexable: true,
-            origins: { en: "https://library.example.com", nb: "https://library.example.com" }, localeAliases: {},
+            origins: { en: "https://library.example.com", nb: "https://library.example.com" }, localeAliases: {}, label: "Library", labels: { en: "Library", nb: "Biblioteket" },
           },
           ...(options.twoSites
             ? [
                 {
                   id: "events", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin: options.noEventsOrigin ? null : "https://events.example.org", aliases: [], indexable: false,
-                  origins: options.noEventsOrigin ? {} : { en: "https://events.example.org" }, localeAliases: {},
+                  origins: options.noEventsOrigin ? {} : { en: "https://events.example.org" }, localeAliases: {}, label: "Events", labels: { en: "Events", nb: "Arrangementer" },
+                  // No preview address here (none configured, and in Settings' story none derived from the origin either).
+                  preview: null, previews: {},
                 },
               ]
             : []),
@@ -373,6 +387,9 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
                 {
                   id: "journal", locales: ["en", "nb", "sv"], defaultLocale: "en", urlStrategy: "hostPerLocale", origin: "https://journal.example.com", aliases: [], indexable: true,
                   origins: { en: "https://journal.example.com", sv: "https://journal.example.se" }, localeAliases: { en: ["example.com"], nb: [], sv: ["example.se", "www.example.se"] },
+                  label: "Journal", labels: { en: "Journal", nb: "Tidsskriftet" },
+                  preview: "https://journal.example.com/__aronia/preview?path=/#token={token}",
+                  previews: { en: "https://journal.example.com/__aronia/preview?path=/#token={token}", sv: "https://journal.example.se/__aronia/preview?path=/#token={token}" },
                 },
               ]
             : []),
@@ -397,7 +414,9 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
     if (path === `${BASE}/changesets`) {
       if (options.empty) return ok({ items: [], next: null });
       const all = Object.values(changesetRecords);
-      const pick = (keep: (c: { [key: string]: Json }) => boolean) => ok({ items: all.filter(keep), next: null });
+      // changesets.list's `site`: those that touch it.
+      const site = q.get("site");
+      const pick = (keep: (c: { [key: string]: Json }) => boolean) => ok({ items: all.filter((c) => keep(c) && (site === null || (c["sites"] as string[]).includes(site))), next: null });
       if (q.get("awaitingMyReview")) return pick((c) => c["state"] === "in_review");
       if (q.get("kind") === "agent") return pick((c) => c["kind"] === "agent" && (q.get("state") === null || c["state"] === q.get("state")));
       if (q.get("owner") === "me") return pick((c) => (c["owner"] as { id: string }).id === people.ola.id && c["state"] === q.get("state"));
@@ -425,15 +444,23 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
     }
     if (path === `${BASE}/entries/search`) {
       const text = (q.get("q") ?? "").toLowerCase();
-      const hits = [
-        { id: ids.gardenTalk, type: "eventPage", title: "Garden talk in April", url: "https://library.example.com/garden-talk-in-april" },
-        { id: ids.hours, type: "landingPage", title: "Opening hours", url: "https://library.example.com/opening-hours" },
-        { id: ids.springHours, type: "newsStory", title: "Spring opening hours", url: null },
-        { id: "0195f3b0-0000-7000-8000-0000000000a3", type: "article", title: "Gardening books for spring", url: "https://library.example.com/articles/gardening-books" },
+      const hits: { id: string; type: string; title: string; url: string | null; site: string | null }[] = [
+        { id: ids.gardenTalk, type: "eventPage", title: "Garden talk in April", url: "https://library.example.com/garden-talk-in-april", site: "main" },
+        { id: ids.hours, type: "landingPage", title: "Opening hours", url: "https://library.example.com/opening-hours", site: "main" },
+        { id: ids.springHours, type: "newsStory", title: "Spring opening hours", url: null, site: "main" },
+        { id: "0195f3b0-0000-7000-8000-0000000000a3", type: "article", title: "Gardening books for spring", url: "https://library.example.com/articles/gardening-books", site: "main" },
+        ...(options.twoSites
+          ? [
+              { id: "0195f3b0-0000-7000-8000-0000000000e1", type: "eventPage", title: "Garden party in June", url: "https://events.example.org/garden-party", site: "events" },
+              { id: "0195f3b0-0000-7000-8000-0000000000a4", type: "author", title: "Garden club", url: null, site: null },
+            ]
+          : []),
       ].filter((h) => text.length === 0 || h.title.toLowerCase().includes(text.split(" ")[0] ?? ""));
+      // entries.search's `site`: that site's entries and the shared ones.
+      const site = q.get("site");
       return ok({
-        items: hits.map((h) => ({
-          entry: { id: h.id, type: h.type, locale: "en", title: h.title, status: "published", site: "main", url: h.url, locales: ["en", "nb"], parent: ids.home, updatedAt: ago(60) },
+        items: hits.filter((h) => site === null || h.site === null || h.site === site).map((h) => ({
+          entry: { id: h.id, type: h.type, locale: "en", title: h.title, status: "published", site: h.site, url: h.url, locales: ["en", "nb"], parent: h.site ? ids.home : null, updatedAt: ago(60) },
           score: 1,
           highlights: [],
         })),
@@ -492,7 +519,12 @@ export interface EditorOptions {
   problems?: boolean;
   /** The core's answer under grant limits (M21-B): what the reader may change here (empty lists: the page is outside them). */
   rights?: { variant: string[]; invariant: string[] };
+  /** The page is the events site's (a second site, without a preview address here). */
+  site?: "main" | "events";
 }
+
+/** Ingrid Berg, the shared author (an entry of no site) the editor's stories open with `sharedAuthorHost`. */
+export const sharedAuthorId = "0195f3b0-0000-7000-8000-0000000000a2";
 
 /** Claude's lease on the English form. */
 const agentLeaseOf = (): Json => ({ locale: "en", layer: null, actor: { kind: "user", id: people.kari.id, client: "Claude" }, name: people.kari.name, since: ago(3), expiresAt: inHours(0.1) });
@@ -504,7 +536,7 @@ function gardenTalk(locale: "en" | "nb", options: EditorOptions): Json {
     type: "eventPage",
     locale,
     sys: {
-      site: "main",
+      site: options.site ?? "main",
       version: null,
       revision: 7,
       status: "changed",
@@ -575,7 +607,7 @@ const editorOperations = [
 
 /** The library's host with Garden talk in April open in the entry editor. */
 export function editorHost(options: EditorOptions = {}): Handler {
-  const library = libraryHost();
+  const library = libraryHost(options.site === "events" ? { twoSites: true } : {});
   return (call: Call) => {
     const url = new URL(call.path, "https://cms.example.com");
     const path = url.pathname;
@@ -873,6 +905,34 @@ export function changesetHost(id: string, options: ChangesetOptions & LibraryOpt
   };
 }
 
+/**
+ * The shared author Ingrid Berg in the editor (two sites), for someone whose grant is limited to the library's site: the
+ * core says they may change nothing of it (sys.rights empty), so it opens read-only as shared across sites. Garden talk
+ * uses it.
+ */
+export function sharedAuthorHost(): Handler {
+  const editor = editorHost();
+  const library = libraryHost({ twoSites: true, oneSiteAccess: true });
+  return (call: Call) => {
+    const path = new URL(call.path, "https://cms.example.com").pathname;
+    if (path === `${BASE}/sites`) return library(call);
+    if (path === `${BASE}/entries/${sharedAuthorId}` && call.method === "GET")
+      return ok({
+        id: sharedAuthorId,
+        type: "author",
+        locale: null,
+        sys: {
+          site: null, version: null, revision: 2, status: "published", title: "Ingrid Berg", url: null, locales: [], createdAt: ago(60 * 24 * 90), updatedAt: ago(60 * 49), publishedAt: ago(60 * 49),
+          firstPublishedAt: ago(60 * 24 * 90), parent: null, leases: [], rights: { variant: [], invariant: [] },
+        },
+        fields: { name: "Ingrid Berg" },
+      });
+    if (path === `${BASE}/entries/${sharedAuthorId}/versions` || path === `${BASE}/entries/${sharedAuthorId}/events`) return ok({ items: [], next: null });
+    if (path === `${BASE}/entries/${sharedAuthorId}/references`) return ok({ items: [], next: null });
+    return editor(call);
+  };
+}
+
 // The media library: the library's images and a PDF, with thumbnails drawn as SVG (no files needed).
 
 const svg = (sky: string, ground: string, shapes: string): string =>
@@ -1127,7 +1187,7 @@ export interface SettingsOptions {
   noUser?: boolean;
   passkeys?: number;
   noConnections?: boolean;
-  /** A second site (events), with no origin configured when `noEventsOrigin`. */
+  /** A second site (events, without a preview address), with no origin configured when `noEventsOrigin`. */
   twoSites?: boolean;
   noEventsOrigin?: boolean;
   /** A third site with each locale on its own host. */
@@ -1140,8 +1200,14 @@ export function settingsHost(options: SettingsOptions = {}): Handler {
     ...(options.noEventsOrigin ? { noEventsOrigin: true } : {}),
     ...(options.hostPerLocale ? { hostPerLocale: true } : {}),
   });
-  return (call: Call) => {
+  return async (call: Call) => {
     const path = new URL(call.path, "https://cms.example.com").pathname;
+    // The library's preview address as the host derives it from its origin (Settings → Sites shows it).
+    if (path === `${BASE}/sites`) {
+      const answer = (await library(call)) as { status: number; body: { items: { [key: string]: Json }[] } };
+      const items = answer.body.items.map((site) => (site["id"] === "main" ? { ...site, preview: "https://library.example.com/__aronia/preview?path=/#token={token}" } : site));
+      return ok({ items });
+    }
     if (path === `${BASE}/access`)
       return ok(accessOf({ operations: [...operations, "users.setPreferences", "passkeys.list", "passkeys.delete", "passkeys.beginRegistration", "passkeys.register", "connections.list", "connections.revoke"], preferences: options.noUser ? null : { language: options.language ?? null } }));
     if (path === `${BASE}/passkeys`) return ok(passkeyList(options.passkeys ?? 2));

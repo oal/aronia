@@ -634,7 +634,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
         }),
       );
     }
-    if (path === "/sites") return ok({ items: [{ id: SITE, locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: "https://journal.example.com", aliases: ["journal.example.org"], indexable: true }] });
+    if (path === "/sites") return ok({ items: [{ id: SITE, locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: "https://journal.example.com", aliases: ["journal.example.org"], indexable: true, origins: { en: "https://journal.example.com", nb: "https://journal.example.com" }, localeAliases: {}, label: "The Journal", labels: { en: "The Journal", nb: "Tidsskriftet" } }] });
     if (path === "/schema") return ok({ hash: "demo", applied: true, appliedHash: "demo", manifest });
     if (path === `/sites/${SITE}/tree`) return ok({ site: SITE, changeset: q.get("changeset"), items: [], next: null });
     if (path === "/preview-tokens") {

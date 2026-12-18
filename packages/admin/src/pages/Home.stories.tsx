@@ -34,3 +34,9 @@ export const WithoutReview: Story = { parameters: { fakeHost: libraryHost({ appr
 
 /** Nothing anywhere yet: each panel says what it would hold. */
 export const Empty: Story = { parameters: { fakeHost: libraryHost({ empty: true }) } };
+
+/** Two sites, and Ola reads both: All sites, each changeset with the sites it touches, and shared entries marked. */
+export const AllSites: Story = { parameters: { fakeHost: libraryHost({ twoSites: true }) } };
+
+/** Two sites, the events site chosen: the panels list what touches it. */
+export const OneSiteChosen: Story = { parameters: { fakeHost: libraryHost({ twoSites: true }), site: "events" } };

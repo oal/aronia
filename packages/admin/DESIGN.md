@@ -325,6 +325,11 @@ by the text, `spark` among them.
 - **A role's limits** (M21-B, `.role-limits`): after the role in a People chip (`.role-chip[data-limited]`), in
   `--text-2`; the roles dialog lists limited grants as `.grant-item` rows (role, limits, Remove) above `.grant-form`, a
   fieldset with the role, site and page selects in one wrapping row and the type and language checkboxes in columns.
+- **A site** (multi-site, `.chip-site` in `.changeset-sites`): the plain chip with the `site` icon before the site's name,
+  one per site a changeset touches (4 px apart; in a row's meta line it is as quiet as the type); "Shared" for an entry
+  of no site, without the icon. Only with more than one site. Under All sites, Content says which site it shows in a
+  quiet line with the same icon (`.content-site-note`); a changeset whose sites have no preview address says so in
+  Preview's place as small muted text (`.review-no-preview`).
 
 ### Panels
 - White, 1 px `--border`, 10 px, `--shadow`; a header row with a 28 px icon tile and a hairline under it.

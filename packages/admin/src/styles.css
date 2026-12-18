@@ -884,6 +884,12 @@ blockquote {
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+/* Why a changeset has no Preview (none of its sites has a preview address here): in the button's place, as text. */
+.review-no-preview {
+  display: block;
+  max-width: 36ch;
+  font-size: var(--text-sm);
+}
 .hash-details {
   margin-top: var(--space-2);
   font-size: var(--text-sm);
@@ -1145,6 +1151,23 @@ blockquote {
   font-size: var(--text-xs);
   font-weight: var(--weight-semibold);
   white-space: nowrap;
+}
+/* The sites a changeset touches (with more than one site): a chip per site, its globe-like mark before the name. */
+.changeset-sites {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.chip + .changeset-sites {
+  margin-inline-start: 4px;
+}
+.chip-site {
+  gap: 3px;
+}
+.chip-site .icon {
+  width: 1.1em;
+  height: 1.1em;
 }
 
 /* ---------- Notices ---------- */
@@ -5595,6 +5618,15 @@ a.editor-layer:hover {
 }
 .content-main {
   min-width: 0;
+}
+/* Under All sites, which site Content shows (13, The admin follows the chosen site). */
+.content-site-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--text-2);
 }
 .content-toolbar {
   display: flex;

@@ -70,6 +70,12 @@ export const InAChangeset: Story = {
 /** An address without a site: nothing to preview, with the way home. */
 export const NoSite: Story = { args: { search: {} } };
 
+/** A page of a site without a preview address here (the events site): the page says so, and what to set. */
+export const SiteWithoutPreview: Story = {
+  args: { search: { site: "events", layer: "shared", path: "/garden-party", locale: "en" } },
+  parameters: { fakeHost: editorHost({ site: "events" }) },
+};
+
 /** With the assistant (M22-C): its window over the site's corner, its button on the bar before Exit. */
 export const WithTheAssistant: Story = {
   args: { assistant: true, search: { site: "main", layer: changesets.april, path: "/garden-talk-in-april", locale: "en" } },

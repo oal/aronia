@@ -22,6 +22,7 @@ import { mayRun, useAccess, useApp, usePreviewTemplate, useSite } from "../../ap
 import { Button, EmptyState, Notice } from "../../components/ui.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import { changesetTitle } from "../../model/review.js";
+import { siteLabel } from "../../model/site.js";
 import { readForm } from "../../model/form.js";
 import { useMediaQuery } from "../../editor/preview/layout.js";
 import { DEVICE_PIXELS, PreviewChannel, previewOrigin, samePath, type DeviceWidth, type FocusRequest } from "../../editor/preview/link.js";
@@ -62,15 +63,32 @@ export const PHONE_QUERY = "(max-width: 759px)";
 
 /** The page: the full-screen preview for the address, or why there is none. */
 export function FullScreenPreviewPage({ search }: { search: FullScreenSearch }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const access = useAccess();
-  // The site's preview address (a host per locale: the locale's); a site without one has no full screen.
+  const { sites } = useSite();
+  // The site's preview address (a host per locale: the locale's); a site without one has no full screen, and says so.
   const template = usePreviewTemplate(search.site ?? null, search.locale ?? null);
   const origin = template ? previewOrigin(template) : null;
-  const channel = useMemo(() => (origin ? new PreviewChannel(origin) : null), [origin]);
+  // One channel for the page; the frame gives it its site's origin.
+  const channel = useMemo(() => new PreviewChannel(), []);
   const onEditor = useRef<((path: string) => void) | null>(null);
   const onClosed = useRef<((field: OpenField) => void) | null>(null);
-  if (!template || channel === null || !search.site || !mayRun(access.data, "preview.createToken")) {
+  const known = search.site ? sites.find((s) => s.id === search.site) : undefined;
+  if (known && !template) {
+    const site = siteLabel(known, lang);
+    return (
+      <main className="fs-missing" id="main">
+        <h1 className="visually-hidden">{t("fullScreen.noPreview.title", { site })}</h1>
+        <EmptyState icon="preview" title={t("fullScreen.noPreview.title", { site })}>
+          <p data-testid="fs-no-preview">{t("fullScreen.noPreview.text", { site, key: `Aronia:Sites:${known.id}:PreviewUrl` })}</p>
+          <p>
+            <Link to="/">{t("notFound.home")}</Link>
+          </p>
+        </EmptyState>
+      </main>
+    );
+  }
+  if (!template || origin === null || !search.site || !mayRun(access.data, "preview.createToken")) {
     return (
       <main className="fs-missing" id="main">
         <h1 className="visually-hidden">{t("fullScreen.noSite.title")}</h1>

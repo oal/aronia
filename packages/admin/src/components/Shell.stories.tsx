@@ -64,8 +64,19 @@ export const AgentsChangeset: Story = {
   parameters: { workingIn: changesets.claude },
 };
 
-/** Two sites: the site switcher under the mark. */
+/** Two sites: the site switcher under the mark, on All sites (Ola reads both); Home's lists cover every site. */
 export const TwoSites: Story = {
+  parameters: { fakeHost: libraryHost({ twoSites: true }) },
+};
+
+/** Two sites, the library's chosen: Home follows it. */
+export const TwoSitesOneChosen: Story = {
+  parameters: { fakeHost: libraryHost({ twoSites: true }), site: "main" },
+};
+
+/** Content under All sites: it is one site's, and says which. */
+export const TwoSitesContent: Story = {
+  args: { path: "/content", page: "tree" },
   parameters: { fakeHost: libraryHost({ twoSites: true }) },
 };
 

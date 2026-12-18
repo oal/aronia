@@ -30,3 +30,9 @@ export const Open: Story = { args: { initialOpen: true } };
 
 /** Open with results for what is typed. */
 export const WithResults: Story = { args: { initialOpen: true, initialText: "garden" } };
+
+/** Two sites under All sites: each result with its site, and a shared entry marked Shared. */
+export const AllSites: Story = { args: { initialOpen: true, initialText: "garden" }, parameters: { fakeHost: libraryHost({ twoSites: true }) } };
+
+/** Two sites, the events site chosen: its entries and the shared ones (entries.search's `site`), shared ones marked. */
+export const OneSiteChosen: Story = { args: { initialOpen: true, initialText: "garden" }, parameters: { fakeHost: libraryHost({ twoSites: true }), site: "events" } };

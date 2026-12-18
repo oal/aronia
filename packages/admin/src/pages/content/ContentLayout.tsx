@@ -17,6 +17,7 @@ import { readForm, typeLabel, type FormModel, type TypeDef } from "../../model/f
 import { NewEntryDialog } from "./NewEntry.js";
 import { asNoun } from "./parts.js";
 import { contentGroups, hasTree } from "./rules.js";
+import { siteLabelOf } from "../../model/site.js";
 
 /** The content model, read once (schema.get) and shared with the editor's cache. */
 export function useContentModel(): { model: FormModel | null; error: unknown } {
@@ -35,15 +36,24 @@ export function useSiteLocale(): string | null {
 
 /** The section's frame; `children` stand in for the route's page (a story's). */
 export function ContentLayout({ children }: { children?: ReactNode }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { model, error } = useContentModel();
-  const { site } = useSite();
+  const { site, sites, allSites } = useSite();
   if (error) return <ProblemNotice error={error} />;
   if (!model || site === null) return <Loading label={t("common.loading")} />;
   return (
     <div className="content-layout">
       <ContentIndex model={model} site={site} />
-      <div className="content-main">{children ?? <Outlet />}</div>
+      <div className="content-main">
+        {/* Content is one site's: under All sites, the one it shows (the last chosen, else the first the person reads). */}
+        {allSites ? (
+          <p className="content-site-note" data-testid="content-all-sites">
+            <Icon name="site" />
+            <span>{t("content.allSitesNote", { site: siteLabelOf(sites, site, lang) })}</span>
+          </p>
+        ) : null}
+        {children ?? <Outlet />}
+      </div>
     </div>
   );
 }

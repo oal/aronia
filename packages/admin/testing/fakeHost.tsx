@@ -187,14 +187,15 @@ export function servicesFor(host: FakeHost, options: RenderOptions = {}): AppSer
   };
 }
 
-/** The fetch with sites.list's sites given `preview` where they have none (and no `previews`). */
+/** The fetch with sites.list's sites given `preview` where the handler says nothing about it. */
 function withPreview(fetchImpl: typeof fetch, preview: string | null): typeof fetch {
   if (preview === null) return fetchImpl;
   return async (input, init) => {
     const response = await fetchImpl(input, init);
     if (new URL(String(input), "https://cms.example.com").pathname !== `${BASE}/sites` || !response.ok) return response;
     const body = (await response.json()) as { items?: { preview?: string | null; previews?: { [locale: string]: string } }[] };
-    const items = (body.items ?? []).map((site) => (site.preview || Object.keys(site.previews ?? {}).length > 0 ? site : { ...site, preview }));
+    // A site the handler gave a preview of its own (or none: `preview: null`) keeps it.
+    const items = (body.items ?? []).map((site) => (site.preview !== undefined ? site : { ...site, preview }));
     return new Response(JSON.stringify({ ...body, items }), { status: response.status, headers: response.headers });
   };
 }
