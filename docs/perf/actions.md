@@ -123,3 +123,16 @@ environment on the same build (one round each):
 | A page of the site, p50 | 12.8 → 11.4 ms | 10.8 → 10.3 ms |
 
 Results before this compare with later ones in memory only with that in mind.
+
+**Search snippets.** The snippet statement on Postgres looks the parser's tag type up once instead of once per token and runs without JIT,
+section placing reads the hit's document with `JsonDocument` and stops at the text snippets are excerpted from, shaping takes stored values
+instead of copying them, and a tree reads only the fields it returns. `vps`, `--only search`, two runs each side (`26cebe33` → `e060e752`):
+
+| `api: search with snippets` | Before | After |
+|---|---|---|
+| p50 | 535 / 569 ms | 99 / 118 ms |
+| Postgres | 449 / 551 ms | 67 / 84 ms |
+| Allocated | 27.2 MB | 13.4 MB |
+| Statements | 13.6 / 14.8 | 8.3 |
+
+The other searches allocate and query the same; their times moved within the noise of a busy machine.
