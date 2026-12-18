@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:899428160eaa4edabedbde055ebc703293b05c38cc66a131c72a9f3f0f56efef"
+    "x-aronia-catalog-hash": "sha256:094ff039e3f039d42579474b01635d77c8d6474f87955ce701a5b0037233a5ba"
   },
   "servers": [
     {
@@ -38323,6 +38323,7 @@
                       "enum": [
                         "addSite",
                         "alterSite",
+                        "removeSite",
                         "addType",
                         "alterType",
                         "addField",
@@ -38411,7 +38412,8 @@
                               "recomputeVisibility",
                               "dropSearchDocuments",
                               "rewriteDrafts",
-                              "purgeType"
+                              "purgeType",
+                              "removeSite"
                             ]
                           },
                           "site": {
@@ -38477,6 +38479,60 @@
                         "integer",
                         "null"
                       ]
+                    },
+                    "removal": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "entries": {
+                          "type": "integer"
+                        },
+                        "drafts": {
+                          "type": "integer"
+                        },
+                        "versions": {
+                          "type": "integer"
+                        },
+                        "routes": {
+                          "type": "integer"
+                        },
+                        "redirects": {
+                          "type": "integer"
+                        },
+                        "changesets": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid"
+                          }
+                        },
+                        "tokens": {
+                          "type": "integer"
+                        },
+                        "grants": {
+                          "type": "integer"
+                        },
+                        "webhooks": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "disabledWebhooks": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "locales": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
                     }
                   },
                   "required": [
@@ -38549,6 +38605,7 @@
                       "enum": [
                         "addSite",
                         "alterSite",
+                        "removeSite",
                         "addType",
                         "alterType",
                         "addField",
@@ -38637,7 +38694,8 @@
                               "recomputeVisibility",
                               "dropSearchDocuments",
                               "rewriteDrafts",
-                              "purgeType"
+                              "purgeType",
+                              "removeSite"
                             ]
                           },
                           "site": {
@@ -38703,6 +38761,60 @@
                         "integer",
                         "null"
                       ]
+                    },
+                    "removal": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "entries": {
+                          "type": "integer"
+                        },
+                        "drafts": {
+                          "type": "integer"
+                        },
+                        "versions": {
+                          "type": "integer"
+                        },
+                        "routes": {
+                          "type": "integer"
+                        },
+                        "redirects": {
+                          "type": "integer"
+                        },
+                        "changesets": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid"
+                          }
+                        },
+                        "tokens": {
+                          "type": "integer"
+                        },
+                        "grants": {
+                          "type": "integer"
+                        },
+                        "webhooks": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "disabledWebhooks": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "locales": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
                     }
                   },
                   "required": [
@@ -38807,6 +38919,7 @@
                       "enum": [
                         "addSite",
                         "alterSite",
+                        "removeSite",
                         "addType",
                         "alterType",
                         "addField",
@@ -38895,7 +39008,8 @@
                               "recomputeVisibility",
                               "dropSearchDocuments",
                               "rewriteDrafts",
-                              "purgeType"
+                              "purgeType",
+                              "removeSite"
                             ]
                           },
                           "site": {
@@ -38961,6 +39075,60 @@
                         "integer",
                         "null"
                       ]
+                    },
+                    "removal": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "entries": {
+                          "type": "integer"
+                        },
+                        "drafts": {
+                          "type": "integer"
+                        },
+                        "versions": {
+                          "type": "integer"
+                        },
+                        "routes": {
+                          "type": "integer"
+                        },
+                        "redirects": {
+                          "type": "integer"
+                        },
+                        "changesets": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid"
+                          }
+                        },
+                        "tokens": {
+                          "type": "integer"
+                        },
+                        "grants": {
+                          "type": "integer"
+                        },
+                        "webhooks": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "disabledWebhooks": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "locales": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
                     }
                   },
                   "required": [

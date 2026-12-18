@@ -10,6 +10,12 @@ public enum SchemaStepKind
 {
     AddSite,
     AlterSite,
+
+    /// <summary>
+    /// A site disappears from the model: refused while it has anything live, else its content, routes, redirects, tokens and
+    /// grants limited to it are removed (destructive, breaking; docs/spec/04-schema.md#removing-a-site).
+    /// </summary>
+    RemoveSite,
     AddType,
     AlterType,
     AddField,
@@ -39,7 +45,7 @@ public enum SchemaStepKind
     /// <summary>A visibility group is declared (<c>[assembly: VisibilityGroup]</c>): content and read tokens may name it.</summary>
     AddGroup,
 
-    /// <summary>A change no plan can apply (kind changes, unlocalizing, removing sites or locales): it needs a content migration.</summary>
+    /// <summary>A change no plan can apply (kind changes, unlocalizing, removing locales): it needs a content migration.</summary>
     Unsupported,
 }
 
@@ -114,6 +120,13 @@ public enum SchemaActionKind
     /// responses embed the entries elsewhere too (references, field fallback). Writes nothing.
     /// </summary>
     PurgeType,
+
+    /// <summary>
+    /// Removes a site for good (no entry of it is live): its entries and everything kept of them, its routes and redirects,
+    /// its shared documents in locales no other site has, its read and preview tokens (revoked), the grants limited to it,
+    /// and itself from webhooks' site filters (a webhook filtered to it alone is disabled).
+    /// </summary>
+    RemoveSite,
 }
 
 /// <summary>
@@ -174,6 +187,9 @@ internal enum SchemaCheck
 
     /// <summary>Entries whose visibility (own, or a recorded change) names a visibility group the model stops declaring.</summary>
     GroupInUse,
+
+    /// <summary>What a site being removed holds: refused while anything of it is live; with nothing stored, it isn't destructive.</summary>
+    RemoveSite,
 }
 
 /// <summary>One step of a schema plan, classified for storage, for consumers and for older replicas.</summary>
@@ -222,6 +238,9 @@ public sealed record SchemaStep
     /// <summary>How many entries the step affects; null when the step has no analysis.</summary>
     public int? AffectedCount { get; init; }
 
+    /// <summary>A <see cref="SchemaStepKind.RemoveSite"/> step's analysis: everything applying it removes or changes.</summary>
+    public SiteRemoval? Removal { get; init; }
+
     [JsonIgnore]
     internal SchemaCheck Check { get; init; }
 
@@ -231,6 +250,43 @@ public sealed record SchemaStep
     /// </summary>
     [JsonIgnore]
     internal bool RenamesField { get; init; }
+}
+
+/// <summary>What removing a site removes or changes (a <see cref="SchemaStepKind.RemoveSite"/> step's analysis), for the dry run to list.</summary>
+public sealed record SiteRemoval
+{
+    /// <summary>Its entries, of any lifecycle; <see cref="SchemaStep.Affected"/> lists the first few.</summary>
+    public int Entries { get; init; }
+
+    /// <summary>Their drafts, in the shared draft and in changesets.</summary>
+    public int Drafts { get; init; }
+
+    /// <summary>Their versions: published ones and checkpoints.</summary>
+    public int Versions { get; init; }
+
+    /// <summary>The site's routes other than redirects (canonical, fallback, mounts and anchors).</summary>
+    public int Routes { get; init; }
+
+    /// <summary>The site's redirects, by hand and from history.</summary>
+    public int Redirects { get; init; }
+
+    /// <summary>Changesets not yet published or abandoned that lose the drafts and changes of its entries (an approval of one is dropped).</summary>
+    public IReadOnlyList<Guid> Changesets { get; init; } = [];
+
+    /// <summary>Read and preview tokens bound to the site, revoked.</summary>
+    public int Tokens { get; init; }
+
+    /// <summary>Stored grants limited to the site (or to a subtree of one of its pages), removed.</summary>
+    public int Grants { get; init; }
+
+    /// <summary>Webhooks whose site filter loses the site.</summary>
+    public IReadOnlyList<string> Webhooks { get; init; } = [];
+
+    /// <summary>Webhooks filtered to the site alone: disabled, their filter kept (so enabling one again never widens it to every site).</summary>
+    public IReadOnlyList<string> DisabledWebhooks { get; init; } = [];
+
+    /// <summary>The site's locales no other site has: shared entries' documents there go too.</summary>
+    public IReadOnlyList<string> Locales { get; init; } = [];
 }
 
 /// <summary>The diff between the applied manifest and the code's manifest.</summary>
@@ -385,8 +441,9 @@ public static class SchemaPlanner
             {
                 steps.Add(new SchemaStep
                 {
-                    Kind = SchemaStepKind.Unsupported, Site = site.Id, ConsumerSafe = false, Supported = false,
-                    Description = $"Remove site '{site.Id}' (its entries and routes would have no site)",
+                    Kind = SchemaStepKind.RemoveSite, Site = site.Id, ConsumerSafe = false, Destructive = true, Check = SchemaCheck.RemoveSite,
+                    Description = $"Remove site '{site.Id}' (its entries, drafts, history, routes and redirects; its read and preview tokens are revoked and grants limited to it removed)",
+                    Actions = [new SchemaAction { Kind = SchemaActionKind.RemoveSite, Site = site.Id }],
                 });
             }
         }

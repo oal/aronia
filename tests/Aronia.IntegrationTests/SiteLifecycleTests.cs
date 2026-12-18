@@ -1,13 +1,19 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Hosting;
+using Aronia.Identity;
 using Aronia.IntegrationTests.Reading;
+using Aronia.Problems;
 using Aronia.Search;
+using Aronia.TestStorage;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
 
-/// <summary>Sites coming and going (docs/spec/04-schema.md#schema-migrations).</summary>
+/// <summary>
+/// Sites coming and going (docs/spec/04-schema.md#schema-migrations and #removing-a-site).
+/// </summary>
 public sealed class SiteLifecycleTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -60,5 +66,301 @@ public sealed class SiteLifecycleTests
         await IndexAsync(host);
         var found = (await host.Authoring.GetJson("entries/search?q=Corp&locale=nb")).Expect(HttpStatusCode.OK).Json;
         Assert.Contains(found["items"]!.AsArray(), i => (string?)i!["entry"]!["id"] == company && (string?)i["matchedLocale"] == "nb");
+    }
+
+    // Removing a site: the test model without the docs site, as the next deploy's model.
+
+    private static readonly Dictionary<string, string?> Configuration = new() { ["Aronia:Access:Roles:docsEditor:0"] = "content.write" };
+
+    private static void WithoutDocs(bool without) =>
+        EditedModel.Use(m =>
+        {
+            if (without)
+            {
+                var sites = m["sites"]!.AsArray();
+                sites.Remove(sites.Single(s => (string?)s!["id"] == "docs"));
+            }
+        });
+
+    private static Task<AroniaTestHost> StartAsync()
+    {
+        WithoutDocs(false);
+        return AroniaTestHost.StartAsync<EditedModel>(cms =>
+        {
+            cms.AddSite<TestModel.MainSite>();
+            if (EditedModel.Site("docs") is not null)
+            {
+                cms.AddSite<TestModel.DocsSite>();
+            }
+            cms.AddIdentity();
+        }, configuration: Configuration);
+    }
+
+    private static async Task<AroniaTestHost> DeployAsync(AroniaTestHost host, bool withoutDocs)
+    {
+        WithoutDocs(withoutDocs);
+        return await host.RestartAsync();
+    }
+
+    private static JsonNode RemoveStep(JsonNode plan) => plan["steps"]!.AsArray().Single(s => (string?)s!["kind"] == "removeSite")!;
+
+    private static readonly string[] EntryTables =
+    [
+        "parts", "versions", "drafts", "draft_places", "draft_leases", "entry_find_keys", "published_documents", "draft_documents", "placements",
+        "draft_routes", "changes", "search_documents", "draft_search_documents", "sync_entries",
+    ];
+
+    private static readonly string[] SiteTables = ["entries", "published_documents", "draft_documents", "routes", "draft_routes", "placements", "search_documents",
+        "draft_search_documents", "entry_find_keys"];
+
+    [Fact]
+    public async Task A_site_is_removed_only_once_nothing_of_it_is_live_and_then_everything_of_it_goes()
+    {
+        var host = await StartAsync();
+        try
+        {
+            // The docs site: a root article and a child (live), an unpublished draft, a redirect; a shared author they
+            // refer to; the main site's home page. An open changeset edits a docs article and the main page; another, scheduled,
+            // edits the docs root.
+            var (author, root) = await Entries.DocsRootAsync(host);
+            var child = await Entries.CreateAndPublishAsync(host, Entries.Article("child", "Child", author, parent: root));
+            (await host.Authoring.PatchJson($"entries/{child}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["slug"] = "moved" } })).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostJson($"entries/{child}/publish")).Expect(HttpStatusCode.OK);
+            var draft = await Entries.CreateAsync(host, Entries.Article("draft", "Draft", author, parent: root));
+            var redirect = await Entries.CreateAndPublishAsync(host, new JsonObject
+            {
+                ["type"] = "redirect", ["site"] = "docs",
+                ["fields"] = new JsonObject { ["from"] = "/en/old", ["to"] = new JsonObject { ["kind"] = "internal", ["ref"] = root } },
+            });
+            var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+            var open = await Cs.CreateAsync(host, "Both sites");
+            (await Cs.PatchAsync(host, child, open, new JsonObject { ["heading"] = "Child, edited" }, locale: "en")).Expect(HttpStatusCode.OK);
+            (await Cs.PatchAsync(host, home, open, new JsonObject { ["heading"] = "Home, edited" })).Expect(HttpStatusCode.OK);
+            var scheduled = await Cs.CreateAsync(host, "Later");
+            (await Cs.PatchAsync(host, root, scheduled, new JsonObject { ["heading"] = "Home, later" }, locale: "en")).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostJson($"changesets/{scheduled}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddDays(1).ToString("O") }))
+                .Expect(HttpStatusCode.OK);
+            // Tokens, grants and webhooks.
+            var docsToken = (string)(await host.Authoring.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = "Docs front end", ["site"] = "docs" }))
+                .Expect(HttpStatusCode.Created).Json["secret"]!;
+            var mainToken = (string)(await host.Authoring.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = "Main front end", ["site"] = "main" }))
+                .Expect(HttpStatusCode.Created).Json["secret"]!;
+            (await host.Authoring.PostJson("users", new JsonObject
+            {
+                ["email"] = "docs@example.com", ["grants"] = new JsonArray(new JsonObject { ["role"] = "docsEditor", ["site"] = "docs" }),
+            })).Expect(HttpStatusCode.Created);
+            (await host.Authoring.PostJson("users", new JsonObject
+            {
+                ["email"] = "main@example.com", ["grants"] = new JsonArray(new JsonObject { ["role"] = "docsEditor", ["site"] = "main" }),
+            })).Expect(HttpStatusCode.Created);
+            foreach (var (name, filter) in new[] { ("docs-only", new[] { "docs" }), ("both", new[] { "docs", "main" }), ("main-only", new[] { "main" }) })
+            {
+                (await host.Authoring.PostJson("webhooks", new JsonObject
+                {
+                    ["name"] = name, ["url"] = "http://127.0.0.1:9/hook", ["events"] = new JsonArray("entry.published"),
+                    ["sites"] = new JsonArray([.. filter.Select(s => (JsonNode)s)]),
+                })).Expect(HttpStatusCode.Created);
+            }
+            var docsEntries = new[] { root, child, draft, redirect };
+
+            // Deployed without the site while some of it is live (and scheduled): the plan refuses, so the host doesn't start.
+            if (!SqliteTestStorage.Selected)
+            {
+                WithoutDocs(true);
+                var refused = Assert.IsType<ProblemException>((await Assert.ThrowsAsync<AroniaStartupException>(host.StartReplicaAsync)).InnerException);
+                Assert.Equal("notSupported", refused.Problem.Reason);
+                Assert.Contains("Remove site 'docs'", refused.Problem.Detail, StringComparison.Ordinal);
+                Assert.Contains("3 of its entries are live", refused.Problem.Detail, StringComparison.Ordinal);
+                Assert.Contains($"changesets scheduled to publish hold its entries ({scheduled})", refused.Problem.Detail, StringComparison.Ordinal);
+                WithoutDocs(false);
+            }
+
+            // Unpublished and unscheduled (as usual, with the site still deployed), it can go.
+            (await host.Authoring.PostJson($"changesets/{scheduled}/unschedule")).Expect(HttpStatusCode.OK);
+            foreach (var id in new[] { redirect, child, root })
+            {
+                (await host.Authoring.PostConfirmed($"entries/{id}/unpublish", new JsonObject())).Expect(HttpStatusCode.OK);
+            }
+            await IndexAsync(host);
+            host = await DeployAsync(host, withoutDocs: true);
+
+            var plan = (await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json["plan"]!;
+            var step = RemoveStep(plan);
+            Assert.True((bool)step["destructive"]!);
+            Assert.True((bool)step["supported"]!);
+            Assert.Equal(docsEntries.Length, (int)step["affectedCount"]!);
+            Assert.Equal(docsEntries.Order(StringComparer.Ordinal), JsonAssert.Strings(step["affected"]).Order(StringComparer.Ordinal));
+            var removal = step["removal"]!;
+            Assert.Equal(docsEntries.Length, (int)removal["entries"]!);
+            Assert.True((int)removal["versions"]! >= 4);
+            Assert.Equal(new[] { open, scheduled }.Order(StringComparer.Ordinal), JsonAssert.Strings(removal["changesets"]).Order(StringComparer.Ordinal));
+            Assert.Equal(1, (int)removal["tokens"]!);
+            Assert.Equal(1, (int)removal["grants"]!);
+            Assert.Equal(["both"], JsonAssert.Strings(removal["webhooks"]));
+            Assert.Equal(["docs-only"], JsonAssert.Strings(removal["disabledWebhooks"]));
+            Assert.Empty(removal["locales"]!.AsArray());
+            Assert.StartsWith("Remove site 'docs': 4 entries", (string?)step["description"], StringComparison.Ordinal);
+
+            // It needs allowDestructive; the dry run lists it all and changes nothing.
+            (await host.Authoring.PostJson("schema/apply", new JsonObject())).Problem((HttpStatusCode)428, "needs_confirmation", "destructiveSteps");
+            var dry = (await host.Authoring.PostJson("schema/apply?dryRun=true", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal(docsEntries.Length, (int)RemoveStep(dry["plan"]!)["removal"]!["entries"]!);
+            Assert.Equal(docsEntries.Length, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE site_id = 'docs'"));
+            (await host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+            Assert.True((bool)(await host.Authoring.GetJson("schema/plan")).Json["upToDate"]!);
+
+            // Nothing of the site is left, and nothing names an entry that is gone.
+            foreach (var table in SiteTables)
+            {
+                Assert.True(0 == await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.{table} WHERE site_id = 'docs'"), table);
+            }
+            Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.sites WHERE id = 'docs'"));
+            foreach (var table in EntryTables)
+            {
+                Assert.True(0 == await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.{table} t WHERE NOT EXISTS (SELECT 1 FROM aronia.entries e WHERE e.id = t.entry_id)"), table);
+            }
+            Assert.Equal(0, await Database.ScalarAsync(host,
+                "SELECT count(*) FROM aronia.reference_index x WHERE NOT EXISTS (SELECT 1 FROM aronia.entries e WHERE e.id = x.to_entry_id)"));
+            foreach (var id in docsEntries)
+            {
+                (await host.Authoring.GetJson($"entries/{id}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+            }
+
+            // The rest is as it was: the main site, the shared author, the changeset's main page.
+            (await host.Query.GetJson($"entries/{home}?site=main")).Expect(HttpStatusCode.OK);
+            (await host.Query.GetJson($"entries/{author}?site=main")).Expect(HttpStatusCode.OK);
+            var kept = await Cs.GetAsync(host, open);
+            Assert.Equal([home], kept["entries"]!.AsArray().Select(e => (string?)e!["id"]));
+            Assert.Empty((await Cs.GetAsync(host, scheduled))["entries"]!.AsArray());
+
+            // Its tokens are revoked, its grants gone, and webhooks no longer filter on it.
+            Assert.Equal(HttpStatusCode.Unauthorized, (await host.Query.GetJson($"entries/{home}?site=main", r => r.Headers.Authorization = new("Bearer", docsToken))).Status);
+            (await host.Query.GetJson($"entries/{home}?site=main", r => r.Headers.Authorization = new("Bearer", mainToken))).Expect(HttpStatusCode.OK);
+            Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.grants WHERE site = 'docs'"));
+            Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.grants WHERE site = 'main'"));
+            var webhooks = (await host.Authoring.GetJson("webhooks")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().ToDictionary(w => (string)w!["name"]!);
+            Assert.False((bool)webhooks["docs-only"]!["enabled"]!);
+            Assert.Equal(["docs"], JsonAssert.Strings(webhooks["docs-only"]!["sites"]));
+            Assert.True((bool)webhooks["both"]!["enabled"]!);
+            Assert.Equal(["main"], JsonAssert.Strings(webhooks["both"]!["sites"]));
+            Assert.Equal(["main"], JsonAssert.Strings(webhooks["main-only"]!["sites"]));
+
+            // And the main site goes on: its changeset publishes, a restart finds nothing to do.
+            (await host.Authoring.PostJson($"changesets/{open}/publish")).Expect(HttpStatusCode.OK);
+            host = await DeployAsync(host, withoutDocs: true);
+            Assert.True((bool)(await host.Authoring.GetJson("schema/plan")).Json["upToDate"]!);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// What stops a removal, on both storages: a host whose model has no docs site runs over a database whose applied model
+    /// still has it (as a deploy that couldn't start would see it), so its plan names every reason, and apply refuses.
+    /// </summary>
+    [Fact]
+    public async Task A_removal_is_refused_while_its_entries_are_live_scheduled_or_referred_to()
+    {
+        var host = await StartAsync();
+        try
+        {
+            var (author, root) = await Entries.DocsRootAsync(host);
+            var draft = await Entries.CreateAsync(host, Entries.Article("draft", "Draft", author, parent: root));
+            await Entries.CreateAsync(host, new JsonObject
+            {
+                ["type"] = "hero", ["locale"] = "en",
+                ["fields"] = new JsonObject { ["headline"] = "Read on", ["callToAction"] = new JsonObject { ["kind"] = "internal", ["ref"] = draft } },
+            });
+            var scheduled = await Cs.CreateAsync(host, "Later");
+            (await Cs.PatchAsync(host, root, scheduled, new JsonObject { ["heading"] = "Home, later" }, locale: "en")).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostJson($"changesets/{scheduled}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddDays(1).ToString("O") }))
+                .Expect(HttpStatusCode.OK);
+
+            var withDocs = JsonNode.Parse(EditedModel.Model.ManifestJson)!.AsObject();
+            WithoutDocs(true);
+            var withoutDocs = JsonNode.Parse(EditedModel.Model.ManifestJson)!.AsObject();
+            withoutDocs["hash"] = "sha256:older";
+            await Database.ExecuteAsync(host, "UPDATE aronia.schema_revisions SET hash = 'sha256:older', manifest = $1::jsonb", withoutDocs.ToJsonString());
+            host = await host.RestartAsync();
+            withDocs["hash"] = "sha256:with-docs";
+            await Database.ExecuteAsync(host, "UPDATE aronia.schema_revisions SET hash = 'sha256:with-docs', manifest = $1::jsonb", withDocs.ToJsonString());
+
+            var step = RemoveStep((await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json["plan"]!);
+            Assert.False((bool)step["supported"]!);
+            var detail = (string?)(await host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true }))
+                .Problem(HttpStatusCode.BadRequest, "usage", "notSupported")["detail"];
+            Assert.Contains("1 of its entries are live", detail, StringComparison.Ordinal);
+            Assert.Contains($"changesets scheduled to publish hold its entries ({scheduled})", detail, StringComparison.Ordinal);
+            Assert.Contains("1 entries outside it refer to its entries", detail, StringComparison.Ordinal);
+            Assert.Equal(2, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE site_id = 'docs'"));
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// An entry outside the site whose draft refers to one of its entries stops the removal: pointed elsewhere, the site goes.
+    /// </summary>
+    [Fact]
+    public async Task A_reference_from_outside_stops_a_removal_until_it_points_elsewhere()
+    {
+        var host = await StartAsync();
+        try
+        {
+            var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+            var article = await Entries.CreateAsync(host, Entries.Article("home", "Home", author));
+            // A shared hero, never published, whose draft links to the docs article (a site's entry may only refer to its
+            // own site's and shared ones, so outside references come from shared entries).
+            var referrer = await Entries.CreateAsync(host, new JsonObject
+            {
+                ["type"] = "hero",
+                ["locale"] = "en",
+                ["fields"] = new JsonObject { ["headline"] = "Read on", ["callToAction"] = new JsonObject { ["kind"] = "internal", ["ref"] = article } },
+            });
+
+            if (!SqliteTestStorage.Selected)
+            {
+                WithoutDocs(true);
+                var refused = Assert.IsType<ProblemException>((await Assert.ThrowsAsync<AroniaStartupException>(host.StartReplicaAsync)).InnerException);
+                Assert.Contains("1 entries outside it refer to its entries", refused.Problem.Detail, StringComparison.Ordinal);
+                WithoutDocs(false);
+            }
+
+            // Pointed elsewhere, and the article deleted for good with its site.
+            (await host.Authoring.PatchJson($"entries/{referrer}", new JsonObject { ["locale"] = "en", ["unset"] = new JsonArray("callToAction") })).Expect(HttpStatusCode.OK);
+            host = await DeployAsync(host, withoutDocs: true);
+            Assert.Equal("removeSite", (string?)RemoveStep((await host.Authoring.GetJson("schema/plan")).Json["plan"]!)["kind"]);
+            (await host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+            (await host.Authoring.GetJson($"entries/{article}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+            (await host.Authoring.GetJson($"entries/{referrer}")).Expect(HttpStatusCode.OK);
+            (await host.Authoring.GetJson($"entries/{author}")).Expect(HttpStatusCode.OK);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_site_with_nothing_stored_is_removed_at_startup_without_asking()
+    {
+        var host = await StartAsync();
+        try
+        {
+            await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+            host = await DeployAsync(host, withoutDocs: true);
+            Assert.True((bool)(await host.Authoring.GetJson("schema/plan")).Json["upToDate"]!);
+            Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.sites WHERE id = 'docs'"));
+            var applied = (await host.Authoring.GetJson("schema")).Json;
+            Assert.True((bool)applied["applied"]!);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
     }
 }

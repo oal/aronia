@@ -965,6 +965,25 @@ public interface IContentStore
     ValueTask PruneTypeAsync(string type, CancellationToken cancellationToken);
 
     /// <summary>
+    /// What removing a site would remove, and what stops it (docs/spec/04-schema.md#removing-a-site): its entries (live
+    /// ones, the first <paramref name="sample"/> of each list), the entries outside it that refer to them, the shared
+    /// entries with a variant in <paramref name="orphanLocales"/> (the site's locales no other site has), the changesets
+    /// that hold its entries, its routes and redirects, and its read and preview tokens and grants limited to it.
+    /// </summary>
+    ValueTask<SiteFootprint> GetSiteFootprintAsync(string site, IReadOnlyCollection<string> orphanLocales, int sample, CancellationToken cancellationToken);
+
+    /// <summary>Every entry of a site (any lifecycle, made in a changeset or not), by id.</summary>
+    ValueTask<IReadOnlyList<Guid>> GetSiteEntryIdsAsync(string site, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Removes a site's content for good: its entries with their parts, versions, drafts, recorded changes, references,
+    /// documents, search documents, find keys, places, leases and sync rows; its routes (redirects included) and placements
+    /// (its tree versions stay, so a site of the same id never matches an old cursor); the shared documents in <paramref name="orphanLocales"/>, and those locales' rows; and the site's
+    /// row. Returns the changesets not yet published or abandoned that lost drafts or changes.
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid>> RemoveSiteAsync(string site, IReadOnlyCollection<string> orphanLocales, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Active entries whose visibility names a visibility group: their own (as the shared draft has it), their effective
     /// one, or a changeset's recorded visibility change. The first <paramref name="limit"/> ids, and how many there are.
     /// </summary>

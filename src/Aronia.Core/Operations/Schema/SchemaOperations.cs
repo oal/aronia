@@ -129,7 +129,7 @@ internal sealed class ApproveSchemaPlanHandler : IOperationHandler<ApproveSchema
 /// <summary><c>schema.planApproved</c>: which plan (by hash, from and to which manifests) and how the approver stepped up.</summary>
 public sealed record SchemaPlanApprovedPayload(string PlanHash, string? FromHash, string ToHash, string Method);
 
-internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandler<ApplySchema, SchemaApplyResult>
+internal sealed class ApplySchemaHandler(ISchemaPolicy policy, Tokens.TokenAuthenticator tokens) : IOperationHandler<ApplySchema, SchemaApplyResult>
 {
     public async ValueTask<SchemaApplyResult> Handle(ApplySchema op, OperationContext ctx, CancellationToken ct)
     {
@@ -218,7 +218,7 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandl
         // A confirm token binds to the plan the dry run showed.
         ctx.Observe("schema.plan", JsonSerializer.Serialize(plan, AroniaJson.Context.SchemaPlan));
         await SchemaRules.CheckDestructiveAsync(ctx, policy, plan, op.AllowDestructive, op.Plan, ct).ConfigureAwait(false);
-        var tags = await SchemaApplication.ApplyAsync(ctx, plan, ct, applied).ConfigureAwait(false);
+        var tags = await SchemaApplication.ApplyAsync(ctx, plan, ct, applied, tokens).ConfigureAwait(false);
 
         await ctx.Session.Schema.InsertRevisionAsync(new SchemaRevisionRow(
             ctx.NewId(), number, code.Hash, code.Json,

@@ -572,10 +572,38 @@ applied manifest and the code's manifest.
 | Change a site's fallback-routing mode or fallback chains | `alterSite` | Recomputes the site's routes (fallback routes appear or go) | Safe |
 | Change a site's default locale (its first) | `alterSite` | As for the URL strategy: the pages of the old default locale move under its prefix, those of the new one out from under theirs, and the old paths redirect. Like every reroute, it is one transaction over the whole site, not a chunked run. A redirect stored in one locale still answers a path that now names another (`resolve` without a locale falls back to it), so manual redirects keep working | Breaking: URLs of two locales move |
 | Add a site | `addSite` | Records the site; its routes come as its pages are published. When it brings a locale no applied site had, the documents of every type without variants allowed in it are projected again (`rebuildDocuments`), so shared entries without variants are live in the new locale at once (by id, in listings, as expansions, and as drafts for `entries.search`), as for a locale added to a site | Safe |
+| Remove a site | `removeSite` | Refused while anything of it is live or scheduled, or an entry outside it refers to one of its entries; otherwise deletes everything of it, see [Removing a site](#removing-a-site). Not destructive when nothing is stored for it | Breaking for the site's consumers (its tokens are revoked) |
 | Add a locale to a site | `alterSite` | Recomputes the site's routes; for an added locale, the documents of every type without variants allowed in the site are projected again first (`rebuildDocuments`), so those entries, a mount's settings among them, are live there at once. One transaction over the site, as above | Safe |
 | Add a visibility group, rename one (`RenamedFrom` on `[VisibilityGroup]`) | `addGroup`, `rename` | A rename rewrites entries' and read tokens' visibility under the new name | Safe |
 | Remove a visibility group | `prune` | Refused while an entry's visibility, a type, a field or a read token names it (the plan lists them; *as built (M20-A)*: entries, through the `groupInUse` check, and a type through the generator); never by dropping the level, so a schema change can't make content more public | Breaking for read tokens and front ends that name it |
 | Add, change or remove a type's `[Visibility]` minimum | `alterType` | Recomputes the type's entries' effective visibility and their subtrees, with the events and cache tags a publish has (the `recomputeVisibility` action) | Narrowing is safe; widening is reported in the plan as the entries it makes readable to more readers, and needs `allowDestructive` |
+
+### Removing a site
+
+A site removed from the code (`AddSite<T>()` gone, with its `Aronia:Sites:{site}` configuration in the same deploy) plans a
+`removeSite` step. Its analysis reads storage, and the step is refused (`notSupported`, so a host that would start with it
+doesn't start) while:
+
+- any of the site's entries is live in some locale: unpublish them first, through a changeset and its review as usual;
+- a changeset that is scheduled or publishing holds one of its entries: unschedule it first;
+- an entry outside the site (a shared one: a site's entries may refer only to their own site's and to shared ones) refers
+  to one of its entries, in its draft or its published state: point it elsewhere first;
+- a shared entry has variants in a locale the site was the last to have (removing a locale isn't supported yet).
+
+Otherwise the step is destructive (`allowDestructive`, and outside development the approved plan's hash, as for every
+destructive step) and its description and `removal` list what goes, which the dry run shows and the approval binds to:
+the site's entries with their drafts, versions, checkpoints, parts, documents, routes and route history, redirects,
+drafted places, leases, find keys, search documents and sync bookkeeping; their drafts and changes in changesets still
+under way (the changesets stay, with what they hold of other sites and shared entries, and lose an approval as after any
+content change; a changeset left empty can be abandoned), and the history rows finished changesets kept of them. Read and
+preview tokens for the site are revoked (with the tokens made from them, and the approvals given with them voided),
+grants limited to the site or to a subtree in it are removed, and webhooks stop filtering on it: one filtered to the
+site alone is disabled with the reason and keeps its filter, so enabling it again never widens it to every site. Shared
+entries' documents in a locale no remaining site has go, with the locale's row. Files stay with their assets (shared);
+`blobs.collect` takes those nothing refers to any more. Purges carry `s:{site}` and the site's `r:{site}:{locale}`;
+`tree_versions` keeps counting, so a site of the same id added later never matches an old tree cursor.
+
+When nothing is stored for the site, the step isn't destructive and startup applies it.
 
 ### Expand/contract for consumers
 

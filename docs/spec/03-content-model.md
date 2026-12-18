@@ -796,6 +796,13 @@ property, `QueryProperties`, leaves that case out on purpose). An entry named by
 with a path, plans) takes `site:locale:/path` or a URL; a bare `site:/path` works when every locale with that path has
 the same page there, and is refused as ambiguous otherwise.
 
+**Adding and removing a site** goes through the schema plan ([04](04-schema.md#schema-migrations)). A new site needs
+nothing stored; when it brings a locale no other site had, shared entries without variants get their documents there.
+A site removed from the code is removed only once nothing of it is live or scheduled and nothing outside it refers to
+its entries; then the destructive step deletes its entries with all their history, revokes its tokens, removes grants
+limited to it and stops webhooks filtering on it ([Removing a site](04-schema.md#removing-a-site)). Shared entries stay:
+they belong to no site.
+
 Not built yet: a separate **preview** origin per site (today the front end's preview route is
 `Aronia:Admin:PreviewUrl` and `Aronia:Mcp:PreviewUrl`, which a host that renders the site itself works out), and a **media** host per site (today `Aronia:Media:BaseUrl`
 puts every asset URL on another origin, recommended so uploads never run on the site's origin,
