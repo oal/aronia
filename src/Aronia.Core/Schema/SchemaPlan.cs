@@ -314,7 +314,13 @@ public static class SchemaPlanner
             var previous = applied?.FindSite(site.Id);
             if (previous is null)
             {
-                steps.Add(new SchemaStep { Kind = SchemaStepKind.AddSite, Site = site.Id, Description = $"Add site '{site.Id}' ({string.Join(", ", site.Locales)})", ConsumerSafe = true });
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.AddSite, Site = site.Id, Description = $"Add site '{site.Id}' ({string.Join(", ", site.Locales)})", ConsumerSafe = true,
+                    // A locale no site had: shared entries without variants are live in every locale of every site, so each
+                    // gets a document there (as when a site gains a locale). Pages of a new site have no entries yet.
+                    Actions = applied is not null && site.Locales.Except(applied.Sites.SelectMany(s => s.Locales)).Any() ? NewLocaleDocuments(code, site) : [],
+                });
                 continue;
             }
 
@@ -340,10 +346,8 @@ public static class SchemaPlanner
                         (moves ? " (pages move to their new URLs, and the old ones redirect)" : " (its routes are computed again)"),
                     // An entry without variants is live in every locale of its site (of every site, shared), so a locale added
                     // gives each of them a document there; its routes are computed from those documents (a mount's settings).
-                    Actions = [.. site.Locales.Except(previous.Locales).Any()
-                        ? code.Types.Where(t => t.CanBeEntry && !t.HasVariants && (t.AllowedSites is null || t.AllowedSites.Contains(site.Id)))
-                            .Select(t => new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = t.Key })
-                        : [], new SchemaAction { Kind = SchemaActionKind.RerouteSite, Site = site.Id }],
+                    Actions = [.. site.Locales.Except(previous.Locales).Any() ? NewLocaleDocuments(code, site) : [],
+                        new SchemaAction { Kind = SchemaActionKind.RerouteSite, Site = site.Id }],
                 });
             }
             if (previous.FallbackRouting != site.FallbackRouting)
@@ -387,6 +391,14 @@ public static class SchemaPlanner
             }
         }
     }
+
+    /// <summary>
+    /// A site gains a locale (a new site with one no site had, or an existing site's): an entry without variants is live in
+    /// every locale of its site (of every site, shared), so the types such entries can be of get their documents rebuilt.
+    /// </summary>
+    private static List<SchemaAction> NewLocaleDocuments(ContentSchema code, SiteDefinition site) =>
+        [.. code.Types.Where(t => t.CanBeEntry && !t.HasVariants && (t.AllowedSites is null || t.AllowedSites.Contains(site.Id)))
+            .Select(t => new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = t.Key })];
 
     /// <summary>
     /// Visibility groups (docs/spec/04-schema.md#visibility-groups): added ones; renamed ones (<c>RenamedFrom</c> on the
