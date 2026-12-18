@@ -245,7 +245,7 @@ public sealed class FieldSchema
 
     /// <summary>
     /// A stored value read in the current shape: renamed enum members become their current keys, in lists, plain
-    /// objects and components too. Returns the value itself when nothing needs renaming.
+    /// objects and components (rich text's included) too. Returns the value itself when nothing needs renaming.
     /// </summary>
     public JsonNode? UpgradeValue(JsonNode? value)
     {
@@ -270,6 +270,15 @@ public sealed class FieldSchema
                 return UpgradeComponent(schema, component);
             case FieldKind.Components when value is JsonArray list:
                 return new JsonArray([.. list.Select(i => i is JsonObject c ? UpgradeComponent(schema, c) : i?.DeepClone())]);
+            case FieldKind.RichText when Components.Count > 0 && value is JsonObject doc && Content.ValueWalker.RichTextComponents(doc, "").Any():
+            {
+                var result = (JsonObject)doc.DeepClone();
+                foreach (var (attrs, _, _) in Content.ValueWalker.RichTextComponents(result, "").ToList())
+                {
+                    attrs.Parent!["attrs"] = UpgradeComponent(schema, attrs);
+                }
+                return result;
+            }
             default:
                 return value;
         }
@@ -312,13 +321,17 @@ public sealed class FieldSchema
         _ => false,
     };
 
-    /// <summary>An embedded component in the current shape: a renamed component type's earlier key becomes its current one.</summary>
+    /// <summary>
+    /// An embedded component in the current shape: a renamed component type's earlier key becomes its current one. It is a
+    /// component field's value (its type in <c>type</c>) or a rich-text node's attrs (<c>componentType</c>).
+    /// </summary>
     private static JsonObject UpgradeComponent(ContentSchema schema, JsonObject component)
     {
         var result = (JsonObject)component.DeepClone();
-        if ((string?)component["type"] is { } type && schema.FindTypeOrAlias(type) is { IsComponent: true } componentType)
+        var typeKey = component.ContainsKey("componentType") ? "componentType" : "type";
+        if ((string?)component[typeKey] is { } type && schema.FindTypeOrAlias(type) is { IsComponent: true } componentType)
         {
-            result["type"] = componentType.Key;
+            result[typeKey] = componentType.Key;
             if (component["fields"] is JsonObject fields)
             {
                 result["fields"] = UpgradeFields(componentType, fields);

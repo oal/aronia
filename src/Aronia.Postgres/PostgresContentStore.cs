@@ -711,7 +711,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         SingleAsync($"SELECT {ChangesetColumns} FROM changesets WHERE id = $1", MapChangeset, ct, Sql.Uuid(id));
 
     public ValueTask<ChangesetRow?> GetChangesetForUpdateAsync(Guid id, CancellationToken ct) =>
-        SingleAsync($"SELECT {ChangesetColumns} FROM changesets WHERE id = $1 FOR UPDATE", MapChangeset, ct, Sql.Uuid(id));
+        SingleAsync($"SELECT {ChangesetColumns} FROM changesets WHERE id = $1 FOR NO KEY UPDATE", MapChangeset, ct, Sql.Uuid(id));
 
     public async ValueTask<ChangesetRow?> LockChangesetAsync(Guid id, bool exclusive, CancellationToken ct)
     {
@@ -993,6 +993,6 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             TouchFindKeyTitles(entryId);
         }
         await WriteAsync("DELETE FROM draft_documents WHERE entry_id = $1 AND NOT (layer_id = ANY($2))", ct, Sql.Uuid(entryId), Sql.UuidArray(keep)).ConfigureAwait(false);
-        await WriteAsync("DELETE FROM draft_routes WHERE (entry_id = $1 OR derived_from = $1) AND kind <> 'mount' AND NOT (layer_id = ANY($2))", ct, Sql.Uuid(entryId), Sql.UuidArray(keep)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM draft_routes WHERE entry_id = $1 AND derived_from IS NULL AND kind <> 'mount' AND NOT (layer_id = ANY($2))", ct, Sql.Uuid(entryId), Sql.UuidArray(keep)).ConfigureAwait(false);
     }
 }

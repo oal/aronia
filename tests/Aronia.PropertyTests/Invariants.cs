@@ -172,6 +172,25 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
     }
 
     /// <summary>
+    /// The layers' own mounts that don't follow from what the layer drafts: at another page than its settings point to (as
+    /// drafted there, else as published), at another path than that page has in the layer, or where the published one is.
+    /// </summary>
+    internal const string LayerMountsSql = """
+        SELECT m.layer_id, m.path, m.locale FROM aronia.draft_routes m
+        WHERE m.kind = 'mount' AND (
+            NOT EXISTS (
+                SELECT 1 FROM aronia.entries s
+                LEFT JOIN aronia.draft_documents d ON d.entry_id = s.id AND d.layer_id = m.layer_id AND d.locale = m.locale
+                LEFT JOIN aronia.published_documents p ON p.entry_id = s.id AND p.locale = m.locale
+                WHERE s.type = 'settings' AND s.site_id = m.site_id AND CAST(m.entry_id AS text) = coalesce(d.doc, p.doc) -> 'fields' -> 'newsPage' ->> 'id')
+            OR m.path <> coalesce(
+                (SELECT r.path FROM aronia.draft_routes r WHERE r.layer_id = m.layer_id AND r.locale = m.locale AND r.site_id = m.site_id AND r.entry_id = m.entry_id AND r.kind = 'canonical'
+                 ORDER BY r.derived_from IS NOT NULL LIMIT 1),
+                (SELECT r.path FROM aronia.routes r WHERE r.entry_id = m.entry_id AND r.locale = m.locale AND r.site_id = m.site_id AND r.kind = 'canonical'), '')
+            OR EXISTS (SELECT 1 FROM aronia.routes r WHERE r.kind = 'mount' AND r.site_id = m.site_id AND r.locale = m.locale AND r.anchor_key = m.anchor_key AND r.path = m.path))
+        """;
+
+    /// <summary>
     /// What is wrong with the drafted places (M14-A4), one row per page and problem: every tree page outside changesets
     /// without a placement (active or deleted) has a drafted place with a sort key, under a parent that exists outside
     /// changesets in its site (a deleted parent stays restorable); no other entry has one; and an open changeset's create

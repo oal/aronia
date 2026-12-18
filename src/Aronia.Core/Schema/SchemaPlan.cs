@@ -717,67 +717,75 @@ public static class SchemaPlanner
 
     /// <summary>Rewrites the drafts, and projects the documents again, of every type that stores a component type's or object type's values.</summary>
     private static List<SchemaAction> RewriteEmbedding(ContentSchema schema, string? component, string? obj) =>
-        [.. InstancePaths(schema, component, obj).Select(p => p.Type).Distinct(StringComparer.Ordinal)
-            .SelectMany(t => new[] { new SchemaAction { Kind = SchemaActionKind.RewriteDrafts, Type = t }, new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = t } })];
+        [.. schema.Types.Where(t => t.CanBeEntry && Embedded(schema, t).Any(set => set is ContentTypeSchema c ? c.Key == component : ((ObjectSchema)set).Name == obj))
+            .SelectMany(t => new[] { new SchemaAction { Kind = SchemaActionKind.RewriteDrafts, Type = t.Key }, new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = t.Key } })];
 
-    /// <summary>How deep component and object values are searched for instances.</summary>
-    private const int MaxDepth = 6;
+    /// <summary>Every component type and plain object type an entry of a type can hold values of, at any depth: in component fields, in rich text, in objects, and in each other.</summary>
+    private static HashSet<IFieldSet> Embedded(ContentSchema schema, ContentTypeSchema type)
+    {
+        var found = new HashSet<IFieldSet>();
+        var next = new Stack<IFieldSet>([type]);
+        while (next.TryPop(out var set))
+        {
+            foreach (var inner in set.Fields.SelectMany(f => f.Object is { } obj ? [obj] : f.Components.Select(schema.FindType).OfType<IFieldSet>()).Where(found.Add))
+            {
+                next.Push(inner);
+            }
+        }
+        return found;
+    }
 
     /// <summary>
     /// The SQL/JSON paths, per entry type, to every stored instance of a component type (its <c>fields</c> object) or a
-    /// plain object type (the object), in the parts' stored values: <c>$."sections"[*] ? (@."type" == "hero")."fields"</c>.
-    /// A component type is matched under its earlier keys too.
+    /// plain object type (the object), in the parts' stored values. Components nest in each other and in rich text, so one is
+    /// found by its type wherever it is: <c>$.** ? (@."type" == "hero" || @."componentType" == "hero")."fields"</c> (a rich-text
+    /// node names it in <c>componentType</c>), under the type's earlier keys too. A plain object has no type of its own: it
+    /// is found by the fields that hold it, from the entry or a component. A value of a <c>JsonElement</c> field that looks like
+    /// a component counts as one.
     /// </summary>
     internal static List<(string Type, string Path)> InstancePaths(ContentSchema schema, string? component, string? obj)
     {
         var result = new List<(string, string)>();
         foreach (var type in schema.Types.Where(t => t.CanBeEntry))
         {
-            Walk(type, "$", 0);
-
-            void Walk(IFieldSet set, string prefix, int depth)
+            var embedded = Embedded(schema, type).OfType<ContentTypeSchema>().OrderBy(t => t.Key, StringComparer.Ordinal).ToList();
+            if (embedded.FirstOrDefault(t => t.Key == component) is { } found)
             {
-                if (depth > MaxDepth)
+                result.Add((type.Key, Instances(found)));
+            }
+            if (obj is not null)
+            {
+                Objects(type, "$");
+                foreach (var holder in embedded)
                 {
-                    return;
+                    Objects(holder, Instances(holder));
                 }
+            }
+
+            // Plain objects don't hold themselves, so this ends.
+            void Objects(IFieldSet set, string prefix)
+            {
                 foreach (var field in set.Fields)
                 {
-                    var path = $"{prefix}.\"{field.Key}\"";
-                    switch (field.Kind)
+                    if (field.Object is { } held)
                     {
-                        case FieldKind.Object or FieldKind.Objects when field.Object is { } objectType:
+                        var at = $"{prefix}.\"{field.Key}\"" + (field.Kind == FieldKind.Objects ? "[*].\"fields\"" : "");
+                        if (held.Name == obj)
                         {
-                            var at = field.Kind == FieldKind.Object ? path : path + "[*].\"fields\"";
-                            if (objectType.Name == obj)
-                            {
-                                result.Add((type.Key, at));
-                            }
-                            Walk(objectType, at, depth + 1);
-                            break;
+                            result.Add((type.Key, at));
                         }
-                        case FieldKind.Component or FieldKind.Components:
-                            foreach (var key in field.Components)
-                            {
-                                if (schema.FindType(key) is not { } componentType)
-                                {
-                                    continue;
-                                }
-                                var keys = new[] { key }.Concat(componentType.RenamedFrom).Concat(schema.History.Data.Types?.Where(p => p.Value == key).Select(p => p.Key) ?? [])
-                                    .Distinct(StringComparer.Ordinal).Select(k => $"@.\"type\" == \"{k}\"");
-                                var at = (field.Kind == FieldKind.Component ? path : path + "[*]") + $" ? ({string.Join(" || ", keys)}).\"fields\"";
-                                if (key == component)
-                                {
-                                    result.Add((type.Key, at));
-                                }
-                                Walk(componentType, at, depth + 1);
-                            }
-                            break;
+                        Objects(held, at);
                     }
                 }
             }
         }
         return result;
+
+        string Instances(ContentTypeSchema of)
+        {
+            var keys = new[] { of.Key }.Concat(of.RenamedFrom).Concat(schema.History.Data.Types?.Where(p => p.Value == of.Key).Select(p => p.Key) ?? []).Distinct(StringComparer.Ordinal);
+            return $"$.** ? ({string.Join(" || ", keys.SelectMany(k => new[] { $"@.\"type\" == \"{k}\"", $"@.\"componentType\" == \"{k}\"" }))}).\"fields\"";
+        }
     }
 
     private static void PlanTreeRules(ContentTypeSchema previous, ContentTypeSchema type, List<SchemaStep> steps)

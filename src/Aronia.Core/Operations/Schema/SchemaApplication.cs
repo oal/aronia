@@ -370,9 +370,10 @@ internal static class SchemaApplication
         }
         try
         {
+            var narrowed = new SortedSet<Guid>();
             foreach (var action in actions.Where(a => !Reroutes(a)))
             {
-                await RunAsync(ctx, action, tags, ct).ConfigureAwait(false);
+                await RunAsync(ctx, action, tags, narrowed, ct).ConfigureAwait(false);
             }
             var reroutes = actions.Where(Reroutes).ToList();
             await RerouteAsync(ctx, reroutes, tags, ct).ConfigureAwait(false);
@@ -384,8 +385,10 @@ internal static class SchemaApplication
             // A drafted page's route reads other entries' documents and routes (a mount's settings and page, a category's
             // slug), so drafts are projected once everything published is in place, and pages after what they hang off.
             var projected = actions.Where(a => a.Kind is SchemaActionKind.RebuildDocuments or SchemaActionKind.CreateVariants or SchemaActionKind.RerouteType)
-                .Select(a => a.Type!).Distinct(StringComparer.Ordinal);
-            foreach (var types in projected.GroupBy(t => ctx.Schema.FindType(t) switch { { IsTreePage: true } => 1, { IsPage: true } => 2, _ => 0 }).OrderBy(g => g.Key))
+                .Select(a => a.Type!).ToHashSet(StringComparer.Ordinal);
+            // A site's URLs are in the routes of every draft there, whatever its type: the drafts of the types that aren't projected whole.
+            var routed = reroutes.Any(a => a.Kind == SchemaActionKind.RerouteSite) ? RoutedTypes(ctx.Schema).Where(t => !projected.Contains(t)).ToHashSet(StringComparer.Ordinal) : [];
+            foreach (var types in projected.Concat(routed).GroupBy(t => ctx.Schema.FindType(t) switch { { IsTreePage: true } => 1, { IsPage: true } => 2, _ => 0 }).OrderBy(g => g.Key))
             {
                 if (types.Key == 2 && reroutes.Count > 0)
                 {
@@ -394,8 +397,22 @@ internal static class SchemaApplication
                 }
                 foreach (var type in types)
                 {
-                    await ForEachBatchAsync(ctx, type, EntryScope.Active, id => DraftProjection.RefreshAsync(ctx, id, ct), ct).ConfigureAwait(false);
+                    if (routed.Contains(type))
+                    {
+                        foreach (var batch in (await ctx.Content.GetDraftedEntriesAsync(null, [type], ct).ConfigureAwait(false)).Chunk(BatchSize))
+                        {
+                            await DraftProjection.RefreshAsync(ctx, batch, ct).ConfigureAwait(false);
+                        }
+                        continue;
+                    }
+                    await ForEachBatchAsync(ctx, type, EntryScope.Active, (IReadOnlyList<Guid> batch) => DraftProjection.RefreshAsync(ctx, batch, ct), ct).ConfigureAwait(false);
                 }
+            }
+            // A draft document's visibility follows its type's minimum and its parent's effective visibility, whatever its own type.
+            narrowed.UnionWith(await ctx.Content.GetDraftedChildrenAsync(narrowed, ct).ConfigureAwait(false));
+            foreach (var batch in narrowed.Chunk(BatchSize))
+            {
+                await DraftProjection.RefreshAsync(ctx, batch, ct).ConfigureAwait(false);
             }
         }
         finally
@@ -427,6 +444,10 @@ internal static class SchemaApplication
 
     private static bool Reroutes(SchemaAction action) => action.Kind is SchemaActionKind.RerouteType or SchemaActionKind.RerouteSite;
 
+    /// <summary>The types whose drafts write draft routes: pages, and the types a route pattern takes a prefix from (a category).</summary>
+    private static List<string> RoutedTypes(ContentSchema schema) =>
+        [.. schema.Types.Where(t => t.IsPage || DraftProjection.IsReferencePrefixSource(schema, t)).Select(t => t.Key)];
+
     private static async ValueTask<SortedSet<Guid>> EntriesToLockAsync(OperationContext ctx, IReadOnlyList<SchemaAction> actions, CancellationToken ct)
     {
         var ids = new SortedSet<Guid>();
@@ -454,6 +475,11 @@ internal static class SchemaApplication
                         // Its pages that aren't live are projected again in the layers that draft them.
                         ids.UnionWith(await AllAsync(ctx, renamed.GetValueOrDefault(rerouted, rerouted), EntryScope.Active, ct).ConfigureAwait(false));
                     }
+                    else
+                    {
+                        // So are the site's drafts, of every type a route comes from (a type the plan renames is locked whole above).
+                        ids.UnionWith(await ctx.Content.GetDraftedEntriesAsync(null, RoutedTypes(ctx.Schema), ct).ConfigureAwait(false));
+                    }
                     break;
                 case SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex or SchemaActionKind.DropSearchDocuments or SchemaActionKind.PurgeType:
                     break;
@@ -462,10 +488,11 @@ internal static class SchemaApplication
                     break;
                 case SchemaActionKind.RecomputeVisibility:
                 {
-                    // The type's entries and the placed pages under them (their effective visibility follows).
-                    var own = await AllAsync(ctx, renamed.GetValueOrDefault(action.Type!, action.Type!), EntryScope.All, ct).ConfigureAwait(false);
+                    // The type's entries and the placed pages under them (their effective visibility follows), and the pages drafted under any of these.
+                    var own = new HashSet<Guid>(await AllAsync(ctx, renamed.GetValueOrDefault(action.Type!, action.Type!), EntryScope.All, ct).ConfigureAwait(false));
+                    own.UnionWith((await ctx.Content.GetVisibilityTreeAsync(own, ct).ConfigureAwait(false)).Select(r => r.EntryId));
                     ids.UnionWith(own);
-                    ids.UnionWith((await ctx.Content.GetVisibilityTreeAsync(own, ct).ConfigureAwait(false)).Select(r => r.EntryId));
+                    ids.UnionWith(await ctx.Content.GetDraftedChildrenAsync(own, ct).ConfigureAwait(false));
                     break;
                 }
                 default:
@@ -491,7 +518,7 @@ internal static class SchemaApplication
         }
     }
 
-    private static async ValueTask RunAsync(OperationContext ctx, SchemaAction action, List<string> tags, CancellationToken ct)
+    private static async ValueTask RunAsync(OperationContext ctx, SchemaAction action, List<string> tags, ISet<Guid> narrowed, CancellationToken ct)
     {
         switch (action.Kind)
         {
@@ -542,7 +569,7 @@ internal static class SchemaApplication
                 await RenameGroupAsync(ctx, action.From!, action.Group!, tags, ct).ConfigureAwait(false);
                 break;
             case SchemaActionKind.RecomputeVisibility:
-                await RecomputeVisibilityAsync(ctx, action.Type!, ct).ConfigureAwait(false);
+                narrowed.UnionWith(await RecomputeVisibilityAsync(ctx, action.Type!, ct).ConfigureAwait(false));
                 break;
             case SchemaActionKind.PurgeType:
                 // Every site's responses, and the type's listings.
@@ -589,8 +616,9 @@ internal static class SchemaApplication
     /// <summary>
     /// A type's minimum visibility changed: its entries' effective visibility is recomputed (own, the new minimum, the
     /// parent's), written to their documents, and the placed pages under those that changed follow, as publishing does.
+    /// Returns every entry whose effective visibility changed.
     /// </summary>
-    private static async ValueTask RecomputeVisibilityAsync(OperationContext ctx, string typeKey, CancellationToken ct)
+    private static async ValueTask<IReadOnlyCollection<Guid>> RecomputeVisibilityAsync(OperationContext ctx, string typeKey, CancellationToken ct)
     {
         var type = ctx.Schema.FindType(typeKey);
         var rows = await ctx.Content.GetVisibilityRowsAsync(typeKey, ct).ConfigureAwait(false);
@@ -615,23 +643,31 @@ internal static class SchemaApplication
             Visibilities.Emit(ctx, row.EntryId, row.Type, site, null, row.Visibility, effective,
                 Visibilities.Tags(ctx.Schema, row.EntryId, row.Type, site, type?.IsPage == true, locales, referrers[row.EntryId]));
         }
+        var followed = new List<Guid>();
         // The pages under them, all at once so a page of the type under another one reads its parent's new value.
         foreach (var site in changed.Where(c => type?.IsTreePage == true).GroupBy(c => c.Site))
         {
-            await Visibilities.CascadeAsync(ctx, [.. site.Select(c => c.Row.EntryId)], known, new HashSet<Guid>(), site.Key, null, ct).ConfigureAwait(false);
+            followed.AddRange((await Visibilities.CascadeAsync(ctx, [.. site.Select(c => c.Row.EntryId)], known, new HashSet<Guid>(), site.Key, null, ct).ConfigureAwait(false)).Changed);
         }
+        return [.. changed.Select(c => c.Row.EntryId), .. followed];
     }
 
     /// <summary>Works through a type's entries a batch at a time (the seam where a resumable run, M3, commits between batches).</summary>
-    private static async ValueTask ForEachBatchAsync(OperationContext ctx, string type, EntryScope scope, Func<Guid, ValueTask> each, CancellationToken ct)
-    {
-        for (Guid? after = null; ;)
+    private static ValueTask ForEachBatchAsync(OperationContext ctx, string type, EntryScope scope, Func<Guid, ValueTask> each, CancellationToken ct) =>
+        ForEachBatchAsync(ctx, type, scope, async (IReadOnlyList<Guid> batch) =>
         {
-            var batch = await ctx.Content.GetEntryIdsAsync(type, scope, after, BatchSize, ct).ConfigureAwait(false);
             foreach (var id in batch)
             {
                 await each(id).ConfigureAwait(false);
             }
+        }, ct);
+
+    private static async ValueTask ForEachBatchAsync(OperationContext ctx, string type, EntryScope scope, Func<IReadOnlyList<Guid>, ValueTask> each, CancellationToken ct)
+    {
+        for (Guid? after = null; ;)
+        {
+            var batch = await ctx.Content.GetEntryIdsAsync(type, scope, after, BatchSize, ct).ConfigureAwait(false);
+            await each(batch).ConfigureAwait(false);
             if (batch.Count < BatchSize)
             {
                 return;
@@ -684,28 +720,23 @@ internal static class SchemaApplication
     private sealed record PrefixMove(RouteRow Anchor, string Path);
 
     /// <summary>
-    /// A pattern's literals before a reference segment changed (<c>products/{category}</c> to <c>shop/{category}</c>):
-    /// each stored reference prefix of the type moves in one row, with one prefix redirect, like a category's slug change.
+    /// A pattern's literals before a reference segment changed (<c>products/{category}</c> to <c>shop/{category}</c>), or
+    /// the site's URL strategy, which gives every path another start: each stored reference prefix of the types, and of
+    /// the sites, moves in one row, with one prefix redirect, like a category's slug change.
     /// </summary>
-    private static async ValueTask<List<PrefixMove>> PrefixMovesAsync(OperationContext ctx, IEnumerable<string> types, CancellationToken ct)
+    private static async ValueTask<List<PrefixMove>> PrefixMovesAsync(OperationContext ctx, IReadOnlyCollection<string> types, IReadOnlyCollection<string> sites, CancellationToken ct)
     {
         var moves = new List<PrefixMove>();
         var state = new FutureState(ctx);
-        foreach (var type in types)
+        var keys = types.Select(ctx.Schema.FindType).Where(t => t?.Route?.Reference is not null).Select(t => t!.Route!.AnchorKey!).ToHashSet(StringComparer.Ordinal);
+        foreach (var site in ctx.Schema.Sites.Where(s => keys.Count > 0 || sites.Contains(s.Id)))
         {
-            if (ctx.Schema.FindType(type)?.Route is not { Reference: not null, AnchorKey: { } key })
+            foreach (var anchor in (await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false)).Where(a => a.Kind == RouteRow.Anchor && (keys.Contains(a.AnchorKey!) || sites.Contains(site.Id))))
             {
-                continue;
-            }
-            foreach (var site in ctx.Schema.Sites)
-            {
-                foreach (var anchor in (await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false)).Where(a => a.Kind == RouteRow.Anchor && a.AnchorKey == key))
+                if (anchor.AnchorEntryId is { } entry &&
+                    await Routing.ReferencePrefixAsync(ctx, state, site, anchor.Locale, anchor.AnchorKey!, entry, ct).ConfigureAwait(false) is { } desired && desired != anchor.Path)
                 {
-                    if (anchor.AnchorEntryId is { } entry &&
-                        await Routing.ReferencePrefixAsync(ctx, state, site, anchor.Locale, key, entry, ct).ConfigureAwait(false) is { } desired && desired != anchor.Path)
-                    {
-                        moves.Add(new PrefixMove(anchor, desired));
-                    }
+                    moves.Add(new PrefixMove(anchor, desired));
                 }
             }
         }
@@ -744,7 +775,7 @@ internal static class SchemaApplication
             }
         }
 
-        var moves = await PrefixMovesAsync(ctx, types, ct).ConfigureAwait(false);
+        var moves = await PrefixMovesAsync(ctx, types, [.. actions.Select(a => a.Site).OfType<string>()], ct).ConfigureAwait(false);
         var earlier = new Dictionary<Guid, Dictionary<(string, string), (string Path, bool PrefixTaken)>>();
         if (moves.Count > 0)
         {

@@ -193,4 +193,62 @@ public sealed class EnumRouteTests
 
         Assert.Equal("breaksScheduled", (await RefusedAsync(older)).Problem.Reason);
     }
+
+    /// <summary>
+    /// Two pages only scheduled changesets have, on one path once the members are one: in one changeset, or in two that come
+    /// due after each other. Stories hang off a mount, products off a category, whether anything is published below them or not.
+    /// </summary>
+    [Theory]
+    [InlineData("story", false, false)]
+    [InlineData("story", false, true)]
+    [InlineData("story", true, false)]
+    [InlineData("story", true, true)]
+    [InlineData("product", false, false)]
+    [InlineData("product", false, true)]
+    [InlineData("product", true, false)]
+    [InlineData("product", true, true)]
+    public async Task New_pages_of_scheduled_changesets_that_would_share_a_path_refuse_the_plan(string type, bool separate, bool published)
+    {
+        EditedModel.Use(Older);
+        await using var older = await EditedModel.StartAsync();
+        await MountAsync(older, "main");
+        var category = await Entries.CreateAndPublishAsync(older, new JsonObject { ["type"] = "category", ["fields"] = new JsonObject { ["name"] = "Bikes", ["slug"] = "bikes" } });
+        JsonObject Page(string slug, string level) => type == "story"
+            ? Story(slug, level)
+            : new JsonObject { ["type"] = "product", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = slug, ["name"] = slug, ["category"] = category, ["level"] = level } };
+        var below = type == "story" ? "/news" : "/products/bikes";
+        var live = published ? await Entries.CreateAndPublishAsync(older, Page("live", "info")) : null;
+        var first = await Cs.CreateAsync(older);
+        var second = separate ? await Cs.CreateAsync(older) : first;
+        await Entries.CreateAsync(older, Page("a", "info").With("changeset", first));
+        await Entries.CreateAsync(older, Page("a", "warning").With("changeset", second));
+        foreach (var changeset in new[] { first, second }.Distinct())
+        {
+            await ScheduleAsync(older, changeset);
+        }
+
+        Assert.Equal("breaksScheduled", (await RefusedAsync(older)).Problem.Reason);
+
+        Assert.Equal(live, await Routes.EntryAtAsync(older, below + "/info/live"));
+        Assert.Equal(1, await Database.ScalarAsync(older, "SELECT count(*) FROM aronia.schema_revisions"));
+    }
+
+    /// <summary>A published page and a scheduled changeset's new one, whichever of them has the member that goes.</summary>
+    [Theory]
+    [InlineData("info", "warning")]
+    [InlineData("warning", "info")]
+    public async Task A_scheduled_changesets_new_page_that_would_share_a_published_pages_path_refuses_the_plan(string published, string created)
+    {
+        EditedModel.Use(Older);
+        await using var older = await EditedModel.StartAsync();
+        await MountAsync(older, "main");
+        var live = await Entries.CreateAndPublishAsync(older, Story("a", published));
+        var changeset = await Cs.CreateAsync(older);
+        await Entries.CreateAsync(older, Story("a", created).With("changeset", changeset));
+        await ScheduleAsync(older, changeset);
+
+        Assert.Equal("breaksScheduled", (await RefusedAsync(older)).Problem.Reason);
+
+        Assert.Equal(live, await Routes.EntryAtAsync(older, $"/news/{published}/a"));
+    }
 }

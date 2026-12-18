@@ -319,6 +319,11 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   per character (use the bracket stack, `TextIndex` and the delimiter stack), no regex that backtracks, whitespace
   only through `IsSpace`/`isMarkdownSpace`. `markdown/adversarial/cases.json` times both; add a case for any new
   construct's worst input. The scratch parity harness idea (feed the same inputs to both and diff) is cheap to redo.
+- Derived draft routes (`draft_routes` with `derived_from`: a page's path in a layer that moves something above it) are written by
+  `DraftProjection.SaveDerivedAsync` only, as differences, under `LockDraftRoutesAsync` (ADR 0022: a publish or discard takes it for
+  every layer, a write that moves pages in a layer for that one), taken before any draft document is written. A refresh derives
+  its own entries' rows (`DeriveForAsync`, from each page's ancestors in bulk); the whole subtree is derived only when the moved page
+  itself is written. `DerivedDraftRouteTests` counts the round trips and holds a rename against a publish.
 - Every change to published state goes through `Publisher` (prepare after-states, validate against a `FutureState`,
   check scheduled changesets with `ChangesetPublishing.GuardScheduledAsync`, write). Don't add a second publishing
   path. Since M10-D it is batched (the publish bar, [docs/perf/v1.md](docs/perf/v1.md)): plans load in bulk

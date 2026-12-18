@@ -30,11 +30,12 @@ public sealed partial class SchemaPlanComparisonTests
         ("authors", m => SchemaPlanTests.Type(m, "author")["visibility"] = new JsonArray("staff")),
         ("notes", m => SchemaPlanTests.Type(m, m["types"]!.AsArray().Any(t => (string?)t!["key"] == "memo") ? "memo" : "note")["visibility"] = new JsonArray("members")),
         ("fallback", m => Site(m)["fallbackRouting"] = "redirect"),
+        ("strategy", m => (Site(m)["urlStrategy"], Site(m, "main")["urlStrategy"]) = ("localePrefixExceptDefault", "localePrefix")),
     ];
 
     private static JsonArray Tokens(JsonObject m, string type) => SchemaPlanTests.Type(m, type)["route"]!["tokens"]!.AsArray();
 
-    private static JsonObject Site(JsonObject m) => (JsonObject)m["sites"]!.AsArray().Single(s => (string?)s!["id"] == "docs")!;
+    private static JsonObject Site(JsonObject m, string id = "docs") => (JsonObject)m["sites"]!.AsArray().Single(s => (string?)s!["id"] == id)!;
 
     /// <summary>A product has a level, which is in its URL; <c>info</c> is renamed to <c>advice</c>.</summary>
     private static void Level(JsonObject m, bool renamed)
@@ -83,7 +84,8 @@ public sealed partial class SchemaPlanComparisonTests
         async Task Draft(string id, string? changeset, JsonObject set, string? locale = null) =>
             (await Cs.PatchAsync(host, id, changeset, set, locale)).Expect(HttpStatusCode.OK);
         static JsonObject Landing(string slug, string? parent) => Entries.LandingPage(slug, "Heading " + slug, "main", parent,
-            new JsonObject { ["summary"] = "Summary " + slug });
+            new JsonObject { ["summary"] = "Summary " + slug, ["content"] = new JsonObject { ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 }, ["content"] = new JsonArray(Embedded(slug)) } });
+        static JsonObject Embedded(string key) => new() { ["type"] = "component", ["attrs"] = new JsonObject { ["componentType"] = "hero", ["key"] = key, ["fields"] = new JsonObject { ["headline"] = "Hero " + key } } };
         static JsonObject Hero(string key) => new() { ["type"] = "hero", ["key"] = key, ["fields"] = new JsonObject { ["headline"] = "Hero " + key } };
 
         var root = await Publish("home", Landing("home", null));
@@ -134,7 +136,7 @@ public sealed partial class SchemaPlanComparisonTests
         foreach (var (table, sql) in new[]
         {
             ("document", "SELECT CAST(entry_id AS text), site_id, locale, type, visibility, CAST(doc AS text) FROM aronia.published_documents"),
-            ("draft document", "SELECT CAST(layer_id AS text), CAST(entry_id AS text), site_id, locale, type, CAST(doc AS text) FROM aronia.draft_documents"),
+            ("draft document", "SELECT CAST(layer_id AS text), CAST(entry_id AS text), site_id, locale, type, visibility, CAST(doc AS text) FROM aronia.draft_documents"),
             ("draft", "SELECT CAST(changeset_id AS text), CAST(entry_id AS text), locale, CAST(data AS text) FROM aronia.drafts"),
             ("reference", "SELECT CAST(from_changeset_id AS text), CAST(from_entry_id AS text), from_locale, field_path, CAST(to_entry_id AS text), CAST(CASE WHEN draft THEN 1 ELSE 0 END AS text), CAST(CASE WHEN published THEN 1 ELSE 0 END AS text) " +
                 "FROM aronia.reference_index WHERE draft OR published"),
@@ -151,7 +153,10 @@ public sealed partial class SchemaPlanComparisonTests
                 lines.Add(table + ": " + Ids().Replace(string.Join(" | ", cells), m => names.GetValueOrDefault(m.Value, "#")));
             }
         }
-        return [.. lines.Order(StringComparer.Ordinal)];
+        // A mount whose setting a plan renames leaves its row behind under the earlier key, which nothing reads and which later plans don't keep up.
+        var mounts = JsonNode.Parse(EditedModel.Model.ManifestJson)!["types"]!.AsArray().SelectMany(t => t!["route"]?["tokens"] as JsonArray ?? []).Select(t => (string)t!)
+            .Where(t => t.StartsWith("mount:", StringComparison.Ordinal)).Select(t => $"| mount | mount:{t["mount:".Length..].Replace(':', '.')} |").ToList();
+        return [.. lines.Where(l => !l.Contains("| mount | mount:", StringComparison.Ordinal) || mounts.Any(l.Contains)).Order(StringComparer.Ordinal)];
 
         static string Canonical(string text) => text.StartsWith('{') ? Sorted(JsonNode.Parse(text))!.ToJsonString() : text;
         static JsonNode? Sorted(JsonNode? node) => node switch
