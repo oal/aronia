@@ -154,6 +154,7 @@ export interface ChangesetsAbandonResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -269,6 +270,7 @@ export interface ChangesetsAddEntryResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -380,6 +382,7 @@ export interface ChangesetsApproveResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -492,6 +495,7 @@ export interface ChangesetsCreateResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -708,6 +712,7 @@ export interface ChangesetsGetResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -728,6 +733,7 @@ export interface ChangesetsListInput {
   sort?: string | null;
   limit?: number | null;
   after?: string | null;
+  site?: string | null;
 }
 
 export interface ChangesetsListResult {
@@ -755,6 +761,7 @@ export interface ChangesetsListResult {
       firstAt: string;
       name?: string | null;
     })[];
+    sites?: string[];
   })[];
   next: string | null;
 }
@@ -862,6 +869,7 @@ export interface ChangesetsPublishResult {
         name?: string | null;
       })[];
     };
+    sites?: string[];
     warnings?: ({
       code: string;
       path: string | null;
@@ -997,6 +1005,7 @@ export interface ChangesetsRejectResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -1109,6 +1118,7 @@ export interface ChangesetsRemoveEntryResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -1220,6 +1230,7 @@ export interface ChangesetsRequestReviewResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -1333,6 +1344,7 @@ export interface ChangesetsScheduleResult {
         name?: string | null;
       })[];
     };
+    sites?: string[];
     warnings?: ({
       code: string;
       path: string | null;
@@ -1451,6 +1463,7 @@ export interface ChangesetsUnscheduleResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -1563,6 +1576,7 @@ export interface ChangesetsUpdateResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -6490,7 +6504,7 @@ export interface AuthoringOperations {
   "changesets.diff": { input: ChangesetsDiffInput; result: ChangesetsDiffResult };
   /** Read a changeset: its state, row version, content hash, and every entry it changes (drafted parts with their changed fields and conflicts, and structural changes). */
   "changesets.get": { input: ChangesetsGetInput; result: ChangesetsGetResult };
-  /** List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author (and the client an author wrote through), or those awaiting your review. */
+  /** List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author (and the client an author wrote through), the site whose entries they touch, or those awaiting your review. Each item names the sites its entries belong to. */
   "changesets.list": { input: ChangesetsListInput; result: ChangesetsListResult };
   /** Publish a changeset atomically: validate its whole future published state, then publish every draft and structural change, or nothing. With contentHash, refused when the content changed since. */
   "changesets.publish": { input: ChangesetsPublishInput; result: ChangesetsPublishResult };

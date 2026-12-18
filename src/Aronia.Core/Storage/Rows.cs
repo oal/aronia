@@ -458,6 +458,9 @@ public sealed record EntryFindRow(Guid Id, DateTimeOffset CreatedAt, DateTimeOff
 /// </summary>
 public sealed record ChangesetListFilter(string? OwnerId = null, string? AuthorId = null, ActorRef? NotAuthor = null)
 {
+    /// <summary>Only changesets that touch an entry of this site (a draft, a recorded change or a version of one).</summary>
+    public string? Site { get; init; }
+
     /// <summary>Only changesets an author wrote to through this client (with <see cref="AuthorId"/>, the same author).</summary>
     public string? AuthorClient { get; init; }
 

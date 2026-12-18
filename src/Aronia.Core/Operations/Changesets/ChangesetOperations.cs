@@ -51,13 +51,14 @@ public sealed record GetChangeset : IOperation<ChangesetView>
 
 [McpTool("list_changesets", Title = "List changesets", Description = "List changesets: yours and your colleagues', most recently updated first. finished false lists only those still under way (open, in review, scheduled, …), true only published and abandoned ones; state picks one state.")]
 [Operation("changesets.list", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author (and the client an author wrote through), or those awaiting your review.")]
+    Summary = "List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author (and the client an author wrote through), the site whose entries they touch, or those awaiting your review. Each item names the sites its entries belong to.")]
 [HttpEndpoint("GET", "changesets")]
 [OperationExample("Open changesets", """{ "state": "open", "limit": 20 }""")]
 [OperationExample("Still under way (not published or abandoned)", """{ "finished": false }""")]
 [OperationExample("Mine, open", """{ "state": "open", "owner": "me" }""")]
 [OperationExample("Waiting for my review", """{ "awaitingMyReview": true }""")]
 [OperationExample("Mine, written by the admin assistant", """{ "author": "me", "authorClient": "aronia-assistant", "finished": false }""")]
+[OperationExample("Under way in one site", """{ "site": "main", "finished": false }""")]
 [OperationExample("Scheduled, soonest first", """{ "state": "scheduled", "sort": "publishAt", "limit": 5 }""")]
 [OperationExample("The next page", """{ "state": "open", "limit": 20, "after": "639012345678901234_0195f3b01a2b7c3d8e4f5a6b7c8d9e01" }""")]
 [OperationReasons(UsageReason.BadInput)]
@@ -105,8 +106,18 @@ public sealed record ListChangesets : IOperation<ChangesetList>, IValidatableOpe
     /// <summary>The next page: the <c>next</c> of the page before (changesets updated since may move ahead of it).</summary>
     public string? After { get; init; }
 
+    /// <summary>
+    /// Only changesets that touch an entry of this site: a draft, a recorded change or (once published) a version of one.
+    /// Shared entries belong to no site, so a changeset of shared entries alone matches none.
+    /// </summary>
+    public string? Site { get; init; }
+
     public IEnumerable<ProblemError> Validate()
     {
+        if (Site is not null && string.IsNullOrWhiteSpace(Site))
+        {
+            yield return new ProblemError("/site", "badInput", "'site' must be a site's id");
+        }
         if (State is not null && !ChangesetStates.All.Contains(State))
         {
             yield return new ProblemError("/state", "badInput", $"'state' must be one of {string.Join(", ", ChangesetStates.All)}");
@@ -399,6 +410,9 @@ public sealed record ChangesetView : IVersionedResult, ICreatedResult, Entries.I
     /// <summary>Its review: the last request, approvals (and whether they are of the current content), the last rejection, the approval page.</summary>
     public required ChangesetReview Review { get; init; }
 
+    /// <summary>The sites its entries belong to (of its drafts, recorded changes and versions; shared entries belong to none), in site id order.</summary>
+    public IReadOnlyList<string> Sites { get; init; } = [];
+
     /// <summary>A write's notes: <c>leasedBy</c> when changesets.addEntry or removeEntry wrote to a part someone else holds an edit lease on. Empty on reads.</summary>
     public IReadOnlyList<WriteWarning> Warnings { get; init; } = [];
 }
@@ -424,6 +438,9 @@ public sealed record ChangesetSummary(Guid Id, string Title, string Kind, string
 
     /// <summary>Everyone who wrote to it, first writer first.</summary>
     public IReadOnlyList<ChangesetAuthorView> Authors { get; init; } = [];
+
+    /// <summary>The sites its entries belong to (shared entries belong to none), in site id order.</summary>
+    public IReadOnlyList<string> Sites { get; init; } = [];
 }
 
 /// <summary>

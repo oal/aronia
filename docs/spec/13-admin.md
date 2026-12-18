@@ -1362,7 +1362,9 @@ versions, leases and where used).
 ## Changesets
 
 - **The list:** every changeset the actor can see, filtered by state, kind (named, agent, migration, sync), owner and
-  author, with "waiting for my review" computed by the core (`changesets.list`).
+  author, with "waiting for my review" computed by the core (`changesets.list`). The core also filters by the site a
+  changeset touches (`site`) and names each changeset's sites (`sites`, on the list's items and `changesets.get`), so the
+  list can follow the site switcher and a changeset show the sites it spans; shared entries belong to no site.
 - **Create** with a title and description, and **work in** one (the working-in switch).
 - **A changeset's page** is the review page (its diff, validation, review state and history, authors, the approve and
   reject flow with step-up, as built in M8-C; [09](09-security.md#approvals)), plus its entries with add and remove

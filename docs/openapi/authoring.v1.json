@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:094ff039e3f039d42579474b01635d77c8d6474f87955ce701a5b0037233a5ba"
+    "x-aronia-catalog-hash": "sha256:28d4533a8dad27131e2cc93f67e1e7d89f93fb872fc2910925afd5e04bf209bb"
   },
   "servers": [
     {
@@ -158,7 +158,7 @@
       },
       "get": {
         "operationId": "changesets.list",
-        "summary": "List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author (and the client an author wrote through), or those awaiting your review.",
+        "summary": "List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author (and the client an author wrote through), the site whose entries they touch, or those awaiting your review. Each item names the sites its entries belong to.",
         "tags": [
           "changesets"
         ],
@@ -284,6 +284,18 @@
               ]
             },
             "explode": false
+          },
+          {
+            "name": "site",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "explode": false
           }
         ],
         "responses": {
@@ -352,6 +364,13 @@
             "value": {
               "author": "me",
               "authorClient": "aronia-assistant",
+              "finished": false
+            }
+          },
+          {
+            "summary": "Under way in one site",
+            "value": {
+              "site": "main",
               "finished": false
             }
           },
@@ -12124,6 +12143,12 @@
               "approvalPath"
             ]
           },
+          "sites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "warnings": {
             "type": "array",
             "items": {
@@ -12716,6 +12741,12 @@
               "approvalStale",
               "approvalPath"
             ]
+          },
+          "sites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "warnings": {
             "type": "array",
@@ -13316,6 +13347,12 @@
               "approvalPath"
             ]
           },
+          "sites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "warnings": {
             "type": "array",
             "items": {
@@ -13893,6 +13930,12 @@
               "approvalStale",
               "approvalPath"
             ]
+          },
+          "sites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "warnings": {
             "type": "array",
@@ -14964,6 +15007,12 @@
               "approvalPath"
             ]
           },
+          "sites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "warnings": {
             "type": "array",
             "items": {
@@ -15085,6 +15134,12 @@
             "maximum": 200
           },
           "after": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "site": {
             "type": [
               "string",
               "null"
@@ -15214,6 +15269,12 @@
                       "agent",
                       "firstAt"
                     ]
+                  }
+                },
+                "sites": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
                   }
                 }
               },
@@ -15738,6 +15799,12 @@
                   "approvalStale",
                   "approvalPath"
                 ]
+              },
+              "sites": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               },
               "warnings": {
                 "type": "array",
@@ -16400,6 +16467,12 @@
               "approvalPath"
             ]
           },
+          "sites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "warnings": {
             "type": "array",
             "items": {
@@ -16975,6 +17048,12 @@
               "approvalPath"
             ]
           },
+          "sites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "warnings": {
             "type": "array",
             "items": {
@@ -17543,6 +17622,12 @@
               "approvalStale",
               "approvalPath"
             ]
+          },
+          "sites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "warnings": {
             "type": "array",
@@ -18123,6 +18208,12 @@
                   "approvalStale",
                   "approvalPath"
                 ]
+              },
+              "sites": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               },
               "warnings": {
                 "type": "array",
@@ -18709,6 +18800,12 @@
               "approvalPath"
             ]
           },
+          "sites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "warnings": {
             "type": "array",
             "items": {
@@ -19280,6 +19377,12 @@
               "approvalStale",
               "approvalPath"
             ]
+          },
+          "sites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "warnings": {
             "type": "array",

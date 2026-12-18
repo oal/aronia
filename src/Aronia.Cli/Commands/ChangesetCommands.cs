@@ -34,9 +34,10 @@ internal static class ChangesetCommands
         var state = new Option<string?>("--state") { Description = "Only changesets in this state (open, in_review, approved, scheduled, publishing, published, failed, abandoned).", HelpName = "state" };
         var every = new Option<bool>("--all") { Description = "Every changeset, published and abandoned ones too." };
         var limit = new Option<int?>("--limit") { Description = "How many.", HelpName = "n" };
-        var list = new Command("ls", "List the changesets still under way (changesets.list with finished=false): not published or abandoned, most recently updated first. --all lists every one, --state one state.")
+        var inSite = new Option<string?>("--site") { Description = "Only changesets that touch an entry of this site (shared entries belong to none).", HelpName = "site" };
+        var list = new Command("ls", "List the changesets still under way (changesets.list with finished=false): not published or abandoned, most recently updated first. --all lists every one, --state one state, --site those touching one site.")
         {
-            state, every, limit,
+            state, every, limit, inSite,
         };
         list.Aliases.Add("list");
         Verb.Connected(list, context, output, async (parse, connection, ct) =>
@@ -54,6 +55,10 @@ internal static class ChangesetCommands
             if (parse.GetValue(limit) is { } n)
             {
                 input["limit"] = n;
+            }
+            if (parse.GetValue(inSite) is { } siteId)
+            {
+                input["site"] = siteId;
             }
             var result = await Exec.RunAsync(connection, "changesets.list", input, new ExecOptions(), ct).ConfigureAwait(false);
             var current = connection.Target;

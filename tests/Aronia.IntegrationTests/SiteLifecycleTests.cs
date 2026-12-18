@@ -12,7 +12,8 @@ using Aronia.Testing;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// Sites coming and going (docs/spec/04-schema.md#schema-migrations and #removing-a-site).
+/// Sites coming and going (docs/spec/04-schema.md#schema-migrations and #removing-a-site), and changesets listed by the site
+/// they touch (docs/spec/06-api.md#changesets).
 /// </summary>
 public sealed class SiteLifecycleTests
 {
@@ -231,6 +232,7 @@ public sealed class SiteLifecycleTests
             (await host.Query.GetJson($"entries/{author}?site=main")).Expect(HttpStatusCode.OK);
             var kept = await Cs.GetAsync(host, open);
             Assert.Equal([home], kept["entries"]!.AsArray().Select(e => (string?)e!["id"]));
+            Assert.Equal(["main"], JsonAssert.Strings(kept["sites"]));
             Assert.Empty((await Cs.GetAsync(host, scheduled))["entries"]!.AsArray());
 
             // Its tokens are revoked, its grants gone, and webhooks no longer filter on it.
@@ -362,5 +364,39 @@ public sealed class SiteLifecycleTests
         {
             await host.DisposeAsync();
         }
+    }
+
+    [Fact]
+    public async Task Changesets_are_listed_by_the_sites_they_touch_and_name_them()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        var docs = await Cs.CreateAsync(host, "Docs");
+        (await Cs.PatchAsync(host, root, docs, new JsonObject { ["heading"] = "Docs, edited" }, locale: "en")).Expect(HttpStatusCode.OK);
+        var both = await Cs.CreateAsync(host, "Both");
+        (await Cs.PatchAsync(host, root, both, new JsonObject { ["heading"] = "Docs, again" }, locale: "en")).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, home, both, new JsonObject { ["heading"] = "Main, edited" })).Expect(HttpStatusCode.OK);
+        var shared = await Cs.CreateAsync(host, "Shared only");
+        (await Cs.PatchAsync(host, author, shared, new JsonObject { ["name"] = "Kari N." })).Expect(HttpStatusCode.OK);
+
+        async Task<List<string?>> ListAsync(string query) =>
+            [.. (await host.Authoring.GetJson("changesets?" + query)).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Select(i => (string?)i!["id"]).Order(StringComparer.Ordinal)];
+
+        Assert.Equal(new[] { docs, both }.Order(StringComparer.Ordinal), await ListAsync("site=docs"));
+        Assert.Equal([both], await ListAsync("site=main"));
+        Assert.Equal(new[] { docs, both, shared }.Order(StringComparer.Ordinal), await ListAsync("finished=false"));
+        var items = (await host.Authoring.GetJson("changesets")).Json["items"]!.AsArray().ToDictionary(i => (string)i!["id"]!);
+        Assert.Equal(["docs", "main"], JsonAssert.Strings(items[both]!["sites"]));
+        Assert.Equal(["docs"], JsonAssert.Strings(items[docs]!["sites"]));
+        Assert.Empty(items[shared]!["sites"]!.AsArray());
+        Assert.Equal(["docs", "main"], JsonAssert.Strings((await Cs.GetAsync(host, both))["sites"]));
+
+        // Once published, what it leaves (its versions) still names the site.
+        (await host.Authoring.PostJson($"changesets/{docs}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Contains(docs, await ListAsync("site=docs&finished=true"));
+        Assert.Equal(["docs"], JsonAssert.Strings((await Cs.GetAsync(host, docs))["sites"]));
+
+        (await host.Authoring.GetJson("changesets?site=nowhere")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
     }
 }

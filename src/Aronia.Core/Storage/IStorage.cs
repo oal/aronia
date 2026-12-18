@@ -720,6 +720,12 @@ public interface IContentStore
         (DateTimeOffset UpdatedAt, Guid Id)? after = null, ChangesetListFilter? filter = null);
 
     /// <summary>
+    /// The sites the entries of each changeset belong to (those of its drafts, recorded changes and versions), in site
+    /// order per changeset; shared entries belong to none.
+    /// </summary>
+    ValueTask<IReadOnlyList<(Guid Changeset, string Site)>> GetChangesetSitesAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Serialises the first writes of one agent (by owner key) for the rest of the transaction, before anything is
     /// written, so two of them never create its per-client changeset twice or lock in opposite orders.
     /// </summary>
