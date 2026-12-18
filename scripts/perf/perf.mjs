@@ -132,12 +132,14 @@ async function machine(name, index, counting) {
   if (counting) tuning.DOTNET_GCDynamicAdaptationMode = '0';
   /** Starts the host anew on the same data; how long until it was ready, from when its process started. */
   m.start = async () => {
+    // container() removes the host before it; keep what that one logged.
+    if (m.host) m.earlier = (m.earlier ?? '') + m.logs() + '\n--- the host started again ---\n';
     m.host = container(hostName, { cores: p.cores, share, memory: counting ? null : p.host, image, options: ['--user', '0', '-w', '/app'],
       mounts: [`${env.PERF_APP}:/app:ro,z`, `${env.PERF_PROBE}:/probe:ro,z`, `${data}:/data:z`],
       set: { ...settings('/data'), ASPNETCORE_URLS: base, DOTNET_STARTUP_HOOKS: '/probe/Aronia.Perf.Probe.dll', ARONIA_PERF_PROBE_PORT: probePort, ...tuning }, command: ['dotnet', env.PERF_DLL] });
     for (;;) {
       try { await call('GET', '/health/ready', { raw: true }); break; } catch { }
-      if (!inspect(hostName).State.Running) throw new Error(`the host ended at its start: ${m.logs().slice(-600)}`);
+      if (!inspect(hostName).State.Running) throw Object.assign(new Error(`the host ended at its start: ${m.logs().slice(-600)}`), { action: true });
       await sleep(10);
     }
     return Date.now() - m.host.startedAt;
@@ -177,10 +179,12 @@ async function measure(m, into, name, n, one, { before } = {}) {
     const add = (a, b) => { totals.cpu += b.cpu - a.cpu; totals.allocated += b.probe.allocated - a.probe.allocated; if (a.db) { totals.n += b.db.n - a.db.n; totals.dbMs += b.db.ms - a.db.ms; } };
     let from = each ? null : await snapshot(m);
     for (let i = 0; i < n; i++) {
-      const given = each ? await before(i) : undefined;
-      if (each) from = await snapshot(m);
+      const ours = async f => { try { return await f(); } catch (e) { e.action = true; throw e; } };
+      const given = each ? await ours(() => before(i)) : undefined;
+      // What the step before started (search documents, event consumers) belongs to it, not to the call measured.
+      if (each) { await quiet(m); from = await snapshot(m); }
       const began = performance.now();
-      await one(i, given);
+      await ours(() => one(i, given));
       result.ms.push((performance.now() - began));
       if (each) add(from, await snapshot(m));
     }
@@ -312,7 +316,7 @@ const git = (...a) => spawnSync('git', ['-C', root, ...a], { encoding: 'utf8' })
 const dirty = git('status', '--porcelain', '--untracked-files=no', '--', 'src', 'samples', 'Directory.Packages.props') !== '';
 const about = { commit: git('rev-parse', '--short=8', 'HEAD') + (dirty ? '+' : ''), time: new Date().toISOString().slice(0, 16) + 'Z', label: options.save ?? null,
   machine: `${cpus()[0].model.trim()}, ${cpus().length} threads, ${Math.round(totalmem() / 2 ** 30)} GB`, size: project ? `project ${basename(project)}` : options.size, ...(more ? { pages: more } : {}), rounds: +options.rounds, dotnet: env.PERF_DOTNET || null, postgres: env.PERF_POSTGRES || null };
-let failed = false;
+let failed = false, broken = false;
 const written = [];
 for (const name of names) {
   const into = {}, memory = {}, p = profiles[name.replace(/-slow$/, '')];
@@ -332,10 +336,12 @@ for (const name of names) {
       const out = m?.killed();
       failures.push(`${counting ? 'the round for allocations' : `round ${i + 1 - counts}`}, at "${m?.doing ?? 'the start'}": ${out ? `${out} was killed for memory` : e.message.split('\n')[0].slice(0, 600)}`);
       console.log(`  ${p.mayFail ? 'failed' : 'FAILED'}, ${failures.at(-1)}`);
-      if (!p.mayFail) failed = true;
+      // Only a call measured failing, or memory running out, says something about Aronia; anything else is the harness's.
+      if (!out && !e.action) broken = true;
+      else if (!p.mayFail) failed = true;
     }
     clearInterval(m?.watchdog);
-    if (m?.host) writeFileSync(join(work, `host-${name}-${i}.log`), m.logs());
+    if (m?.host) writeFileSync(join(work, `host-${name}-${i}.log`), (m.earlier ?? '') + m.logs());
     if (m?.postgres) writeFileSync(join(work, `postgres-${name}-${i}.log`), m.logs(pgName));
     spawnSync(cli, ['rm', '-f', '-v', hostName, pgName]);
     agent.destroy();
@@ -354,4 +360,4 @@ for (const name of names) {
 writeFileSync(join(work, 'summary.md'), `# What everyday work takes\n\n${row(about)}\n${written.map(r => `\n## ${r.profile}\n\n${table(r)}`).join('\n')}`);
 if (options.save) console.log(`Saved ${save(written).join(', ')}`);
 console.log(`\n${work}`);
-process.exit(failed ? 1 : 0);
+process.exit(broken ? 2 : failed ? 1 : 0);

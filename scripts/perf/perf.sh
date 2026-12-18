@@ -21,8 +21,9 @@
 #
 # Options: --rounds 3, --size small|large, --project <folder>, --save <label>, --only <text> (actions whose name has it; the ones
 # that make the content always run). Environment: PERF_PAGES (5000), PERF_IDLE (seconds watched doing nothing, 10), PERF_PORT
-# (5217; the next two are Postgres' and the probe's), PERF_DOTNET ("DOTNET_GCConserveMemory=9 ..." for the host),
-# PERF_POSTGRES ("jit=off shared_buffers=32MB"), PERF_IMAGE,
+# (5217; the next two are Postgres' and the probe's), PERF_DOTNET (none; settings for the host, as in
+# "DOTNET_GCConserveMemory=9 DOTNET_GCgen0size=..."), PERF_POSTGRES (none; as in "jit=off shared_buffers=32MB"),
+# PERF_CONNECTIONS (the profile's; the host's Postgres pool), PERF_IMAGE,
 # PERF_SKIP_BUILD=1 reuses the published host and CLI, PERF_KEEP=1 keeps the databases.
 #
 # Needs podman (or docker), Node and Linux's cgroup v2. Results in artifacts/perf/<time>/ (a JSON file per profile, summary.md, the
@@ -55,7 +56,12 @@ cleanup() {
   local status=$?
   trap - EXIT INT TERM
   set +e
-  [[ -n "$NODE_PID" ]] && kill "$NODE_PID" 2>/dev/null && wait "$NODE_PID" 2>/dev/null
+  if [[ -n "$NODE_PID" ]]; then
+    # Its children too (a podman run, the CLI), or one of them can start a container after the removal below.
+    pkill -TERM -P "$NODE_PID" 2>/dev/null
+    kill "$NODE_PID" 2>/dev/null && wait "$NODE_PID" 2>/dev/null
+    sleep 1
+  fi
   "$PERF_CONTAINER_CLI" rm -f -v "$PERF_CONTAINER-host" "$PERF_CONTAINER-pg" >/dev/null 2>&1
   [[ "${PERF_KEEP:-0}" == 1 ]] || rm -rf "$PERF_WORK"/data-*
   exit $status
