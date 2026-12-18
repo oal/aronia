@@ -234,6 +234,48 @@ public sealed class SyncTests : IDisposable
         Assert.Null(await Routes.EntryAtAsync(target, "/admin"));
     }
 
+    /// <summary>
+    /// A page the target can't take (its address is the target's own page) is set aside with every page the source made
+    /// under it: they are removed from the sync changeset from the bottom up, so removing a page created there never finds
+    /// one still under it (#204), and they don't block later pulls.
+    /// </summary>
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task A_page_set_aside_takes_the_pages_created_under_it_along(int levels)
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        await WaitForFeedAsync(source, items => Shows(items, root));
+        await using var target = await TargetAsync(source);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+
+        // The target has a /news of its own; the source makes another, with pages under it.
+        var localNews = await Routes.PageAsync(target, "news", root);
+        var pages = new List<string> { await Routes.PageAsync(source, "news", root) };
+        for (var i = 1; i < levels; i++)
+        {
+            pages.Add(await Routes.PageAsync(source, $"level{i}", pages[^1]));
+        }
+        var about = await Routes.PageAsync(source, "about", root);
+        await WaitForFeedAsync(source, items => pages.All(p => Shows(items, p)) && Shows(items, about), await CursorAsync(target));
+
+        var steps = await PullAsync(target);
+        Assert.True((string?)steps[^1]["step"] == "published", string.Join("\n", steps.Select(s => s.ToJsonString())));
+        var reported = steps.SelectMany(s => s["conflicts"]!.AsArray()).ToDictionary(c => (string)c!["entry"]!, c => (string)c!["reason"]!);
+        Assert.Equal(pages.Order(), reported.Keys.Order());
+        Assert.All(reported.Values, reason => Assert.Equal("invalid", reason));
+        foreach (var page in pages)
+        {
+            (await target.Authoring.GetJson($"entries/{page}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        }
+        Assert.Equal(localNews, await Routes.EntryAtAsync(target, "/news"));
+        Assert.Equal(about, await Routes.EntryAtAsync(target, "/about"));
+        // They don't block later pulls.
+        Assert.Equal("upToDate", (string?)(await PullAsync(target))[^1]["step"]);
+        Assert.Equal("upToDate", (string?)(await PullAsync(target))[^1]["step"]);
+    }
+
     [Fact]
     public async Task Entries_the_target_changed_are_conflicts_until_theirs_and_scrub_replaces_personal_data()
     {

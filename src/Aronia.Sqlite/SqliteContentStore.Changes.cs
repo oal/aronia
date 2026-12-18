@@ -95,7 +95,15 @@ internal sealed partial class SqliteContentStore
                 OR EXISTS (SELECT 1 FROM draft_places WHERE parent_id = $1 AND entry_id <> $1)
             """, ct, Sql.Uuid(entryId));
 
-    public async ValueTask PurgeUnpublishedEntryAsync(Guid entryId, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<Guid>> GetDraftsUnderAsync(Guid changesetId, Guid entryId, CancellationToken ct) =>
+        await ListAsync("""
+            SELECT entry_id FROM drafts WHERE changeset_id = $1 AND parent_id = $2 AND entry_id <> $2
+            UNION
+            SELECT entry_id FROM draft_places WHERE parent_id = $2 AND entry_id <> $2
+            ORDER BY entry_id
+            """, r => r.GetGuid(0), ct, Sql.Uuid(changesetId), Sql.Uuid(entryId)).ConfigureAwait(false);
+
+    public async ValueTask PurgeUnpublishedEntryAsync(Guid entryId, Guid createdIn, CancellationToken ct)
     {
         TouchFindKeys(entryId);
         foreach (var sql in (string[])
@@ -106,13 +114,16 @@ internal sealed partial class SqliteContentStore
             "DELETE FROM draft_routes WHERE entry_id = $1 OR derived_from = $1",
             "DELETE FROM changes WHERE entry_id = $1",
             "DELETE FROM drafts WHERE entry_id = $1",
+            // What still names it as a parent is from before a move took the page elsewhere (the move change says where it is).
+            "UPDATE drafts SET parent_id = NULL WHERE changeset_id = $2 AND parent_id = $1",
+            "UPDATE versions SET parent_id = NULL WHERE changeset_id = $2 AND parent_id = $1 AND kind = 'checkpoint' AND entry_id <> $1",
             // Never published, so its only versions are its drafts' checkpoints.
             "DELETE FROM versions WHERE entry_id = $1 AND kind = 'checkpoint'",
             "DELETE FROM parts WHERE entry_id = $1",
             "DELETE FROM entries WHERE id = $1",
         ])
         {
-            await WriteAsync(sql, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+            await WriteAsync(sql, ct, Sql.Uuid(entryId), Sql.Uuid(createdIn)).ConfigureAwait(false);
         }
     }
 
@@ -208,6 +219,10 @@ internal sealed partial class SqliteContentStore
     public async ValueTask<IReadOnlyList<RouteRow>> GetRoutesBelowReferenceAsync(Guid anchorEntryId, CancellationToken ct) =>
         await ListAsync($"{RouteSelect} WHERE a.kind = 'anchor' AND a.anchor_entry_id = $1 AND r.kind = 'canonical' ORDER BY r.site_id, r.locale, r.entry_id",
             MapRoute, ct, Sql.Uuid(anchorEntryId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<RouteRow>> GetRoutesBelowMountAsync(string siteId, string key, CancellationToken ct) =>
+        await ListAsync($"{RouteSelect} WHERE a.kind = 'mount' AND a.site_id = $1 AND a.anchor_key = $2 AND r.kind = 'canonical' ORDER BY r.locale, r.entry_id",
+            MapRoute, ct, Sql.Text(siteId), Sql.Text(key)).ConfigureAwait(false);
 
     public async ValueTask<JsonNode?> GetLayerFieldAsync(Guid layerId, Guid entryId, string siteId, string locale, string field, CancellationToken ct) =>
         (await ListAsync(

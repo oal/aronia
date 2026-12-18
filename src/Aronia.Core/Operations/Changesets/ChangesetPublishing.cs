@@ -222,7 +222,9 @@ internal static class ChangesetPublishing
                 // A host per locale keeps the default locale's prefix (none) but puts its pages on the locale's own host name.
                 var hosts = before is not null && before.UrlStrategy != site.UrlStrategy &&
                     (before.UrlStrategy == UrlStrategy.HostPerLocale || site.UrlStrategy == UrlStrategy.HostPerLocale);
-                foreach (var locale in site.Locales.Where(l => before is null || hosts || before.PathPrefix(l) != site.PathPrefix(l)))
+                // A locale the site didn't have gets its addresses with the plan; one whose prefix the default locale's change
+                // moves (to or from none) moves them.
+                foreach (var locale in site.Locales.Where(l => before is null || hosts || !before.Locales.Contains(l) || before.PathPrefix(l) != site.PathPrefix(l)))
                 {
                     prefixes.Add((id, locale));
                 }

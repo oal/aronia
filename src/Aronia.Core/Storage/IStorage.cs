@@ -673,10 +673,20 @@ public interface IContentStore
     ValueTask<bool> IsUnpublishedEntryHeldAsync(Guid entryId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Removes an entry that only ever existed in a changeset, with its parts, drafts, changes, draft documents (and their search documents) and
-    /// reference rows. Only for entries that were never published.
+    /// The entries whose draft in the changeset (or whose drafted place) names the entry as its parent, other than the entry
+    /// itself, in id order: the rows that hold an entry the changeset created from being purged. A move the changeset
+    /// records isn't applied here (changesets.removeEntry's <c>draftedChildren</c> does that).
     /// </summary>
-    ValueTask PurgeUnpublishedEntryAsync(Guid entryId, CancellationToken cancellationToken);
+    ValueTask<IReadOnlyList<Guid>> GetDraftsUnderAsync(Guid changesetId, Guid entryId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Removes an entry that only ever existed in a changeset, with its parts, drafts, changes, draft documents (and their search documents) and
+    /// reference rows. Only for entries that were never published, <paramref name="createdIn"/> the changeset that made it. Other entries' drafts
+    /// and checkpoints in that changeset that still name it as their parent (written
+    /// before a move in the changeset took them elsewhere, which its move change records) are left naming none; whoever purges refuses first while
+    /// pages are still under it (changesets.removeEntry's <c>draftedChildren</c>).
+    /// </summary>
+    ValueTask PurgeUnpublishedEntryAsync(Guid entryId, Guid createdIn, CancellationToken cancellationToken);
 
     // Changesets
 
@@ -860,10 +870,13 @@ public interface IContentStore
     /// </summary>
     ValueTask<bool> LockDraftRoutesAsync(Guid? layerId, CancellationToken cancellationToken);
 
-    /// <summary>A layer's own mount path for a mount key, when the layer moves it.</summary>
+    /// <summary>A layer's own mount path for a mount key, when the layer moves it (empty when the layer has no mount where the published one is).</summary>
     ValueTask<string?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken cancellationToken);
 
-    /// <summary>Sets (or, with a null path, removes) a layer's own mount path for a mount key.</summary>
+    /// <summary>Every layer's own mounts of some mount keys, in every site and locale (an empty path: the layer has none).</summary>
+    ValueTask<IReadOnlyList<DraftRouteRow>> GetLayerMountsAsync(IReadOnlyCollection<string> keys, CancellationToken cancellationToken);
+
+    /// <summary>Sets (or, with a null path, removes) a layer's own mount path for a mount key; an empty path says the layer has no mount there.</summary>
     ValueTask SetLayerMountAsync(Guid layerId, string siteId, string locale, string key, Guid? pageId, string? path, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>Removes the layers' own mounts under any key but these: what a schema plan leaves of mounts it renamed (#191).</summary>
@@ -895,6 +908,9 @@ public interface IContentStore
     /// is, such as a category's), with full paths, the anchor's key and path.
     /// </summary>
     ValueTask<IReadOnlyList<RouteRow>> GetRoutesBelowReferenceAsync(Guid anchorEntryId, CancellationToken cancellationToken);
+
+    /// <summary>The published canonical routes below a site's mount of a key, in every locale, with full paths, the mount's key and path.</summary>
+    ValueTask<IReadOnlyList<RouteRow>> GetRoutesBelowMountAsync(string siteId, string key, CancellationToken cancellationToken);
 
     /// <summary>A field of an entry's draft document in a layer, in a site (or shared) and locale; null when the layer has no live document of it.</summary>
     ValueTask<System.Text.Json.Nodes.JsonNode?> GetLayerFieldAsync(Guid layerId, Guid entryId, string siteId, string locale, string field, CancellationToken cancellationToken);
@@ -1086,6 +1102,13 @@ public interface IQueryStore
     /// from <see cref="FindDraftRouteHoldersAsync"/> first; the query engine combines the two.
     /// </summary>
     ValueTask<RouteMatch?> FindRouteAsync(string siteId, string locale, string path, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The redirects other locales of a site have at a full path, by <see cref="FindRouteAsync"/>'s rules for redirects within
+    /// a locale, the locales in the order given, in one statement: what a path that names one locale may still have from
+    /// another after the site's default locale or URL strategy changed.
+    /// </summary>
+    ValueTask<IReadOnlyList<RouteMatch>> FindRedirectsAsync(string siteId, IReadOnlyList<string> locales, string path, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>
     /// The stack's overlap in a site: entries with documents in more than one of its layers, and pages drafted in one

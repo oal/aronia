@@ -570,6 +570,8 @@ applied manifest and the code's manifest.
 | Change computed values or the title field; for a type without `[Title]`, change which text fields name its entries (add, remove, retire or reorder one, or give it a visibility or a permission) | `alterType` | Projects the type's published and draft documents again | Removing a computed value is breaking |
 | Change a site's URL strategy | `alterSite` | Recomputes every route of the site: its pages, the reference prefixes they hang off and its drafts' routes in every layer. The old paths redirect | Breaking: every URL of the site can move |
 | Change a site's fallback-routing mode or fallback chains | `alterSite` | Recomputes the site's routes (fallback routes appear or go) | Safe |
+| Change a site's default locale (its first) | `alterSite` | As for the URL strategy: the pages of the old default locale move under its prefix, those of the new one out from under theirs, and the old paths redirect. Like every reroute, it is one transaction over the whole site, not a chunked run. A redirect stored in one locale still answers a path that now names another (`resolve` without a locale falls back to it), so manual redirects keep working | Breaking: URLs of two locales move |
+| Add a locale to a site | `alterSite` | Recomputes the site's routes; for an added locale, the documents of every type without variants allowed in the site are projected again first (`rebuildDocuments`), so those entries, a mount's settings among them, are live there at once. One transaction over the site, as above | Safe |
 | Add a visibility group, rename one (`RenamedFrom` on `[VisibilityGroup]`) | `addGroup`, `rename` | A rename rewrites entries' and read tokens' visibility under the new name | Safe |
 | Remove a visibility group | `prune` | Refused while an entry's visibility, a type, a field or a read token names it (the plan lists them; *as built (M20-A)*: entries, through the `groupInUse` check, and a type through the generator); never by dropping the level, so a schema change can't make content more public | Breaking for read tokens and front ends that name it |
 | Add, change or remove a type's `[Visibility]` minimum | `alterType` | Recomputes the type's entries' effective visibility and their subtrees, with the events and cache tags a publish has (the `recomputeVisibility` action) | Narrowing is safe; widening is reported in the plan as the entries it makes readable to more readers, and needs `allowDestructive` |
@@ -715,7 +717,9 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
   below them. Drafts whose visibility follows a changed minimum, or the page above them, whatever their type,
   are projected again after those. Actions over entries work through
   them in batches of 500, the seam where M3's resumable runs split a plan across transactions. The routes are the exception:
-  every type and site the plan reroutes goes in one publish, so only the end state counts. A page may take a path another
+  every type and site the plan reroutes goes in one publish, so only the end state counts. A plan that reroutes also derives
+  again, in every layer with a mount of its own, the routes that mount gives the published pages below it, so a layer that
+  moved a mount before those were kept is repaired. A page may take a path another
   one leaves in the same plan, and two types may swap paths; each old URL redirects to its page unless another page is there
   now. A collision in the end state refuses the plan (`routeTaken`), and so does a page that would be at a
   [reserved address](03-content-model.md#reserved-addresses-m19) (`addressReserved`; a page moved there by a pattern

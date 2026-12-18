@@ -434,7 +434,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 | `refused` | 403 | 3 | `missingPermission`, `missingScope`, `environmentPolicy`, `approvalRequired`, `personRequired`, `stepUpRequired`, `authorCannotApprove` (M8-B2), `serviceClient` (M8-B2), `publishingDisabled`, `destructiveNotAllowed`, `localIdentityNotAllowed`, `ownUser` (M8-A), `lastRoleManager` (M15-B2), `draftLeased` (only when leases are blocking), `outsideChangeset` (M22-B: the admin assistant writing content outside its conversation's changeset, [08](08-agents.md#its-tools)) |
 | `not_found` | 404 | 2 | `entry`, `version`, `changeset`, `route`, `site`, `operation`, `gone`, `singleton`, `run`, `token`, `migration`, `component`, `user` (M8-A), `endpoint` (content the actor can't read is also `not_found`) |
 | `conflict` | 409 | 5 | `revisionMismatch`, `fieldConflict`, `routeTaken`, `entryExists`, `entryInAnotherChangeset` (a plan's create step), `variantExists`, `concurrentChange`, `changesetNotOpen`, `contentChanged`, `approvalStale`, `idempotencyKeyReused`, `singletonExists`, `runFinished`, `userExists` (M8-A), `noRoomBetween`, `turnRunning` (M22-B: the assistant is already answering the person, [08](08-agents.md#one-turn-at-a-time)) |
-| `validation` | 422 | 5 | `fieldInvalid`, `requiredMissing`, `invariantNotPublished`, `requiredRefNotLive`, `notAllowedChild`, `parentNotLive`, `referenced`, `liveChildren`, `notUnique`, `breaksScheduled`, `entryDeleted`, `crossSite`, `addressReserved` (M19-C, [03](03-content-model.md#reserved-addresses-m19)) |
+| `validation` | 422 | 5 | `fieldInvalid`, `requiredMissing`, `invariantNotPublished`, `requiredRefNotLive`, `notAllowedChild`, `parentNotLive`, `referenced`, `liveChildren`, `draftedChildren` (removing a page created in a changeset with pages created under it, [03](03-content-model.md#as-built-m2-b)), `notUnique`, `breaksScheduled`, `entryDeleted`, `crossSite`, `addressReserved` (M19-C, [03](03-content-model.md#reserved-addresses-m19)) |
 | `needs_confirmation` | 428 | 6 | `confirmTokenRequired`, `referencesWillBreak`, `destructiveSteps` |
 | `rate_limited` | 429 | 4 | `tooManyStreams`, `tooManyEmails` (M8-A), `tooManyRequests` (M10-A, [rate limits](#rate-limits)) |
 | `unavailable` | 503 | 4 | `maintenance`, `schemaPending`, `schemaAhead`, `queryTimeout`, `emailUnavailable` (M8-A), `embeddingsUnavailable` (M10-A), `databaseUnavailable`, `lockTableFull` (Postgres had no room for another lock, [02](02-architecture.md#very-many-entries-at-once)), `entriesBusy` (a write waited too long for an operation over very many entries, with `Retry-After`; [02](02-architecture.md#very-many-entries-at-once)), `blobStoreUnavailable` |
@@ -1005,7 +1005,13 @@ with `Cache-Tag` naming the target entry and `r:{site}:{locale}`); a path whose 
 reason `gone`, and a path that never had a route a 404 with reason `route`. In a site's `canonical` fallback mode the
 fallback locale's document is returned with `route.canonical`. `sys.url` and `sys.alternates` come from the routes
 when read (so they follow anchor moves), and so does every reference stub's URL. A mounted page's breadcrumbs are its
-mount page and that page's ancestors.
+mount page and that page's ancestors. On a site whose paths name their locale, a path without `locale` that matches
+nothing in the locale it names is looked up in the site's other locales' redirects (manual, route history and prefix
+redirects only, never their pages), in one statement: a path that belonged to another locale before the site's default
+locale or URL strategy changed still redirects. Only a redirect at a path in the requested path's own locale counts, never
+a prefix redirect at `/` (another locale's old root would catch every miss); when several locales have one, the first in
+the site's order of locales wins. The redirect carries the locale it was found in, and a miss is tagged with every
+locale's `r:{site}:{locale}`.
 
 ### As built (M4-A): the query engine and the REST endpoints
 

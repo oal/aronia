@@ -330,11 +330,20 @@ public static class SchemaPlanner
             }
             if (!previous.Locales.SequenceEqual(site.Locales) || previous.UrlStrategy != site.UrlStrategy)
             {
+                // A page's routes follow the strategy, the default locale (its paths, and every other locale's fallback) and the
+                // locales a page has a route in: a non-localized page has one in each, as does a page served by fallback.
+                var moves = previous.UrlStrategy != site.UrlStrategy || previous.DefaultLocale != site.DefaultLocale;
                 steps.Add(new SchemaStep
                 {
-                    Kind = SchemaStepKind.AlterSite, Site = site.Id, ConsumerSafe = previous.UrlStrategy == site.UrlStrategy,
-                    Description = $"Change site '{site.Id}' (locales {string.Join(", ", site.Locales)}, {site.UrlStrategy})",
-                    Actions = previous.UrlStrategy == site.UrlStrategy ? [] : [new SchemaAction { Kind = SchemaActionKind.RerouteSite, Site = site.Id }],
+                    Kind = SchemaStepKind.AlterSite, Site = site.Id, ConsumerSafe = !moves,
+                    Description = $"Change site '{site.Id}' (locales {string.Join(", ", site.Locales)}, {site.UrlStrategy})" +
+                        (moves ? " (pages move to their new URLs, and the old ones redirect)" : " (its routes are computed again)"),
+                    // An entry without variants is live in every locale of its site (of every site, shared), so a locale added
+                    // gives each of them a document there; its routes are computed from those documents (a mount's settings).
+                    Actions = [.. site.Locales.Except(previous.Locales).Any()
+                        ? code.Types.Where(t => t.CanBeEntry && !t.HasVariants && (t.AllowedSites is null || t.AllowedSites.Contains(site.Id)))
+                            .Select(t => new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = t.Key })
+                        : [], new SchemaAction { Kind = SchemaActionKind.RerouteSite, Site = site.Id }],
                 });
             }
             if (previous.FallbackRouting != site.FallbackRouting)

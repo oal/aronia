@@ -213,6 +213,6 @@ internal static class DraftDiscards
     {
         await EntryLimits.RequireAsync(ctx, entryId, changesetId, [null], ct).ConfigureAwait(false);
         await EditLeases.CheckWriteAsync(ctx, entryId, PartRow.Invariant, changesetId, ct).ConfigureAwait(false);
-        await ctx.Content.PurgeUnpublishedEntryAsync(entryId, ct).ConfigureAwait(false);
+        await ctx.Content.PurgeUnpublishedEntryAsync(entryId, changesetId, ct).ConfigureAwait(false);
     }
 }

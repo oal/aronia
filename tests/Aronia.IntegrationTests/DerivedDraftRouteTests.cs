@@ -315,7 +315,7 @@ public sealed class DerivedDraftRouteTests
     }
 
     /// <summary>How many times the host's database was asked something while <paramref name="act"/> ran (a batch counts once).</summary>
-    private static async Task<long> RoundTripsAsync(AroniaTestHost host, Func<Task> act)
+    internal static async Task<long> RoundTripsAsync(AroniaTestHost host, Func<Task> act)
     {
         var database = new NpgsqlConnectionStringBuilder(host.ConnectionString).Database;
         long count = 0;

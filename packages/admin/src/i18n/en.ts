@@ -88,6 +88,9 @@ export const en = {
   "reason.turnRunning": "The assistant is already answering you",
   "reason.turnRunning.text": "It answers one message at a time, in this tab or another.",
   "reason.turnRunning.hint": "Wait until it is done, or stop it there, then send this again.",
+  "reason.draftedChildren": "Pages are under this page",
+  "reason.draftedChildren.text": "Pages created in this changeset sit under it, so removing it would leave them under nothing.",
+  "reason.draftedChildren.hint": "Remove those pages from the changeset first, or move them under another page.",
 
   // Home
   "home.greeting": "Hello, {name}",
@@ -1092,6 +1095,7 @@ export const en = {
   "csEntries.removeTitle": "Remove {title} from the changeset?",
   "csEntries.removeText": "Its drafts in this changeset are discarded. The shared draft and what is published don't change.",
   "csEntries.removeCreated": "It was created in this changeset, so it is removed entirely.",
+  "csEntries.removeFirst": "Remove {title} first",
   "csEntries.addTitle": "Add an entry to the changeset",
   "csEntries.addHow": "Add {title}",
   "csEntries.alreadyIn": "Already in it",

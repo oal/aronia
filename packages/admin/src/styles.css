@@ -6987,6 +6987,19 @@ a.asset-card:focus-visible {
   color: var(--text-2);
   font-size: var(--text-sm);
 }
+.cs-entry-children {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+.cs-entry-children li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
 .cs-entry-conflict {
   color: var(--warning);
   font-weight: var(--weight-medium);

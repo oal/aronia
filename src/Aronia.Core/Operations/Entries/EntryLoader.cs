@@ -379,6 +379,9 @@ internal static partial class EntryLoader
             placement = new PlacementRow(entry.Id, parent, (string?)move.Payload["sortKey"] ?? "", entry.SiteId ?? "") { TreePath = placement?.TreePath ?? entry.Id.ToString() };
             moved = true;
         }
+        // The create change keeps the parent the page was created under even after a move in the changeset took it
+        // elsewhere, and after that parent was removed from the changeset (changesets.removeEntry clears only the drafts' and
+        // checkpoints' parent_id, which a foreign key holds). It is read only when the changeset records no move.
         else if (layer is { } creating && type.IsTreePage && changes.FirstOrDefault(c => c.ChangesetId == creating && c.Kind == Changesets.ChangeKinds.Create) is { } create &&
                  ((string?)create.Payload["sortKey"] ?? (string?)create.Payload["order"]) is not null)
         {

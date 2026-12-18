@@ -429,7 +429,14 @@ comes due.
 - **Entries created in a changeset** exist only there until it publishes: other layers don't find them, and only drafts
   in the same changeset can reference them. Removing one from its changeset (or abandoning the changeset) removes it:
   abandoning removes every entry created in the changeset, whether or not a `create` change still names it, so no
-  entry is ever left existing only in a published or abandoned changeset (the property suite checks it).
+  entry is ever left existing only in a published or abandoned changeset (the property suite checks it). Removing one
+  with `changesets.removeEntry` is refused while other drafts in the changeset refer to it (`referenced`) or while pages
+  created in the changeset are under it there (`draftedChildren`, naming them in `children` and `errors`): those pages
+  would be left under nothing, so they are removed (or moved under another page) first, never along with it. A page
+  the changeset moved elsewhere no longer counts, though its draft was written under it. The removal takes the placement lock under the
+  page in the changeset first, as a create under it does before it reads its parent, so the two take turns: a create
+  that waited finds its parent gone (`not_found`). Only pages created in the
+  changeset can be under one, since moving an existing page there is refused (`notAllowedChild`).
 - **Structural changes** are recorded with `entries.unpublish`, `entries.delete` and `entries.restore` given a
   `changeset`, and take effect when it publishes (an unpublish with `publishAt` is an expiry). With neither a
   changeset nor `target: "shared"`, the same `IChangesetPolicy` as for draft writes decides: an agent client's
@@ -962,11 +969,18 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   isn't touched). A page has one derived route in a layer, site and locale. Pages a layer drafts (creates, moves or
   edits) below a page take that page's path in the layer as it is now: they are projected again when it stops being
   drafted there (discarded, undone, taken out of the changeset), and when a publish elsewhere moves it or one above it, or
-  makes it live. A layer's routes are what publishing the layer would give. A layer that moves a mount (the
+  makes it live. A layer that moves a mount (the
   singleton's reference, or the mount page's path) records its own `mount` row, so preview (M4) can resolve draft-only
-  paths and pages below a moved mount. The row lasts as long as the layer moves the mount: once the settings, or the
+  paths and pages below a moved mount; the published pages below the published mount that the layer doesn't draft get
+  derived routes below the layer's mount, one per page and locale, written again each time the layer's mount path changes
+  (in a fixed number of round trips: about 50 for 1,000 pages, under 40 ms). A write to a mount's settings holds the layer's
+  draft-routes lock, as a publish of a page below the mount holds every layer's, so neither misses what the other writes
+  (ADR 0022). A layer that clears the reference records a `mount` row without a path: the
+  pages below the mount have no address in that layer, as publishing it would leave them. The row lasts as long as the
+  layer moves or clears the mount: once the settings, or the
   page the mount is at or one above it, aren't drafted there any more (discarded, undone, taken out of the changeset,
-  published), it goes, and the pages the layer drafts below it are projected again under the published mount.
+  published), it goes with the routes derived from it, and the pages the layer drafts below it are projected again under
+  the published mount. In every case a layer's preview shows the addresses publishing the layer would give.
 
 ## Invariants (summary)
 
