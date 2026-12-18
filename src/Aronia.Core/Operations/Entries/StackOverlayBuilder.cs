@@ -28,7 +28,7 @@ namespace Aronia.Operations.Entries;
 /// invalidate; listings, filters and sorting still run in SQL over it.
 /// </remarks>
 internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry registry, OperationCatalog catalog, IChangesetPolicy changesetPolicy, TimeProvider clock,
-    QueryOptions? options = null) : IStackOverlayBuilder
+    IServiceProvider services, QueryOptions? options = null) : IStackOverlayBuilder
 {
     private IStorage Storage => storage;
 
@@ -56,7 +56,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
         var limit = Math.Max(0, options?.OverlayLimit ?? QueryOptions.DefaultOverlayLimit);
         var merged = overlap.Count > limit ? [.. overlap.Take(limit)] : overlap;
         await using var session = await storage.BeginQueryReadAsync(ct).ConfigureAwait(false);
-        var ctx = new OperationContext(catalog.Get(typeof(GetEntry)), Actor.System, dryRun: true, clock, session, registry, changesetPolicy, confirmed: false, view);
+        var ctx = new OperationContext(catalog.Get(typeof(GetEntry)), Actor.System, dryRun: true, clock, session, registry, changesetPolicy, services, confirmed: false, view);
         var run = new Run(this, ctx, naive, site, [.. merged]);
         await run.PrepareAsync(ct).ConfigureAwait(false);
         foreach (var id in merged)
