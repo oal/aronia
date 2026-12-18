@@ -11,6 +11,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Aronia.Core.Tests" />
     <InternalsVisibleTo Include="Aronia.Razor" />
+    <InternalsVisibleTo Include="Aronia.Core" />
   </ItemGroup>
 
   <!-- The generator is packed into this package as an analyzer, with the build props/targets that write the manifest. -->

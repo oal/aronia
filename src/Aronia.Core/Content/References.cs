@@ -109,6 +109,12 @@ public sealed record ExpandOptions(bool DropNotLive, Media.IAssetUrls? Assets = 
 
     /// <summary>The fields whose targets the caller returns as entries, not stubs: their documents are loaded whole. Null for none.</summary>
     public Func<FieldSchema, bool>? Whole { get; init; }
+
+    /// <summary>
+    /// The values (an entry's fields, as passed to <see cref="ReferenceExpander.ExpandAllAsync"/>) whose rich text the caller
+    /// knows holds no internal link and no component: it isn't walked. Null walks every value's.
+    /// </summary>
+    public Func<JsonObject, bool>? PlainRichText { get; init; }
 }
 
 /// <summary>
@@ -145,7 +151,7 @@ public static class ReferenceExpander
         {
             var wanted = new HashSet<Guid>();
             var whole = new HashSet<Guid>();
-            foreach (var (id, all) in targets.SelectMany(t => Unexpanded(schema, t.Set, t.Values, options.Whole)))
+            foreach (var (id, all) in targets.SelectMany(t => Unexpanded(schema, t.Set, t.Values, options.Whole, Plain(options, t.Values))))
             {
                 // An entry a stub named in an earlier round is loaded again when a component needs its fields.
                 if (!known.TryGetValue(id, out var have) || (all && !have.Whole))
@@ -169,7 +175,7 @@ public static class ReferenceExpander
             var changed = false;
             foreach (var (set, values) in targets)
             {
-                changed |= Replace(schema, set, values, known, options);
+                changed |= Replace(schema, set, values, known, options, Plain(options, values));
             }
             if (!changed && wanted.Count == 0)
             {
@@ -179,7 +185,7 @@ public static class ReferenceExpander
     }
 
     /// <summary>The ids of references not yet expanded, and whether the whole entry is needed (a shared component, a field the caller expands).</summary>
-    private static IEnumerable<(Guid Id, bool Whole)> Unexpanded(ContentSchema schema, IFieldSet set, JsonObject values, Func<FieldSchema, bool>? expanded)
+    private static IEnumerable<(Guid Id, bool Whole)> Unexpanded(ContentSchema schema, IFieldSet set, JsonObject values, Func<FieldSchema, bool>? expanded, bool plain)
     {
         foreach (var site in ValueWalker.Fields(schema, set, values))
         {
@@ -198,8 +204,8 @@ public static class ReferenceExpander
                 case FieldKind.Link when site.Value is JsonObject { } link && (string?)link["kind"] == "internal" && IsStored(link["ref"]):
                     yield return (Id(link["ref"]!), whole);
                     break;
-                case FieldKind.RichText when site.Value is JsonObject doc:
-                    foreach (var (node, _) in ValueWalker.RichTextLinks(doc, ""))
+                case FieldKind.RichText when !plain && site.Value is JsonObject doc:
+                    foreach (var node in ValueWalker.RichTextLinkRefs(doc))
                     {
                         if (IsStored(node))
                         {
@@ -231,7 +237,7 @@ public static class ReferenceExpander
     }
 
     /// <summary>Replaces what can be replaced with what is known. Returns whether anything changed.</summary>
-    private static bool Replace(ContentSchema schema, IFieldSet set, JsonObject values, Dictionary<Guid, ReferencedEntry> known, ExpandOptions options)
+    private static bool Replace(ContentSchema schema, IFieldSet set, JsonObject values, Dictionary<Guid, ReferencedEntry> known, ExpandOptions options, bool plain)
     {
         // A shared component waits for a round that loads all its fields: a stub may have named its entry before.
         bool Waits(JsonValue shared) => !known.TryGetValue(Guid.Parse(shared.GetValue<string>()), out var entry) || !entry.Whole;
@@ -286,8 +292,8 @@ public static class ReferenceExpander
                         changed = true;
                     }
                     break;
-                case FieldKind.RichText when site.Value is JsonObject doc:
-                    foreach (var (node, _) in ValueWalker.RichTextLinks(doc, "").ToList())
+                case FieldKind.RichText when !plain && site.Value is JsonObject doc:
+                    foreach (var node in ValueWalker.RichTextLinkRefs(doc))
                     {
                         if (IsStored(node) && known.TryGetValue(Id(node), out var richTarget))
                         {
@@ -378,7 +384,7 @@ public static class ReferenceExpander
                     link.Remove("locale");
                     break;
                 case FieldKind.RichText when site.Value is JsonObject doc:
-                    foreach (var (target, _) in ValueWalker.RichTextLinks(doc, ""))
+                    foreach (var target in ValueWalker.RichTextLinkRefs(doc))
                     {
                         ToId(target);
                     }
@@ -421,6 +427,8 @@ public static class ReferenceExpander
             }
         }
     }
+
+    private static bool Plain(ExpandOptions options, JsonObject values) => options.PlainRichText?.Invoke(values) == true;
 
     private static bool NeedsExpansion(JsonObject item) => !item.ContainsKey("sys");
 

@@ -234,6 +234,25 @@ public sealed class ShelfReadTests : IDisposable
     }
 
     [Fact]
+    public async Task Rich_text_another_locale_lends_has_its_links_and_components_expanded()
+    {
+        // The Norwegian document has no link or component of its own, so on its own it needs no expanding; the body it
+        // borrows from English does.
+        await using var host = await StartAsync(steps: Page("text", "\"mood\": \"calm\", " + Body));
+        await AddNbAsync(host, "home", "hjem", "Hjem");
+        await AddNbAsync(host, "text", "tekst", "Tekst");
+        var rest = (await host.Query.GetJson("sites/shelf/resolve?path=/nb/tekst")).Expect(HttpStatusCode.OK);
+        var body = rest.Json["entry"]!["fields"]!["body"]!["content"]!.AsArray();
+        Assert.Equal("/nb", (string?)body[0]!["content"]![0]!["marks"]![0]!["attrs"]!["ref"]!["sys"]!["url"]);
+        Assert.Equal("Shared", (string?)body[2]!["attrs"]!["fields"]!["text"]);
+
+        var site = await OpenAsync(host, request: new ReadRequest { Locale = "nb" });
+        var page = Assert.IsType<ResolvedPage>(await site.ResolveAsync("/nb/tekst", Ct)).Page;
+        Assert.True(JsonNode.DeepEquals(rest.Json["entry"]!["fields"]!["body"], page.Document["fields"]!["body"]));
+        Assert.Equal("Go ", ((Note)page.Entry).Body!.ToPlainText());
+    }
+
+    [Fact]
     public async Task Fields_fall_back_and_decimals_are_exact()
     {
         await using var host = await StartAsync(steps: Page("priced", "\"mood\": \"calm\", \"summary\": \"In English.\", \"price\": \"12345678901234567.89\""));

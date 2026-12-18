@@ -38,6 +38,9 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         public Selection Selection { get; } = selection;
         public string RequestedLocale { get; } = requestedLocale;
 
+        /// <summary>Whether field fallback put another locale's values in <see cref="Fields"/>: then its own document says nothing of them.</summary>
+        public bool Lent { get; set; }
+
         /// <summary>
         /// The locale the request reads in, for the URLs of what the node references: on a site whose paths name no
         /// locale, a URL is only good on the reading locale's host, even in a fallback locale's document or below it.
@@ -130,7 +133,9 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     expanded.UnionWith(selection.Expanded);
                 }
             }
-            await ExpandAsync([.. group.Select(n => ((IFieldSet)n.Type!, n.Fields))], group.Key.Locale, group.Key.UrlLocale, loaded, expanded).ConfigureAwait(false);
+            // Rich text that can't hold a link or a component isn't walked, so it is never built into nodes here.
+            var plain = new HashSet<JsonObject>(group.Where(n => !n.Lent && HasNothingToExpand(n.Hit.DocumentJson)).Select(n => n.Fields), ReferenceEqualityComparer.Instance);
+            await ExpandAsync([.. group.Select(n => ((IFieldSet)n.Type!, n.Fields))], group.Key.Locale, group.Key.UrlLocale, loaded, expanded, plain).ConfigureAwait(false);
         }
 
         if (scope.View!.IsOlder)
@@ -214,7 +219,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     /// components) are loaded whole, the others as stubs show them.
     /// </summary>
     private async ValueTask ExpandAsync(IReadOnlyList<(IFieldSet Set, JsonObject Values)> targets, string locale, string? urlLocale,
-        Dictionary<(string Locale, Guid Id), ReferencedRow> loaded, HashSet<string>? expanded = null)
+        Dictionary<(string Locale, Guid Id), ReferencedRow> loaded, HashSet<string>? expanded = null, HashSet<JsonObject>? plain = null)
     {
         var chain = Site.FallbackChain(locale);
         await ReferenceExpander.ExpandAllAsync(Schema, targets, async (ids, whole, token) =>
@@ -272,8 +277,17 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         }, new ExpandOptions(DropNotLive: true, scope.AssetUrls ?? engine.AssetUrls)
         {
             RestrictedAssets = scope.RestrictedAssets, Whole = expanded is { Count: > 0 } ? field => expanded.Contains(field.Key) : null,
+            PlainRichText = plain is { Count: > 0 } ? plain.Contains : null,
         }, ct).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Whether a stored document's rich text has nothing for the expander: no internal link (<c>"kind": "internal"</c>) and no
+    /// embedded component (<c>"type": "component"</c>). Both are JSON strings that System.Text.Json and jsonb write without
+    /// escapes, so their absence from the text is exact; a text that only mentions the word costs the walk, nothing more.
+    /// </summary>
+    internal static bool HasNothingToExpand(string json) =>
+        !json.Contains("\"internal\"", StringComparison.Ordinal) && !json.Contains("\"component\"", StringComparison.Ordinal);
 
     /// <summary>
     /// The stubs a reference field shows in a locale, by target; without those not live there or hidden from the reader.
@@ -512,18 +526,19 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         var byKey = docs.Where(d => scope.Reader.Sees(d.Visibility)).ToDictionary(d => (d.EntryId, d.Locale));
         foreach (var node in candidates)
         {
-            var fallbacks = Site.Fallbacks(node.Locale)
-                .Select(l => byKey.TryGetValue((node.Hit.EntryId, l), out var doc) ? node.Type!.Upgrade(JsonNode.Parse(doc.DocumentJson)?["fields"] as JsonObject) : null)
-                .OfType<JsonObject>()
+            // Each lender's document parsed once, in the chain's order.
+            var lenders = Site.Fallbacks(node.Locale)
+                .Select(l => byKey.TryGetValue((node.Hit.EntryId, l), out var doc) ? (Doc: doc, Fields: node.Type!.Upgrade(JsonNode.Parse(doc.DocumentJson)?["fields"] as JsonObject)) : default)
+                .Where(l => l.Fields is not null)
                 .ToList();
             foreach (var field in node.Type!.Variant.Fields.Where(f => !f.Required && IsEmpty(node.Fields[f.Key])))
             {
-                var lender = Site.Fallbacks(node.Locale).Select(l => byKey.TryGetValue((node.Hit.EntryId, l), out var doc) ? doc : null).OfType<DocumentHit>()
-                    .FirstOrDefault(d => !IsEmpty(node.Type!.Upgrade(JsonNode.Parse(d.DocumentJson)?["fields"] as JsonObject)[field.Key]));
-                if (fallbacks.Select(f => f[field.Key]).FirstOrDefault(v => !IsEmpty(v)) is { } value)
+                var lender = lenders.FirstOrDefault(l => !IsEmpty(l.Fields[field.Key]));
+                if (lender.Fields is not null)
                 {
-                    node.Fields[field.Key] = value.DeepClone();
-                    if (lender is not null && lender.Visibility != Reader.PublicVisibility)
+                    node.Fields[field.Key] = lender.Fields[field.Key]!.DeepClone();
+                    node.Lent = true;
+                    if (lender.Doc.Visibility != Reader.PublicVisibility)
                     {
                         Restricted = true;
                     }
