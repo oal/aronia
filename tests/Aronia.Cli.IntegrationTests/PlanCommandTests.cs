@@ -69,7 +69,10 @@ public sealed class PlanCommandTests
         // Nothing drifted: the dry run is the answer, with no question and no second run.
         var changesets = await host.ExecuteAsync(new Operations.Changesets.ListChangesets { Limit = 100 });
         cli.Input = "";
+        cli.Requests.Clear();
         var again = (await cli.RunAsync("seed")).Ok();
+        // One call: the dry run.
+        Assert.Equal(["POST /api/authoring/v1/plans/apply (dry run)"], cli.Requests.Where(r => r.Contains("plans/apply", StringComparison.Ordinal)));
         Assert.DoesNotContain("Go ahead?", again.Error, StringComparison.Ordinal);
         Assert.Contains("plans.apply: nothing to change.", again.Error, StringComparison.Ordinal);
         Assert.Contains("changeset (none)", again.Out, StringComparison.Ordinal);

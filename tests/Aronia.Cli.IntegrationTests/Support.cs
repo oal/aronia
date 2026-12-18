@@ -118,6 +118,9 @@ internal sealed class CliSession : IDisposable
     /// <summary>Whether the CLI runs as if a person were at a terminal: text output, and questions read from <see cref="Input"/>.</summary>
     public bool Interactive { get; set; }
 
+    /// <summary>Every request the CLI sent, as method and path with its query, marked when it is a dry run.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<string> Requests { get; } = new();
+
     /// <summary>The browser the CLI opens for a browser sign-in (null: the CLI's own, which tests never want).</summary>
     public Func<string, bool> Browser { get; set; } = _ => false;
 
@@ -160,7 +163,7 @@ internal sealed class CliSession : IDisposable
         IsInteractive = Interactive,
         In = new StringReader(Input),
         WorkingDirectory = WorkingDirectory,
-        CreateHttpHandler = _host.CreateHandler,
+        CreateHttpHandler = () => new RecordingHandler(_host.CreateHandler(), Requests),
         GetEnvironmentVariable = name => Variables.GetValueOrDefault(name),
         ProcessPath = "/usr/local/bin/aronia",
         Delay = Delay,
@@ -217,3 +220,14 @@ public static partial class SampleModuleOperations;
 [JsonSerializable(typeof(WordCount))]
 [JsonSerializable(typeof(WordCountResult))]
 public sealed partial class SampleModuleJsonContext : JsonSerializerContext;
+
+/// <summary>Records each request's method, path and whether it is a dry run before sending it on.</summary>
+internal sealed class RecordingHandler(HttpMessageHandler inner, System.Collections.Concurrent.ConcurrentQueue<string> requests) : DelegatingHandler(inner)
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var dry = request.Headers.TryGetValues("Aronia-Dry-Run", out var values) && values.Contains("true") ? " (dry run)" : "";
+        requests.Enqueue($"{request.Method} {request.RequestUri?.PathAndQuery}{dry}");
+        return base.SendAsync(request, cancellationToken);
+    }
+}
