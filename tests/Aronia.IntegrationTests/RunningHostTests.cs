@@ -21,12 +21,12 @@ namespace Aronia.IntegrationTests;
 /// </summary>
 public sealed class RunningHostTests
 {
-    private const string Skip = "A second host is a second process on the database, which SQLite storage refuses.";
+    internal const string Skip = "A second host is a second process on the database, which SQLite storage refuses.";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>The test model, or the version of it a test starts its next host with.</summary>
-    private sealed class Versioned : IContentModel
+    internal sealed class Versioned : IContentModel
     {
         private static readonly AsyncLocal<ContentModel?> Next = new();
 
@@ -60,11 +60,11 @@ public sealed class RunningHostTests
         public Task HandleAsync(EventHandlerContext context, LoggedEvent e, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
-    private static JsonArray Fields(JsonObject manifest, string type) => SchemaPlanTests.Type(manifest, type)["fields"]!.AsArray();
+    internal static JsonArray Fields(JsonObject manifest, string type) => SchemaPlanTests.Type(manifest, type)["fields"]!.AsArray();
 
-    private static JsonObject Field(JsonObject manifest, string type, string key) => (JsonObject)Fields(manifest, type).Single(f => (string?)f!["key"] == key)!;
+    internal static JsonObject Field(JsonObject manifest, string type, string key) => (JsonObject)Fields(manifest, type).Single(f => (string?)f!["key"] == key)!;
 
-    private static void Rename(JsonObject manifest, string type, string from, string to)
+    internal static void Rename(JsonObject manifest, string type, string from, string to)
     {
         var field = Field(manifest, type, from);
         field["key"] = to;
@@ -82,9 +82,9 @@ public sealed class RunningHostTests
 
     private static void Admit(JsonObject manifest, string type, string key, string name) => Field(manifest, type, key)["visibility"] = new JsonArray(name);
 
-    private static Task FollowAsync(AroniaTestHost host) => host.Services.GetRequiredService<SchemaFollower>().FollowAsync(Ct);
+    internal static Task FollowAsync(AroniaTestHost host) => host.Services.GetRequiredService<SchemaFollower>().FollowAsync(Ct);
 
-    private static async Task<HttpStatusCode> HealthAsync(AroniaTestHost host, string check)
+    internal static async Task<HttpStatusCode> HealthAsync(AroniaTestHost host, string check)
     {
         using var client = new HttpClient(host.CreateHandler()) { BaseAddress = new Uri("http://localhost") };
         return (await client.GetAsync(new Uri($"/health/{check}", UriKind.Relative), Ct)).StatusCode;

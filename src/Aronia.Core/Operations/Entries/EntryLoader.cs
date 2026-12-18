@@ -603,7 +603,7 @@ internal static class EntryLoader
         List<string>? withheld = null;
         foreach (var field in type.Fields)
         {
-            if (field.Manifest.PersonalData && fields[field.Key] is not null)
+            if (field.PersonalData && fields[field.Key] is not null)
             {
                 fields.Remove(field.Key);
                 (withheld ??= []).Add(field.Key);
@@ -631,7 +631,7 @@ internal static class EntryLoader
                 ? view with { Sys = view.Sys with { Conflicts = WithholdMarkers(read, markers) } }
                 : result;
         }
-        if (result is not EntryWriteResult write || schema.FindType(write.Entry.Type) is not { } type || !type.Fields.Any(f => f.Manifest.PersonalData))
+        if (result is not EntryWriteResult write || schema.FindType(write.Entry.Type) is not { } type || !type.HoldsPersonalData)
         {
             return result;
         }
@@ -675,7 +675,7 @@ internal static class EntryLoader
     }
 
     /// <summary>Whether a path (a list's <c>#order</c> included) is of a personal-data field.</summary>
-    private static bool IsPersonal(ContentTypeSchema type, string path) => type.FindField(EntryWrites.TopField(path.Split('#')[0]))?.Manifest.PersonalData == true;
+    private static bool IsPersonal(ContentTypeSchema type, string path) => type.IsPersonal(EntryWrites.TopField(path.Split('#')[0]));
 
     /// <summary>
     /// An entry's title (<c>sys.title</c>, and every summary's): its title field's text, or for a type without a

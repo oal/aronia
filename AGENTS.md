@@ -442,6 +442,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `QueryEngine.CheckHidden`; `FieldVisibilityTests` and `GraphQLProperties` (which fails on a hidden value in either
   answer) are the checks. `FieldSchema.Visibility` is the rule reads use: on a host running an older model than the applied one,
   `ContentSchema.Follow` joins the applied model's to it (on a copy, below); a schema plan compares `DeclaredVisibility` (and `DeclaredTitleFields`).
+  It joins `[RequiresPermission]` and `[PersonalData]` the same way: ask `FieldSchema.MissingPermission`/`RequiredPermissions` and `PersonalData` (`ContentTypeSchema.IsPersonal`
+  for a stored key), never `Manifest`'s, which only a plan compares; a new rule about who reads or changes a value is joined in `FieldSchema.FollowRules` (`OlderHostFieldRuleTests`).
   What only the applied model knows is left out by `DocumentShaper` (`PublishedReads.DropUnknown`, and `HideFields` for an unknown
   type). `OlderSiteHostTests` and `OlderModelTests` hold it. A new field kind or index that holds values must leave fields with a visibility out of search.
 - The applied model while a host runs ([02](docs/spec/02-architecture.md#hosts-on-an-older-model)): `SchemaFollower` (`Hosting/`, driven by `SchemaFollowService` on every host

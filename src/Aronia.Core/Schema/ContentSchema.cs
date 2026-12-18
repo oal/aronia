@@ -66,9 +66,44 @@ public sealed class FieldSchema
     /// <summary>The visibility this manifest declares, whatever model the database has applied: what a schema plan compares.</summary>
     internal Content.VisibilityRule? DeclaredVisibility { get; }
 
-    /// <summary>Takes in who reads the field in the applied model: the visibilities of the fields there that hold its values.</summary>
-    internal void FollowVisibility(IEnumerable<Content.VisibilityRule> applied) =>
-        Visibility = applied.Aggregate(DeclaredVisibility, (rule, other) => rule?.And(other) ?? other);
+    /// <summary>
+    /// The permissions changing the field needs, all of them (<c>[RequiresPermission]</c>): the one the manifest declares, and
+    /// on a host running an older model than the applied one, also the one the applied model asks for.
+    /// </summary>
+    public IReadOnlyList<string> RequiredPermissions { get; private set; }
+
+    /// <summary>The first of the <see cref="RequiredPermissions"/> an actor doesn't have; null when they may change the field.</summary>
+    public string? MissingPermission(Operations.Actor actor) => RequiredPermissions.FirstOrDefault(p => !actor.HasPermission(p));
+
+    /// <summary>
+    /// Whether the field holds personal data (<c>[PersonalData]</c>): by this manifest, or, on a host running an older model
+    /// than the applied one, by either.
+    /// </summary>
+    public bool PersonalData { get; private set; }
+
+    /// <summary>What scrubbing puts in a personal value's place, when declared: the applied model's, else this manifest's.</summary>
+    public string? PersonalDataPlaceholder { get; private set; }
+
+    /// <summary>Takes in the applied model's rules for the field: those of the <paramref name="applied"/> fields, which hold its values.</summary>
+    private void FollowRules(IReadOnlyList<FieldSchema> applied)
+    {
+        Visibility = applied.Select(f => f.DeclaredVisibility).OfType<Content.VisibilityRule>().Aggregate(DeclaredVisibility, (rule, other) => rule?.And(other) ?? other);
+        RequiredPermissions = [.. applied.Select(f => f.Manifest.RequiresPermission).Prepend(Manifest.RequiresPermission).OfType<string>().Distinct(StringComparer.Ordinal)];
+        PersonalData = Manifest.PersonalData || applied.Any(f => f.Manifest.PersonalData);
+        PersonalDataPlaceholder = applied.Select(f => f.Manifest.PersonalDataPlaceholder).FirstOrDefault(p => p is not null) ?? Manifest.PersonalDataPlaceholder;
+    }
+
+    /// <summary>
+    /// Takes in the applied model's rules for each of <paramref name="fields"/>. A field there holds values this model's field
+    /// reads when either has the other's key, now or earlier.
+    /// </summary>
+    internal static void FollowRules(IEnumerable<FieldSchema> fields, IReadOnlyList<FieldSchema>? applied)
+    {
+        foreach (var field in fields)
+        {
+            field.FollowRules([.. (applied ?? []).Where(f => f.Key == field.Key || f.EarlierKeys.Contains(field.Key) || field.EarlierKeys.Contains(f.Key))]);
+        }
+    }
 
     /// <summary>
     /// Whether a Query API reader gets the field: every reader when it has no visibility; never with <c>nobody</c> (a
@@ -92,6 +127,9 @@ public sealed class FieldSchema
         Owner = owner;
         DeclaredVisibility = field.Visibility is { Count: > 0 } names ? Content.VisibilityRule.Of(names) : null;
         Visibility = DeclaredVisibility;
+        RequiredPermissions = field.RequiresPermission is { } permission ? [permission] : [];
+        PersonalData = field.PersonalData;
+        PersonalDataPlaceholder = field.PersonalDataPlaceholder;
         Kind = field.Kind switch
         {
             "text" => FieldKind.Text,
@@ -609,32 +647,34 @@ public sealed class ContentTypeSchema : IFieldSet
     /// in the type's order; none for an asset type (an asset without a title goes by its file's name). The title is the first of them with a value that isn't blank (<c>EntryLoader.Title</c>); the
     /// admin's <c>titleOf</c> applies the same rule, and tests/fixtures/titles holds both to it.
     /// </summary>
-    public IReadOnlyList<string> TitleFields => _titleFields ??= TitleFieldsBy(f => f.Visibility);
+    public IReadOnlyList<string> TitleFields => _titleFields ??= TitleFieldsBy(f => f.Visibility is null && f.RequiredPermissions.Count == 0);
 
     private IReadOnlyList<string>? _titleFields;
 
     /// <summary>The <see cref="TitleFields"/> by what this manifest declares, whatever model the database has applied: what a schema plan compares.</summary>
-    internal IReadOnlyList<string> DeclaredTitleFields => TitleFieldsBy(f => f.DeclaredVisibility);
+    internal IReadOnlyList<string> DeclaredTitleFields => TitleFieldsBy(f => f.DeclaredVisibility is null && f.Manifest.RequiresPermission is null);
 
-    private IReadOnlyList<string> TitleFieldsBy(Func<FieldSchema, Content.VisibilityRule?> visibility) => TitleField is { } title
+    private IReadOnlyList<string> TitleFieldsBy(Func<FieldSchema, bool> everyReaderGets) => TitleField is { } title
         ? [title]
         : Manifest.AssetKind is not null ? []
-        : [.. Fields.Where(f => f.Kind == FieldKind.Text && !f.Manifest.Retired && visibility(f) is null && f.Manifest.RequiresPermission is null).Select(f => f.Key)];
+        : [.. Fields.Where(f => f.Kind == FieldKind.Text && !f.Manifest.Retired && everyReaderGets(f)).Select(f => f.Key)];
 
-    /// <summary>
-    /// Takes in who reads each field (and computed value) in the applied model's type. A field there holds values this
-    /// model's field reads when either has the other's key, now or earlier. Null: the applied model has no such type.
-    /// </summary>
-    internal void FollowVisibility(ContentTypeSchema? applied)
+    /// <summary>Takes in the rules of the applied model's type for each field (and computed value). Null: the applied model has no such type.</summary>
+    internal void FollowRules(ContentTypeSchema? applied)
     {
-        foreach (var field in Fields.Concat(Computed))
-        {
-            field.FollowVisibility((applied?.Fields ?? [])
-                .Where(f => f.Key == field.Key || f.EarlierKeys.Contains(field.Key) || field.EarlierKeys.Contains(f.Key))
-                .Select(f => f.DeclaredVisibility).OfType<Content.VisibilityRule>());
-        }
+        FieldSchema.FollowRules(Fields.Concat(Computed), applied?.Fields);
         _titleFields = null;
+        _newerPersonalKeys = [.. (applied?.Fields ?? []).Where(f => f.Manifest.PersonalData).SelectMany(f => f.ReadKeys).Where(k => FindField(k) is null)];
     }
+
+    /// <summary>Keys of the applied model's personal-data fields that this model has no field for.</summary>
+    private HashSet<string> _newerPersonalKeys = [];
+
+    /// <summary>Whether the type has a field with personal data, one only the applied model knows included.</summary>
+    public bool HoldsPersonalData => _newerPersonalKeys.Count > 0 || Fields.Any(f => f.PersonalData);
+
+    /// <summary>Whether <paramref name="key"/> is of a field with personal data, one only the applied model knows included.</summary>
+    public bool IsPersonal(string key) => FindField(key)?.PersonalData ?? _newerPersonalKeys.Contains(key);
 
     public IReadOnlyList<FieldSchema> Fields { get; }
 
@@ -895,8 +935,9 @@ public sealed class ContentSchema
 
     /// <summary>
     /// Reads by the applied model too, on a host whose own is older: values the newer model stores under a renamed field's
-    /// new key read as this one's field (an entry type's and a component type's, of any kind), and a reader gets a field
-    /// when both models admit them. <paramref name="since"/> is the plan from this model to the applied one. Once, on a copy
+    /// new key read as this one's field (an entry type's and a component type's, of any kind), and a field's rules
+    /// are both models': a reader gets it when both admit them, changing it takes the permission of each, and it is personal
+    /// data when either says so. <paramref name="since"/> is the plan from this model to the applied one. Once, on a copy
     /// (<see cref="With"/>): a host that follows one newer model after another makes a new one each time.
     /// </summary>
     internal void Follow(ContentSchema applied, SchemaPlan since)
@@ -906,10 +947,16 @@ public sealed class ContentSchema
         {
             newer[(rename.Type!, rename.From!)] = rename.Field!;
         }
-        // Visibility first, then the keys a field is read from.
+        _applied = applied;
+        // The fields' rules first, then the keys a field is read from.
         foreach (var type in Types)
         {
-            type.FollowVisibility(applied.FindTypeOrAlias(type.Key));
+            type.FollowRules(applied.FindTypeOrAlias(type.Key));
+        }
+        foreach (var obj in Objects)
+        {
+            // Also where no plan step says so: a permission on a field of an object inside another object has none.
+            FieldSchema.FollowRules(obj.Fields, applied.Objects.FirstOrDefault(o => o.Name == obj.Name)?.Fields);
         }
         foreach (var type in Types)
         {
@@ -919,6 +966,15 @@ public sealed class ContentSchema
             }
         }
     }
+
+    private ContentSchema? _applied;
+
+    /// <summary>
+    /// The minimum visibility of entries of a type, by its key: of one only the applied model has, that model's. (Where the
+    /// models differ on a type both have, the stored visibility is the applied one's, and a host on the older one publishes nothing.)
+    /// </summary>
+    public Content.VisibilityRule MinimumVisibilityOf(string type) =>
+        (FindType(type) ?? _applied?.FindType(type))?.MinimumVisibility ?? Content.VisibilityRule.Public;
 
     private static IReadOnlyList<string> Earlier(FieldSchema field, Dictionary<string, string>? renames, Func<string, bool> free)
     {

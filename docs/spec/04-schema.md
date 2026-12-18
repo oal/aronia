@@ -668,7 +668,8 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
     or not, and a listing of every type has it with empty `fields`. A field goes to the readers **both** models admit
     ([09](09-security.md#visibility-m20)), matched by key or through a rename; one that only the applied model restricts
     counts as a field with a visibility here too (`where`, `sort` and counts, search, caching; the site's own queries by it are
-    `schemaAhead`). The Authoring API still
+    `schemaAhead`). A field's permission and whether it is personal data are both models' too
+    ([02](02-architecture.md#hosts-on-an-older-model)). The Authoring API still
     shows the nested values it doesn't know, as writes carry them through. This ends when the replica's own model is the
     applied one, and is worked out anew when the applied model changes again.
   - A type rename isn't expand-compatible: applying it moves stored entries to the new key, which the older code
