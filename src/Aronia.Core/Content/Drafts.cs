@@ -265,13 +265,20 @@ public static partial class Drafts
     /// patch made (a component's field in a list ops rebuilt) is reported with that one, which compares its value before
     /// with its value after both.
     /// </summary>
-    public static PatchOutcome Apply(JsonObject snapshot, IReadOnlyList<PreparedChange> prepared)
+    public static PatchOutcome Apply(JsonObject snapshot, IReadOnlyList<PreparedChange> prepared) => Apply(snapshot, prepared, copyUnchanged: true);
+
+    /// <summary>
+    /// <see cref="Apply(JsonObject, IReadOnlyList{PreparedChange})"/>; without <paramref name="copyUnchanged"/>, a patch that
+    /// changes nothing returns <paramref name="snapshot"/> itself as its snapshot rather than a copy (the caller's to give).
+    /// </summary>
+    internal static PatchOutcome Apply(JsonObject snapshot, IReadOnlyList<PreparedChange> prepared, bool copyUnchanged)
     {
-        var result = (JsonObject)snapshot.DeepClone();
+        // The copy is made when the first change applies: until then the snapshot is what it would hold.
+        JsonObject? result = null;
         var applied = new List<(PreparedChange Change, JsonNode? Before, string? Component)>();
         foreach (var change in prepared)
         {
-            var container = Navigate(result, change.Segments, out var leaf, out var component);
+            var container = Navigate(result ?? snapshot, change.Segments, out var leaf, out var component);
             JsonNode? before;
             if (leaf.Key is { } key)
             {
@@ -281,6 +288,12 @@ public static partial class Drafts
                 if (JsonNode.DeepEquals(before, change.Value))
                 {
                     continue;
+                }
+                if (result is null)
+                {
+                    result = (JsonObject)snapshot.DeepClone();
+                    list = (JsonArray)Navigate(result, change.Segments, out _, out _)!;
+                    before = list[index];
                 }
                 list[index] = change.Value?.DeepClone();
             }
@@ -292,9 +305,19 @@ public static partial class Drafts
                 {
                     continue;
                 }
+                if (result is null)
+                {
+                    result = (JsonObject)snapshot.DeepClone();
+                    obj = (JsonObject)Navigate(result, change.Segments, out _, out _)!;
+                    before = obj[leaf.Field!];
+                }
                 obj[leaf.Field!] = change.Value?.DeepClone();
             }
             applied.Add((change, before, component));
+        }
+        if (result is null)
+        {
+            return new PatchOutcome(copyUnchanged ? (JsonObject)snapshot.DeepClone() : snapshot, [], []);
         }
 
         var changes = new List<FieldChange>();

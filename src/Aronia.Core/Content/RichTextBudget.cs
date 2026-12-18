@@ -131,9 +131,10 @@ public sealed class RichTextBudget
                         if (node["content"] is JsonArray content)
                         {
                             nodes += content.Count;
-                            foreach (var child in content)
+                            // By index: a foreach over a JsonArray boxes its enumerator, once for every node with content.
+                            for (var i = 0; i < content.Count; i++)
                             {
-                                if (child is JsonObject childNode)
+                                if (content[i] is JsonObject childNode)
                                 {
                                     document.Push(childNode);
                                 }

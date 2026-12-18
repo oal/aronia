@@ -43,6 +43,51 @@ public sealed class RichTextFixtureTests
         RichTextValidator.Validate("body", result.Document, "", null, (node, _) => (JsonObject)node.DeepClone());
     }
 
+    /// <summary>The validator's pointers, written only for problems and links, say where in nested content each one is.</summary>
+    [Theory]
+    [InlineData("""{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"a","marks":[{"type":"bold"},{"type":"bold"}]}]}]}]}""", "/fields/body/content/1/content/0/content/0/content/0/marks/1")]
+    [InlineData("""{"type":"paragraph","content":[{"type":"text","text":"a"},{"type":"text","text":"b","marks":[{"type":"link","attrs":{"kind":"external","href":"https://example.com","rel":"x"}}]}]}""", "/fields/body/content/1/content/1/marks/0/attrs/rel")]
+    [InlineData("""{"type":"paragraph","content":[{"type":"text","text":"a\u0000"}]}""", "/fields/body/content/1/content/0/text")]
+    [InlineData("""{"type":"heading","attrs":{"level":2,"colour":"red"},"content":[]}""", "/fields/body/content/1/attrs/colour")]
+    [InlineData("""{"type":"blockquote","content":[{"type":"paragraph","content":[{"type":"text","text":"a","extra":1}]}]}""", "/fields/body/content/1/content/0/content/0/extra")]
+    public void Points_at_the_node_a_problem_is_in(string block, string pointer)
+    {
+        var doc = JsonNode.Parse($$"""{"type":"doc","attrs":{"schemaVersion":1},"content":[{"type":"paragraph","content":[{"type":"text","text":"first"}]},{{block}}]}""")!;
+        var ex = Assert.Throws<ProblemException>(() => RichTextValidator.Validate("body", doc));
+        Assert.Equal(pointer, ex.Problem.Errors![0].Pointer);
+    }
+
+    /// <summary>An internal link is reported with the pointer to its <c>ref</c>.</summary>
+    [Fact]
+    public void Reports_an_internal_link_at_its_ref()
+    {
+        var doc = JsonNode.Parse("""{"type":"doc","attrs":{"schemaVersion":1},"content":[{"type":"paragraph","content":[{"type":"text","text":"a"},{"type":"text","text":"b","marks":[{"type":"bold"},{"type":"link","attrs":{"kind":"internal","ref":"0195f3a2-0000-7000-8000-000000000001"}}]}]}]}""")!;
+        var links = new List<string>();
+        RichTextValidator.Validate("body", doc, "/fields/body", (node, at) => links.Add($"{at} {node["id"]}"));
+        Assert.Equal(["/fields/body/content/0/content/1/marks/1/attrs/ref 0195f3a2-0000-7000-8000-000000000001"], links);
+    }
+
+    /// <summary>
+    /// A document a write made itself (Markdown's conversion) is validated in place: the same document, and the same
+    /// internal links at the same pointers, as validating a copy of it.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(MarkdownCases))]
+    public void Validates_a_converted_document_in_place_as_a_copy(string name)
+    {
+        var fixture = Load("markdown", name);
+        var converted = Markdown.ToRichText((string)fixture["markdown"]!, keys: Keys(fixture)).Document;
+        var copiedLinks = new List<string>();
+        var copied = RichTextValidator.Validate("body", converted, "/fields/body", (node, at) => copiedLinks.Add($"{at} {node.ToJsonString()}"),
+            (node, at) => (JsonObject)node.DeepClone(), new RichTextBudget(RichTextValidator.DefaultMaxNodes));
+        var inPlaceLinks = new List<string>();
+        var inPlace = RichTextValidator.Validate("body", converted, "/fields/body", (node, at) => inPlaceLinks.Add($"{at} {node.ToJsonString()}"),
+            (node, at) => (JsonObject)node.DeepClone(), new RichTextBudget(RichTextValidator.DefaultMaxNodes), copy: false);
+        Assert.Same(converted, inPlace);
+        Assert.Equal(copied.ToJsonString(), inPlace.ToJsonString());
+        Assert.Equal(copiedLinks, inPlaceLinks);
+    }
+
     /// <summary>
     /// <see cref="MarkdownWriter"/> is <c>toMarkdown</c>: a round-trip fixture's document is written as its Markdown
     /// (internal links as <c>aronia:</c> refs), and what it writes for any fixture reads back as the same document.
