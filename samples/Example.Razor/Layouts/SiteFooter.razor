@@ -1,11 +1,11 @@
-@* What the company is, and the `footer` menu: an item with items of its own is a column under its label; the rest share one. *@
+@* What the company (or its help centre) is, and the `footer` menu: an item with items of its own is a column under its label; the rest share one. *@
 @inherits SiteComponent
 
 <footer class="site-footer">
     <div class="wrap footer-inner">
         <div class="footer-brand">
             <Wordmark />
-            <p>@Request.Words().FooterAbout</p>
+            <p>@(Request.IsHelp() ? Request.Words().HelpAbout : Request.Words().FooterAbout)</p>
         </div>
         @if (_menu.Count > 0)
         {

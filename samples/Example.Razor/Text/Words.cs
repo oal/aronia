@@ -27,6 +27,8 @@ public sealed record Words
     public required string Guide { get; init; }
     public required string Opinion { get; init; }
     public required string FooterAbout { get; init; }
+    public required string HelpName { get; init; }
+    public required string HelpAbout { get; init; }
     public required string FooterDemo { get; init; }
     public required string FooterNav { get; init; }
     public required string NotFoundTitle { get; init; }
@@ -70,6 +72,8 @@ public sealed record Words
         Guide = "Guide",
         Opinion = "Opinion",
         FooterAbout = "Clothing and equipment for hiking, trail running and camping, designed by the fjord.",
+        HelpName = "Help",
+        HelpAbout = "Guides to washing, mending and using Halvard gear, from the people who make it.",
         FooterDemo = "Halvard Outdoor is a made-up company. This site shows what Aronia, an open-source CMS, can do.",
         FooterNav = "Footer",
         NotFoundTitle = "Page not found",
@@ -100,6 +104,8 @@ public sealed record Words
         Guide = "Veiledning",
         Opinion = "Mening",
         FooterAbout = "Klær og utstyr for fotturer, terrengløp og telting, tegnet ved fjorden.",
+        HelpName = "Hjelp",
+        HelpAbout = "Veiledninger til vask, reparasjon og bruk av utstyret fra Halvard, fra dem som lager det.",
         FooterDemo = "Halvard Outdoor er et oppdiktet firma. Nettstedet viser hva Aronia, et CMS med åpen kildekode, kan gjøre.",
         FooterNav = "Bunntekst",
         NotFoundTitle = "Fant ikke siden",
@@ -117,6 +123,12 @@ public static class WordsOfRequest
 {
     /// <summary>The site's words in the request's locale.</summary>
     public static Words Words(this SiteRequest request) => Text.Words.Of(request.Locale);
+
+    /// <summary>Whether the request is for the help centre (the docs site) rather than the shop's own site.</summary>
+    public static bool IsHelp(this SiteRequest request) => request.Site.Scope.Site.Id == "docs";
+
+    /// <summary>Whether the request's site has the journal (articles are allowed in the main site only).</summary>
+    public static bool HasJournal(this SiteRequest request) => request.Site.Scope.Site.Id == "main";
 
     /// <summary>The front page's path in a locale: the default locale's has no prefix.</summary>
     public static string HomeOf(this SiteRequest request, string locale) => locale == request.Site.Scope.Site.DefaultLocale ? "/" : "/" + locale;

@@ -47,7 +47,7 @@ describe("menus", () => {
   });
 
   it("render the main menu in the header and the footer menu's groups as columns, in the page's language", () => {
-    const chrome = { main: menuLinks([item("help", "Hjelp", external("https://help.example.com/"))]), footer: menuLinks(footer), journal: null };
+    const chrome = { site: "main" as const, main: menuLinks([item("help", "Hjelp", external("https://help.example.com/"))]), footer: menuLinks(footer), journal: null };
     const header = renderToStaticMarkup(<SiteHeader chrome={chrome} locale="nb" path="/nb" alternates={{}} />);
     expect(header).toContain('<nav class="main-nav" aria-label="Hovedmeny"><ul><li><a href="https://help.example.com/">Hjelp</a></li></ul></nav>');
     const html = renderToStaticMarkup(<SiteFooter chrome={chrome} locale="nb" />);
@@ -58,13 +58,22 @@ describe("menus", () => {
     expect(html).not.toContain("Kladd");
   });
 
+  it("name the help centre in its wordmark and footer, and the shop on the main site", () => {
+    const docs = renderToStaticMarkup(<SiteHeader chrome={{ site: "docs", main: [], footer: [], journal: null }} locale="nb" path="/nb" alternates={{}} />);
+    expect(docs).toContain('<span class="wordmark-sub">Hjelp</span>');
+    expect(renderToStaticMarkup(<SiteFooter chrome={{ site: "docs", main: [], footer: [], journal: null }} locale="en" />)).toContain("Guides to washing, mending");
+    expect(renderToStaticMarkup(<SiteHeader chrome={{ site: "main", main: [], footer: [], journal: null }} locale="en" path="/" alternates={{}} />)).toContain(
+      '<span class="wordmark-sub">Outdoor</span>',
+    );
+  });
+
   it("render a main menu item without a link but with children as a disclosure holding its links", () => {
     const main = menuLinks([
       item("journal", "Journal", internal("j", "/journal")),
       item("about", "About", null, [item("team", "Team", internal("t", "/about/team")), item("draft", "Draft", internal("d", null))]),
       item("empty", "Empty", null, [item("gone", "Gone", internal("g", null))]),
     ]);
-    const header = renderToStaticMarkup(<SiteHeader chrome={{ main, footer: [], journal: null }} locale="en" path="/about/team" alternates={{}} />);
+    const header = renderToStaticMarkup(<SiteHeader chrome={{ site: "main", main, footer: [], journal: null }} locale="en" path="/about/team" alternates={{}} />);
     expect(header).toContain(
       '<li class="main-nav-group"><details><summary>About</summary><ul><li><a href="/about/team" aria-current="page">Team</a></li></ul></details></li>',
     );
