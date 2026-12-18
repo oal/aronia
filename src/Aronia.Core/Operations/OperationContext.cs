@@ -134,6 +134,9 @@ public sealed class OperationContext
     /// <summary>The host's job queue (the executor sets it), which <see cref="Jobs"/> joins to the operation's transaction.</summary>
     internal Jobs.JobQueue? JobQueue { get; init; }
 
+    /// <summary>What the operation's <see cref="IOperationPreparer"/> did before this transaction opened; null without one.</summary>
+    internal object? Prepared { get; init; }
+
     private Jobs.IJobQueue? _jobs;
 
     /// <summary>

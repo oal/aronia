@@ -742,14 +742,13 @@ Subcommands: `files`, `pull`, `push`.
 
 ## `aronia sync files`
 
-Fetch every file that still falls through to a sync source into this environment's (--env) blob store now, with sync.fetchFiles, page by page: what a site moved by sync does before its old host stops. Lists what failed and how many are left; run it again to retry them.
+Fetch every file that still falls through to a sync source into this environment's (--env) blob store now, with sync.fetchFiles, page by page: what a site moved by sync does before its old host stops. Lists what failed and how many are left from every source; run it again to retry them.
 
 | Option | Description |
 |---|---|
 | `--from` `<env>` | Only files from this source (its name in the host's Aronia:Sync:Sources); every source's when left out. |
-| `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
-| `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
-| `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
+| `--dry-run` | Fetch nothing: list what would be fetched and what is here already. |
+| `--limit` `<n>` | Files per call (1 to 100, default 100); every page is fetched either way. |
 
 ## `aronia sync pull`
 

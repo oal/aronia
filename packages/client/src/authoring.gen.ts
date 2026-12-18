@@ -5451,6 +5451,7 @@ export interface SyncChangesResult {
       height: number | null;
       duration: number | null;
       name: string | null;
+      access?: string | null;
     })[] | null;
     visibility?: (string[])[] | null;
     firstPublishedAt?: string | null;
@@ -5542,6 +5543,7 @@ export interface SyncPushInput {
         height: number | null;
         duration: number | null;
         name: string | null;
+        access?: string | null;
       })[] | null;
       visibility?: (string[])[] | null;
       firstPublishedAt?: string | null;

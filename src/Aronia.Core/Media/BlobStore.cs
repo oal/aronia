@@ -48,6 +48,12 @@ public enum BlobFetch
 
     /// <summary>The source couldn't be reached, cut the answer off or took longer than <c>Aronia:Sync:Timeout</c>.</summary>
     Unreachable,
+
+    /// <summary>
+    /// The file is restricted at the source (members-only, M20) and the source refused this host's token the signed URL for
+    /// it: the source's <c>Token</c> can't read its change feed (<c>sync.changes</c>).
+    /// </summary>
+    Refused,
 }
 
 /// <summary>

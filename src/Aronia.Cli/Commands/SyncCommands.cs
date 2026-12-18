@@ -135,22 +135,26 @@ internal static class SyncCommands
     private static Command Files(CliContext context, Func<CliOutput> output)
     {
         var from = new Option<string>("--from") { Description = "Only files from this source (its name in the host's Aronia:Sync:Sources); every source's when left out.", HelpName = "env" };
+        // No --idempotency-key: each page is a call of its own (with its own after), and running the verb again is the retry.
+        var dryRun = new Option<bool>("--dry-run") { Description = "Fetch nothing: list what would be fetched and what is here already." };
+        var limit = new Option<int?>("--limit") { Description = "Files per call (1 to 100, default 100); every page is fetched either way.", HelpName = "n" };
         var command = new Command("files",
-            "Fetch every file that still falls through to a sync source into this environment's (--env) blob store now, with sync.fetchFiles, page by page: what a site moved by sync does before its old host stops. Lists what failed and how many are left; run it again to retry them.")
+            "Fetch every file that still falls through to a sync source into this environment's (--env) blob store now, with sync.fetchFiles, page by page: what a site moved by sync does before its old host stops. Lists what failed and how many are left from every source; run it again to retry them.")
         {
             from,
+            dryRun,
+            limit,
         };
-        var write = Common.WriteOptions.Add(command);
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
-            var options = write.From(parse);
+            var options = new ExecOptions(parse.GetValue(dryRun));
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
             var failed = new JsonArray();
             string? after = null;
             JsonObject? last = null;
             for (var step = 0; step < MaxSteps; step++)
             {
-                var input = new JsonObject { ["limit"] = 100 };
+                var input = new JsonObject { ["limit"] = parse.GetValue(limit) ?? 100 };
                 if (parse.GetValue(from) is { } source)
                 {
                     input["source"] = source;
@@ -171,7 +175,7 @@ internal static class SyncCommands
                 }
                 var previous = after;
                 after = (string?)last["next"];
-                // A page that doesn't move on (an idempotency key answers with the first page again) ends the loop.
+                // A page that doesn't move on ends the loop, whatever it says.
                 if ((bool?)last["more"] != true || after == previous)
                 {
                     break;
@@ -182,6 +186,7 @@ internal static class SyncCommands
                 ["fetched"] = counts.GetValueOrDefault("fetched"),
                 ["present"] = counts.GetValueOrDefault("present"),
                 ["wouldFetch"] = counts.GetValueOrDefault("wouldFetch"),
+                ["removed"] = counts.GetValueOrDefault("removed"),
                 ["failed"] = failed,
                 ["left"] = (long?)last?["left"] ?? 0,
             };

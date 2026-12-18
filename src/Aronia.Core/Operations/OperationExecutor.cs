@@ -321,6 +321,12 @@ public sealed partial class OperationExecutor(
             call.Confirm = row;
         }
 
+        if (!isRead && Preparer(operation.Name) is { } preparer)
+        {
+            // Before the transaction, and once: a retry below runs the handler again on what it prepared.
+            call.Prepared = await preparer.PrepareAsync(input, new PreparationContext(options.Actor, options.DryRun, storage, clock), cancellationToken).ConfigureAwait(false);
+        }
+
         // Deadlocks and serialization failures roll the transaction back; the operation runs again from the start,
         // with a short randomised backoff (docs/spec/05-storage.md#transactions-and-concurrency).
         var busy = new EntriesBusy(logger, storage, (services.GetService(typeof(StorageOptions)) as StorageOptions)?.EntriesWait ?? TimeSpan.FromSeconds(30));
@@ -382,7 +388,16 @@ public sealed partial class OperationExecutor(
 
         /// <summary>The turn the next attempt waits for every entry's lock in (<see cref="IStorage.WaitForEntriesAsync"/>).</summary>
         public EntriesTurn? Turn { get; set; }
+
+        /// <summary>What the operation's <see cref="IOperationPreparer"/> did before the transaction.</summary>
+        public object? Prepared { get; set; }
     }
+
+    private Dictionary<string, IOperationPreparer>? _preparers;
+
+    private IOperationPreparer? Preparer(string operation) =>
+        (_preparers ??= ((services.GetService(typeof(IEnumerable<IOperationPreparer>)) as IEnumerable<IOperationPreparer>) ?? [])
+            .ToDictionary(p => p.Operation, StringComparer.Ordinal)).GetValueOrDefault(operation);
 
     private async Task<OperationOutcome> RunOnceAsync(Call call, CancellationToken cancellationToken)
     {
@@ -410,6 +425,7 @@ public sealed partial class OperationExecutor(
             Approvals = Approvals,
             Access = services.GetService(typeof(Access.AccessOptions)) as Access.AccessOptions ?? new(),
             JobQueue = services.GetService(typeof(Jobs.JobQueue)) as Jobs.JobQueue,
+            Prepared = call.Prepared,
         };
         try
         {

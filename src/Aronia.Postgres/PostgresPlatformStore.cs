@@ -47,14 +47,23 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         await ExecuteAsync("UPDATE blobs SET last_uploaded_at = $3 WHERE sha256 = $1 AND storage_key = $2", ct, Sql.Text(sha256), Sql.Text(storageKey), Sql.Time(at))
             .ConfigureAwait(false) == 1;
 
-    private const string FallsThrough = "metadata ? 'fallthrough' AND ($1::text IS NULL OR metadata -> 'fallthrough' ->> 'source' = $1)";
+    // Referenced as the collector decides it (Referenced), but only by the asset the sync recorded the blob for: its versions
+    // and drafts, by the entry's index.
+    private const string FallsThrough = """
+        b.metadata ? 'fallthrough' AND ($1::text IS NULL OR b.metadata -> 'fallthrough' ->> 'source' = $1)
+        AND (EXISTS (SELECT 1 FROM versions v WHERE v.entry_id = (b.metadata -> 'fallthrough' ->> 'asset')::uuid
+                     AND jsonb_path_exists(v.data, 'lax $.**.sha256 ? (@ == $h)', jsonb_build_object('h', b.sha256)))
+             OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = (b.metadata -> 'fallthrough' ->> 'asset')::uuid
+                        AND (jsonb_path_exists(d.data, 'lax $.**.sha256 ? (@ == $h)', jsonb_build_object('h', b.sha256))
+                             OR jsonb_path_exists(d.conflicts, 'lax $.**.sha256 ? (@ == $h)', jsonb_build_object('h', b.sha256)))))
+        """;
 
     public async ValueTask<IReadOnlyList<BlobRow>> ListFallthroughBlobsAsync(string? source, string after, int limit, CancellationToken ct) =>
-        await ListAsync($"SELECT {BlobColumns} FROM blobs WHERE {FallsThrough} AND sha256 > $2 ORDER BY sha256 LIMIT $3",
+        await ListAsync($"SELECT {BlobColumns} FROM blobs b WHERE {FallsThrough} AND b.sha256 > $2 ORDER BY b.sha256 LIMIT $3",
             MapBlob, ct, Sql.Text(source), Sql.Text(after), Sql.Int(limit)).ConfigureAwait(false);
 
-    public async ValueTask<long> CountFallthroughBlobsAsync(string? source, CancellationToken ct) =>
-        (await ListAsync($"SELECT count(*) FROM blobs WHERE {FallsThrough}", r => r.GetInt64(0), ct, Sql.Text(source)).ConfigureAwait(false))[0];
+    public async ValueTask<long> CountFallthroughBlobsAsync(CancellationToken ct) =>
+        (await ListAsync($"SELECT count(*) FROM blobs b WHERE {FallsThrough}", r => r.GetInt64(0), ct, Sql.Text(null)).ConfigureAwait(false))[0];
 
     public async ValueTask<bool> ForgetFallthroughAsync(string sha256, string storageKey, CancellationToken ct) =>
         await ExecuteAsync("UPDATE blobs SET metadata = metadata - 'fallthrough' WHERE sha256 = $1 AND storage_key = $2 AND metadata ? 'fallthrough'", ct,
