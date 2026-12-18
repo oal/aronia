@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Problems;
@@ -85,6 +86,45 @@ public static class RichTextValidator
     /// </summary>
     private static (string? Deep, long Nodes) Measure(JsonObject doc, string basePath, long maxNodes)
     {
+        // Pointers are written only when a node is too deep: the walk again, in the same order, with them.
+        var (deep, nodes) = Count(doc, maxNodes);
+        return deep ? MeasureWithPointers(doc, basePath, maxNodes) : (null, nodes);
+    }
+
+    /// <summary><see cref="Measure"/> without pointers: whether a node is deeper than <see cref="MaxDepth"/>, and the nodes up to where the walk stopped.</summary>
+    private static (bool Deep, long Nodes) Count(JsonObject doc, long maxNodes)
+    {
+        var pending = new Stack<(JsonObject Node, int Depth)>();
+        pending.Push((doc, 1));
+        long nodes = 1;
+        while (pending.Count > 0)
+        {
+            var (node, depth) = pending.Pop();
+            if (depth > MaxDepth)
+            {
+                return (true, nodes);
+            }
+            if (node["content"] is JsonArray content)
+            {
+                nodes += content.Count;
+                if (nodes > maxNodes)
+                {
+                    return (false, nodes);
+                }
+                for (var i = content.Count - 1; i >= 0; i--)
+                {
+                    if (content[i] is JsonObject child)
+                    {
+                        pending.Push((child, depth + 1));
+                    }
+                }
+            }
+        }
+        return (false, nodes);
+    }
+
+    private static (string? Deep, long Nodes) MeasureWithPointers(JsonObject doc, string basePath, long maxNodes)
+    {
         var pending = new Stack<(JsonObject Node, string Path, int Depth)>();
         pending.Push((doc, basePath, 1));
         long nodes = 1;
@@ -147,7 +187,15 @@ public static class RichTextValidator
     /// is <c>fieldInvalid</c> at <paramref name="basePath"/>, found before the document is copied.
     /// </summary>
     public static JsonNode Validate(string fieldKey, JsonNode value, string basePath, Action<JsonObject, string>? internalLink, Func<JsonObject, string, JsonObject>? component,
-        RichTextBudget budget)
+        RichTextBudget budget) => Validate(fieldKey, value, basePath, internalLink, component, budget, copy: true);
+
+    /// <summary>
+    /// <see cref="Validate(string, JsonNode, string, Action{JsonObject, string}?, Func{JsonObject, string, JsonObject}?, RichTextBudget)"/>;
+    /// without <paramref name="copy"/>, <paramref name="value"/> is the caller's to give (a document it just made, such as
+    /// Markdown's conversion) and is normalised in place and returned rather than copied.
+    /// </summary>
+    internal static JsonNode Validate(string fieldKey, JsonNode value, string basePath, Action<JsonObject, string>? internalLink, Func<JsonObject, string, JsonObject>? component,
+        RichTextBudget budget, bool copy)
     {
         if (value is not JsonObject original)
         {
@@ -166,7 +214,7 @@ public static class RichTextValidator
                 [new ProblemError(deep, "fieldInvalid", $"'{fieldKey}' nests nodes deeper than {MaxDepth} levels")]);
         }
         budget.Take(fieldKey, basePath, nodes);
-        var doc = (JsonObject)original.DeepClone();
+        var doc = copy ? (JsonObject)original.DeepClone() : original;
         if (doc.ContainsKey("$markdown"))
         {
             throw Invalid(fieldKey, basePath, "takes Markdown only as { \"$markdown\": \"…\" } with nothing beside it; otherwise send the ProseMirror-shaped document");
@@ -175,7 +223,8 @@ public static class RichTextValidator
         {
             throw Invalid(fieldKey, basePath + "/type", "must have \"type\": \"doc\" at the top");
         }
-        CheckKeys(fieldKey, basePath, doc, ["type", "attrs", "content"]);
+        var at = new Pointer(basePath);
+        CheckKeys(fieldKey, at, doc, DocKeys);
         if (doc["attrs"] is not JsonObject attrs || attrs.Count != 1 || attrs["schemaVersion"] is not JsonValue version ||
             version.GetValueKind() != JsonValueKind.Number || FieldValues.AsDouble(version) != Aronia.RichText.SchemaVersion)
         {
@@ -195,8 +244,8 @@ public static class RichTextValidator
                 }
             }
         }
-        CheckContent(fieldKey, basePath, doc, "block*", isDoc: true, internalLink);
-        if (FindNul(doc, basePath) is { } nulPath)
+        CheckContent(fieldKey, at, doc, "block*", isDoc: true, internalLink);
+        if (HasNul(doc) && FindNul(doc, basePath) is { } nulPath)
         {
             throw Invalid(fieldKey, nulPath, "can't contain the NUL character (U+0000)");
         }
@@ -216,6 +265,43 @@ public static class RichTextValidator
         {
             return doc;
         }
+        bool Allowed(JsonNode? node)
+        {
+            if (node is not JsonObject obj)
+            {
+                return true;
+            }
+            if ((string?)obj["type"] is { } type && type != "doc" && !ImpliedNodes.Contains(type) && !allow.Nodes.Contains(type))
+            {
+                return false;
+            }
+            if (obj["marks"] is JsonArray marks)
+            {
+                foreach (var item in marks)
+                {
+                    if ((string?)item?["type"] is { } mark && !allow.Marks.Contains(mark))
+                    {
+                        return false;
+                    }
+                }
+            }
+            if (obj["content"] is JsonArray content)
+            {
+                foreach (var item in content)
+                {
+                    if (!Allowed(item))
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+        if (Allowed(doc))
+        {
+            return doc;
+        }
+        // Something isn't allowed: the same walk with pointers finds it.
         void Walk(JsonNode? node, string path)
         {
             if (node is not JsonObject obj)
@@ -248,6 +334,36 @@ public static class RichTextValidator
         return doc;
     }
 
+    /// <summary>Whether a string anywhere in <paramref name="node"/> holds U+0000 (<see cref="FindNul"/> then says where).</summary>
+    private static bool HasNul(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject obj:
+                foreach (var (_, value) in obj)
+                {
+                    if (HasNul(value))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            case JsonArray array:
+                foreach (var item in array)
+                {
+                    if (HasNul(item))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            case JsonValue value when value.GetValueKind() == JsonValueKind.String:
+                return value.GetValue<string>().Contains('\0', StringComparison.Ordinal);
+            default:
+                return false;
+        }
+    }
+
     /// <summary>The pointer to the first string holding U+0000, which Postgres can't store in jsonb.</summary>
     private static string? FindNul(JsonNode? node, string path) => node switch
     {
@@ -257,11 +373,11 @@ public static class RichTextValidator
         _ => null,
     };
 
-    private static void CheckNode(string fieldKey, string path, JsonNode? node, string expected, Action<JsonObject, string>? internalLink, bool topLevel = false)
+    private static void CheckNode(string fieldKey, Pointer path, JsonNode? node, string expected, Action<JsonObject, string>? internalLink, bool topLevel = false)
     {
         if (node is not JsonObject obj || obj["type"] is not JsonValue typeValue || typeValue.GetValueKind() != JsonValueKind.String)
         {
-            throw Invalid(fieldKey, path, "must be a node object with a string \"type\"");
+            throw Invalid(fieldKey, path.ToString(), "must be a node object with a string \"type\"");
         }
         var type = typeValue.GetValue<string>();
         if (type == "component")
@@ -271,11 +387,11 @@ public static class RichTextValidator
                 // Normalised by the caller before the document's content was checked.
                 return;
             }
-            throw Invalid(fieldKey, path, "has an embedded component inside another node; components go at the top level of the document");
+            throw Invalid(fieldKey, path.ToString(), "has an embedded component inside another node; components go at the top level of the document");
         }
         if (!Nodes.TryGetValue(type, out var rule))
         {
-            throw Invalid(fieldKey, path, $"contains the node type '{type}', which the rich-text schema doesn't allow");
+            throw Invalid(fieldKey, path.ToString(), $"contains the node type '{type}', which the rich-text schema doesn't allow");
         }
 
         var allowed = expected switch
@@ -290,12 +406,12 @@ public static class RichTextValidator
         };
         if (!allowed)
         {
-            throw Invalid(fieldKey, path, $"has a '{type}' node where {Describe(expected)} is expected");
+            throw Invalid(fieldKey, path.ToString(), $"has a '{type}' node where {Describe(expected)} is expected");
         }
 
         if (type == "text")
         {
-            CheckKeys(fieldKey, path, obj, ["type", "text", "marks"]);
+            CheckKeys(fieldKey, path, obj, TextKeys);
             // Stega marks (07) brought along from the preview pane are dropped, never stored (the node is the copy's).
             if (obj["text"] is JsonValue marked && marked.GetValueKind() == JsonValueKind.String && marked.GetValue<string>() is var raw &&
                 raw.Contains(Stega.Delimiter, StringComparison.Ordinal))
@@ -304,13 +420,13 @@ public static class RichTextValidator
             }
             if (obj["text"] is not JsonValue text || text.GetValueKind() != JsonValueKind.String || text.GetValue<string>().Length == 0)
             {
-                throw Invalid(fieldKey, path + "/text", "has a text node without text (text nodes must not be empty)");
+                throw Invalid(fieldKey, path.With("/text"), "has a text node without text (text nodes must not be empty)");
             }
             CheckMarks(fieldKey, path, obj["marks"], allowMarks: expected != "text", internalLink);
             return;
         }
 
-        CheckKeys(fieldKey, path, obj, rule.Content is null ? ["type", "attrs"] : ["type", "attrs", "content"]);
+        CheckKeys(fieldKey, path, obj, rule.Content is null ? LeafKeys : DocKeys);
         CheckAttrs(fieldKey, path, type, obj["attrs"], rule.Attrs);
         if (rule.Content is not null)
         {
@@ -318,7 +434,7 @@ public static class RichTextValidator
         }
     }
 
-    private static void CheckContent(string fieldKey, string path, JsonObject node, string contentRule, bool isDoc, Action<JsonObject, string>? internalLink)
+    private static void CheckContent(string fieldKey, Pointer path, JsonObject node, string contentRule, bool isDoc, Action<JsonObject, string>? internalLink)
     {
         var expected = contentRule.TrimEnd('*', '+');
         var atLeastOne = contentRule.EndsWith('+');
@@ -327,27 +443,31 @@ public static class RichTextValidator
         {
             if (atLeastOne)
             {
-                throw Invalid(fieldKey, path + "/content", $"needs at least one {Describe(expected)}");
+                throw Invalid(fieldKey, path.With("/content"), $"needs at least one {Describe(expected)}");
             }
             if (isDoc)
             {
-                throw Invalid(fieldKey, path + "/content", "must have a \"content\" list (empty for an empty document)");
+                throw Invalid(fieldKey, path.With("/content"), "must have a \"content\" list (empty for an empty document)");
             }
             return;
         }
         if (content is not JsonArray items)
         {
-            throw Invalid(fieldKey, path + "/content", "must be a list of nodes");
+            throw Invalid(fieldKey, path.With("/content"), "must be a list of nodes");
         }
         DropMarkOnlyText(items);
         if (atLeastOne && items.Count == 0)
         {
-            throw Invalid(fieldKey, path + "/content", $"needs at least one {Describe(expected)}");
+            throw Invalid(fieldKey, path.With("/content"), $"needs at least one {Describe(expected)}");
         }
+        path.Push("content");
         for (var i = 0; i < items.Count; i++)
         {
-            CheckNode(fieldKey, $"{path}/content/{i}", items[i], expected, internalLink, topLevel: isDoc);
+            path.Push(i);
+            CheckNode(fieldKey, path, items[i], expected, internalLink, topLevel: isDoc);
+            path.Pop();
         }
+        path.Pop();
     }
 
     /// <summary>
@@ -389,42 +509,42 @@ public static class RichTextValidator
         return (ma is null && mb is null) || (ma is not null && mb is not null && JsonNode.DeepEquals(ma, mb));
     }
 
-    private static void CheckAttrs(string fieldKey, string path, string type, JsonNode? attrs, IReadOnlyDictionary<string, AttrRule> rules)
+    private static void CheckAttrs(string fieldKey, Pointer path, string type, JsonNode? attrs, IReadOnlyDictionary<string, AttrRule> rules)
     {
         if (attrs is null)
         {
             var missing = rules.FirstOrDefault(r => r.Value.Required);
             if (missing.Key is not null)
             {
-                throw Invalid(fieldKey, path + "/attrs", $"has a '{type}' node without the required attribute '{missing.Key}'");
+                throw Invalid(fieldKey, path.With("/attrs"), $"has a '{type}' node without the required attribute '{missing.Key}'");
             }
             return;
         }
         if (attrs is not JsonObject obj)
         {
-            throw Invalid(fieldKey, path + "/attrs", "must be an object");
+            throw Invalid(fieldKey, path.With("/attrs"), "must be an object");
         }
         foreach (var (key, value) in obj)
         {
             if (!rules.TryGetValue(key, out var rule))
             {
-                throw Invalid(fieldKey, $"{path}/attrs/{key}", $"has the attribute '{key}' on a '{type}' node, which the rich-text schema doesn't allow");
+                throw Invalid(fieldKey, path.With($"/attrs/{key}"), $"has the attribute '{key}' on a '{type}' node, which the rich-text schema doesn't allow");
             }
             if (!rule.IsValid(value))
             {
-                throw Invalid(fieldKey, $"{path}/attrs/{key}", $"has '{key}' on a '{type}' node that isn't {rule.Expected}");
+                throw Invalid(fieldKey, path.With($"/attrs/{key}"), $"has '{key}' on a '{type}' node that isn't {rule.Expected}");
             }
         }
         foreach (var (key, rule) in rules)
         {
             if (rule.Required && !obj.ContainsKey(key))
             {
-                throw Invalid(fieldKey, path + "/attrs", $"has a '{type}' node without the required attribute '{key}'");
+                throw Invalid(fieldKey, path.With("/attrs"), $"has a '{type}' node without the required attribute '{key}'");
             }
         }
     }
 
-    private static void CheckMarks(string fieldKey, string path, JsonNode? marks, bool allowMarks, Action<JsonObject, string>? internalLink)
+    private static void CheckMarks(string fieldKey, Pointer path, JsonNode? marks, bool allowMarks, Action<JsonObject, string>? internalLink)
     {
         if (marks is null)
         {
@@ -432,54 +552,63 @@ public static class RichTextValidator
         }
         if (marks is not JsonArray list)
         {
-            throw Invalid(fieldKey, path + "/marks", "must be a list of marks");
+            throw Invalid(fieldKey, path.With("/marks"), "must be a list of marks");
         }
         if (!allowMarks && list.Count > 0)
         {
-            throw Invalid(fieldKey, path + "/marks", "has marks inside a code block, which doesn't allow them");
+            throw Invalid(fieldKey, path.With("/marks"), "has marks inside a code block, which doesn't allow them");
         }
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        path.Push("marks");
         for (var i = 0; i < list.Count; i++)
         {
-            var markPath = $"{path}/marks/{i}";
+            path.Push(i);
             if (list[i] is not JsonObject mark || mark["type"] is not JsonValue typeValue || typeValue.GetValueKind() != JsonValueKind.String)
             {
-                throw Invalid(fieldKey, markPath, "must be a mark object with a string \"type\"");
+                throw Invalid(fieldKey, path.ToString(), "must be a mark object with a string \"type\"");
             }
             var type = typeValue.GetValue<string>();
-            if (!seen.Add(type))
+            for (var j = 0; j < i; j++)
             {
-                throw Invalid(fieldKey, markPath, $"repeats the mark '{type}'");
+                // The marks before this one are mark objects with a string type (checked as the loop passed them).
+                if (string.Equals((string?)list[j]!["type"], type, StringComparison.Ordinal))
+                {
+                    throw Invalid(fieldKey, path.ToString(), $"repeats the mark '{type}'");
+                }
             }
             if (SimpleMarks.Contains(type))
             {
-                CheckKeys(fieldKey, markPath, mark, ["type"]);
+                CheckKeys(fieldKey, path, mark, MarkKeys);
+                path.Pop();
                 continue;
             }
             if (type != "link")
             {
-                throw Invalid(fieldKey, markPath, $"contains the mark '{type}', which the rich-text schema doesn't allow");
+                throw Invalid(fieldKey, path.ToString(), $"contains the mark '{type}', which the rich-text schema doesn't allow");
             }
-            CheckKeys(fieldKey, markPath, mark, ["type", "attrs"]);
-            CheckLink(fieldKey, markPath + "/attrs", mark["attrs"], internalLink);
+            CheckKeys(fieldKey, path, mark, LinkMarkKeys);
+            path.Push("attrs");
+            CheckLink(fieldKey, path, mark["attrs"], internalLink);
+            path.Pop();
+            path.Pop();
         }
+        path.Pop();
     }
 
-    private static void CheckLink(string fieldKey, string path, JsonNode? attrs, Action<JsonObject, string>? internalLink)
+    private static void CheckLink(string fieldKey, Pointer path, JsonNode? attrs, Action<JsonObject, string>? internalLink)
     {
         if (attrs is not JsonObject obj)
         {
-            throw Invalid(fieldKey, path, "must be a link with \"attrs\": { \"kind\": \"external\", \"href\": \"https://…\" }");
+            throw Invalid(fieldKey, path.ToString(), "must be a link with \"attrs\": { \"kind\": \"external\", \"href\": \"https://…\" }");
         }
         var kind = obj["kind"] is JsonValue k && k.GetValueKind() == JsonValueKind.String ? k.GetValue<string>() : null;
         if (kind is not ("internal" or "external"))
         {
-            throw Invalid(fieldKey, path + "/kind", "must have a link kind of \"internal\" or \"external\"");
+            throw Invalid(fieldKey, path.With("/kind"), "must have a link kind of \"internal\" or \"external\"");
         }
-        CheckKeys(fieldKey, path, obj, kind == "internal" ? ["kind", "ref", "title"] : ["kind", "href", "title"]);
+        CheckKeys(fieldKey, path, obj, kind == "internal" ? InternalLinkKeys : ExternalLinkKeys);
         if (obj.ContainsKey("title") && (obj["title"] is not JsonValue title || title.GetValueKind() != JsonValueKind.String))
         {
-            throw Invalid(fieldKey, path + "/title", "must have a string link title (omit it when there is none)");
+            throw Invalid(fieldKey, path.With("/title"), "must have a string link title (omit it when there is none)");
         }
         if (kind == "internal")
         {
@@ -493,7 +622,7 @@ public static class RichTextValidator
             };
             if (id is null || !Guid.TryParse(id, out var target))
             {
-                throw Invalid(fieldKey, path + "/ref", "must have an internal link \"ref\" with the target entry's \"id\"");
+                throw Invalid(fieldKey, path.With("/ref"), "must have an internal link \"ref\" with the target entry's \"id\"");
             }
             var normalized = new JsonObject { ["id"] = target.ToString() };
             if (obj["ref"] is JsonObject given && given["type"] is JsonValue type && type.GetValueKind() == JsonValueKind.String)
@@ -501,26 +630,70 @@ public static class RichTextValidator
                 normalized["type"] = type.GetValue<string>();
             }
             obj["ref"] = normalized;
-            internalLink?.Invoke(normalized, path + "/ref");
+            internalLink?.Invoke(normalized, path.With("/ref"));
             return;
         }
         var href = obj["href"] is JsonValue h && h.GetValueKind() == JsonValueKind.String ? h.GetValue<string>() : null;
         if (string.IsNullOrWhiteSpace(href) || !IsSafeHref(href))
         {
-            throw Invalid(fieldKey, path + "/href", "must have an href with a safe scheme (https, http, mailto, tel) or a relative path");
+            throw Invalid(fieldKey, path.With("/href"), "must have an href with a safe scheme (https, http, mailto, tel) or a relative path");
         }
     }
 
     internal static bool IsSafeHref(string href) => Markdown.IsSafeHref(href);
 
-    private static void CheckKeys(string fieldKey, string path, JsonObject obj, string[] allowed)
+    private static readonly string[] DocKeys = ["type", "attrs", "content"];
+    private static readonly string[] LeafKeys = ["type", "attrs"];
+    private static readonly string[] TextKeys = ["type", "text", "marks"];
+    private static readonly string[] MarkKeys = ["type"];
+    private static readonly string[] LinkMarkKeys = ["type", "attrs"];
+    private static readonly string[] InternalLinkKeys = ["kind", "ref", "title"];
+    private static readonly string[] ExternalLinkKeys = ["kind", "href", "title"];
+
+    private static void CheckKeys(string fieldKey, Pointer path, JsonObject obj, string[] allowed)
     {
         foreach (var (key, _) in obj)
         {
-            if (!allowed.Contains(key))
+            if (Array.IndexOf(allowed, key) < 0)
             {
-                throw Invalid(fieldKey, $"{path}/{key}", $"has the property '{key}', which the rich-text schema doesn't allow here");
+                throw Invalid(fieldKey, path.With($"/{key}"), $"has the property '{key}', which the rich-text schema doesn't allow here");
             }
+        }
+    }
+
+    /// <summary>
+    /// The JSON Pointer of the node being checked, kept as its segments while the walk goes down and back up, and written
+    /// out only when something needs it (a problem, an internal link's place).
+    /// </summary>
+    private sealed class Pointer(string basePath)
+    {
+        private readonly List<(string? Name, int Index)> _segments = [];
+
+        public void Push(string name) => _segments.Add((name, 0));
+
+        public void Push(int index) => _segments.Add((null, index));
+
+        public void Pop() => _segments.RemoveAt(_segments.Count - 1);
+
+        /// <summary>The pointer with <paramref name="suffix"/> (<c>/attrs</c>) after it.</summary>
+        public string With(string suffix) => ToString() + suffix;
+
+        public override string ToString()
+        {
+            var text = new StringBuilder(basePath);
+            foreach (var (name, index) in _segments)
+            {
+                text.Append('/');
+                if (name is null)
+                {
+                    text.Append(index);
+                }
+                else
+                {
+                    text.Append(name);
+                }
+            }
+            return text.ToString();
         }
     }
 

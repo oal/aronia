@@ -152,13 +152,24 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
                     }
                     value = converted.Document;
                 }
+                // Each internal link's first place in the Markdown, by id, for the problems that name it.
+                Dictionary<string, MarkdownLink>? links = null;
+                if (converted is { Links.Count: > 0 })
+                {
+                    links = new Dictionary<string, MarkdownLink>(StringComparer.Ordinal);
+                    foreach (var link in converted.Links)
+                    {
+                        links.TryAdd(link.Id, link);
+                    }
+                }
+                // A converted document is this write's own, so it is validated in place rather than copied.
                 return RichTextValidator.CheckAllowed(field, RichTextValidator.Validate(field.Key, value, pointer,
                     (node, at) => References.Add(new PendingReference(node, at, field.Key, ReferenceKind.RichTextLink, null)
                     {
-                        Source = converted?.Links.FirstOrDefault(l => l.Id == (string?)node["id"]) is { } link
+                        Source = (string?)node["id"] is { } id && links?.GetValueOrDefault(id) is { } link
                             ? $"Markdown line {link.Line}, column {link.Column}{(link.Key is null ? "" : $", {Markdown.KeyLinkPrefix}{link.Key}")}" : null,
                     }),
-                    field.Components.Count == 0 ? null : (node, at) => RichTextComponent(field, node, at, depth), budget), pointer);
+                    field.Components.Count == 0 ? null : (node, at) => RichTextComponent(field, node, at, depth), budget, copy: converted is null), pointer);
             case FieldKind.Blob:
                 return Blob(field, value, pointer);
             case FieldKind.Ref:
