@@ -150,6 +150,31 @@ public sealed class RouteFixTests
     }
 
     [Fact]
+    public async Task Pages_drafted_under_a_parent_are_found_through_an_index()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres's query plans (SQLite's: ListingTests.Pages_drafted_under_a_parent_are_found_through_an_index).");
+        await using var host = await Routes.StartAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await using var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync(ct);
+        await using (var setup = new NpgsqlCommand("SET search_path TO aronia; SET enable_seqscan = off", connection))
+        {
+            await setup.ExecuteNonQueryAsync(ct);
+        }
+        await using var explain = new NpgsqlCommand("EXPLAIN " + Postgres.PostgresContentStore.DraftedChildrenSql, connection);
+        explain.Parameters.Add(new NpgsqlParameter { Value = new[] { Guid.NewGuid().ToString(), Guid.NewGuid().ToString() } });
+        var plan = new List<string>();
+        await using (var reader = await explain.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct))
+            {
+                plan.Add(reader.GetString(0));
+            }
+        }
+        Assert.Contains(plan, line => line.Contains("draft_documents_parent", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Old_prefixes_keep_redirecting_after_their_anchor_empties()
     {
         await using var host = await Routes.StartAsync();

@@ -597,8 +597,8 @@ public static class SchemaPlanner
         // Fields: matched by key, or by an earlier key the code names with [RenamedFrom].
         var matched = new HashSet<string>(StringComparer.Ordinal);
         var added = new List<FieldSchema>();
-        // The first rename that needs the type's documents projected again does it for every rename in the plan.
-        var rebuildForRename = type.CanBeEntry;
+        // The first rename that needs the documents holding the type's values projected again does it for every rename in the plan.
+        var rebuildForRename = true;
         foreach (var field in type.Fields)
         {
             var old = previous.FindField(field.Key);
@@ -610,7 +610,7 @@ public static class SchemaPlanner
                 List<SchemaAction> actions = Indexed(renamed) ? [DropIndex(key, renamed.Key)] : [];
                 if (rebuildForRename)
                 {
-                    actions.Add(new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = key });
+                    actions.AddRange(RebuildForRename(code, type));
                     rebuildForRename = false;
                 }
                 steps.Add(new SchemaStep
@@ -649,7 +649,7 @@ public static class SchemaPlanner
         {
             if (previous.Computed.FirstOrDefault(c => c.Key == computed.Key) is { } old)
             {
-                PlanEnumRenames(type, old, computed, steps, ref rebuildForRename);
+                PlanEnumRenames(type, old, computed, code, steps, ref rebuildForRename);
             }
         }
 
@@ -714,6 +714,17 @@ public static class SchemaPlanner
             }
         }
     }
+
+    /// <summary>
+    /// The documents a rename in a type's values (a field's key, an enum member) is projected again in, so they hold the new
+    /// key as a fresh database would (#191): the type's own when it can be an entry, and, for a component type, those of every
+    /// entry type that embeds it, at any depth.
+    /// </summary>
+    private static List<SchemaAction> RebuildForRename(ContentSchema code, ContentTypeSchema type) =>
+        [.. (type.CanBeEntry ? [type.Key] : Array.Empty<string>())
+            .Concat(type.IsComponent ? RewriteEmbedding(code, type.Key, null).Where(a => a.Kind == SchemaActionKind.RebuildDocuments).Select(a => a.Type!) : [])
+            .Distinct(StringComparer.Ordinal)
+            .Select(t => new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = t })];
 
     /// <summary>Rewrites the drafts, and projects the documents again, of every type that stores a component type's or object type's values.</summary>
     private static List<SchemaAction> RewriteEmbedding(ContentSchema schema, string? component, string? obj) =>
@@ -1004,7 +1015,7 @@ public static class SchemaPlanner
         {
             changes.Add(field.Manifest.RequiresPermission is { } permission ? $"require the permission {permission}" : "require no permission");
         }
-        PlanEnum(owner, old, field, steps, changes, ref safe, ref check, ref rebuild);
+        PlanEnum(owner, old, field, code, steps, changes, ref safe, ref check, ref rebuild);
         if (old.Object?.Name != field.Object?.Name ||
             (old.Object is not null && field.Object is not null && !SameShape(old.Object, field.Object)))
         {
@@ -1023,7 +1034,8 @@ public static class SchemaPlanner
     }
 
     /// <summary>Enum members: a renamed member is a rename; a removed one is breaking and checked; an added one is breaking for exhaustive consumers.</summary>
-    private static void PlanEnum(ContentTypeSchema type, FieldSchema old, FieldSchema field, List<SchemaStep> steps, List<string> changes, ref bool safe, ref bool check, ref bool rebuild)
+    private static void PlanEnum(ContentTypeSchema type, FieldSchema old, FieldSchema field, ContentSchema code, List<SchemaStep> steps, List<string> changes, ref bool safe, ref bool check,
+        ref bool rebuild)
     {
         var before = old.Item?.Kind == FieldKind.Enum ? old.Item : old;
         var after = field.Item?.Kind == FieldKind.Enum ? field.Item : field;
@@ -1031,7 +1043,7 @@ public static class SchemaPlanner
         {
             return;
         }
-        PlanEnumRenames(type, old, field, steps, ref rebuild);
+        PlanEnumRenames(type, old, field, code, steps, ref rebuild);
         var removed = before.EnumValues.Where(m => !after.EnumValues.Contains(m) && !after.EnumRenames.ContainsKey(m)).ToList();
         var added = after.EnumValues.Where(m => !before.EnumValues.Contains(m) && !after.EnumRenames.Any(r => r.Value == m && before.EnumValues.Contains(r.Key))).ToList();
         if (removed.Count > 0)
@@ -1053,13 +1065,13 @@ public static class SchemaPlanner
 
     /// <summary>
     /// A field's (or a computed value's) renamed enum members. The type's documents are projected again, once per type:
-    /// filters, sorts and counts read the value as the document stores it. A member inside a component or a plain object
-    /// needs no action, as nothing queries by one and reads go through the rename. Front ends get the new member with no
+    /// filters, sorts and counts read the value as the document stores it. For a component's member, the documents of the
+    /// types that embed it are, so they hold the new member as a fresh database would (#191). Front ends get the new member with no
     /// alias for the old one, and an older replica doesn't know it. The member is a segment of the URL when the type's
     /// route pattern uses the field, so the type's routes are recomputed (only this type's: a pattern takes members from
     /// its own fields, and a segment from a referenced entry is text or a slug).
     /// </summary>
-    private static void PlanEnumRenames(ContentTypeSchema type, FieldSchema old, FieldSchema field, List<SchemaStep> steps, ref bool rebuild)
+    private static void PlanEnumRenames(ContentTypeSchema type, FieldSchema old, FieldSchema field, ContentSchema code, List<SchemaStep> steps, ref bool rebuild)
     {
         var before = old.Item ?? old;
         var after = field.Item ?? field;
@@ -1070,7 +1082,7 @@ public static class SchemaPlanner
         var routed = type.Route?.Tokens.Any(t => t.Kind == RouteTokenKind.Field && t.Field == field.Key) == true;
         foreach (var member in before.EnumValues.Where(m => !after.EnumValues.Contains(m) && after.EnumRenames.ContainsKey(m)))
         {
-            List<SchemaAction> actions = rebuild ? [new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = type.Key }] : [];
+            List<SchemaAction> actions = rebuild ? RebuildForRename(code, type) : [];
             if (routed)
             {
                 actions.Add(new SchemaAction { Kind = SchemaActionKind.RerouteType, Type = type.Key });
