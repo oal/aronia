@@ -1038,7 +1038,10 @@ fix (`M20AFixTests`):
   effective visibility isn't `public`. Only assets the reader sees reach an answer at all, so no one else gets a URL: a
   hidden asset is `null` as before. That covers REST, batch, GraphQL, typed reads and the Razor components built on them.
   Authoring reads (`entries.get` and the rest, whose readers see everything) sign their stubs too, so the admin shows
-  restricted files. A preview keeps its token-bound URLs instead. Rich text has no image node: an image in rich text is a
+  restricted files. So does sync's change feed (`sync.changes`, `content:read`, a reader who sees everything): each item's
+  `blobs[].access` signs a restricted asset's file, so a target can fetch it for blob fall-through and `sync files`. A
+  target keeps none of them. `sync push` passes the page it read on to the push target as it is, signatures included,
+  which is harmless: one works only against the environment that signed it, and for two hours at most. A preview keeps its token-bound URLs instead. Rich text has no image node: an image in rich text is a
   component with an asset field, whose stub is signed like any other.
 - **Serving.** The asset endpoint takes `access` out of the query before reading the transform. When any published
   document of the asset isn't `public`, the file and every transform of it (presets, widths, AVIF and WebP included) need

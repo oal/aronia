@@ -67,7 +67,15 @@ public sealed record SyncItem(Guid Entry, string Type, string? Site, bool Live, 
 }
 
 /// <summary>A blob an item's file names: what the target records to fetch it on first use.</summary>
-public sealed record SyncBlob(string Sha256, long Size, string MediaType, int? Width, int? Height, double? Duration, string? Name);
+public sealed record SyncBlob(string Sha256, long Size, string MediaType, int? Width, int? Height, double? Duration, string? Name)
+{
+    /// <summary>
+    /// For a restricted asset (M20-C): the signed <c>access</c> its file is served with at the source, until the end of the
+    /// next hour. A reader of the feed sees every asset, as an authoring reader does; what a target fetches a restricted file
+    /// with. Not part of the three-way check's hash.
+    /// </summary>
+    public string? Access { get; init; }
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Operations
@@ -456,7 +464,10 @@ internal static class SyncItems
         if (item.Live && loaded.Type.Manifest.AssetKind is not null && item.Invariant?["blob"] is JsonObject file && (string?)file["sha256"] is { Length: 64 } sha
             && await ctx.Platform.GetBlobAsync(sha, ct).ConfigureAwait(false) is { } blob)
         {
-            item = item with { Blobs = [new SyncBlob(blob.Sha256, blob.Size, blob.MediaType, blob.Width, blob.Height, blob.Duration, (string?)file["name"])] };
+            var access = VisibilityRule.Parse(loaded.Entry.EffectiveVisibility) is { IsPublic: false } && ctx.AssetServer is { } server
+                ? Media.RestrictedAssets.Sign(await server.RestrictedKeyAsync(ct).ConfigureAwait(false), id, blob.Sha256, Media.RestrictedAssets.ExpiryFor(ctx.Now))
+                : null;
+            item = item with { Blobs = [new SyncBlob(blob.Sha256, blob.Size, blob.MediaType, blob.Width, blob.Height, blob.Duration, (string?)file["name"]) { Access = access }] };
         }
         return item;
     }

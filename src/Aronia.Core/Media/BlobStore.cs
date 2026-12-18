@@ -21,11 +21,39 @@ public interface IBlobStore
 
 /// <summary>
 /// Fetches a blob's bytes from where a sync recorded it came from (blob fall-through, docs/spec/11-dx-testing.md#environment-sync):
-/// true when they are in the blob store afterwards.
+/// <see cref="BlobFetch.Fetched"/> when they are in the blob store afterwards.
 /// </summary>
 public interface IBlobFallthrough
 {
-    Task<bool> FetchAsync(Storage.BlobRow blob, CancellationToken cancellationToken);
+    Task<BlobFetch> FetchAsync(Storage.BlobRow blob, CancellationToken cancellationToken);
+}
+
+/// <summary>How a fall-through fetch ended.</summary>
+public enum BlobFetch
+{
+    /// <summary>The bytes are in the blob store now.</summary>
+    Fetched,
+
+    /// <summary>The blob names no source to fetch from (or this host has no blob store).</summary>
+    NotRecorded,
+
+    /// <summary>The database is restored from another environment: nothing is fetched until it is adopted.</summary>
+    Restored,
+
+    /// <summary>The source has no file for it (its asset gone or unpublished there).</summary>
+    Missing,
+
+    /// <summary>The source answered other bytes (another SHA-256, or more than the blob's size): not kept.</summary>
+    Mismatch,
+
+    /// <summary>The source couldn't be reached, cut the answer off or took longer than <c>Aronia:Sync:Timeout</c>.</summary>
+    Unreachable,
+
+    /// <summary>
+    /// The file is restricted at the source (members-only, M20) and the source refused this host's token the signed URL for
+    /// it: the source's <c>Token</c> can't read its change feed (<c>sync.changes</c>).
+    /// </summary>
+    Refused,
 }
 
 /// <summary>
