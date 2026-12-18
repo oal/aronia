@@ -109,6 +109,16 @@ public sealed partial record Quote : IBlock
     public Ref<Keeper>? By { get; init; }
 }
 
+/// <summary>A shared component with rich text, which reaches a page only when the component is expanded.</summary>
+[Component("saying", Standalone = true)]
+public sealed partial record Saying : IBlock
+{
+    [Title]
+    public string? Text { get; init; }
+
+    public RichText? Words { get; init; }
+}
+
 [Component("tray1")]
 public sealed partial record Tray1 : IBlock
 {

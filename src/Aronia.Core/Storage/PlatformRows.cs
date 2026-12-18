@@ -182,6 +182,23 @@ public interface IPlatformStore
     /// </summary>
     ValueTask<bool> TouchBlobAsync(string sha256, string storageKey, DateTimeOffset at, CancellationToken ct);
 
+    /// <summary>
+    /// Blobs a sync recorded without their bytes (<c>metadata.fallthrough</c>) that the asset it recorded them for references
+    /// (a version, draft or conflict marker of that entry names the hash), from <paramref name="source"/> or any, after
+    /// <paramref name="after"/> in SHA-256 order: what <c>sync.fetchFiles</c> pages through. One nothing references is the
+    /// collector's, not fetched.
+    /// </summary>
+    ValueTask<IReadOnlyList<BlobRow>> ListFallthroughBlobsAsync(string? source, string after, int limit, CancellationToken ct);
+
+    /// <summary>How many blobs <see cref="ListFallthroughBlobsAsync"/> would list from every source.</summary>
+    ValueTask<long> CountFallthroughBlobsAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Forgets where a blob falls through to once its bytes are in the blob store under <paramref name="storageKey"/>; false when
+    /// the row is gone or has another key now.
+    /// </summary>
+    ValueTask<bool> ForgetFallthroughAsync(string sha256, string storageKey, CancellationToken ct);
+
     /// <summary>Blobs last uploaded before <paramref name="before"/> that no version, draft or change of any entry references.</summary>
     ValueTask<IReadOnlyList<BlobRow>> ListUnreferencedBlobsAsync(DateTimeOffset before, int limit, CancellationToken ct);
 

@@ -5,6 +5,7 @@ using Aronia.Events;
 using Aronia.Json;
 using Aronia.Operations.Entries;
 using Aronia.Problems;
+using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Changesets;
@@ -136,6 +137,12 @@ internal static class ChangesetPublishing
     /// </summary>
     public static async ValueTask<(FutureState? State, Problem? Problem)> SimulateAsync(OperationContext ctx, ChangesetRow changeset, FutureState state, CancellationToken ct)
     {
+        var (next, problem) = await TrySimulateAsync(ctx, changeset, state, ct).ConfigureAwait(false);
+        return (next, problem?.Problem);
+    }
+
+    private static async ValueTask<(FutureState? State, ProblemException? Problem)> TrySimulateAsync(OperationContext ctx, ChangesetRow changeset, FutureState state, CancellationToken ct)
+    {
         try
         {
             var plans = await LoadPlansAsync(ctx, changeset, state, lockEntries: false, ct).ConfigureAwait(false);
@@ -146,7 +153,7 @@ internal static class ChangesetPublishing
         }
         catch (ProblemException ex)
         {
-            return (null, ex.Problem);
+            return (null, ex);
         }
     }
 
@@ -156,21 +163,24 @@ internal static class ChangesetPublishing
     /// fails only with the change is broken by it. One that fails either way is already broken by something else (a
     /// schema change, say) and will fail when due; it doesn't block unrelated work.
     /// </summary>
-    /// <param name="reroutes">
-    /// The change is a schema plan recomputing routes. The state without it isn't what the changeset was valid in: its own
-    /// pages' patterns and the prefixes are the new ones there already. Every change keeps a scheduled changeset's paths
-    /// free, so a taken one is the plan's doing.
+    /// <param name="rerouted">
+    /// The change is a schema plan recomputing the routes of these types and sites. The state without it isn't what the
+    /// changeset was valid in: its own pages' patterns and the prefixes are the new ones there already. Every other change
+    /// keeps a scheduled changeset's paths free, so a taken one is the plan's doing; and a route the plan moves that fails
+    /// (a path reserved, a value its new pattern needs) fails by the plan (<see cref="Rerouted.Covers"/>). Any other failure
+    /// gets the usual test: a page of a type the plan doesn't reroute, or in a rerouted site whose route doesn't move (one at
+    /// an address reserved since it was scheduled, while only the site's fallback mode changes).
     /// </param>
     public static async ValueTask GuardScheduledAsync(OperationContext ctx, IEnumerable<ChangesetRow> scheduled, FutureState with, FutureState without, CancellationToken ct,
-        bool reroutes = false)
+        Rerouted? rerouted = null)
     {
         foreach (var changeset in scheduled)
         {
-            var (withState, problem) = await SimulateAsync(ctx, changeset, with, ct).ConfigureAwait(false);
-            var (withoutState, _) = await SimulateAsync(ctx, changeset, without, ct).ConfigureAwait(false);
-            if (problem is not null && (withoutState is not null || (reroutes && problem.Reason == "routeTaken")))
+            var (withState, problem) = await TrySimulateAsync(ctx, changeset, with, ct).ConfigureAwait(false);
+            var (withoutState, _) = await TrySimulateAsync(ctx, changeset, without, ct).ConfigureAwait(false);
+            if (problem is not null && (withoutState is not null || (rerouted is not null && (problem.Problem.Reason == "routeTaken" || rerouted.Covers(problem)))))
             {
-                throw BreaksScheduled(changeset, problem);
+                throw BreaksScheduled(changeset, problem.Problem, rerouted is not null);
             }
             with = withState ?? with;
             without = withoutState ?? without;
@@ -180,12 +190,64 @@ internal static class ChangesetPublishing
     private static JsonObject OwnerJson(ActorRef owner) =>
         new() { ["kind"] = owner.Kind.ToString().ToLowerInvariant(), ["id"] = owner.Id, ["client"] = owner.Client };
 
-    private static ProblemException BreaksScheduled(ChangesetRow changeset, Problem problem)
+    /// <summary>
+    /// What a schema plan's new routes move: the types whose pattern it changes (every route of their pages), the sites'
+    /// locales whose address it changes (canonical routes there: a path prefix, or a host name to or from a host per
+    /// locale), and the sites whose fallback routes it may change (their fallback mode or chains, or a locale's address).
+    /// </summary>
+    public sealed record Rerouted(IReadOnlySet<string> Types, IReadOnlySet<(string Site, string Locale)> Prefixes, IReadOnlySet<string> Fallbacks)
+    {
+        /// <summary>
+        /// Whether a problem came from planning a route the plan moves: any of a rerouted type's, or one at a reserved address
+        /// that is canonical in a locale whose prefix moves, or a fallback route in a site whose fallback routes move. A
+        /// site's reroute moves nothing else, so other problems of its pages aren't the plan's doing.
+        /// </summary>
+        internal bool Covers(ProblemException problem) =>
+            problem.RoutesOf is var (type, site) && (Types.Contains(type) ||
+                (site is not null && problem.ReservedRoute is var (locale, kind) &&
+                    (kind == RouteRow.Fallback ? Fallbacks.Contains(site) : Prefixes.Contains((site, locale)))));
+
+        /// <summary>What a plan's reroutes move, from the sites as applied before it (every locale of a rerouted site when unknown).</summary>
+        internal static Rerouted Of(ContentSchema code, ContentSchema? applied, IEnumerable<string> types, IEnumerable<string> sites)
+        {
+            var prefixes = new HashSet<(string, string)>();
+            var fallbacks = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var id in sites)
+            {
+                if (code.FindSite(id) is not { } site)
+                {
+                    continue;
+                }
+                var before = applied?.FindSite(id);
+                // A host per locale keeps the default locale's prefix (none) but puts its pages on the locale's own host name.
+                var hosts = before is not null && before.UrlStrategy != site.UrlStrategy &&
+                    (before.UrlStrategy == UrlStrategy.HostPerLocale || site.UrlStrategy == UrlStrategy.HostPerLocale);
+                // A locale the site didn't have gets its addresses with the plan; one whose prefix the default locale's change
+                // moves (to or from none) moves them.
+                foreach (var locale in site.Locales.Where(l => before is null || hosts || !before.Locales.Contains(l) || before.PathPrefix(l) != site.PathPrefix(l)))
+                {
+                    prefixes.Add((id, locale));
+                }
+                if (before is null || before.FallbackRouting != site.FallbackRouting || prefixes.Any(p => p.Item1 == id) ||
+                    site.Locales.Any(l => !before.Fallbacks(l).SequenceEqual(site.Fallbacks(l))))
+                {
+                    fallbacks.Add(id);
+                }
+            }
+            return new Rerouted(types.ToHashSet(StringComparer.Ordinal), prefixes, fallbacks);
+        }
+    }
+
+    private static ProblemException BreaksScheduled(ChangesetRow changeset, Problem problem, bool plan)
     {
         var at = changeset.PublishAt?.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
         return Fail.Validation(ValidationReason.BreaksScheduled, "The change would break a scheduled changeset",
-            $"The changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, would fail when it comes due: {problem.Detail}",
-            "Unschedule that changeset, or make this change in it instead.",
+            plan
+                ? $"With the schema plan's routes, the changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, couldn't publish when it comes due: {problem.Detail}"
+                : $"The changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, would fail when it comes due: {problem.Detail}",
+            plan
+                ? "Unschedule that changeset and change its pages to fit the new routes, then apply the plan again."
+                : "Unschedule that changeset, or make this change in it instead.",
             [new ProblemError($"/scheduled/{changeset.Id}", problem.Reason ?? problem.Code.WireName(), problem.Detail ?? problem.Title), .. problem.Errors],
             new ProblemFix("changesets.unschedule", new JsonObject { ["changeset"] = changeset.Id.ToString() }),
             new JsonObject

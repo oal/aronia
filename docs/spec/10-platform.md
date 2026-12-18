@@ -615,7 +615,9 @@ decompression-bomb checks):
 - **Blob store.** `IBlobStore` with the built-in `FileSystemBlobStore` (`cms.UseFileSystemBlobs("./data/blobs")`):
   keys `blobs/ab/cd/<sha256>.<id>` and `transforms/ab/<sha256>/<params hash>.<id>.<ext>`, written to a temporary file and moved
   into place. The id is new each time a file is stored ([removing files](#removing-files)), so a file is found by its row's
-  `storage_key`, never by its hash alone; files stored by earlier versions have keys without one, and keep them. A store that doesn't take a file (a folder that isn't writable, a bucket or container out of
+  `storage_key`, never by its hash alone; files stored by earlier versions have keys without one, and keep them. So copying
+  another host's folder of blobs gives this host no file: a site moved by environment sync fetches its files from the old one
+  with `aronia sync files` ([11](11-dx-testing.md#environment-sync)), whatever its blob store is. A store that doesn't take a file (a folder that isn't writable, a bucket or container out of
   reach) fails the upload as `unavailable`/`blobStoreUnavailable` (503; the blob row rolls back, the cause goes to the
   host's log, not the answer), while what it holds is still served; a transform it can't keep is served anyway,
   uncached, and rendered again next time (the AVIF job lets the failure stand, so its run retries).

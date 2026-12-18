@@ -352,7 +352,8 @@ internal static class SchemaApplication
     public const int BatchSize = 500;
 
     /// <summary>Applies the plan's actions; returns the cache tags of what changed without an entry's own event (anchors, re-projected documents).</summary>
-    public static async ValueTask<IReadOnlyList<string>> ApplyAsync(OperationContext ctx, SchemaPlan plan, CancellationToken ct)
+    /// <param name="applied">The model as applied before the plan: what a site's reroute moves is read from it.</param>
+    public static async ValueTask<IReadOnlyList<string>> ApplyAsync(OperationContext ctx, SchemaPlan plan, CancellationToken ct, ContentSchema? applied = null)
     {
         var actions = InOrder(plan);
         var tags = new List<string>();
@@ -376,7 +377,7 @@ internal static class SchemaApplication
                 await RunAsync(ctx, action, tags, narrowed, ct).ConfigureAwait(false);
             }
             var reroutes = actions.Where(Reroutes).ToList();
-            await RerouteAsync(ctx, reroutes, tags, ct).ConfigureAwait(false);
+            await RerouteAsync(ctx, reroutes, applied, tags, ct).ConfigureAwait(false);
             if (reroutes.Any(a => a.Kind == SchemaActionKind.RerouteType))
             {
                 // A pattern can name a mount anew (its settings' field renamed) without a live page below it to bring the mount along.
@@ -748,13 +749,15 @@ internal static class SchemaApplication
     /// paths become redirects, events carry the tags, and a collision refuses the plan. In one, since only the end state
     /// counts: a page may take a path another one leaves in the same plan, in another type too. Tree pages go parents first.
     /// </summary>
-    private static async ValueTask RerouteAsync(OperationContext ctx, IReadOnlyList<SchemaAction> actions, List<string> tags, CancellationToken ct)
+    private static async ValueTask RerouteAsync(OperationContext ctx, IReadOnlyList<SchemaAction> actions, ContentSchema? applied, List<string> tags, CancellationToken ct)
     {
         if (actions.Count == 0)
         {
             return;
         }
         var types = actions.Where(a => a.Kind == SchemaActionKind.RerouteType).Select(a => a.Type!).ToList();
+        // A page under a moved prefix is of a rerouted type (a reference's prefix is its type's) or in a rerouted site (a mount's).
+        var rerouted = ChangesetPublishing.Rerouted.Of(ctx.Schema, applied, types, actions.Where(a => a.Kind == SchemaActionKind.RerouteSite).Select(a => a.Site!));
         var ids = new SortedSet<Guid>();
         foreach (var type in types)
         {
@@ -809,13 +812,13 @@ internal static class SchemaApplication
         }
         if (plans.Count > 0)
         {
-            await Publisher.RunAsync(ctx, plans, ct).ConfigureAwait(false);
+            await Publisher.RunAsync(ctx, plans, ct, rerouted).ConfigureAwait(false);
         }
         else
         {
             // Nothing live moves, but a scheduled changeset's pages do.
             var state = new FutureState(ctx);
-            await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, state, ct, reroutes: true).ConfigureAwait(false);
+            await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, state, ct, rerouted).ConfigureAwait(false);
         }
     }
 

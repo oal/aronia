@@ -43,7 +43,11 @@ public class RichText : IEquatable<RichText>
     /// <summary>An embedded component's instance, made with what the read included of it; null for a type the model doesn't allow here, and on a value being authored.</summary>
     internal object? ReadComponent(string type, JsonObject fields) => _level?.ReadComponent(_field, type, fields);
 
-    internal static RichText AsRead(JsonObject document, ReadLevel level, string field) => new((JsonObject)document.DeepClone(), level, field);
+    /// <summary>
+    /// A value read into the model: it keeps the read's document as it is, without a copy (a page's text can be thousands of
+    /// nodes, read on every request). Nothing changes <see cref="Rendered"/>, and what is authored is worked out on a copy.
+    /// </summary>
+    internal static RichText AsRead(JsonObject document, ReadLevel level, string field) => new(document, level, field);
 
     /// <summary>An empty document.</summary>
     public static RichText Empty => new(CreateEmptyDocument());
@@ -70,6 +74,26 @@ public class RichText : IEquatable<RichText>
         ["content"] = new JsonArray(),
     };
 
+    /// <summary>The words in a text: runs of what isn't white space, as <c>Split</c> with no separators counts them, without the strings.</summary>
+    private static int Words(string text)
+    {
+        var words = 0;
+        var inWord = false;
+        foreach (var ch in text)
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                inWord = false;
+            }
+            else if (!inWord)
+            {
+                inWord = true;
+                words++;
+            }
+        }
+        return words;
+    }
+
     public bool IsEmpty => Rendered["content"] is not JsonArray { Count: > 0 };
 
     /// <summary>The number of words in the document's text (embedded components don't count), for computed fields.</summary>
@@ -88,7 +112,7 @@ public class RichText : IEquatable<RichText>
                 case JsonObject obj:
                     if (obj["text"] is JsonValue text && text.GetValueKind() == JsonValueKind.String)
                     {
-                        count += text.GetValue<string>().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+                        count += Words(text.GetValue<string>());
                     }
                     Count(obj["content"]);
                     break;
@@ -134,7 +158,7 @@ public sealed class RichText<T> : RichText where T : IComponent
     {
     }
 
-    internal static new RichText<T> AsRead(JsonObject document, ReadLevel level, string field) => new((JsonObject)document.DeepClone(), level, field);
+    internal static new RichText<T> AsRead(JsonObject document, ReadLevel level, string field) => new(document, level, field);
 
     private RichText(JsonObject document)
         : base(document)

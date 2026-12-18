@@ -723,7 +723,31 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     blob, and keeps them; anything else isn't kept and the asset isn't served. Requests for the same missing blob share
     one fetch; the fetch has a total timeout (`Aronia:Sync:Timeout`, the bytes included), and one that fails, is cut off
     or times out keeps nothing, is logged, and the asset answers 404 (never a 500). Nothing is fetched on a restored
-    database until it is adopted.
+    database until it is adopted. A restricted asset's file (M20-C, [09](09-security.md#visibility-m20)) is served by the
+    source only on a signed URL: when the plain one is refused, the target reads the asset from the source's
+    `sync.changes` (`entries=`) with the source's `Token`, whose items sign each restricted asset's file (`blobs[].access`,
+    for a reader of the feed sees every asset, as an authoring reader does), and asks again with it. A source that refuses
+    that token (or gives no signature) is `refused`, not `missing`.
+  - **Fetching every file at once.** Fall-through needs the source for as long as a file hasn't been asked
+    for, so a site moved by sync ([02](02-architecture.md#moving-to-postgres-or-back)) fetches them all before its old
+    host stops: `aronia sync files [--from <name>]` calls `sync.fetchFiles` (`content:write`) until it is done. Each call
+    is one page of the blobs that still fall through and that their asset still uses (a version, draft or conflict marker
+    of the asset the sync recorded names the hash; one nothing uses is the collector's), from `source` (an unknown one is
+    `not_found`/`syncSource`) or every source, `after` a SHA-256, `limit` 20, at most 100, and about 15 seconds of
+    fetching, in SHA-256 order. A blob whose bytes are in the blob store already (fetched on first use) is
+    `present`; any other is fetched as fall-through fetches it (the shared fetch, the hash and size check, the timeout,
+    streamed to a file in the staging folder and put in the store under the row's own key, so S3 and Azure work as the
+    file system does) and is `fetched`, or `failed` with its reason: `missing` (the source answers 404), `mismatch`,
+    `refused` (restricted there, and the source refused the token the signed URL), `unreachable` or `unknownSource` (the
+    source it came from is no longer configured). The fetches happen before the operation's transaction opens (the
+    executor's preparation step, `IOperationPreparer`): the page is read in a short read of its own and the sources are
+    asked with no connection, lock or SQLite writer held. The transaction then only writes: a fetched blob's grace
+    period starts over as an upload's does (if the collector removed it meanwhile, it is `removed` and its file goes to
+    `removed_files`), and a present or fetched blob's `metadata.fallthrough` is removed. The answer lists each file and
+    says how many still fall through from every source (`left`, the failed ones included), with `next` and `more`. Running it again is safe: it looks only at what still falls through, so it fetches what failed
+    and nothing twice. A dry run lists what it would fetch (`wouldFetch`). On a restored database it is
+    `unavailable`/`restoredDatabase`. Transforms aren't fetched: they are derived, and this host renders them from the
+    files (on first use, or `transforms.avif` for the presets' AVIF).
   - **A push** (`aronia sync push --to <env>`) reads this environment's `sync.changes` from the cursor the target keeps
     for it (`sync.sources`: `push:{this database's id}`) and sends each page to the target's `sync.push` (`content:write`),
     which applies it as a pull's page is applied (the page must continue from that cursor); files the target lacks
@@ -734,7 +758,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     left. Users, tokens, identity and secrets are never part of the feed.
   - Events: `sync.applied` (audit class) for each page written, each set of entries set aside (`setAside`) and each
     sync changeset finished. `scripts/e2e-sync.sh` is the end-to-end proof (three hosts: pull with scrub, a conflict and
-    `--theirs`, fall-through, an entry deleted and restored there, restored mode and adopt with its confirm token, a push
+    `--theirs`, fall-through and `sync files`, an entry deleted and restored there, restored mode and adopt with its confirm token, a push
     awaiting approval, approved, and a second push applying a change).
 - **Restored databases are detected.** Each database stores the environment identity it was created for. When a host
   starts against a database that belongs to another environment (a `pg_dump` of production restored locally), it

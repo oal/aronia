@@ -33,8 +33,8 @@ internal sealed class EditedModel : IContentModel
     }
 
     /// <summary>A host on the model, serving its sites as the edited manifest declares them (a path's locale follows its strategy and locales).</summary>
-    public static Task<AroniaTestHost> StartAsync() =>
-        AroniaTestHost.StartAsync<EditedModel>(cms => cms.AddSite<Main>().AddSite<Docs>());
+    public static Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null) =>
+        AroniaTestHost.StartAsync<EditedModel>(cms => cms.AddSite<Main>().AddSite<Docs>(), configuration: configuration);
 
     /// <summary>A site as the model's manifest declares it.</summary>
     public static SiteDefinition Site(string id) => ContentSchema.Parse(Model.ManifestJson).FindSite(id)!;
