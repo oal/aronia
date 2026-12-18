@@ -669,10 +669,46 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 {
                     break;
                 }
-                // Not a page with pages drafted under it: that answers 500 until #204 decides what removing it does.
-                var pending = await CreatedInOpenAsync(withoutChildren: true);
-                var entry = createdThere && pending.Count > 0 ? pending[page % pending.Count] : Page(page);
-                await ConfirmedAsync($"changesets/{open}/entries/{entry}/remove", []);
+                var pending = await CreatedInOpenAsync();
+                if (!createdThere || pending.Count == 0)
+                {
+                    await ConfirmedAsync($"changesets/{open}/entries/{Page(page)}/remove", []);
+                    break;
+                }
+                // A page created there goes unless pages created there are under it (#204): then it is refused, naming them.
+                // Concurrent rounds may add or remove such a page meanwhile, so only a typed answer is asked of them.
+                var entry = pending[page % pending.Count];
+                if (_concurrent)
+                {
+                    await ConfirmedAsync($"changesets/{open}/entries/{entry}/remove", []);
+                    break;
+                }
+                var under = new List<Guid>();
+                foreach (var other in pending.Where(p => p != entry))
+                {
+                    var (status, json) = await SendAsync(HttpMethod.Get, $"entries/{other}?changeset={open}", null);
+                    Expect(status == HttpStatusCode.OK, $"reading {other} in the changeset answered {(int)status}: {json}");
+                    if ((string?)json!["sys"]!["parent"] == entry.ToString())
+                    {
+                        under.Add(other);
+                    }
+                }
+                under.Sort();
+                foreach (var dryRun in (bool[])[true, false])
+                {
+                    var (status, json, _) = await SendWithTokenAsync($"changesets/{open}/entries/{entry}/remove" + (dryRun ? "?dryRun=true" : ""), [], null);
+                    if (under.Count == 0)
+                    {
+                        Expect(status == HttpStatusCode.OK, $"removing {entry}, with nothing under it, answered {(int)status}: {json}");
+                    }
+                    else
+                    {
+                        Expect(status == HttpStatusCode.UnprocessableEntity && (string?)json?["reason"] == "draftedChildren",
+                            $"removing {entry}, with {string.Join(", ", under)} under it, answered {(int)status}: {json}");
+                        var named = json!["children"]!.AsArray().Select(c => Guid.Parse((string)c!)).ToList();
+                        Expect(named.SequenceEqual(under), $"draftedChildren named {string.Join(", ", named)}, not {string.Join(", ", under)}");
+                    }
+                }
                 break;
             }
             case PendingClose(var abandon):
@@ -715,7 +751,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
     private async Task<Guid> OpenAsync() => _open ??= await ChangesetAsync();
 
     /// <summary>The pages created in the open changeset that are still there.</summary>
-    private async Task<List<Guid>> CreatedInOpenAsync(bool withoutChildren = false)
+    private async Task<List<Guid>> CreatedInOpenAsync()
     {
         var created = new List<Guid>();
         if (_open is not { } open)
@@ -723,8 +759,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             return created;
         }
         await using var connection = await TestDb.OpenAsync(host.ConnectionString);
-        await using var command = connection.Command("SELECT id FROM aronia.entries e WHERE created_in = $1 AND lifecycle = 'active' AND type = 'landingPage'" +
-            (withoutChildren ? " AND NOT EXISTS (SELECT 1 FROM aronia.drafts d WHERE d.parent_id = e.id AND d.entry_id <> e.id)" : "") + " ORDER BY id");
+        await using var command = connection.Command("SELECT id FROM aronia.entries e WHERE created_in = $1 AND lifecycle = 'active' AND type = 'landingPage' ORDER BY id");
         command.Bind(open);
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())

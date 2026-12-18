@@ -186,6 +186,7 @@ const REASON_TITLES: { readonly [reason: string]: PlainKey } = {
   budgetSpent: "reason.budgetSpent",
   conversationTooLong: "reason.conversationTooLong",
   modelChanged: "reason.modelChanged",
+  draftedChildren: "reason.draftedChildren",
 };
 
 /**
@@ -197,6 +198,7 @@ const REASON_TEXTS: { readonly [reason: string]: { message: PlainKey; hint: Plai
   lastRoleManager: { message: "reason.lastRoleManager.text", hint: "reason.lastRoleManager.hint" },
   emailUnavailable: { message: "reason.emailUnavailable.text", hint: "reason.emailUnavailable.hint" },
   turnRunning: { message: "reason.turnRunning.text", hint: "reason.turnRunning.hint" },
+  draftedChildren: { message: "reason.draftedChildren.text", hint: "reason.draftedChildren.hint" },
 };
 
 /**

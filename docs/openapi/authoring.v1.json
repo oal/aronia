@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:880165afd35247f1d3c1bec9ed20f09481f24f03dc685fce9da8b2f9a15eabb5"
+    "x-aronia-catalog-hash": "sha256:899428160eaa4edabedbde055ebc703293b05c38cc66a131c72a9f3f0f56efef"
   },
   "servers": [
     {
@@ -974,7 +974,7 @@
     "/changesets/{changeset}/entries/{entry}/remove": {
       "post": {
         "operationId": "changesets.removeEntry",
-        "summary": "Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. An entry created in the changeset is removed entirely.",
+        "summary": "Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. An entry created in the changeset is removed entirely; that is refused while other drafts in it refer to the entry (referenced) or pages created in it are drafted under it (draftedChildren).",
         "tags": [
           "changesets"
         ],
@@ -1083,7 +1083,9 @@
           "not_found/changeset",
           "not_found/entry",
           "conflict/changesetNotOpen",
-          "refused/draftLeased"
+          "refused/draftLeased",
+          "validation/referenced",
+          "validation/draftedChildren"
         ]
       }
     },
@@ -44708,6 +44710,7 @@
               "destructiveSteps",
               "draft",
               "draftLeased",
+              "draftedChildren",
               "emailUnavailable",
               "embeddingsUnavailable",
               "endpoint",
@@ -45521,6 +45524,12 @@
             "reason": "liveChildren",
             "description": "A page with live children can't stop being live in their locale.",
             "hint": "Unpublish or move the children first."
+          },
+          {
+            "code": "validation",
+            "reason": "draftedChildren",
+            "description": "Pages created in the changeset are drafted under the page being removed from it.",
+            "hint": "Remove those pages from the changeset first, or move them elsewhere."
           },
           {
             "code": "validation",

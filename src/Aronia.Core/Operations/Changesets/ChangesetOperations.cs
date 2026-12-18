@@ -244,10 +244,10 @@ public sealed record AddChangesetEntry : IOperation<ChangesetView>, IValidatable
 }
 
 [Operation("changesets.removeEntry", Effect = Effect.Write, Scope = Scopes.ContentWrite,
-    Summary = "Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. An entry created in the changeset is removed entirely.")]
+    Summary = "Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. An entry created in the changeset is removed entirely; that is refused while other drafts in it refer to the entry (referenced) or pages created in it are drafted under it (draftedChildren).")]
 [HttpEndpoint("POST", "changesets/{changeset}/entries/{entry}/remove")]
 [OperationExample("Take an entry out of a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
-[OperationReasons(NotFoundReason.Changeset, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, RefusedReason.DraftLeased)]
+[OperationReasons(NotFoundReason.Changeset, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, RefusedReason.DraftLeased, ValidationReason.Referenced, ValidationReason.DraftedChildren)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RemoveChangesetEntry : IOperation<ChangesetView>
 {

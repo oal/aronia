@@ -310,6 +310,12 @@ public enum ValidationReason
     /// <summary>A tree page with live children can't stop being live in their locale.</summary>
     LiveChildren,
 
+    /// <summary>
+    /// Pages created in the changeset are drafted under the entry being removed from it, so it can't go: their drafts name
+    /// it as their parent.
+    /// </summary>
+    DraftedChildren,
+
     /// <summary>Another live entry of the type already has this value (<c>[Unique]</c>).</summary>
     NotUnique,
 

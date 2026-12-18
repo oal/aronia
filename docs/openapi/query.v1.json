@@ -2929,6 +2929,7 @@
               "destructiveSteps",
               "draft",
               "draftLeased",
+              "draftedChildren",
               "emailUnavailable",
               "embeddingsUnavailable",
               "endpoint",
@@ -3742,6 +3743,12 @@
             "reason": "liveChildren",
             "description": "A page with live children can't stop being live in their locale.",
             "hint": "Unpublish or move the children first."
+          },
+          {
+            "code": "validation",
+            "reason": "draftedChildren",
+            "description": "Pages created in the changeset are drafted under the page being removed from it.",
+            "hint": "Remove those pages from the changeset first, or move them elsewhere."
           },
           {
             "code": "validation",

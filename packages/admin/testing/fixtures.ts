@@ -703,6 +703,8 @@ function changesetEntries(id: string): Json[] {
 }
 
 export interface ChangesetOptions {
+  /** changesets.removeEntry refuses every entry but Spring opening hours: that page was created under it (draftedChildren). */
+  removeRefused?: boolean;
   /** The changeset's state (default: the record's). */
   state?: string;
   /** Approved as it is; or approved, then changed (stale). */
@@ -858,6 +860,12 @@ export function changesetHost(id: string, options: ChangesetOptions & LibraryOpt
       return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_publish" }, body: publishPlan(id) } : ok({ ...(publishPlan(id) as { [key: string]: Json }), dryRun: false });
     }
     if (path === `${BASE}/changesets/${id}/schedule`) return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_schedule" }, body: { ...changesetView(id), state: "scheduled" } } : ok(changesetView(id, { state: "scheduled" }));
+    if (options.removeRefused && path.startsWith(`${BASE}/changesets/${id}/entries/`) && path.endsWith("/remove") && !path.includes(ids.springHours)) {
+      return problemOf(422, "validation", "draftedChildren", `1 page(s) created in the changeset sit under it (${ids.springHours}).`, "Remove those pages from the changeset first (changesets.removeEntry), or move them under another page.", {
+        children: [ids.springHours],
+        errors: [{ pointer: "/children/0", code: "draftedChildren", message: `Entry '${ids.springHours}' is drafted under it` }],
+      });
+    }
     if (path === `${BASE}/changesets/${id}/abandon`) return { status: 200, headers: { "aronia-confirm-token": "ct_abandon" }, body: { ...changesetView(id), state: "abandoned" } };
     return library(call);
   };
