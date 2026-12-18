@@ -81,7 +81,7 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
         if (actor.Grants is not { } grants)
         {
             return new TypeAccess(type.Key, [.. ContentPermissions.Where(actor.HasPermission)], publishDirectly, why,
-                [.. type.Fields.Where(f => f.Manifest.RequiresPermission is { } p && !actor.HasPermission(p)).Select(f => f.Key)]);
+                [.. type.Fields.Where(f => f.MissingPermission(actor) is not null).Select(f => f.Key)]);
         }
         var reaching = grants.Where(g => (g.Limits.Site is null || g.Limits.Site == site) && (g.Limits.Types is null || g.Limits.Types.Contains(type.Key, StringComparer.Ordinal))).ToList();
         var whole = reaching.Where(g => g.Limits.Subtree is null && g.Limits.Locales is null && !g.Limits.OwnOnly).ToList();
@@ -91,7 +91,7 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
             .Where(l => l.Permissions.Count > 0)
             .ToList();
         return new TypeAccess(type.Key, everywhere, publishDirectly && everywhere.Contains(Permissions.ContentPublish), why,
-            [.. type.Fields.Where(f => f.Manifest.RequiresPermission is { } p && !reaching.Any(g => g.Allows(p))).Select(f => f.Key)])
+            [.. type.Fields.Where(f => f.RequiredPermissions.Any(p => !reaching.Any(g => g.Allows(p)))).Select(f => f.Key)])
         {
             Limited = limited,
         };
@@ -101,7 +101,7 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
     {
         var actor = ctx.Actor;
         var schema = ctx.Schema;
-        var fieldPermissions = schema.Types.SelectMany(t => t.Fields).Select(f => f.Manifest.RequiresPermission).OfType<string>().Distinct(StringComparer.Ordinal);
+        var fieldPermissions = schema.Types.SelectMany(t => t.Fields).SelectMany(f => f.RequiredPermissions).Distinct(StringComparer.Ordinal);
         var permissions = Permissions.BuiltIn.Concat(fieldPermissions.Order(StringComparer.Ordinal)).Where(actor.HasPermission).Distinct(StringComparer.Ordinal).ToList();
 
         // The operations the actor may run at all: the executor's own policy, asked without an input.

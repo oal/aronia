@@ -166,7 +166,7 @@ internal static class Publishing
                 continue;
             }
             var above = row.ParentId is { } p && computed.TryGetValue(p, out var parent) ? parent.Encoded : null;
-            var now = Visibilities.Effective(ctx.Schema.FindType(row.Type), row.Visibility, above);
+            var now = Visibilities.Effective(ctx.Schema, row.Type, row.Visibility, above);
             computed[row.EntryId] = now;
             if (!VisibilityRule.Parse(row.EffectiveVisibility).Implies(now))
             {

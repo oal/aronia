@@ -476,7 +476,7 @@ internal sealed class ListDeliveriesHandler : IOperationHandler<ListDeliveries, 
         // A stored document was read with its webhook's reader's rights: the list shows it only as the caller may read it.
         return new DeliveryList([.. rows.Select(d => DeliveryView.From(d, op.Payloads) with
         {
-            Payload = op.Payloads ? WebhookDocuments.ForViewer(d.Payload, ctx.Schema, ctx.Actor) : null,
+            Payload = op.Payloads ? WebhookDocuments.ForViewer(d.Payload, ctx.View, ctx.Actor) : null,
         })]);
     }
 }

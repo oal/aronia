@@ -71,6 +71,12 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
         }
     }
 
+    /// <summary>
+    /// On a host whose model is older than the applied one: the nested fields only that one has, accepted as the entry holds
+    /// them (<see cref="UnknownFields"/>). Null elsewhere.
+    /// </summary>
+    internal UnknownFields? Unknown { get; init; }
+
     /// <summary>The references met so far, to resolve before the values are stored.</summary>
     public List<PendingReference> References { get; } = [];
 

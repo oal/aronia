@@ -466,6 +466,11 @@ one process and nobody else to apply a model, so nothing looks.
 - **A manifest this version can't read** (it isn't valid here, or has a kind a newer Aronia added) makes content `unavailable`/`schemaAhead`
   on the Query API, the site's pages, images and files, and the Authoring API's content reads. The host logs why once, tries again every time it looks, and
   goes on by itself when it can read what is applied.
+- **A field's rules are both models'.** A reader gets a field when both admit them ([09](09-security.md#visibility-m20)). Changing it takes the
+  permission of each (`[RequiresPermission]`), at any depth. It is personal data when either says so (`[PersonalData]`): withheld from the
+  assistant and scrubbed by sync, with the newer model's placeholder where it has one. A webhook's stored deliveries are shown by the fields of both models, and
+  a page of a type only the newer model has keeps that type's minimum visibility when a publish here recomputes it. Adding `[PersonalData]` has no step in the schema
+  plan: the manifest is applied and recorded all the same, which is what the other hosts look at, and they go on as beside any compatible change.
 - **A read goes by one model from start to end**, a batch, a GraphQL request and a page with all of its reads included, also when another model is applied meanwhile.
 - **The site's own queries** (typed reads, so Razor pages too) that sort, filter or count by a field the host's model gives the reader and only
   the applied one restricts are `unavailable`/`schemaAhead`, a page 503: the code was right for its model, and is again once it is deployed.

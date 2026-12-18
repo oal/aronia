@@ -26,6 +26,7 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
         }
 
         var set = new JsonObject();
+        var published = new JsonObject();
         var resolved = new Dictionary<string, List<ConflictResolution>>(StringComparer.Ordinal);
         foreach (var resolution in op.Resolutions)
         {
@@ -38,6 +39,7 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
                     "Read the entry's draft.conflicts for the fields in conflict.", [new ProblemError("/resolutions", "badInput", $"No conflict on '{field.Key}'")]);
             }
             (resolved.TryGetValue(part.Locale, out var list) ? list : resolved[part.Locale] = []).Add(resolution);
+            published[field.Key] = part.BaseFields[field.Key]?.DeepClone();
             switch (resolution.Take)
             {
                 case "theirs":
@@ -64,7 +66,7 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
         }
 
         var current = working.CurrentFields(locale);
-        var outcome = await EntryWrites.PatchAsync(ctx, working, current, set, null, ct).ConfigureAwait(false);
+        var outcome = await EntryWrites.PatchAsync(ctx, working, current, set, null, ct, stored: published).ConfigureAwait(false);
         var revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         var after = working;
         foreach (var partLocale in resolved.Keys)

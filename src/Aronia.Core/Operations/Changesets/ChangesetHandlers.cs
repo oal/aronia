@@ -289,6 +289,7 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
                     "Change those references first.");
             }
             await DraftDiscards.PurgeCreatedAsync(ctx, entryId, changeset.Id, ct).ConfigureAwait(false);
+            await DraftProjection.SyncDroppedAsync(ctx, loaded, ct).ConfigureAwait(false);
             ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id, new ChangesetEntryPayload(entryId, [null], null), AroniaJson.Context.ChangesetEntryPayload);
             return await ChangesetViews.BuildAsync(ctx, changeset, ct).ConfigureAwait(false);
         }

@@ -1099,19 +1099,28 @@ safe:
   field goes as `withheld: true` with no value (and the entry's title too when its title field is one).
 
 *As built (M22-B, the core):* the actor carries it (`Actor.WithholdsPersonalData`, never stored); `EntryLoader.Withhold`
-runs where every entry view is built (`BuildViewAsync`: `entries.get`, a version read as `id@version`, and every write
+runs in the executor on every result and every problem, replays of a stored result included, and where every entry view is built (`BuildViewAsync`: `entries.get`, a version read as `id@version`, and every write
 result's `entry`) and on `entries.getVersion`, and the list is `withheld` on the entry (`entry.withheld`) or the version.
-A field without a value isn't listed. `get_history` lists no values.
+A field without a value isn't listed, and a value held under a field's earlier key is listed as the field. `get_history` lists no values.
 
-A write's result is withheld too, in the executor, for every operation that answers with one: a personal field's entry in
+A write's result is withheld too, for every operation that answers with one: a personal field's entry in
 `changes` and `sideEffects` keeps its field and kind and has `withheld: true` instead of its old and new values; `undo` leaves
 such a field out of its `set` and names it in `undo.withheld` (no `undo` when nothing is left); a conflict marker on one,
 in `draft.conflicts` or an entry's `sys.conflicts`, keeps its field and has `withheld: true` instead of the two values.
 Dry runs, the confirmation's card and a call sent again with its idempotency key go the same way. The person who applies
 a change to such a field sees that it changes, and its value in the entry's own page.
 
-Diffs (`diff_versions`, `changesets.diff`, `get_changeset` with `diff`) are sent as they are, and so is everything else:
-titles (stored, and read by find, search, the tree and diffs), search snippets, validation messages and slugs may carry personal data. Members-only content is sent too: it is the site's
+Diffs (`diff_versions`, `changesets.diff`) and the conflicts of a changeset (`get_changeset`, `validate_changeset`, a publish) go
+the same way, and so does a problem: a conflict on a personal field (`fieldConflict`) has `withheld: true` and null for `current` and
+`yours`, and a message that names such a field's value (a broken limit, a value another entry has) says that it is withheld, with the
+field, the code and the pointer as they are. That holds for a problem that tells of another (`breaksScheduled`), for one kept on a
+failed changeset or a run, and for warnings. `sync.changes` is scrubbed for the assistant. Text that isn't the core's own and
+names no field to go by is withheld whole (`Withheld: the text may name personal data.`): an exception's (an event handler's
+failure, a job run's error, the detail of an `internal` problem kept on a changeset or a run, a content migration's skipped
+entry) and the start of a webhook receiver's answer (`lastResponse`).
+
+Everything else is sent as it is: titles (stored, and read by find, search, the tree and diffs), search snippets and slugs may carry
+personal data. Members-only content is sent too: it is the site's
 own material, which the person can read.
 
 ### Context from the admin

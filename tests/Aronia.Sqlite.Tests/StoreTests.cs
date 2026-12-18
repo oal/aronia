@@ -238,6 +238,10 @@ public sealed class StoreTests
     [InlineData("""$."a"[*] ? (@."type" == "hero" || @."type" == "banner")."fields"."b" """, """{ "a": [{ "type": "banner", "fields": { "b": 1 } }] }""", true)]
     [InlineData("""$."a"[*] ? (exists(@."b"))""", """{ "a": [{ "c": 1 }] }""", false)]
     [InlineData("""$."a"[*] ? (exists(@."b"))""", """{ "a": [{ "b": null }] }""", true)]
+    [InlineData("""$.** ? (@."type" == "x" || @."componentType" == "x")."fields" ? (exists(@."b"))""", """{ "a": [{ "type": "x", "fields": { "b": 1 } }] }""", true)]
+    [InlineData("""$.** ? (@."type" == "x" || @."componentType" == "x")."fields" ? (exists(@."b"))""", """{ "a": { "content": [{ "type": "component", "attrs": { "componentType": "x", "fields": { "b": 1 } } }] } }""", true)]
+    [InlineData("""$.** ? (@."type" == "x" || @."componentType" == "x")."fields" ? (exists(@."b"))""", """{ "a": [{ "type": "x", "fields": { "c": { "type": "y", "fields": { "b": 1 } } } }], "b": 1 }""", false)]
+    [InlineData("""$.** ? (@."type" == "x")."fields"."c"[*]."fields" ? (exists(@."b"))""", """{ "a": { "d": { "type": "x", "fields": { "c": [{ "fields": {} }, { "fields": { "b": null } }] } } } }""", true)]
     public void A_schema_plans_path_finds_what_it_finds_on_Postgres(string path, string json, bool found) =>
         Assert.Equal(found, StoredPath.Parse(path.Trim()).Exists(JsonNode.Parse(json)));
 

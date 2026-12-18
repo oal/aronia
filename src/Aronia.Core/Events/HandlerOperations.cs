@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json.Serialization;
 using Aronia.Operations;
 using Aronia.Operations.Access;
+using Aronia.Operations.Entries;
 using Aronia.Problems;
 using Aronia.Storage;
 
@@ -245,7 +246,7 @@ internal sealed class SkipHandlerEventHandler(EventHandlers handlers) : IOperati
                 "See where it is with handlers.list; its parked events are replayed with handlers.replay.");
         ctx.Observe("waitingOn", $"{waiting.EventId}:{waiting.Attempts}");
         ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Skipping an event needs confirming",
-            $"The event handler '{op.Handler}' moves past the {waiting.EventType} event {waiting.EventId} it failed on {waiting.Attempts} time(s) ({waiting.Error}). The event is parked, so it can be replayed later.");
+            $"The event handler '{op.Handler}' moves past the {waiting.EventType} event {waiting.EventId} it failed on {waiting.Attempts} time(s) ({(ctx.Actor.WithholdsPersonalData ? EntryLoader.WithheldText : waiting.Error)}). The event is parked, so it can be replayed later.");
         var parked = waiting with { State = HandlerFailureStates.Parked, NextAttemptAt = null };
         await ctx.Session.Events.SaveHandlerFailureAsync(parked, ct).ConfigureAwait(false);
         await ctx.Session.Events.MoveConsumerAsync(consumer, waiting.Cursor, ctx.Now, ct).ConfigureAwait(false);

@@ -37,7 +37,7 @@ events sort after everything already read. Nothing is skipped, whatever order tr
   transaction id and doesn't hold the horizon back.
 - The change feed and environment sync use the same cursor shape.
 
-## Lock order (as built, M8-B2; changeset rows M9-B1; placement locks M14-A3; sync sources and the reset's tables, #27)
+## Lock order (as built, M8-B2; changeset rows M9-B1; placement locks M14-A3; sync sources and the reset's tables, #27; the draft-routes lock, #185)
 
 Every transaction takes its locks in one order, so two can't each hold what the other waits for:
 
@@ -73,6 +73,18 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    under its parent first. Since M14-A4 an unplaced page's key lives in `draft_places` (05), written by those same
    writers under the same locks, and by publishing (which records the key a page already had, under the publish lock),
    so the order above is unchanged.
+   Then the draft-routes lock (advisory, #185), for derived routes ([03](../spec/03-content-model.md#routes)): they are made of
+   a layer's routes and the published ones together, and a write into a changeset and a publish change the two at once without an
+   entry in common. Projecting the drafts of published pages (a publish, a discard, a move, a schema apply) takes it exclusive; a
+   write that moves pages in a layer (a slug or a place there that differs from the published one, or stops doing so),
+   or drafts a published entry others take a path prefix from, takes it shared, with its layer's own (`draftRoutes:{layer}`) exclusive. An ordinary draft write takes neither. It comes after the
+   transaction's first write, since what it writes decides whether it needs it, so the waiter's transaction id may be older
+   than the holder's. That orders nothing a consumer relies on: the two write no entry in common, and the lock guards derived
+   rows only, which no event describes. Everything derived is read after taking it, and it is held to the commit, so whoever comes
+   second reads what the first committed. It can't close a cycle with the locks above, which are all taken before the first
+   write, nor with draft documents and routes, which are written only after it. A transaction that writes drafts and then
+   needs it, or needs it exclusive after holding it shared (a plan's steps; `changesets.addEntry` with a discard), can deadlock with
+   another one, and is retried.
 3. Row locks of identity rows, in the order users → connections (`authorizations`) and their grants (`oauth_grants`)
    → tokens. Between the user's row and the connections sits the role managers' lock (advisory, exclusive,
    `roleManagers`, M15-B2): `users.setRoles`, `users.disable` and `users.delete` take it after the target user's row
@@ -86,7 +98,9 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    `users.delete` and `users.disable` lock it (`FOR UPDATE`) before revoking the user's connections and grants.
 4. Changeset rows, last, in id order: a side effect that drops an approval (`ChangesetReviews.FlushWritesAsync`, after a
    rebase or a schema rewrite) and a revoke that leaves an approved changeset without an approval
-   (`ChangesetReviews.VoidRevokedAsync`) read the row `FOR UPDATE` after every lock above. A transaction that holds a
+   (`ChangesetReviews.VoidRevokedAsync`) read the row `FOR NO KEY UPDATE` after every lock above
+   (not `FOR UPDATE`, which waits for the key share a draft written into the changeset holds on it, whose writer may be waiting for
+   the draft-routes lock). A transaction that holds a
    user's access lock exclusively (`users.delete`, `users.disable`) never takes one: it voids the approvals (a column of
    `changeset_reviews`) and leaves the changeset's state to the next sweep, since a publish holding the changeset may be
    waiting for that user's lock to count their approval.

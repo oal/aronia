@@ -568,6 +568,7 @@ applied manifest and the code's manifest.
 | Tighten a constraint, allowed types or nodes, enum members, tree rules or allowed sites | `alterField`, `alterType` | None: the plan lists the published entries the new rules refuse (`affected`, `affectedCount`; for a new `[Unique]`, the entries sharing a value); they keep their values until published again | Safe, except removed enum members and types (breaking) |
 | Make a type a singleton | `alterType` | Records each entry's singleton key; refused while a site has more than one (the entries are listed) | Safe |
 | Change computed values or the title field; for a type without `[Title]`, change which text fields name its entries (add, remove, retire or reorder one, or give it a visibility or a permission) | `alterType` | Projects the type's published and draft documents again | Removing a computed value is breaking |
+| Change a site's URL strategy | `alterSite` | Recomputes every route of the site: its pages, the reference prefixes they hang off and its drafts' routes in every layer. The old paths redirect | Breaking: every URL of the site can move |
 | Change a site's fallback-routing mode or fallback chains | `alterSite` | Recomputes the site's routes (fallback routes appear or go) | Safe |
 | Add a visibility group, rename one (`RenamedFrom` on `[VisibilityGroup]`) | `addGroup`, `rename` | A rename rewrites entries' and read tokens' visibility under the new name | Safe |
 | Remove a visibility group | `prune` | Refused while an entry's visibility, a type, a field or a read token names it (the plan lists them; *as built (M20-A)*: entries, through the `groupInUse` check, and a type through the generator); never by dropping the level, so a schema change can't make content more public | Breaking for read tokens and front ends that name it |
@@ -659,6 +660,13 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
     version hold it under. A renamed enum *member* isn't a field's rename: nothing is read under another key for it. A
     plain object's renamed field has no step of its own and isn't expand-compatible; a site-only host on the older model,
     which goes on anyway, reads it as missing.
+  - **Nested fields go along with the value that holds them.** A write on an older replica that sends a whole component, plain object, list
+    or rich text keeps the fields inside it that only the applied model has, as they are stored: for the same object, or for the item with the
+    same `key` and type, also when it moved to another list. Sending back what was read works, since unknown fields that equal what is stored
+    are taken as they are; one that is new or has another value is `unknownField`. Restoring a version, resolving a conflict,
+    adding a locale and duplicating an entry carry them alike, from the version or the entry they copy. Object types are matched between the
+    models through the fields that hold them, whatever their classes are called. An item of a whole field sent without a key takes the key of
+    the item of the same type at its place (03), and with it that item's unknown fields.
   - **A replica that runs when another applies a newer model follows it too**, within ten seconds and without a restart. When every step
     since its own is expand-compatible it goes on as above. Otherwise it keeps reading, writes nothing, leaves background work to the replicas on the newer model
     and isn't ready. While it can't read the applied manifest at all it answers 503 for content
@@ -668,7 +676,8 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
     or not, and a listing of every type has it with empty `fields`. A field goes to the readers **both** models admit
     ([09](09-security.md#visibility-m20)), matched by key or through a rename; one that only the applied model restricts
     counts as a field with a visibility here too (`where`, `sort` and counts, search, caching; the site's own queries by it are
-    `schemaAhead`). The Authoring API still
+    `schemaAhead`). A field's permission and whether it is personal data are both models' too
+    ([02](02-architecture.md#hosts-on-an-older-model)). The Authoring API still
     shows the nested values it doesn't know, as writes carry them through. This ends when the replica's own model is the
     applied one, and is worked out anew when the applied model changes again.
   - A type rename isn't expand-compatible: applying it moves stored entries to the new key, which the older code
@@ -699,14 +708,16 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
   the tags of anchors it moved and of what it rewrote. The actions run in an order of their own, not the steps', since a
   step can name a type another step renames: stored type keys first; then indexes, drafts, prunes, new variants, singleton
   keys and visibility; then the published documents, projected again once per type; then the routes, recomputed from all
-  of that through the publishing pipeline, with their events; and last the same types' drafts, in every layer, whose
-  routes follow from what is published: entries without routes, then tree pages, then the layers' own mounts, then the pages
-  below them. Actions over entries work through
+  of that through the publishing pipeline, with their events (the prefixes pages take from a reference, such as a
+  category's, move first, for a type whose pattern changed and for a site whose URLs did); and last the same types' drafts, in
+  every layer, and for a site whose URLs changed every draft with a route or a prefix, whose routes follow from what is published: entries without routes, then tree pages, then the layers' own mounts, then the pages
+  below them. Drafts whose visibility follows a changed minimum, or the page above them, whatever their type,
+  are projected again after those. Actions over entries work through
   them in batches of 500, the seam where M3's resumable runs split a plan across transactions. The routes are the exception:
   every type and site the plan reroutes goes in one publish, so only the end state counts. A page may take a path another
   one leaves in the same plan, and two types may swap paths; each old URL redirects to its page unless another page is there
-  now. A collision in the end state refuses the plan (`routeTaken`), and so does one with a scheduled changeset's pages
-  (`breaksScheduled`). Recomputing routes publishes nothing, so it doesn't validate what is published again: an article that requires
+  now. A collision in the end state refuses the plan (`routeTaken`), and so does one with a scheduled changeset's pages,
+  or between pages only scheduled changesets have (`breaksScheduled`). Recomputing routes publishes nothing, so it doesn't validate what is published again: an article that requires
   an author whose type became `staff` in the same plan stays live, its author is left out for readers who aren't staff at once,
   and the rule ([09](09-security.md#visibility-m20)) refuses it the next time it is published. A plan gives what its changes give
   applied one at a time. A development host
@@ -734,7 +745,8 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
   - `rewriteDrafts` saves every draft of a type's entries in the current shape (earlier keys moved, embedded components
     under their current type key, pruned values dropped); it runs, with `rebuildDocuments`, for the contract step of a
     field rename, for a component type's rename, and for prunes of component and object fields in every type that
-    embeds them. Stored values are detected with SQL/JSON paths over every version and draft. It re-indexes the
+    embeds them. An instance counts wherever it is: in a component field, in rich text, or in a component
+    or an object inside either. Stored values are detected with SQL/JSON paths over every version and draft. It re-indexes the
     drafts' and published versions' references, so a pruned nested reference leaves the reference index. Schema
     actions that project published documents again (`pruneField`, `rebuildDocuments`, `createVariants`) name every
     re-projected entry (`e:{id}`) in the `schema.applied` event's cache tags; the first two also name the type's listings
