@@ -154,4 +154,7 @@ public sealed class ProblemException(Problem problem) : Exception(problem.Detail
     /// recomputes that type's or site's routes fails by the plan. Not on the wire.
     /// </summary>
     internal (string Type, string? Site)? RoutesOf { get; init; }
+
+    /// <summary>The route a refusal of a reserved address is about (<c>addressReserved</c>): its locale and kind (canonical or fallback). Not on the wire.</summary>
+    internal (string Locale, string Kind)? ReservedRoute { get; init; }
 }

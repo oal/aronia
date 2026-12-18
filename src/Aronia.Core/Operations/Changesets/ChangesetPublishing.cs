@@ -5,6 +5,7 @@ using Aronia.Events;
 using Aronia.Json;
 using Aronia.Operations.Entries;
 using Aronia.Problems;
+using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Changesets;
@@ -188,12 +189,47 @@ internal static class ChangesetPublishing
     private static JsonObject OwnerJson(ActorRef owner) =>
         new() { ["kind"] = owner.Kind.ToString().ToLowerInvariant(), ["id"] = owner.Id, ["client"] = owner.Client };
 
-    /// <summary>The types and sites a schema plan recomputes the routes of.</summary>
-    public sealed record Rerouted(IReadOnlySet<string> Types, IReadOnlySet<string> Sites)
+    /// <summary>
+    /// What a schema plan's new routes move: the types whose pattern it changes (every route of their pages), the sites'
+    /// locales whose path prefix it changes (canonical routes there), and the sites whose fallback routes it may change
+    /// (their fallback mode or chains, or a prefix).
+    /// </summary>
+    public sealed record Rerouted(IReadOnlySet<string> Types, IReadOnlySet<(string Site, string Locale)> Prefixes, IReadOnlySet<string> Fallbacks)
     {
-        /// <summary>Whether a problem came from planning the routes of a page the plan reroutes.</summary>
+        /// <summary>
+        /// Whether a problem came from planning a route the plan moves: any of a rerouted type's, or one at a reserved address
+        /// that is canonical in a locale whose prefix moves, or a fallback route in a site whose fallback routes move. A
+        /// site's reroute moves nothing else, so other problems of its pages aren't the plan's doing.
+        /// </summary>
         internal bool Covers(ProblemException problem) =>
-            problem.RoutesOf is var (type, site) && (Types.Contains(type) || (site is not null && Sites.Contains(site)));
+            problem.RoutesOf is var (type, site) && (Types.Contains(type) ||
+                (site is not null && problem.ReservedRoute is var (locale, kind) &&
+                    (kind == RouteRow.Fallback ? Fallbacks.Contains(site) : Prefixes.Contains((site, locale)))));
+
+        /// <summary>What a plan's reroutes move, from the sites as applied before it (every locale of a rerouted site when unknown).</summary>
+        internal static Rerouted Of(ContentSchema code, ContentSchema? applied, IEnumerable<string> types, IEnumerable<string> sites)
+        {
+            var prefixes = new HashSet<(string, string)>();
+            var fallbacks = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var id in sites)
+            {
+                if (code.FindSite(id) is not { } site)
+                {
+                    continue;
+                }
+                var before = applied?.FindSite(id);
+                foreach (var locale in site.Locales.Where(l => before is null || before.PathPrefix(l) != site.PathPrefix(l)))
+                {
+                    prefixes.Add((id, locale));
+                }
+                if (before is null || before.FallbackRouting != site.FallbackRouting || prefixes.Any(p => p.Item1 == id) ||
+                    site.Locales.Any(l => !before.Fallbacks(l).SequenceEqual(site.Fallbacks(l))))
+                {
+                    fallbacks.Add(id);
+                }
+            }
+            return new Rerouted(types.ToHashSet(StringComparer.Ordinal), prefixes, fallbacks);
+        }
     }
 
     private static ProblemException BreaksScheduled(ChangesetRow changeset, Problem problem, bool plan)

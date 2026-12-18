@@ -83,7 +83,7 @@ internal static class Routing
     }
 
     private static ProblemException Name(EntryOutcome outcome, ProblemException ex) =>
-        new(ex.Problem) { Entry = ex.Entry ?? outcome.After.Entry.Id, RoutesOf = ex.RoutesOf ?? (outcome.After.Entry.Type, outcome.After.Entry.SiteId) };
+        new(ex.Problem) { Entry = ex.Entry ?? outcome.After.Entry.Id, RoutesOf = ex.RoutesOf ?? (outcome.After.Entry.Type, outcome.After.Entry.SiteId), ReservedRoute = ex.ReservedRoute };
 
     private static async ValueTask Named(EntryOutcome outcome, ValueTask planning)
     {
@@ -317,7 +317,7 @@ internal static class Routing
                 (route.Kind == RouteRow.Fallback ? outcome.Plan.Move is not null
                     : await WasAtAsync(state, outcome.Plan, route, entry, ct).ConfigureAwait(false) != route.Path))
             {
-                throw refusal;
+                throw new ProblemException(refusal.Problem) { ReservedRoute = (route.Locale, route.Kind) };
             }
         }
     }

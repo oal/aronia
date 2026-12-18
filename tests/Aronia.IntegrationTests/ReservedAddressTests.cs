@@ -249,6 +249,52 @@ public sealed class ReservedAddressTests
         Assert.Equal("scheduled", (string?)(await Cs.GetAsync(newer, cs))["state"]);
     }
 
+    private static Action<JsonObject> Site(string id, string key, string value) => m =>
+    {
+        ProductsAt("products")(m);
+        m["sites"]!.AsArray().Single(s => (string?)s!["id"] == id)![key] = value;
+    };
+
+    /// <summary>
+    /// A site's reroute that moves none of its canonical routes (here its fallback mode) doesn't refuse a plan over a changeset
+    /// at an address reserved since it was scheduled.
+    /// </summary>
+    [Fact]
+    public async Task A_site_reroute_that_moves_no_canonical_route_isnt_refused_by_a_changeset_at_an_address_reserved_since()
+    {
+        EditedModel.Use(ProductsAt("products"));
+        var host = await EditedModel.StartAsync(Apart);
+        var root = await Routes.PageAsync(host, "home");
+        var cs = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, Entries.LandingPage("admin", parent: root).With("site", "main").With("changeset", cs));
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+        await using var shared = await host.RestartAsync(new Dictionary<string, string?> { ["Aronia:Admin:Origin"] = "https://www.example.com" });
+
+        EditedModel.Use(Site("main", "fallbackRouting", "canonical"));
+        await using var newer = await shared.StartReplicaAsync();
+
+        Assert.Equal(2, await Database.ScalarAsync(newer, "SELECT count(*) FROM aronia.schema_revisions"));
+        Assert.Equal("scheduled", (string?)(await Cs.GetAsync(newer, cs))["state"]);
+    }
+
+    /// <summary>A site's new URL strategy that moves a scheduled changeset's page onto a reserved address (<c>/en/admin</c> to <c>/admin</c>) refuses the plan.</summary>
+    [Fact]
+    public async Task A_url_strategy_that_moves_a_scheduled_page_to_a_reserved_address_is_refused()
+    {
+        EditedModel.Use(ProductsAt("products"));
+        await using var host = await EditedModel.StartAsync(new Dictionary<string, string?>(Apart) { ["Aronia:Admin:Origin"] = "https://docs.example.com" });
+        var root = await Routes.PageAsync(host, "home", site: "docs");
+        var cs = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, Entries.LandingPage("admin", parent: root).With("site", "docs").With("changeset", cs));
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+
+        var refused = await PlanRefusedAsync(host, Site("docs", "urlStrategy", "localePrefixExceptDefault"));
+
+        Assert.Equal("breaksScheduled", refused.Problem.Reason);
+        Assert.Contains(refused.Problem.Errors, e => e.Code == "addressReserved");
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.schema_revisions"));
+    }
+
     [Fact]
     public async Task Pages_below_an_anchor_are_found_by_their_first_segment()
     {
