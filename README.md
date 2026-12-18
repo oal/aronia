@@ -30,7 +30,7 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and Podman or 
 JavaScript front end.
 
 ```sh
-dotnet new install Aronia.Templates@0.1.0-preview.10
+dotnet new install Aronia.Templates@0.1.0-preview.11
 dotnet new aronia -n Example --frontend razor    # or tanstack (the default), astro or none; --skill adds a skill for coding agents
 # add --starter blog for a finished blog to change, with any of them
 cd Example && aspire run                         # or: dotnet aronia dev
