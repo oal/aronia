@@ -110,7 +110,7 @@ function PhoneIndex({ model, site }: { model: FormModel; site: string }) {
 export function IndexNav({ model, site }: { model: FormModel; site: string }): ReactNode {
   const { t } = useI18n();
   const label = (key: string) => typeLabel(model, key);
-  const groups = contentGroups(model, label);
+  const groups = contentGroups(model, label, site);
   const lists: { title: string; icon: IconName; types: TypeDef[] }[] = [
     { title: t("content.index.pages"), icon: "content", types: groups.pages },
     { title: t("content.index.entries"), icon: "changesets", types: groups.entries },

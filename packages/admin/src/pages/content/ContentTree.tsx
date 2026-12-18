@@ -63,7 +63,7 @@ export function ContentTree({
   const scope: CreateScope = { model, site, changeset, locale };
   const [creating, setCreating] = useState(false);
   // The top level is outside every subtree: only types the actor changes anywhere (grant limits leave the rest out).
-  const topTypes = childTypesFor(model, null).filter((ty) => writesShared(rightsFor(access.data, site, ty.key, null)));
+  const topTypes = childTypesFor(model, null, site).filter((ty) => writesShared(rightsFor(access.data, site, ty.key, null)));
   const deleted = search.deleted === true;
   return (
     <div className="content-tree-page">
@@ -429,7 +429,7 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
                 isOpen={menuFor === node.id}
                 onOpenChange={(isOpen) => setMenuFor(isOpen ? node.id : null)}
                 onAction={(key) => runMenu(node, key)}
-                canChild={mayCreate && childTypesFor(model, node.type).some((ty) => writesShared(rights) || writesShared(rightsFor(access.data, scope.site, ty.key, null)))}
+                canChild={mayCreate && childTypesFor(model, node.type, scope.site).some((ty) => writesShared(rights) || writesShared(rightsFor(access.data, scope.site, ty.key, null)))}
                 canMove={canMove}
                 rights={rights}
                 canAdd={sharedOnly(node, scope.changeset) && mayRun(access.data, "changesets.addEntry")}
@@ -560,7 +560,7 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
       <NewEntryDialog
         isOpen={pending?.kind === "child"}
         onClose={() => setPending(null)}
-        types={pending?.kind === "child" ? childTypesFor(model, pending.node.type).filter((ty) => canPlace(model, ty.key, pending.node.type)) : []}
+        types={pending?.kind === "child" ? childTypesFor(model, pending.node.type, scope.site).filter((ty) => canPlace(model, ty.key, pending.node.type)) : []}
         scope={{ model, site: scope.site, changeset: scope.changeset, locale: scope.locale }}
         parent={childParent}
         heading={t("content.tree.newChild")}

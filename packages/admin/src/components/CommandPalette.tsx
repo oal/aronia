@@ -14,7 +14,7 @@ import { mayRun, useAccess, useApp, useSessionInfo, useSite, useWorkingIn } from
 import { siteLabelOf } from "../model/site.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
-import { typeLabel, type FormModel, type TypeDef } from "../model/form.js";
+import { allowedIn, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { readRecent } from "../model/recent.js";
 import { useContentModel, useSiteLocale } from "../pages/content/ContentLayout.js";
 import { useAssistantIfAny } from "../assistant/AssistantProvider.js";
@@ -55,9 +55,12 @@ interface Option {
 }
 
 /** The types the palette offers to create: entries made on their own (not pages that need a parent, assets, singletons). */
-function quickTypes(model: FormModel | null): TypeDef[] {
+/** The types New … offers: entries and top-level pages, in the site the palette creates in (`[AllowedIn]`). */
+function quickTypes(model: FormModel | null, site: string | null): TypeDef[] {
   if (!model) return [];
-  return [...model.types.values()].filter((type) => type.kind !== "component" && !type.singleton && type.assetKind === null && (!type.tree || type.parentTypes === null));
+  return [...model.types.values()].filter(
+    (type) => type.kind !== "component" && !type.singleton && type.assetKind === null && (!type.tree || type.parentTypes === null) && allowedIn(type, site),
+  );
 }
 
 function useDebounced(value: string, ms: number): string {
@@ -283,7 +286,7 @@ function PaletteBody({
       });
   }
   if (!address && mayRun(access.data, "entries.create")) {
-    for (const type of quickTypes(model)) {
+    for (const type of quickTypes(model, site)) {
       const label = t("palette.new", { type: asNoun(typeLabel(model!, type.key)) });
       if (matches(label)) options.push({ id: `n:${type.key}`, group: "actions", label, icon: "plus", run: () => onCreate(type) });
     }

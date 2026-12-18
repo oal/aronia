@@ -26,12 +26,11 @@ export function SiteSwitcher({ className }: { className?: string | undefined }) 
       }}
       data-testid="site-switcher"
     >
-      <Label className="visually-hidden">{t("shell.site")}</Label>
+      {/* The label shows over the button, outside it: the button's own text is the site, so its name ("Example Site")
+          holds all of its visible text (WCAG 2.5.3, Label in Name). */}
+      <Label className="site-switcher-label">{t("shell.site")}</Label>
       <AriaButton className="site-switcher-button">
         <span className="site-switcher-text">
-          <span className="site-switcher-label" aria-hidden="true">
-            {t("shell.site")}
-          </span>
           <SelectValue className="site-switcher-value" />
         </span>
         <Icon name="chevronDown" className="site-switcher-chevron" />

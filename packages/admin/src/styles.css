@@ -445,6 +445,7 @@ blockquote {
 }
 .site-switcher {
   display: block;
+  position: relative;
 }
 .site-switcher-button {
   display: flex;
@@ -468,10 +469,17 @@ blockquote {
   display: grid;
   flex: 1;
   min-width: 0;
+  /* Room for the label, which sits over the button's top left. */
+  padding-top: calc(var(--text-xs) * 1.5);
 }
 .site-switcher-label {
+  position: absolute;
+  top: 10px;
+  left: 12px;
   color: var(--rail-dim);
   font-size: var(--text-xs);
+  line-height: 1.5;
+  pointer-events: none;
 }
 .site-switcher-value {
   overflow: hidden;
