@@ -123,6 +123,8 @@ public sealed class VersionOverlayTests
         var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
         var other = await Entries.CreateAndPublishAsync(host, Entries.Author("Ola"));
         var root = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author));
+        // Ids are UUIDv7 of the fake clock: within one millisecond their order is random, and Home must come before the pages under it.
+        host.Clock.Advance(TimeSpan.FromMilliseconds(1));
         var y = await Entries.CreateAndPublishAsync(host, Entries.Article("y", "Y heading", other, parent: root));
         var x = await Entries.CreateAndPublishAsync(host, Entries.Article("x", "X heading", author, parent: root, extra: new JsonObject { ["related"] = y }));
         host.Clock.Advance(TimeSpan.FromMinutes(5));
@@ -154,6 +156,25 @@ public sealed class VersionOverlayTests
         Same(Differences(reads, after, await SnapshotAsync(host, reads, afterToken)));
         var beforeToken = await TokenAsync(host, cs, "before");
         Same(Differences(reads, before, await SnapshotAsync(host, reads, beforeToken)));
+    }
+
+    [Fact]
+    public async Task A_versions_token_made_with_a_token_records_it_and_is_revoked_with_it()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (cs, _, _, _, _, _, _, _) = await PublishedChangesetAsync(host);
+        var created = (await host.Authoring.PostJson("tokens", new JsonObject { ["name"] = "Mine" })).Expect(HttpStatusCode.Created).Json;
+        using var mine = host.CreateAuthoringClient((string)created["secret"]!);
+        var body = new JsonObject { ["site"] = "docs", ["versions"] = new JsonObject { ["changeset"] = cs, ["side"] = "before" } };
+        var made = (await mine.PostJson("preview-tokens", body)).Expect(HttpStatusCode.Created).Json;
+        var preview = (string)made["secret"]!;
+        // Its lineage (#235): the token that made it, as every preview token records.
+        var details = await Database.ScalarTextAsync(host, "SELECT details::text FROM aronia.api_tokens WHERE id = $1", Guid.Parse((string)made["token"]!["id"]!));
+        Assert.Equal((string)created["token"]!["id"]!, (string?)JsonNode.Parse(details!)!["parent"]);
+        (await host.Query.GetJson("sites/docs/resolve?path=/en/x", r => r.Headers.Authorization = new("Bearer", preview))).Expect(HttpStatusCode.OK);
+
+        (await host.Authoring.PostJson($"tokens/{(string)created["token"]!["id"]!}/revoke")).Expect(HttpStatusCode.OK);
+        (await host.Query.GetJson("sites/docs/resolve?path=/en/x", r => r.Headers.Authorization = new("Bearer", preview))).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "tokenRevoked");
     }
 
     private static async Task<JsonObject> CompareAsync(AroniaTestHost host, string changeset) =>
