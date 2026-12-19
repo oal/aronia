@@ -204,6 +204,63 @@ public sealed class MigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Migration_0004_revokes_legacy_tokens_of_disabled_and_deleted_users_and_voids_their_approvals()
+    {
+        var target = Migration.All.Single(m => m.Name == "0004_token_creators");
+        using (var storage = new SqliteStorage(new SqliteStorageOptions
+        {
+            Path = Database,
+            LockTimeout = TimeSpan.Zero,
+            Migrations = [.. Migration.All.Where(m => m.Version < target.Version)],
+        }))
+        {
+            await storage.MigrateAsync(Ct);
+        }
+        const string disabled = "01990000-0000-7000-8000-000000000001";
+        const string disabledChild = "01990000-0000-7000-8000-000000000002";
+        const string deleted = "01990000-0000-7000-8000-000000000003";
+        const string active = "01990000-0000-7000-8000-000000000004";
+        const string rejoined = "01990000-0000-7000-8000-000000000005";
+        const string changeset = "01990000-0000-7000-8000-000000000010";
+        const string review = "01990000-0000-7000-8000-000000000011";
+        Tool(Database, """
+            INSERT INTO users (id, email, name, created_at, disabled_at)
+                VALUES ('disabled@example.com', 'disabled@example.com', 'Disabled', '2027-01-01T00:00:00.000000Z', '2027-01-02T00:00:00.000000Z');
+            INSERT INTO users (id, email, name, created_at)
+                VALUES ('active@example.com', 'active@example.com', 'Active', '2027-01-01T00:00:00.000000Z'),
+                       ('rejoined@example.com', 'rejoined@example.com', 'Rejoined', '2027-01-01T00:00:00.000000Z');
+            INSERT INTO events (id, type, retention, actor, payload, at)
+                VALUES ('01990000-0000-7000-8000-000000000012', 'user.disabled', 'audit', '{"kind":"system","id":"system"}', '{"user":"rejoined@example.com"}', '2027-01-02T00:00:00.000000Z');
+            """);
+        Tool(Database, $$"""
+            INSERT INTO api_tokens (id, kind, token_hash, display, name, details, created_at, created_by) VALUES
+                ('{{disabled}}', 'service', x'01', 'ars_disabled', 'disabled service', '{}', '2027-01-03T00:00:00.000000Z',
+                    '{"kind":"user","id":"disabled@example.com"}'),
+                ('{{disabledChild}}', 'read', x'02', 'arr_disabled_child', 'disabled child', '{}', '2027-01-03T00:00:00.000000Z',
+                    '{"kind":"service","id":"service:{{disabled}}"}'),
+                ('{{deleted}}', 'service', x'03', 'ars_deleted', 'deleted service', '{}', '2027-01-03T00:00:00.000000Z',
+                    '{"kind":"user","id":"deleted-user:0123456789abcdef"}'),
+                ('{{active}}', 'service', x'04', 'ars_active', 'active service', '{}', '2027-01-03T00:00:00.000000Z',
+                    '{"kind":"user","id":"active@example.com"}'),
+                ('{{rejoined}}', 'service', x'05', 'ars_rejoined', 'rejoined service', '{}', '2027-01-03T00:00:00.000000Z',
+                    '{"kind":"user","id":"rejoined@example.com"}');
+            INSERT INTO changesets (id, title, kind, owner, state, content_hash, created_at, updated_at)
+                VALUES ('{{changeset}}', 'Approved', 'named', '{}', 'approved', 'sha256:x',
+                    '2027-01-03T00:00:00.000000Z', '2027-01-03T00:00:00.000000Z');
+            INSERT INTO changeset_reviews (id, changeset_id, kind, content_hash, actor, method, at)
+                VALUES ('{{review}}', '{{changeset}}', 'approved', 'sha256:x',
+                    '{"kind":"user","id":"disabled@example.com","tokenId":"{{disabled}}"}', 'passkey', '2027-01-03T00:00:00.000000Z');
+            """);
+
+        await MigrateAsync();
+
+        Assert.Equal("active service=0;deleted service=1;disabled child=1;disabled service=1;rejoined service=1",
+            Tool(Database, "SELECT group_concat(name || '=' || (revoked_at IS NOT NULL), ';') FROM (SELECT name, revoked_at FROM api_tokens ORDER BY name)"));
+        Assert.Equal(1L, Tool(Database, "SELECT count(*) FROM changeset_reviews WHERE voided_at IS NOT NULL"));
+        Assert.Equal(0L, Tool(Database, "SELECT count(*) FROM changeset_reviews WHERE voided_at IS NULL"));
+    }
+
+    [Fact]
     public async Task The_planners_statistics_are_this_versions_whatever_was_done_to_the_file()
     {
         // A field index of the content model's, with numbers of its own, beside the schema's.

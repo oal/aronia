@@ -44,8 +44,9 @@ below). The principles below hold in both.
     take it exclusively first, so they wait for the user's writes in flight and then remove or revoke what they made; a
     write that gets the lock after they committed finds the token it came with gone or revoked and is refused
     (`unauthenticated`/`tokenRevoked`). Both cancel the user's runs that haven't ended (queued ones at once, running
-    ones at their next chunk, which also checks its actor again). The authorization server locks the user's row
-    (`FOR KEY SHARE`) before it claims a code, refresh token or device code or answers a consent page, in the lock order
+    ones at their next chunk, which also checks its actor again). The authorization server takes the user's shared
+    access lock and locks the user's row (`FOR KEY SHARE`) before it claims a code, refresh token or device code or
+    answers a consent page, in the lock order
     of [ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#lock-order-as-built-m8-b2-changeset-rows-m9-b1-placement-locks-m14-a3) (user, then the
     connection and its grants, then tokens), so a request racing the deletion either issues first (and is revoked with
     the rest) or finds nobody to issue for; a deadlock or serialization failure there is retried once and then answered
@@ -295,10 +296,26 @@ below). The principles below hold in both.
     prefix, scopes, expiry and last use (updated at most once a minute). `tokens.list` and `tokens.revoke` work on your
     own tokens, or everyone's with `tokens.manage`. A token can't carry a scope the token creating it lacks. A token
     can't mint tokens unless it has `tokens.manage` (a person signs in for that: the local identity, OIDC from M7), so
-    a token can't renew itself; a personal token created with a token never outlives it (the default expiry is capped
-    at the creator's, a later one refused); an agent's tokens are always agents' tokens; and a service token's roles
-    may grant only permissions its creator effectively has, so `tokens.manage` can't become `admin` through them.
-    A preview token created with a token records it (`details.parent`); revoking that token revokes its preview tokens.
+    a token can't renew itself; a personal token created with a token never outlives the token that made it (the
+    default expiry is capped at the creator's, a later one refused), except the first-party CLI's agent token, which
+    is capped at its sign-in connection's end rather than the hour-long access token that minted it, so it lives as
+    long as that connection; an agent's tokens are always agents' tokens; and a service token's roles may grant only
+    permissions its creator effectively has, so `tokens.manage` can't become `admin` through them. Every token created
+    with a token, whatever its kind, records the token that made it (`details.parent`); revoking a token
+    (`tokens.revoke`, or the OAuth revocation endpoint) revokes every token made with it, recursively. A session's
+    tokens and every token made with them expire when the session ends (sign-out). Disabling or deleting a user, and a
+    recovery's "remove my other passkeys and sign out everywhere else", revoke every token made with any of their tokens
+    (personal, OAuth, session-bound, service and read). Personal and preview tokens never outlive the token creating
+    them (their expiry is capped at its), except the CLI's agent token above; service and read tokens are long-lived by
+    design (no default expiry) and can outlive a creator that merely expires, but are revoked when the creator is revoked
+    or its connection, session or user ends. Token creation and every token revocation take one transaction-scoped token
+    lock (per schema; SQLite's single writer is the same lock) before reading the creator or snapshotting the revoke:
+    a revoke that comes second waits for a creation in flight and then sees and revokes the new token; a creation
+    that comes second sees the creator revoked or expired and is refused. Tokens made by a person's token before
+    `details.parent` was recorded (and tokens made with a service token before then) are found through `created_by`
+    (`api_tokens_creator`) when the person's access is revoked (disable, delete, recovery) and for service-token
+    chains; per-token revoke, sign-out, site removal and client revocation find only recorded
+    parent/authorization/session lineage for those legacy rows.
   - Personal access and service tokens authenticate on the Authoring API, validated in the domain core with a
     10-second in-process cache (revoking drops it at once on the replica that revoked). Read and preview tokens are
     refused there; the Query API enforces them from M4. Preview tokens are opaque stored tokens, not signed ones.
@@ -786,7 +803,10 @@ so production can't be mistaken for anything else.
     (`changeset_reviews.voided_at`, shown as a `voided` step in the review history), and moves an approved changeset left
     without an approval back to `in_review` (`changeset.approvalDropped`); `retention.expired` sweeps again before it
     removes token rows. So a voided approval never counts again, not when the token's row is purged a day after it
-    expires, nor when a disabled approver is enabled again. A revoked token's row also stays while a queued or running
+    expires, nor when a disabled approver is enabled again. The token-lineage system migrations that revoke legacy tokens
+    (of already-deleted or already-disabled users) void approvals given with them in the migration's transaction; the
+    next `retention.expired` sweep moves an approved changeset left without an approval back to `in_review` and records
+    `changeset.approvalDropped`, as after `users.disable` or `users.delete`. A revoked token's row also stays while a queued or running
     run, a scheduled changeset or a schema approval names it, so they fail (`tokenRevoked`) rather than act once it is
     gone: a missing token row only ever means one that expired. A schema approval goes once another schema is applied
     (its plan can't run any more; M9-B2), and with it what kept such a row. `users.disable` and `users.delete` hold the user's

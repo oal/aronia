@@ -59,23 +59,33 @@ internal sealed partial class SqliteIdentityStore
 
     public async ValueTask<IReadOnlyList<byte[]>> RevokeAuthorizationAsync(Guid id, DateTimeOffset at, CancellationToken ct)
     {
+        await LockTokensAsync(ct).ConfigureAwait(false);
         await WriteAsync("UPDATE authorizations SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL", ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
         await WriteAsync("UPDATE oauth_grants SET used_at = coalesce(used_at, $2) WHERE authorization_id = $1", ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
         return await WriteListAsync(RevokeAuthorizationTokensSql, r => r.GetBytes(0), ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Revokes the tokens that belong to a connection (<c>details.authorization</c>) and those that name one of them as
-    /// <c>details.parent</c>. Both lookups are an index's (<c>api_tokens_authorization</c>, <c>api_tokens_parent</c>), so a
-    /// revoke never scans the token table: the <c>CROSS JOIN</c> makes SQLite go from the connection's tokens to those made
-    /// with them, by an equality, which a partial index answers (an <c>IN</c> isn't one), with an id stripped of its
-    /// column's affinity by the <c>+</c>, which an index on an expression has none of.
+    /// Revokes the tokens that belong to a connection (<c>details.authorization</c>) and every token made with any of
+    /// them (<c>details.parent</c>, recursively; tokens made by another token before the parent was recorded are found
+    /// through its <c>created_by</c> service actor id). The lookups are index-backed (<c>api_tokens_authorization</c>,
+    /// <c>api_tokens_parent</c>, <c>api_tokens_creator</c>), so a revoke never scans the token table: the <c>CROSS JOIN</c>
+    /// makes SQLite go from the connection's tokens to those made with them, by an equality, which a partial index answers
+    /// (an <c>IN</c> isn't one), with an id stripped of its column's affinity by the <c>+</c>, which an index on an
+    /// expression has none of.
     /// </summary>
     internal const string RevokeAuthorizationTokensSql = """
-        WITH bound AS (SELECT id FROM api_tokens WHERE details ->> 'authorization' = $1)
+        WITH RECURSIVE bound AS (SELECT id FROM api_tokens WHERE details ->> 'authorization' = $1),
+        lineage(id) AS (
+            SELECT id FROM bound
+            UNION
+            SELECT t.id FROM lineage l CROSS JOIN api_tokens t ON t.details ->> 'parent' = +l.id
+            UNION
+            SELECT t.id FROM lineage l CROSS JOIN api_tokens t ON t.created_by ->> 'id' = 'service:' || +l.id
+                AND t.created_by ->> 'kind' = 'service' AND t.details ->> 'parent' IS NULL
+        )
         UPDATE api_tokens SET revoked_at = $2
-        WHERE id IN (SELECT id FROM bound UNION ALL SELECT t.id FROM bound o CROSS JOIN api_tokens t ON t.details ->> 'parent' = +o.id)
-          AND revoked_at IS NULL
+        WHERE revoked_at IS NULL AND id IN (SELECT id FROM lineage)
         RETURNING token_hash
         """;
 
@@ -199,10 +209,23 @@ internal sealed partial class SqliteIdentityStore
               AND NOT EXISTS (SELECT 1 FROM authorizations a WHERE a.client_id = clients.id AND a.revoked_at IS NULL AND a.expires_at > $1)
             """, ct, Sql.Time(now));
 
-    public async ValueTask<IReadOnlyList<byte[]>> RevokeClientTokensAsync(string clientId, DateTimeOffset at, CancellationToken ct) =>
-        await WriteListAsync(RevokeClientTokensSql, r => r.GetBytes(0), ct, Sql.Text(clientId), Sql.Time(at)).ConfigureAwait(false);
+    public async ValueTask<IReadOnlyList<byte[]>> RevokeClientTokensAsync(string clientId, DateTimeOffset at, CancellationToken ct)
+    {
+        await LockTokensAsync(ct).ConfigureAwait(false);
+        return await WriteListAsync(RevokeClientTokensSql, r => r.GetBytes(0), ct, Sql.Text(clientId), Sql.Time(at)).ConfigureAwait(false);
+    }
 
     internal const string RevokeClientTokensSql = """
-        UPDATE api_tokens SET revoked_at = $2 WHERE kind = 'oauth' AND user_id IS NULL AND details ->> 'clientId' = $1 AND revoked_at IS NULL RETURNING token_hash
+        WITH RECURSIVE line(id) AS (
+            SELECT id FROM api_tokens WHERE kind = 'oauth' AND user_id IS NULL AND details ->> 'clientId' = $1
+            UNION
+            SELECT t.id FROM line l CROSS JOIN api_tokens t ON t.details ->> 'parent' = +l.id
+            UNION
+            SELECT t.id FROM line l CROSS JOIN api_tokens t ON t.created_by ->> 'id' = 'service:' || +l.id
+                AND t.created_by ->> 'kind' = 'service' AND t.details ->> 'parent' IS NULL
+        )
+        UPDATE api_tokens SET revoked_at = $2
+        WHERE revoked_at IS NULL AND id IN (SELECT id FROM line)
+        RETURNING token_hash
         """;
 }

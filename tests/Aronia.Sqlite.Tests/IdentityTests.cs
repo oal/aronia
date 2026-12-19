@@ -241,11 +241,13 @@ public sealed class IdentityTests
 
     public static TheoryData<string, string[]> Lookups() => new()
     {
-        { SqliteIdentityStore.RevokeAuthorizationTokensSql, ["api_tokens_authorization (<expr>=?)", "api_tokens_parent (<expr>=?)"] },
-        { SqliteIdentityStore.RevokeUserTokensSql, ["api_tokens_user (user_id=?)", "api_tokens_authorization (<expr>=?)", "api_tokens_parent (<expr>=?)", "authorizations_user (user_id=?)"] },
+        { SqliteIdentityStore.RevokeAuthorizationTokensSql, ["api_tokens_authorization (<expr>=?)", "api_tokens_parent (<expr>=?)", "api_tokens_creator (<expr>=?)"] },
+        { SqliteIdentityStore.RevokeUserTokensSql, ["api_tokens_user (user_id=?)", "api_tokens_authorization (<expr>=?)", "api_tokens_creator (<expr>=?)", "api_tokens_parent (<expr>=?)", "authorizations_user (user_id=?)"] },
+        { SqliteIdentityStore.DeleteUserTokensSql, ["api_tokens_user (user_id=?)", "api_tokens_authorization (<expr>=?)", "api_tokens_creator (<expr>=?)", "api_tokens_parent (<expr>=?)", "authorizations_user (user_id=?)"] },
         { SqliteIdentityStore.ConnectionsSql, ["api_tokens_authorization (<expr>=?)"] },
-        { SqliteIdentityStore.EndSessionTokensSql, ["api_tokens_session (<expr>=?)", "api_tokens_parent (<expr>=?)"] },
-        { SqliteIdentityStore.RevokeClientTokensSql, ["api_tokens_client (<expr>=?)"] },
+        { SqliteIdentityStore.EndSessionTokensSql, ["api_tokens_session (<expr>=?)", "api_tokens_parent (<expr>=?)", "api_tokens_creator (<expr>=?)"] },
+        { SqliteIdentityStore.RevokeClientTokensSql, ["api_tokens_client (<expr>=?)", "api_tokens_parent (<expr>=?)", "api_tokens_creator (<expr>=?)"] },
+        { SqliteOperationStore.RevokeTokenSql, ["api_tokens_parent (<expr>=?)", "api_tokens_creator (<expr>=?)"] },
         { SqliteIdentityStore.PseudonymizeEventsSql().ElementAt(0), ["events_actor (<expr>=?)"] },
         { SqliteIdentityStore.PseudonymizeEventsSql().ElementAt(1), ["events_user (<expr>=?)"] },
         { SqliteIdentityStore.PseudonymizeEventsSql().ElementAt(2), ["events_payload_owner (<expr>=?)"] },
@@ -269,8 +271,276 @@ public sealed class IdentityTests
         var plan = session.Db.List("EXPLAIN QUERY PLAN " + sql, r => r.GetString(3), parameters);
 
         Assert.All(indexes, index => Assert.Contains(plan, step => step.StartsWith("SEARCH", StringComparison.Ordinal) && step.EndsWith(index, StringComparison.Ordinal)));
-        // Listing the connections pages through them by id.
-        Assert.DoesNotContain(plan, step => step.StartsWith("SCAN ", StringComparison.Ordinal) && !step.StartsWith("SCAN a USING INDEX", StringComparison.Ordinal));
+        // Listing the connections pages through them by id; a recursive step may scan its working table (a CTE), never a table.
+        string[] working = ["SCAN a", "SCAN l", "SCAN roots", "SCAN lineage", "SCAN bound", "SCAN line"];
+        Assert.DoesNotContain(plan, step => step.StartsWith("SCAN ", StringComparison.Ordinal) && !step.Contains("USING INDEX", StringComparison.Ordinal)
+            && !working.Contains(step, StringComparer.Ordinal));
+    }
+
+    /// <summary>A service actor's id is <c>service:{token id}</c>, as a token it made records in <c>created_by</c>.</summary>
+    private static ActorRef ServiceActor(TokenRow token) => new(ActorKind.Service, "service:" + token.Id, null);
+
+    private static TokenRow Token(Guid id, string kind, string? userId, JsonObject details, ActorRef? createdBy = null, string? name = null,
+        string? site = null, DateTimeOffset? expiresAt = null, DateTimeOffset? revokedAt = null) =>
+        new(id, kind, Hash(id.ToString()), "aru_test", name ?? id.ToString(), userId, null, false, ["*"], [], site, details, Now,
+            createdBy ?? new ActorRef(ActorKind.User, Kari, null), expiresAt, null, revokedAt);
+
+    private static TokenRow Token(Guid id, string kind, string? userId, ActorRef? createdBy = null, string? site = null) =>
+        Token(id, kind, userId, new JsonObject(), createdBy, site: site);
+
+    private static TokenRow Child(Guid id, TokenRow parent, string kind = "service", string? userId = null, string? site = null) =>
+        Token(id, kind, userId, new JsonObject { ["parent"] = parent.Id.ToString() }, new ActorRef(ActorKind.User, parent.UserId ?? Kari, null), site: site);
+
+    private static async Task<T> InStoreAsync<T>(SqliteHost host, Func<IStorageSession, ValueTask<T>> work)
+    {
+        await using var session = await host.Storage.BeginAsync(Ct);
+        var result = await work(session);
+        await session.CommitAsync(Ct);
+        return result;
+    }
+
+    private static Task InStoreAsync(SqliteHost host, Func<IStorageSession, ValueTask> work) => InStoreAsync(host, async session =>
+    {
+        await work(session);
+        return true;
+    });
+
+    private static async Task<bool> IsRevokedAsync(SqliteHost host, Guid id) =>
+        await InStoreAsync(host, async s => (await s.Operations.GetTokenAsync(id, Ct))!.RevokedAt is not null);
+
+    [Fact]
+    public async Task Revoking_a_token_revokes_every_token_made_with_it_but_no_sibling_or_parent()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var root = Token(Id, "service", null);
+        var child = Child(Guid.Parse("01990000-0000-7000-8000-000000000002"), root);
+        var grandchild = Child(Guid.Parse("01990000-0000-7000-8000-000000000003"), child, "read", site: "main");
+        var sibling = Child(Guid.Parse("01990000-0000-7000-8000-000000000004"), root, "read", site: "main");
+        var unrelated = Token(Guid.Parse("01990000-0000-7000-8000-000000000005"), "service", null);
+        // A token made by the child before every token recorded its parent: created_by names the child's service actor.
+        var legacy = Token(Guid.Parse("01990000-0000-7000-8000-000000000006"), "read", null, new JsonObject(), ServiceActor(child), site: "main");
+        var parent = Token(Guid.Parse("01990000-0000-7000-8000-000000000007"), "personal", Kari);
+        await InStoreAsync(host, async s =>
+        {
+            foreach (var token in new[] { parent, root, child, grandchild, sibling, unrelated, legacy })
+            {
+                await s.Operations.InsertTokenAsync(token, Ct);
+            }
+        });
+
+        var revoked = await InStoreAsync(host, s => s.Operations.RevokeTokenAsync(child.Id, Now, Ct));
+        Assert.Equal(3, revoked.Count);
+        Assert.False(await IsRevokedAsync(host, root.Id));
+        Assert.False(await IsRevokedAsync(host, sibling.Id));
+        Assert.False(await IsRevokedAsync(host, unrelated.Id));
+        Assert.False(await IsRevokedAsync(host, parent.Id));
+        foreach (var id in new[] { child.Id, grandchild.Id, legacy.Id })
+        {
+            Assert.True(await IsRevokedAsync(host, id));
+        }
+
+        // Revoking the root reaches every descendant, the sibling included.
+        await InStoreAsync(host, s => s.Operations.RevokeTokenAsync(root.Id, Now, Ct));
+        foreach (var id in new[] { root.Id, child.Id, grandchild.Id, sibling.Id, legacy.Id })
+        {
+            Assert.True(await IsRevokedAsync(host, id));
+        }
+        Assert.False(await IsRevokedAsync(host, unrelated.Id));
+        Assert.False(await IsRevokedAsync(host, parent.Id));
+    }
+
+    [Fact]
+    public async Task Ending_a_session_expires_every_token_made_with_its_session_bound_tokens()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var unrelatedService = Token(Id, "service", null);
+        var bound = Token(Guid.Parse("01990000-0000-7000-8000-000000000002"), "oauth", Kari, new JsonObject { ["session"] = Id.ToString() },
+            new ActorRef(ActorKind.User, Kari, null));
+        var child = Child(Guid.Parse("01990000-0000-7000-8000-000000000003"), bound);
+        var grandchild = Child(Guid.Parse("01990000-0000-7000-8000-000000000004"), child, "read", site: "main");
+        // Made by the child before parents were recorded.
+        var legacy = Token(Guid.Parse("01990000-0000-7000-8000-000000000005"), "read", null, new JsonObject(), ServiceActor(child), site: "main");
+        var unrelated = Token(Guid.Parse("01990000-0000-7000-8000-000000000006"), "oauth", Kari, new JsonObject { ["session"] = Guid.NewGuid().ToString() },
+            new ActorRef(ActorKind.User, Kari, null));
+        await InStoreAsync(host, async s =>
+        {
+            await s.Identity.InsertUserAsync(User(Kari), Ct);
+            await s.Identity.InsertSessionAsync(new UserSessionRow(Id, Kari, Hash("session"), "passkey", Now, Now, Now.AddDays(1), null), Ct);
+            foreach (var token in new[] { unrelatedService, bound, child, grandchild, legacy, unrelated })
+            {
+                await s.Operations.InsertTokenAsync(token, Ct);
+            }
+        });
+
+        var ended = await InStoreAsync(host, s => s.Identity.EndSessionAsync(Id, Now, Ct));
+        Assert.Equal(4, ended.Count);
+        await InStoreAsync(host, async s =>
+        {
+            Assert.NotNull((await s.Identity.GetSessionAsync(Id, Ct))!.RevokedAt);
+            foreach (var id in new[] { bound.Id, child.Id, grandchild.Id, legacy.Id })
+            {
+                var row = (await s.Operations.GetTokenAsync(id, Ct))!;
+                Assert.Equal(Now, row.ExpiresAt);
+                Assert.Null(row.RevokedAt);
+            }
+            Assert.Null((await s.Operations.GetTokenAsync(unrelated.Id, Ct))!.ExpiresAt);
+        });
+    }
+
+    [Fact]
+    public async Task Revoking_a_connection_revokes_every_token_made_through_it()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var bound = Token(Id, "oauth", Kari, new JsonObject { ["authorization"] = Id.ToString() }, new ActorRef(ActorKind.User, Kari, null));
+        var child = Child(Guid.Parse("01990000-0000-7000-8000-000000000002"), bound);
+        var grandchild = Child(Guid.Parse("01990000-0000-7000-8000-000000000003"), child, "read", site: "main");
+        var legacy = Token(Guid.Parse("01990000-0000-7000-8000-000000000004"), "read", null, new JsonObject(), ServiceActor(grandchild), site: "main");
+        var unrelated = Token(Guid.Parse("01990000-0000-7000-8000-000000000005"), "oauth", Kari,
+            new JsonObject { ["authorization"] = Guid.NewGuid().ToString() }, new ActorRef(ActorKind.User, Kari, null));
+        await InStoreAsync(host, async s =>
+        {
+            await s.Identity.InsertUserAsync(User(Kari), Ct);
+            await s.Identity.InsertAuthorizationAsync(Connection(Id), Ct);
+            foreach (var token in new[] { bound, child, grandchild, legacy, unrelated })
+            {
+                await s.Operations.InsertTokenAsync(token, Ct);
+            }
+        });
+
+        var revoked = await InStoreAsync(host, s => s.Identity.RevokeAuthorizationAsync(Id, Now, Ct));
+        Assert.Equal(4, revoked.Count);
+        await InStoreAsync(host, async s =>
+        {
+            Assert.NotNull((await s.Identity.GetAuthorizationAsync(Id, Ct))!.RevokedAt);
+            foreach (var id in new[] { bound.Id, child.Id, grandchild.Id, legacy.Id })
+            {
+                Assert.True((await s.Operations.GetTokenAsync(id, Ct))!.RevokedAt is not null);
+            }
+            Assert.Null((await s.Operations.GetTokenAsync(unrelated.Id, Ct))!.RevokedAt);
+        });
+    }
+
+    [Fact]
+    public async Task Revoking_a_clients_tokens_revokes_their_descendants_and_leaves_other_clients_tokens()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var root = Token(Id, "oauth", null, new JsonObject { ["clientId"] = "svc_x" }, new ActorRef(ActorKind.Service, "service:svc_x", null));
+        var child = Child(Guid.Parse("01990000-0000-7000-8000-000000000002"), root, "preview");
+        var other = Token(Guid.Parse("01990000-0000-7000-8000-000000000003"), "oauth", null, new JsonObject { ["clientId"] = "svc_y" },
+            new ActorRef(ActorKind.Service, "service:svc_y", null));
+        await InStoreAsync(host, async s =>
+        {
+            foreach (var token in new[] { root, child, other })
+            {
+                await s.Operations.InsertTokenAsync(token, Ct);
+            }
+        });
+
+        var revoked = await InStoreAsync(host, s => s.Identity.RevokeClientTokensAsync("svc_x", Now, Ct));
+        Assert.Equal(2, revoked.Count);
+        Assert.True(await IsRevokedAsync(host, root.Id));
+        Assert.True(await IsRevokedAsync(host, child.Id));
+        Assert.False(await IsRevokedAsync(host, other.Id));
+    }
+
+    [Fact]
+    public async Task Revoking_a_sites_tokens_revokes_their_descendants_and_leaves_expired_tokens_as_they_are()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var root = Token(Guid.Parse("01990000-0000-7000-8000-000000000001"), "read", null, new JsonObject(), site: "docs");
+        var child = Child(Guid.Parse("01990000-0000-7000-8000-000000000002"), root, "preview");
+        var expired = Token(Guid.Parse("01990000-0000-7000-8000-000000000003"), "read", null, new JsonObject(), site: "docs", expiresAt: Now.AddDays(-1));
+        var other = Token(Guid.Parse("01990000-0000-7000-8000-000000000004"), "read", null, new JsonObject(), site: "main");
+        await InStoreAsync(host, async s =>
+        {
+            foreach (var token in new[] { root, child, expired, other })
+            {
+                await s.Operations.InsertTokenAsync(token, Ct);
+            }
+        });
+
+        var revoked = await InStoreAsync(host, s => s.Operations.RevokeSiteTokensAsync("docs", Now, Ct));
+        Assert.Equal(2, revoked.Count);
+        Assert.True(await IsRevokedAsync(host, root.Id));
+        Assert.True(await IsRevokedAsync(host, child.Id));
+        Assert.False(await IsRevokedAsync(host, expired.Id));
+        Assert.False(await IsRevokedAsync(host, other.Id));
+    }
+
+    [Fact]
+    public async Task Revoking_a_users_access_revokes_their_tokens_descendants_and_legacy_created_tokens()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var own = Token(Id, "personal", Kari);
+        var child = Child(Guid.Parse("01990000-0000-7000-8000-000000000002"), own);
+        var grandchild = Child(Guid.Parse("01990000-0000-7000-8000-000000000003"), child, "read", site: "main");
+        // A service token the user's token made before details.parent was recorded, and one made with that service token.
+        var legacy = Token(Guid.Parse("01990000-0000-7000-8000-000000000004"), "service", null, new JsonObject(), new ActorRef(ActorKind.User, Kari, null));
+        var legacyChild = Token(Guid.Parse("01990000-0000-7000-8000-000000000005"), "read", null, new JsonObject(), ServiceActor(legacy), site: "main");
+        var connected = Token(Guid.Parse("01990000-0000-7000-8000-000000000006"), "service", null, new JsonObject { ["authorization"] = Id.ToString() },
+            new ActorRef(ActorKind.User, Kari, null));
+        var connectedChild = Child(Guid.Parse("01990000-0000-7000-8000-000000000007"), connected, "read");
+        var other = Token(Guid.Parse("01990000-0000-7000-8000-000000000008"), "service", null, new JsonObject(), new ActorRef(ActorKind.User, "ola@example.com", null));
+        await InStoreAsync(host, async s =>
+        {
+            await s.Identity.InsertUserAsync(User(Kari), Ct);
+            await s.Identity.InsertUserAsync(User("ola@example.com"), Ct);
+            await s.Identity.InsertAuthorizationAsync(Connection(Id), Ct);
+            await s.Identity.InsertSessionAsync(new UserSessionRow(Id, Kari, Hash("session"), "passkey", Now, Now, Now.AddDays(1), null), Ct);
+            foreach (var token in new[] { own, child, grandchild, legacy, legacyChild, connected, connectedChild, other })
+            {
+                await s.Operations.InsertTokenAsync(token, Ct);
+            }
+        });
+
+        var revoked = await InStoreAsync(host, s => s.Identity.RevokeUserAccessAsync(Kari, Now, keepSession: null, Ct));
+        Assert.Equal(7, revoked.TokenHashes.Count);
+        Assert.Single(revoked.Authorizations);
+        Assert.Equal(1, revoked.Sessions);
+        await InStoreAsync(host, async s =>
+        {
+            foreach (var id in new[] { own.Id, child.Id, grandchild.Id, legacy.Id, legacyChild.Id, connected.Id, connectedChild.Id })
+            {
+                Assert.True((await s.Operations.GetTokenAsync(id, Ct))!.RevokedAt is not null);
+            }
+            Assert.Null((await s.Operations.GetTokenAsync(other.Id, Ct))!.RevokedAt);
+        });
+    }
+
+    [Fact]
+    public async Task Deleting_a_user_removes_every_token_in_their_lineage_and_leaves_other_peoples()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var own = Token(Id, "personal", Kari);
+        var child = Child(Guid.Parse("01990000-0000-7000-8000-000000000002"), own);
+        var grandchild = Child(Guid.Parse("01990000-0000-7000-8000-000000000003"), child, "read", site: "main");
+        var legacy = Token(Guid.Parse("01990000-0000-7000-8000-000000000004"), "service", null, new JsonObject(), new ActorRef(ActorKind.User, Kari, null));
+        var legacyChild = Token(Guid.Parse("01990000-0000-7000-8000-000000000005"), "read", null, new JsonObject(), ServiceActor(legacy), site: "main");
+        var connected = Token(Guid.Parse("01990000-0000-7000-8000-000000000006"), "service", null, new JsonObject { ["authorization"] = Id.ToString() },
+            new ActorRef(ActorKind.User, Kari, null));
+        var connectedChild = Child(Guid.Parse("01990000-0000-7000-8000-000000000007"), connected, "read");
+        var other = Token(Guid.Parse("01990000-0000-7000-8000-000000000008"), "service", null, new JsonObject(), new ActorRef(ActorKind.User, "ola@example.com", null));
+        await InStoreAsync(host, async s =>
+        {
+            await s.Identity.InsertUserAsync(User(Kari), Ct);
+            await s.Identity.InsertUserAsync(User("ola@example.com"), Ct);
+            await s.Identity.InsertAuthorizationAsync(Connection(Id), Ct);
+            foreach (var token in new[] { own, child, grandchild, legacy, legacyChild, connected, connectedChild, other })
+            {
+                await s.Operations.InsertTokenAsync(token, Ct);
+            }
+        });
+
+        await InStoreAsync(host, s => s.Identity.DeleteUserAsync(Kari, "deleted-user:1", Ct));
+        await InStoreAsync(host, async s =>
+        {
+            Assert.Null(await s.Identity.GetUserAsync(Kari, Ct));
+            foreach (var id in new[] { own.Id, child.Id, grandchild.Id, legacy.Id, legacyChild.Id, connected.Id, connectedChild.Id })
+            {
+                Assert.Null(await s.Operations.GetTokenAsync(id, Ct));
+            }
+            Assert.NotNull(await s.Operations.GetTokenAsync(other.Id, Ct));
+        });
     }
 
     // --- Who somebody is
