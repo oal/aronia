@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Aronia.Testing;
 using Aronia.TestStorage;
 
@@ -372,5 +373,55 @@ public sealed class VersionOverlayTests
         host.Clock.Advance(TimeSpan.FromDays(8));
         Assert.Equal(1, await PruneAsync());
         Assert.Equal(0, await count());
+    }
+
+    [Fact]
+    public void The_retention_is_never_less_than_a_preview_token_lives()
+    {
+        Assert.Equal(TimeSpan.FromDays(7), new Aronia.Query.PreviewOptions().OverlayRetentionUsed);
+        Assert.Equal(TimeSpan.FromHours(24), new Aronia.Query.PreviewOptions { OverlayRetention = TimeSpan.FromHours(1) }.OverlayRetentionUsed);
+        Assert.Equal(TimeSpan.FromHours(30), new Aronia.Query.PreviewOptions { OverlayRetention = TimeSpan.FromHours(30) }.OverlayRetentionUsed);
+    }
+
+    [Fact]
+    public async Task The_prune_skips_an_overlay_a_token_is_being_made_for()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres's row locks and snapshots; SQLite has one writer, so a build and its token commit wholly before or after the prune.");
+        await using var host = await Hosts.StartAsync();
+        var scheduler = host.Services.GetRequiredService<Aronia.Jobs.JobScheduler>();
+        var ct = TestContext.Current.CancellationToken;
+        var (cs, _, _, _, _, _, _, _) = await PublishedChangesetAsync(host);
+        var created = (await host.Authoring.PostJson("preview-tokens", new JsonObject
+        {
+            ["site"] = "docs", ["versions"] = new JsonObject { ["changeset"] = cs, ["side"] = "before" },
+        })).Expect(HttpStatusCode.Created).Json;
+        var tokenId = (string)created["token"]!["id"]!;
+        // An overlay built for an older model (a host still on it, in a rolling deploy) whose token went: the prune's to remove...
+        (await host.Authoring.PostJson($"tokens/{tokenId}/revoke")).Expect(HttpStatusCode.OK);
+        await Database.ExecuteAsync(host, "UPDATE aronia.version_overlays SET schema_hash = 'sha256:older'");
+
+        // ...until preview.createToken on that host builds it again for a new token: its row and its token in one transaction,
+        // here held open (the token's row is the revoked one brought back, as a new one would be).
+        await using var builder = new NpgsqlConnection(host.ConnectionString);
+        await builder.OpenAsync(ct);
+        await using var transaction = await builder.BeginTransactionAsync(ct);
+        await using (var command = new NpgsqlCommand($"UPDATE aronia.version_overlays SET last_used_at = last_used_at; UPDATE aronia.api_tokens SET revoked_at = NULL WHERE id = '{tokenId}'", builder, transaction))
+        {
+            await command.ExecuteNonQueryAsync(ct);
+        }
+        // The prune doesn't wait for the build (a DELETE waiting on the row would re-check it after the commit with a NOT EXISTS
+        // that can't see the new token, and remove it): it skips the row.
+        var queued = (await host.Authoring.PostJson("jobs/previews.pruneOverlays/run")).Expect(HttpStatusCode.Accepted).Json;
+        await scheduler.RunPendingAsync(ct).WaitAsync(TimeSpan.FromSeconds(30), ct);
+        var run = (await host.Authoring.GetJson($"jobs/runs/{queued["id"]}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("succeeded", (string?)run["state"]);
+        Assert.Equal(0, (int)run["result"]!["overlays"]!);
+        await transaction.CommitAsync(ct);
+
+        // The token reads its overlay, and the prune keeps it while the token lives.
+        Assert.Equal(1L, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.version_overlays"));
+        var again = (await host.Authoring.PostJson("jobs/previews.pruneOverlays/run")).Expect(HttpStatusCode.Accepted).Json;
+        await scheduler.RunPendingAsync(ct);
+        Assert.Equal(0, (int)(await host.Authoring.GetJson($"jobs/runs/{again["id"]}")).Expect(HttpStatusCode.OK).Json["result"]!["overlays"]!);
     }
 }

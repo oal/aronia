@@ -913,6 +913,8 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         SingleAsync("SELECT layer_id, changeset_id, side, site_id, schema_hash, built_at, last_used_at FROM version_overlays WHERE layer_id = $1",
             r => new VersionOverlayRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetTime(5), r.GetTime(6)), ct, Sql.Uuid(layerId));
 
+    // One statement is enough here: SQLite has one writer, so a preview.createToken's build and its token commit wholly before or
+    // after it (Postgres's needs two, see PostgresContentStore).
     public ValueTask<int> PruneVersionOverlaysAsync(string appliedHash, DateTimeOffset usedBefore, DateTimeOffset now, CancellationToken ct) =>
         ExecuteAsync(
             """

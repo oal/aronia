@@ -724,15 +724,31 @@ internal sealed partial class PostgresContentStore
         SingleAsync("SELECT layer_id, changeset_id, side, site_id, schema_hash, built_at, last_used_at FROM version_overlays WHERE layer_id = $1",
             r => new VersionOverlayRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetTime(5), r.GetTime(6)), ct, Sql.Uuid(layerId));
 
-    public ValueTask<int> PruneVersionOverlaysAsync(string appliedHash, DateTimeOffset usedBefore, DateTimeOffset now, CancellationToken ct) =>
-        ExecuteAsync(
-            """
-            DELETE FROM version_overlays v
-            WHERE v.last_used_at < $2
-               OR (v.schema_hash <> $1 AND NOT EXISTS (
-                   SELECT 1 FROM api_tokens t WHERE t.kind = 'preview' AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > $3)
-                   AND t.details -> 'versions' ->> 'overlay' = v.layer_id::text))
-            """, ct, Sql.Text(appliedHash), Sql.Time(usedBefore), Sql.Time(now));
+    /// <summary>What the prune removes: unused for the retention, or built for another model with no live token naming it.</summary>
+    private const string PrunableOverlay = """
+        (v.last_used_at < $2
+           OR (v.schema_hash <> $1 AND NOT EXISTS (
+               SELECT 1 FROM api_tokens t WHERE t.kind = 'preview' AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > $3)
+               AND t.details -> 'versions' ->> 'overlay' = v.layer_id::text)))
+        """;
+
+    public async ValueTask<int> PruneVersionOverlaysAsync(string appliedHash, DateTimeOffset usedBefore, DateTimeOffset now, CancellationToken ct)
+    {
+        // Two statements, not one DELETE. preview.createToken upserts the overlay's row and inserts the token naming it in one
+        // transaction; a DELETE waiting on that row re-checks it when the build commits, but its NOT EXISTS still reads the
+        // statement's snapshot, from before the token (EvalPlanQual re-runs no subquery), and would remove an overlay a live
+        // token reads. So the rows are locked first, skipping any a build holds now, and removed by a statement whose snapshot
+        // comes after those locks: it sees every token committed with a build of a row it holds, and a build that comes later
+        // waits for the row, then builds it again.
+        var locked = await ListAsync($"SELECT v.layer_id FROM version_overlays v WHERE {PrunableOverlay} FOR UPDATE OF v SKIP LOCKED",
+            r => r.GetGuid(0), ct, Sql.Text(appliedHash), Sql.Time(usedBefore), Sql.Time(now)).ConfigureAwait(false);
+        if (locked.Count == 0)
+        {
+            return 0;
+        }
+        return await ExecuteAsync($"DELETE FROM version_overlays v WHERE v.layer_id = ANY($4) AND {PrunableOverlay}",
+            ct, Sql.Text(appliedHash), Sql.Time(usedBefore), Sql.Time(now), Sql.UuidArray(locked)).ConfigureAwait(false);
+    }
 
     public ValueTask<RouteRow?> GetCanonicalRouteAsync(string siteId, string locale, Guid entryId, CancellationToken ct) =>
         SingleAsync($"{RouteSelect} WHERE r.site_id = $1 AND r.locale = $2 AND r.entry_id = $3 AND r.kind = 'canonical'",
