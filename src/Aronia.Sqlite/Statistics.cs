@@ -10,6 +10,7 @@ internal static class Statistics
 {
     private static readonly Dictionary<string, (string Table, string Numbers)> System = new(StringComparer.Ordinal)
     {
+        ["api_tokens_creator"] = ("api_tokens", "1000 100"),
         ["changes_entry"] = ("changes", "2000 2"),
         ["changes_key"] = ("changes", "2000 50 2 1 1"),
         ["draft_documents_entry"] = ("draft_documents", "1000 2"),

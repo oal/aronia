@@ -347,6 +347,8 @@ internal sealed class RotateClientSecretHandler(AccessOptions access, TokenAuthe
     public async ValueTask<CreatedClient> Handle(RotateClientSecret op, OperationContext ctx, CancellationToken ct)
     {
         OAuthClients.RefuseClientActor(ctx.Actor, "rotate client secrets");
+        // Serializes with token issue (client credentials) and revocation before the client row or its tokens change.
+        await ctx.Session.Operations.LockTokensAsync(ct).ConfigureAwait(false);
         var row = await ClientRules.GetAsync(ctx, op.Client, ct).ConfigureAwait(false);
         if (row.Kind != OAuthClients.Service)
         {
@@ -377,6 +379,8 @@ internal sealed class DeleteClientHandler(AccessOptions access, TokenAuthenticat
     public async ValueTask<ClientView> Handle(DeleteClient op, OperationContext ctx, CancellationToken ct)
     {
         OAuthClients.RefuseClientActor(ctx.Actor, "delete clients");
+        // Serializes with token issue (client credentials) and revocation before its connections, tokens or row change.
+        await ctx.Session.Operations.LockTokensAsync(ct).ConfigureAwait(false);
         var store = ctx.Session.Identity;
         var row = await ClientRules.GetAsync(ctx, op.Client, ct).ConfigureAwait(false);
         if (row.Kind == OAuthClients.Service)

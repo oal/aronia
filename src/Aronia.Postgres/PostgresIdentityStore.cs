@@ -9,6 +9,10 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
 {
     private readonly string _lockPrefix = "aronia:" + schema + ":user:";
 
+    /// <summary>Serializes token creation and every token revocation (ADR 0022's token lock).</summary>
+    private async ValueTask LockTokensAsync(CancellationToken ct) =>
+        await ExecuteAsync($"SELECT pg_advisory_xact_lock({PostgresOperationStore.TokensLockKey(schema)})", ct).ConfigureAwait(false);
+
     public async ValueTask LockUserAccessAsync(string userId, bool exclusive, CancellationToken ct) =>
         await ExecuteAsync($"SELECT {(exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared")}($1)", ct, Sql.Long(Migrator.LockKey(_lockPrefix + userId)))
             .ConfigureAwait(false);
@@ -135,6 +139,7 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
 
     public async ValueTask<IReadOnlyList<byte[]>> RevokeAuthorizationAsync(Guid id, DateTimeOffset at, CancellationToken ct)
     {
+        await LockTokensAsync(ct).ConfigureAwait(false);
         await ExecuteAsync("UPDATE authorizations SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL", ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
         await ExecuteAsync("UPDATE oauth_grants SET used_at = coalesce(used_at, $2) WHERE authorization_id = $1", ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
         return await ListAsync(RevokeAuthorizationTokensSql, r => (byte[])r.GetValue(0), ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
@@ -142,15 +147,26 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
 
     /// <summary>
     /// Revokes the tokens that belong to a connection (<c>details.authorization</c>: its access tokens, and the tokens made
-    /// with them, which inherit it), and the tokens that name one of those as <c>details.parent</c> (preview tokens made
-    /// before children were bound to the connection). Both lookups are index-backed
-    /// (<c>api_tokens_authorization</c>, <c>api_tokens_parent</c>), so a revoke never scans the token table.
+    /// with them, which inherit it), and every token made with any of those (<c>details.parent</c>, recursively; tokens
+    /// made by another token before its parent was recorded are found through its <c>created_by</c> service actor id).
+    /// The lookups are index-backed (<c>api_tokens_authorization</c>, <c>api_tokens_parent</c>,
+    /// <c>api_tokens_creator</c>), so a revoke never scans the token table.
     /// </summary>
     internal const string RevokeAuthorizationTokensSql = """
-        WITH bound AS (SELECT id FROM api_tokens WHERE details ? 'authorization' AND details ->> 'authorization' = $1::text),
-        made AS (SELECT t.id FROM api_tokens t WHERE t.details ? 'parent' AND t.details ->> 'parent' IN (SELECT id::text FROM bound))
+        WITH RECURSIVE bound AS (SELECT id FROM api_tokens WHERE details ? 'authorization' AND details ->> 'authorization' = $1::text),
+        lineage(id) AS (
+            SELECT id FROM bound
+            UNION
+            SELECT c.id FROM lineage l
+            JOIN LATERAL (
+                SELECT t.id FROM api_tokens t WHERE t.details ? 'parent' AND t.details ->> 'parent' = l.id::text
+                UNION
+                SELECT t.id FROM api_tokens t WHERE t.details ->> 'parent' IS NULL AND t.created_by ->> 'kind' = 'service'
+                    AND t.created_by ->> 'id' = 'service:' || l.id::text
+            ) c ON true
+        )
         UPDATE api_tokens SET revoked_at = $2
-        WHERE revoked_at IS NULL AND id IN (SELECT id FROM bound UNION SELECT id FROM made)
+        WHERE revoked_at IS NULL AND id IN (SELECT id FROM lineage)
         RETURNING token_hash
         """;
 
@@ -283,10 +299,28 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
               AND NOT EXISTS (SELECT 1 FROM authorizations a WHERE a.client_id = c.id AND a.revoked_at IS NULL AND a.expires_at > $1)
             """, ct, Sql.Time(now)).ConfigureAwait(false);
 
-    public async ValueTask<IReadOnlyList<byte[]>> RevokeClientTokensAsync(string clientId, DateTimeOffset at, CancellationToken ct) =>
-        await ListAsync("""
-            UPDATE api_tokens SET revoked_at = $2 WHERE kind = 'oauth' AND user_id IS NULL AND details ->> 'clientId' = $1 AND revoked_at IS NULL RETURNING token_hash
-            """, r => (byte[])r.GetValue(0), ct, Sql.Text(clientId), Sql.Time(at)).ConfigureAwait(false);
+    public async ValueTask<IReadOnlyList<byte[]>> RevokeClientTokensAsync(string clientId, DateTimeOffset at, CancellationToken ct)
+    {
+        await LockTokensAsync(ct).ConfigureAwait(false);
+        return await ListAsync(RevokeClientTokensSql, r => (byte[])r.GetValue(0), ct, Sql.Text(clientId), Sql.Time(at)).ConfigureAwait(false);
+    }
+
+    internal const string RevokeClientTokensSql = """
+        WITH RECURSIVE line(id) AS (
+            SELECT id FROM api_tokens WHERE kind = 'oauth' AND user_id IS NULL AND details ->> 'clientId' = $1
+            UNION
+            SELECT c.id FROM line l
+            JOIN LATERAL (
+                SELECT t.id FROM api_tokens t WHERE t.details ? 'parent' AND t.details ->> 'parent' = l.id::text
+                UNION
+                SELECT t.id FROM api_tokens t WHERE t.details ->> 'parent' IS NULL AND t.created_by ->> 'kind' = 'service'
+                    AND t.created_by ->> 'id' = 'service:' || l.id::text
+            ) c ON true
+        )
+        UPDATE api_tokens SET revoked_at = $2
+        WHERE revoked_at IS NULL AND id IN (SELECT id FROM line)
+        RETURNING token_hash
+        """;
 
     public async ValueTask<bool> ClaimGrantAsync(byte[] tokenHash, DateTimeOffset now, CancellationToken ct) =>
         await ExecuteAsync("UPDATE oauth_grants SET used_at = $2 WHERE token_hash = $1 AND used_at IS NULL", ct, Bytes(tokenHash), Sql.Time(now)).ConfigureAwait(false) == 1;
@@ -360,8 +394,38 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
         return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is DateTime at ? new DateTimeOffset(DateTime.SpecifyKind(at, DateTimeKind.Utc)) : null;
     }
 
+    /// <summary>
+    /// Deletes the user's token rows: their own tokens, the tokens that belong to their connections, the tokens they made,
+    /// and every token made with any of those (<c>details.parent</c>, recursively). <c>created_by</c> and
+    /// <c>details.parent</c> are read before the deletion's pseudonymization rewrites the creator.
+    /// </summary>
+    internal const string DeleteUserTokensSql = """
+        WITH RECURSIVE roots(id) AS (
+            SELECT id FROM api_tokens WHERE user_id = $1
+            UNION
+            SELECT t.id FROM authorizations a JOIN api_tokens t
+                ON t.details ? 'authorization' AND t.details ->> 'authorization' = a.id::text
+            WHERE a.user_id = $1
+            UNION
+            SELECT id FROM api_tokens WHERE created_by ->> 'kind' = 'user' AND created_by ->> 'id' = $1
+        ),
+        lineage(id) AS (
+            SELECT id FROM roots
+            UNION
+            SELECT c.id FROM lineage l
+            JOIN LATERAL (
+                SELECT t.id FROM api_tokens t WHERE t.details ? 'parent' AND t.details ->> 'parent' = l.id::text
+                UNION
+                SELECT t.id FROM api_tokens t WHERE t.details ->> 'parent' IS NULL AND t.created_by ->> 'kind' = 'service'
+                    AND t.created_by ->> 'id' = 'service:' || l.id::text
+            ) c ON true
+        )
+        DELETE FROM api_tokens WHERE id IN (SELECT id FROM lineage)
+        """;
+
     public async ValueTask DeleteUserAsync(string id, string pseudonym, CancellationToken ct)
     {
+        await LockTokensAsync(ct).ConfigureAwait(false);
         // The audit trail stays, under a pseudonymous id, without the person's name or email (docs/spec/09-security.md#audit).
         // As the actor: their id, and a client name that spells it (a personal token named after them), name the pseudonym.
         await ExecuteAsync($"UPDATE events SET actor = {Pseudonymized("actor")} WHERE actor ->> 'id' = $1", ct, Sql.Text(id), Sql.Text(pseudonym)).ConfigureAwait(false);
@@ -371,8 +435,7 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
             WHERE payload ? 'user' AND payload ->> 'user' = $1
             """, ct, Sql.Text(id), Sql.Text(pseudonym)).ConfigureAwait(false);
         await PseudonymizePayloadActorsAsync(id, pseudonym, ct).ConfigureAwait(false);
-        await ExecuteAsync("DELETE FROM api_tokens WHERE user_id = $1 OR details ->> 'authorization' IN (SELECT id::text FROM authorizations WHERE user_id = $1)",
-            ct, Sql.Text(id)).ConfigureAwait(false);
+        await ExecuteAsync(DeleteUserTokensSql, ct, Sql.Text(id)).ConfigureAwait(false);
         // Identity rows that name them as who did something (invited a user, made a link or a token) name the pseudonym.
         foreach (var (table, column) in new[] { ("users", "invited_by"), ("user_links", "created_by"), ("api_tokens", "created_by"), ("grants", "granted_by") })
         {
@@ -616,48 +679,91 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
 
     public async ValueTask<IReadOnlyList<byte[]>> EndSessionAsync(Guid id, DateTimeOffset at, CancellationToken ct)
     {
+        await LockTokensAsync(ct).ConfigureAwait(false);
         await ExecuteAsync("UPDATE user_sessions SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL", ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
-        return await ListAsync("""
-            WITH bound AS (SELECT id FROM api_tokens WHERE kind = 'oauth' AND details ->> 'session' = $1::text),
-            made AS (SELECT t.id FROM api_tokens t WHERE t.details ? 'parent' AND t.details ->> 'parent' IN (SELECT id::text FROM bound))
-            UPDATE api_tokens SET expires_at = $2
-            WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2) AND id IN (SELECT id FROM bound UNION SELECT id FROM made)
-            RETURNING token_hash
-            """, r => (byte[])r.GetValue(0), ct, Sql.Text(id.ToString()), Sql.Time(at)).ConfigureAwait(false);
+        return await ListAsync(EndSessionTokensSql, r => (byte[])r.GetValue(0), ct, Sql.Text(id.ToString()), Sql.Time(at)).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Ends the tokens made in a session and every token made with those (<c>details.parent</c>, recursively; tokens made
+    /// by another token before the parent was recorded are found through its <c>created_by</c> service actor id), through
+    /// indexes only.
+    /// </summary>
+    internal const string EndSessionTokensSql = """
+        WITH RECURSIVE bound AS (SELECT id FROM api_tokens WHERE kind = 'oauth' AND details ->> 'session' = $1::text),
+        lineage(id) AS (
+            SELECT id FROM bound
+            UNION
+            SELECT c.id FROM lineage l
+            JOIN LATERAL (
+                SELECT t.id FROM api_tokens t WHERE t.details ? 'parent' AND t.details ->> 'parent' = l.id::text
+                UNION
+                SELECT t.id FROM api_tokens t WHERE t.details ->> 'parent' IS NULL AND t.created_by ->> 'kind' = 'service'
+                    AND t.created_by ->> 'id' = 'service:' || l.id::text
+            ) c ON true
+        )
+        UPDATE api_tokens SET expires_at = $2
+        WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2) AND id IN (SELECT id FROM lineage)
+        RETURNING token_hash
+        """;
 
     public async ValueTask<RevokedAccess> RevokeUserAccessAsync(string userId, DateTimeOffset at, Guid? keepSession, CancellationToken ct)
     {
+        await LockTokensAsync(ct).ConfigureAwait(false);
         var authorizations = await ListAsync($"""
             UPDATE authorizations SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL RETURNING {AuthorizationColumns}
             """, MapAuthorization, ct, Sql.Text(userId), Sql.Time(at)).ConfigureAwait(false);
         await ExecuteAsync("""
             UPDATE oauth_grants SET used_at = coalesce(used_at, $2) WHERE authorization_id IN (SELECT id FROM authorizations WHERE user_id = $1)
             """, ct, Sql.Text(userId), Sql.Time(at)).ConfigureAwait(false);
-        // The user's own tokens (personal access, OAuth access), the tokens made with them (details.parent), and every token
-        // that belongs to one of the user's connections (details.authorization: the CLI sign-in's agent token, preview tokens).
-        var hashes = await ListAsync("""
-            WITH own AS (SELECT id FROM api_tokens WHERE user_id = $1),
-            connected AS (SELECT t.id FROM api_tokens t WHERE t.details ? 'authorization'
-                          AND t.details ->> 'authorization' IN (SELECT id::text FROM authorizations WHERE user_id = $1)),
-            made AS (SELECT t.id FROM api_tokens t WHERE t.details ? 'parent' AND t.details ->> 'parent' IN (SELECT id::text FROM own))
-            UPDATE api_tokens SET revoked_at = $2
-            WHERE revoked_at IS NULL AND id IN (SELECT id FROM own UNION SELECT id FROM connected UNION SELECT id FROM made)
-            RETURNING token_hash
-            """, r => (byte[])r.GetValue(0), ct, Sql.Text(userId), Sql.Time(at)).ConfigureAwait(false);
+        // The user's own tokens (personal access, OAuth access), the tokens they made (including service and read tokens),
+        // every token that belongs to one of their connections (details.authorization), and every token made with any of
+        // those (details.parent, recursively).
+        var hashes = await ListAsync(RevokeUserTokensSql, r => (byte[])r.GetValue(0), ct, Sql.Text(userId), Sql.Time(at)).ConfigureAwait(false);
         var sessions = await ExecuteAsync("UPDATE user_sessions SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL AND ($3::uuid IS NULL OR id <> $3)",
             ct, Sql.Text(userId), Sql.Time(at), Sql.Uuid(keepSession)).ConfigureAwait(false);
         return new RevokedAccess(hashes, authorizations, sessions);
     }
 
+    internal const string RevokeUserTokensSql = """
+        WITH RECURSIVE roots(id) AS (
+            SELECT id FROM api_tokens WHERE user_id = $1
+            UNION
+            SELECT t.id FROM authorizations a JOIN api_tokens t
+                ON t.details ? 'authorization' AND t.details ->> 'authorization' = a.id::text
+            WHERE a.user_id = $1
+            UNION
+            SELECT id FROM api_tokens WHERE created_by ->> 'kind' = 'user' AND created_by ->> 'id' = $1
+        ),
+        lineage(id) AS (
+            SELECT id FROM roots
+            UNION
+            SELECT c.id FROM lineage l
+            JOIN LATERAL (
+                SELECT t.id FROM api_tokens t WHERE t.details ? 'parent' AND t.details ->> 'parent' = l.id::text
+                UNION
+                SELECT t.id FROM api_tokens t WHERE t.details ->> 'parent' IS NULL AND t.created_by ->> 'kind' = 'service'
+                    AND t.created_by ->> 'id' = 'service:' || l.id::text
+            ) c ON true
+        )
+        UPDATE api_tokens SET revoked_at = $2
+        WHERE revoked_at IS NULL AND id IN (SELECT id FROM lineage)
+        RETURNING token_hash
+        """;
+
     public async ValueTask<RevokedCredentials> RevokeAllCredentialsAsync(DateTimeOffset at, Guid? keepToken, Guid? keepSession, CancellationToken ct)
     {
-        // What the caller signs in with stays: its token, the token that made it, their connection, session and client.
+        await LockTokensAsync(ct).ConfigureAwait(false);
+        // What the caller signs in with stays: its token, every token that made it, their connection, session and client.
         IReadOnlyList<(Guid Id, string? Authorization, string? Session, string? Client)> kept = keepToken is null ? [] : await ListAsync("""
-            WITH own AS (SELECT id, user_id, kind, details FROM api_tokens WHERE id = $1),
-            parent AS (SELECT t.id, t.user_id, t.kind, t.details FROM api_tokens t JOIN own o ON o.details ? 'parent' AND t.id::text = o.details ->> 'parent')
+            WITH RECURSIVE owned(id, user_id, kind, details) AS (
+                SELECT id, user_id, kind, details FROM api_tokens WHERE id = $1
+                UNION
+                SELECT t.id, t.user_id, t.kind, t.details FROM api_tokens t JOIN owned o
+                    ON o.details ? 'parent' AND t.id::text = o.details ->> 'parent'
+            )
             SELECT id, details ->> 'authorization', details ->> 'session', CASE WHEN kind = 'oauth' AND user_id IS NULL THEN details ->> 'clientId' END
-            FROM (SELECT * FROM own UNION ALL SELECT * FROM parent) k
+            FROM owned
             """, r => (Id: r.GetGuid(0), Authorization: r.GetText(1), Session: r.GetText(2), Client: r.GetText(3)), ct, Sql.Uuid(keepToken)).ConfigureAwait(false);
         var tokens = kept.Select(k => k.Id).ToArray();
         var authorizations = kept.Select(k => k.Authorization).OfType<string>().Select(a => Guid.TryParse(a, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty).ToArray();

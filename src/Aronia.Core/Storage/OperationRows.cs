@@ -77,12 +77,27 @@ public interface IOperationStore
 
     ValueTask<TokenRow?> GetTokenAsync(Guid id, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Serializes token creation and revocation for the rest of the transaction (one transaction-scoped exclusive
+    /// advisory lock per schema on Postgres; SQLite's single writer): taken before reading the creator or snapshotting a
+    /// revocation, so a revoke sees every token committed before it got the lock and a creation sees the revoke that
+    /// won and refuses a revoked or expired creator. Never taken after a connection, grant, token or session row lock.
+    /// </summary>
+    ValueTask LockTokensAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The token, locked <c>FOR SHARE</c> until the transaction ends. Callers hold <see cref="LockTokensAsync"/> first;
+    /// the row lock also makes the state read by the caller current.
+    /// </summary>
+    ValueTask<TokenRow?> LockTokenAsync(Guid id, CancellationToken cancellationToken);
+
     /// <summary>Tokens, newest first: a user's (or every one when <paramref name="userId"/> is null).</summary>
     ValueTask<IReadOnlyList<TokenRow>> ListTokensAsync(string? userId, int limit, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Revokes a token and the preview tokens it created (<c>details.parent</c>), which never outlive it; returns the
-    /// hashes of the tokens revoked, the token's own included.
+    /// Revokes a token and every token made with it (<c>details.parent</c>, recursively; tokens made by another token
+    /// before the parent was recorded are found through its creator), which never outlive it; returns the hashes of the
+    /// tokens revoked, the token's own included.
     /// </summary>
     ValueTask<IReadOnlyList<byte[]>> RevokeTokenAsync(Guid id, DateTimeOffset at, CancellationToken cancellationToken);
 

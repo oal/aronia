@@ -485,6 +485,12 @@ internal static class SchemaApplication
             await ctx.Content.LockEntriesAsync([.. locks], ct).ConfigureAwait(false);
             ctx.EntriesLocked = true;
         }
+        if (actions.Any(a => a.Kind is SchemaActionKind.RenameGroup or SchemaActionKind.RemoveSite))
+        {
+            // These actions write api_tokens (group renames and a removed site's token revoke): the token lock serializes
+            // with token creation and every revocation before their statements run (ADR 0022).
+            await ctx.Session.Operations.LockTokensAsync(ct).ConfigureAwait(false);
+        }
         try
         {
             var narrowed = new SortedSet<Guid>();

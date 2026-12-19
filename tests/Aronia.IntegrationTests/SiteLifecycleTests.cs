@@ -6,6 +6,7 @@ using Aronia.Hosting;
 using Aronia.Identity;
 using Aronia.Postgres;
 using Aronia.IntegrationTests.Reading;
+using Aronia.Operations;
 using Aronia.Problems;
 using Aronia.Search;
 using Aronia.TestStorage;
@@ -537,6 +538,80 @@ public sealed class SiteLifecycleTests
         finally
         {
             await host.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Creating_a_site_token_racing_site_removal_never_leaves_a_live_token()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres advisory lock concurrency; SQLite has one writer.");
+        var host = await StartAsync();
+        AroniaTestHost? older = null;
+        try
+        {
+            (await host.Authoring.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = "Initial docs", ["site"] = "docs" }))
+                .Expect(HttpStatusCode.Created);
+            host = await DeployAsync(host, withoutDocs: true);
+            var plan = (await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json;
+            var hash = (string)plan["planHash"]!;
+            // A replica still on the older model, with docs in its schema view, as a rolling deploy has.
+            WithoutDocs(false);
+            older = await host.StartReplicaAsync();
+            WithoutDocs(true);
+
+            // Hold the token lock. The schema apply's removal waits for it; then the token creation starts and waits too,
+            // having captured the older schema view that still has docs. Let both run: removal first rejects the creation
+            // by the latest manifest, or creation first is revoked by the removal that comes second.
+            await using var locker = await TestDb.OpenAsync(host.ConnectionString);
+            await using var transaction = await locker.BeginAsync();
+            await using (var lockCommand = locker.Command("SELECT pg_advisory_xact_lock($1)", PostgresOperationStore.TokensLockKey("aronia")))
+            {
+                await lockCommand.ExecuteNonQueryAsync(Ct);
+            }
+            var applying = host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true, ["plan"] = hash });
+            await WaitForAdvisoryWaitersAsync(host, 1);
+            var creating = older.Executor.ExecuteAsync(new Operations.Tokens.CreateToken { Kind = "read", Name = "Racer", Site = "docs" },
+                new ExecutionOptions(older.Actor), Ct);
+            await WaitForAdvisoryWaitersAsync(host, 2);
+            await transaction.CommitAsync(Ct);
+
+            (await applying).Expect(HttpStatusCode.OK);
+            try
+            {
+                var created = await creating;
+                Assert.NotNull(created.Secret);
+            }
+            catch (ProblemException refused)
+            {
+                Assert.Equal(ProblemCode.NotFound, refused.Problem.Code);
+                Assert.Equal("site", refused.Problem.Reason);
+            }
+            Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.api_tokens WHERE name = 'Racer' AND revoked_at IS NULL"));
+        }
+        finally
+        {
+            if (older is not null)
+            {
+                await older.DisposeAsync();
+            }
+            WithoutDocs(false);
+            await host.DisposeAsync();
+        }
+    }
+
+    private static async Task WaitForAdvisoryWaitersAsync(AroniaTestHost host, int expected)
+    {
+        var until = DateTime.UtcNow.AddSeconds(10);
+        while (await Database.ScalarAsync(host,
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())") < expected)
+        {
+            if (DateTime.UtcNow >= until)
+            {
+                var activity = await Database.ScalarTextAsync(host,
+                    "SELECT string_agg(pid || ':' || coalesce(state, '') || ':' || coalesce(wait_event_type, '') || ':' || coalesce(wait_event, '') || ':' || left(query, 160), ' | ') FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()");
+                Assert.Fail($"only some of the {expected} operations waited for the token lock: {activity}");
+            }
+            await Task.Delay(10, Ct);
         }
     }
 

@@ -395,7 +395,7 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
 
     private PostgresEventStore? _events;
 
-    public IOperationStore Operations => _operations ??= new PostgresOperationStore(connection, transaction, _writes);
+    public IOperationStore Operations => _operations ??= new PostgresOperationStore(connection, transaction, schema, _writes);
 
     private PostgresOperationStore? _operations;
 
