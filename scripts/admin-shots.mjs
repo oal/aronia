@@ -158,12 +158,22 @@ const VIEWPORTS = {
   phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
 };
 
-/** Watches a page for CSP violations and page errors (init scripts run outside the page's CSP). */
-async function watch(context) {
-  await context.addInitScript(() => {
+/**
+ * Watches a page for CSP violations and page errors (init scripts run outside the page's CSP). The sample serves two sites,
+ * and a tab that hasn't chosen starts on All sites, where Content shows the sites to choose from rather than a tree: a tab
+ * that opens Content without a choice works in `site` (the flows written for one site; null leaves All sites, as the
+ * multi-site flow wants).
+ */
+async function watch(context, { site = "main" } = {}) {
+  await context.addInitScript((site) => {
     window.__cspViolations = [];
     document.addEventListener("securitypolicyviolation", (e) => window.__cspViolations.push(`${e.violatedDirective} ${e.blockedURI} ${e.sample ?? ""}`.trim()));
-  });
+    try {
+      if (site && location.pathname.startsWith("/admin/content") && sessionStorage.getItem("aronia:site") === null) sessionStorage.setItem("aronia:site", site);
+    } catch {
+      // A page without storage (about:blank) has no choice to make.
+    }
+  }, site);
 }
 
 /**
@@ -3563,10 +3573,10 @@ function flowKit({ browser, host, out, asDev, written }) {
     };
     return { cdp, authenticatorId };
   };
-  const open = async ({ lang = "en", theme = "light", device = "desktop", viewport = null, storageState = undefined, passkeys = null, working = null, reducedMotion = "no-preference", touch = false } = {}) => {
+  const open = async ({ lang = "en", theme = "light", device = "desktop", viewport = null, storageState = undefined, passkeys = null, working = null, reducedMotion = "no-preference", touch = false, site = "main" } = {}) => {
     const size = viewport ? { viewport, deviceScaleFactor: 1, ...(touch ? { isMobile: true, hasTouch: true } : {}) } : VIEWPORTS[device];
     const context = await browser.newContext({ ...size, colorScheme: theme, reducedMotion, locale: lang === "nb" ? "nb-NO" : "en-US", timezoneId: "Europe/Oslo", ...(storageState ? { storageState } : {}) });
-    await watch(context);
+    await watch(context, { site });
     if (working) await context.addInitScript((id) => sessionStorage.setItem("aronia:working-in", id), working);
     const page = await context.newPage();
     const keys = passkeys ? await authenticate(context, page, passkeys) : null;
@@ -5681,7 +5691,7 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   ).entry.id;
 
   // 1. Content under All sites: no tree, a card per site, and an index of what belongs to no site.
-  const a = await open({ storageState, viewport: { width: 1280, height: 800 } });
+  const a = await open({ storageState, viewport: { width: 1280, height: 800 }, site: null });
   await a.page.goto(`${host}/admin/content`);
   const switcher = a.page.getByTestId("site-switcher");
   const choose = async (page, name) => {
@@ -5848,7 +5858,7 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   ok(`the guide was published from its changeset's page and is live in Docs at ${path}, not in Example`);
 
   // 6. Norwegian and dark: the docs site by its Norwegian label.
-  const nb = await open({ storageState, lang: "nb", theme: "dark", viewport: { width: 1280, height: 800 } });
+  const nb = await open({ storageState, lang: "nb", theme: "dark", viewport: { width: 1280, height: 800 }, site: null });
   await nb.page.goto(`${host}/admin/content`);
   await nb.page.getByRole("heading", { level: 1, name: "Velg et nettsted" }).waitFor({ timeout: 15_000 }).catch(() => fail("in Norwegian Content under All sites doesn't show the sites to choose from"));
   await nb.page.getByTestId("site-card-docs").getByTestId("site-card-root").filter({ hasText: "Help centre" }).waitFor({ timeout: 15_000 });
@@ -5863,7 +5873,7 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   await shoot(nb.page, "tree-docs-nb-dark-desktop");
   await nb.context.close();
   // At phone width: the cards one above the other, the index folded above them.
-  const phone = await open({ storageState, viewport: { width: 390, height: 844 }, touch: true });
+  const phone = await open({ storageState, viewport: { width: 390, height: 844 }, touch: true, site: null });
   await phone.page.goto(`${host}/admin/content`);
   await phone.page.getByTestId("site-card-docs").getByTestId("site-card-root").filter({ hasText: "Help centre" }).waitFor({ timeout: 15_000 }).catch(() => fail("at phone width the overview doesn't show"));
   await check(phone.page, phone.errors, "Content under All sites (en, light, phone)");
