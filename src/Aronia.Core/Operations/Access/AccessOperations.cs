@@ -34,8 +34,9 @@ public sealed record AccessView(
     UserPreferences? Preferences)
 {
     /// <summary>
-    /// The content types whose entries may belong to no site (every type but pages) and what the actor may do with such
-    /// entries: the approval policy's rules without a site.
+    /// The content types whose entries may belong to no site (<see cref="ContentTypeSchema.MayBelongToNoSite"/>: not pages,
+    /// singletons, redirects or types limited to some sites with <c>[AllowedIn]</c>, as <c>entries.create</c> decides) and
+    /// what the actor may do with such entries: the approval policy's rules without a site.
     /// </summary>
     public IReadOnlyList<TypeAccess> Unsited { get; init; } = [];
 }
@@ -121,7 +122,7 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
         foreach (var site in ctx.Registry.ServedSites)
         {
             var types = new List<TypeAccess>();
-            foreach (var type in schema.Types.Where(t => t.CanBeEntry && !t.Retired && (t.AllowedSites is null || t.AllowedSites.Contains(site.Id))))
+            foreach (var type in schema.Types.Where(t => t.CanBeEntry && !t.Retired && t.AllowedIn(site.Id)))
             {
                 var why = ctx.Approvals.Requires(new ApprovalSubject(actor, [type.Key], [site.Id], false));
                 types.Add(Of(actor, type, site.Id, mayPublish && why is null, why));
@@ -133,7 +134,7 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
         }
 
         var unsited = new List<TypeAccess>();
-        foreach (var type in schema.Types.Where(t => t.CanBeEntry && !t.Retired && !t.IsPage))
+        foreach (var type in schema.Types.Where(t => t.CanBeEntry && !t.Retired && t.MayBelongToNoSite))
         {
             var why = ctx.Approvals.Requires(new ApprovalSubject(actor, [type.Key], [null], false));
             unsited.Add(Of(actor, type, null, mayPublish && why is null, why));

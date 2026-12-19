@@ -653,6 +653,16 @@ public sealed class ContentTypeSchema : IFieldSet
     /// <summary>Entries of the type belong to a site: pages, singletons and redirects.</summary>
     public bool SiteScoped => IsPage || IsSingleton || IsRedirect;
 
+    /// <summary>
+    /// Whether an entry of the type may belong to no site (a shared entry): not <see cref="SiteScoped"/>, and not limited to
+    /// some sites (<c>[AllowedIn]</c>). <c>entries.create</c> refuses an entry without a site otherwise, and
+    /// <c>access.mine</c>'s <c>unsited</c> lists the types this allows.
+    /// </summary>
+    public bool MayBelongToNoSite => !SiteScoped && AllowedSites is null;
+
+    /// <summary>Whether an entry of the type may belong to <paramref name="site"/> (<c>[AllowedIn]</c>).</summary>
+    public bool AllowedIn(string site) => AllowedSites is null || AllowedSites.Contains(site, StringComparer.Ordinal);
+
     public bool IsComponent => Kind == ContentTypeKind.Component;
 
     /// <summary>A component type that may also exist as a shared entry.</summary>
