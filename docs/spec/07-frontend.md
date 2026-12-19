@@ -1662,7 +1662,7 @@ this names `compare` in `aronia:ready`'s `features`, and without it each side se
 - **Pictures of pages.** The changeset page's small before and after pictures (M24-C) are frames loaded with `static=1` in the
   preview link's fragment (`previewLink`'s `static` option). The bootstrap keeps it in the frame's slot state; the bridge then opens
   no stream, and the overlay draws nothing and says nothing, while the frame's requests still name its slot. They are loaded lazily,
-  at most about three pairs live: each live frame holds the preview stream open, and over HTTP/1.1 a browser allows six connections
+  only while on screen and at most three pairs live (the admin's `PictureBudget`): each live frame holds the preview stream open, and over HTTP/1.1 a browser allows six connections
   a host, shared by every admin tab, so a seventh frame's requests stall. An overlay that predates the flag ignores it, and that
   frame is live.
 - **What the frames read.** An open changeset's before frame previews what is published only, with a token made with `published:

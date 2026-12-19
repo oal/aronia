@@ -93,6 +93,23 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   the exception there). The overlay's side is the `open` feature (additive, version 2 stays): `aronia:opened`,
   `aronia:region` and `open`/`rect` on `aronia:focus`, sent only when the other side named it, so older packages on sites keep
   today's behaviour; `test/open.test.ts` and `test/field-surface.test.tsx` hold both ways. `E2E_ONLY=m23` runs its flow.
+- **Comparing a changeset on its pages (M24, [13](docs/spec/13-admin.md#comparing-on-the-pages-m24),
+  [07](docs/spec/07-frontend.md#comparing-two-frames-m24), ADR 0037, done).** The route is `/admin/changesets/$id/compare`
+  (`pages/compare`): two preview frames, before and after, scrolled together with the changed regions outlined, a rail of the
+  changeset's entries with Reviewed ticks kept in the browser, the field changes in a drawer, and Approve from the bar. The overlay's
+  side is the `compare` feature (additive, version 2 stays: `aronia:outline`, `aronia:scrollTo`, `aronia:scroll`, sent only when
+  the frame named it; the admin's end in `editor/preview/link.ts`) and `static=1` frames that open no stream (the changeset page's
+  pictures, `pages/changeset/PagePictures.tsx`, at most three pairs live). An open changeset is compared with what is published; a
+  published one as a **version overlay**: its entries at the versions it replaced or published, stored once per changeset and side
+  and read like a preview layer (`PreviewSession.versions`). The overlay is written only by `preview.createToken`
+  (`VersionOverlayBuilder`); reads never build one, and `previews.pruneOverlays` (`VersionOverlayPruneJob`) removes those no token
+  needs. Both providers store and read it (a change to it is a change to both). `changesets.compare` lists a changeset's entries,
+  parts, versions and pages for the route; each side's versions are replayed from the publication events (`PublicationHistory`).
+  The admin's rich-text diffs are inline by word within paired blocks, bounded by `DIFF_LIMITS` (`model/diff.ts`;
+  `test/diff.test.ts` holds the adversarial sizes). Tests: `VersionOverlayTests`, the overlay sides in `QueryProperties`,
+  `SiteOnlyDatabaseTests`, `VersionOverlayBenchmark`; the admin's `compare.test.tsx`, `compare-published.test.tsx`,
+  `compare-link.test.ts`, `page-pictures.test.tsx`; `@aronia-cms/preview`'s `compare.test.ts`. `E2E_ONLY=m24` runs its flow
+  (screenshots in `artifacts/admin-shots/m24/`); the admin demonstration's `compare` scene shows it.
 
 ## Build and test
 

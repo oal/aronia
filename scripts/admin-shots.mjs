@@ -5908,6 +5908,49 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   ok("at a phone's width in Norwegian and dark: flip mode with After first, F and the toggle flip it; axe and CSP clean");
   await b.context.close();
 
+  // 5b. M24-C on the changeset's page: an edit inside a paragraph diffed inline, word by word, and pictures of the article's
+  // page before and after as static frames (no stream: no request to the preview stream while the page is open).
+  await asDev("PATCH", `entries/${article}`, { changeset: cs, locale: "en", set: { body: md(blocks(inserted).join("\n\n").replace("The compare walk goes through", "The compare walk goes slowly through")) } });
+  const e = await open({ passkeys, storageState });
+  const streams = [];
+  e.context.on("request", (r) => void (r.url().includes("/preview/stream") && streams.push(r.url())));
+  await e.page.goto(`${host}/admin/changesets/${cs}`);
+  const body = e.page.locator('[data-field="body"] .rich-diff');
+  await body.locator(".block-edited ins").first().waitFor({ timeout: 20_000 }).catch(() => fail("the edited paragraph isn't diffed inline"));
+  const insertedWord = (await body.locator(".block-edited ins").first().textContent())?.trim();
+  if (insertedWord !== "slowly") fail(`the inline diff inserts "${insertedWord}", not "slowly"`);
+  if ((await body.locator(".block-edited del").count()) !== 0) fail("the inline diff deletes words nobody deleted");
+  if ((await body.locator(".block-same > summary").count()) === 0) fail("the unchanged paragraphs aren't collapsed");
+  if ((await body.locator(".block-added").count()) !== 4) fail(`the four inserted paragraphs aren't marked added: ${await body.locator(".block-added").count()}`);
+  ok(`the body's edit is diffed inline ("slowly" inserted), unchanged paragraphs collapsed (${await body.locator(".block-same > summary").first().textContent()}), the inserted ones added whole`);
+  const pictures = e.page.locator('[data-testid="page-pictures"]');
+  await pictures.first().waitFor({ timeout: 20_000 }).catch(() => fail("no page pictures on the changeset's page"));
+  await pictures.first().scrollIntoViewIfNeeded();
+  await e.page.locator('[data-testid="page-pictures"][data-live="true"]').first().waitFor({ timeout: 20_000 }).catch(() => fail("no live page pictures on the changeset's page"));
+  const live = await e.page.locator('[data-testid="page-pictures"][data-live="true"]').count();
+  if (live < 1 || live > 3) fail(`${live} pairs of pictures are live`);
+  for (const side of ["before", "after"]) {
+    const frame = e.page.getByTestId(`page-picture-${side}`).first();
+    await frame.waitFor({ timeout: 20_000 }).catch(() => fail(`no ${side} picture`));
+    const u = new URL(await frame.getAttribute("src"));
+    if (!/(^#|&)static=1(&|$)/.test(u.hash)) fail(`the ${side} picture isn't static: ${u}`);
+    if (!new RegExp(`slot=[A-Za-z0-9]+p${side === "before" ? "b" : "a"}(&|$)`).test(u.hash)) fail(`the ${side} picture's slot: ${u.hash}`);
+  }
+  const pictureHeading = (side) => e.page.frameLocator(`[data-testid="page-picture-${side}"]`).first().locator("h1").first().textContent({ timeout: 2_000 }).then(heading).catch(() => "");
+  await until("the After picture doesn't show the changeset's heading", async () => (await pictureHeading("after")).endsWith("(compared)"));
+  await until("the Before picture doesn't show the published heading", async () => {
+    const h = await pictureHeading("before");
+    return h.length > 0 && !h.endsWith("(compared)");
+  });
+  await e.page.waitForTimeout(1500);
+  if (streams.length > 0) fail(`the pictures opened the preview stream: ${streams.join(", ")}`);
+  await shoot(e.page, "m24c-changeset-pictures-en-light-desktop");
+  await check(e.page, e.errors, "the changeset's page with pictures and the inline diff (en, light)");
+  await pictures.first().getByRole("link").click();
+  await e.page.waitForURL((url) => url.pathname.endsWith(`/admin/changesets/${cs}/compare`) && url.searchParams.get("entry") === article, { timeout: 15_000 }).catch(() => fail(`the pictures don't open the compare route at the article: ${e.page.url()}`));
+  ok(`the changeset's page shows ${live} live pair(s) of static pictures (Before published, After the changeset's), no stream opened; a pair opens the compare route at its entry`);
+  await e.context.close();
+
   await asDev("POST", `changesets/${cs}/abandon`, {});
 
   // 6. A published changeset (M24-B2), as `aronia seed` leaves one: plans.apply puts its steps in a named changeset and
@@ -5979,6 +6022,23 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   await frameOf(c.page, "before").and(c.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail("the taken-down article's Before didn't load at its last address"));
   await shoot(c.page, "compare-published-unpublished-en-light-desktop");
   ok("the article the plan made has a placeholder before, the one it took down a placeholder after and its last page before");
+  // M24-C: Home's Recently published lists it, with Compare.
+  await c.page.goto(`${host}/admin/`);
+  const recent = c.page.locator('[aria-labelledby="home-published"]');
+  await recent.getByText("Compare walk, published").first().waitFor({ timeout: 15_000 }).catch(() => fail("Home's Recently published doesn't list the published changeset"));
+  await shoot(c.page, "m24c-home-published-en-light-desktop");
+  await check(c.page, c.errors, "Home with Recently published (en, light)");
+  await recent.getByRole("link", { name: "Compare Compare walk, published on its pages" }).first().click();
+  await c.page.waitForURL(new RegExp(`/admin/changesets/${pub}/compare`), { timeout: 15_000 }).catch(() => fail("Recently published's Compare doesn't open the compare route"));
+  ok("Home's Recently published lists the published changeset, and its Compare opens the compare route");
+  // Its changeset's page: pictures of the pages at the versions it replaced and published; no Validation.
+  await c.page.goto(`${host}/admin/changesets/${pub}`);
+  await c.page.locator('[data-testid="page-pictures"][data-live="true"]').first().waitFor({ timeout: 20_000 }).catch(() => fail("no live page pictures on the published changeset's page"));
+  if ((await c.page.locator("#validation").count()) !== 0) fail("a published changeset's page shows Validation");
+  await c.page.getByTestId("page-picture-before").first().waitFor({ timeout: 20_000 }).catch(() => fail("no Before picture on the published changeset's page"));
+  if (!/(^#|&)static=1(&|$)/.test(new URL(await c.page.getByTestId("page-picture-before").first().getAttribute("src")).hash)) fail("the published changeset's pictures aren't static");
+  await shoot(c.page, "m24c-published-pictures-en-light-desktop");
+  ok("a published changeset's page shows static pictures and no Validation");
   await c.context.close();
 
   // In Norwegian and dark: the sides' own names, axe and CSP clean.

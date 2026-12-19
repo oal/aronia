@@ -122,7 +122,8 @@ export function PagePictures({ changeset, entry, title, published, place, create
   const sides = published ? { before: t("compare.published.before"), after: t("compare.published.after") } : { before: t("compare.before"), after: t("compare.after") };
   return (
     <div className="page-pictures" ref={box} data-testid="page-pictures" data-live={live ? "true" : undefined}>
-      <Link to="/changesets/$id/compare" params={{ id: changeset }} search={{ entry }} className="page-pictures-link" aria-label={t("pictures.open", { title, path: at?.after ?? at?.before ?? "/" })}>
+      <Link to="/changesets/$id/compare" params={{ id: changeset }} search={{ entry }} className="page-pictures-link">
+        <span className="visually-hidden">{t("pictures.open", { title, path: at?.after ?? at?.before ?? "/" })}</span>
         <Picture side="before" label={sides.before} live={live} place={at} changeset={changeset} kind={published ? "before" : "published"} empty={created ? t("pictures.new") : t("pictures.none")} />
         <Icon name="chevronRight" />
         <Picture side="after" label={sides.after} live={live} place={at} changeset={changeset} kind={published ? "after" : "layer"} empty={takenDown ? t("pictures.down") : t("pictures.none")} />

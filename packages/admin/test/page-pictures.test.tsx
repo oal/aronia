@@ -84,7 +84,7 @@ describe("the pictures", () => {
     expect(after.src).toContain("token=arp_after");
     expect(after.src).toMatch(/slot=[A-Za-z0-9]+pa(&|$)/);
     // The pair opens the compare route at its entry.
-    const link = screen.getByRole("link", { name: "Compare Entry 1 on its page, /after-1" });
+    const link = screen.getByRole("link", { name: /^Compare Entry 1 on its page, \/after-1 Before/ });
     expect(link.getAttribute("href")).toBe(`/admin/changesets/${CHANGESET}/compare?entry=e1`);
   });
 

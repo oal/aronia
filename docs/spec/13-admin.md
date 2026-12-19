@@ -33,7 +33,7 @@ The header holds the **site switcher** (the sites the actor can see), the **work
 
 | Section | What it holds |
 |---|---|
-| **Home** | Changesets waiting for my review, my changesets, scheduled publishes, entries I edited recently, agents' open changesets; recently published changesets (planned, M24-C) |
+| **Home** | Changesets waiting for my review, my changesets, scheduled publishes, entries I edited recently, agents' open changesets; recently published changesets, each with Compare (M24-C) |
 | **Content** | The site's page tree, a list per entry type, singletons and menus ([Content](#content)) |
 | **Assets** | The media library ([Assets](#assets)) |
 | **Changesets** | Every changeset the actor can see; creating, working in, scheduling, publishing; the review pages ([Changesets](#changesets)) |
@@ -1456,8 +1456,8 @@ and `schemaHost`.
 ### Comparing on the pages (M24)
 
 The route for an open changeset is built (M24-A2), and a published changeset's (M24-B: the version overlay and `changesets.compare` in
-M24-B1, the admin's side in M24-B2); the pictures and Home's panel come
-with M24-C ([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), [plan](../plans/m24-compare.md)). A changeset's
+M24-B1, the admin's side in M24-B2); the pictures, the inline diffs and Home's panel came
+with M24-C, which finished M24 ([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), [plan](../plans/m24-compare.md)). A changeset's
 page shows its changes field by field; a reviewer of someone else's work, often an agent's, also wants to see the pages they
 change, as they were and as they will be. The author checking their own work before publishing uses the same page.
 
@@ -1471,12 +1471,13 @@ change, as they were and as they will be. The author checking their own work bef
   the selected entry, the pages it shows on: its own address, and the pages that use it one step out (`entries.whereUsed`; an
   author shows on the articles that name them), with "used by N entries without a page" for the rest. Picking a page loads it in
   both frames.
-- **The field changes** of the selected entry in a drawer below the frames, as the changeset page shows them (M24-C diffs rich
-  text inline by word and shows images as thumbnails).
+- **The field changes** of the selected entry in a drawer below the frames, as the changeset page shows them (rich text diffed
+  inline by word, images as thumbnails; M24-C).
 - **Approve** and **Reject** in the top bar for a changeset in review, with the changeset page's flow (a comment, step-up), as
   `access.mine` allows.
-- **Ways in**: **Compare on pages** on a changeset's page and in each entry's diff. M24-C adds small before and after pictures per
-  entry on the changeset page (still pictures of the page, a few loaded at once), and **Recently published** on Home (the latest published changesets, each with Compare).
+- **Ways in**: **Compare on pages** on a changeset's page and in each entry's diff; small before and after pictures per entry on
+  the changeset page (still pictures of the page, a few loaded at once), and **Recently published** on Home (the latest published
+  changesets, each with Compare).
 - **What before and after are.** For an open changeset, before is what is published now (a published-only preview token) and
   after is the changeset's preview stack. For a published changeset both sides are a
   [version overlay](03-content-model.md#preview) on today's site: the changeset's entries at the versions it published, or at the
@@ -1577,6 +1578,45 @@ phone's screen (below 760 px) and at Desktop's elsewhere; choosing either writes
   tokens from it. `E2E_ONLY=m24` goes on with a changeset `plans.apply` publishes (a changed article and author, a created and an
   unpublished article) and the article published again since: its page's list, both frames at their versions, outlines, the note,
   the placeholders, Looked at, and Norwegian in dark.
+
+**As built (M24-C).** The ways in and the better diffs.
+
+- **Rich text inline** (`model/diff.ts`'s `diffRichText`, `components/FieldDiff.tsx`'s `RichTextDiff`): one column instead of two
+  sides. Top-level blocks are matched whole (longest common subsequence over their canonical JSON); between two matched ones, each
+  removed block is paired with the added block at the same place when both are text blocks (paragraph, heading, code) of one type and
+  attributes and keep at least a third of their words, and is diffed word by word (words and runs of space, each with its text node's
+  marks, matched by text alone; kept text takes the after side's marks; a line break is its own token), shown as `<ins>` and `<del>`
+  in the block's own element (each announced by its `data-mark`, "inserted:" or "deleted:", out of sight). Others are removed or
+  added whole, and runs of unchanged blocks fold into "… N paragraphs unchanged" (a `<details>`). It stays linear-ish: the common
+  start and end are matched first, and the rest is compared cell by cell only up to `DIFF_LIMITS` (250 000 cells per comparison,
+  2 000 000 for all of a field's word diffs); beyond them blocks are shown whole. Lists, quotes and tables aren't paired: they are
+  removed and added whole.
+- **Files and images** in diffs (`FieldDiff.tsx`): a blob value shows a small thumbnail beside its facts; a reference to an asset (an
+  `asset` field, or a reference to an asset type) shows its file's thumbnail with its title, file name and size, its entry read
+  with `entries.get` in the changeset and the part's locale (`DiffReads`, given by the changeset page), else as published.
+  Thumbnails come through `uploads.file` as data URLs (`AssetThumb`), so restricted and unpublished assets show as in the library.
+- **Pictures of pages** (`pages/changeset/PagePictures.tsx`): each entry on a changeset's page that the person can compare gets its
+  first page before and after (an open changeset's from `entryPlaces` once on screen, a published one's from `changesets.compare`),
+  as frames loaded with `static=1` (no stream, no overlay; [07](07-frontend.md#comparing-two-frames-m24)) at the compare route's
+  desktop width, scaled to 240 by 150 px (136 by 96 on a phone), on the tab's slot with `pb` and `pa` and the same tokens as the
+  compare route. `PictureBudget` lets a pair load only while it is on screen (an IntersectionObserver) and only the first three on
+  screen at once, in the page's order; the others are placeholders until scrolled to. A side without a page says so ("A new page",
+  "Taken down", "No page here"); an entry without a page on either side shows nothing. The pair is one link to the compare route at
+  its entry.
+- **Home's Recently published** (`Home.tsx`'s `PublishedPanel`): `changesets.list` with `state: published`, newest published
+  first, each with Compare, and View all to the list filtered to published; hidden without a preview route or `preview.createToken`.
+- **Loose ends**: a published changeset's compare labels Before's outlines with the title each entry had at the version it replaced
+  (`entries.get` of `id@version`); a published changeset's page shows no Validation (nothing to say of a changeset that has
+  published). Still as before: in a published compare only the selected entry's changed fields are outlined, the others whole,
+  since their changes would take an `entries.diff` per part; the open compare keeps reading `changesets.get` and `changesets.diff`,
+  which it needs for the decision anyway (`changesets.compare` would not remove that).
+- Stories: `FieldDiff.stories.tsx`'s `RichTextEdits` and `Image`, `PagePictures.stories.tsx`, `Home.stories.tsx`'s
+  `RecentlyPublished`. Tests: `test/diff.test.ts` (pairing, marks, breaks, the limits and adversarial sizes), `field-diff.test.tsx`,
+  `review.test.tsx`, `page-pictures.test.tsx` (the budget, static links and slots), `compare-published.test.tsx` (Before's titles),
+  `shell.test.tsx` (the Home panel). The admin demonstration has a `compare` scene (the journal's changeset, with its preview page
+  outlining and scrolling along) and its screenshot. `E2E_ONLY=m24` goes on with an edit inside a paragraph diffed inline, the
+  pictures loaded static with no request to the preview stream, a pair opening the compare route, Home's Recently published, and a
+  published changeset's pictures without Validation.
 
 ## People
 

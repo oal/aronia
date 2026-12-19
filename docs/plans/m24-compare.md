@@ -13,7 +13,9 @@ item 9). M24-A2: the compare route for open changesets in the admin (`packages/a
 overlay on both providers ([ADR 0037](../adr/0037-a-stored-version-overlay-for-published-changesets.md)), `preview.createToken`'s
 `versions`, `changesets.compare`, `previews.pruneOverlays`, and `PreviewSession.versions`; see *As built (M24-B1)* below. M24-B2, the admin's published compare, is built: as built in
 [13](../spec/13-admin.md#comparing-on-the-pages-m24), with `changesets.compare`'s `publishedBy` and `changedAgain.by` as names and
-`entries.diff`'s `none`. M24-B is done; next is M24-C.
+`entries.diff`'s `none`. M24-B is done. M24-C is built (as built in [13](../spec/13-admin.md#comparing-on-the-pages-m24)): rich text
+diffed inline, thumbnails in diffs, pictures of pages on the changeset's page, Home's Recently published, the demonstration's
+`compare` scene; M24 is done.
 
 ## What it is
 
@@ -202,7 +204,12 @@ Each ends with a verifier whose findings go into the next.
 - **M24-C, ways in and better diffs.** Rich text diffed inline (by word, within paired blocks); images as thumbnails in diffs; small
   before and after pictures per entry on the changeset page (static frames with no stream and no overlay, lazy, at most about 3
   pairs live); Home's **Recently published** with Compare; a scene in the admin demonstration (`demo/scenes.ts`) and its
-  screenshot; the docs.
+  screenshot; the docs. *As built (M24-C)*: all of it. Decided while building it: blocks are paired only between matched ones, at
+  the same place, of one type and attributes, keeping a third of their words; lists, quotes and tables stay whole; the limits are
+  cells of the comparison table after the common start and end (`DIFF_LIMITS`). The pictures share the compare route's tokens and
+  use the tab's slot with `pb`/`pa`. In a published compare the entries not selected are still outlined whole (their changed
+  paths would take an `entries.diff` per part), and the open compare stays on `changesets.get`/`changesets.diff`, which its
+  decision needs anyway.
 
 ## End to end
 

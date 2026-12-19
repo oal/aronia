@@ -444,6 +444,22 @@ outlines the site's overlay draws, so the pair reads the same in the frame and a
   keeps its layout and scroll. A missing side is a dashed `--surface-2` placeholder (`.compare-placeholder`).
 - **The drawer** (`.compare-drawer`): `--surface` under the frames, open a fixed 33% of the height whatever the entry's
   changes (they scroll inside), so the frames keep their size; its head sticky with the toggle, the type and the Reviewed tick.
+- **The pictures** (`.page-pictures`, M24-C): on a changeset's page, each entry's first page before and after as two 240 by
+  150 px windows (136 by 96 on a phone) onto a static frame drawn at 1024 px and scaled down by a transform, with a chevron
+  between; the labels as the route's (Before a dashed `--attn` on `--attn-soft`, After `--on-cs` on `--cs`). The whole pair is one
+  link with a ring; a side without a page is a dashed `--surface-2` box with its reason, a picture not yet live a quiet
+  `--surface-2` box.
+
+### Diffs (M24-C)
+- **Rich text inline** (`.rich-diff`): one column on `--surface`. Inserted words are `<ins>` on `--added`, underlined in
+  `--added-line`; deleted words `<del>` on `--removed` in `--text-2`, struck through in `--removed-line`; each announces
+  "inserted:"/"deleted:" from `data-mark` out of sight. A block added or removed whole keeps the diff's 3 px edge
+  (`.block-added`, `.block-removed`); an edited block shows its words in its own element (`.block-edited`); runs of unchanged
+  blocks fold into a quiet `<details>` (`.block-same`).
+- **Thumbnails** (`.diff-thumb`): 96 px beside a file's facts (`.diff-file`) or an asset's title, file name and size
+  (`.diff-asset`).
+- **Home's Recently published** (`#home-published`): a panel like Scheduled, each row ending in a quiet Compare link
+  (`.entry-compare`).
 
 ## Do's and Don'ts
 
