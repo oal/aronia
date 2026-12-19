@@ -544,7 +544,9 @@ async function refused() {
   expect(/This address belongs to the CMS or to the site itself/.test(await problems.textContent()), `the dialog says ${await problems.textContent()}`);
   await page.screenshot({ path: `${SHOTS}/address-reserved.png` });
   // The pane asks for the page at /admin, which is the CMS's own there and never framed: the browser says so, sooner or later.
-  const logged = errors.filter((e) => !/status of 422/.test(e) && !/^Framing .*frame-ancestors 'none'/.test(e));
+  // The admin looks for each site's favicon at its origin (/favicon.ico, then /favicon.svg; its mark is its letters without
+  // one), and the sample's Razor site has none: those two 404s are the look, not an error.
+  const logged = errors.filter((e) => !/status of 422/.test(e) && !/^Framing .*frame-ancestors 'none'/.test(e) && !/status of 404 .*\/favicon\.(ico|svg)\)$/.test(e));
   expect(logged.length === 0, `the admin logged ${logged.join(' | ')}`);
   await context.close();
   ok('a page at /admin is refused where the site and the CMS share a host name, and the admin says why');
