@@ -37,6 +37,9 @@ public sealed record ChangesetComparison(Guid Changeset, string State, IReadOnly
     /// <summary>When a published changeset published; null for an open one.</summary>
     public DateTimeOffset? PublishedAt { get; init; }
 
+    /// <summary>Who published it (the actor of the versions it published); null for an open one, or one that published no version.</summary>
+    public ActorView? PublishedBy { get; init; }
+
     /// <summary>The visibility both sides show: <c>current</c>, today's.</summary>
     public string Visibility { get; init; } = "current";
 }
@@ -66,7 +69,7 @@ public sealed record ComparedPart(string? Locale, Guid? Before, Guid? After, Gui
 }
 
 /// <summary>Who published a part again since, and when.</summary>
-public sealed record ChangedAgain(ActorRef By, DateTimeOffset At);
+public sealed record ChangedAgain(ActorView By, DateTimeOffset At);
 
 /// <summary>
 /// A page of the entry in a site and locale: its path now (null without one), its place in the tree (its sort key), and the path it had
@@ -116,6 +119,7 @@ internal sealed class CompareChangesetHandler : IOperationHandler<CompareChanges
         var sideIds = sides.Values.SelectMany(s => s.Before.Values).Distinct().ToList();
         var present = sideIds.Count == 0 ? [] : (await ctx.Content.GetVersionsAsync(sideIds, ct).ConfigureAwait(false)).Select(v => v.Id).ToHashSet();
         var entries = new List<ComparedEntry>();
+        var againBy = new List<(int Index, ActorRef By, DateTimeOffset At)>();
         foreach (var id in page)
         {
             var own = changes.Where(c => c.EntryId == id).ToList();
@@ -142,7 +146,7 @@ internal sealed class CompareChangesetHandler : IOperationHandler<CompareChanges
                 continue;
             }
             var parts = new List<ComparedPart>();
-            ChangedAgain? again = null;
+            (ActorRef By, DateTimeOffset At)? again = null;
             var missing = false;
             if (published)
             {
@@ -195,7 +199,7 @@ internal sealed class CompareChangesetHandler : IOperationHandler<CompareChanges
                 if (later.Count > 0)
                 {
                     var newest = (await ctx.Content.GetVersionsAsync(later, ct).ConfigureAwait(false)).Where(v => v.CreatedAt > publishedAt).MaxBy(v => v.CreatedAt);
-                    again = newest is null ? null : new ChangedAgain(newest.Actor, newest.CreatedAt);
+                    again = newest is null ? null : (newest.Actor, newest.CreatedAt);
                 }
             }
             else
@@ -235,9 +239,23 @@ internal sealed class CompareChangesetHandler : IOperationHandler<CompareChanges
                 }
             }
             var title = EntryLoader.Title(loaded.Type, loaded.CurrentFields(FindEntriesHandler.SummaryLocale(ctx, loaded)));
-            entries.Add(new ComparedEntry(id, input.Entry.Type, title, kind, parts, pages) { ChangedAgain = again, BeforeMissing = missing });
+            if (again is { } since)
+            {
+                againBy.Add((entries.Count, since.By, since.At));
+            }
+            entries.Add(new ComparedEntry(id, input.Entry.Type, title, kind, parts, pages) { BeforeMissing = missing });
         }
-        return new ChangesetComparison(changeset.Id, changeset.State, entries) { Total = total, Next = next, PublishedAt = changeset.PublishedAt };
+        // Who published again since, and who published the changeset, by the names Aronia knows for them now (one read).
+        var publisher = published ? versions.FirstOrDefault()?.Actor : null;
+        var names = await ActorNames.LoadAsync(ctx, againBy.Select(a => a.By.Id).Concat(publisher is null ? [] : [publisher.Id]), ct).ConfigureAwait(false);
+        foreach (var (index, by, at) in againBy)
+        {
+            entries[index] = entries[index] with { ChangedAgain = new ChangedAgain(names.View(by), at) };
+        }
+        return new ChangesetComparison(changeset.Id, changeset.State, entries)
+        {
+            Total = total, Next = next, PublishedAt = changeset.PublishedAt, PublishedBy = publisher is null ? null : names.View(publisher),
+        };
     }
 
     /// <summary>What the changeset does to the entry, the strongest first: deleted, unpublished (the whole entry), created, moved, changed.</summary>

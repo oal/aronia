@@ -209,6 +209,8 @@ public sealed class VersionOverlayTests
         Assert.Equal("published", (string?)comparison["state"]);
         Assert.Equal("current", (string?)comparison["visibility"]);
         Assert.NotNull((string?)comparison["publishedAt"]);
+        // Who published it, by the name Aronia knows (the test host's actor is the local developer).
+        Assert.Equal("Local developer", (string?)comparison["publishedBy"]!["name"]);
         Assert.Equal(4, (int)comparison["total"]!);
         Assert.Equal("changed", (string?)Compared(comparison, x)["kind"]);
         Assert.Equal("unpublished", (string?)Compared(comparison, y)["kind"]);
@@ -223,6 +225,14 @@ public sealed class VersionOverlayTests
         Assert.False((bool)Compared(comparison, x)["beforeMissing"]!);
 
         Assert.All(Compared(comparison, z)["parts"]!.AsArray(), created => Assert.Null((string?)created!["before"]));
+        // A part it created compares from nothing (entries.diff's from: none): every field it has is new.
+        var createdAfter = (string)Compared(comparison, z)["parts"]!.AsArray().First(p => p!["after"] is not null)!["after"]!;
+        var fromNone = (await host.Authoring.GetJson($"entries/{z}/diff?from=none&to={createdAfter}")).Expect(HttpStatusCode.OK).Json;
+        var createdDiff = fromNone["parts"]!.AsArray().Single()!;
+        Assert.False((bool)createdDiff["before"]!);
+        Assert.True((bool)createdDiff["after"]!);
+        Assert.All(createdDiff["changes"]!.AsArray(), change => Assert.Null(change!["before"]));
+        Assert.NotEmpty(createdDiff["changes"]!.AsArray());
         var down = Compared(comparison, y);
         Assert.All(down["parts"]!.AsArray(), part => Assert.Null((string?)part!["after"]));
         var downPage = down["pages"]!.AsArray().Single()!;
@@ -259,6 +269,7 @@ public sealed class VersionOverlayTests
         var compared = Compared(await CompareAsync(host, cs), x);
         Assert.NotNull(compared["changedAgain"]);
         Assert.NotNull((string?)compared["changedAgain"]!["at"]);
+        Assert.Equal("Local developer", (string?)compared["changedAgain"]!["by"]!["name"]);
         Assert.Contains(compared["parts"]!.AsArray(), part => (string?)part!["after"] is { } a && a != (string?)part["current"]);
     }
 

@@ -422,7 +422,7 @@ export interface ChangesetsCompareResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
-        origin?: string | null;
+        name: string | null;
       };
       at: string;
     } | null;
@@ -431,6 +431,12 @@ export interface ChangesetsCompareResult {
   total: number;
   next?: string | null;
   publishedAt?: string | null;
+  publishedBy?: {
+    kind: "user" | "service" | "system";
+    id: string;
+    client: string | null;
+    name: string | null;
+  } | null;
   visibility?: string;
 }
 
