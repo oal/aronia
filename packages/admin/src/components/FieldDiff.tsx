@@ -6,7 +6,11 @@
 // developers. Holds no rule: it only shows what entries.diff and changesets.diff report.
 import type { JsonValue } from "@aronia-cms/client";
 import { RichText, type RichTextMarks } from "@aronia-cms/react";
-import { isSafeHref, type BlockNode, type ComponentLike, type ComponentNode, type RichText as RichTextValue } from "@aronia-cms/richtext";
+import { isSafeHref, type BlockNode, type ComponentLike, type ComponentNode, type Mark, type RichText as RichTextValue } from "@aronia-cms/richtext";
+import { createContext, createElement, Fragment, useContext } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useApp } from "../app.js";
+import { AssetThumb } from "./assets.js";
 import {
   canonical,
   diffComponents,
@@ -16,7 +20,8 @@ import {
   isObject,
   isReference,
   isRichText,
-  type BlockRow,
+  type RichBlock,
+  type RichTextRow,
   type ComponentRow,
   type FieldChanges as FieldChangesValue,
   type ItemChanges,
@@ -172,6 +177,53 @@ function sharedRef(item: JsonObject): string | null {
 
 // ---- Values.
 
+/** Where a diff's asset references are read from (for their file's thumbnail): the changeset and the part's locale. */
+export const DiffReads = createContext<{ changeset: string | null; locale: string | null }>({ changeset: null, locale: null });
+
+/** A blob value's file, as a thumbnail reads it. */
+function fileOf(value: JsonValue | undefined): { sha256: string; mediaType: string | null; name: string | null; size: number | null; focalPoint: { x: number; y: number } | null } | null {
+  if (!isObject(value) || typeof value["sha256"] !== "string") return null;
+  const focal = value["focalPoint"];
+  return {
+    sha256: value["sha256"],
+    mediaType: typeof value["mediaType"] === "string" ? value["mediaType"] : null,
+    name: typeof value["name"] === "string" ? value["name"] : null,
+    size: typeof value["size"] === "number" ? value["size"] : null,
+    focalPoint: isObject(focal) && typeof focal["x"] === "number" && typeof focal["y"] === "number" ? { x: focal["x"], y: focal["y"] } : null,
+  };
+}
+
+/**
+ * A reference to an asset: a small thumbnail of its file (read through the Authoring API, so restricted and unpublished
+ * assets show too) with its title, file name and size. Without a readable file, the reference as a title.
+ */
+function AssetValue({ value, titles, model }: { value: JsonObject & { id: string }; titles: Titles; model: FormModel }) {
+  const i18n = useI18n();
+  const { api } = useApp();
+  const reads = useContext(DiffReads);
+  const asset = useQuery({
+    queryKey: ["diff-asset", value.id, reads.locale, reads.changeset],
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async () => {
+      const get = (changeset: string | null) => api.call("entries.get", { entry: value.id, locale: reads.locale, ...(changeset ? { changeset } : {}) });
+      // A published changeset's id reads nothing more than today's asset; fall back to it.
+      const entry = await get(reads.changeset).catch(() => get(null));
+      return Object.values(entry.fields).map(fileOf).find((f) => f !== null) ?? null;
+    },
+  });
+  const file = asset.data ?? null;
+  return (
+    <span className="diff-asset" data-testid="diff-asset">
+      <AssetThumb file={file} alt="" width={256} className="diff-thumb" />
+      <span className="diff-asset-meta">
+        <ReferenceValue value={value} titles={titles} model={model} />
+        {file ? <span className="muted">{[file.name, file.size !== null ? sizeText(file.size, i18n.number) : null].filter(Boolean).join(" · ")}</span> : null}
+      </span>
+    </span>
+  );
+}
+
 export function ReferenceValue({ value, titles, model }: { value: JsonValue; titles: Titles; model?: FormModel | undefined }) {
   const { t } = useI18n();
   if (!isReference(value)) return <ValueView value={value} def={null} scope={null} model={model ?? EMPTY_MODEL} titles={titles} />;
@@ -292,15 +344,19 @@ function BlobView({ value }: { value: JsonObject }) {
   }
   const sha256 = text("sha256") ?? "";
   rows.push({ key: "sha256", label: t("diff.file.fingerprint"), value: <code title={sha256}>{sha256.slice(0, 8)}</code> });
+  const file = fileOf(value);
   return (
-    <dl className="component-fields file-facts">
+    <div className="diff-file">
+      <AssetThumb file={file} alt="" width={256} className="diff-thumb" />
+      <dl className="component-fields file-facts">
       {rows.map((row) => (
         <div key={row.key}>
           <dt>{row.label}</dt>
           <dd>{row.value}</dd>
         </div>
       ))}
-    </dl>
+      </dl>
+    </div>
   );
 }
 
@@ -331,7 +387,11 @@ export function ValueView({ value, def, scope, model, titles }: { value: JsonVal
   if (kind === "enum" && typeof value === "string") return <span className="text-value">{enumLabel(model, def?.enum ?? "", value)}</span>;
   if (kind === "boolean" && typeof value === "boolean") return <span className="text-value">{t(value ? "diff.yes" : "diff.no")}</span>;
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return <JsonView value={value} />;
-  if (isReference(value)) return <ReferenceValue value={value} titles={titles} model={model} />;
+  if (isReference(value)) {
+    const type = titles.get(value.id)?.type ?? (typeof value["type"] === "string" ? value["type"] : null);
+    if (kind === "asset" || (type !== null && (model.types.get(type)?.assetKind ?? null) !== null)) return <AssetValue value={value} titles={titles} model={model} />;
+    return <ReferenceValue value={value} titles={titles} model={model} />;
+  }
   if (kind === "link" && isObject(value)) {
     if (value["kind"] === "external" && typeof value["href"] === "string") return <span className="text-value">{value["href"]}</span>;
     if (value["kind"] === "internal" && isReference(value["ref"])) {
@@ -385,39 +445,118 @@ function ObjectItem({ item, scope, model, titles, label, bare = false }: { item:
   );
 }
 
-function Block({ row, model, titles }: { row: BlockRow; model: FormModel; titles: Titles }) {
-  const { t } = useI18n();
-  const label = row.status === "added" ? t("diff.added") : row.status === "removed" ? t("diff.removed") : undefined;
-  if (row.block.type === "component") {
-    const node = row.block as ComponentNode<ComponentLike>;
-    return (
-      <div className={`block block-${row.status}`} aria-label={label}>
-        <ComponentBox item={node.attrs as unknown as JsonValue} model={model} titles={titles} />
-      </div>
-    );
+/** A block shown whole (in a run of unchanged ones, or removed or added): a component by its fields, text as the site renders it. */
+function WholeBlock({ block, model, titles }: { block: RichBlock; model: FormModel; titles: Titles }) {
+  if (block.type === "component") {
+    const node = block as ComponentNode<ComponentLike>;
+    return <ComponentBox item={node.attrs as unknown as JsonValue} model={model} titles={titles} />;
   }
-  const doc: RichTextValue = { type: "doc", attrs: { schemaVersion: 1 }, content: [row.block as BlockNode] };
+  return <RichText value={{ type: "doc", attrs: { schemaVersion: 1 }, content: [block as BlockNode] }} marks={reviewMarks} />;
+}
+
+/** Text with its marks, as the review page renders them (links as reviewMarks does). */
+function marked(text: React.ReactNode, marks: readonly Mark[]): React.ReactNode {
+  let out = text;
+  for (const mark of [...marks].reverse()) {
+    switch (mark.type) {
+      case "bold":
+        out = <strong>{out}</strong>;
+        break;
+      case "italic":
+        out = <em>{out}</em>;
+        break;
+      case "underline":
+        out = <u>{out}</u>;
+        break;
+      case "strike":
+        out = <s>{out}</s>;
+        break;
+      case "code":
+        out = <code>{out}</code>;
+        break;
+      case "subscript":
+        out = <sub>{out}</sub>;
+        break;
+      case "superscript":
+        out = <sup>{out}</sup>;
+        break;
+      case "link": {
+        const Link = reviewMarks.link;
+        out = Link ? <Link mark={mark}>{out}</Link> : out;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** A block edited in place: the after side's element (paragraph, heading, code), its words kept, inserted or deleted. */
+function EditedBlock({ row }: { row: Extract<RichTextRow, { kind: "edited" }> }) {
+  const { t } = useI18n();
+  const spans = row.spans.map((span, i) => {
+    if (span.hardBreak) return span.op === "del" ? null : <br key={i} />;
+    const text = marked(span.text, span.marks);
+    if (span.op === "ins")
+      return (
+        <ins key={i} data-mark={t("diff.inserted")}>
+          {text}
+        </ins>
+      );
+    if (span.op === "del")
+      return (
+        <del key={i} data-mark={t("diff.deleted")}>
+          {text}
+        </del>
+      );
+    return <Fragment key={i}>{text}</Fragment>;
+  });
+  const block = row.after as { type: string; attrs?: { level?: number } };
+  if (block.type === "heading") {
+    const level = Math.min(6, Math.max(1, block.attrs?.level ?? 2));
+    return createElement(`h${level}`, { className: "block block-edited" }, ...spans);
+  }
+  if (block.type === "codeBlock")
+    return (
+      <pre className="block block-edited">
+        <code>{spans}</code>
+      </pre>
+    );
+  return <p className="block block-edited">{spans}</p>;
+}
+
+/** A run of unchanged blocks, collapsed: how many, opened on demand. */
+function SameBlocks({ blocks, model, titles }: { blocks: RichBlock[]; model: FormModel; titles: Titles }) {
+  const { t } = useI18n();
+  const count = blocks.length;
   return (
-    <div className={`block block-${row.status}`} aria-label={label}>
-      <RichText value={doc} marks={reviewMarks} />
-    </div>
+    <details className="block-same">
+      <summary>{blocks.every((b) => b.type === "paragraph") ? t("diff.unchangedParagraphs", { count }) : t("diff.unchangedBlocks", { count })}</summary>
+      {blocks.map((block, i) => (
+        <WholeBlock key={i} block={block} model={model} titles={titles} />
+      ))}
+    </details>
   );
 }
 
-/** A rich-text change rendered as the site would render it, before and after, with removed and added blocks marked. */
+/**
+ * A rich-text change in one column, as the site would render it: unchanged blocks collapsed, a block edited in place
+ * with its inserted and deleted words marked, and blocks added or removed whole.
+ */
 export function RichTextDiff({ before, after, titles, model }: { before: JsonValue; after: JsonValue; titles: Titles; model: FormModel }) {
   const { t } = useI18n();
-  const diff = diffRichText(before, after);
+  const rows = diffRichText(before, after);
+  if (rows.length === 0) return <p className="muted">{t("diff.empty")}</p>;
   return (
-    <div className="sides">
-      <div role="group" className="side side-before" aria-label={t("diff.before")}>
-        <h5>{t("diff.before")}</h5>
-        <div className="rich-text">{diff.before.length === 0 ? <p className="muted">{t("diff.empty")}</p> : diff.before.map((row, i) => <Block key={i} row={row} model={model} titles={titles} />)}</div>
-      </div>
-      <div role="group" className="side side-after" aria-label={t("diff.after")}>
-        <h5>{t("diff.after")}</h5>
-        <div className="rich-text">{diff.after.length === 0 ? <p className="muted">{t("diff.empty")}</p> : diff.after.map((row, i) => <Block key={i} row={row} model={model} titles={titles} />)}</div>
-      </div>
+    <div className="rich-diff rich-text">
+      {rows.map((row, i) => {
+        if (row.kind === "same") return <SameBlocks key={i} blocks={row.blocks} model={model} titles={titles} />;
+        if (row.kind === "edited") return <EditedBlock key={i} row={row} />;
+        return (
+          <div key={i} className={`block block-${row.kind}`} role="group" aria-label={t(row.kind === "added" ? "diff.added" : "diff.removed")}>
+            <WholeBlock block={row.block} model={model} titles={titles} />
+          </div>
+        );
+      })}
     </div>
   );
 }

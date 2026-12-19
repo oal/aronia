@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { JsonValue } from "@aronia-cms/client";
-import { classify, diffComponents, diffRichText, groupChanges, humanizeKey, readModel, readOrderChange, referencedIds } from "../src/model/diff.js";
+import { classify, diffComponents, diffRichText, lcsWithin, groupChanges, humanizeKey, readModel, readOrderChange, referencedIds } from "../src/model/diff.js";
 
 const p = (text: string): JsonValue => ({ type: "paragraph", content: [{ type: "text", text }] });
 const doc = (...content: JsonValue[]): JsonValue => ({ type: "doc", attrs: { schemaVersion: 1 }, content });
@@ -22,14 +22,81 @@ describe("classify", () => {
 });
 
 describe("diffRichText", () => {
-  it("marks removed blocks before and added blocks after, keeping the unchanged ones", () => {
-    const diff = diffRichText(doc(p("Intro"), p("Old"), p("End")), doc(p("Intro"), p("New"), p("End"), p("More")));
-    expect(diff.before.map((r) => r.status)).toEqual(["same", "removed", "same"]);
-    expect(diff.after.map((r) => r.status)).toEqual(["same", "added", "same", "added"]);
+  const h = (level: number, text: string): JsonValue => ({ type: "heading", attrs: { level }, content: [{ type: "text", text }] });
+  const kinds = (rows: ReturnType<typeof diffRichText>) => rows.map((r) => (r.kind === "same" ? `same:${r.blocks.length}` : r.kind));
+  const inline = (row: ReturnType<typeof diffRichText>[number] | undefined) =>
+    row?.kind === "edited" ? row.spans.map((s) => (s.op === "same" ? s.text : s.op === "ins" ? `[+${s.text}]` : `[-${s.text}]`)).join("") : null;
+
+  it("pairs an edited paragraph with the one it replaced and diffs it word by word, unchanged runs together", () => {
+    const rows = diffRichText(doc(p("Intro"), p("One"), p("The quick brown fox jumps"), p("End")), doc(p("Intro"), p("One"), p("The quick red fox jumps high"), p("End")));
+    expect(kinds(rows)).toEqual(["same:2", "edited", "same:1"]);
+    expect(inline(rows[1])).toBe("The quick [-brown][+red] fox jumps[+ high]");
   });
 
-  it("treats a missing side as empty", () => {
-    expect(diffRichText(null, doc(p("Only"))).after.map((r) => r.status)).toEqual(["added"]);
+  it("keeps blocks whole when they share too few words, differ in type or attributes, or were only added", () => {
+    expect(kinds(diffRichText(doc(p("Old sentence")), doc(p("New words entirely"))))).toEqual(["removed", "added"]);
+    expect(kinds(diffRichText(doc(h(2, "Title")), doc(h(3, "Title"))))).toEqual(["removed", "added"]);
+    expect(kinds(diffRichText(doc(p("Title")), doc(h(2, "Title"))))).toEqual(["removed", "added"]);
+    expect(kinds(diffRichText(null, doc(p("Only"))))).toEqual(["added"]);
+    expect(diffRichText(null, null)).toEqual([]);
+  });
+
+  it("ignores marks for matching but keeps them on the text", () => {
+    const bold: JsonValue = { type: "paragraph", content: [{ type: "text", text: "a b " }, { type: "text", text: "c", marks: [{ type: "bold" }] }] };
+    const rows = diffRichText(doc(p("a b c")), doc(bold));
+    expect(kinds(rows)).toEqual(["edited"]);
+    const spans = rows[0]?.kind === "edited" ? rows[0].spans : [];
+    expect(spans.every((s) => s.op === "same")).toBe(true);
+    expect(spans.at(-1)).toMatchObject({ text: "c", marks: [{ type: "bold" }] });
+  });
+
+  it("keeps line breaks as their own spans", () => {
+    const withBreak: JsonValue = { type: "paragraph", content: [{ type: "text", text: "one two" }, { type: "hardBreak" }, { type: "text", text: "three" }] };
+    const rows = diffRichText(doc(p("one two three")), doc(withBreak));
+    expect(inline(rows[0])).toBe("one two[- ][+\n]three");
+  });
+
+  it("falls back to whole blocks beyond its limits", () => {
+    const words = (n: number, w: string) => Array.from({ length: n }, (_, i) => `${w}${i % 7}`).join(" ");
+    // Two long paragraphs that differ throughout: their middle is larger than a comparison may be.
+    const big = diffRichText(doc(p(`start ${words(400, "a")} x end`)), doc(p(`start ${words(400, "b")} x end`)), { cells: 10_000, budget: 1_000_000 });
+    expect(kinds(big)).toEqual(["removed", "added"]);
+    // Many paired paragraphs: once the field's budget is spent, the rest are shown whole.
+    const many = Array.from({ length: 20 }, (_, i) => i);
+    const rows = diffRichText(doc(...many.map((i) => p(`para ${i} one two three`))), doc(...many.map((i) => p(`para ${i} one TWO three`))), { cells: 10_000, budget: 5 });
+    expect(rows.filter((r) => r.kind === "edited").length).toBeGreaterThan(0);
+    expect(rows.filter((r) => r.kind === "removed").length).toBeGreaterThan(0);
+  });
+
+  it("stays fast on adversarial sizes", () => {
+    const n = 5_000;
+    const before = doc(...Array.from({ length: n }, (_, i) => p(`block ${i} ${"word ".repeat(40)}`)));
+    const after = doc(...Array.from({ length: n }, (_, i) => p(`block ${n - i} ${"other ".repeat(40)}`)));
+    const started = performance.now();
+    const rows = diffRichText(before, after);
+    expect(rows.length).toBeGreaterThan(0);
+    // One paragraph of 20 000 words against another of as many, differing throughout.
+    const long = (w: string) => doc(p(Array.from({ length: 20_000 }, (_, i) => `${w}${i}`).join(" ")));
+    expect(kinds(diffRichText(long("a"), long("b")))).toEqual(["removed", "added"]);
+    // A small change in a very long paragraph is still diffed: the common start and end cost nothing.
+    const text = Array.from({ length: 20_000 }, (_, i) => `w${i}`);
+    const changed = [...text];
+    changed[10_000] = "CHANGED";
+    expect(kinds(diffRichText(doc(p(text.join(" "))), doc(p(changed.join(" ")))))).toEqual(["edited"]);
+    expect(performance.now() - started).toBeLessThan(3_000);
+  });
+});
+
+describe("lcsWithin", () => {
+  it("matches the common start and end and the longest run between", () => {
+    expect(lcsWithin(["a", "b", "x", "c", "d"], ["a", "b", "c", "y", "d"])).toEqual([
+      [0, 0],
+      [1, 1],
+      [3, 2],
+      [4, 4],
+    ]);
+    expect(lcsWithin(["a", "x"], ["a", "y"], 0)).toBeNull();
+    expect(lcsWithin(["a"], ["a"], 0)).toEqual([[0, 0]]);
   });
 });
 

@@ -5,7 +5,7 @@ import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { Link } from "@tanstack/react-router";
 import { mayRun, useAccess, useApp } from "../app.js";
 import { describeProblem, errorText, explainReserved } from "../api.js";
-import { FieldChanges, type Titles } from "../components/FieldDiff.js";
+import { DiffReads, FieldChanges, type Titles } from "../components/FieldDiff.js";
 import { useReferenceTitles } from "../components/useTitles.js";
 import { Icon } from "../components/icons.js";
 import { useBreadcrumbs } from "../components/frame.js";
@@ -453,9 +453,11 @@ export function EntryChanges({ entry, changeset, model, titles, compare = false,
               <p>{t("review.conflicts", { count: part.conflicts.length })}</p>
             </Notice>
           ) : null}
-          {groupChanges(part.changes).map((group) => (
-            <FieldChanges key={group.field} group={group} type={entry.type} model={model} titles={titles} />
-          ))}
+          <DiffReads.Provider value={{ changeset, locale: part.locale ?? null }}>
+            {groupChanges(part.changes).map((group) => (
+              <FieldChanges key={group.field} group={group} type={entry.type} model={model} titles={titles} />
+            ))}
+          </DiffReads.Provider>
         </div>
       ))}
     </section>

@@ -89,7 +89,7 @@ function host(options: { state?: string; hash?: string; approve?: (call: Call) =
 }
 
 describe("the changeset review page", () => {
-  it("renders the diff: rich text before and after with the changed blocks marked, references by title, structural changes", async () => {
+  it("renders the diff: rich text edited in place word by word, references by title, structural changes", async () => {
     const fake = host();
     renderAt(`/admin/changesets/${ID}`, fake);
     expect(await screen.findByRole("heading", { name: "Spring campaign" })).toBeTruthy();
@@ -98,9 +98,11 @@ describe("the changeset review page", () => {
       if (!found) throw new Error("no body diff yet");
       return found as HTMLElement;
     });
-    expect(within(body).getByLabelText("Before").querySelector(".block-removed")?.textContent).toBe("Old sentence");
-    expect(within(body).getByLabelText("After").querySelector(".block-added")?.textContent).toBe("New sentence");
-    expect(within(body).getAllByText("Kept")).toHaveLength(2);
+    // One sentence edited in place, word by word; the kept paragraph collapsed.
+    expect(body.querySelector(".block-edited del")?.textContent).toBe("Old");
+    expect(body.querySelector(".block-edited ins")?.textContent).toBe("New");
+    expect(body.querySelector(".block-edited")?.textContent).toBe("OldNew sentence");
+    expect(within(body).getByText("… 1 paragraph unchanged")).toBeTruthy();
     expect(await screen.findByText("Ada Lovelace")).toBeTruthy();
     expect(screen.getByText("Moved in the tree")).toBeTruthy();
     expect(screen.getByText("It would publish without errors.")).toBeTruthy();

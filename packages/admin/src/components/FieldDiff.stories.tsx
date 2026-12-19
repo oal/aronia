@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { JsonValue } from "@aronia-cms/client";
-import { manifest } from "../../testing/fixtures.js";
+import type { Answer, Call } from "../../testing/fakeHost.js";
+import { manifest, pictures } from "../../testing/fixtures.js";
 import { useI18n } from "../i18n/i18n.js";
 import { groupChanges, type Change } from "../model/diff.js";
 import { readForm } from "../model/form.js";
@@ -14,7 +15,12 @@ const doc = (...paragraphs: (string | JsonValue)[]): JsonValue => ({
 
 const quote: JsonValue = { type: "component", attrs: { key: "q1", componentType: "quote", fields: { text: "Plant in April, and the courtyard is green by June.", by: "Ingrid Berg" } } };
 
+const BLOSSOM = "0195f3b0-0000-7000-8000-00000000d001";
+const OAK = "0195f3b0-0000-7000-8000-00000000d002";
+
 const titles: Titles = new Map([
+  [BLOSSOM, { title: "Apple trees in bloom", type: "image" }],
+  [OAK, { title: "The old oak in the courtyard", type: "image" }],
   ["0195f3b0-0000-7000-8000-0000000000a2", { title: "Ingrid Berg", type: "author" }],
   ["0195f3b0-0000-7000-8000-000000000101", { title: "Per Hansen", type: "author" }],
 ]);
@@ -30,11 +36,45 @@ const examples: { [name: string]: Change[] } = {
       after: doc("Bring your questions and a cutting or two. The talk is free, and there is coffee from half past five.", quote, "Read about our opening hours before you come."),
     },
   ],
+  // A longer text with one paragraph edited and one sentence added: the edit word by word, the rest collapsed.
+  richTextEdits: [
+    {
+      path: "body",
+      before: doc(
+        "The library's courtyard opens for the season on the first Saturday of May.",
+        "Our gardener will show how the beds were planned, which plants came from the old orchard, and how to take cuttings at home.",
+        "Bring your questions and a cutting or two.",
+        "Read about our opening hours before you come.",
+      ),
+      after: doc(
+        "The library's courtyard opens for the season on the first Saturday of May.",
+        "Our gardener will show how the new beds were planned, which plants came from the old apple orchard, and how to take cuttings at home.",
+        "Bring your questions and a cutting or two.",
+        "Read about our opening hours before you come.",
+        "The talk is in Norwegian, with questions in English welcome.",
+      ),
+    },
+  ],
+  image: [{ path: "image", before: { id: BLOSSOM, type: "image" }, after: { id: OAK, type: "image" } }],
   instant: [{ path: "starts", before: "2027-04-14T16:00:00Z", after: "2027-04-21T16:00:00Z" }],
   reference: [{ path: "speaker", before: { id: "0195f3b0-0000-7000-8000-000000000101", type: "author" }, after: { id: "0195f3b0-0000-7000-8000-0000000000a2", type: "author" } }],
   number: [{ path: "seats", before: 40, after: 60 }],
   link: [{ path: "signUp", before: null, after: { kind: "external", href: "https://events.example.org/garden-talk" } }],
 };
+
+/** The two images' entries and their files' thumbnails. */
+function imageHost(call: Call): Answer {
+  const file = (sha: string, name: string) => ({ sha256: sha, name, mediaType: "image/jpeg", size: 245_760, width: 1600, height: 1067 });
+  const entry = (id: string, alt: string, sha: string, name: string) => ({
+    status: 200,
+    body: { id, type: "image", locale: null, sys: { site: null, version: 1, revision: 1, status: "published", title: alt, url: null, locales: [], parent: null, leases: [] }, fields: { alt, blob: file(sha, name) } },
+  });
+  if (call.path.startsWith(`/api/authoring/v1/entries/${BLOSSOM}`)) return entry(BLOSSOM, "Apple trees in bloom", "a1".repeat(32), "apple-trees.jpg");
+  if (call.path.startsWith(`/api/authoring/v1/entries/${OAK}`)) return entry(OAK, "The old oak in the courtyard", "a4".repeat(32), "old-oak.jpg");
+  const picture = /\/uploads\/([0-9a-f]+)\/file/.exec(call.path)?.[1];
+  if (picture && pictures[picture]) return { status: 200, headers: { "content-type": "image/svg+xml" }, body: pictures[picture] };
+  return undefined;
+}
 
 function Diff({ example }: { example: keyof typeof examples }) {
   const { lang } = useI18n();
@@ -66,6 +106,9 @@ type Story = StoryObj<typeof meta>;
 export const Text: Story = {};
 export const Added: Story = { args: { example: "added" } };
 export const RichText: Story = { args: { example: "richText" } };
+export const RichTextEdits: Story = { args: { example: "richTextEdits" } };
+/** An image changed: each side's thumbnail (read through uploads.file) with its title, file name and size. */
+export const Image: Story = { args: { example: "image" }, parameters: { fakeHost: imageHost } };
 export const Instant: Story = { args: { example: "instant" } };
 export const Reference: Story = { args: { example: "reference" } };
 export const NumberValue: Story = { args: { example: "number" } };

@@ -227,6 +227,10 @@ export const nb: Catalog = {
   "diff.insertedInPlace": "Satt inn på plass",
   "diff.orderBefore": "Rekkefølge før",
   "diff.orderAfter": "Rekkefølge etter",
+  "diff.inserted": "satt inn:",
+  "diff.deleted": "slettet:",
+  "diff.unchangedParagraphs": { one: "… {count} avsnitt uendret", other: "… {count} avsnitt uendret" },
+  "diff.unchangedBlocks": { one: "… {count} blokk uendret", other: "… {count} blokker uendret" },
 
   "plan.title": "Skjemaplan",
   "plan.hashes": "Plan {hash} til {to}",

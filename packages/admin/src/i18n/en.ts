@@ -235,6 +235,10 @@ export const en = {
   "diff.insertedInPlace": "Inserted in place",
   "diff.orderBefore": "Order before",
   "diff.orderAfter": "Order after",
+  "diff.inserted": "inserted:",
+  "diff.deleted": "deleted:",
+  "diff.unchangedParagraphs": { one: "… {count} paragraph unchanged", other: "… {count} paragraphs unchanged" },
+  "diff.unchangedBlocks": { one: "… {count} block unchanged", other: "… {count} blocks unchanged" },
 
   // The schema plan page
   "plan.title": "Schema plan",

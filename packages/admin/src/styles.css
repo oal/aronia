@@ -1957,6 +1957,52 @@ table.list tbody tr:hover td {
 .block p {
   margin: 2px 0;
 }
+/* A rich-text change in one column: unchanged runs collapsed, edits in place word by word. */
+.rich-diff {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.rich-diff ins {
+  background: var(--added);
+  text-decoration: underline;
+  text-decoration-color: var(--added-line);
+  text-underline-offset: 2px;
+}
+.rich-diff del {
+  background: var(--removed);
+  color: var(--text-2);
+  text-decoration: line-through;
+  text-decoration-color: var(--removed-line);
+}
+/* What a screen reader announces before a change (inserted:, deleted:), kept out of sight. */
+.rich-diff :is(ins, del)::before {
+  content: attr(data-mark) " ";
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.block-edited {
+  border-left: 3px solid var(--border-strong);
+  padding-left: var(--space-2);
+}
+.block-same {
+  margin: var(--space-1) 0;
+  color: var(--text-2);
+}
+.block-same > summary {
+  cursor: pointer;
+  font-size: var(--text-sm);
+  color: var(--text-2);
+}
+.block-same[open] > summary {
+  margin-bottom: var(--space-1);
+}
 .internal-link {
   text-decoration: underline dotted;
   text-underline-offset: 2px;
@@ -8587,4 +8633,31 @@ table.list tbody tr:hover th {
   .assistant[data-variant="window"][data-pointing="true"] .assistant-compose > :not(.assistant-pointing) {
     display: none;
   }
+}
+
+/* A file or an asset in a diff: a small thumbnail beside what it is (name, size). */
+.diff-file,
+.diff-asset {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.diff-thumb {
+  flex: none;
+  width: 96px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.diff-asset-meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.diff-asset-meta .muted {
+  font-size: var(--text-sm);
+}
+.diff-file > .file-facts {
+  flex: 1;
+  min-width: 0;
 }

@@ -2,7 +2,7 @@
 // content model when the manifest names the field, else from its shape), which top-level rich-text blocks changed,
 // which components (by key) were added, removed, changed or moved, and which entries it references.
 import type { JsonValue } from "@aronia-cms/client";
-import type { BlockNode, ComponentLike, ComponentNode, RichText } from "@aronia-cms/richtext";
+import type { BlockNode, ComponentLike, ComponentNode, Mark, RichText } from "@aronia-cms/richtext";
 
 export type JsonObject = { [key: string]: JsonValue };
 
@@ -131,62 +131,203 @@ export function canonical(value: JsonValue | undefined): string {
   return JSON.stringify(value);
 }
 
-export type RowStatus = "same" | "added" | "removed";
+export type RichBlock = BlockNode | ComponentNode<ComponentLike>;
 
-export interface BlockRow {
-  status: RowStatus;
-  block: BlockNode | ComponentNode<ComponentLike>;
+/** One run of an inline diff: text kept, inserted or deleted, with the marks it has (the after side's for kept text). */
+export interface InlineSpan {
+  op: "same" | "ins" | "del";
+  text: string;
+  marks: readonly Mark[];
+  /** A line break (`hardBreak`) rather than text. */
+  hardBreak?: true;
 }
 
-/** The two sides of a rich-text change, each top-level block marked same, removed (before) or added (after). */
-export interface RichTextDiff {
-  before: BlockRow[];
-  after: BlockRow[];
+/**
+ * A rich-text change read top to bottom, in one column: runs of unchanged blocks (shown collapsed), blocks edited in
+ * place (a removed block paired with the added block beside it, of the same type and attributes, diffed word by word),
+ * and blocks removed or added whole.
+ */
+export type RichTextRow =
+  | { kind: "same"; blocks: RichBlock[] }
+  | { kind: "edited"; before: RichBlock; after: RichBlock; spans: InlineSpan[] }
+  | { kind: "removed"; block: RichBlock }
+  | { kind: "added"; block: RichBlock };
+
+/**
+ * How much comparing a rich-text change may cost, in cells of the longest-common-subsequence table (the lengths' product,
+ * after the common start and end are taken off): per comparison, and for all of one field's word diffs together. Beyond
+ * them blocks are shown whole, before and after, rather than diffed.
+ */
+export interface DiffLimits {
+  cells: number;
+  budget: number;
 }
 
-/** The longest common subsequence of two lists of keys, as index pairs. */
-function lcs(a: string[], b: string[]): [number, number][] {
-  const table: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
-  for (let i = a.length - 1; i >= 0; i--) {
-    for (let j = b.length - 1; j >= 0; j--) {
-      table[i]![j] = a[i] === b[j] ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!);
-    }
+export const DIFF_LIMITS: DiffLimits = { cells: 250_000, budget: 2_000_000 };
+
+/**
+ * The longest common subsequence of two lists of keys, as index pairs. The common start and end are matched first (most
+ * edits are local), and only the rest is compared cell by cell; when that is more than `cells`, null.
+ */
+export function lcsWithin(a: readonly string[], b: readonly string[], cells: number = Infinity, cost?: { cells: number }): [number, number][] | null {
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
   }
+  const n = endA - start;
+  const m = endB - start;
+  if (n > 0 && m > 0 && n * m > cells) return null;
+  if (cost) cost.cells += n * m;
   const pairs: [number, number][] = [];
-  let i = 0;
-  let j = 0;
-  while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) {
-      pairs.push([i, j]);
-      i++;
-      j++;
-    } else if (table[i + 1]![j]! >= table[i]![j + 1]!) {
-      i++;
-    } else {
-      j++;
+  for (let i = 0; i < start; i++) pairs.push([i, i]);
+  if (n > 0 && m > 0) {
+    const width = m + 1;
+    const table = new Uint32Array((n + 1) * width);
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        table[i * width + j] = a[start + i] === b[start + j] ? table[(i + 1) * width + j + 1]! + 1 : Math.max(table[(i + 1) * width + j]!, table[i * width + j + 1]!);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (a[start + i] === b[start + j]) {
+        pairs.push([start + i, start + j]);
+        i++;
+        j++;
+      } else if (table[(i + 1) * width + j]! >= table[i * width + j + 1]!) {
+        i++;
+      } else {
+        j++;
+      }
     }
   }
+  for (let k = 0; k < a.length - endA; k++) pairs.push([endA + k, endB + k]);
   return pairs;
 }
 
-function blocksOf(value: JsonValue): (BlockNode | ComponentNode<ComponentLike>)[] {
+/** The longest common subsequence of two lists of keys, as index pairs (lists small enough to compare whole). */
+function lcs(a: string[], b: string[]): [number, number][] {
+  return lcsWithin(a, b) ?? [];
+}
+
+function blocksOf(value: JsonValue): RichBlock[] {
   return isRichText(value) ? (value as unknown as RichText<ComponentLike>).content : [];
 }
 
-/** Marks the top-level blocks of a rich-text change: unchanged ones on both sides, removed before, added after. */
-export function diffRichText(before: JsonValue, after: JsonValue): RichTextDiff {
+const TEXT_BLOCKS = new Set(["paragraph", "heading", "codeBlock"]);
+
+interface Token {
+  text: string;
+  marks: readonly Mark[];
+  hardBreak?: true;
+}
+
+/** A text block's inline content as words and runs of space, each with its text node's marks (a token never spans two). */
+function tokensOf(block: RichBlock): Token[] {
+  const tokens: Token[] = [];
+  const content = (block as { content?: JsonValue[] }).content ?? [];
+  for (const node of content as unknown as ({ type: "text"; text: string; marks?: Mark[] } | { type: "hardBreak" })[]) {
+    if (node.type === "hardBreak") tokens.push({ text: "\n", marks: [], hardBreak: true });
+    else if (node.type === "text") for (const piece of node.text.split(/(\s+)/)) if (piece.length > 0) tokens.push({ text: piece, marks: node.marks ?? [] });
+  }
+  return tokens;
+}
+
+const tokenKey = (t: Token) => (t.hardBreak ? "\u0000br" : t.text);
+const isWord = (t: Token) => !t.hardBreak && !/^\s+$/.test(t.text);
+
+function pushSpan(spans: InlineSpan[], op: InlineSpan["op"], token: Token) {
+  const last = spans[spans.length - 1];
+  if (token.hardBreak) {
+    spans.push({ op, text: "\n", marks: [], hardBreak: true });
+    return;
+  }
+  if (last && !last.hardBreak && last.op === op && canonical(last.marks as unknown as JsonValue) === canonical(token.marks as unknown as JsonValue)) last.text += token.text;
+  else spans.push({ op, text: token.text, marks: token.marks });
+}
+
+/**
+ * Two text blocks diffed word by word, or null when they aren't worth pairing (fewer than a third of the words kept)
+ * or comparing them would cost more than `cells` (the cost is taken from `budget`).
+ */
+function diffWords(before: RichBlock, after: RichBlock, limits: DiffLimits, budget: { left: number }): InlineSpan[] | null {
+  const a = tokensOf(before);
+  const b = tokensOf(after);
+  const cost = { cells: 0 };
+  const pairs = lcsWithin(a.map(tokenKey), b.map(tokenKey), Math.min(limits.cells, budget.left), cost);
+  if (pairs === null) return null;
+  budget.left -= cost.cells;
+  const kept = pairs.filter(([i]) => isWord(a[i]!)).length;
+  const words = Math.max(a.filter(isWord).length, b.filter(isWord).length);
+  if (words > 0 && kept * 3 < words) return null;
+  const spans: InlineSpan[] = [];
+  let i = 0;
+  let j = 0;
+  for (const [pi, pj] of [...pairs, [a.length, b.length] as [number, number]]) {
+    while (i < pi) pushSpan(spans, "del", a[i++]!);
+    while (j < pj) pushSpan(spans, "ins", b[j++]!);
+    if (pi < a.length) {
+      pushSpan(spans, "same", b[pj]!);
+      i++;
+      j++;
+    }
+  }
+  return spans;
+}
+
+/** Whether a removed and an added block can be shown as one edited in place: text blocks of one type and attributes. */
+function pairable(before: RichBlock, after: RichBlock): boolean {
+  if (before.type !== after.type || !TEXT_BLOCKS.has(before.type)) return false;
+  const attrs = (block: RichBlock) => canonical(((block as { attrs?: JsonValue }).attrs ?? null) as JsonValue);
+  return attrs(before) === attrs(after);
+}
+
+/**
+ * A rich-text change in reading order: unchanged blocks in runs, each removed block paired with the added block at the
+ * same place in the gap between unchanged ones (when they are text blocks of one type and keep a third of their words)
+ * and diffed word by word, the rest removed or added whole. Bounded by `limits`: a longer gap is shown whole.
+ */
+export function diffRichText(before: JsonValue, after: JsonValue, limits: DiffLimits = DIFF_LIMITS): RichTextRow[] {
   const a = blocksOf(before);
   const b = blocksOf(after);
-  const pairs = lcs(
+  const pairs = lcsWithin(
     a.map((n) => canonical(n as unknown as JsonValue)),
     b.map((n) => canonical(n as unknown as JsonValue)),
-  );
-  const keptA = new Set(pairs.map(([i]) => i));
-  const keptB = new Set(pairs.map(([, j]) => j));
-  return {
-    before: a.map((block, i) => ({ block, status: keptA.has(i) ? "same" : "removed" })),
-    after: b.map((block, j) => ({ block, status: keptB.has(j) ? "same" : "added" })),
+    limits.cells,
+  ) ?? [];
+  const budget = { left: limits.budget };
+  const rows: RichTextRow[] = [];
+  const same = (block: RichBlock) => {
+    const last = rows[rows.length - 1];
+    if (last?.kind === "same") last.blocks.push(block);
+    else rows.push({ kind: "same", blocks: [block] });
   };
+  let i = 0;
+  let j = 0;
+  for (const [pi, pj] of [...pairs, [a.length, b.length] as [number, number]]) {
+    const removed = a.slice(i, pi);
+    const added = b.slice(j, pj);
+    const n = Math.max(removed.length, added.length);
+    for (let k = 0; k < n; k++) {
+      const r = removed[k];
+      const d = added[k];
+      const spans = r && d && pairable(r, d) ? diffWords(r, d, limits, budget) : null;
+      if (r && d && spans) rows.push({ kind: "edited", before: r, after: d, spans });
+      else {
+        if (r) rows.push({ kind: "removed", block: r });
+        if (d) rows.push({ kind: "added", block: d });
+      }
+    }
+    if (pi < a.length) same(b[pj]!);
+    i = pi + 1;
+    j = pj + 1;
+  }
+  return rows;
 }
 
 export type ComponentStatus = "same" | "added" | "removed" | "changed" | "moved";

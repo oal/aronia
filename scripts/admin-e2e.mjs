@@ -208,9 +208,9 @@ try {
   await expectText("h1", title);
   await expectText('[data-field="heading"] .side-after', "Welcome from Claude");
   await expectText('[data-field="heading"] .side-before', "Welcome");
-  await expectText('[data-field="body"] .side-after .block-added', "drafted by an assistant");
-  if ((await text('[data-field="body"] .side-after .block-added strong')) !== "words") fail("the Markdown's bold isn't rendered as rich text");
-  await expectText('[data-field="body"] .side-before .block-removed', "The old text.");
+  await expectText('[data-field="body"] .rich-diff .block-added', "drafted by an assistant");
+  if ((await text('[data-field="body"] .rich-diff .block-added strong')) !== "words") fail("the Markdown's bold isn't rendered as rich text");
+  await expectText('[data-field="body"] .rich-diff .block-removed', "The old text.");
   await expectText('[data-testid="state"]', "In review");
   await expectText(".history", "Review requested");
   await page.screenshot({ path: join(shots, "review.png"), fullPage: true });
