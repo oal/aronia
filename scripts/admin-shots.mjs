@@ -5938,7 +5938,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
     await frame.waitFor({ timeout: 20_000 }).catch(() => fail(`no ${side} picture`));
     const u = new URL(await frame.getAttribute("src"));
     if (!/(^#|&)static=1(&|$)/.test(u.hash)) fail(`the ${side} picture isn't static: ${u}`);
-    if (!new RegExp(`slot=[A-Za-z0-9]+p${side === "before" ? "b" : "a"}(&|$)`).test(u.hash)) fail(`the ${side} picture's slot: ${u.hash}`);
+    if (!new RegExp(`slot=[A-Za-z0-9]{12}${side === "before" ? "b" : "a"}(&|$)`).test(u.hash)) fail(`the ${side} picture's slot: ${u.hash}`);
   }
   const pictureHeading = (side) => e.page.frameLocator(`[data-testid="page-picture-${side}"]`).first().locator("h1").first().textContent({ timeout: 2_000 }).then(heading).catch(() => "");
   await until("the After picture doesn't show the changeset's heading", async () => (await pictureHeading("after")).endsWith("(compared)"));
