@@ -555,9 +555,13 @@ As built (M21-A):
   plan's `delete` step `content.delete`, its `move` step `content.publish` at both ends, as `entries.delete` and
   `entries.move` do; `OperationContext.StepAsync`), not what the outer operation declared. A step is also authorized as a
   call of its operation is: its scope and its declared and input-implied permissions are checked through
-  `IOperationPolicy.AuthorizeAsync` before its handler runs, for every actor. An actor without a limited grant reads
-  nothing for the grant-limit checks; a permission it lacks is still refused (`missingPermission` or `missingScope`), never
-  skipped because it has no limited grants.
+  `IOperationPolicy.AuthorizeAsync` before its handler runs, for every actor. An actor that holds every permission a
+  grant-limit check asks for without limits reads nothing for it; an actor without limited grants that lacks a
+  dynamically checked permission (publishing a recorded delete needs `content.delete`, say) has the entries' places read
+  to check it and is refused (`missingPermission` for the permission it lacks, not a grant limit; a missing scope is
+  `missingScope` at the policy check before the step runs). A refusal for a permission no grant gives anywhere says the
+  actor doesn't have it and to ask for a role or token that does; one a grant's limits leave out names the entry's place
+  and the limits. No missing permission is skipped because the actor has no limited grants.
 - **The place** is an `EntryPlace`: the entry's site, type, creator, the locales the operation touches (null for the
   invariant part) and its chain in the layer (the entry, then what its route hangs under: a tree page's parent as the
   layer has it, a mounted entry's mount page as the layer's settings name it, a reference anchor's entry, and so up,

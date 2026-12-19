@@ -35,6 +35,20 @@ public sealed class DeleteAuthorsMigration() : ContentMigration("2027-03-delete-
     }
 }
 
+/// <summary>Creates an author with its original publish time, as a migration's plan step.</summary>
+public sealed class ImportAuthorMigration() : ContentMigration("2027-03-import-author")
+{
+    internal override ValueTask<(IReadOnlyList<PlanStep> Steps, IReadOnlyList<PlanSkipped> Skipped)> PlanAsync(OperationContext ctx, CancellationToken ct) =>
+        ValueTask.FromResult<(IReadOnlyList<PlanStep>, IReadOnlyList<PlanSkipped>)>(([
+            new PlanStep
+            {
+                Create = "author",
+                PublishedAt = new DateTimeOffset(2019, 5, 14, 8, 0, 0, TimeSpan.Zero),
+                Fields = new JsonObject { ["name"] = "Imported" },
+            },
+        ], []));
+}
+
 /// <summary>
 /// Steps of plans, content migrations and sync are operations of their own
 /// (docs/spec/09-security.md#grant-limits-m21): an actor without limited grants still needs each step operation's scopes
@@ -63,7 +77,7 @@ public sealed class PlanStepPermissionTests
             configuration[key] = value;
         }
         return AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>()
-            .AddContentMigration<MakeAuthorsMembersOnlyMigration>().AddContentMigration<DeleteAuthorsMigration>(),
+            .AddContentMigration<MakeAuthorsMembersOnlyMigration>().AddContentMigration<DeleteAuthorsMigration>().AddContentMigration<ImportAuthorMigration>(),
             configuration: configuration);
     }
 
@@ -145,7 +159,71 @@ public sealed class PlanStepPermissionTests
         var problem = Refused(await publisher.PostJson($"changesets/{changeset}/publish"), "missingPermission");
         var named = problem["errors"]?.AsArray().Select(e => (string?)e!["entry"]).ToHashSet() ?? [];
         Assert.Contains(site.About, named);
+        // A permission the actor lacks everywhere is named as missing, not as a grant limit.
+        Assert.Contains("doesn't have", (string?)problem["detail"], StringComparison.Ordinal);
+        Assert.Contains("content.delete", (string?)problem["detail"], StringComparison.Ordinal);
+        Assert.DoesNotContain("limits leave it out", (string?)problem["detail"], StringComparison.Ordinal);
+        Assert.Contains("role", (string?)problem["hint"], StringComparison.Ordinal);
+        Assert.Contains("token", (string?)problem["hint"], StringComparison.Ordinal);
+        Assert.DoesNotContain("grants cover", (string?)problem["hint"], StringComparison.Ordinal);
         Assert.Equal("published", await StatusAsync(host, site.About));
+    }
+
+    [Fact]
+    public async Task Plan_publish_and_publishedAt_steps_check_their_permissions_without_limited_grants()
+    {
+        await using var host = await StartAsync();
+        var site = await SiteAsync(host);
+
+        // A plan create with publishedAt needs content.backdate; the author lacks it (a migration's publishedAt step too).
+        using var scopedAuthor = await ClientAsync(host, Author, "content:read", "content:write", "content:publish");
+        var published = $$"""{ "create": "author", "key": "imported", "publishedAt": "2019-05-14T08:00:00Z", "fields": { "name": "Imported" } }""";
+        Refused(await ApplyAsync(scopedAuthor, published), "missingPermission");
+        Refused(await scopedAuthor.PostJson("migrations/2027-03-import-author/run", new JsonObject()), "missingPermission");
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE type = 'author'"));
+
+        // A plan that publishes needs content.publish beyond its content.write write permission.
+        using var writer = await ClientAsync(host, Author, "content:read", "content:write");
+        var set = $$"""{ "set": "{{site.Post}}", "fields": { "heading": "Plan edit" } }""";
+        Refused(await ApplyAsync(writer, set, publish: true), "missingPermission");
+
+        // The publish step itself asks for content:publish's scope: an actor whose permission has it but whose token lacks the scope
+        // reaches the step and is refused there.
+        var access = host.Services.GetRequiredService<AccessOptions>();
+        var noPublishScope = Actor.ForUser(Author, access, ["content:read", "content:write"]) with
+        {
+            Permissions = ["content.read", "content.write", "content.publish"],
+        };
+        var operation = host.Executor.Catalog.Find("plans.apply")!;
+        var input = host.Executor.BindInput(operation, new JsonObject { ["plan"] = Plan(set, publish: true) });
+        var refusal = await Assert.ThrowsAsync<ProblemException>(() =>
+            host.Executor.ExecuteAsync(operation, input, new ExecutionOptions(noPublishScope), Ct));
+        Assert.Equal("refused", refusal.Problem.Code.WireName());
+        Assert.Equal("missingScope", refusal.Problem.Reason);
+
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.changesets"));
+    }
+
+    [Fact]
+    public async Task Sync_finish_publish_step_checks_the_publish_operations_scope()
+    {
+        await using var source = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var kari = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
+        var changes = await source.ExecuteAsync(new GetSyncChanges { Entries = kari });
+        var entry = changes.Items.Single().Entry;
+        await using var target = await StartAsync();
+        var access = target.Services.GetRequiredService<AccessOptions>();
+        // The actor has content.publish as a permission, but its token scopes don't carry content:publish.
+        var noPublishScope = Actor.ForUser(Author, access, ["content:read", "content:write"]) with
+        {
+            Permissions = ["content.read", "content.write", "content.publish"],
+        };
+        await target.Executor.ExecuteAsync(new SyncPush { Changes = changes, Reset = true }, new ExecutionOptions(noPublishScope), Ct);
+        var refusal = await Assert.ThrowsAsync<ProblemException>(() =>
+            target.Executor.ExecuteAsync(new SyncPush { Changes = changes with { Items = [] }, Reset = true, Finish = true }, new ExecutionOptions(noPublishScope), Ct));
+        Assert.Equal("refused", refusal.Problem.Code.WireName());
+        Assert.Equal("missingScope", refusal.Problem.Reason);
+        (await target.Query.GetJson($"entries/{entry}?site=docs")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
     }
 
     [Fact]
