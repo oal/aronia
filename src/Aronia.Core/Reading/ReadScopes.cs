@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Aronia.Media;
 using Aronia.Operations.Tokens;
 using Aronia.Problems;
@@ -121,14 +122,14 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
         }
         return new ReadScope(access.Source, site, access.Reader)
         {
-            View = view, Personal = access.Personal, AssetUrls = bound, RestrictedAssets = restricted, Stega = stega && preview?.Stega != false,
+            View = view, Preview = access.Preview, Personal = access.Personal, AssetUrls = bound, RestrictedAssets = restricted, Stega = stega && preview?.Stega != false,
         };
     }
 
     /// <summary>
     /// What a read token or preview token allows on a site: the site's public and signed-in entries and the groups a read
     /// token unlocks, or a preview token's stack (the shared drafts if it names them, then its changesets in order) over
-    /// published content, every visibility. A token for another site is refused.
+    /// published content, or what is published only (<c>published: true</c>), every visibility. A token for another site is refused.
     /// </summary>
     public static QueryAccess AccessOf(TokenRow token, string siteId)
     {
@@ -139,16 +140,27 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
         }
         if (token.Kind == TokenKinds.Preview)
         {
+            var grant = token.ExpiresAt is { } expires ? new PreviewTokenGrant(token.Id, expires) : null;
+            if ((bool?)token.Details["published"] == true)
+            {
+                // What is published now, read as a preview (M24): the published source itself, not a stack with no layers,
+                // which reads the same but costs a stack's statement (docs/plans/m24-compare.md).
+                return new QueryAccess(Reader.Preview, ReadSource.Published, Personal: true) { Preview = true, PreviewToken = grant };
+            }
+            if (token.Details["versions"] is JsonObject versions)
+            {
+                // A published changeset's version overlay (M24-B, ADR 0037): no layers, the stored overlay the token was made with.
+                var pin = new VersionPin(Guid.Parse((string)versions["changeset"]!), (string)versions["side"]!, Guid.Parse((string)versions["overlay"]!),
+                    (string)versions["schemaHash"]!);
+                return new QueryAccess(Reader.Preview, new StackSource([]) { Versions = pin }, Personal: true) { Preview = true, PreviewToken = grant };
+            }
             var layers = new List<Guid>();
             if ((bool?)token.Details["shared"] == true)
             {
                 layers.Add(StackSource.SharedLayer);
             }
             layers.AddRange(token.Details["changesets"]?.AsArray().Select(c => Guid.TryParse((string?)c, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty) ?? []);
-            return new QueryAccess(Reader.Preview, new StackSource(layers), Personal: true)
-            {
-                PreviewToken = token.ExpiresAt is { } expires ? new PreviewTokenGrant(token.Id, expires) : null,
-            };
+            return new QueryAccess(Reader.Preview, new StackSource(layers), Personal: true) { Preview = true, PreviewToken = grant };
         }
         var groups = token.Details["groups"]?.AsArray().Select(g => (string?)g).OfType<string>() ?? [];
         return new QueryAccess(Reader.WithGroups(groups), ReadSource.Published, Personal: true);

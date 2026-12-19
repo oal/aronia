@@ -33,7 +33,7 @@ The header holds the **site switcher** (the sites the actor can see), the **work
 
 | Section | What it holds |
 |---|---|
-| **Home** | Changesets waiting for my review, my changesets, scheduled publishes, entries I edited recently, agents' open changesets |
+| **Home** | Changesets waiting for my review, my changesets, scheduled publishes, entries I edited recently, agents' open changesets; recently published changesets, each with Compare (M24-C) |
 | **Content** | The site's page tree, a list per entry type, singletons and menus ([Content](#content)) |
 | **Assets** | The media library ([Assets](#assets)) |
 | **Changesets** | Every changeset the actor can see; creating, working in, scheduling, publishing; the review pages ([Changesets](#changesets)) |
@@ -1481,6 +1481,14 @@ page; the working-in switch's **New changeset…** works in it where the person 
   entry created in the changeset goes entirely). When the core refuses because pages created in the changeset are under
   it (`draftedChildren`), the dialog says so and lists them by their titles in the changeset, each linked to the editor
   and with **Remove … first**, which turns the dialog to that page.
+  *Since the M24 review*: the entries and what publishing them changes are one list under **Entries** (they were two, an
+  Entries card above the changes): a card per entry, in the changeset's order, with its title (to the editor in the
+  changeset), type, New or its structural changes, **Compare** (M24), the **Reviewed** tick the compare route keeps in this
+  browser (named for its entry), **Remove**, the line of the fields it changes per language with its conflicts linked to the
+  editor, the pictures of its page, and its field changes in full (`EntryChanges.tsx`, read with `changesets.diff` as its
+  pages arrive; "Reading its changes…" until its page is in, "No field changes." when the diff doesn't list it). An entry the
+  diff lists before `changesets.get` does gets a card from the diff alone. The count, the diff's progress and Add an entry
+  head the list. A published changeset's list (**Entries it published**) has the **Looked at** tick on each entry too.
 - The page reads `changesets.get` every 30 seconds and when the tab comes back into view; its state and review badges
   come from it, and when its content hash changes the diff and validation are read again, so an approval dropped by a
   later edit (an agent's, say) shows without a reload (and the last decision's "Approved" message goes); Home's cards
@@ -1534,6 +1542,203 @@ conflict, approved, changed after approval, rejected, an agent's, scheduled, pub
 loading, not found, a phone), the panel and its Schedule, Abandon, Edit and Request review dialogs
 (`changeset/ChangesetActions.stories.tsx`), Publish and its problems, the list and the schema plan, on `changesetHost`
 and `schemaHost`.
+
+### Comparing on the pages (M24)
+
+The route for an open changeset is built (M24-A2), and a published changeset's (M24-B: the version overlay and `changesets.compare` in
+M24-B1, the admin's side in M24-B2); the pictures, the inline diffs and Home's panel came
+with M24-C, which finished M24 ([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), [plan](../plans/m24-compare.md)). A changeset's
+page shows its changes field by field; a reviewer of someone else's work, often an agent's, also wants to see the pages they
+change, as they were and as they will be. The author checking their own work before publishing uses the same page.
+
+- **The compare route**, `/admin/changesets/{id}/compare`, full screen: two preview frames side by side, **Before** and
+  **After**, at the same width (Desktop or Phone, a switch in the bar). They scroll together, anchored on the changed regions
+  rather than on pixels, since the two pages differ in length: the frame the person scrolls leads, the other follows at once. The
+  changed fields' regions are outlined in both, solid and in the changeset colour after, dashed and amber before, with one label per
+  entry, wherever the entry renders on the page (an author card on an article too).
+- **Flip mode**: below about 1100 px there is room for one frame, with a Before/After toggle (the F key toggles it too).
+- **The rail**, on the left: the changeset's entries, each with a **Reviewed** tick, and a bar showing how many are ticked. For
+  the selected entry, the pages it shows on: its own address, and the pages that use it one step out (`entries.whereUsed`; an
+  author shows on the articles that name them), with "used by N entries without a page" for the rest. Picking a page loads it in
+  both frames.
+- **The field changes** of the selected entry in a drawer below the frames, as the changeset page shows them (rich text diffed
+  inline by word, images as thumbnails; M24-C).
+- **Approve** and **Reject** in the top bar for a changeset in review, with the changeset page's flow (a comment, step-up), as
+  `access.mine` allows.
+- **Ways in**: **Compare on pages** on a changeset's page and in each entry's diff; small before and after pictures per entry on
+  the changeset page (still pictures of the page, a few loaded at once), and **Recently published** on Home (the latest published
+  changesets, each with Compare).
+- **What before and after are.** For an open changeset, before is what is published now (a published-only preview token) and
+  after is the changeset's preview stack. For a published changeset both sides are a
+  [version overlay](03-content-model.md#preview) on today's site: the changeset's entries at the versions it published, or at the
+  versions those replaced. An entry published again since says so ("changed again since, by …, at …") and still shows the
+  changeset's version; a page it moved opens at today's address on both sides with a note naming the old address; a page it
+  created shows a placeholder before, one it unpublished or deleted a placeholder after; an entry whose replaced version this
+  database doesn't have shows as published before, with a note. An abandoned changeset, and a direct publish outside a
+  changeset, have no compare.
+- **What the bar says it doesn't show.** Visibility is today's on both sides, so a visibility change isn't undone before; the frames
+  read as any preview does, so members-only content shows; a reference shown only through its title (a byline) isn't outlined.
+- **Reviewed ticks are kept in the browser** (`localStorage`, per person and changeset, `aronia:reviewed:{user}:{changeset}`),
+  each bound to the entry's fingerprint (its parts' revisions in an open changeset, its after versions in a published one), so an
+  edit clears that entry's tick and no other. They are the reviewer's own notes on where they are, not a decision: an approval stays
+  the only decision the host stores, and storing ticks would make a second, weaker one that others could mistake for review.
+  Signing out forgets them, as it does the recent entries.
+- **Older sites.** The frames need the preview overlay's `compare` feature ([07](07-frontend.md#comparing-two-frames-m24)). A
+  site on an older package keeps one slot state per tab, so two of its frames would read one session: it is shown one side at a
+  time (the side shown loaded alone, with the selected entry highlighted), with a note that its Aronia packages should be updated.
+
+**As built (M24-A2).** `pages/compare/ComparePage.tsx`, loaded when first opened and drawn without the admin's frame, as the full
+screen is. Its address is its state: `?entry=&site=&path=&locale=&device=` (`search.ts`), so a reload and a shared link land on the
+same comparison; `resume` is the step-up page's way back to it. Without `device` the frames are drawn at a phone's width on a
+phone's screen (below 760 px) and at Desktop's elsewhere; choosing either writes it.
+
+- **The frames** are the full screen's (`usePreviewFrame`, `PreviewStage`, `useDeviceFit`), one `PreviewChannel` each. Before
+  reads with a published-only token and After with the changeset's (`usePreviewToken` keys tokens by kind), each on the tab's slot
+  with a letter after it (`a`, `b`), so the two frames of one site keep their own sessions. Until a frame of the site said its
+  overlay compares (`aronia:ready` naming `compare`; `editor/preview/support.ts` keeps what any frame of the site said for the
+  page's life), only Before loads (After where Before has no page), and After waits; an overlay that doesn't compare (an older
+  package, which keeps one slot state per tab, so two frames would read one slot) is shown in flip mode, the side shown loaded
+  alone, with a note that the site's Aronia packages should be updated to see the sides side by side. Desktop draws them at 1024 px
+  (`COMPARE_DESKTOP_PIXELS`, narrower than the editor's 1280, so two frames side by side are scaled less and their text stays
+  legible) and Phone at 390, scaled to fit. A side where the page doesn't exist shows a placeholder: a page the changeset creates has no Before, one
+  it deletes or unpublishes no After. A page the changeset moves opens at each side's own address.
+- **Outlines and scrolling** go only to an overlay that names `compare`: every entry of the changeset is outlined (with the paths
+  the diff says changed, the whole entry for a structural change), solid in After and dashed in Before, each side labelling it with
+  its type and its own title (After the changeset's, Before the one it has outside the changeset, as the review page reads
+  references; one the changeset creates by its type alone); **Outline changes** turns them off. A frame's `aronia:scroll` goes to
+  the other as `aronia:scrollTo` (`scroll.ts`) while **Scroll together** is on: the overlay keeps the content both pages share at
+  the same height, holding while the other frame is in content only it has. Picking an entry or a page in the rail (and the first
+  page) brings the entry's first outlined region into view in both frames, once each frame shows the page asked for (an author's
+  card far down an article, say). A frame whose overlay doesn't compare gets `aronia:highlight` of the selected entry (and, as above,
+  the sides show one at a time). A page the person goes to inside a frame is shown in both, and a
+  region of another of the changeset's entries clicked there selects it.
+- **Flip mode** below 1100 px, or chosen beside **Side by side**: one frame in the place of both, with **Live now** and **With this
+  changeset** (F toggles them, not while typing). The other frame stays loaded under it and scrolls along, so flipping keeps the
+  place.
+- **On a phone's screen** (below 760 px) the rail is two selects above the frames (`ComparePicker`): the entry, the reviewed ones
+  said so, and the page, with *Reviewed n of m* under them; the ticks are the drawer's there.
+- **The rail** lists `changesets.get`'s entries with their type and what changes (structural changes, else how many fields), a
+  **New entry** or **Taken down** badge, and a **Reviewed** tick each, with *Reviewed n of m* and a bar. The ticks are
+  `reviewed.ts`'s: `aronia:reviewed:{user}:{changeset}` in `localStorage`, each bound to the entry's fingerprint (its parts'
+  locales and revisions and its structural changes), so an edit clears that entry's tick only; storage that throws keeps them for
+  the page's life; signing out forgets them. For the selected entry the rail lists its own page (`entryPlaces`: its published
+  address, not read for an entry the changeset creates, and its address in the changeset, or its place's in the changeset's tree)
+  and the pages that use it one step out
+  (`entries.whereUsed` in the changeset, the first 50, each entry once with an address), and how many use it without a page.
+- **The drawer** is the changeset page's `EntryChanges` for the selected entry, from the same `changesets.diff` pages
+  (`useChangesetDiff`), with the entry's Reviewed tick. Open, it is a third of the screen high whatever the entry's changes (they
+  scroll inside it), so the frames keep their size from entry to entry; it starts folded on a screen under 900 px high, and the tab
+  remembers it open or folded (`sessionStorage`). A skip button before the frames (shown when focused) goes to its toggle, since the
+  frames hold the site's own tab stops. Flip mode shows *F flips* beside Live now and With this changeset.
+- **Approve…** and **Reject…** open a dialog each over the comparison, with the changeset page's flow (`useChangesetDecision` in
+  `changeset/decision.ts`, which both pages share): the hash the person opened is the one Approve sends, a change since asks them
+  to confirm first, and step-up comes back to the compare route with only a nonce in the address.
+- **Ways in**: **Compare on pages** in the changeset page's header beside Preview, and **Compare** on each entry in its changes,
+  opening at that entry; both only for a changeset that is open, in review, approved, scheduled or failed, and only where a site
+  has a preview address and `access.mine` allows `preview.createToken`. A published changeset's are as built in M24-B2, below.
+- Stories: `ComparePage.stories.tsx` (in review, a new page, a moved page, a phone's width, on a phone, flipped, an open
+  changeset, a published one, no preview), `CompareRail.stories.tsx` (with the phone's selects) and `CompareDrawer.stories.tsx`, on `compareHost` (`testing/fixtures.ts`). Tests:
+  `test/compare.test.tsx`. The admin demonstration answers a published-only token with the published article, so its changeset's
+  **Compare on pages** works there too. `E2E_ONLY=m24` in `e2e-admin.sh` is its browser proof: on an article that After makes
+  longer in the middle, wheels over either frame keep the heading or paragraph both pages share at the leading frame's reference
+  line within a few pixels in the other; picking its author brings the author's card into view in both; on a phone, the selects,
+  Phone by default, and the frame near the top.
+
+**As built (M24-B2).** A published changeset's compare is the same route and components, reading `changesets.compare` instead of
+`changesets.get` (`pages/compare/published.ts`'s `useChangesetComparison`, every page of it before anything is drawn).
+
+- **The sides** are named **Before this changeset** and **As it published it**. Each frame reads with a `preview.createToken` of
+  `versions: {changeset, side}` (`usePreviewToken`'s kinds `before` and `after`). The frames can't say why a read failed, so a
+  versions frame that isn't ready three seconds after it was asked for a page probes its token through the Query API's `resolve`
+  (`AppServices.checkPreview`, `previewCheckerFor` in `api.ts`): on `previewOutdated` (a schema plan applied since the token was
+  made) it makes a new token once, silently, and only when the next probe says the same does the frame say so (`compare.outdated`).
+- **The bar** says when and by whom it was published (`publishedAt`, `publishedBy`) where Approve and Reject would be.
+- **The rail** shows each entry's kind (changed, created, deleted, unpublished, moved) and its notes as badges: **Changed again since**,
+  **Before not in this database**, **Moved**. Its ticks read **Looked at**, keyed to the parts' after versions
+  (`publishedFingerprint`). Under the bar, `CompareNotes.tsx` says what the selected entry's notes mean: who published it again and
+  when, that Before shows today's published version where the replaced one is missing, and the old address of a page it moved.
+- **Places** come from `changesets.compare`'s pages (`publishedPlace`): a page it created has a placeholder before, one it took down
+  a placeholder after and opens at its last address; the pages that use an entry are `entries.whereUsed` of the published content.
+- **The drawer** shows `entries.diff` per part between the before and after versions it published (`usePublishedDiff`; from `none`
+  for a part it created), with its structural change (a delete, unpublish or move) added as the changeset page shows one.
+- **The changeset's page** for a published changeset lists `changesets.compare`'s entries under **Entries it published**, in place of
+  its entries and what publishing it changes (`published-entries`): the title, type and
+  kind, a **Changed again since** badge with who and when, the address with the old one for a move, and **Compare** at that entry;
+  **Compare on pages** sits in the header.
+- Stories: `ComparePage.stories.tsx`'s `Published` (and a created, an unpublished, a moved entry and a missing before),
+  `CompareRail.stories.tsx`'s `Published` and on a phone, `CompareDrawer.stories.tsx`'s `Published` and `Notes`, and
+  `ChangesetReview.stories.tsx`'s `Published`, on `publishedCompareHost` (`testing/fixtures.ts`). Tests:
+  `test/compare-published.test.tsx` (tokens, labels, placeholders, notes, the drawer's diffs, Looked at, the outdated retry) and
+  `test/demo-published.test.ts`: the demonstration records what each publish replaced and answers `changesets.compare` and versions
+  tokens from it. `E2E_ONLY=m24` goes on with a changeset `plans.apply` publishes (a changed article and author, a created and an
+  unpublished article) and the article published again since: its page's list, both frames at their versions, outlines, the note,
+  the placeholders, Looked at, and Norwegian in dark.
+
+**As built (M24-C).** The ways in and the better diffs.
+
+- **Rich text inline** (`model/diff.ts`'s `diffRichText`, `components/FieldDiff.tsx`'s `RichTextDiff`): one column instead of two
+  sides. Top-level blocks are matched whole (longest common subsequence over their canonical JSON); between two matched ones, each
+  removed block is paired with the added block at the same place when both are text blocks (paragraph, heading, code) of one type and
+  attributes and keep at least a third of their words, and is diffed word by word (words and runs of space, each with its text node's
+  marks, matched by text alone; kept text takes the after side's marks; a line break is its own token), shown as `<ins>` and `<del>`
+  in the block's own element (each announced by its `data-mark`, "inserted:" or "deleted:", out of sight). Others are removed or
+  added whole, and runs of unchanged blocks fold into "… N paragraphs unchanged" (a `<details>`). It stays linear-ish: the common
+  start and end are matched first, and the rest is compared cell by cell only up to `DIFF_LIMITS` (250 000 cells per comparison,
+  2 000 000 for all of a field's word diffs); beyond them blocks are shown whole. Lists, quotes and tables aren't paired: they are
+  removed and added whole.
+- **Files and images** in diffs (`FieldDiff.tsx`): a blob value shows a small thumbnail beside its facts; a reference to an asset (an
+  `asset` field, or a reference to an asset type) shows its file's thumbnail with its title, file name and size, its entry read
+  with `entries.get` in the changeset and the part's locale (`DiffReads`, given by the changeset page), else as published.
+  Thumbnails come through `uploads.file` as data URLs (`AssetThumb`), so restricted and unpublished assets show as in the library.
+- **Pictures of pages** (`pages/changeset/PagePictures.tsx`): each entry on a changeset's page that the person can compare gets its
+  first page before and after (an open changeset's from `entryPlaces` once on screen, a published one's from `changesets.compare`;
+  *since the M24 review*, an entry without a page of its own, an author or an image, gets the page `changesets.compare` names as
+  showing it, `shownOn`, at the same address on both sides and labelled **Shown on:** with its title; the changeset's page reads
+  `changesets.compare` for an open changeset too, for that alone),
+  as frames loaded with `static=1` (no stream, no overlay; [07](07-frontend.md#comparing-two-frames-m24)) at the compare route's
+  desktop width, scaled to 240 by 150 px (136 by 96 on a phone), on the tab's slot with `b` and `a` (the compare route's; the two
+  are never on screen at once in a tab, so a tab uses three slots at most) and the same tokens as the compare route. Their links
+  name the admin's origin, so a static frame says once that it is there; until a frame of the site said `compare`, only the
+  first pair's first frame loads (`PictureBudget.probe`), and for an older overlay the pictures give way to a note above the
+  list (`PicturesNote`). `PictureBudget` lets a pair load only while it is on screen (an IntersectionObserver) and only the first three on
+  screen at once, in the page's order; the others are placeholders until scrolled to. A side without a page says so ("A new page",
+  "Taken down", "No page here"); an entry without a page on either side shows nothing. The pair is one link to the compare route at
+  its entry.
+- **Home's Recently published** (`Home.tsx`'s `PublishedPanel`): `changesets.list` with `state: published`, newest published
+  first, each with Compare, and View all to the list filtered to published; hidden without a site with a preview address or
+  `preview.createToken`. With a site chosen in the switcher it lists the changesets that touch it, as Home's other panels do.
+- **Loose ends**: a published changeset's compare labels Before's outlines with the title each entry had at the version it replaced
+  (`entries.get` of `id@version`); a published changeset's page shows no Validation (nothing to say of a changeset that has
+  published). Still as before: in a published compare only the selected entry's changed fields are outlined, the others whole,
+  since their changes would take an `entries.diff` per part; the open compare keeps reading `changesets.get` and `changesets.diff`,
+  which it needs for the decision anyway (`changesets.compare` would not remove that).
+- Stories: `FieldDiff.stories.tsx`'s `RichTextEdits` and `Image`, `PagePictures.stories.tsx`, `Home.stories.tsx`'s
+  `RecentlyPublished`. Tests: `test/diff.test.ts` (pairing, marks, breaks, the limits and adversarial sizes), `field-diff.test.tsx`,
+  `review.test.tsx`, `page-pictures.test.tsx` (the budget, static links and slots), `compare-published.test.tsx` (Before's titles),
+  `shell.test.tsx` (the Home panel). The admin demonstration has a `compare` scene (the journal's changeset, with its preview page
+  outlining and scrolling along) and its screenshot. `E2E_ONLY=m24` goes on with an edit inside a paragraph diffed inline, the
+  pictures loaded static with no request to the preview stream, a pair opening the compare route, Home's Recently published, and a
+  published changeset's pictures without Validation.
+
+**As built (with several sites).** Each page is compared on its own site, at that site's preview address (`sites.list`'s
+`preview`, a locale's own with a host per locale; `usePreviewTemplates`), as the editor's pane previews
+([the admin follows the chosen site](#the-admin-follows-the-chosen-site)).
+
+- **The compare route** takes the site from the page in the rail (an entry's own page, or a page that uses it, each with its
+  site; `changesets.compare`'s pages and `shownOn` carry it), so a changeset that touches two sites compares each page on its own
+  site, and a shared entry's pages on each site that uses them. Each side keeps one `PreviewChannel` for the route's life, and the
+  frame gives it the origin of its page's site. A page on a site without a preview address here shows *No preview for {site}* in
+  place of the frames (`compare-no-preview`), with the key to set, and its field changes below; the route as a whole needs some site
+  with a preview address.
+- **Whether an overlay compares** is kept per site and preview address (`supportKey`), so one site on an older package doesn't
+  put another's pages in flip mode.
+- **The pictures** use the preview address of their page's site; a page on a site without one gets none.
+- **The changeset's page** offers Compare on pages, and Preview, when the changeset touches a site with a preview address, and
+  otherwise says which sites have none (`changeset-no-preview`).
+- Tokens are a site's: Before's and After's are made for the page's site, so a frame of each site has its own.
+- Story: `ComparePage.stories.tsx`'s `SiteWithoutPreview`. Tests: `compare.test.tsx`'s *with several sites* (a page on its
+  site's address with that site's tokens; a site without one) and `page-pictures.test.tsx` (each pair at its site's address, none
+  without one).
 
 ## People
 

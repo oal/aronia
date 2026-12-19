@@ -168,6 +168,39 @@ describe("a changeset's page", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("lists each entry once, its actions, conflicts and Reviewed tick beside what publishing it changes", async () => {
+    const changed: Json = { entry: E1, type: "article", title: "Planning a spring garden", created: false, parts: [{ locale: "en", changes: [{ path: "heading", before: "Planning a garden", after: "Planning a spring garden", component: null }], conflicts: [{ path: "heading" }] }], changes: [], visibility: null };
+    renderAt(
+      `/admin/changesets/${CS}`,
+      host("open", (call) =>
+        pathOf(call) === `${BASE}/changesets/${CS}/diff` ? { status: 200, body: { changeset: CS, contentHash: "sha256:one", state: "open", review: review(), total: 1, next: null, entries: [changed] } } : undefined,
+      ),
+    );
+    const list = await screen.findByTestId("changeset-entries");
+    // One list: no second heading for the changes.
+    expect(screen.queryByText("What publishing it changes")).toBeNull();
+    expect(within(list).getByRole("heading", { level: 2 }).textContent).toBe("Entries");
+    expect(screen.getByTestId("diff-count").textContent).toBe("2 entries.");
+    const first = list.querySelector<HTMLElement>(`li[data-entry="${E1}"]`)!;
+    expect(within(first).getByRole("heading", { level: 3 }).textContent).toBe("Planning a spring garden");
+    expect(within(first).getByText(/Heading and Summary in English/)).toBeTruthy();
+    expect(within(first).getByTestId("entry-conflict").getAttribute("href")).toBe(`/admin/entries/${E1}?changeset=${CS}&locale=en`);
+    expect(within(first).getByRole("button", { name: "Remove Planning a spring garden from the changeset" })).toBeTruthy();
+    // Its field change in full, under its language.
+    expect(await within(first).findByText("Planning a garden")).toBeTruthy();
+    expect(within(first).getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toContain("English");
+    // The Reviewed tick the compare route keeps, named for its entry.
+    const tick = within(first).getByRole("checkbox", { name: "Reviewed: Planning a spring garden" }) as HTMLInputElement;
+    expect(tick.checked).toBe(false);
+    fireEvent.click(tick);
+    await waitFor(() => expect(tick.checked).toBe(true));
+    // The diff lists no changes for the second: it changes no field.
+    const second = list.querySelector<HTMLElement>(`li[data-entry="${E2}"]`)!;
+    expect(within(second).getByText("New entry")).toBeTruthy();
+    expect(within(second).getByText("No field changes.")).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+
   it("publishes after a dry run, with the dry run's confirm token and the content hash it showed", async () => {
     const fake = host("open", (call) => {
       if (pathOf(call) !== `${BASE}/changesets/${CS}/publish`) return undefined;

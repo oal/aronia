@@ -175,6 +175,18 @@ public sealed class SiteOnlyDatabaseTests
         // The <img> is a transform already (a width bucket in JPEG); another one keeps the signature as the helpers do.
         Assert.Equal("image/webp", (await OkAsync(app, Regex.Replace(Regex.Replace(signed, "([?&])w=[0-9]+", "$1w=640"), "fmt=[a-z]+", "fmt=webp"))).Header("Content-Type"));
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(app, image.Split('?')[0] + "?w=640&fmt=webp")).Status);
+
+        // A published changeset compared on its pages (M24-B): a preview token with versions, made on the host with the CMS, reads the
+        // overlay that host stored.
+        var publishedChangeset = await host.SendAsync($"changesets/{changeset}/publish", new JsonObject());
+        Assert.True(publishedChangeset.Status == HttpStatusCode.OK, publishedChangeset.Text);
+        var versions = (string)(await host.SendAsync("preview-tokens", new JsonObject
+        {
+            ["site"] = "main", ["versions"] = new JsonObject { ["changeset"] = changeset, ["side"] = "before" },
+        })).Json["secret"]!;
+        var jam = $"/__aronia/api/query/v1/entries/{Id("jam")}?site=main&locale=en&select=intro";
+        Assert.Equal("Labelled", (string?)(await OkAsync(app, jam)).Json["fields"]!["intro"]);
+        Assert.NotEqual("Labelled", (string?)(await OkAsync(app, jam, ("Authorization", "Bearer " + versions))).Json["fields"]!["intro"]);
         Assert.Equal(before, await CountsAsync(host));
     }
 

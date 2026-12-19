@@ -64,3 +64,39 @@ export async function changesetPreviewPage(
   if (fallback === null) return entries.length > 0 ? "noSite" : "nothing";
   return { site: fallback.site, locale: fallback.locale, path: "/" };
 }
+
+/**
+ * An entry's own page on both sides of a changeset (the compare route, M24): its site and locale, its address as
+ * published now (`before`; null when it has none: created in the changeset, or never published) and in the changeset's
+ * stack (`after`; its own address there or its place's in the changeset's tree, null when the changeset takes it down or
+ * deletes it, or it has no page). Null when the entry belongs to no site, or can't be read on either side. `created`: the
+ * changeset creates the entry, so nothing published is read.
+ */
+export interface EntryPlaces {
+  site: string;
+  locale: string | null;
+  before: string | null;
+  after: string | null;
+}
+
+export async function entryPlaces(api: AuthoringClient, changeset: string, entry: string, locale: string | null, takenDown: boolean, created = false): Promise<EntryPlaces | null> {
+  // An entry the changeset creates has nothing published: it isn't asked for (it would only be a 404).
+  const [inChangeset, published] = await Promise.all([
+    api.call("entries.get", { entry, changeset, ...(locale ? { locale } : {}) }).catch(() => null),
+    created ? Promise.resolve(null) : api.call("entries.get", { entry, ...(locale ? { locale } : {}) }).catch(() => null),
+  ]);
+  const site = inChangeset?.sys.site ?? published?.sys.site ?? null;
+  if (site === null || site === undefined) return null;
+  const at = inChangeset?.locale ?? published?.locale ?? locale ?? null;
+  const before = published && published.sys.status !== "unpublished" && published.sys.url ? sitePath(published.sys.url) : null;
+  let after: string | null = null;
+  if (!takenDown && inChangeset) {
+    let url = inChangeset.sys.url ?? null;
+    if (url === null) {
+      const tree = await api.call("sites.tree", { site, root: inChangeset.id, depth: 0, changeset, locale: at, limit: 1 }).catch(() => null);
+      url = tree?.items.find((node) => node.id === inChangeset.id)?.url ?? null;
+    }
+    after = url === null ? null : sitePath(url);
+  }
+  return { site, locale: at, before, after };
+}

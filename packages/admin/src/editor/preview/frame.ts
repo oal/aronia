@@ -7,7 +7,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useApp } from "../../app.js";
 import type { PreviewPlace } from "../../api.js";
-import { DEVICE_PIXELS, TAB_SLOT, previewLink, previewOrigin, readPreviewMessage, samePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate } from "./link.js";
+import { PREVIEW_SUPPORT, supportKey } from "./support.js";
+import { DEVICE_PIXELS, TAB_SLOT, previewLink, previewOrigin, readPreviewMessage, samePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate, type ScrollPosition } from "./link.js";
 
 const DEVICE_KEY = "aronia:preview-device";
 
@@ -40,13 +41,31 @@ function renewIn(expiresAt: string | null | undefined): number | false {
   return Math.min(MAX_TIMER_MS, Math.max(RENEW_AT_LEAST_MS, Date.parse(expiresAt) - Date.now() - RENEW_BEFORE_MS));
 }
 
-/** The preview token for a site's layer (the shared drafts, or a changeset), made again 45 seconds before it expires. */
-export function usePreviewToken(site: string, changeset: string | null) {
+/**
+ * What a preview token reads: a layer (the shared drafts, or a changeset's stack) or, since M24, what is published now
+ * (`published`, the compare route's Before of an open changeset), or a published changeset's version overlay, before or
+ * after it (`before`, `after`; M24-B2).
+ */
+export type PreviewTokenKind = "layer" | "published" | "before" | "after";
+
+/** The preview.createToken input for a kind of token. */
+function tokenInput(site: string, changeset: string | null, kind: PreviewTokenKind) {
+  if (kind === "published") return { site, published: true };
+  if ((kind === "before" || kind === "after") && changeset) return { site, versions: { changeset, side: kind } };
+  return changeset ? { site, changesets: [changeset] } : { site, shared: true };
+}
+
+/**
+ * The preview token for a site's layer (the shared drafts, or a changeset), for what is published now (`published`), or for
+ * a published changeset's side (`before`, `after`), made again 45 seconds before it expires. Tokens are kept by kind, so two
+ * frames of one site (the compare route's) each have their own.
+ */
+export function usePreviewToken(site: string, changeset: string | null, kind: PreviewTokenKind = "layer") {
   const { api } = useApp();
   return useQuery({
-    queryKey: ["preview-token", site, changeset],
+    queryKey: ["preview-token", site, kind === "published" ? null : changeset, kind],
     queryFn: async () => {
-      const created = await api.call("preview.createToken", changeset ? { site, changesets: [changeset] } : { site, shared: true });
+      const created = await api.call("preview.createToken", tokenInput(site, changeset, kind));
       return { secret: created.secret, expiresAt: created.token.expiresAt };
     },
     retry: false,
@@ -114,6 +133,20 @@ export interface PreviewFrameOptions {
   onPoint?: (focus: FocusRequest | null) => void;
   /** Where the open field's region is (`channel.opened`), or how the person left it on the page (M23). */
   onRegion?: (region: RegionUpdate) => void;
+  /** The frame reads what is published now (a published-only token, the compare route's Before; M24) rather than `changeset`'s layer. */
+  published?: boolean;
+  /**
+   * The frame reads `changeset`'s version overlay, before or after it (a published changeset's side, M24-B2). A token the Query API
+   * calls outdated (built for a model no longer applied) is made again once, unasked; `outdated` says if that one is too.
+   */
+  versions?: "before" | "after" | null;
+  /**
+   * Letters after the tab's slot (`a`, `b`): a frame of its own beside another of the same site in this tab, on a slot of its
+   * own (the compare route's two; M24). The pane and the full screen use the tab's slot itself.
+   */
+  slotSuffix?: string;
+  /** The person scrolled the page (`aronia:scroll`, from an overlay that compares; M24): where it is now. */
+  onScroll?: (position: ScrollPosition) => void;
 }
 
 /**
@@ -121,9 +154,9 @@ export interface PreviewFrameOptions {
  * ref the iframe takes, Reload and the link for a new tab. A new token keeps the page the frame shows; a new `start`
  * the frame already shows (the person went there, and the caller followed) keeps the frame as it is.
  */
-export function usePreviewFrame({ channel, template, site, changeset, linkLocale, start, startPending = false, onFocus, onFollow, onShowing, fields = null, onEdit, onPageLoad, onPoint, onRegion }: PreviewFrameOptions) {
-  const { resolvePreview } = useApp();
-  const token = usePreviewToken(site, changeset);
+export function usePreviewFrame({ channel, template, site, changeset, linkLocale, start, startPending = false, onFocus, onFollow, onShowing, fields = null, onEdit, onPageLoad, onPoint, onRegion, published = false, versions = null, slotSuffix = "", onScroll }: PreviewFrameOptions) {
+  const { resolvePreview, checkPreview } = useApp();
+  const token = usePreviewToken(site, changeset, versions ?? (published ? "published" : "layer"));
   const [showing, setShowing] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
   const [ready, setReady] = useState(false);
@@ -134,6 +167,9 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
   // Back to the page the link names already, from one the person walked to in the frame: the same link, loaded again.
   const returns = useRef(0);
   const secret = token.data?.secret ?? null;
+  // A version overlay's page that hasn't said it shows a few seconds after its link loaded: its token is asked about (below).
+  const [probe, setProbe] = useState(0);
+  const outdated = useOutdated(versions !== null, site, secret, probe, checkPreview, token.refetch);
   if (secret !== opened.current.secret || reloads !== opened.current.reloads || start !== opened.current.start) {
     const fresh = start !== opened.current.start;
     const sameFrame = secret === opened.current.secret && reloads === opened.current.reloads;
@@ -149,7 +185,8 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
   const nonce = reloads + returns.current;
   // The tab's slot: another admin tab holding it (a duplicated tab) makes this one take a new one. Null until its
   // claim settled, so the first frame never loads with a slot a duplicated tab copied from a live one.
-  const slot = useSyncExternalStore(TAB_SLOT.subscribe, () => TAB_SLOT.settled);
+  const tabSlot = useSyncExternalStore(TAB_SLOT.subscribe, () => TAB_SLOT.settled);
+  const slot = tabSlot === null ? null : `${tabSlot}${slotSuffix}`;
   const src = secret && linkPath.current && slot !== null ? previewLink(template, secret, linkPath.current, window.location.origin, slot, linkLocale) : null;
 
   const onFocusRef = useRef(onFocus);
@@ -166,6 +203,8 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
   onPointRef.current = onPoint;
   const onRegionRef = useRef(onRegion);
   onRegionRef.current = onRegion;
+  const onScrollRef = useRef(onScroll);
+  onScrollRef.current = onScroll;
 
   // A new link loads a new page: linked again once its overlay says it is listening. The first `ready` after it is the
   // frame's own load (wherever the site took it), never a page to follow.
@@ -175,11 +214,16 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
     setReady(false);
     onPageLoadRef.current?.();
   }, [src, nonce]);
+  useEffect(() => {
+    if (versions === null || src === null || ready) return;
+    const timer = window.setTimeout(() => setProbe((n) => n + 1), OUTDATED_PROBE_MS);
+    return () => window.clearTimeout(timer);
+  }, [versions, src, nonce, ready]);
 
   // The fields the page may edit: sent when they change (the channel sends only what changed, and again after a load).
   useEffect(() => channel.fields(fields), [channel, fields]);
-  const where = useRef({ site, secret, linkLocale });
-  where.current = { site, secret, linkLocale };
+  const where = useRef({ site, secret, linkLocale, template });
+  where.current = { site, secret, linkLocale, template };
   const showingRef = useRef<string | null>(null);
   const follows = useRef(0);
   useEffect(() => {
@@ -204,11 +248,17 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
         showingRef.current = message.path;
         setShowing(message.path);
         setReady(true);
+        // Whether the site's overlay keeps two frames of a tab apart: the compare route and the pictures load a second
+        // frame of the site only once one said so.
+        PREVIEW_SUPPORT.set(supportKey(where.current.template, where.current.site), message.features.includes("compare") ? "compares" : "older");
         // Pointing that the new page's overlay can't take ends there, and the pointer hears it.
         if (channel.ready(message.features)) onPointRef.current?.(null);
         onPageLoadRef.current?.();
         onShowingRef.current?.(message.path, own);
         if (!own && before !== null && !samePath(before, message.path)) follow(message.path);
+      } else if (message?.kind === "scroll") {
+        // The overlay says it only after the person's own gesture in its frame, so two frames never echo each other.
+        onScrollRef.current?.(message.scroll);
       } else if (message?.kind === "region") {
         // Only where something is, and how the person left it: at most a field open over the page closes, its changes kept.
         onRegionRef.current?.(message.region);
@@ -265,7 +315,42 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
     if (link) window.open(link, "_blank", "noopener,noreferrer");
   };
   const reload = () => setReloads((n) => n + 1);
-  return { token, secret, src, showing, current, ready, nonce, reload, openInTab, frameRef };
+  return { token, secret, src, showing, current, ready, nonce, reload, openInTab, frameRef, outdated };
+}
+
+/** How long a version overlay's frame may load without saying it shows before its token is asked about (M24-B2). */
+export const OUTDATED_PROBE_MS = 3_000;
+
+/**
+ * A version overlay's token, asked about when its page doesn't show (`probe` counts the times; M24-B2): one the Query API calls
+ * outdated (built for a model no longer applied) is made again at once, unasked, and only if the new one is outdated too does
+ * the frame say so (true). Every other token is never asked about (false).
+ */
+function useOutdated(versions: boolean, site: string, secret: string | null, probe: number, check: (site: string, token: string) => Promise<"ok" | "outdated">, renew: () => unknown): boolean {
+  const [outdated, setOutdated] = useState<{ secret: string; again: boolean } | null>(null);
+  const renewRef = useRef(renew);
+  renewRef.current = renew;
+  // How many outdated tokens in a row: the first is renewed, the second shown.
+  const streak = useRef(0);
+  useEffect(() => {
+    if (!versions || secret === null || probe === 0) return;
+    let live = true;
+    void check(site, secret).then((state) => {
+      if (!live) return;
+      if (state === "ok") {
+        streak.current = 0;
+        setOutdated(null);
+        return;
+      }
+      streak.current += 1;
+      setOutdated({ secret, again: streak.current > 1 });
+      if (streak.current === 1) void renewRef.current();
+    });
+    return () => {
+      live = false;
+    };
+  }, [versions, site, secret, probe, check]);
+  return outdated !== null && outdated.secret === secret && outdated.again;
 }
 
 /**

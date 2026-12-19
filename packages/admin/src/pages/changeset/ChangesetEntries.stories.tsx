@@ -1,23 +1,40 @@
+// Covers: EntryChanges.tsx
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { changesetHost, changesets, changesetView } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
+import { useReviewed } from "../compare/reviewed.js";
 import { ChangesetEntries, RemoveEntryDialog } from "./ChangesetEntries.js";
+import { useChangesetDiff } from "./decision.js";
+import { PictureBudgetProvider } from "./PagePictures.js";
+import { useFormModel } from "./PublishProblems.js";
 
 type View = AuthoringResult<"changesets.get">;
 
 function Entries({ id, canAdd, canRemove }: { id: string; canAdd: boolean; canRemove: boolean }) {
   return (
     <StoryRouter path={`/changesets/${id}`}>
-      <ChangesetEntries view={changesetView(id) as unknown as View} canAdd={canAdd} canRemove={canRemove} />
+      <Loaded id={id} canAdd={canAdd} canRemove={canRemove} />
     </StoryRouter>
   );
 }
 
+function Loaded({ id, canAdd, canRemove }: { id: string; canAdd: boolean; canRemove: boolean }) {
+  const { loaded } = useChangesetDiff(id);
+  const model = useFormModel();
+  const { ticks, set } = useReviewed(null, id);
+  return (
+    <PictureBudgetProvider>
+      <ChangesetEntries view={changesetView(id) as unknown as View} diff={loaded ?? null} model={model} titles={new Map()} compare={false} ticks={ticks} onTick={set} canAdd={canAdd} canRemove={canRemove} />
+    </PictureBudgetProvider>
+  );
+}
+
 /**
- * A changeset's entries: one line each with its type, New or its structural change (moved), the fields it changes by
- * their labels in each language, and its conflicts linked to the editor there. Add an entry… and Remove where allowed.
+ * A changeset's entries: a card each with its type, New or its structural change (moved), the fields it changes by their
+ * labels in each language, its conflicts linked to the editor there, the Reviewed tick, and its field changes in full. Add
+ * an entry… and Remove where allowed.
  */
 const meta = {
   title: "Changesets/Entries",

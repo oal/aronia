@@ -676,3 +676,16 @@ public sealed record SiteFootprint
     /// <summary>Stored grants limited to it (or to a subtree of one of its pages).</summary>
     public int Grants { get; init; }
 }
+
+/// <summary>An entry's publication event (M24-B): its position in the log, type, changeset and payload.</summary>
+public sealed record PublicationEventRow(Guid EntryId, long Position, string Type, Guid? ChangesetId, JsonObject Payload);
+
+/// <summary>
+/// A stored version overlay (M24-B, ADR 0037): a published changeset's entries at the versions of one side, for one site and the
+/// schema hash its documents were projected with, under the layer id derived from those four; when it was built and when a
+/// preview token was last made for it.
+/// </summary>
+public sealed record VersionOverlayRow(Guid LayerId, Guid ChangesetId, string Side, string SiteId, string SchemaHash, DateTimeOffset BuiltAt, DateTimeOffset LastUsedAt);
+
+/// <summary>A version overlay's document, and for a tree page the sort key of its place.</summary>
+public sealed record StoredOverlayDocument(Query.OverlayDocument Document, string? SortKey);

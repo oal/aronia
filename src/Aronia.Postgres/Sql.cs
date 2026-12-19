@@ -177,7 +177,7 @@ internal static class RouteSql
 
     public static string Effective(Aronia.Query.ReadSource source) => source switch
     {
-        Aronia.Query.StackSource { Overlay.Routes.Count: > 0 } stack => $"""
+        Aronia.Query.StackSource { Overlay.HasRoutes: true } stack => $"""
             (SELECT o.site_id, o.locale, o.path, o.entry_id, NULL::timestamptz AS created_at, o.anchor_key, o.anchor_entry_id, o.anchor_path, NULL::uuid AS id,
                     NULL::uuid AS anchor_route_id
              FROM {QuerySql.OverlayRoutes(stack.Overlay!)} WHERE o.path IS NOT NULL
@@ -228,7 +228,7 @@ internal static class RouteSql
     /// A stack's own canonical routes, without the published ones no layer touches: the overlay's (where layers overlap)
     /// and its layers' (<c>site_id, locale, path, entry_id</c>), whose number follows the stack, not the site.
     /// </summary>
-    public static string StackOwn(Aronia.Query.StackSource stack) => stack.Overlay is { Routes.Count: > 0 } overlay
+    public static string StackOwn(Aronia.Query.StackSource stack) => stack.Overlay is { HasRoutes: true } overlay
         ? $"""
           (SELECT o.site_id, o.locale, o.path, o.entry_id FROM {QuerySql.OverlayRoutes(overlay)} WHERE o.path IS NOT NULL
            UNION ALL

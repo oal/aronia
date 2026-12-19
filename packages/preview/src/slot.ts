@@ -41,6 +41,13 @@ export function isPreviewLocale(value: unknown): value is string {
 /** Where the frame's bootstrap leaves its slot and cookie flavour (sessionStorage, which is per tab). */
 export const PREVIEW_SLOT_STORAGE = "aronia:preview";
 
+/**
+ * The prefix of the frame's `window.name` when the bootstrap left its slot state there too (M24): two frames of one site in
+ * one tab share the site's sessionStorage, and `window.name` is the frame's own and kept across its navigations. A name
+ * without the prefix is the site's (or the embedder's), and is left alone.
+ */
+export const PREVIEW_SLOT_WINDOW_NAME = "aronia:preview=";
+
 /** The cookie that holds a slot's token. */
 export function slotCookieName(slot: string): string {
   return `${PREVIEW_COOKIE}_s_${slot}`;
@@ -62,15 +69,45 @@ export interface SlotState {
   secure: boolean;
   /** The locale the pane previews (with a host per locale), or null. */
   locale?: string | null;
+  /**
+   * The frame was loaded static (`static=1` in the link's fragment, M24): a picture of the page, so the bridge opens no
+   * stream and the overlay draws nothing and says nothing.
+   */
+  static?: boolean;
 }
 
-/** The tab's slot state, or null when the bootstrap left none (or storage is blocked). */
+function parseSlotState(raw: string): SlotState | null {
+  try {
+    const parsed = JSON.parse(raw) as { slot?: unknown; secure?: unknown; locale?: unknown; static?: unknown } | null;
+    if (parsed === null || typeof parsed !== "object") return null;
+    return {
+      slot: isPreviewSlot(parsed.slot) ? parsed.slot : null,
+      secure: parsed.secure !== false,
+      locale: isPreviewLocale(parsed.locale) ? parsed.locale : null,
+      ...(parsed.static === true ? { static: true } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The frame's slot state, or null when the bootstrap left none (or storage is blocked): the frame's own from its
+ * `window.name` first (two frames of one site in one tab share the tab's sessionStorage), else the tab's.
+ */
 export function readSlotState(win: Window): SlotState | null {
   try {
+    const name = win.name;
+    if (typeof name === "string" && name.startsWith(PREVIEW_SLOT_WINDOW_NAME)) {
+      const own = parseSlotState(name.slice(PREVIEW_SLOT_WINDOW_NAME.length));
+      if (own !== null) return own;
+    }
+  } catch {
+    // A window whose name can't be read: the tab's storage, below.
+  }
+  try {
     const raw = win.sessionStorage.getItem(PREVIEW_SLOT_STORAGE);
-    if (raw === null) return null;
-    const parsed = JSON.parse(raw) as { slot?: unknown; secure?: unknown; locale?: unknown } | null;
-    return { slot: isPreviewSlot(parsed?.slot) ? parsed.slot : null, secure: parsed?.secure !== false, locale: isPreviewLocale(parsed?.locale) ? parsed.locale : null };
+    return raw === null ? null : parseSlotState(raw);
   } catch {
     return null;
   }

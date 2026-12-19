@@ -120,6 +120,32 @@ other route of its (site, locale, entry). Without overlap the statements are unc
 `sys.updatedAt` is when the drafts and parts it reads last changed (as a layer's own draft document has it), never the
 request's time, so preview reads of an unchanged stack agree and sort by `updatedAt` on when each entry last changed.
 
+A **version overlay** (M24-B, [03](03-content-model.md#preview), [ADR 0037](../adr/0037-a-stored-version-overlay-for-published-changesets.md))
+is stored, not built per request (built per request it grew linearly with its entries, to over 100 ms a read at 500 on Postgres).
+The domain core writes it per (changeset, side, site, schema hash) whenever a preview token asks for it (each new token builds it
+again), into tables of its own shaped like `draft_documents` and `draft_routes`, with tree places, under a layer id derived from
+that key; a read joins it through their indexes as it joins a layer, and the request's overlay limit doesn't apply. Its documents
+come from stored versions (each part's live version on that side, replayed from the entry's publication events in log order)
+projected as publishing projects them; its routes are today's path for every overlaid page, the last path in the route history for
+a page the changeset took down, and none for an entry it created; its tree rows take their published sort keys, or the drafted place
+of a page the changeset unpublished, and its entries count as overridden in the tree's walk. Both providers' published branch leaves
+out the overlay's keys as well as the layers' (Postgres' `NOT EXISTS`, SQLite's `PreviewStack.Untouched`), or each overlaid entry
+would read twice, and `RouteSql.Effective`'s route branches likewise. A stored overlay is derived, so removing it loses nothing: the
+daily `previews.pruneOverlays` job (not destructive) removes one built for a schema hash no longer applied once no live preview
+token names it, and one no token has asked for in `Aronia:Preview:OverlayRetention` (7 days; never less than the 24 hours a
+preview token lives); a token whose overlay was built for a
+schema hash no longer applied is refused with `conflict`/`previewOutdated`, and a new token builds it again.
+
+*As built (M24-B1)*: the tables are `version_overlays` (the key, `built_at`, `last_used_at`; removed with its changeset),
+`overlay_documents` and `overlay_routes` (Postgres migration 0017, SQLite 0006, with their indexes in SQLite's `Statistics.cs`);
+the stored overlay is `StackOverlay.Stored` on a `StackSource` with `Versions`, which Postgres reads through a relation on the layer
+id and SQLite copies into the stack's temporary tables with one `INSERT … SELECT` each. The builder is `VersionOverlayBuilder`, the
+sides `PublicationHistory`. Measured in [docs/perf/m24-overlay.md](../perf/m24-overlay.md): on Postgres a read through it costs what
+a stack's does at 1, 50 and 500 entries, and building takes about 0.1 ms an entry.
+
+A published-only preview reads the published source, not a stack with no layers: the stack's statement keeps Postgres from using the
+sorted index, which made listings about 20 times slower in the M24 spike.
+
 ### Assets
 
 | Table | Key columns | Notes |

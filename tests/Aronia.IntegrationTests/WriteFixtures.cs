@@ -264,6 +264,13 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
         ("clients.rotateSecret", async () => ($"clients/{await ServiceClientAsync()}/rotate-secret", null)),
         ("clients.delete", async () => ($"clients/{await ServiceClientAsync()}/delete", null)),
         ("preview.createToken", async () => ("preview-tokens", new JsonObject { ["site"] = "main", ["changesets"] = new JsonArray(await ChangesetAsync()), ["shared"] = true })),
+        // A published changeset's version overlay (M24-B): the dry run builds it in its rolled-back transaction, as the real call does in its own.
+        ("preview.createToken", async () =>
+        {
+            var changeset = await ChangesetAsync(withPage: await PageAsync());
+            (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+            return ("preview-tokens", new JsonObject { ["site"] = "main", ["versions"] = new JsonObject { ["changeset"] = changeset, ["side"] = "before" } });
+        }),
         ("runs.cancel", () => Task.FromResult(($"runs/{Guid.NewGuid()}/cancel", (JsonObject?)null))),
         ("components.extract", async () =>
         {

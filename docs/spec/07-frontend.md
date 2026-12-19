@@ -1176,9 +1176,14 @@ admin's origin and the site must let the admin frame it.
   cookies, `aronia_preview_s_<slot>` (the token) and `aronia_preview_admin_s_<slot>` (the admin origin), both `HttpOnly`
   with the attributes and expiry above, and a script-readable selector, `aronia_preview_slot=<slot>` (`Path=/`, and
   `Secure; SameSite=None; Partitioned`, or `SameSite=Lax` where the cookie isn't secure), and redirects to the page with
-  `aronia_slot=<slot>` in its query. Entering a slot expires the cookies of the oldest other slots beyond eight
-  (`MAX_PREVIEW_SLOTS`; browsers send a path's cookies oldest first), so admin tabs opened and closed over a day don't
-  pile cookies up.
+  `aronia_slot=<slot>` in its query. Entering a slot expires the cookies of the oldest other slots beyond sixteen
+  (`MAX_PREVIEW_SLOTS`, `PreviewRules.MaxSlots`; browsers send a path's cookies oldest first), so admin tabs opened and closed over
+  a day don't pile cookies up. Sixteen because an admin tab uses up to three slots at once (the pane's, and the compare route's
+  or the changeset page's pictures' two, M24), so five tabs comparing at once keep theirs, and because each slot costs the
+  `Cookie` header about 140 bytes (its token and admin-origin cookies, with a 13-character slot, a 36-character token and an
+  origin like `https://cms.example.com`): sixteen are about 2.2 KB, and about 4 KB at the longest slots and a 100-character
+  origin, well under the 8 KB that proxies commonly allow a request's headers, with room for the site's own cookies (the
+  preview package's test measures both).
   - **Every request names its slot** (M14-A2), so no cookie both frames write decides what a request reads: the
     frame's overlay and bridge install a transport (`installSlotTransport`) that adds a `aronia-preview-slot` header to
     the frame's same-origin `fetch`es (a client-side router's loaders and server functions, and so every refresh), and
@@ -1639,6 +1644,83 @@ a focus, and the admin offers the editor.
 `editor/preview/link.ts`, which change together; `test/open.test.ts`. A highlighted `data-aronia` region is outlined whatever
 the hover rules say (its outline was transparent before), and with `open: "tap"` only the highlight is outlined
 (`data-aronia-taps` on `<html>`), as a touch leaves what it last touched hovered.
+
+### Comparing two frames (M24)
+
+*M24.* The admin's compare route (planned, M24-A2) shows a changeset's page before and after in two frames side by side
+([13](13-admin.md#comparing-on-the-pages-m24), [12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24),
+[plan](../plans/m24-compare.md)). Like M23's `open`, it is a feature of protocol version 2, not a new version: an overlay that does
+this names `compare` in `aronia:ready`'s `features`, and without it each side sends exactly what it sends today.
+
+- **The admin outlines** with `{ type: "aronia:outline", version, entries: [{ entry, paths? }], style, labels }`: the regions of
+  each entry at those paths (the admin names the changed paths only; without `paths`, all of the entry's) are outlined, `solid` or
+  `dashed`, with one label per entry (`labels` maps an entry's id to its label; an entry without one gets none), above the right end
+  of the entry's first region, clear of the text a region usually starts with, and inside it only at the page's top edge. A region
+  found twice (an attribute and the mark in its own text) is drawn once. A path with no
+  region of its own outlines the closest region around it, as a highlight does. The overlay finds regions from `data-aronia` and
+  stega marks, so an entry is outlined where it renders on another entry's page too (an author card on an article, article cards on
+  a listing), and leaves out a region inside one of the entry's it already outlines. The outlines are a set of their own, apart from
+  the highlight, drawn again after each render, on a resize and on scrolling inside the page. An empty `entries` clears them. It is
+  accepted only from the admin origin, as a highlight is, and it is the admin's cue: the page sends no `aronia:scroll` before one
+  came. A reference shown only through a stub's title (a byline) has no mark and isn't outlined. A site can recolour them with
+  `--aronia-compare-after-color` and `--aronia-compare-before-color`.
+- **The page says where it is** with `{ type: "aronia:scroll", version, anchors, ratio }`, at most once per animation frame and only
+  within about 600 ms of the person's own wheel, touch, key or pointer gesture in that frame, so two frames never echo each other.
+  Only the page's own scrolling is said, not an element's inside it. `anchors` (at most 24) are
+  `[{ entry, path, occurrence, text, offset, height }]`: regions around a reference line 30 % down the viewport (clear of sticky
+  headers), changed or not: those across the line (smallest first), the nearest above and below it, and a few further away at
+  doubling distances, so a region both pages share is found past a long stretch only one of them has. Each is the `occurrence`th of
+  that address on the page in document order, with where the line is from its top (`offset`, signed CSS pixels: negative while
+  the region is below the line) and its `height` in CSS pixels. A whole rich-text field is one region, and every block's mark has
+  its path, so a block also carries `text`, a short fingerprint of its text (without marks, whitespace collapsed, at most 64
+  characters), to be told apart; a region holding others carries `text: null`. `ratio` is how far down the page is, from 0 to 1.
+- **The admin moves the other frame** with `{ type: "aronia:scrollTo", version, anchors, ratio }`: the overlay finds each anchor on
+  its page (the same address and text, nearest in occurrence, else the same address and occurrence) and maps the other page onto
+  its own through the tops and bottoms found, as a diff viewer does: the line goes between the nearest point found at or above it
+  and the nearest below it, in proportion, so inside content both pages share the same pixel is at the line, and while the other
+  page is in a stretch only it has, this one holds at the last region they share; past the last one found, as far past it. A find
+  is sure when its text matched, or when its address is the only one of its kind (a changed heading); others count only where a
+  side has no sure one. With no anchor found it goes to the ratio. It scrolls at once rather than smoothly (`behavior:
+  "instant"`, whatever the site's `scroll-behavior`), applies it again while the body resizes for about a second (images that load
+  late), and sends no `aronia:scroll` for a scroll it made itself. With `entry` (`{ …, anchors: [], ratio: 0, entry }`) it brings
+  that entry's first outlined region (else its first region) into view instead, its top 15 % down the viewport, and stays put on a
+  page without one: the admin's way to show what a pick in its rail is about.
+- **Without `compare`** the admin posts `aronia:highlight` of the selected entry to that frame and doesn't sync its scrolling.
+- **Two sessions in one tab.** Each frame has a slot of its own, the tab's slot with `a` or `b` after it, so the two frames'
+  cookies never overwrite each other ([The admin preview pane](#the-admin-preview-pane)). Two frames of one site in one tab also
+  share the site's `sessionStorage`, so the bootstrap writes its slot state to the frame's `window.name` too, as `aronia:preview=`
+  and the state's JSON (it is per frame and kept across navigation), and reading the slot state looks there first. A frame whose
+  name the site or its embedder set (without the prefix) keeps it, and reads `sessionStorage` as before. The selector cookie stays
+  last writer wins, for loads that name no slot. An overlay that predates this keeps its slot state in `sessionStorage` only, so
+  whichever of two frames of a site bootstrapped last would decide the slot both read (the stream, the fetches' header, reloads
+  and navigations): Before would show After after the first edit or click. So the admin loads a second frame of a site only once
+  a first said `aronia:ready` naming `compare` (`editor/preview/support.ts`, which any frame of the site teaches, the pane's
+  included, for the page's life); for an overlay that doesn't, it shows one frame of the site at a time, and says the site's
+  packages should be updated.
+- **Pictures of pages.** The changeset page's small before and after pictures (M24-C) are frames loaded with `static=1` in the
+  preview link's fragment (`previewLink`'s `static` option). The bootstrap keeps it in the frame's slot state; the bridge then opens
+  no stream, and the overlay draws nothing, while the frame's requests still name its slot. It says one thing: an
+  `aronia:ready` naming `compare` and `static` (`STATIC_FEATURES`), once, to an admin origin the host confirms (the pictures' links
+  name the admin's origin, as the pane's do), so the admin knows the site keeps its frames apart. They are loaded lazily,
+  only while on screen and at most three pairs live (the admin's `PictureBudget`): each live frame holds the preview stream open, and over HTTP/1.1 a browser allows six connections
+  a host, shared by every admin tab, so a seventh frame's requests stall. They use the compare route's slots (the tab's with `b`
+  and `a`): the two are never on screen at once in a tab. An overlay that predates the flag ignores it, and that frame is live and
+  keeps one slot state per tab, so until a frame of the site said `compare` only the first pair's first frame loads; for an older
+  overlay the pictures give way to a note that the site's packages should be updated.
+- **What the frames read.** An open changeset's before frame previews what is published only, with a token made with `published:
+  true`; its after frame previews the changeset as the pane does. A published changeset's frames each read a version overlay
+  (`versions: { changeset, side }`, [06](06-api.md#comparing-a-changeset-m24), since M24-B1); both read as previews do, so members-only
+  content shows, and the visibility is today's on both sides. The handshake's check answers `published` (and since M24-B1
+  `versions`) beside `changesets` and `shared`, and `PreviewSession` carries it as an optional field; an adapter that doesn't know
+  it previews the same pages, since the Query API reads by the token, not by what the adapter understood.
+
+*As built (M24-A1)*: the protocol, the per-frame slot state, the static flag and published-only tokens; version overlays came with
+M24-B1 (`PreviewSession.versions` in `@aronia-cms/preview`'s `server.ts`, `{ changeset, side }` or absent) and the route with M24-A2. The messages are `compare.ts` (`readOutline`, `readScrollTo`, `fingerprint`) and `bridge.ts` in
+`@aronia-cms/preview`, and the admin's `editor/preview/link.ts` (`PreviewChannel.outline` and `scrollTo`, `readPreviewMessage`'s
+`scroll`, `previewLink`'s `static`), which change together with this page. The bootstrap's script is written twice, in
+`server.ts` and `Aronia.Razor`'s `PreviewRules`, and pinned by `tests/fixtures/preview/cases.json`. The tests are
+`test/compare.test.ts` and `test/slots.test.ts` in the preview package and `test/compare-link.test.ts` in the admin. The Razor
+overlay has it once `packages/razor` is built again, and the React and Astro adapters re-export the overlay.
 
 ## Rich text
 

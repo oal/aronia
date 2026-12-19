@@ -159,7 +159,10 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
             """, r => r.GetGuid(0), Sql.Text(siteId)), ct);
 
     public ValueTask<IReadOnlyList<Guid>> FindDraftRouteHoldersAsync(StackSource stack, string siteId, string locale, string path, CancellationToken ct) =>
-        ReadAsync<IReadOnlyList<Guid>>(stack, db => db.List(
+        ReadAsync<IReadOnlyList<Guid>>(stack, db => stack.Overlay?.Stored is not null
+            ? db.List("SELECT o.entry_id FROM temp.stack_overlay_routes o WHERE o.site_id = $1 AND o.locale = $2 AND o.path = $3 ORDER BY 1",
+                r => r.GetGuid(0), Sql.Text(siteId), Sql.Text(locale), Sql.Text(path))
+            : db.List(
             """
             SELECT r.entry_id FROM temp.stack_layers l CROSS JOIN draft_routes r ON r.layer_id = l.id
             WHERE r.site_id = $1 AND r.locale = $2 AND r.path = $3 AND r.kind = 'canonical' ORDER BY l.n DESC, r.entry_id

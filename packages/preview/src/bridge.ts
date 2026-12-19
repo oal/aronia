@@ -16,13 +16,33 @@
 // Since M23 an admin that opens fields over the page says so in `aronia:fields` (`open`): a double-click, Enter or
 // Alt-click on a region that isn't edited in place asks for its field (`aronia:focus` with `open` and the region's
 // `rect`), and while the admin has one open (`aronia:opened`) the overlay says where its region is (`aronia:region`).
+// Since M24 (`compare`, `compare.ts`) the admin outlines a changeset's changed regions (`aronia:outline`), the page says
+// where it is as the person scrolls it (`aronia:scroll`), and the admin scrolls it to where the other frame is
+// (`aronia:scrollTo`). A frame loaded static (`static=1` in the link's fragment, kept in its slot state) opens no stream
+// and draws no overlay: a picture of the page.
 
 import { parseEditableRef } from "./editable.js";
 import { MARKED_ATTRIBUTES, MarkIndex, cleanSelectedText, needsCleaning, type MarkRegion } from "./marks.js";
 import { InPlaceEdit, findEditTarget, offers, readFields, type EditMessage, type EditTarget, type FieldsMessage } from "./edit.js";
 import { PatchMemory, applyPatch, patchAddress, type PatchMessage } from "./patch.js";
 import type { PreviewSession } from "./server.js";
-import { claimPreviewSlot, installSlotTransport, reloadPreview, withoutSlotParam } from "./slot.js";
+import { claimPreviewSlot, installSlotTransport, readSlotState, reloadPreview, withoutSlotParam } from "./slot.js";
+import {
+  GESTURE_MS,
+  REFERENCE_LINE,
+  REVEAL_LINE,
+  SETTLE_MS,
+  anchorsAt,
+  fingerprint,
+  lineTarget,
+  readOutline,
+  readScrollTo,
+  type OutlineMessage,
+  type PlacedRegion,
+  type ScrollAnchor,
+  type ScrollMessage,
+  type ScrollToMessage,
+} from "./compare.js";
 
 export interface BridgeOptions {
   /** The adapter's proxied stream. Default `/__aronia/preview/stream`. */
@@ -52,6 +72,8 @@ export function startPreviewBridge(options: BridgeOptions): () => void {
   const hold = doc ? holdOf(doc) : null;
   const slot = claimPreviewSlot(doc);
   const uninstall = installSlotTransport(doc);
+  // A static frame (a picture of the page, M24) holds no stream open: a browser allows a host six connections over HTTP/1.1.
+  if (isStatic(doc)) return uninstall;
   const base = options.streamUrl ?? "/__aronia/preview/stream";
   const source = new Source(slot !== null ? `${base}${base.includes("?") ? "&" : "?"}slot=${slot}` : base, { withCredentials: true });
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -79,6 +101,12 @@ export function startPreviewBridge(options: BridgeOptions): () => void {
     source.close();
     uninstall();
   };
+}
+
+/** Whether the frame was loaded static (`static=1` in the preview link's fragment): no stream, no overlay (M24). */
+function isStatic(doc: Document | undefined): boolean {
+  const win = doc?.defaultView;
+  return win != null && readSlotState(win)?.static === true;
 }
 
 /** How long after an edit in place ends the refresh it held back runs (unless a change event comes first). */
@@ -145,9 +173,19 @@ const PRESSES = ["pointerdown", "mousedown", "pointerup", "mouseup"] as const;
 /**
  * What this overlay does beyond focus and highlight, said in `aronia:ready`: reads stega marks, applies `aronia:patch`,
  * edits plain text in place (`aronia:fields`, `aronia:edit`), points (`aronia:point`, M22-A), asks for fields to be
- * opened over the page (`open` in `aronia:fields`, `aronia:opened`, `aronia:region`, M23).
+ * opened over the page (`open` in `aronia:fields`, `aronia:opened`, `aronia:region`, M23), compares two frames
+ * (`aronia:outline`, `aronia:scroll`, `aronia:scrollTo`, M24).
  */
-export const PREVIEW_FEATURES: readonly string[] = ["stega", "patch", "edit", "point", "open"];
+export const PREVIEW_FEATURES: readonly string[] = ["stega", "patch", "edit", "point", "open", "compare"];
+
+/**
+ * What a static frame (a picture of the page, M24) says in its one `aronia:ready`: that it is static, and that it keeps its
+ * slot state apart from the tab's other frames (`compare`), so the admin may load more pictures of the site at once.
+ */
+export const STATIC_FEATURES: readonly string[] = ["compare", "static"];
+
+/** The person's own gestures in a frame, after which its scrolling is theirs for a moment (M24). */
+const GESTURES = ["wheel", "touchstart", "touchmove", "keydown", "pointerdown"] as const;
 
 /** Where a region is, in the pixels of the page's own viewport. */
 export interface RegionRect {
@@ -200,6 +238,7 @@ export interface ReadyMessage {
 }
 
 export type { PatchMessage } from "./patch.js";
+export type { OutlineEntry, OutlineMessage, OutlineStyle, ScrollAnchor, ScrollMessage, ScrollToMessage } from "./compare.js";
 export type { EditMessage, EditMessages, EditableField, FieldsMessage, OpenMode } from "./edit.js";
 
 /**
@@ -298,6 +337,10 @@ html[data-aronia-overlay] [data-aronia-editing],html[data-aronia-overlay] [data-
 [data-aronia-editing]{outline:calc(var(--aronia-region-width,2px) + 1px) solid var(--aronia-region-color,#2563eb)!important;outline-offset:var(--aronia-region-offset,4px);background-color:var(--aronia-highlight-fill,color-mix(in srgb,var(--aronia-region-color,#2563eb) 10%,transparent))}
 #aronia-regions>.aronia-link-hint{outline:none;border-radius:4px;padding:.2em .5em;background:#111;color:#fff;font:12px/1.3 system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.3);opacity:0}
 #aronia-regions>.aronia-link-hint[data-on]{opacity:1;transition:opacity var(--aronia-region-fade-in,.12s) var(--aronia-region-delay,80ms)}
+#aronia-regions>.aronia-compare-outline{outline:2px solid var(--aronia-compare-after-color,#0f766e);outline-offset:3px;border-radius:2px}
+#aronia-regions>.aronia-compare-outline[data-style=dashed]{outline-style:dashed;outline-color:var(--aronia-compare-before-color,#b45309)}
+#aronia-regions>.aronia-compare-label{outline:none;padding:.1em .45em;border-radius:3px;background:var(--aronia-compare-after-color,#0f766e);color:#fff;font:600 11px/1.4 system-ui,sans-serif;white-space:nowrap}
+#aronia-regions>.aronia-compare-label[data-style=dashed]{background:var(--aronia-compare-before-color,#b45309)}
 #aronia-live{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 @media (prefers-reduced-motion:reduce){#aronia-regions>div{transition:none!important}}
 #aronia-preview-badge{position:fixed;z-index:2147483647;right:12px;bottom:12px;display:flex;gap:.6em;align-items:center;
@@ -329,6 +372,16 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   // layer; the selector cookie, pointed at it on load and on every interaction, covers a load nothing could name.
   const slot = claimPreviewSlot(doc);
   const uninstall = installSlotTransport(doc);
+  // A static frame (a picture of the page, M24): its requests still name its slot, nothing is drawn, and it says only that
+  // it is there (once, to an admin origin the host confirms), so the admin knows the site keeps its frames apart.
+  if (isStatic(doc)) {
+    const at = options.adminOrigin !== undefined ? options.adminOrigin : (options.session.adminOrigin ?? null);
+    if (win.parent !== win && typeof at === "string" && at.length > 0) {
+      const ready: ReadyMessage = { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: withoutSlotParam(win.location.pathname + win.location.search), features: [...STATIC_FEATURES] };
+      win.parent.postMessage(ready, at);
+    }
+    return uninstall;
+  }
   const claim = () => void claimPreviewSlot(doc);
   const style = doc.createElement("style");
   style.textContent = OVERLAY_STYLE;
@@ -899,6 +952,192 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     const still = typeof win.matchMedia === "function" && win.matchMedia("(prefers-reduced-motion: reduce)").matches;
     element.scrollIntoView?.({ block: "nearest", behavior: still ? "auto" : behavior });
   };
+  // Comparing two frames (M24, `compare.ts`): the admin's outlines of a changeset's changed regions, kept as a set of
+  // their own (apart from the highlight) and drawn again after each render; where the page is when the person scrolls it
+  // (`aronia:scroll`, only once the admin sent an outline, its opt-in); and scrolling to where the other frame is.
+  let outline: OutlineMessage | null = null;
+  let comparing = false;
+  /** Every region in document order with which of its address it is: `data-aronia` elements first at a tie, then marks. */
+  const allRegions = (): { entry: string; path: string; occurrence: number; region: Element | MarkRegion; element: Element }[] => {
+    const list: { entry: string; path: string; region: Element | MarkRegion; element: Element }[] = [];
+    for (const element of doc.querySelectorAll("[data-aronia]")) {
+      const ref = parseEditableRef(element.getAttribute("data-aronia"));
+      if (ref && !ignored(element)) list.push({ entry: ref.entry, path: ref.path, region: element, element });
+    }
+    for (const mark of marks.all()) list.push({ entry: mark.ref.entry, path: mark.ref.path, region: mark, element: mark.element });
+    // Stable: a mark in an attributed element's own text comes after it.
+    list.sort((a, b) => (a.element === b.element ? 0 : a.element.compareDocumentPosition(b.element) & 4 ? -1 : 1));
+    const seen = new Map<string, number>();
+    return list.map((r) => {
+      const key = `${r.entry}\u0000${r.path}`;
+      const occurrence = seen.get(key) ?? 0;
+      seen.set(key, occurrence + 1);
+      return { ...r, occurrence };
+    });
+  };
+  type Placed = ReturnType<typeof allRegions>[number];
+  /** The elements that hold another region's element (a rich-text field's whole region): they carry no fingerprint. */
+  const holders = (regions: readonly Placed[]): Set<Element> => {
+    const own = new Set(regions.map((r) => r.element));
+    const held = new Set<Element>();
+    for (const element of own) {
+      for (let up = element.parentElement; up !== null; up = up.parentElement) {
+        if (own.has(up)) held.add(up);
+      }
+    }
+    return held;
+  };
+  const textOf = (r: Placed, held: Set<Element>): string | null => {
+    if (held.has(r.element)) return null;
+    const region = r.region;
+    const text = isMark(region) && !region.opens && region.node !== null ? region.node.data.slice(region.start, region.end) : r.element.textContent ?? "";
+    const print = fingerprint(text);
+    return print.length > 0 ? print : null;
+  };
+  /** The regions of an outlined entry, in the page's order: at its changed paths (inside them, else the closest around each). */
+  const outlinedRegions = (want: { entry: string; paths?: string[] }, regions: readonly Placed[]): Placed[] => {
+    const mine = regions.filter((r) => r.entry === want.entry);
+    const matched =
+      want.paths === undefined
+        ? mine
+        : want.paths.flatMap((path) => {
+            const inside = mine.filter((r) => pathWithin(r.path, path));
+            if (inside.length > 0) return inside;
+            const around = mine.filter((r) => pathWithin(path, r.path));
+            const longest = Math.max(0, ...around.map((r) => r.path.length));
+            return around.filter((r) => r.path.length === longest);
+          });
+    // One region per element that no other outlined region of the entry holds, in the page's order.
+    const chosen = new Set(matched.map((r) => r.element));
+    // A set, not `matched.includes`: this runs on every mutation frame and scroll, over every region of the page.
+    const outlined = new Set(matched);
+    const seen = new Set<Element | MarkRegion>();
+    return regions.filter((r) => {
+      if (!outlined.has(r) || seen.has(r.region)) return false;
+      seen.add(r.region);
+      for (let up = r.element.parentElement; up !== null; up = up.parentElement) if (chosen.has(up)) return false;
+      return true;
+    });
+  };
+  const drawOutlines = () => {
+    for (const box of [...layer.querySelectorAll(".aronia-compare-outline,.aronia-compare-label")]) box.remove();
+    if (outline === null || outline.entries.length === 0) return;
+    const regions = allRegions();
+    for (const want of outline.entries) {
+      let first: DOMRect[] | null = null;
+      // A region found twice (an attribute and the mark in its own text, two changed paths of one component) is drawn once.
+      const drawn = new Set<string>();
+      for (const r of outlinedRegions(want, regions)) {
+        const rects = (isMark(r.region) ? marks.boxes(r.region) : [r.region.getBoundingClientRect()]).filter((x) => x.width > 0 && x.height > 0);
+        if (rects.length === 0) continue;
+        const key = rects.map((x) => `${Math.round(x.left)},${Math.round(x.top)},${Math.round(x.width)},${Math.round(x.height)}`).join(";");
+        if (drawn.has(key)) continue;
+        drawn.add(key);
+        const box = doc.createElement("div");
+        box.className = "aronia-compare-outline";
+        box.setAttribute("data-style", outline.style);
+        box.setAttribute("data-entry", want.entry);
+        layer.appendChild(box);
+        place(box, rects);
+        if (first === null || Math.min(...rects.map((x) => x.top)) < Math.min(...first.map((x) => x.top))) first = rects;
+      }
+      const text = outline.labels[want.entry];
+      if (first !== null && text !== undefined && text.length > 0) {
+        // One label per entry, above its first region's right end (clear of the text a region usually starts with, as a
+        // name above a bio), inside it only where there is no room above (the page's top edge).
+        const label = doc.createElement("div");
+        label.className = "aronia-compare-label";
+        label.setAttribute("data-style", outline.style);
+        label.setAttribute("data-entry", want.entry);
+        label.textContent = text;
+        layer.appendChild(label);
+        const top = Math.min(...first.map((x) => x.top)) + win.scrollY;
+        const right = Math.max(...first.map((x) => x.right)) + win.scrollX;
+        const left = Math.min(...first.map((x) => x.left)) + win.scrollX;
+        const above = top - label.offsetHeight - 6;
+        label.toggleAttribute("data-inside", above < 0);
+        label.style.left = `${Math.max(left, right - label.offsetWidth)}px`;
+        label.style.top = `${above < 0 ? top + 4 : above}px`;
+      }
+    }
+  };
+  const line = () => win.innerHeight * REFERENCE_LINE;
+  const scrollRange = () => Math.max(1, root.scrollHeight - win.innerHeight);
+  /** Every region on the page as anchors measure it: the viewport's coordinates, with its text's fingerprint. */
+  const placed = (): PlacedRegion[] => {
+    const regions = allRegions();
+    const held = holders(regions);
+    return regions.flatMap((r) => {
+      const rect = rectOf(r.region);
+      return rect ? [{ entry: r.entry, path: r.path, occurrence: r.occurrence, text: textOf(r, held), top: rect.y, height: rect.height }] : [];
+    });
+  };
+  /** Where the page is: every region near the reference line, with the pixels from its top to the line, and how far down it is. */
+  const position = (): { anchors: ScrollAnchor[]; ratio: number } => ({
+    anchors: anchorsAt(placed(), line()),
+    ratio: Math.min(1, Math.max(0, win.scrollY / scrollRange())),
+  });
+  // The person's own gestures in this frame: only scrolling shortly after one is theirs (a scroll the admin asked for isn't).
+  let gestureAt = Number.NEGATIVE_INFINITY;
+  const onGesture = () => {
+    gestureAt = Date.now();
+    // The person takes over: a scroll asked for isn't applied again under them.
+    settling = null;
+  };
+  let scrollQueued = false;
+  // Where a scroll this overlay made left the page: the scroll events it causes are said to no one.
+  let madeAt: number | null = null;
+  const postScroll = () => {
+    if (!linked || !comparing || scrollQueued || Date.now() - gestureAt > GESTURE_MS) return;
+    if (madeAt !== null && Math.abs(win.scrollY - madeAt) < 1) return;
+    madeAt = null;
+    scrollQueued = true;
+    win.requestAnimationFrame(() => {
+      scrollQueued = false;
+      const message: ScrollMessage = { type: "aronia:scroll", version: PREVIEW_PROTOCOL_VERSION, ...position() };
+      win.parent.postMessage(message, adminOrigin!);
+    });
+  };
+  /**
+   * Scrolls so the reference line is where the other frame's is, by the anchors both pages share (`lineTarget`), else to
+   * the ratio. With an entry, its first outlined region (else its first region) comes into view instead, near the top; a
+   * page without one stays where it is.
+   */
+  const scrollToPosition = (target: ScrollToMessage) => {
+    let top: number | null = null;
+    if (target.entry !== undefined) {
+      const regions = allRegions();
+      const want = outline?.entries.find((e) => e.entry === target.entry);
+      const found = [...(want ? outlinedRegions(want, regions) : []), ...regions.filter((r) => r.entry === target.entry)];
+      for (const r of found) {
+        const rect = rectOf(r.region);
+        if (rect === null) continue;
+        top = win.scrollY + rect.y - win.innerHeight * REVEAL_LINE;
+        break;
+      }
+      if (top === null) return;
+    } else {
+      const shift = lineTarget(target.anchors, placed(), line());
+      top = shift === null ? target.ratio * scrollRange() : win.scrollY + shift;
+    }
+    const next = Math.max(0, Math.min(Math.round(top), root.scrollHeight - win.innerHeight));
+    // At once, never smoothly (a site's `scroll-behavior: smooth` included), and no gesture of the person's in this frame.
+    gestureAt = Number.NEGATIVE_INFINITY;
+    win.scrollTo({ top: next, left: win.scrollX, behavior: "instant" as ScrollBehavior });
+    madeAt = win.scrollY;
+  };
+  // A scroll asked for is applied again while the page resizes for a moment after (images that load late move it).
+  let settling: { target: ScrollToMessage; until: number } | null = null;
+  const resizes =
+    typeof win.ResizeObserver === "function"
+      ? new win.ResizeObserver(() => {
+          if (settling === null) return;
+          if (Date.now() > settling.until) settling = null;
+          else scrollToPosition(settling.target);
+          if (outline !== null) redraw();
+        })
+      : null;
+  resizes?.observe(doc.body);
   // The nodes `aronia:patch` wrote, by address (they keep taking patches for it), and the values each field had.
   const memory = new PatchMemory();
   const onMessage = (event: MessageEvent) => {
@@ -929,6 +1168,19 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       if (editingTarget !== null && !offers(received, editingTarget.ref)) cancelEdit();
       return;
     }
+    const outlined = readOutline(event.data, PREVIEW_PROTOCOL_VERSION);
+    if (outlined) {
+      comparing = true;
+      outline = outlined;
+      drawOutlines();
+      return;
+    }
+    const scrollTo = readScrollTo(event.data, PREVIEW_PROTOCOL_VERSION);
+    if (scrollTo) {
+      settling = { target: scrollTo, until: Date.now() + SETTLE_MS };
+      scrollToPosition(scrollTo);
+      return;
+    }
     const open = readOpened(event.data);
     if (open) {
       opened = open.ref;
@@ -950,6 +1202,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     win.requestAnimationFrame(() => {
       pending = false;
       if (current !== null) apply(false);
+      if (outline !== null) drawOutlines();
       if (hovered !== null && !hovered.element.isConnected) hovered = null;
       refreshHover();
       drawHover();
@@ -970,13 +1223,18 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   // Watched only where marks matter: in the admin's pane (where the reads carry them), or a page that had some at mount.
   if (linked || marks.found) observer?.observe(doc.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: [...MARKED_ATTRIBUTES] });
   // Boxes are in page coordinates: a scroll inside the page (or of a fixed element) or a resize moves what they cover.
-  const onScroll = () => {
+  const onScroll = (event?: Event) => {
     postRegion();
-    if (lit.length === 0 && hovered === null && hoveredLink === null) return;
+    // The page's own scrolling (not an element's inside it) is what the other frame follows.
+    const target = event?.target as Node | null | undefined;
+    const inner = target != null && target.nodeType === 1 && target !== root && target !== doc.body;
+    if (!inner) postScroll();
+    if (lit.length === 0 && hovered === null && hoveredLink === null && outline === null) return;
     win.requestAnimationFrame(() => {
       drawLit();
       drawHover();
       drawLinkHint();
+      if (outline !== null && inner) drawOutlines();
     });
   };
   // The page got another size while a field is open over it (a drawer, the keyboard): its region stays in view.
@@ -986,6 +1244,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       if (meant !== null) intoView(meant.region, "auto");
     }
     onScroll();
+    if (outline !== null) win.requestAnimationFrame(drawOutlines);
   };
   // `aronia:ready` after the page loads and after every navigation inside it that keeps the page (a client-side
   // router's), so the admin knows which page the frame shows; the exit link follows the page too.
@@ -1035,6 +1294,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   doc.addEventListener("dragstart", onDragStart, true);
   win.addEventListener("scroll", onScroll, { capture: true, passive: true });
   win.addEventListener("resize", onResize);
+  for (const type of GESTURES) win.addEventListener(type, onGesture, { capture: true, passive: true });
   win.addEventListener("message", onMessage);
   doc.addEventListener("keydown", onAlt, true);
   doc.addEventListener("keyup", onAlt, true);
@@ -1062,6 +1322,8 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     doc.removeEventListener("dragstart", onDragStart, true);
     win.removeEventListener("scroll", onScroll, { capture: true });
     win.removeEventListener("resize", onResize);
+    for (const type of GESTURES) win.removeEventListener(type, onGesture, { capture: true });
+    resizes?.disconnect();
     root.removeAttribute("data-aronia-mark-hover");
     root.removeAttribute("data-aronia-taps");
     root.removeAttribute("data-aronia-link-hover");

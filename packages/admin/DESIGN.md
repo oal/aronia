@@ -464,6 +464,43 @@ once something changed) and **Done** (primary). A single field's label isn't rep
 - **The question** (`.field-surface-question`): takes the foot's place, never a second dialog; the safe answer is primary and
   has the focus: Keep changes after Escape, Continue editing where what was typed isn't finished.
 
+### Comparing on the pages (M24)
+Full screen, drawn without the admin's frame (`pages/compare`). **Before is amber, After is teal**: the frame labels
+(`.compare-frame-before`, `--attn`, a dashed swatch; `.compare-frame-after`, `--cs-ink`, a solid `--cs` swatch) match the
+outlines the site's overlay draws, so the pair reads the same in the frame and around it.
+- **The bar** (`.compare-bar`): `--surface` along the top, back to the changeset (`.compare-back`, quiet, `arrowLeft`), the title
+  at `--text-lg` with the changeset page's badges, and Reject… then Approve… (primary) at its end; each opens a dialog.
+- **The rail** (`.compare-rail`): 288 px of `--surface` on the left; *Reviewed n of m* over a 6 px `--cs` bar; each entry a
+  row with its tick and a button (title `--weight-semibold`, type and change in `--text-3`); the selected one on
+  `--accent-soft`, its pages under it in `--font-mono`, the current one with a `--border-strong` box. Under 760 px it isn't
+  drawn: two `SelectField`s (entry, page) and the progress line sit above the controls on `--surface` (`.compare-picker`), so
+  the frame starts near the top.
+- **The controls** (`.compare-toolbar`): `--surface-2`, the preview pane's segmented groups (`.preview-devices`) for layout, side
+  and width, then the two checkboxes; in flip mode *F flips* beside the side toggle in `--text-3`, the key a `<kbd>` with a
+  `--border-strong` edge, 2 px at the bottom; the unsynced note in `--attn` on a line of its own. A skip to the drawer
+  (`.compare-skip`, `--accent-solid`) shows only while focused, before the frames.
+- **The frames** (`.compare-frame`): `--radius-lg` cards with their label and address in a head; the site on `--canvas`, flush at
+  Desktop, a shadowed card at Phone. In flip mode both share one grid cell and the hidden one is `visibility: hidden`, so it
+  keeps its layout and scroll. A missing side is a dashed `--surface-2` placeholder (`.compare-placeholder`).
+- **The drawer** (`.compare-drawer`): `--surface` under the frames, open a fixed 33% of the height whatever the entry's
+  changes (they scroll inside), so the frames keep their size; its head sticky with the toggle, the type and the Reviewed tick.
+- **The pictures** (`.page-pictures`, M24-C): on a changeset's page, each entry's first page before and after as two 240 by
+  150 px windows (136 by 96 on a phone) onto a static frame drawn at 1024 px and scaled down by a transform, with a chevron
+  between; the labels as the route's (Before a dashed `--attn` on `--attn-soft`, After `--on-cs` on `--cs`). The whole pair is one
+  link with a ring; a side without a page is a dashed `--surface-2` box with its reason, a picture not yet live a quiet
+  `--surface-2` box.
+
+### Diffs (M24-C)
+- **Rich text inline** (`.rich-diff`): one column on `--surface`. Inserted words are `<ins>` on `--added`, underlined in
+  `--added-line`; deleted words `<del>` on `--removed` in `--text-2`, struck through in `--removed-line`; each announces
+  "inserted:"/"deleted:" from `data-mark` out of sight. A block added or removed whole keeps the diff's 3 px edge
+  (`.block-added`, `.block-removed`); an edited block shows its words in its own element (`.block-edited`); runs of unchanged
+  blocks fold into a quiet `<details>` (`.block-same`).
+- **Thumbnails** (`.diff-thumb`): 96 px beside a file's facts (`.diff-file`) or an asset's title, file name and size
+  (`.diff-asset`).
+- **Home's Recently published** (`#home-published`): a panel like Scheduled, each row ending in a quiet Compare link
+  (`.entry-compare`).
+
 ## Do's and Don'ts
 
 ### Do:

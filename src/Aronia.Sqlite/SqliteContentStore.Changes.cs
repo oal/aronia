@@ -68,6 +68,22 @@ internal sealed partial class SqliteContentStore
             $"SELECT {ReferenceColumns} FROM reference_index WHERE to_entry_id IN (SELECT value FROM json_each($1)) AND published ORDER BY to_entry_id, from_entry_id, from_locale, field_path",
             MapReference, ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<(Guid Entry, Guid Page, string Locale)>> GetFirstReferringPagesAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0 ? [] : await ListAsync(
+            // As Postgres's LATERAL: each entry's first row in `reference_index_to_page`'s order whose referrer has a route in its locale.
+            """
+            SELECT x.id, ri.from_entry_id, ri.from_locale
+            FROM (SELECT j.value AS id,
+                         (SELECT r.id FROM reference_index r
+                          WHERE r.to_entry_id = j.value AND r.published AND r.from_entry_id <> j.value
+                            AND EXISTS (SELECT 1 FROM routes ro WHERE ro.entry_id = r.from_entry_id AND (ro.locale = r.from_locale OR r.from_locale = '') AND ro.kind = 'canonical')
+                          ORDER BY r.from_entry_id, r.from_locale LIMIT 1) AS ref
+                  FROM json_each($1) j) x
+            JOIN reference_index ri ON ri.id = x.ref
+            ORDER BY x.id
+            """,
+            r => (r.GetGuid(0), r.GetGuid(1), r.GetString(2)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesFromAsync(Guid entryId, bool publishedOnly, CancellationToken ct) =>
         await ListAsync(
             $"SELECT {ReferenceColumns} FROM reference_index WHERE from_entry_id = $1 AND (published OR (draft AND NOT $2)) ORDER BY from_locale, draft, field_path, to_entry_id",
@@ -334,7 +350,8 @@ internal sealed partial class SqliteContentStore
 
     private static readonly string[] ContentTables =
     [
-        "draft_leases", "reference_index", "search_documents", "draft_search_documents", "draft_routes", "draft_documents", "changeset_reviews", "changeset_authors", "changes",
+        "draft_leases", "reference_index", "search_documents", "draft_search_documents", "draft_routes", "draft_documents", "overlay_documents", "overlay_routes", "version_overlays",
+        "changeset_reviews", "changeset_authors", "changes",
         "published_documents", "routes", "placements", "draft_places", "drafts", "versions", "parts", "entry_find_keys", "entries", "changesets", "events", "runs",
         "content_migrations", "idempotency_keys", "consumers", "handler_failures", "deferred_checks",
     ];

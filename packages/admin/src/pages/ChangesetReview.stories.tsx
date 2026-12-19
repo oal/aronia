@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { changesetHost, changesets } from "../../testing/fixtures.js";
+import { changesetHost, changesets, publishedCompareHost } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { ChangesetReview } from "./ChangesetReview.js";
 
@@ -48,8 +48,8 @@ export const AgentsChangeset: Story = { args: { id: changesets.claude }, paramet
 /** Scheduled: when it publishes, in the browser's time zone, and Unschedule. */
 export const Scheduled: Story = { args: { id: changesets.summer }, parameters: { fakeHost: changesetHost(changesets.summer) } };
 
-/** Published: nothing left to do but read it. */
-export const Published: Story = { args: { id: changesets.published }, parameters: { fakeHost: changesetHost(changesets.published) } };
+/** Published: its entries from changesets.compare (what it did to each, changed again since) and Compare on pages (M24-B2). */
+export const Published: Story = { args: { id: changesets.published }, parameters: { fakeHost: publishedCompareHost(), previewSite: true } };
 
 /** Validation finds problems: each with its field and entry. */
 export const WithProblems: Story = { parameters: { fakeHost: changesetHost(changesets.newsletter, { invalid: true }) } };

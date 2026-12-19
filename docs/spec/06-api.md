@@ -137,6 +137,7 @@ The catalog today:
 | `changesets.addEntry` | Write | `POST /changesets/{changeset}/entries` |
 | `changesets.removeEntry` | Write | `POST /changesets/{changeset}/entries/{entry}/remove` |
 | `changesets.diff` | Read | `GET /changesets/{changeset}/diff` |
+| `changesets.compare` | Read | `GET /changesets/{changeset}/compare` (M24-B1: what the admin's compare route reads, for an open or a published changeset, [below](#comparing-a-changeset-m24)) |
 | `changesets.validate` | Read | `POST /changesets/{changeset}/validate` |
 | `changesets.publish` | Publish | `POST /changesets/{changeset}/publish` |
 | `changesets.schedule` | Publish | `POST /changesets/{changeset}/schedule` |
@@ -164,7 +165,7 @@ The catalog today:
 | `entries.search` | Read | `GET /entries/search` (M11-C: `q`, `locale`, `type`, `site`, `changeset`, `limit` 1–50, default 20, `cursor`; full text over the layer's view, drafts included, [below](#searching-entries-and-the-authoring-tree)) |
 | `entries.duplicate` | Write | `POST /entries/{entry}/duplicate` (201; M11-C: `id`, `changeset`, `target`; every part as the layer has it, into a new entry written as a draft, never published; a page's slug is the first of `{slug}-copy`, `{slug}-copy-2`, … no page's path holds, published or drafted in the shared drafts or the layer (after 50, `-copy-` and six hex digits); the copy goes right after the original (in a changeset as a recorded place, in the shared drafts as its draft place,
 M14-A2); a singleton is `usage`/`notSupported`. *M11-C2*: `[Unique]` values other than the slug are left empty in the copy, each named in a `uniqueCleared` warning: a unique value identifies one entry, so the copy's would be refused when it publishes, and a made-up variant (a suffixed code, email or ISBN) could publish unnoticed as wrong data or break the field's pattern, while empty is valid in a draft and never a duplicate; retired fields aren't copied, being read-only) |
-| `entries.diff` | Read | `GET /entries/{entry}/diff` (M11-C: `from` and `to`, each a version id, `draft` or `published`, by default `published` to `draft`; `changeset` (whose draft `draft` means), `locale`; per part, field by field as `changesets.diff` reports changes; two versions of different parts are `usage`/`badInput`) |
+| `entries.diff` | Read | `GET /entries/{entry}/diff` (M11-C: `from` and `to`, each a version id, `draft` or `published`, by default `published` to `draft`; since M24-B2 either may be `none`, nothing: from `none` every field the other side has is new; `changeset` (whose draft `draft` means), `locale`; per part, field by field as `changesets.diff` reports changes; two versions of different parts are `usage`/`badInput`) |
 | `entries.events` | Read | `GET /entries/{entry}/events` (M11-C: `limit` 1–100, default 20, `cursor`; newest first, with each actor's display name; content events for anyone who reads content, the rest of what the log has about the entry with `audit.read` or to the actor who did it, [09](09-security.md#audit)) |
 | `drafts.list` | Read | `GET /entries/{entry}/drafts` (M11-C: the shared draft's parts, then each open changeset's, most recently written first: changed fields, conflicts, revision, who wrote it last and when, and the changeset's title, kind, state and owner) |
 | `drafts.discard` | Write (destructive) | `POST /entries/{entry}/drafts/discard` (M11-C: `changeset`, `target`, `locale` (`invariant` or a locale; every part with changes when left out); each part's draft becomes a checkpoint first (reason `discard`), so `entries.restoreVersion` brings it back; the shared draft goes back to what is published (an unpublished part keeps an empty draft); an entry the changeset created is `usage`/`badInput` (remove it with `changesets.removeEntry`); nothing to discard is `not_found`/`draft`; writes `entry.draftDiscarded`; an agent confirms the dry run) |
@@ -179,7 +180,7 @@ M14-A2); a singleton is `usage`/`notSupported`. *M11-C2*: `[Unique]` values othe
 | `tokens.create` | Write | `POST /tokens` (201) |
 | `tokens.list` | Read | `GET /tokens` (`all`, `limit`) |
 | `tokens.revoke` | Write | `POST /tokens/{token}/revoke` |
-| `preview.createToken` | Write | `POST /preview-tokens` (201): the token, its `secret`, and `url`, the site's preview template (`sites.list`'s `preview`, the default locale's with a host per locale) with the token in it, left out when the site has no preview |
+| `preview.createToken` | Write | `POST /preview-tokens` (201): the token, its `secret`, and `url`, the site's preview template (`sites.list`'s `preview`, the default locale's with a host per locale) with the token in it, left out when the site has no preview; `published` since M24-A1, `versions` since M24-B1 ([below](#comparing-a-changeset-m24)) |
 | `runs.get` | Read | `GET /runs/{run}` |
 | `runs.list` | Read | `GET /runs` |
 | `runs.cancel` | Write | `POST /runs/{run}/cancel` |
@@ -247,6 +248,57 @@ whose input implements `IUploadInput` (`uploads.create`) keeps its generated end
 streams the `file` part through the domain core's upload pipeline into a staging file and hands the staged upload to
 the executor with the bound input; permissions, dry runs, idempotency and events apply as for any operation. There is no RPC
 protocol of its own, and nothing stops a host from mapping its own endpoints beside the CMS.
+
+### Comparing a changeset (M24)
+
+([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), [13](13-admin.md#comparing-on-the-pages-m24),
+[plan](../plans/m24-compare.md)). The admin compares a changeset on its pages, before and after, in two preview frames.
+Published-only tokens are built (M24-A1), and version overlays and `changesets.compare` (M24-B1).
+
+- **`preview.createToken`'s other forms** (M24-A and M24-B). `published: true` makes a token that reads what is published now, as
+  a preview (`private, no-store`, stega marks, a reader admitted to every visibility, the overlay's features): it reads the published
+  source with a preview's behaviour, not a stack with no layers, and is the before side of an open changeset. *As built (M24-A1)*:
+  the token keeps `published` in its details; `ReadScopes.AccessOf` makes it the published source with `Preview` set on the access
+  and so on the scope (`ReadScope.Preview` is the scope's own flag, no longer `Source is StackSource`); `published` beside
+  `changesets` or `shared: true` is `usage`/`badInput`; like any preview it has no feed. `versions: { changeset, side }` (M24-B1;
+  `side` is `before` or `after`) makes a token that reads a
+  [version overlay](03-content-model.md#preview) of a published changeset: everything as published now, except the changeset's
+  entries, at the versions it published (`after`) or at the versions those replaced (`before`). Making the token builds and stores the
+  overlay for the applied schema hash (every new token builds it again, so it is as fresh as the newest token); a token whose
+  overlay was built for a schema hash no longer applied is refused on its reads with `conflict`/`previewOutdated`, and a new one
+  builds it again. Each form excludes the others and
+  `changesets`/`shared` (`usage`/`badInput`); `versions` names a published changeset only, anything else is
+  `conflict`/`changesetNotPublished`. Both need what a stack needs (`content.read`, the site, the changeset readable to the actor)
+  and keep its expiry rules and lineage (`details.parent`, the token that made it). A `versions` token's overlay is the token's site's
+  (a changeset that touched two sites has one per site and side), and its `url` is that site's preview link. `GET /api/query/v1/preview` answers `published` (since M24-A1, always) and `versions` (since M24-B1:
+  `{ changeset, side }`, or null) beside `changesets` and `shared`; an adapter that doesn't know them previews as before.
+- **`changesets.compare`** (M24-B1): `GET /changesets/{changeset}/compare`, paged as `changesets.diff` is (`limit`, `cursor`,
+  `next`, `total`; a cursor bound to the changeset). Per entry: its `kind` (`changed`, `created`, `deleted`, `unpublished`,
+  `moved`), its parts (`locale`, with the `before`, `after` and `current` version ids of a published changeset, or the revision of
+  an open one's draft), `changedAgain` (`by`, `at`: a part published again since), `beforeMissing` (the replaced version isn't in
+  this database), and its own page (`path` today and its tree `key`, `previousPath` when the changeset renamed or moved it, and for a
+  page it took down its last path). The answer says once that the visibility both sides show is today's (`visibility: "current"`).
+  An open changeset answers
+  from its drafts, as `changesets.get` does, so the admin reads one shape; an abandoned one is `conflict`/`changesetNotOpen`. A
+  published changeset's field changes are `entries.diff` from a part's `before` version to its `after` one.
+
+  *As built (M24-B1)*: entries come in entry id order. Of a published changeset, a part is listed when the changeset published a
+  version of it or took it down; its `before` and `after` are the part's live versions just before and right after the publish,
+  replayed from the entry's publication events in log order (the versions by time where the log has none), `before` is null for a
+  part the changeset created or that wasn't live (an entry it restored), and `beforeMissing` is set, with `before` null, when the
+  replaced version isn't in the database. `changedAgain` is the newest publish of a part since. `previousPath` is the redirect the
+  publish left (or a page's newest when it has no path today). `kind` takes the strongest of the entry's changes: `deleted`, then
+  `unpublished` (the whole entry), `created`, `moved`, `changed`. Of an open changeset, `publishedAt` is null and a part is listed
+  when the changeset drafts it, with `before` and `current` the published version and `revision` its draft's. An entry of a site the
+  reader's grants leave out is named only (id and type), as in `changesets.diff`. It needs `content:read`.
+  *Since M24-B2*: the answer names who published the changeset (`publishedBy`, an actor with their name, as `changesets.get`'s
+  people are), and `changedAgain.by` is such an actor too.
+  *Since the M24 review*: an entry without a page of its own (an author, an image) names a published page that shows it,
+  `shownOn` (`entry`, `title`, `site`, `locale`, `path`): of the published entries with a canonical route that reference it, the
+  first by entry id, at its route in the referring part's locale (any, for an invariant field); none when that page's site is one
+  the reader's grants leave out. It is read
+  for the whole page of entries at once (one query for the referrers, one for their routes, one for their titles); an entry nothing
+  published shows has none.
 
 ## Conventions (both APIs)
 

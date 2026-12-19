@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { demoHost } from "../demo/host.js";
 import { assistantWorld, libraryWorld, sceneOf } from "../demo/scenes.js";
+import { ids as journal } from "../demo/content.js";
 import { assistantChangeset } from "../testing/assistantFixtures.js";
 import type { Handler, Json } from "../testing/fakeHost.js";
 import { assetIds, changesetRecords, changesets, ids } from "../testing/fixtures.js";
@@ -24,6 +25,8 @@ async function send(host: Handler, method: string, path: string, body: Json = nu
 describe("the demonstration's scenes", () => {
   it("opens only the scenes it names", () => {
     expect(sceneOf("?scene=media")?.path).toBe("/assets");
+    // The compare route (M24) opens in the journal world, whose preview page draws both sides.
+    expect(sceneOf("?scene=compare")).toEqual({ world: "journal", path: `/changesets/${journal.springIssue}/compare` });
     expect(sceneOf("?scene=toString")).toBeNull();
     expect(sceneOf("")).toBeNull();
   });

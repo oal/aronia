@@ -1,9 +1,10 @@
 // The diff names what changed by the model's labels, in the UI language: components by their type and summary, plain
 // objects as labelled fields, places inside a value by their fields' labels. Item keys appear only in tooltips.
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { JsonValue } from "@aronia-cms/client";
 import { FieldChanges } from "../src/components/FieldDiff.js";
+import { FakeAdmin, fakeHost, servicesFor, testQueryClient } from "../testing/fakeHost.js";
 import { I18nProvider, type UiLanguage } from "../src/i18n/i18n.js";
 import { groupChanges, type Change } from "../src/model/diff.js";
 import { readForm } from "../src/model/form.js";
@@ -68,12 +69,16 @@ const changes: Change[] = [
 
 function show(lang: UiLanguage, list: Change[] = changes) {
   const model = readForm(manifest, lang);
+  // A file's thumbnail, read through uploads.file.
+  const host = fakeHost((call) => (call.path.startsWith("/api/authoring/v1/uploads/") && call.path.includes("/file") ? { status: 200, body: "image" } : undefined));
   return render(
-    <I18nProvider lang={lang}>
-      {groupChanges(list).map((group) => (
-        <FieldChanges key={group.field} group={group} type="landing" model={model} titles={new Map()} />
-      ))}
-    </I18nProvider>,
+    <FakeAdmin services={servicesFor(host)} queries={testQueryClient()}>
+      <I18nProvider lang={lang}>
+        {groupChanges(list).map((group) => (
+          <FieldChanges key={group.field} group={group} type="landing" model={model} titles={new Map()} />
+        ))}
+      </I18nProvider>
+    </FakeAdmin>,
   );
 }
 
@@ -130,6 +135,12 @@ describe("the diff's labels", () => {
     expect(container.querySelector(`code[title="${"b".repeat(64)}"]`)?.textContent).toBe("bbbbbbbb");
     expect(text).not.toContain("sha256");
     expect(text).not.toContain("{");
+  });
+
+  it("shows a file's thumbnail on each side, read through uploads.file", async () => {
+    const blob = (sha: string, name: string) => ({ sha256: sha, name, size: 1000, mediaType: "image/jpeg", width: 10, height: 10 });
+    const { container } = show("en", [{ path: "file", before: blob("a".repeat(64), "old.jpg"), after: blob("b".repeat(64), "new.jpg") }]);
+    await waitFor(() => expect(container.querySelectorAll(".side .diff-thumb img")).toHaveLength(2));
   });
 
   it("uses the model's translations in Norwegian", () => {

@@ -249,4 +249,16 @@ public sealed class PreviewOptions
     /// the admin's preview pane. Default true; <c>false</c> ignores the header.
     /// </summary>
     public bool Stega { get; set; } = true;
+
+    /// <summary>
+    /// How long a stored version overlay (M24-B, ADR 0037) is kept after the last preview token made for it
+    /// (<c>Aronia:Preview:OverlayRetention</c>, default 7 days; more than a preview token lives): <c>previews.pruneOverlays</c> removes it then.
+    /// Never less than a preview token lives (24 hours): a shorter value counts as that (<see cref="OverlayRetentionUsed"/>), or the
+    /// job would remove overlays live tokens read.
+    /// </summary>
+    public TimeSpan OverlayRetention { get; set; } = TimeSpan.FromDays(7);
+
+    /// <summary>The retention the prune uses: <see cref="OverlayRetention"/>, at least the longest a preview token lives.</summary>
+    public TimeSpan OverlayRetentionUsed =>
+        OverlayRetention < Operations.Tokens.CreatePreviewTokenHandler.MaxLifetime ? Operations.Tokens.CreatePreviewTokenHandler.MaxLifetime : OverlayRetention;
 }

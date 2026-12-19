@@ -114,7 +114,8 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    Token creation and every token revocation (`tokens.revoke`, a connection's or client's revoke, sign-out, disabling
    or deleting a user, site removal, adopting a copy) take a single transaction-scoped exclusive advisory lock per
    schema (`aronia:{schema}:tokens`, `IOperationStore.LockTokensAsync`; SQLite's single writer is the same lock) after
-   the user's row lock (and any publish/entry locks) and before any connection, grant, session or token row lock. The
+   the user's row lock (and any publish/entry locks, and the changeset lock `preview.createToken` takes shared for a version
+   overlay's changeset) and before any connection, grant, session or token row lock. The
    lock is taken in a statement of its own before the statement that reads the creator or snapshots the revocation: a
    revoke that comes second starts its update on a snapshot that includes the new token and revokes it, while a
    creation that comes second re-reads its creator and refuses it when revoked or expired. Creation then locks the

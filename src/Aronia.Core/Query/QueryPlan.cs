@@ -34,9 +34,28 @@ public sealed record StackSource(IReadOnlyList<Guid> Layers) : ReadSource
     /// <summary>The overlap's merged documents and routes for the request's site; null until the engine builds it.</summary>
     public StackOverlay? Overlay { get; init; }
 
-    public bool Equals(StackSource? other) => other is not null && Layers.SequenceEqual(other.Layers);
+    /// <summary>
+    /// A version overlay (M24-B, ADR 0037): a published changeset's entries at the versions of one side, over what is published
+    /// now, with no layers. Its rows are stored (<see cref="StackOverlay.Stored"/>), never built by a read.
+    /// </summary>
+    public VersionPin? Versions { get; init; }
 
-    public override int GetHashCode() => Layers.Aggregate(17, (h, l) => (h * 31) ^ l.GetHashCode());
+    public bool Equals(StackSource? other) => other is not null && Layers.SequenceEqual(other.Layers) && Versions == other.Versions;
+
+    public override int GetHashCode() => Layers.Aggregate(Versions?.GetHashCode() ?? 17, (h, l) => (h * 31) ^ l.GetHashCode());
+}
+
+/// <summary>
+/// What a version overlay reads (M24-B, ADR 0037): a published changeset, the side (after: the versions it published; before: the
+/// versions those replaced), and the stored overlay a preview token was made with: its derived layer id and the schema hash it was
+/// built for, which a read checks against the one it reads by.
+/// </summary>
+public sealed record VersionPin(Guid Changeset, string Side, Guid Layer, string SchemaHash)
+{
+    public const string Before = "before";
+    public const string After = "after";
+
+    public bool IsAfter => Side == After;
 }
 
 /// <summary>
@@ -55,7 +74,22 @@ public sealed record StackOverlay(IReadOnlyList<OverlayDocument> Documents, IRea
     /// </summary>
     public int LeftOut { get; init; }
 
-    public bool IsEmpty => Documents.Count == 0 && Routes.Count == 0;
+    /// <summary>
+    /// A stored version overlay's layer id (M24-B, ADR 0037): its documents and routes are rows of <c>overlay_documents</c> and
+    /// <c>overlay_routes</c>, which statements join through their indexes, and <see cref="Documents"/> and <see cref="Routes"/> are empty.
+    /// </summary>
+    public Guid? Stored { get; init; }
+
+    /// <summary>Whether the overlay has documents (rows here, or stored ones).</summary>
+    public bool HasDocuments => Documents.Count > 0 || Stored is not null;
+
+    /// <summary>Whether the overlay has routes (rows here, or stored ones).</summary>
+    public bool HasRoutes => Routes.Count > 0 || Stored is not null;
+
+    public bool IsEmpty => Documents.Count == 0 && Routes.Count == 0 && Stored is null;
+
+    /// <summary>A stored version overlay, read by its layer id.</summary>
+    public static StackOverlay StoredAt(Guid layer) => new([], []) { Stored = layer };
 }
 
 /// <summary>A merged document: the columns of a document row, <c>Priority</c> being the highest layer it merges (1-based).</summary>

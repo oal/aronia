@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Window } from "happy-dom";
 import {
   PREVIEW_SLOT_COOKIE,
+  PREVIEW_SLOT_WINDOW_NAME,
+  readSlotState,
   installSlotTransport,
   PREVIEW_COOKIE,
   previewSessionOf,
@@ -229,5 +231,62 @@ describe("the selector cookie is a frame's fallback only", () => {
     const named = serverRequest(`${ORIGIN}/blog/hello?aronia_slot=SlotB5678`, { cookie: cookieHeader(), "sec-fetch-dest": "document" });
     expect((await previewSessionOfRequest(named, { baseUrl: "https://cms.example.com", fetch: cms }))?.session.changesets).toEqual(["changeset-b"]);
     expect((await read({ "sec-fetch-dest": "document" }, `${cookieHeader()}; ${PREVIEW_COOKIE}=arp_layerB_token_5678`)).layer).toBe("changeset-b");
+  });
+});
+
+describe("two frames of one site in one tab (M24)", () => {
+  // The admin's compare route: two frames, one site, one tab. They share the site's sessionStorage; each has its own window.name.
+  const storage = () => {
+    const items = new Map<string, string>();
+    return { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v) } as unknown as Storage;
+  };
+  const state = (slot: string, extra: object = {}) => JSON.stringify({ slot, secure: false, locale: null, ...extra });
+
+  it("each frame reads its own slot from its window's name, though the last bootstrap wrote the shared storage", () => {
+    const shared = storage();
+    shared.setItem("aronia:preview", state("SlotB5678"));
+    const a = { name: `${PREVIEW_SLOT_WINDOW_NAME}${state("SlotA1234")}`, sessionStorage: shared } as unknown as typeof window;
+    const b = { name: `${PREVIEW_SLOT_WINDOW_NAME}${state("SlotB5678")}`, sessionStorage: shared } as unknown as typeof window;
+    expect(readSlotState(a)?.slot).toBe("SlotA1234");
+    expect(readSlotState(b)?.slot).toBe("SlotB5678");
+  });
+
+  it("keeps one frame's behaviour: a name that isn't ours, or none, reads the tab's storage", () => {
+    const shared = storage();
+    shared.setItem("aronia:preview", state("SlotA1234", { locale: "nb" }));
+    expect(readSlotState({ name: "", sessionStorage: shared } as unknown as typeof window)).toEqual({ slot: "SlotA1234", secure: false, locale: "nb" });
+    expect(readSlotState({ name: "site-frame", sessionStorage: shared } as unknown as typeof window)?.slot).toBe("SlotA1234");
+    // A broken name of ours falls back too.
+    expect(readSlotState({ name: `${PREVIEW_SLOT_WINDOW_NAME}{oops`, sessionStorage: shared } as unknown as typeof window)?.slot).toBe("SlotA1234");
+    expect(readSlotState({ name: "", sessionStorage: storage() } as unknown as typeof window)).toBeNull();
+  });
+
+  it("a static frame (a picture of the page) opens no stream, though its requests name its slot", async () => {
+    sessionStorage.setItem("aronia:preview", state("SlotA1234", { static: true }));
+    expect(readSlotState(window)?.static).toBe(true);
+    let opened = 0;
+    class Counting {
+      constructor() {
+        opened++;
+      }
+      addEventListener() {}
+      close() {}
+    }
+    const seen: Headers[] = [];
+    const original = window.fetch;
+    window.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers));
+      return new Response("");
+    }) as typeof fetch;
+    const stop = startPreviewBridge({ refresh: () => {}, document, EventSource: Counting as unknown as typeof EventSource });
+    expect(opened).toBe(0);
+    await window.fetch("/_serverFn/loadPage");
+    expect(seen[0]?.get("aronia-preview-slot")).toBe("SlotA1234");
+    stop();
+    window.fetch = original;
+    sessionStorage.setItem("aronia:preview", state("SlotA1234"));
+    const live = startPreviewBridge({ refresh: () => {}, document, EventSource: Counting as unknown as typeof EventSource });
+    expect(opened).toBe(1);
+    live();
   });
 });

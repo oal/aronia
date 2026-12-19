@@ -4,6 +4,7 @@ import { Loading } from "./components/Problem.js";
 import { NotFound, Shell } from "./components/Shell.js";
 import { readEditorSearch, type EditorSearch } from "./editor/search.js";
 import { readFullScreenSearch, type FullScreenSearch } from "./editor/preview/fullScreen.js";
+import { readCompareSearch, type CompareSearch } from "./pages/compare/search.js";
 import { useI18n } from "./i18n/i18n.js";
 import { ChangesetList, readFilters, type ChangesetFilters } from "./pages/ChangesetList.js";
 import { ChangesetReview } from "./pages/ChangesetReview.js";
@@ -151,6 +152,25 @@ const preview = createRoute({
   },
 });
 
+/** The compare route loads when first opened (its own chunk). */
+const ComparePageLazy = lazy(() => import("./pages/compare/ComparePage.js").then((m) => ({ default: m.ComparePage })));
+
+/** Comparing a changeset on its pages (M24): `?entry=&site=&path=&locale=&device=` its state, `resume` back from step-up. The shell leaves it bare. */
+const compare = createRoute({
+  getParentRoute: () => root,
+  path: "/changesets/$id/compare",
+  validateSearch: (search: Record<string, unknown>): CompareSearch => readCompareSearch(search),
+  component: function CompareRoute() {
+    const { id } = compare.useParams();
+    const search = compare.useSearch();
+    return (
+      <Suspense fallback={<EditorLoading />}>
+        <ComparePageLazy id={id} search={search} />
+      </Suspense>
+    );
+  },
+});
+
 /** The media library loads when first opened (its own chunk). */
 const AssetLibraryPage = lazy(() => import("./pages/assets/AssetLibrary.js").then((m) => ({ default: m.AssetLibraryPage })));
 
@@ -272,7 +292,7 @@ const connections = createRoute({ getParentRoute: () => settings, path: "/connec
 
 const siteSettings = createRoute({ getParentRoute: () => settings, path: "/sites", component: SiteSettings });
 
-const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, entry, preview, people, system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
+const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, people, system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
 
 /** The admin's router under /admin (a test passes a memory history). */
 export function createAdminRouter(history?: RouterHistory) {

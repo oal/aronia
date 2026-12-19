@@ -179,8 +179,9 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             """, r => RouteSql.Map(r), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(path)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<Guid>> FindDraftRouteHoldersAsync(StackSource stack, string siteId, string locale, string path, CancellationToken ct) =>
-        await ListAsync(
-            $"""
+        await ListAsync(stack.Overlay?.Stored is { } stored
+            ? $"SELECT o.entry_id FROM overlay_routes o WHERE o.layer_id = {QuerySql.Layer(stored)} AND o.site_id = $1 AND o.locale = $2 AND o.path = $3 ORDER BY 1"
+            : $"""
             SELECT dr.entry_id FROM draft_routes dr JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON dr.layer_id = layer.id
             WHERE dr.site_id = $1 AND dr.locale = $2 AND dr.path = $3 AND dr.kind = 'canonical'
             ORDER BY layer.n DESC, dr.entry_id
@@ -555,7 +556,23 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             // JIT for this statement cost about 220 ms whenever its estimate crossed the threshold (the spike).
             batch.BatchCommands.Add(new NpgsqlBatchCommand("SET LOCAL jit = off"));
-            if (stack is not null)
+            if (stack?.Overlay?.Stored is { } stored)
+            {
+                // A version overlay (ADR 0037): its pages at the places stored with them (their published keys, or a taken-down
+                // page's drafted place), under the parent their document names; every page it has a row of is overridden.
+                var storedRows = new NpgsqlBatchCommand(
+                    $"""
+                    SELECT o.entry_id, (o.doc -> 'sys' ->> 'parent')::uuid, o.visibility, o.sort_key FROM overlay_documents o
+                    WHERE o.layer_id = {QuerySql.Layer(stored)} AND o.site_id = $1 AND o.locale = $2 AND NOT o.tombstone AND o.type = ANY($3)
+                    """);
+                storedRows.Parameters.AddRange((NpgsqlParameter[])[Sql.Text(query.SiteId), Sql.Text(query.Locale), Sql.TextArray(query.TreeTypes)]);
+                batch.BatchCommands.Add(storedRows);
+                var overridden = new NpgsqlBatchCommand(
+                    $"SELECT DISTINCT o.entry_id FROM overlay_documents o WHERE o.layer_id = {QuerySql.Layer(stored)} AND o.site_id = $1 AND o.locale = $2 ORDER BY 1");
+                overridden.Parameters.AddRange((NpgsqlParameter[])[Sql.Text(query.SiteId), Sql.Text(query.Locale)]);
+                batch.BatchCommands.Add(overridden);
+            }
+            else if (stack is not null)
             {
                 // The stack's own tree rows, once per page: the highest layer's document per page in the locale (merged
                 // where layers overlap), under its drafted parent; their sort keys are placed below.
@@ -577,7 +594,23 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 batch.BatchCommands.Add(layers);
             }
             await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            if (stack is not null)
+            if (stack?.Overlay?.Stored is not null)
+            {
+                await NextResultSetAsync(reader, ct).ConfigureAwait(false);
+                var keyed = new List<(Guid Id, Guid? Parent, string SortKey, string Visibility)>();
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    var id = reader.GetGuid(0);
+                    keyed.Add((id, reader.GetUuid(1), reader.GetText(3) ?? "~" + id, reader.GetString(2)));
+                }
+                await reader.NextResultAsync(ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    overriddenIds.Add(reader.GetGuid(0));
+                }
+                own = new StackTree(keyed, overriddenIds);
+            }
+            else if (stack is not null)
             {
                 await NextResultSetAsync(reader, ct).ConfigureAwait(false);
                 while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -602,7 +635,11 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 }
             }
         }
-        if (stack is not null)
+        if (own is not null)
+        {
+            await TreeSql.LoadStackAsync(connection, transaction, own.Rows, own.Overridden, ct).ConfigureAwait(false);
+        }
+        else if (stack is not null)
         {
             own = await StackTreeAsync(connection, transaction, query.SiteId, rows, overriddenIds, layerPages, ct).ConfigureAwait(false);
         }
@@ -743,7 +780,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                                 AND x.entry_id = r.entry_id AND x.kind = 'canonical')
                 AND NOT EXISTS (SELECT 1 FROM draft_documents x WHERE x.layer_id = ANY({QuerySql.Layers(stack)}) AND x.site_id = r.site_id AND x.locale = r.locale
                                 AND x.entry_id = r.entry_id)
-                """ + (stack.Overlay is { Routes.Count: > 0 } overlay
+                """ + (stack.Overlay is { HasRoutes: true } overlay
                     ? $"\nAND NOT EXISTS (SELECT 1 FROM {QuerySql.OverlayRoutes(overlay)} WHERE o.site_id = r.site_id AND o.locale = r.locale AND o.entry_id = r.entry_id)"
                     : "");
             sql = $"""

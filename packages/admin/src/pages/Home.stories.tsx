@@ -12,8 +12,9 @@ function HomePage() {
 }
 
 /**
- * Home: what needs the person now. Changesets waiting for their review, their own, scheduled publishes, what they
- * edited last, and agents' open changesets, each a calm list in a panel.
+ * Home: what needs the person now. Changesets waiting for their review, their own, scheduled publishes, those published
+ * last (with Compare, for someone who can compare on pages), what they edited last, and agents' open changesets, each a
+ * calm list in a panel.
  */
 const meta = {
   title: "Pages/Home",
@@ -40,3 +41,6 @@ export const AllSites: Story = { parameters: { fakeHost: libraryHost({ twoSites:
 
 /** Two sites, the events site chosen: the panels list what touches it. */
 export const OneSiteChosen: Story = { parameters: { fakeHost: libraryHost({ twoSites: true }), site: "events" } };
+
+/** With a preview site and preview tokens: Recently published, each with Compare (M24-C). */
+export const RecentlyPublished: Story = { parameters: { fakeHost: libraryHost({ previews: true }), previewSite: true } };

@@ -45,6 +45,11 @@ const shots = {
     alt: "The entry editor on the article “A weekend in Bergen” in the changeset Spring issue, with the live preview beside the form.",
     pins: { workingIn: "button:has-text('Edits go to')", preview: 'section:has(button[aria-label="Reload the preview"])', fields: '[aria-label="Fields, problems and details"]', history: "header button:has-text('History')", publish: "header button:has-text('Publish changeset')" },
   },
+  compare: {
+    scene: "compare",
+    alt: "A changeset compared on its pages: the article as published now and with the changeset, side by side, the changed regions outlined, the changeset's entries in the rail and the field changes below.",
+    pins: { rail: '[data-testid="compare-rail"]', before: '[data-testid="compare-frame-before"]', after: '[data-testid="compare-frame-after"]', drawer: '[data-testid="compare-drawer"]' },
+  },
   changesets: {
     scene: "changesets",
     alt: "The list of changesets, filtered by whose they are, their state and their kind.",
@@ -52,8 +57,8 @@ const shots = {
   },
   review: {
     scene: "review",
-    alt: "A changeset in review: its entries, what publishing it changes field by field, and the reviewer's approve and reject.",
-    pins: { entries: "section:has(h2:text-is('Entries'))", diff: "h2:text-is('What publishing it changes')", decision: "h2:text-is('Your decision')", publish: "button:has-text('Publish…')" },
+    alt: "A changeset in review: its entries, each with what publishing it changes field by field, and the reviewer's approve and reject.",
+    pins: { entries: "[data-testid='changeset-entries'] > .section-head-row", diff: "[data-testid='changeset-entries'] li.cs-entry >> nth=0 >> .entry-changes", decision: "h2:text-is('Your decision')", publish: "button:has-text('Publish…')" },
   },
   media: {
     scene: "media",

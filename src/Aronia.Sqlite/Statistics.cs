@@ -59,6 +59,12 @@ internal static class Statistics
         ["reference_index_to"] = ("reference_index", "100000 20"),
         ["reference_index_to_page"] = ("reference_index", "45000 10 2 2 2 1 1 1"),
         ["reference_index_to_published"] = ("reference_index", "40000 10"),
+        // Version overlays (M24-B): a few per published changeset compared, each with the documents of that changeset's entries.
+        ["overlay_documents_key"] = ("overlay_documents", "5000 500 1 1 1"),
+        ["sqlite_autoindex_overlay_routes_1"] = ("overlay_routes", "2000 200 1 1 1"),
+        ["overlay_routes_path"] = ("overlay_routes", "2000 200 200 100 1"),
+        ["sqlite_autoindex_version_overlays_1"] = ("version_overlays", "100 1"),
+        ["version_overlays_changeset"] = ("version_overlays", "100 2"),
         ["recovery_requests_user_kind"] = ("recovery_requests", "100 10 1"),
         ["routes_anchor"] = ("routes", "100 50 25 5 1"),
         ["routes_anchor_entry"] = ("routes", "100 2"),

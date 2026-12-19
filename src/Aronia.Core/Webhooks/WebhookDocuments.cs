@@ -566,7 +566,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
                 }
                 continue;
             }
-            var (existing, matching, withheld) = await engine.DeliveryDocumentsAsync(new ReadScope(source, first.Site, Authoring) { View = view }, ids, group.Key.Locale,
+            var (existing, matching, withheld) = await engine.DeliveryDocumentsAsync(new ReadScope(source, first.Site, Authoring) { View = view, Preview = source is StackSource }, ids, group.Key.Locale,
                 reader.Types.Count > 0 ? reader.Types : null, reader.Where, reader.Selection, shape, ct, reader.PublicOnly ? Reader.Anonymous : null).ConfigureAwait(false);
             foreach (var id in ids)
             {

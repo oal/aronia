@@ -154,6 +154,30 @@ export function previewResolverFor(fetchImpl?: typeof fetch): PreviewResolver {
   };
 }
 
+/**
+ * Whether a preview token still reads (M24-B2): `outdated` when the Query API refuses it with `previewOutdated` (a version
+ * overlay built for a model no longer applied; a new token builds it again), else `ok` (anything else is the frame's to show).
+ */
+export type PreviewChecker = (site: string, token: string) => Promise<"ok" | "outdated">;
+
+/** The compare route's check of a version-overlay token: one read of the site's root through the Query API on this host. */
+export function previewCheckerFor(fetchImpl?: typeof fetch): PreviewChecker {
+  const doFetch = fetchImpl ?? globalThis.fetch.bind(globalThis);
+  return async (site, token) => {
+    try {
+      const response = await doFetch(`${QUERY_API_PATH}/sites/${encodeURIComponent(site)}/resolve?path=%2F`, {
+        credentials: "omit",
+        headers: { accept: "application/json", authorization: `Bearer ${token}` },
+      });
+      if (response.status !== 409) return "ok";
+      const body = parseBody(await response.text());
+      return typeof body === "object" && body !== null && (body as { reason?: unknown }).reason === "previewOutdated" ? "outdated" : "ok";
+    } catch {
+      return "ok";
+    }
+  };
+}
+
 /** A problem the page shows: what happened, what to do, and any link the problem carries. */
 export interface ProblemView {
   title: string;

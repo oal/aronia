@@ -525,6 +525,31 @@ public interface IContentStore
     /// <summary>An entry's canonical and fallback routes.</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetEntryRoutesAsync(Guid entryId, CancellationToken cancellationToken);
 
+    /// <summary>An entry's route history: the redirects its old paths left (full paths), newest first (by when, then by id: ids are time-ordered).</summary>
+    ValueTask<IReadOnlyList<RouteRow>> GetRouteHistoryAsync(Guid entryId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The entries' publication events (<c>entry.published</c>, <c>entry.unpublished</c>, <c>entry.deleted</c>, <c>entry.restored</c>) in log
+    /// order (events_entry): what was live when, without a tie between two publishes at the same instant (M24-B).
+    /// </summary>
+    ValueTask<IReadOnlyList<PublicationEventRow>> GetPublicationEventsAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Writes a version overlay (M24-B, ADR 0037): its row, then its documents and routes in place of any it had. Its row is written
+    /// first, so a second build of the same overlay waits for the first to commit and then replaces what it wrote.
+    /// </summary>
+    ValueTask SaveVersionOverlayAsync(VersionOverlayRow overlay, IReadOnlyList<StoredOverlayDocument> documents, IReadOnlyList<Query.OverlayRoute> routes,
+        CancellationToken cancellationToken);
+
+    /// <summary>A version overlay's row, if it is stored.</summary>
+    ValueTask<VersionOverlayRow?> GetVersionOverlayAsync(Guid layerId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Removes the version overlays no preview token needs (ADR 0037): one built for a schema hash other than <paramref name="appliedHash"/>
+    /// that no live preview token names, and one no token was made for since <paramref name="usedBefore"/>. Returns how many it removed.
+    /// </summary>
+    ValueTask<int> PruneVersionOverlaysAsync(string appliedHash, DateTimeOffset usedBefore, DateTimeOffset now, CancellationToken cancellationToken);
+
     /// <summary>The canonical routes at a full path: a full-path route, or one below an anchor whose path prefixes it.</summary>
     ValueTask<IReadOnlyList<RouteRow>> FindRouteHoldersAsync(string siteId, string locale, string path, CancellationToken cancellationToken);
 
@@ -644,6 +669,15 @@ public interface IContentStore
     /// their cached responses show the entries' stubs, and a required one must stay readable, docs/spec/09-security.md#visibility-m20).
     /// </summary>
     ValueTask<IReadOnlyList<ReferenceRow>> GetPublishedReferencesToAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// For each of these entries, the first entry whose published version references it (in the reference index's order: by
+    /// the referring entry's id, then locale) and that has a canonical route in the locale it references it from (any locale, from
+    /// an invariant field, whose locale is <see cref="PartRow.Invariant"/>): a page that
+    /// shows an entry without a page of its own (changesets.compare, M24). Entries without one are left out. One statement,
+    /// each entry's scan stopping at its first such row.
+    /// </summary>
+    ValueTask<IReadOnlyList<(Guid Entry, Guid Page, string Locale)>> GetFirstReferringPagesAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
 
     /// <summary>Reference rows from an entry: its published versions' only, or its drafts' as well.</summary>
     ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesFromAsync(Guid entryId, bool publishedOnly, CancellationToken cancellationToken);

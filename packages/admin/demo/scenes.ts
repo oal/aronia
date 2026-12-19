@@ -33,7 +33,7 @@ import {
 import { createPeopleHost } from "./people.js";
 import { createSettingsHost, type SettingsState } from "./settings.js";
 import { createSystemHost } from "./system.js";
-import { editorPath } from "./DemoSwitch.js";
+import { comparePath, editorPath } from "./DemoSwitch.js";
 import { assistantChangeset, assistantChangesetView, assistantConfig, shortenTurn } from "../testing/assistantFixtures.js";
 import { scriptTurn } from "../testing/assistantScript.js";
 
@@ -54,6 +54,7 @@ export const scenes = {
   home: library("/"),
   tree: library("/content"),
   editor: { world: "journal", path: editorPath },
+  compare: { world: "journal", path: comparePath },
   preview: { world: "journal", path: "/preview?site=journal&layer=shared&path=/&locale=en&from=/" },
   assistant: { world: "assistant", path: "/" },
   changesets: library("/changesets"),

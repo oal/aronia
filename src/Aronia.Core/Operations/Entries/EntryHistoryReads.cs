@@ -14,6 +14,7 @@ namespace Aronia.Operations.Entries;
 [HttpEndpoint("GET", "entries/{entry}/diff")]
 [OperationExample("The shared draft against what is published", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
 [OperationExample("A checkpoint against the draft", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "from": "0195f3c4-7d8e-7f90-8a1b-2c3d4e5f6a70", "to": "draft", "locale": "en" }""")]
+[OperationExample("A version against nothing (every field new)", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "from": "none", "to": "0195f3c4-7d8e-7f90-8a1b-2c3d4e5f6a71" }""")]
 [OperationExample("Two versions", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "from": "0195f3c4-7d8e-7f90-8a1b-2c3d4e5f6a70", "to": "0195f3c4-7d8e-7f90-8a1b-2c3d4e5f6a71" }""")]
 [OperationReasons(NotFoundReason.Entry, NotFoundReason.Version, NotFoundReason.Changeset, UsageReason.BadInput)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -22,12 +23,15 @@ public sealed record DiffEntry : IOperation<EntryDiff>, IValidatableOperation
     public const string Draft = "draft";
     public const string Published = "published";
 
+    /// <summary>No state: the part as it is before it exists (M24-B2: what a published changeset that created a part compares from).</summary>
+    public const string None = "none";
+
     public required EntryRef Entry { get; init; }
 
-    /// <summary>The state to compare from: a version id, <c>draft</c> or <c>published</c> (the default).</summary>
+    /// <summary>The state to compare from: a version id, <c>draft</c>, <c>published</c> (the default) or <c>none</c> (nothing: every field is new).</summary>
     public string? From { get; init; }
 
-    /// <summary>The state to compare to: a version id, <c>draft</c> (the default) or <c>published</c>.</summary>
+    /// <summary>The state to compare to: a version id, <c>draft</c> (the default), <c>published</c> or <c>none</c>.</summary>
     public string? To { get; init; }
 
     /// <summary>The changeset whose draft <c>draft</c> means; the shared draft when left out.</summary>
@@ -40,9 +44,9 @@ public sealed record DiffEntry : IOperation<EntryDiff>, IValidatableOperation
     {
         foreach (var (name, value) in new[] { ("from", From), ("to", To) })
         {
-            if (value is not (null or Draft or Published) && !Guid.TryParse(value, out _))
+            if (value is not (null or Draft or Published or None) && !Guid.TryParse(value, out _))
             {
-                yield return new ProblemError("/" + name, "badInput", $"'{name}' must be a version id, \"draft\" or \"published\"");
+                yield return new ProblemError("/" + name, "badInput", $"'{name}' must be a version id, \"draft\", \"published\" or \"none\"");
             }
         }
     }
@@ -90,6 +94,7 @@ internal sealed class DiffEntryHandler : IOperationHandler<DiffEntry, EntryDiff>
         {
             DiffEntry.Draft => part.Exists ? part.CurrentFields : null,
             DiffEntry.Published => part.Published is { } published ? Checkpoints.ReadFields(ctx, loaded.Type, published, defaults: true) : null,
+            DiffEntry.None => null,
             _ => Checkpoints.ReadFields(ctx, loaded.Type, versions[side], defaults: true),
         };
         var result = new List<EntryPartDiff>();

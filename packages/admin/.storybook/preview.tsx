@@ -4,8 +4,9 @@
 // Authoring API gives its answers as `parameters.fakeHost` (a Handler, as the tests write them; testing/fixtures.ts has
 // the library's), and one that works in a changeset names it as `parameters.workingIn` (the tab's choice, which the
 // admin reads from sessionStorage when it starts), and the site switcher's choice as `parameters.site` (`*`: All sites).
-// `parameters.previewSite: true` gives the editor a preview route: the
-// static sample page under public/preview-site. `parameters.assistant` is `aronia-config`'s assistant (the host has it on).
+// `parameters.previewSite: true` gives the editor a preview route: the static sample page under public/preview-site, whose
+// overlay is taken to compare (it says nothing itself), or with `parameters.previewSupport: "older"` to be an older one.
+// `parameters.assistant` is `aronia-config`'s assistant (the host has it on).
 // `parameters.favicons` gives sites' favicons by origin (a data: URL each; testing/fixtures.ts has some): without it every
 // site shows its letters, and no story fetches a site's favicon from the network.
 import type { Decorator, Preview } from "@storybook/react-vite";
@@ -13,6 +14,7 @@ import { useState, type ReactNode } from "react";
 import { isUiLanguage, type UiLanguage } from "../src/i18n/i18n.js";
 import { FakeAdmin, fakeHost, servicesFor, testQueryClient, type Handler, type RenderOptions } from "../testing/fakeHost.js";
 import type { AssistantConfig } from "../src/assistant/wire.js";
+import { PREVIEW_SUPPORT, supportKey, type FrameSupport } from "../src/editor/preview/support.js";
 import "../src/styles.css";
 import "./preview.css";
 
@@ -37,6 +39,7 @@ function StoryAdmin({
   workingIn,
   site,
   previewUrl,
+  previewSupport,
   assistant,
   favicons,
   children,
@@ -46,11 +49,15 @@ function StoryAdmin({
   workingIn: string | null;
   site: string | null;
   previewUrl: string | null;
+  previewSupport: FrameSupport;
   assistant: AssistantConfig | null;
   favicons: RenderOptions["favicons"];
   children: ReactNode;
 }) {
   const [admin] = useState(() => {
+    // The sample page says nothing of its overlay: what it would say is the story's.
+    PREVIEW_SUPPORT.clear();
+    if (previewUrl !== null) PREVIEW_SUPPORT.set(supportKey(previewUrl, "main"), previewSupport);
     try {
       if (workingIn) sessionStorage.setItem(WORKING_KEY, workingIn);
       else sessionStorage.removeItem(WORKING_KEY);
@@ -84,6 +91,7 @@ const withAdmin: Decorator = (Story, context) => {
   const site = typeof context.parameters["site"] === "string" ? context.parameters["site"] : null;
   const previewUrl = context.parameters["previewSite"] === true ? previewSiteUrl() : null;
   const assistant = (context.parameters["assistant"] as AssistantConfig | undefined) ?? null;
+  const previewSupport: FrameSupport = context.parameters["previewSupport"] === "older" ? "older" : "compares";
   const favicons = context.parameters["favicons"] as RenderOptions["favicons"];
   return (
     <StoryAdmin
@@ -93,6 +101,7 @@ const withAdmin: Decorator = (Story, context) => {
       workingIn={workingIn}
       site={site}
       previewUrl={previewUrl}
+      previewSupport={previewSupport}
       assistant={assistant}
       favicons={favicons}
     >

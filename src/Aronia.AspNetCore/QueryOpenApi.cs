@@ -295,6 +295,12 @@ public static class QueryOpenApi
                 },
             },
             ["PreviewSession"] = Object(("kind", new JsonObject { ["const"] = "preview" }), ("site", Type("string")), ("changesets", Array(Type("string"))), ("shared", Type("boolean")),
+                ("published", Type("boolean")),
+                ("versions", new JsonObject
+                {
+                    ["oneOf"] = new JsonArray(Object(("changeset", Type("string")), ("side", new JsonObject { ["enum"] = new JsonArray("before", "after") })), new JsonObject { ["type"] = "null" }),
+                    ["description"] = "A published changeset's version overlay the token reads (M24-B), or null.",
+                }),
                 ("expiresAt", Type("string", true)), ("adminOrigin", Type("string", true))),
             ["Manifest"] = new JsonObject { ["type"] = "object", ["description"] = "The schema manifest (aronia.schema.json): types, fields, sites, presets, hash.", ["additionalProperties"] = true },
             ["Health"] = Object(("status", new JsonObject { ["enum"] = new JsonArray("ready", "schemaPending") }), ("schema", Type("string")), ("readSchema", Type("string"))),
