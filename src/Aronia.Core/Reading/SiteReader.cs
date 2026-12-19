@@ -293,7 +293,7 @@ public sealed class SiteReader
     internal async Task<EntryValuePage<TResult>> ListProjectedAsync<T, TResult>(EntriesRequest request, IReadOnlyList<ContentTypeSchema> types,
         IReadOnlyList<IReadOnlyList<string>> include, TypedProjection<T, TResult> projection, CancellationToken cancellationToken) where T : class
     {
-        var selection = Model.SelectionForProjection<T, TResult>(Scope.Site, typeof(T), types, include, projection);
+        var selection = Model.SelectionForProjection<T, TResult>(Scope.Site, typeof(T), types, include, _includes, projection);
         var result = Track(await _engine.EntriesAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken).ConfigureAwait(false));
         var items = new List<EntryValue<TResult>>();
         foreach (var item in result.Body!["items"]!.AsArray().OfType<JsonObject>())
@@ -302,7 +302,7 @@ public sealed class SiteReader
             var value = projection.Read(entry);
             if (projection.HasComputed)
             {
-                Model.TrimProjectedDocument(item, types, selection);
+                Model.TrimProjectedDocument(item, types, selection, Scope.Reader);
             }
             items.Add(new EntryValue<TResult>(item, value));
         }

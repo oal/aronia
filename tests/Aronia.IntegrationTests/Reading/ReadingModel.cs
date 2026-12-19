@@ -33,6 +33,13 @@ public sealed partial record Person : IEntry
     [Computed]
     public string NameUpper => Name.ToUpperInvariant();
 
+    /// <summary>For signed-in readers only, read by a computed property too.</summary>
+    [Visibility(Visibility.SignedIn)]
+    public string? Secret { get; init; }
+
+    [Computed]
+    public int SecretLength => Secret?.Length ?? 0;
+
     public Ref<Company>? Company { get; init; }
 
     public Components<IPart> Parts { get; init; } = [];

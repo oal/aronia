@@ -60,7 +60,7 @@ public sealed class TypedReadTests : IDisposable
               "steps": [
                 { "create": "person", "key": "nora", "locale": "en", "fields": { "name": "Nora", "bio": "Edits." } },
                 { "create": "company", "key": "press", "fields": { "name": "Ridge Press", "founder": { "$key": "nora" } } },
-                { "create": "person", "key": "kari", "locale": "en", "fields": { "name": "Kari", "bio": "Writes.", "company": { "$key": "press" },
+                { "create": "person", "key": "kari", "locale": "en", "fields": { "name": "Kari", "bio": "Writes.", "secret": "shh", "company": { "$key": "press" },
                     "parts": [ { "type": "byline", "key": "inner", "fields": { "text": "Inside", "person": { "$key": "nora" } } } ] } },
                 { "create": "topic", "key": "hiking", "fields": { "label": "Hiking" } },
                 { "create": "topic", "key": "camping", "fields": { "label": "Camping" } },
@@ -1295,6 +1295,25 @@ public sealed class TypedReadTests : IDisposable
         Assert.Equal(("gone", "en"), ((string?)shaped[0]["type"], (string?)shaped[0]["locale"]));
     }
 
+    private sealed class ProbeBag
+    {
+        public List<Ref<Person>> Refs { get; } = [];
+    }
+
+    private sealed class ProbeOuter
+    {
+        public ProbeInner Inner { get; } = new();
+    }
+
+    private sealed class ProbeInner
+    {
+        public Ref<Person>? Author { get; set; }
+    }
+
+    private static string AcceptObject(object? value) => value?.ToString() ?? "";
+
+    private static string BagIds(ProbeBag bag) => string.Join(",", bag.Refs.Select(r => r.Id));
+
     private static string DescribeRef(Ref<Person> author) => author.Entry!.Name;
 
     private static string DescribeTopic(Ref<Topic> topic) => topic.Entry!.Label;
@@ -1544,5 +1563,91 @@ public sealed class TypedReadTests : IDisposable
         var secondAdd = await site.Query<Essay>().Where("id", Id("ridge")).Select(WithList(addSecond)).ToListAsync(Ct);
         Assert.Equal("The ridge|first:x", firstAdd[0].Value);
         Assert.Equal("The ridge|second:x", secondAdd[0].Value);
+    }
+
+    [Fact]
+    public async Task A_projected_computed_field_reads_a_hidden_input_under_an_included_or_whole_returned_reference()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host);
+        var rest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select={Escape("author{*}")}")).Expect(HttpStatusCode.OK);
+
+        var included = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => new { e.Author.Entry!.SecretLength }).Include(nameof(Essay.Author)).ToListAsync(Ct);
+        var item = Assert.Single(included);
+        Assert.Equal(3, item.Value.SecretLength);
+        Assert.Equal(Without(rest.Json, "meta").ToJsonString(), item.Document.ToJsonString());
+        Assert.DoesNotContain("secret", item.Document["fields"]!["author"]!["fields"]!.AsObject().Select(p => p.Key));
+        Assert.Contains("secretLength", item.Document["fields"]!["author"]!["fields"]!.AsObject().Select(p => p.Key));
+        Assert.False(site.Personal);
+
+        var whole = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => new { Entry = e.Author.Entry, e.Author.Entry!.SecretLength }).ToListAsync(Ct);
+        var returned = Assert.Single(whole);
+        Assert.Equal(3, returned.Value.SecretLength);
+        Assert.Equal(3, returned.Value.Entry!.SecretLength);
+        Assert.Equal(Without(rest.Json, "meta").ToJsonString(), returned.Document.ToJsonString());
+        Assert.DoesNotContain("secret", returned.Document["fields"]!["author"]!["fields"]!.AsObject().Select(p => p.Key));
+        Assert.False(site.Personal);
+    }
+
+    [Fact]
+    public async Task A_projected_selector_passing_wrapped_or_initialized_models_is_refused()
+    {
+        await using var host = await StartAsync();
+        var query = (await OpenAsync(host)).Query<Essay>();
+        var cases = new (string Helper, Func<object> Select)[]
+        {
+            ("AcceptObject", () => query.Select(e => AcceptObject((object)new { e.Author.Entry }))),
+            ("AcceptObject", () => query.Select(e => AcceptObject(true ? new { e.Author.Entry } : new { e.Author.Entry }))),
+            ("AcceptObject", () => query.Select(e => AcceptObject(new object[] { "x", e.Author.Entry! }))),
+            ("BagIds", () => query.Select(e => BagIds(new ProbeBag { Refs = { e.Author } }))),
+            ("AcceptObject", () => query.Select(e => AcceptObject(new ProbeOuter { Inner = { Author = e.Author } }))),
+        };
+        foreach (var (helper, select) in cases)
+        {
+            var refused = Assert.Throws<ArgumentException>(select);
+            Assert.Contains(helper, refused.Message, StringComparison.Ordinal);
+        }
+        var parameter = Expression.Parameter(typeof(Essay), "e");
+        var switchOnAuthor = Expression.Switch(Expression.Property(parameter, nameof(Essay.Author)), Expression.Constant("none"),
+            Expression.SwitchCase(Expression.Constant("some"), Expression.Constant(null, typeof(Ref<Person>))));
+        var switched = Assert.Throws<ArgumentException>(() => query.Select(Expression.Lambda<Func<Essay, string>>(switchOnAuthor, parameter)));
+        Assert.Contains("switches on 'e.Author'", switched.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_projected_cache_key_preserves_decimal_scale()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host);
+        var one = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => string.Concat(e.Heading, (1.0m).ToString(System.Globalization.CultureInfo.InvariantCulture))).ToListAsync(Ct);
+        var two = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => string.Concat(e.Heading, (1.00m).ToString(System.Globalization.CultureInfo.InvariantCulture))).ToListAsync(Ct);
+        Assert.Equal("The ridge1.0", Assert.Single(one).Value);
+        Assert.Equal("The ridge1.00", Assert.Single(two).Value);
+    }
+
+    [Fact]
+    public async Task A_projected_whole_component_keeps_the_readers_declared_component_includes()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host, includes: Includes);
+        var parts = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => new { Part = e.Parts[0] }).ToListAsync(Ct);
+        var part = Assert.IsType<Byline>(Assert.Single(parts).Value.Part.Value);
+        Assert.Equal("Own", part.Text);
+        Assert.Equal("Writes.", part.Person!.Entry!.Bio);
+    }
+
+    [Fact]
+    public async Task Rest_select_by_a_renamed_fields_earlier_key_keeps_its_value()
+    {
+        await using var host = await StartAsync();
+        var rest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select=date")).Expect(HttpStatusCode.OK);
+        var fields = rest.Json["fields"]!.AsObject();
+        Assert.Equal("2027-03-02", (string?)fields["date"]);
+        Assert.Equal("2027-03-02", (string?)fields["publishedOn"]);
     }
 }

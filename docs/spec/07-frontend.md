@@ -682,10 +682,12 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   (`d.Body.ToPlainText()` selects `body`). A reference stays a stub unless the selector reads through `Entry` or the query
   names it in `Include`; `Include("Author")` adds the reference whole to the selection even when the selector didn't name
   it, while `Value` still exposes only what the selector returns. Over an interface or several returned types, the same
-  member names become a per-type selection. A computed property evaluates on the model from its inputs, so the projection
-  reads them too (as model-only fields, trimmed from the returned `Document`; a field the reader isn't shown is read
-  only for the model and never returned); those inputs don't make the answer restricted, only returned fields do, so a
-  projected computed value is as cacheable as REST's `select` of the same key.
+  member names become a per-type selection; the reader's declared component-view `ReadIncludes` apply to the components
+  a projection returns too. A computed property evaluates on the model from its inputs, so the projection reads them too
+  (as model-only fields, trimmed from the returned `Document`; a field the reader isn't shown is read only for the model
+  and never written to the returned `Document`, while a visible field an `Include` returns whole stays); those inputs
+  don't make the answer restricted, only returned fields do, so a projected computed value is as cacheable as REST's
+  `select` of the same key.
   The selector is parsed, checked and compiled once per structural expression shape in a bounded cache (literal
   constants and their types are part of the key); a captured closure value compiles the projection per call while its
   selection shape is cached, so each capture sees its own value. The selector may chain LINQ operators that keep or
@@ -716,7 +718,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   - A template's includes apply to the page that was resolved. A read by id, a singleton and a query name their own.
   - A component view's apply to its components in whatever was asked for, nested and shared ones too. They don't apply inside
     an *included* entry: a longer path names those, so a read never grows past what the template says.
-  - A path goes through plain objects and components (`[Include("Seo", "Publisher")]`), at most three references deep.
+  - A path goes through plain objects and components (`[Include("Seo", "Publisher")]`), at most three references deep;
+    a path into a component reads that component whole, with the named reference expanded inside it.
   - `SiteReaders.Check` finds a path that names no reference at startup; a read with one throws too. Assets and links need no
     include.
   - Includes reach the components embedded in rich text too (M19-B; the engine expands their references for every API,

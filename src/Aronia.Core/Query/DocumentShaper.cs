@@ -204,11 +204,15 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         || selection.IncludesAll
         || selection.Fields.Any(p => !p.Value.ModelOnly && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)));
 
-    /// <summary>Whether a selection reads a field only to evaluate a computed property of its model.</summary>
-    private static bool ModelOnly(Selection? selection, FieldSchema field) =>
+    /// <summary>
+    /// Whether a selection reads a field only to evaluate a computed property of its model: a model-only input isn't
+    /// returned under <c>*</c> either when its visibility hides it from the reader (a visible field an include returns
+    /// whole still stays in the document).
+    /// </summary>
+    private bool ModelOnly(Selection? selection, FieldSchema field) =>
         selection is not null
-        && !selection.IncludesAll
-        && selection.Fields.Any(p => p.Value.ModelOnly && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)));
+        && selection.Fields.Any(p => p.Value.ModelOnly && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)))
+        && !(selection.IncludesAll && (field.Visibility is null || field.Admits(scope.Reader)));
 
     private async ValueTask ShapeLevelAsync(List<Node> nodes, int depth)
     {
@@ -249,14 +253,26 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             HideFields(node.Type, node.Fields, node.Selection);
         }
 
-        // Project the top level first, so only selected fields' references are loaded.
+        // Project the top level first, so only selected fields' references are loaded. A selection by an earlier key
+        // of a renamed field keeps its current key here; the alias is copied back later.
         foreach (var node in nodes)
         {
             if (!node.Selection.IncludesAll)
             {
+                var selected = new HashSet<string>(node.Selection.Fields.Keys, StringComparer.Ordinal);
+                if (node.Type is { } type)
+                {
+                    foreach (var name in node.Selection.Fields.Keys)
+                    {
+                        if (type.FindByAlias(name) is { } aliased)
+                        {
+                            selected.Add(aliased.Key);
+                        }
+                    }
+                }
                 foreach (var key in node.Fields.Select(p => p.Key).ToList())
                 {
-                    if (!node.Selection.Fields.ContainsKey(key))
+                    if (!selected.Contains(key))
                     {
                         node.Fields.Remove(key);
                     }
@@ -294,15 +310,25 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 }
             }
             // Model-only computed inputs are expanded for the model too, but their targets' visibility and tags don't
-            // belong to the returned document.
+            // belong to the returned document. Under an include that returns a whole entry, only inputs the reader isn't
+            // shown stay model-only; visible fields are returned as the include asks.
             var modelOnly = new List<(Node Node, List<(string Key, JsonNode? Value)> Saved, JsonObject Values)>();
             foreach (var node in group)
             {
-                if (node.Selection.IncludesAll)
+                var keys = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var (key, chosen) in node.Selection.Fields)
                 {
-                    continue;
+                    if (!chosen.ModelOnly)
+                    {
+                        continue;
+                    }
+                    var field = node.Type!.FindField(key) ?? node.Type.FindByAlias(key)
+                        ?? node.Type.Computed.FirstOrDefault(c => c.Key == key);
+                    if (field is null || ModelOnly(node.Selection, field))
+                    {
+                        keys.Add(key);
+                    }
                 }
-                var keys = node.Selection.Fields.Where(p => p.Value.ModelOnly).Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
                 if (keys.Count == 0)
                 {
                     continue;

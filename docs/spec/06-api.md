@@ -1065,8 +1065,10 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   unselected fields never become nodes and are only filled with their defaults internally for the upgrade (the response
   still omits them, exactly as before). What is returned is unchanged. A computed value's
   key can be selected too; a typed selector that reads one also reads its inputs for the C# model as model-only fields
-  (trimmed from its returned `Document`, and not making the answer restricted or private) and returns its `Document`
-  cut to the selection. Field fallback checks only selected fields and reads the lenders' documents cut to
+  (trimmed from its returned `Document`, and not making the answer restricted or private, also under a reference
+  `Include` returns whole: visible fields stay returned there, a hidden input is read only for the model and trimmed)
+  and returns its `Document` cut to the selection; a typed query also applies the reader's declared component-view
+  includes to its components. Field fallback checks only selected fields and reads the lenders' documents cut to
   them: a restricted lender that only has a value for an unselected field no longer makes the answer restricted, so an
   answer that would otherwise be publicly cacheable stays so (while one that takes a selected field's value from a
   restricted lender is still private).
