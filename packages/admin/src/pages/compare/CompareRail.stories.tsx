@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { CompareRail, type RailEntry, type RailPage } from "./CompareRail.js";
+import { ComparePicker, CompareRail, type RailEntry, type RailPage } from "./CompareRail.js";
 
 const entries: RailEntry[] = [
   { id: "a", title: "Five ways to plan a small garden", meta: "Article · 4 fields", badge: null, fingerprint: "en@3" },
@@ -56,3 +56,12 @@ export const FindingPages: Story = { args: { pagesShown: null } };
 
 /** An entry on no page at all. */
 export const OnNoPage: Story = { args: { pagesShown: [], withoutPage: 1 } };
+
+function Picker({ ticked }: { ticked: string[] }) {
+  const [selected, setSelected] = useState("a");
+  const [current, setCurrent] = useState("own");
+  return <ComparePicker entries={entries} selected={selected} onSelect={setSelected} reviewed={new Set(ticked)} pages={pages} current={current} onPage={(page) => setCurrent(page.key)} />;
+}
+
+/** On a phone's screen the rail is two selects above the frames: the entry (reviewed ones said so) and the page. */
+export const OnAPhone: Story = { args: { ticked: ["b"] }, render: (args) => <Picker ticked={args.ticked} />, globals: { viewport: { value: "mobile2", isRotated: false } } };

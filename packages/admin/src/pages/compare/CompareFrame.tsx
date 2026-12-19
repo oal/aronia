@@ -4,15 +4,32 @@
 // changeset's changed regions (`aronia:outline`: after solid, before dashed) and says where the person scrolled it; an
 // overlay that doesn't compare (an older package) highlights the selected entry instead. A side where the page doesn't
 // exist shows a placeholder saying why. Holds no rule.
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useI18n } from "../../i18n/i18n.js";
 import { EmptyState } from "../../components/ui.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { PreviewStage } from "../../editor/preview/PreviewPane.js";
-import { DEVICE_PIXELS, type FocusRequest, type OutlineSet, type PreviewChannel, type ScrollPosition } from "../../editor/preview/link.js";
+import { DEVICE_PIXELS, samePath, type FocusRequest, type OutlineSet, type PreviewChannel, type ScrollPosition } from "../../editor/preview/link.js";
 import { useDeviceFit, usePreviewFrame } from "../../editor/preview/frame.js";
 import type { CompareDevice } from "./search.js";
 import type { CompareSide } from "./scroll.js";
+
+/**
+ * The width Desktop draws a frame at: narrower than the editor's 1280, so two frames side by side are scaled less and
+ * their text stays legible, and still a desktop layout on most sites.
+ */
+export const COMPARE_DESKTOP_PIXELS = 1024;
+
+/** The width each device draws a frame at. */
+export function comparePixels(device: CompareDevice): number {
+  return device === "phone" ? DEVICE_PIXELS.phone : COMPARE_DESKTOP_PIXELS;
+}
+
+/** An entry to bring into view once the frame shows the page asked for: a new `seq` is a new request (a pick in the rail). */
+export interface RevealRequest {
+  entry: string;
+  seq: number;
+}
 
 /** What a frame says of itself: whether its page is shown, and whether its overlay compares. */
 export interface FrameStatus {
@@ -37,6 +54,8 @@ export interface CompareFrameProps {
   outline: OutlineSet | null;
   /** The entry to highlight where the overlay doesn't compare. */
   fallback: string | null;
+  /** The entry whose first outlined region comes into view once the page asked for shows (`aronia:scrollTo` with it). */
+  reveal: RevealRequest | null;
   onScroll: (side: CompareSide, position: ScrollPosition) => void;
   onShowing: (side: CompareSide, path: string, own: boolean) => void;
   onFocus: (focus: FocusRequest) => void;
@@ -75,7 +94,7 @@ export function CompareFrame(props: CompareFrameProps) {
   );
 }
 
-function LiveFrame({ side, channel, template, site, changeset, linkLocale, path, device, outline, fallback, onScroll, onShowing, onFocus, onStatus, label }: CompareFrameProps & { path: string; label: string }) {
+function LiveFrame({ side, channel, template, site, changeset, linkLocale, path, device, outline, fallback, reveal, onScroll, onShowing, onFocus, onStatus, label }: CompareFrameProps & { path: string; label: string }) {
   const { t } = useI18n();
   const frame = usePreviewFrame({
     channel,
@@ -90,7 +109,7 @@ function LiveFrame({ side, channel, template, site, changeset, linkLocale, path,
     onShowing: (shown, own) => onShowing(side, shown, own),
     onScroll: (position) => onScroll(side, position),
   });
-  const fit = useDeviceFit(DEVICE_PIXELS[device], frame.src);
+  const fit = useDeviceFit(comparePixels(device), frame.src);
   // Outlines go to an overlay that compares (the channel sends them again after each load).
   useEffect(() => {
     channel.outline(outline);
@@ -101,6 +120,13 @@ function LiveFrame({ side, channel, template, site, changeset, linkLocale, path,
     onStatus(side, { ready: frame.ready, compares });
   }, [side, frame.ready, compares, onStatus]);
   useEffect(() => () => onStatus(side, null), [side, onStatus]);
+  // A pick in the rail: once the page asked for shows (after its outlines went), its region comes into view, once.
+  const revealed = useRef<number | null>(null);
+  useEffect(() => {
+    if (reveal === null || revealed.current === reveal.seq || !frame.ready || !compares || frame.showing === null || !samePath(frame.showing, path)) return;
+    revealed.current = reveal.seq;
+    channel.reveal(reveal.entry);
+  }, [channel, reveal, frame.ready, frame.showing, compares, path]);
   // An older overlay: the selected entry highlighted, as the editor's pane does.
   useEffect(() => {
     if (!frame.ready || compares) return;

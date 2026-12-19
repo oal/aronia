@@ -134,14 +134,19 @@ The author checking their own work before publishing uses the same page.
      other pages included (an author card on an article, article cards on a listing); a region inside an outlined one is dropped, and
      each entry gets one label. The outlines are a set of their own, apart from `aronia:highlight`, kept and drawn again after each
      render.
-   - page to admin: `{ type: "aronia:scroll", version, anchors: [{ entry, path, occurrence, text, offset }], ratio }`, at most once
-     per animation frame, and only within about 600 ms of the person's own wheel, touch, key or pointer gesture in that frame, so
-     frames never echo each other. Anchors are the regions at and nearest a reference line about 30 % down the viewport (below sticky
-     headers), `offset` clamped to 0..1. A whole rich-text field is one region whose blocks' marks share its path, so a block is
-     matched by `text`, a short fingerprint of its text; a region holding others carries none.
-   - admin to page: `{ type: "aronia:scrollTo", version, anchors, ratio }`: the overlay scrolls to the first anchor it finds (same
-     address and text, then same address and occurrence), else to the ratio, at once (no smooth scrolling), applies it again as the
-     body resizes for about a second (late images), and sends no `aronia:scroll` for a scroll it made itself.
+   - page to admin: `{ type: "aronia:scroll", version, anchors: [{ entry, path, occurrence, text, offset, height }], ratio }`, at
+     most once per animation frame, and only within about 600 ms of the person's own wheel, touch, key or pointer gesture in that
+     frame, so frames never echo each other. Anchors are every kind of region around a reference line about 30 % down the viewport
+     (below sticky headers), changed or not: across it, the nearest above and below, and a few at doubling distances; `offset` is the
+     signed pixels from the region's top to the line. A whole rich-text field is one region whose blocks' marks share its path, so a
+     block is matched by `text`, a short fingerprint of its text; a region holding others carries none. (QA found the first cut,
+     with anchors only near the line and `offset` a fraction clamped to 0..1, losing the distance to a region near the line: the
+     follower jumped or stayed behind by hundreds of pixels wherever no region crossed the line.)
+   - admin to page: `{ type: "aronia:scrollTo", version, anchors, ratio, entry? }`: the overlay maps the other page onto its own
+     through the anchors it finds (same address and text, then same address and occurrence), a diff viewer's mapping: shared content
+     at the same height, holding while the other side is in content only it has; else the ratio. At once (no smooth scrolling),
+     applied again as the body resizes for about a second (late images), and no `aronia:scroll` for a scroll it made itself. With
+     `entry`, it brings that entry's first outlined region into view instead (a pick in the admin's rail).
 
    A frame whose overlay doesn't name `compare` gets `aronia:highlight` of the selected entry instead, and the bar says its scrolling
    isn't synced. `bridge.ts`, the admin's `editor/preview/link.ts` and 07 change together; Razor (`packages/razor`) has it by being

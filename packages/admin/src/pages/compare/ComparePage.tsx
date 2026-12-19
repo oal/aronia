@@ -4,7 +4,7 @@
 // entries with the reviewer's own Reviewed ticks and the selected entry's pages; the drawer shows its field changes; the
 // bar decides (Approve…, Reject…). The address is its state (`search.ts`). The shell leaves it bare. A published changeset
 // is compared in M24-B; until then this page says so. Holds no rule: the core decides every call.
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { mayRun, useAccess, useApp, useSessionInfo, useSite } from "../../app.js";
@@ -23,8 +23,8 @@ import { EntryChanges, comparable } from "../ChangesetReview.js";
 import { useChangesetDecision, useChangesetDiff, type EntryDiff } from "../changeset/decision.js";
 import { CompareBar, ReviewBadges } from "./CompareBar.js";
 import { CompareDrawer } from "./CompareDrawer.js";
-import { CompareFrame, type FrameStatus } from "./CompareFrame.js";
-import { CompareRail, type RailEntry, type RailPage } from "./CompareRail.js";
+import { CompareFrame, type FrameStatus, type RevealRequest } from "./CompareFrame.js";
+import { ComparePicker, CompareRail, type RailEntry, type RailPage } from "./CompareRail.js";
 import { CompareToolbar } from "./CompareToolbar.js";
 import { entryFingerprint, isReviewed, useReviewed } from "./reviewed.js";
 import { relayScroll, type CompareSide } from "./scroll.js";
@@ -32,6 +32,32 @@ import { compareHref, type CompareDevice, type CompareSearch } from "./search.js
 
 /** Below this width there is room for one frame: flip mode. */
 export const FLIP_QUERY = "(max-width: 1099px)";
+
+/** A phone's screen: the rail is two selects above the frames, and the frames are drawn at a phone's width unless chosen otherwise. */
+export const PHONE_QUERY = "(max-width: 759px)";
+
+/** A short screen: the drawer starts folded, so the frames keep their room. */
+export const SHORT_QUERY = "(max-height: 899px)";
+
+/** Where this tab keeps whether the drawer is open (the person's last choice). */
+const DRAWER_KEY = "aronia:compare:drawer";
+
+function readDrawer(): boolean | null {
+  try {
+    const kept = sessionStorage.getItem(DRAWER_KEY);
+    return kept === "open" ? true : kept === "closed" ? false : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeDrawer(open: boolean): void {
+  try {
+    sessionStorage.setItem(DRAWER_KEY, open ? "open" : "closed");
+  } catch {
+    // Storage refused: the choice lasts for the page's life.
+  }
+}
 
 /** How many entries that use the selected one the rail looks at (one step out). */
 export const USES_LIMIT = 50;
@@ -170,7 +196,7 @@ function Compare({ id, search, template, origin, changeset }: { id: string; sear
     queryKey: ["compare-places", id, selectedId, down],
     enabled: selectedId !== null,
     retry: false,
-    queryFn: () => entryPlaces(api, id, selectedId!, null, down),
+    queryFn: () => entryPlaces(api, id, selectedId!, null, down, selected?.created === true),
   });
   const placeLocale = places.data?.locale ?? null;
   const uses = useQuery({
@@ -212,15 +238,36 @@ function Compare({ id, search, template, origin, changeset }: { id: string; sear
   const locale = chosen?.locale ?? search.locale ?? placeLocale;
   const linkLocale = sites.find((s) => s.id === site)?.urlStrategy === "hostPerLocale" ? locale : null;
 
+  const onPage = (page: RailPage) => {
+    const at = railPages?.find((p) => p.key === page.key);
+    if (selectedId !== null) revealEntry(selectedId);
+    replace({ ...searchRef.current, path: page.key === "own" ? (at?.after ?? at?.before ?? undefined) : (at?.after ?? undefined), ...(at?.site ? { site: at.site } : {}), ...(at?.locale ? { locale: at.locale } : {}) });
+  };
+
   // Side by side or flip (always below about 1100 px), the side flip shows (F toggles it), the width, the outlines and the scrolling.
   const narrow = useMediaQuery(FLIP_QUERY);
+  const phone = useMediaQuery(PHONE_QUERY);
+  const short = useMediaQuery(SHORT_QUERY);
   const [flipChosen, setFlipChosen] = useState(false);
   const flip = narrow || flipChosen;
   const [side, setSide] = useState<CompareSide>("after");
-  const device: CompareDevice = search.device ?? "desktop";
+  const device: CompareDevice = search.device ?? (phone ? "phone" : "desktop");
   const [outlined, setOutlined] = useState(true);
   const [together, setTogether] = useState(true);
-  const [drawerOpen, setDrawerOpen] = useState(true);
+  // The drawer: as this tab last left it, else folded on a short screen.
+  const [drawerChosen, setDrawerChosen] = useState<boolean | null>(readDrawer);
+  const drawerOpen = drawerChosen ?? !short;
+  const onDrawer = useCallback((open: boolean) => {
+    setDrawerChosen(open);
+    writeDrawer(open);
+  }, []);
+  // A pick in the rail (and the first page) brings the selected entry's first outlined region into view in both frames.
+  const [reveal, setReveal] = useState<RevealRequest | null>(selectedId === null ? null : { entry: selectedId, seq: 0 });
+  const revealEntry = useCallback((entry: string) => setReveal((r) => ({ entry, seq: (r?.seq ?? 0) + 1 })), []);
+  const onSelect = (entry: string) => {
+    revealEntry(entry);
+    replace({ entry, ...(search.device ? { device: search.device } : {}) });
+  };
   useEffect(() => {
     if (!flip) return;
     const onKey = (event: KeyboardEvent) => {
@@ -260,17 +307,40 @@ function Compare({ id, search, template, origin, changeset }: { id: string; sear
     [selectedId, changeset.entries, replace, chosen],
   );
 
-  // The outlines: every changed entry, the selected one's changed fields only, labelled with their titles.
+  // Each side labels an entry with its own title: After with the changeset's, Before with the one it has outside the
+  // changeset (read as the review page reads references; an entry the changeset creates isn't on Before, so isn't read).
+  const outsideIds = useMemo(() => changeset.entries.filter((e) => !e.created).map((e) => e.id), [changeset.entries]);
+  const outside = useQueries({
+    queries: outsideIds.map((entry) => ({
+      queryKey: ["entry", entry],
+      queryFn: async () => {
+        try {
+          const read = await api.call("entries.get", { entry });
+          return { title: read.sys.title, type: read.type };
+        } catch {
+          return null;
+        }
+      },
+      staleTime: 60_000,
+    })),
+  });
+  const beforeTitles = useMemo(() => new Map(outsideIds.map((entry, i) => [entry, outside[i]?.data?.title ?? null])), [outsideIds, outside]);
+
+  // The outlines: every changed entry, the selected one's changed fields only, each labelled with its type and its title on that side.
   const outlines = useMemo((): { before: OutlineSet; after: OutlineSet } | null => {
     if (!outlined) return null;
-    const labels: Record<string, string> = {};
+    const after: Record<string, string> = {};
+    const before: Record<string, string> = {};
     const list = changeset.entries.map((e) => {
-      labels[e.id] = e.title ?? t("entry.untitled");
+      const type = typeLabel(model, e.type);
+      after[e.id] = `${type}: ${e.title ?? t("entry.untitled")}`;
+      const was = beforeTitles.get(e.id);
+      before[e.id] = was ? `${type}: ${was}` : type;
       const paths = changedPaths(diffOf.get(e.id));
       return paths ? { entry: e.id, paths } : { entry: e.id };
     });
-    return { before: { entries: list, style: "dashed", labels }, after: { entries: list, style: "solid", labels } };
-  }, [outlined, changeset.entries, diffOf, t]);
+    return { before: { entries: list, style: "dashed", labels: before }, after: { entries: list, style: "solid", labels: after } };
+  }, [outlined, changeset.entries, diffOf, t, model, beforeTitles]);
 
   const changedValues = useMemo(() => {
     const entry = selectedId === null ? undefined : diffOf.get(selectedId);
@@ -298,7 +368,7 @@ function Compare({ id, search, template, origin, changeset }: { id: string; sear
   } else if (chosen === null) {
     frames = <Loading label={t("compare.pages.loading")} />;
   } else {
-    const common = { template, site, changeset: id, linkLocale, device, fallback: selectedId, onScroll, onShowing, onFocus, onStatus };
+    const common = { template, site, changeset: id, linkLocale, device, fallback: selectedId, reveal, onScroll, onShowing, onFocus, onStatus };
     frames = (
       <div className="compare-frames" data-flip={flip ? "true" : undefined} data-device={device}>
         <CompareFrame {...common} side="before" channel={before} path={chosen.before} placeholder={placeholderBefore} hidden={flip && side !== "before"} outline={outlines?.before ?? null} />
@@ -335,21 +405,21 @@ function Compare({ id, search, template, origin, changeset }: { id: string; sear
         </div>
       ) : null}
       <div className="compare-body">
-        <CompareRail
-          entries={entries}
-          selected={selectedId}
-          onSelect={(entry) => replace({ entry, ...(search.device ? { device: search.device } : {}) })}
-          reviewed={reviewed}
-          onReviewed={(entry, value) => setTick(entry.id, entry.fingerprint, value)}
-          pages={railPages}
-          withoutPage={withoutPage}
-          current={chosen?.key ?? null}
-          onPage={(page) => {
-            const at = railPages?.find((p) => p.key === page.key);
-            replace({ ...searchRef.current, path: page.key === "own" ? (at?.after ?? at?.before ?? undefined) : (at?.after ?? undefined), ...(at?.site ? { site: at.site } : {}), ...(at?.locale ? { locale: at.locale } : {}) });
-          }}
-        />
+        {phone ? null : (
+          <CompareRail
+            entries={entries}
+            selected={selectedId}
+            onSelect={onSelect}
+            reviewed={reviewed}
+            onReviewed={(entry, value) => setTick(entry.id, entry.fingerprint, value)}
+            pages={railPages}
+            withoutPage={withoutPage}
+            current={chosen?.key ?? null}
+            onPage={onPage}
+          />
+        )}
         <section className="compare-main" aria-label={t("compare.pagesRegion")}>
+          {phone ? <ComparePicker entries={entries} selected={selectedId} onSelect={onSelect} reviewed={reviewed} pages={railPages} current={chosen?.key ?? null} onPage={onPage} /> : null}
           <CompareToolbar
             flip={flip}
             canSideBySide={!narrow}
@@ -357,20 +427,25 @@ function Compare({ id, search, template, origin, changeset }: { id: string; sear
             side={side}
             onSide={setSide}
             device={device}
-            onDevice={(next) => replace({ ...searchRef.current, device: next === "phone" ? "phone" : undefined })}
+            onDevice={(next) => replace({ ...searchRef.current, device: next })}
             outline={outlined}
             onOutline={setOutlined}
             together={together}
             onTogether={setTogether}
             unsynced={unsynced}
           />
+          {selected && selectedRail ? (
+            <button type="button" className="compare-skip" onClick={() => document.getElementById("compare-drawer-toggle")?.focus()} data-testid="compare-skip">
+              {t("compare.skipToChanges")}
+            </button>
+          ) : null}
           {frames}
           {selected && selectedRail ? (
             <CompareDrawer
               title={selectedRail.title}
               type={typeLabel(model, selected.type)}
               open={drawerOpen}
-              onOpen={setDrawerOpen}
+              onOpen={onDrawer}
               reviewed={reviewed.has(selected.id)}
               onReviewed={(value) => setTick(selectedRail.id, selectedRail.fingerprint, value)}
             >

@@ -432,15 +432,18 @@ outlines the site's overlay draws, so the pair reads the same in the frame and a
   at `--text-lg` with the changeset page's badges, and Reject… then Approve… (primary) at its end; each opens a dialog.
 - **The rail** (`.compare-rail`): 288 px of `--surface` on the left; *Reviewed n of m* over a 6 px `--cs` bar; each entry a
   row with its tick and a button (title `--weight-semibold`, type and change in `--text-3`); the selected one on
-  `--accent-soft`, its pages under it in `--font-mono`, the current one with a `--border-strong` box. Under 760 px it sits above
-  the frames, at most 40% of the height.
+  `--accent-soft`, its pages under it in `--font-mono`, the current one with a `--border-strong` box. Under 760 px it isn't
+  drawn: two `SelectField`s (entry, page) and the progress line sit above the controls on `--surface` (`.compare-picker`), so
+  the frame starts near the top.
 - **The controls** (`.compare-toolbar`): `--surface-2`, the preview pane's segmented groups (`.preview-devices`) for layout, side
-  and width, then the two checkboxes; the unsynced note in `--attn` on a line of its own.
+  and width, then the two checkboxes; in flip mode *F flips* beside the side toggle in `--text-3`, the key a `<kbd>` with a
+  `--border-strong` edge, 2 px at the bottom; the unsynced note in `--attn` on a line of its own. A skip to the drawer
+  (`.compare-skip`, `--accent-solid`) shows only while focused, before the frames.
 - **The frames** (`.compare-frame`): `--radius-lg` cards with their label and address in a head; the site on `--canvas`, flush at
   Desktop, a shadowed card at Phone. In flip mode both share one grid cell and the hidden one is `visibility: hidden`, so it
   keeps its layout and scroll. A missing side is a dashed `--surface-2` placeholder (`.compare-placeholder`).
-- **The drawer** (`.compare-drawer`): `--surface` under the frames, at most 42% of the height, its head sticky with the toggle,
-  the type and the Reviewed tick.
+- **The drawer** (`.compare-drawer`): `--surface` under the frames, open a fixed 33% of the height whatever the entry's
+  changes (they scroll inside), so the frames keep their size; its head sticky with the toggle, the type and the Reviewed tick.
 
 ## Do's and Don'ts
 

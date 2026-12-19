@@ -1497,41 +1497,56 @@ change, as they were and as they will be. The author checking their own work bef
 
 **As built (M24-A2).** `pages/compare/ComparePage.tsx`, loaded when first opened and drawn without the admin's frame, as the full
 screen is. Its address is its state: `?entry=&site=&path=&locale=&device=` (`search.ts`), so a reload and a shared link land on the
-same comparison; `resume` is the step-up page's way back to it.
+same comparison; `resume` is the step-up page's way back to it. Without `device` the frames are drawn at a phone's width on a
+phone's screen (below 760 px) and at Desktop's elsewhere; choosing either writes it.
 
 - **The frames** are the full screen's (`usePreviewFrame`, `PreviewStage`, `useDeviceFit`), one `PreviewChannel` each. Before
   reads with a published-only token and After with the changeset's (`usePreviewToken` keys tokens by kind), each on the tab's slot
-  with a letter after it (`a`, `b`), so the two frames of one site keep their own sessions. Desktop draws them at 1280 px and Phone
-  at 390, scaled to fit. A side where the page doesn't exist shows a placeholder: a page the changeset creates has no Before, one
+  with a letter after it (`a`, `b`), so the two frames of one site keep their own sessions. Desktop draws them at 1024 px
+  (`COMPARE_DESKTOP_PIXELS`, narrower than the editor's 1280, so two frames side by side are scaled less and their text stays
+  legible) and Phone at 390, scaled to fit. A side where the page doesn't exist shows a placeholder: a page the changeset creates has no Before, one
   it deletes or unpublishes no After. A page the changeset moves opens at each side's own address.
 - **Outlines and scrolling** go only to an overlay that names `compare`: every entry of the changeset is outlined (with the paths
-  the diff says changed, the whole entry for a structural change), solid in After and dashed in Before, labelled with its title;
-  **Outline changes** turns them off. A frame's `aronia:scroll` goes to the other as `aronia:scrollTo` (`scroll.ts`) while
-  **Scroll together** is on. A frame whose overlay doesn't compare gets `aronia:highlight` of the selected entry, and the bar says
+  the diff says changed, the whole entry for a structural change), solid in After and dashed in Before, each side labelling it with
+  its type and its own title (After the changeset's, Before the one it has outside the changeset, as the review page reads
+  references; one the changeset creates by its type alone); **Outline changes** turns them off. A frame's `aronia:scroll` goes to
+  the other as `aronia:scrollTo` (`scroll.ts`) while **Scroll together** is on: the overlay keeps the content both pages share at
+  the same height, holding while the other frame is in content only it has. Picking an entry or a page in the rail (and the first
+  page) brings the entry's first outlined region into view in both frames, once each frame shows the page asked for (an author's
+  card far down an article, say). A frame whose overlay doesn't compare gets `aronia:highlight` of the selected entry, and the bar says
   the frames don't scroll together (Scroll together is then off). A page the person goes to inside a frame is shown in both, and a
   region of another of the changeset's entries clicked there selects it.
 - **Flip mode** below 1100 px, or chosen beside **Side by side**: one frame in the place of both, with **Live now** and **With this
   changeset** (F toggles them, not while typing). The other frame stays loaded under it and scrolls along, so flipping keeps the
   place.
+- **On a phone's screen** (below 760 px) the rail is two selects above the frames (`ComparePicker`): the entry, the reviewed ones
+  said so, and the page, with *Reviewed n of m* under them; the ticks are the drawer's there.
 - **The rail** lists `changesets.get`'s entries with their type and what changes (structural changes, else how many fields), a
   **New entry** or **Taken down** badge, and a **Reviewed** tick each, with *Reviewed n of m* and a bar. The ticks are
   `reviewed.ts`'s: `aronia:reviewed:{user}:{changeset}` in `localStorage`, each bound to the entry's fingerprint (its parts'
   locales and revisions and its structural changes), so an edit clears that entry's tick only; storage that throws keeps them for
   the page's life; signing out forgets them. For the selected entry the rail lists its own page (`entryPlaces`: its published
-  address and its address in the changeset, or its place's in the changeset's tree) and the pages that use it one step out
+  address, not read for an entry the changeset creates, and its address in the changeset, or its place's in the changeset's tree)
+  and the pages that use it one step out
   (`entries.whereUsed` in the changeset, the first 50, each entry once with an address), and how many use it without a page.
 - **The drawer** is the changeset page's `EntryChanges` for the selected entry, from the same `changesets.diff` pages
-  (`useChangesetDiff`), folded on request, with the entry's Reviewed tick.
+  (`useChangesetDiff`), with the entry's Reviewed tick. Open, it is a third of the screen high whatever the entry's changes (they
+  scroll inside it), so the frames keep their size from entry to entry; it starts folded on a screen under 900 px high, and the tab
+  remembers it open or folded (`sessionStorage`). A skip button before the frames (shown when focused) goes to its toggle, since the
+  frames hold the site's own tab stops. Flip mode shows *F flips* beside Live now and With this changeset.
 - **Approve…** and **Reject…** open a dialog each over the comparison, with the changeset page's flow (`useChangesetDecision` in
   `changeset/decision.ts`, which both pages share): the hash the person opened is the one Approve sends, a change since asks them
   to confirm first, and step-up comes back to the compare route with only a nonce in the address.
 - **Ways in**: **Compare on pages** in the changeset page's header beside Preview, and **Compare** on each entry in its changes,
   opening at that entry; both only for a changeset that is open, in review, approved, scheduled or failed, and only where a preview
   site is set up and `access.mine` allows `preview.createToken`. A published changeset's route says comparing it comes later.
-- Stories: `ComparePage.stories.tsx` (in review, a new page, a moved page, a phone's width, an open changeset, a published one,
-  no preview), `CompareRail.stories.tsx` and `CompareDrawer.stories.tsx`, on `compareHost` (`testing/fixtures.ts`). Tests:
+- Stories: `ComparePage.stories.tsx` (in review, a new page, a moved page, a phone's width, on a phone, flipped, an open
+  changeset, a published one, no preview), `CompareRail.stories.tsx` (with the phone's selects) and `CompareDrawer.stories.tsx`, on `compareHost` (`testing/fixtures.ts`). Tests:
   `test/compare.test.tsx`. The admin demonstration answers a published-only token with the published article, so its changeset's
-  **Compare on pages** works there too. `E2E_ONLY=m24` in `e2e-admin.sh` is its browser proof.
+  **Compare on pages** works there too. `E2E_ONLY=m24` in `e2e-admin.sh` is its browser proof: on an article that After makes
+  longer in the middle, wheels over either frame keep the heading or paragraph both pages share at the leading frame's reference
+  line within a few pixels in the other; picking its author brings the author's card into view in both; on a phone, the selects,
+  Phone by default, and the frame near the top.
 
 ## People
 

@@ -1,5 +1,6 @@
 // The compare route's drawer (M24, docs/spec/13-admin.md#comparing-on-the-pages-m24): the selected entry's field changes
 // below the frames, as the changeset's page shows them, folded to its heading on request, with the entry's Reviewed tick.
+// Open, it has a fixed height of its own (its changes scroll inside), so the frames keep their size from entry to entry.
 // Holds no rule.
 import type { ReactNode } from "react";
 import { CheckboxField } from "../../components/ui.js";
@@ -22,7 +23,7 @@ export function CompareDrawer({ title, type, open, onOpen, reviewed, onReviewed,
     <section className="compare-drawer" data-open={open ? "true" : undefined} aria-labelledby="compare-drawer-heading" data-testid="compare-drawer">
       <header className="compare-drawer-head">
         <h2 id="compare-drawer-heading" className="compare-drawer-title">
-          <button type="button" className="compare-drawer-toggle" aria-expanded={open} aria-controls="compare-drawer-body" onClick={() => onOpen(!open)} data-testid="compare-drawer-toggle">
+          <button type="button" id="compare-drawer-toggle" className="compare-drawer-toggle" aria-expanded={open} aria-controls="compare-drawer-body" onClick={() => onOpen(!open)} data-testid="compare-drawer-toggle">
             <Icon name={open ? "chevronDown" : "chevronRight"} />
             {t("compare.drawer.title", { title })}
           </button>

@@ -19,8 +19,8 @@ const CS = changesets.newsletter;
 const at = (extra = "") => `/admin/changesets/${CS}/compare${extra}`;
 const pathOf = (call: Call) => new URL(call.path, "https://cms.example.com").pathname;
 
-function viewport(width: number) {
-  (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height: 900 });
+function viewport(width: number, height = 900) {
+  (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height });
 }
 
 beforeEach(() => viewport(1440));
@@ -63,7 +63,7 @@ function fromSite(iframe: HTMLIFrameElement, data: Json) {
   act(() => void window.dispatchEvent(new MessageEvent("message", { data, origin: SITE_ORIGIN, source: siteOf(iframe) as unknown as Window })));
 }
 const ready = (path: string, features: string[] = ["stega", "patch", "edit", "point", "open", "compare"]): Json => ({ type: "aronia:ready", version: 2, path, features });
-const anchor = { entry: ids.gardenTalk, path: "body", occurrence: 1, text: "Bring your", offset: 0.4 };
+const anchor = { entry: ids.gardenTalk, path: "body", occurrence: 1, text: "Bring your", offset: 40, height: 100 };
 const scroll: Json = { type: "aronia:scroll", version: 2, anchors: [anchor], ratio: 0.35 };
 
 describe("the compare route", () => {
@@ -94,8 +94,13 @@ describe("the compare route", () => {
     const solid = sent(after, "aronia:outline").at(-1)!;
     expect(solid["style"]).toBe("solid");
     expect(solid["entries"]).toContainEqual({ entry: ids.gardenTalk, paths: ["summary", "starts", "body"] });
-    expect((solid["labels"] as Record<string, string>)[ids.gardenTalk]).toBe("Garden talk in April");
-    expect(sent(before, "aronia:outline").at(-1)!["style"]).toBe("dashed");
+    // Each side labels an entry with its type and its own title; one the changeset creates has no title before.
+    expect((solid["labels"] as Record<string, string>)[ids.gardenTalk]).toMatch(/^.+: Garden talk in April$/);
+    const dashed = sent(before, "aronia:outline").at(-1)!;
+    expect(dashed["style"]).toBe("dashed");
+    await waitFor(() => expect((sent(before, "aronia:outline").at(-1)!["labels"] as Record<string, string>)[ids.gardenTalk]).toMatch(/^.+: Garden talk in April$/));
+    const labels = sent(before, "aronia:outline").at(-1)!["labels"] as Record<string, string>;
+    expect(labels[ids.springHours]).not.toContain("Spring opening hours");
     // Outline changes off: the outlines go.
     fireEvent.click(screen.getByRole("checkbox", { name: "Outline changes" }));
     await waitFor(() => expect(sent(after, "aronia:outline").at(-1)!["entries"]).toEqual([]));
@@ -107,14 +112,40 @@ describe("the compare route", () => {
     const after = await frameOf("after");
     fromSite(before, ready("/garden-talk-in-april"));
     fromSite(after, ready("/garden-talk-in-april"));
+    // Bringing the entry into view (below) is a scrollTo with an entry: these are the relayed ones.
+    const relayed = (iframe: HTMLIFrameElement) => sent(iframe, "aronia:scrollTo").filter((m) => !("entry" in m));
     fromSite(after, scroll);
-    expect(sent(before, "aronia:scrollTo")).toEqual([{ type: "aronia:scrollTo", version: 2, anchors: [anchor], ratio: 0.35 }]);
-    expect(sent(after, "aronia:scrollTo")).toEqual([]);
+    expect(relayed(before)).toEqual([{ type: "aronia:scrollTo", version: 2, anchors: [anchor], ratio: 0.35 }]);
+    expect(relayed(after)).toEqual([]);
     fromSite(before, scroll);
-    expect(sent(after, "aronia:scrollTo")).toHaveLength(1);
+    expect(relayed(after)).toHaveLength(1);
     fireEvent.click(screen.getByRole("checkbox", { name: "Scroll together" }));
     fromSite(after, scroll);
-    expect(sent(before, "aronia:scrollTo")).toHaveLength(1);
+    expect(relayed(before)).toHaveLength(1);
+  });
+
+  it("brings the selected entry's region into view in both frames once they show its page, and again on a pick", async () => {
+    open(at());
+    const before = await frameOf("before");
+    const after = await frameOf("after");
+    const reveals = (iframe: HTMLIFrameElement) => sent(iframe, "aronia:scrollTo").filter((m) => "entry" in m);
+    // Not before the page asked for shows.
+    fromSite(after, ready("/somewhere-else"));
+    expect(reveals(after)).toEqual([]);
+    fromSite(before, ready("/garden-talk-in-april"));
+    fromSite(after, ready("/garden-talk-in-april"));
+    await waitFor(() => expect(reveals(after)).toEqual([{ type: "aronia:scrollTo", version: 2, anchors: [], ratio: 0, entry: ids.gardenTalk }]));
+    expect(reveals(before)).toHaveLength(1);
+    // The outlines went first: the overlay finds the entry's changed region.
+    const order = siteOf(after).postMessage.mock.calls.map((c) => (c[0] as { type: string }).type);
+    expect(order.lastIndexOf("aronia:outline")).toBeLessThan(order.lastIndexOf("aronia:scrollTo"));
+    // The same page again (a reload of its overlay): not again.
+    fromSite(after, ready("/garden-talk-in-april"));
+    expect(reveals(after)).toHaveLength(1);
+    // Picking the page in the rail again brings it into view again.
+    fireEvent.click((await within(screen.getByTestId("compare-rail")).findAllByTestId("compare-page"))[0]!);
+    await waitFor(() => expect(reveals(after)).toHaveLength(2));
+    expect(reveals(before)).toHaveLength(2);
   });
 
   it("highlights the selected entry where the overlay doesn't compare, and says the frames don't scroll together", async () => {
@@ -148,6 +179,44 @@ describe("the compare route", () => {
     const text = await screen.findByRole("textbox");
     fireEvent.keyDown(text, { key: "f" });
     expect(screen.getByTestId("compare-frame-before").dataset["hidden"]).toBeUndefined();
+  });
+
+  it("on a phone's screen: two selects instead of the rail, the frames at a phone's width unless chosen otherwise", async () => {
+    viewport(390, 844);
+    const { router } = open(at());
+    const picker = await screen.findByTestId("compare-picker");
+    expect(screen.queryByTestId("compare-rail")).toBeNull();
+    expect(within(picker).getByText("Entry")).toBeTruthy();
+    await waitFor(() => expect(within(picker).getByText("Page")).toBeTruthy());
+    await frameOf("after");
+    expect(document.querySelector(".compare-frames")!.getAttribute("data-device")).toBe("phone");
+    expect(screen.getByTestId("compare-flip-hint").textContent).toBe("F flips");
+    fireEvent.click(screen.getByTestId("compare-device-desktop"));
+    await waitFor(() => expect((router.state.location.search as { device?: string }).device).toBe("desktop"));
+    expect(document.querySelector(".compare-frames")!.getAttribute("data-device")).toBe("desktop");
+  });
+
+  it("keeps the drawer folded on a short screen until opened, and remembers it in the tab", async () => {
+    viewport(1440, 800);
+    open(at());
+    const toggle = await screen.findByTestId("compare-drawer-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(sessionStorage.getItem("aronia:compare:drawer")).toBe("open");
+    cleanup();
+    open(at());
+    expect((await screen.findByTestId("compare-drawer-toggle")).getAttribute("aria-expanded")).toBe("true");
+    // The skip before the frames goes to it.
+    fireEvent.click(screen.getByTestId("compare-skip"));
+    expect(document.activeElement).toBe(screen.getByTestId("compare-drawer-toggle"));
+  });
+
+  it("doesn't read the published side of an entry the changeset creates", async () => {
+    const { fake } = open(at(`?entry=${ids.springHours}`));
+    await frameOf("after");
+    await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `/api/authoring/v1/entries/${ids.springHours}` && c.path.includes("changeset="))).toBe(true));
+    expect(fake.calls.filter((c) => pathOf(c) === `/api/authoring/v1/entries/${ids.springHours}` && !c.path.includes("changeset="))).toEqual([]);
   });
 
   it("offers Side by side or Flip where there is room", async () => {

@@ -1621,7 +1621,9 @@ this names `compare` in `aronia:ready`'s `features`, and without it each side se
 
 - **The admin outlines** with `{ type: "aronia:outline", version, entries: [{ entry, paths? }], style, labels }`: the regions of
   each entry at those paths (the admin names the changed paths only; without `paths`, all of the entry's) are outlined, `solid` or
-  `dashed`, with one label per entry (`labels` maps an entry's id to its label; an entry without one gets none). A path with no
+  `dashed`, with one label per entry (`labels` maps an entry's id to its label; an entry without one gets none), above the right end
+  of the entry's first region, clear of the text a region usually starts with, and inside it only at the page's top edge. A region
+  found twice (an attribute and the mark in its own text) is drawn once. A path with no
   region of its own outlines the closest region around it, as a highlight does. The overlay finds regions from `data-aronia` and
   stega marks, so an entry is outlined where it renders on another entry's page too (an author card on an article, article cards on
   a listing), and leaves out a region inside one of the entry's it already outlines. The outlines are a set of their own, apart from
@@ -1631,16 +1633,25 @@ this names `compare` in `aronia:ready`'s `features`, and without it each side se
   `--aronia-compare-after-color` and `--aronia-compare-before-color`.
 - **The page says where it is** with `{ type: "aronia:scroll", version, anchors, ratio }`, at most once per animation frame and only
   within about 600 ms of the person's own wheel, touch, key or pointer gesture in that frame, so two frames never echo each other.
-  Only the page's own scrolling is said, not an element's inside it. `anchors` (at most 16) are
-  `[{ entry, path, occurrence, text, offset }]`: the regions at and nearest a reference line 30 % down the viewport (clear of
-  sticky headers), the `occurrence`th of that address on the page in document order, and how far the line is into each (`offset`, a
-  fraction of its height from 0 to 1). A whole rich-text field is one region, and every block's mark has its path, so a block also
-  carries `text`, a short fingerprint of its text (without marks, whitespace collapsed, at most 64 characters), to be told apart; a
-  region holding others carries `text: null`. `ratio` is how far down the page is, from 0 to 1.
-- **The admin moves the other frame** with `{ type: "aronia:scrollTo", version, anchors, ratio }`: the overlay scrolls to the first
-  anchor it finds (the same address and text, nearest in occurrence, then the same address and occurrence), else to the ratio, at
-  once rather than smoothly (`behavior: "instant"`, whatever the site's `scroll-behavior`), applies it again while the body resizes
-  for about a second (images that load late), and sends no `aronia:scroll` for a scroll it made itself.
+  Only the page's own scrolling is said, not an element's inside it. `anchors` (at most 24) are
+  `[{ entry, path, occurrence, text, offset, height }]`: regions around a reference line 30 % down the viewport (clear of sticky
+  headers), changed or not: those across the line (smallest first), the nearest above and below it, and a few further away at
+  doubling distances, so a region both pages share is found past a long stretch only one of them has. Each is the `occurrence`th of
+  that address on the page in document order, with where the line is from its top (`offset`, signed CSS pixels: negative while
+  the region is below the line) and its `height` in CSS pixels. A whole rich-text field is one region, and every block's mark has
+  its path, so a block also carries `text`, a short fingerprint of its text (without marks, whitespace collapsed, at most 64
+  characters), to be told apart; a region holding others carries `text: null`. `ratio` is how far down the page is, from 0 to 1.
+- **The admin moves the other frame** with `{ type: "aronia:scrollTo", version, anchors, ratio }`: the overlay finds each anchor on
+  its page (the same address and text, nearest in occurrence, else the same address and occurrence) and maps the other page onto
+  its own through the tops and bottoms found, as a diff viewer does: the line goes between the nearest point found at or above it
+  and the nearest below it, in proportion, so inside content both pages share the same pixel is at the line, and while the other
+  page is in a stretch only it has, this one holds at the last region they share; past the last one found, as far past it. A find
+  is sure when its text matched, or when its address is the only one of its kind (a changed heading); others count only where a
+  side has no sure one. With no anchor found it goes to the ratio. It scrolls at once rather than smoothly (`behavior:
+  "instant"`, whatever the site's `scroll-behavior`), applies it again while the body resizes for about a second (images that load
+  late), and sends no `aronia:scroll` for a scroll it made itself. With `entry` (`{ …, anchors: [], ratio: 0, entry }`) it brings
+  that entry's first outlined region (else its first region) into view instead, its top 15 % down the viewport, and stays put on a
+  page without one: the admin's way to show what a pick in its rail is about.
 - **Without `compare`** the admin posts `aronia:highlight` of the selected entry to that frame and doesn't sync its scrolling.
 - **Two sessions in one tab.** Each frame has a slot of its own, the tab's slot with `-a` or `-b` after it, so the two frames'
   cookies never overwrite each other ([The admin preview pane](#the-admin-preview-pane)). Two frames of one site in one tab also

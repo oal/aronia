@@ -51,7 +51,7 @@ export { PREVIEW_FEATURES, PREVIEW_PROTOCOL_VERSION, describeStack, holdRefreshe
 export type { BridgeOptions, EditMessage, EditMessages, EditableField, FieldsMessage, FocusMessage, HighlightMessage, OpenMode, OpenedMessage, OverlayOptions, PatchMessage, PointMessage, ReadyMessage, RegionMessage, RegionRect } from "./bridge.js";
 export { hasStega, previewWantsStega, stegaClean, stegaDecode, stegaEncode, stegaEncodeBefore, stegaSplit } from "./stega.js";
 export type { StegaSegment } from "./stega.js";
-export { fingerprint, readOutline, readScrollTo } from "./compare.js";
-export type { OutlineEntry, OutlineMessage, OutlineStyle, ScrollAnchor, ScrollMessage, ScrollToMessage } from "./compare.js";
+export { anchorsAt, fingerprint, lineTarget, readOutline, readScrollTo } from "./compare.js";
+export type { OutlineEntry, OutlineMessage, OutlineStyle, PlacedRegion, ScrollAnchor, ScrollMessage, ScrollToMessage } from "./compare.js";
 export { withMarksInTextOnly } from "./markup.js";
 export type { MarkupOptions } from "./markup.js";

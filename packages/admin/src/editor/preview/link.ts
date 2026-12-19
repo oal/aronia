@@ -312,7 +312,7 @@ const EDIT_PHASES: ReadonlySet<string> = new Set(["start", "input", "commit", "c
 /**
  * A place on a page, by a region (`compare`, M24): its address, which of the regions with that address it is in the
  * page's order (`occurrence`), a short fingerprint of its text (null for a region holding others, as a rich-text field's
- * whole region does), and how far into its height the page's reference line is (`offset`, 0 to 1).
+ * whole region does), where the page's reference line is from its top (`offset`, signed CSS pixels) and its height.
  */
 export interface ScrollAnchor {
   entry: string;
@@ -320,6 +320,7 @@ export interface ScrollAnchor {
   occurrence: number;
   text: string | null;
   offset: number;
+  height: number;
 }
 
 /** Where a page is (`aronia:scroll` from it, `aronia:scrollTo` to the other frame): anchors, nearest first, and how far down it is (0 to 1). */
@@ -339,16 +340,17 @@ export interface OutlineSet {
 }
 
 /** How many anchors a position carries at most. */
-const MAX_ANCHORS = 16;
+const MAX_ANCHORS = 24;
 
 function readAnchor(value: unknown): ScrollAnchor | null {
   if (typeof value !== "object" || value === null) return null;
-  const { entry, path, occurrence, text, offset } = value as { [K in keyof ScrollAnchor]?: unknown };
+  const { entry, path, occurrence, text, offset, height } = value as { [K in keyof ScrollAnchor]?: unknown };
   if (typeof entry !== "string" || typeof path !== "string" || entry.length === 0 || path.length === 0) return null;
   if (typeof occurrence !== "number" || !Number.isInteger(occurrence) || occurrence < 0) return null;
   if (typeof offset !== "number" || !Number.isFinite(offset)) return null;
+  if (height !== undefined && (typeof height !== "number" || !Number.isFinite(height) || height < 0)) return null;
   if (text !== null && text !== undefined && typeof text !== "string") return null;
-  return { entry, path, occurrence, text: typeof text === "string" && text.length > 0 ? text : null, offset: Math.min(1, Math.max(0, offset)) };
+  return { entry, path, occurrence, text: typeof text === "string" && text.length > 0 ? text : null, offset, height: typeof height === "number" ? height : 0 };
 }
 
 function readPosition(anchors: unknown, ratio: unknown): ScrollPosition | null {
@@ -659,6 +661,16 @@ export class PreviewChannel {
       anchors: position.anchors.slice(0, MAX_ANCHORS).map((a) => ({ ...a })),
       ratio: Math.min(1, Math.max(0, position.ratio)),
     });
+    return true;
+  }
+
+  /**
+   * Brings an entry's first outlined region (else its first region) into view (`aronia:scrollTo` with `entry`, M24); a page
+   * without one stays where it is. Returns whether it was sent (the overlay compares).
+   */
+  reveal(entry: string): boolean {
+    if (!this.has("compare")) return false;
+    this.post({ type: "aronia:scrollTo", version: PROTOCOL_VERSION, anchors: [], ratio: 0, entry });
     return true;
   }
 

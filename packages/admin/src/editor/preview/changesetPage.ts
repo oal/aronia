@@ -61,7 +61,8 @@ export async function changesetPreviewPage(api: AuthoringClient, changeset: stri
  * An entry's own page on both sides of a changeset (the compare route, M24): its site and locale, its address as
  * published now (`before`; null when it has none: created in the changeset, or never published) and in the changeset's
  * stack (`after`; its own address there or its place's in the changeset's tree, null when the changeset takes it down or
- * deletes it, or it has no page). Null when the entry belongs to no site, or can't be read on either side.
+ * deletes it, or it has no page). Null when the entry belongs to no site, or can't be read on either side. `created`: the
+ * changeset creates the entry, so nothing published is read.
  */
 export interface EntryPlaces {
   site: string;
@@ -70,10 +71,11 @@ export interface EntryPlaces {
   after: string | null;
 }
 
-export async function entryPlaces(api: AuthoringClient, changeset: string, entry: string, locale: string | null, takenDown: boolean): Promise<EntryPlaces | null> {
+export async function entryPlaces(api: AuthoringClient, changeset: string, entry: string, locale: string | null, takenDown: boolean, created = false): Promise<EntryPlaces | null> {
+  // An entry the changeset creates has nothing published: it isn't asked for (it would only be a 404).
   const [inChangeset, published] = await Promise.all([
     api.call("entries.get", { entry, changeset, ...(locale ? { locale } : {}) }).catch(() => null),
-    api.call("entries.get", { entry, ...(locale ? { locale } : {}) }).catch(() => null),
+    created ? Promise.resolve(null) : api.call("entries.get", { entry, ...(locale ? { locale } : {}) }).catch(() => null),
   ]);
   const site = inChangeset?.sys.site ?? published?.sys.site ?? null;
   if (site === null || site === undefined) return null;

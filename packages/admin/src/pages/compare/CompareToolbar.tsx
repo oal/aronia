@@ -56,6 +56,11 @@ export function CompareToolbar({ flip, canSideBySide, onFlip, side, onSide, devi
           </ToggleButton>
         </ToggleButtonGroup>
       ) : null}
+      {flip ? (
+        <span className="compare-hint" data-testid="compare-flip-hint">
+          <kbd>F</kbd> {t("compare.flipHint")}
+        </span>
+      ) : null}
       <ToggleButtonGroup className="preview-devices" aria-label={t("preview.device")} selectionMode="single" disallowEmptySelection selectedKeys={[device]} onSelectionChange={(keys) => onDevice(only<CompareDevice>(keys, "desktop"))}>
         <ToggleButton id="desktop" className="preview-device" data-testid="compare-device-desktop">
           <Icon name="desktop" />
@@ -72,7 +77,7 @@ export function CompareToolbar({ flip, canSideBySide, onFlip, side, onSide, devi
       <CheckboxField isSelected={together && !unsynced} onChange={onTogether} isDisabled={unsynced}>
         {t("compare.together")}
       </CheckboxField>
-      {flip ? <span className="compare-hint muted">{t("compare.flipKey")}</span> : null}
+
       {unsynced ? (
         <p className="compare-unsynced" role="status" data-testid="compare-unsynced">
           <Icon name="info" />
