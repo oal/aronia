@@ -80,6 +80,8 @@ export interface TypeDef {
   visibility?: readonly string[] | null;
   /** The sites its entries may be in (`[AllowedIn]`, the manifest's `allowedSites`); null for every site. */
   sites?: readonly string[] | null;
+  /** The built-in redirect type (the manifest's `redirects`): its entries belong to a site. */
+  redirects?: boolean;
   fields: readonly FieldDef[];
 }
 
@@ -218,6 +220,7 @@ export function readForm(manifest: JsonValue | undefined, language: string): For
       leaf: t["leaf"] === true,
       visibility: Array.isArray(t["visibility"]) && t["visibility"].length > 0 ? strings(t["visibility"]) : null,
       sites: Array.isArray(t["allowedSites"]) ? strings(t["allowedSites"]) : null,
+      redirects: t["redirects"] === true,
       fields: [...fields, ...computed],
     });
   }

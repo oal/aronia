@@ -2,7 +2,8 @@
 // it naming where you are) with the
 // site's page tree, each type's list grouped as the manifest's kinds group them (pages, entries, assets), the site's
 // singletons, which open their entry directly (entries.singleton), and each keyed singleton type's entries (menus, one
-// per key) by key. Type names come from the manifest in the UI language.
+// per key) by key. Type names come from the manifest in the UI language. Under All sites the index keeps only what
+// belongs to no site (Sites, the overview, and the types whose entries may be shared) and says where the rest went.
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -16,8 +17,7 @@ import { useMediaQuery } from "../../editor/preview/layout.js";
 import { readForm, typeLabel, type FormModel, type TypeDef } from "../../model/form.js";
 import { NewEntryDialog } from "./NewEntry.js";
 import { asNoun } from "./parts.js";
-import { contentGroups, hasTree } from "./rules.js";
-import { siteLabelOf } from "../../model/site.js";
+import { contentGroups, hasTree, sharedGroups } from "./rules.js";
 
 /** The content model, read once (schema.get) and shared with the editor's cache. */
 export function useContentModel(): { model: FormModel | null; error: unknown } {
@@ -36,29 +36,21 @@ export function useSiteLocale(): string | null {
 
 /** The section's frame; `children` stand in for the route's page (a story's). */
 export function ContentLayout({ children }: { children?: ReactNode }) {
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const { model, error } = useContentModel();
-  const { site, sites, allSites } = useSite();
+  const { site, allSites } = useSite();
   if (error) return <ProblemNotice error={error} />;
   if (!model || site === null) return <Loading label={t("common.loading")} />;
   return (
     <div className="content-layout">
-      <ContentIndex model={model} site={site} />
-      <div className="content-main">
-        {/* Content is one site's: under All sites, the one it shows (the last chosen, else the first the person reads). */}
-        {allSites ? (
-          <p className="content-site-note" data-testid="content-all-sites">
-            <Icon name="site" />
-            <span>{t("content.allSitesNote", { site: siteLabelOf(sites, site, lang) })}</span>
-          </p>
-        ) : null}
-        {children ?? <Outlet />}
-      </div>
+      {/* Under All sites, no site's pages: the index keeps what belongs to no site (null). */}
+      <ContentIndex model={model} site={allSites ? null : site} />
+      <div className="content-main">{children ?? <Outlet />}</div>
     </div>
   );
 }
 
-function ContentIndex({ model, site }: { model: FormModel; site: string }) {
+function ContentIndex({ model, site }: { model: FormModel; site: string | null }) {
   const phone = useMediaQuery("(max-width: 760px)");
   return phone ? <PhoneIndex model={model} site={site} /> : <IndexNav model={model} site={site} />;
 }
@@ -67,7 +59,7 @@ function ContentIndex({ model, site }: { model: FormModel; site: string }) {
  * On a phone: the index folded into a disclosure above the page, naming the page it shows; open, it floats over the page
  * as a menu, and it folds again after a choice, a tap outside it or Escape.
  */
-function PhoneIndex({ model, site }: { model: FormModel; site: string }) {
+function PhoneIndex({ model, site }: { model: FormModel; site: string | null }) {
   const { t } = useI18n();
   const params = useParams({ strict: false }) as { type?: string };
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -94,7 +86,7 @@ function PhoneIndex({ model, site }: { model: FormModel; site: string }) {
       document.removeEventListener("keydown", onKey);
     };
   }, []);
-  const current = params.type !== undefined ? typeLabel(model, params.type) : t("content.tree.title");
+  const current = params.type !== undefined ? typeLabel(model, params.type) : site === null ? t("content.sites.nav") : t("content.tree.title");
   return (
     <details ref={details} className="content-index-phone" data-testid="content-index-phone">
       <summary className="content-index-summary">
@@ -107,10 +99,11 @@ function PhoneIndex({ model, site }: { model: FormModel; site: string }) {
   );
 }
 
-export function IndexNav({ model, site }: { model: FormModel; site: string }): ReactNode {
+/** The index: a site's tree, types, settings and menus; with no site (All sites), Sites and the types that may be shared. */
+export function IndexNav({ model, site }: { model: FormModel; site: string | null }): ReactNode {
   const { t } = useI18n();
   const label = (key: string) => typeLabel(model, key);
-  const groups = contentGroups(model, label, site);
+  const groups = site === null ? sharedGroups(model, label) : contentGroups(model, label, site);
   const lists: { title: string; icon: IconName; types: TypeDef[] }[] = [
     { title: t("content.index.pages"), icon: "content", types: groups.pages },
     { title: t("content.index.entries"), icon: "changesets", types: groups.entries },
@@ -118,7 +111,16 @@ export function IndexNav({ model, site }: { model: FormModel; site: string }): R
   ];
   return (
     <nav className="content-index" aria-label={t("content.index.label")}>
-      {hasTree(model) ? (
+      {site === null ? (
+        <ul className="content-index-list">
+          <li>
+            <Link to="/content" search={{}} className="content-index-link" activeOptions={{ exact: true, includeSearch: false }} activeProps={{ "aria-current": "page" }}>
+              <Icon name="site" />
+              <span>{t("content.sites.nav")}</span>
+            </Link>
+          </li>
+        </ul>
+      ) : hasTree(model) ? (
         <ul className="content-index-list">
           <li>
             <Link to="/content" search={{}} className="content-index-link" activeOptions={{ exact: true, includeSearch: false }} activeProps={{ "aria-current": "page" }}>
@@ -150,15 +152,20 @@ export function IndexNav({ model, site }: { model: FormModel; site: string }): R
           <ul className="content-index-list">
             {groups.singletons.map((type) => (
               <li key={type.key}>
-                <SingletonLink model={model} type={type} site={site} />
+                {site !== null ? <SingletonLink model={model} type={type} site={site} /> : null}
               </li>
             ))}
           </ul>
         </section>
       ) : null}
-      {groups.keyed.map((type) => (
-        <KeyedGroup key={type.key} model={model} type={type} site={site} />
-      ))}
+      {site !== null
+        ? groups.keyed.map((type) => <KeyedGroup key={type.key} model={model} type={type} site={site} />)
+        : null}
+      {site === null ? (
+        <p className="content-index-hint" data-testid="content-index-sites-hint">
+          {t("content.sites.indexHint")}
+        </p>
+      ) : null}
     </nav>
   );
 }

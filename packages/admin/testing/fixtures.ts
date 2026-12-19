@@ -157,6 +157,9 @@ function node(id: string, type: string, title: string, depth: number, parent: st
   };
 }
 
+/** The events site's root page (with two sites). */
+export const eventsRoot = "0195f3b0-0000-7000-8000-0000000e0001";
+
 /** Nora has Opening hours open in a form. */
 const noraLease: Json = { locale: "en", layer: null, actor: { kind: "user", id: people.nora.id, client: null }, name: people.nora.name, since: ago(4), expiresAt: inHours(0.1) };
 /** Claude has About us open in its changeset. */
@@ -297,6 +300,10 @@ export interface LibraryOptions {
   approve?: boolean;
   /** Nothing in any list (Home's empty states). */
   empty?: boolean;
+  /** With two sites, the events site has no pages yet (Content's overview says it has no root page). */
+  eventsWithoutRoot?: boolean;
+  /** No changeset is in review (Content's overview: nothing waiting on any site). */
+  nothingInReview?: boolean;
   /** Ola's grant is limited to this page's subtree (M21-B): the tree says, per page, what he may change there. */
   limitedTo?: string;
 }
@@ -396,6 +403,11 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
         ],
       });
     if (path === `${BASE}/schema`) return ok({ hash: "h", applied: true, appliedHash: "h", manifest });
+    if (path === `${BASE}/sites/events/tree`) {
+      // The events site: its root page, What's on, and nothing under it in these stories.
+      const items = options.eventsWithoutRoot || q.get("root") ? [] : [node(eventsRoot, "landingPage", "What's on", 0, null, "published", null)];
+      return ok({ site: "events", changeset: layer, items, next: null });
+    }
     if (path === `${BASE}/sites/main/tree`) {
       const root = q.get("root");
       const level = treeLevel(root, layer);
@@ -416,7 +428,8 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
       const all = Object.values(changesetRecords);
       // changesets.list's `site`: those that touch it.
       const site = q.get("site");
-      const pick = (keep: (c: { [key: string]: Json }) => boolean) => ok({ items: all.filter((c) => keep(c) && (site === null || (c["sites"] as string[]).includes(site))), next: null });
+      const pick = (keep: (c: { [key: string]: Json }) => boolean) =>
+        ok({ items: all.filter((c) => keep(c) && (site === null || (c["sites"] as string[]).includes(site)) && !(options.nothingInReview && c["state"] === "in_review")), next: null });
       if (q.get("awaitingMyReview")) return pick((c) => c["state"] === "in_review");
       if (q.get("kind") === "agent") return pick((c) => c["kind"] === "agent" && (q.get("state") === null || c["state"] === q.get("state")));
       if (q.get("owner") === "me") return pick((c) => (c["owner"] as { id: string }).id === people.ola.id && c["state"] === q.get("state"));

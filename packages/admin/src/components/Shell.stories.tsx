@@ -3,21 +3,22 @@ import type { ReactNode } from "react";
 import { useSite } from "../app.js";
 import { ContentLayout, useContentModel, useSiteLocale } from "../pages/content/ContentLayout.js";
 import { ContentTree } from "../pages/content/ContentTree.js";
+import { SitesOverview } from "../pages/content/SitesOverview.js";
 import { Home } from "../pages/Home.js";
 import { changesets, ids, libraryHost } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { useFoldedRail } from "./frame.js";
 import { Frame } from "./Shell.js";
 
-/** The page tree as the Content section shows it, Home and News open. */
+/** The page tree as the Content section shows it, Home and News open; under All sites, the sites to choose from. */
 function TreePage() {
   const { model } = useContentModel();
-  const { site } = useSite();
+  const { site, allSites } = useSite();
   const locale = useSiteLocale();
   if (!model || site === null) return null;
   return (
     <ContentLayout>
-      <ContentTree model={model} site={site} locale={locale} search={{}} initialExpanded={[ids.home, ids.news]} />
+      {allSites ? <SitesOverview /> : <ContentTree model={model} site={site} locale={locale} search={{}} initialExpanded={[ids.home, ids.news]} />}
     </ContentLayout>
   );
 }
@@ -74,10 +75,23 @@ export const TwoSitesOneChosen: Story = {
   parameters: { fakeHost: libraryHost({ twoSites: true }), site: "main" },
 };
 
-/** Content under All sites: it is one site's, and says which. */
+/** Content under All sites: no site's tree but the sites to open, and an index of what belongs to no site. */
 export const TwoSitesContent: Story = {
   args: { path: "/content", page: "tree" },
   parameters: { fakeHost: libraryHost({ twoSites: true }) },
+};
+
+/** Content under All sites at phone width: the cards one above the other, the index folded above them. */
+export const TwoSitesContentPhone: Story = {
+  args: { path: "/content", page: "tree" },
+  globals: { viewport: { value: "mobile2", isRotated: false } },
+  parameters: { fakeHost: libraryHost({ twoSites: true }) },
+};
+
+/** Content with the events site chosen: its tree as before. */
+export const TwoSitesContentOneChosen: Story = {
+  args: { path: "/content", page: "tree" },
+  parameters: { fakeHost: libraryHost({ twoSites: true }), site: "events" },
 };
 
 /** Folded to the icon rail (a page asks for it: the entry editor's Canvas layout). */

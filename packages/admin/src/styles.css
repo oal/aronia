@@ -5627,14 +5627,122 @@ a.editor-layer:hover {
 .content-main {
   min-width: 0;
 }
-/* Under All sites, which site Content shows (13, The admin follows the chosen site). */
-.content-site-note {
+/* Under All sites, where the site's own items went (13, The admin follows the chosen site). */
+.content-index-hint {
+  padding: 0 var(--space-3);
+  max-width: 24ch;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+/* Under All sites, Content's landing page: a card per site to open (13, The admin follows the chosen site). */
+.sites-overview {
+  max-width: 1040px;
+}
+.site-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: var(--space-5);
+}
+.site-cards > li {
+  display: grid;
+}
+.site-card {
+  gap: var(--space-4);
+  padding: var(--space-5);
+}
+.site-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.site-card-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+.site-card-mark .icon {
+  width: 22px;
+  height: 22px;
+}
+.site-card-name {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.site-card-title {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.site-card-host {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.site-card-locales {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.site-card-root {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin-bottom: var(--space-4);
-  font-size: var(--text-sm);
+  min-height: 48px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.site-card-root-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
   color: var(--text-2);
+}
+.site-card-root-icon .icon {
+  width: 17px;
+  height: 17px;
+}
+.site-card-root-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  min-width: 0;
+}
+.site-card-root-title {
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+.site-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-height: 22px;
+}
+.site-card-foot {
+  margin-top: auto;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
 }
 .content-toolbar {
   display: flex;

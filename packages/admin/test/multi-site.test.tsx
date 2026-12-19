@@ -3,12 +3,17 @@
 // Changesets list and the palette's search follow the choice; lists and the review name the sites a changeset touches;
 // preview goes by each site's own address and says when a site has none; a shared entry the person's grants don't cover
 // opens read-only from sys.rights; one preview channel serves frames on different origins.
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { RouterProvider } from "@tanstack/react-router";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { PreviewChannel } from "../src/editor/preview/link.js";
 import { previewTemplateOf, siteLabel } from "../src/model/site.js";
-import { changesetHost, changesets, editorHost, ids, libraryHost, sharedAuthorHost, sharedAuthorId } from "../testing/fixtures.js";
-import { axeViolations, fakeHost, renderAt, type Call } from "./harness.js";
+import { readForm } from "../src/model/form.js";
+import { mayBeShared } from "../src/pages/content/rules.js";
+import { memoryRouter } from "../src/router.js";
+import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
+import { changesetHost, changesets, editorHost, ids, libraryHost, manifest, sharedAuthorHost, sharedAuthorId } from "../testing/fixtures.js";
+import { axeViolations, fakeHost, renderAt, servicesFor, type Call } from "./harness.js";
 
 afterEach(() => {
   cleanup();
@@ -178,5 +183,122 @@ describe("a shared entry under a site limit", () => {
     expect((notice)?.textContent).toContain("Shared across sites");
     expect(screen.queryByTestId("editor-outside-limits")).toBeNull();
     expect((await screen.findByRole("textbox", { name: /Name/ })).hasAttribute("readonly")).toBe(true);
+  });
+});
+
+describe("Content under All sites", () => {
+  const treeCalls = (calls: readonly Call[], site: string) => calls.filter((c) => url(c).pathname === `/api/authoring/v1/sites/${site}/tree`);
+
+  it("shows a card per site instead of a page tree: name, host, languages, root page and what waits for review", async () => {
+    const fake = fakeHost(libraryHost({ twoSites: true }));
+    renderAt("/admin/content", fake);
+    expect(await screen.findByRole("heading", { level: 1, name: "Choose a site" })).toBeTruthy();
+    const library = await screen.findByTestId("site-card-main");
+    const events = screen.getByTestId("site-card-events");
+    expect(within(library).getByRole("heading", { level: 2 }).textContent).toBe("Library");
+    expect(library.textContent).toContain("library.example.com");
+    expect(library.textContent).toContain("Languages: English and Norwegian Bokmål");
+    expect(await within(library).findByText("Home")).toBeTruthy();
+    expect(within(library).getByText("Root page")).toBeTruthy();
+    expect((await within(library).findByText("1 changeset waiting for review"))).toBeTruthy();
+    expect(within(events).getByRole("heading", { level: 2 }).textContent).toBe("Events");
+    expect(await within(events).findByText("What's on")).toBeTruthy();
+    expect(await within(events).findByText("Nothing waiting for review")).toBeTruthy();
+    // Cards in sites.list's order, the root read cheaply, the reviews by site and state.
+    expect(screen.getAllByTestId(/^site-card-(main|events)$/).map((c) => c.dataset["testid"])).toEqual(["site-card-main", "site-card-events"]);
+    const root = treeCalls(fake.calls, "main")[0]!;
+    expect(url(root).searchParams.get("limit")).toBe("1");
+    const reviews = listCalls(fake.calls).filter((c) => url(c).searchParams.get("state") === "in_review").map((c) => url(c).searchParams.get("site"));
+    expect(reviews).toEqual(expect.arrayContaining(["main", "events"]));
+    expect(screen.queryByTestId("content-tree")).toBeNull();
+    expect(screen.getByText(/Open sets the site switcher to that site, for the whole admin/)).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("says when a site has no root page yet, in Norwegian too", async () => {
+    renderAt("/admin/content", fakeHost(libraryHost({ twoSites: true, eventsWithoutRoot: true })), { browserLanguages: ["nb-NO"] });
+    expect(await screen.findByRole("heading", { level: 1, name: "Velg et nettsted" })).toBeTruthy();
+    const events = await screen.findByTestId("site-card-events");
+    expect(within(events).getByRole("heading", { level: 2 }).textContent).toBe("Arrangementer");
+    expect(await within(events).findByText("Ingen rotside ennå")).toBeTruthy();
+    expect(within(events).getByRole("button", { name: "Åpne Arrangementer" })).toBeTruthy();
+  });
+
+  it("opens a site for the whole admin: the switcher follows and the site's page tree shows", async () => {
+    const fake = fakeHost(libraryHost({ twoSites: true }));
+    renderAt("/admin/content", fake);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Events" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Page tree" })).toBeTruthy();
+    expect(sessionStorage.getItem("aronia:site")).toBe("events");
+    expect((await screen.findAllByTestId("site-switcher"))[0]?.textContent).toContain("Events");
+    await waitFor(() => expect(treeCalls(fake.calls, "events").some((c) => url(c).searchParams.get("limit") !== "1")).toBe(true));
+    expect(screen.queryByTestId("sites-overview")).toBeNull();
+  });
+
+  it("keeps only what belongs to no site in the index, and says where the rest went", async () => {
+    renderAt("/admin/content", fakeHost(libraryHost({ twoSites: true })));
+    const index = await screen.findByRole("navigation", { name: "Content" });
+    await within(index).findByRole("link", { name: "Author" });
+    const links = within(index).getAllByRole("link").map((l) => l.textContent);
+    expect(links).toEqual(["Sites", "Article", "Author", "Tag", "Image"]);
+    expect(within(index).queryByRole("link", { name: "Page tree" })).toBeNull();
+    expect(within(index).queryByText("Landing page")).toBeNull();
+    expect(within(index).queryByText("Site settings")).toBeNull();
+    expect(within(index).queryByText("Menu")).toBeNull();
+    expect(within(index).getByTestId("content-index-sites-hint").textContent).toBe("Pages, menus and site settings show once you open a site.");
+    expect(within(index).getByRole("link", { name: "Sites" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("decides what may be shared as the core does: not a page, singleton or redirect, and not limited to sites", () => {
+    const model = readForm(manifest, "en");
+    const shared = [...model.types.values()].filter(mayBeShared).map((t) => t.key).sort();
+    expect(shared).toEqual(["article", "author", "image", "tag"]);
+    const redirect = readForm({ types: [{ key: "redirect", kind: "entry", redirects: true, fields: [] }, { key: "guide", kind: "entry", allowedSites: ["docs"], fields: [] }] }, "en");
+    expect([...redirect.types.values()].filter(mayBeShared)).toEqual([]);
+  });
+
+  it("sends a link to a site's own type to the sites to choose from, and lists a shared type with every site's entries", async () => {
+    sessionStorage.setItem("aronia:site", "*");
+    const fake = fakeHost(libraryHost({ twoSites: true }));
+    const router = memoryRouter("/admin/content/types/landingPage");
+    render(
+      <FakeAdmin services={servicesFor(fake)} queries={testQueryClient()}>
+        <RouterProvider router={router} />
+      </FakeAdmin>,
+    );
+    expect(await screen.findByRole("heading", { level: 1, name: "Choose a site" })).toBeTruthy();
+    await waitFor(() => expect(router.state.location.pathname).toBe("/content"));
+    await router.navigate({ to: "/content/types/$type", params: { type: "author" }, search: {} });
+    expect(await screen.findByRole("heading", { level: 1, name: "Author" })).toBeTruthy();
+    const find = fake.calls.filter((c) => url(c).pathname === "/api/authoring/v1/entries" && url(c).searchParams.getAll("type").includes("author"));
+    expect(find.length).toBeGreaterThan(0);
+    expect(find.every((c) => url(c).searchParams.get("site") === null)).toBe(true);
+  });
+
+  it("opens an entry's editor under All sites: the entry knows its site", async () => {
+    sessionStorage.setItem("aronia:site", "*");
+    renderAt(`/admin/entries/${ids.gardenTalk}?locale=en`, fakeHost(editorHost({ site: "events" })), { previewUrl: PREVIEW });
+    expect(await screen.findByTestId("editor-no-preview")).toBeTruthy();
+    expect(screen.queryByTestId("sites-overview")).toBeNull();
+    expect(((await screen.findAllByTestId("site-switcher"))[0])?.textContent).toContain("All sites");
+  });
+
+  it("changes nothing with a site chosen: the tree, the site's types, settings and menus", async () => {
+    sessionStorage.setItem("aronia:site", "main");
+    renderAt("/admin/content", fakeHost(libraryHost({ twoSites: true })));
+    expect(await screen.findByRole("heading", { level: 1, name: "Page tree" })).toBeTruthy();
+    const index = screen.getByRole("navigation", { name: "Content" });
+    expect(within(index).getByRole("link", { name: "Page tree" })).toBeTruthy();
+    expect(await within(index).findByRole("link", { name: "Landing page" })).toBeTruthy();
+    expect(within(index).getByText("Site settings")).toBeTruthy();
+    expect(await within(index).findByTestId("keyed-menu")).toBeTruthy();
+    expect(screen.queryByTestId("sites-overview")).toBeNull();
+    expect(screen.queryByTestId("content-index-sites-hint")).toBeNull();
+  });
+
+  it("changes nothing for someone with one site: no overview", async () => {
+    renderAt("/admin/content", fakeHost(libraryHost()));
+    expect(await screen.findByRole("heading", { level: 1, name: "Page tree" })).toBeTruthy();
+    expect(screen.queryByTestId("sites-overview")).toBeNull();
   });
 });
