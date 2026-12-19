@@ -3,7 +3,7 @@
 // regions (`aronia:outline`), the page says where it is when the person scrolls it (`aronia:scroll`), and the admin moves
 // the other frame there (`aronia:scrollTo`). An admin that doesn't send an outline gets exactly what it got before.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PREVIEW_FEATURES, anchorsAt, fingerprint, lineTarget, mountPreviewOverlay, readOutline, readScrollTo, stegaEncode, type PlacedRegion, type PreviewSession, type ScrollAnchor } from "../src/index.js";
+import { PREVIEW_FEATURES, STATIC_FEATURES, anchorsAt, fingerprint, lineTarget, mountPreviewOverlay, readOutline, readScrollTo, stegaEncode, type PlacedRegion, type PreviewSession, type ScrollAnchor } from "../src/index.js";
 
 const ADMIN = "https://cms.example.com";
 const session: PreviewSession = { kind: "preview", site: "main", changesets: [], shared: false, published: true, expiresAt: null, adminOrigin: ADMIN };
@@ -69,6 +69,30 @@ function page(extra = "") {
   unmount = mountPreviewOverlay({ session });
   return by;
 }
+
+describe("a static frame (a picture of the page, M24)", () => {
+  afterEach(() => {
+    sessionStorage.clear();
+    window.name = "";
+  });
+
+  it("draws nothing and says once that it is there, naming compare and static, to the admin the host confirmed", () => {
+    sessionStorage.setItem("aronia:preview", JSON.stringify({ slot: "SlotA1234b", secure: true, locale: null, static: true }));
+    document.body.innerHTML = `<h1 data-aronia="a1:en:title">Title</h1>`;
+    unmount = mountPreviewOverlay({ session });
+    expect(posted).toEqual([{ type: "aronia:ready", version: 2, path: "/", features: ["compare", "static"] }]);
+    expect(STATIC_FEATURES).toEqual(["compare", "static"]);
+    expect(document.getElementById("aronia-regions")).toBeNull();
+    // Nothing else: a message from the admin gets no answer.
+    send({ type: "aronia:highlight", entry: "a1" });
+    expect(posted).toHaveLength(1);
+    unmount();
+    // Without an admin origin the host confirms, it says nothing.
+    posted = [];
+    unmount = mountPreviewOverlay({ session: { ...session, adminOrigin: null } });
+    expect(posted).toEqual([]);
+  });
+});
 
 describe("comparing two frames (M24)", () => {
   it("names compare among the features, and says nothing of scrolling to an admin that sent no outline", () => {

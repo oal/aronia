@@ -1,10 +1,11 @@
 // Pictures of pages on the changeset's page (M24-C, docs/spec/13-admin.md#comparing-on-the-pages-m24): static frames (no
 // stream, no overlay), loaded only on screen and at most three pairs at once, each pair a link to the compare route.
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeAdmin, fakeHost, servicesFor, testQueryClient, type Handler } from "../testing/fakeHost.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
-import { PagePictures, PictureBudget, PictureBudgetProvider } from "../src/pages/changeset/PagePictures.js";
+import { PagePictures, PictureBudget, PictureBudgetProvider, PicturesNote } from "../src/pages/changeset/PagePictures.js";
+import { PREVIEW_SUPPORT, supportKey } from "../src/editor/preview/support.js";
 
 const PREVIEW = "https://www.example.com/__aronia/preview?path=/#token={token}";
 const CHANGESET = "0195f3b0-0000-7000-8000-00000000c001";
@@ -27,10 +28,15 @@ class OnScreen {
   }
 }
 
-beforeEach(() => vi.stubGlobal("IntersectionObserver", OnScreen));
+beforeEach(() => {
+  vi.stubGlobal("IntersectionObserver", OnScreen);
+  // The site's overlay is known to keep frames apart; `the probe` below starts from nothing known.
+  PREVIEW_SUPPORT.set(supportKey(PREVIEW, "main"), "compares");
+});
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  PREVIEW_SUPPORT.clear();
 });
 
 describe("PictureBudget", () => {
@@ -58,6 +64,7 @@ describe("the pictures", () => {
       <FakeAdmin services={servicesFor(host, { previewUrl: PREVIEW })} queries={testQueryClient()}>
         <StoryRouter path={`/changesets/${CHANGESET}`}>
           <PictureBudgetProvider>
+            <PicturesNote />
             {Array.from({ length: count }, (_, i) => (
               <PagePictures key={i} changeset={CHANGESET} entry={`e${i}`} title={`Entry ${i}`} published place={{ site: "main", locale: "en", before: `/before-${i}`, after: i === 0 ? null : `/after-${i}` }} />
             ))}
@@ -74,15 +81,16 @@ describe("the pictures", () => {
     const before = container.querySelector('[data-testid="page-picture-before"]') as HTMLIFrameElement;
     expect(before.src).toContain("static=1");
     expect(before.src).toContain("token=arp_before");
-    expect(before.src).toMatch(/slot=[A-Za-z0-9]+pb(&|$)/);
-    expect(before.src).not.toContain("admin=");
+    expect(before.src).toMatch(/slot=[A-Za-z0-9]{12}b(&|$)/);
+    // The admin's origin, so its overlay says once that it is there (and whether it keeps frames apart).
+    expect(before.src).toContain(`admin=${encodeURIComponent(window.location.origin)}`);
     expect(new URL(before.src).searchParams.get("path")).toBe("/before-0");
     // The first entry has no page after it: that side says so, without a frame.
     expect(container.querySelectorAll('[data-testid="page-picture-after"]')).toHaveLength(2);
     expect(screen.getAllByText("No page here")).toHaveLength(1);
     const after = container.querySelector('[data-testid="page-picture-after"]') as HTMLIFrameElement;
     expect(after.src).toContain("token=arp_after");
-    expect(after.src).toMatch(/slot=[A-Za-z0-9]+pa(&|$)/);
+    expect(after.src).toMatch(/slot=[A-Za-z0-9]{12}a(&|$)/);
     // The pair opens the compare route at its entry.
     const link = screen.getByRole("link", { name: /^Compare Entry 1 on its page, \/after-1 Before/ });
     expect(link.getAttribute("href")).toBe(`/admin/changesets/${CHANGESET}/compare?entry=e1`);
@@ -100,5 +108,37 @@ describe("the pictures", () => {
       </FakeAdmin>,
     );
     expect(container.querySelector('[data-testid="page-pictures"]')).toBeNull();
+  });
+
+  describe("the probe", () => {
+    beforeEach(() => PREVIEW_SUPPORT.clear());
+    const frames = (container: HTMLElement) => [...container.querySelectorAll<HTMLIFrameElement>("iframe.page-picture-frame")];
+    /** The site's overlay in a frame says it is ready, with these features. */
+    function say(frame: HTMLIFrameElement, features: string[]) {
+      const site = { postMessage: vi.fn() };
+      Object.defineProperty(frame, "contentWindow", { configurable: true, get: () => site });
+      act(() => void window.dispatchEvent(new MessageEvent("message", { data: { type: "aronia:ready", version: 2, path: "/", features }, origin: "https://www.example.com", source: site as unknown as Window })));
+    }
+
+    it("loads one frame of the site until its overlay says it keeps frames apart, then the rest", async () => {
+      const { container } = show(3);
+      await waitFor(() => expect(frames(container)).toHaveLength(1));
+      const probe = frames(container)[0]!;
+      expect(probe.dataset["testid"]).toBe("page-picture-before");
+      expect(new URL(probe.src).searchParams.get("path")).toBe("/before-0");
+      say(probe, ["compare", "static"]);
+      // Three pairs, the first without a page after it.
+      await waitFor(() => expect(frames(container)).toHaveLength(5));
+      expect(screen.queryByTestId("pictures-older")).toBeNull();
+    });
+
+    it("gives the pictures up for a note where the overlay is older", async () => {
+      const { container } = show(3);
+      await waitFor(() => expect(frames(container)).toHaveLength(1));
+      say(frames(container)[0]!, ["stega", "patch", "edit", "point"]);
+      expect(await screen.findByTestId("pictures-older")).toBeTruthy();
+      expect(frames(container)).toHaveLength(0);
+      expect(container.querySelector('[data-testid="page-pictures"]')).toBeNull();
+    });
   });
 });

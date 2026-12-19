@@ -22,7 +22,7 @@ import { ChangesetEntries } from "./changeset/ChangesetEntries.js";
 import { fullScreenSearch } from "../editor/preview/fullScreen.js";
 import { changesetPreviewPage, entriesWithPages } from "../editor/preview/changesetPage.js";
 import { isTakenDown, publishedPlace, useChangesetComparison, type ComparedEntry } from "./compare/published.js";
-import { PagePictures, PictureBudgetProvider } from "./changeset/PagePictures.js";
+import { PagePictures, PictureBudgetProvider, PicturesNote } from "./changeset/PagePictures.js";
 
 /** How often the page reads the changeset again. */
 const REFRESH_MS = 30_000;
@@ -261,6 +261,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
                   </p>
                 ) : null}
               </div>
+              <PicturesNote />
               {published ? (
                 comparison.error ? (
                   <ProblemNotice error={comparison.error} />

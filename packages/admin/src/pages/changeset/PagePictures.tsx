@@ -2,8 +2,11 @@
 // docs/spec/13-admin.md#comparing-on-the-pages-m24): two frames loaded static (`static=1`: no stream, no overlay; 07's
 // "Pictures of pages"), drawn at the compare route's desktop width and scaled down, the whole pair a link to the compare
 // route at the entry. They load only while on screen, and at most `PICTURES_LIVE` pairs at once (`PictureBudget`): over
-// HTTP/1.1 a browser allows a host six connections, shared by every admin tab. An entry without a page on either side, or a
-// page that can't be previewed, shows nothing. Holds no rule: the addresses and what each token reads are the core's.
+// HTTP/1.1 a browser allows a host six connections, shared by every admin tab. Until a frame of the site said its overlay
+// keeps frames apart (`compare` in its `aronia:ready`; a static frame says so once), only one frame of the site loads: an
+// older overlay keeps one slot state per tab, so two frames would read one slot. For an older one the pictures give way to
+// a note (`PicturesNote`). An entry without a page on either side, or a page that can't be previewed, shows nothing.
+// Holds no rule: the addresses and what each token reads are the core's.
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
@@ -11,8 +14,10 @@ import { useApp, useSite } from "../../app.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { entryPlaces } from "../../editor/preview/changesetPage.js";
 import { usePreviewToken, type PreviewTokenKind } from "../../editor/preview/frame.js";
-import { TAB_SLOT, previewLink } from "../../editor/preview/link.js";
+import { TAB_SLOT, previewLink, previewOrigin, readPreviewMessage } from "../../editor/preview/link.js";
+import { PREVIEW_SUPPORT, supportKey, usePreviewSupport } from "../../editor/preview/support.js";
 import { Icon } from "../../components/icons.js";
+import { Notice } from "../../components/ui.js";
 
 /** How many pairs of pictures are live at once (the rest wait as placeholders until they are scrolled to). */
 export const PICTURES_LIVE = 3;
@@ -24,6 +29,7 @@ export const PICTURES_LIVE = 3;
 export class PictureBudget {
   private readonly shown = new Map<string, Element>();
   private readonly listeners = new Set<() => void>();
+  private readonly keys = new Map<string, string>();
   private current: ReadonlySet<string> = new Set();
 
   constructor(readonly limit: number = PICTURES_LIVE) {}
@@ -31,6 +37,29 @@ export class PictureBudget {
   /** The pairs that may load now. */
   get live(): ReadonlySet<string> {
     return this.current;
+  }
+
+  /** The sites (as `supportKey`s) the pairs show pages of. */
+  get sites(): ReadonlySet<string> {
+    return new Set(this.keys.values());
+  }
+
+  /** The pair that finds out whether a site's overlay keeps frames apart: the first that may load of those on it. */
+  probe(key: string): string | null {
+    for (const id of this.current) if (this.keys.get(id) === key) return id;
+    return null;
+  }
+
+  /** A pair shows pages of a site (`key`), or no longer does (null). */
+  site(id: string, key: string | null): void {
+    if ((this.keys.get(id) ?? null) === key) return;
+    if (key === null) this.keys.delete(id);
+    else this.keys.set(id, key);
+    this.notify();
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) listener();
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -44,9 +73,9 @@ export class PictureBudget {
     else this.shown.set(id, element);
     const ordered = [...this.shown.entries()].sort(([, a], [, b]) => (a === b ? 0 : a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
     const next = new Set(ordered.slice(0, this.limit).map(([key]) => key));
-    if (next.size === this.current.size && [...next].every((key) => this.current.has(key))) return;
+    if (next.size === this.current.size && [...ordered.slice(0, this.limit)].every(([key], i) => [...this.current][i] === key)) return;
     this.current = next;
-    for (const listener of this.listeners) listener();
+    this.notify();
   }
 }
 
@@ -56,6 +85,28 @@ const Budget = createContext<PictureBudget | null>(null);
 export function PictureBudgetProvider({ children, limit = PICTURES_LIVE }: { children: React.ReactNode; limit?: number }) {
   const budget = useMemo(() => new PictureBudget(limit), [limit]);
   return <Budget.Provider value={budget}>{children}</Budget.Provider>;
+}
+
+/** The pairs' sites, read again whenever a pair names one. */
+function useSites(budget: PictureBudget | null): string {
+  return useSyncExternalStore(budget?.subscribe ?? noSubscribe, () => (budget === null ? "" : [...budget.sites].sort().join("\t")));
+}
+
+/**
+ * In place of the pictures, once a site's overlay said it is older (it keeps one slot state per tab, so pictures side by
+ * side would read one slot): a note that the site's preview package should be updated. Inside the budget's provider.
+ */
+export function PicturesNote() {
+  const { t } = useI18n();
+  const budget = useContext(Budget);
+  const sites = useSites(budget);
+  const older = useSyncExternalStore(PREVIEW_SUPPORT.subscribe, () => sites.length > 0 && sites.split("\t").some((key) => PREVIEW_SUPPORT.get(key) === "older"));
+  if (!older) return null;
+  return (
+    <Notice tone="info" testId="pictures-older">
+      <p>{t("pictures.older")}</p>
+    </Notice>
+  );
 }
 
 /** Whether this pair may load: it is on screen and among the first of those that are. */
@@ -78,6 +129,17 @@ function useLive(id: string, element: React.RefObject<Element | null>): boolean 
 }
 
 const noSubscribe = () => () => {};
+
+/** Whether this pair is the one that finds out about its site's overlay (see `PictureBudget.probe`). */
+function useProbe(id: string, key: string | null): boolean {
+  const budget = useContext(Budget);
+  useEffect(() => {
+    if (budget === null) return;
+    budget.site(id, key);
+    return () => budget.site(id, null);
+  }, [budget, id, key]);
+  return useSyncExternalStore(budget?.subscribe ?? noSubscribe, () => (budget === null || key === null ? true : budget.probe(key) === id));
+}
 
 /** Where an entry's first page is, before and after (null on a side without it). */
 export interface PicturePlace {
@@ -106,7 +168,7 @@ export interface PagePicturesProps {
  */
 export function PagePictures({ changeset, entry, title, published, place, created = false, takenDown = false }: PagePicturesProps) {
   const { t } = useI18n();
-  const { api } = useApp();
+  const { api, config } = useApp();
   const box = useRef<HTMLDivElement>(null);
   const live = useLive(entry, box);
   const read = useQuery({
@@ -117,16 +179,24 @@ export function PagePictures({ changeset, entry, title, published, place, create
     queryFn: () => entryPlaces(api, changeset, entry, null, takenDown, created),
   });
   const at = place !== undefined ? place : (read.data ?? null);
-  // Known to have no page on either side: nothing at all.
+  const key = at !== null && config.previewUrl ? supportKey(config.previewUrl, at.site) : null;
+  const support = usePreviewSupport(key);
+  const probe = useProbe(entry, key);
+  // Known to have no page on either side: nothing at all. A site whose overlay is older: the note says why there are none.
   if ((place !== undefined || read.isSuccess) && (at === null || (at.before === null && at.after === null))) return null;
+  if (support === "older") return null;
+  // Until the site's overlay said it keeps frames apart, only the probe's first side with a page loads.
+  const probing = support === undefined;
+  const firstSide = at?.before !== null ? "before" : "after";
+  const loads = (side: "before" | "after") => live && (!probing || (probe && side === firstSide));
   const sides = published ? { before: t("compare.published.before"), after: t("compare.published.after") } : { before: t("compare.before"), after: t("compare.after") };
   return (
     <div className="page-pictures" ref={box} data-testid="page-pictures" data-live={live ? "true" : undefined}>
       <Link to="/changesets/$id/compare" params={{ id: changeset }} search={{ entry }} className="page-pictures-link">
         <span className="visually-hidden">{t("pictures.open", { title, path: at?.after ?? at?.before ?? "/" })}</span>
-        <Picture side="before" label={sides.before} live={live} place={at} changeset={changeset} kind={published ? "before" : "published"} empty={created ? t("pictures.new") : t("pictures.none")} />
+        <Picture side="before" label={sides.before} live={loads("before")} place={at} changeset={changeset} kind={published ? "before" : "published"} empty={created ? t("pictures.new") : t("pictures.none")} />
         <Icon name="chevronRight" />
-        <Picture side="after" label={sides.after} live={live} place={at} changeset={changeset} kind={published ? "after" : "layer"} empty={takenDown ? t("pictures.down") : t("pictures.none")} />
+        <Picture side="after" label={sides.after} live={loads("after")} place={at} changeset={changeset} kind={published ? "after" : "layer"} empty={takenDown ? t("pictures.down") : t("pictures.none")} />
       </Link>
     </div>
   );
@@ -148,7 +218,11 @@ function Picture({ side, label, live, place, changeset, kind, empty }: { side: "
   );
 }
 
-/** One static frame: the token of its kind (shared with the compare route's), the tab's slot with `pb` or `pa`. */
+/**
+ * One static frame: the token of its kind (shared with the compare route's), the tab's slot with `b` or `a`, as the compare
+ * route's (the two are never on screen at once in a tab), and the admin's origin, so its overlay says once that it is there
+ * and whether it keeps frames apart (an older one ignores `static` and says it as the pane's does).
+ */
 function PictureFrame({ site, locale, path, changeset, kind, side, label }: { site: string; locale: string | null; path: string; changeset: string; kind: PreviewTokenKind; side: "before" | "after"; label: string }) {
   const { t } = useI18n();
   const { config } = useApp();
@@ -157,11 +231,24 @@ function PictureFrame({ site, locale, path, changeset, kind, side, label }: { si
   const tabSlot = useSyncExternalStore(TAB_SLOT.subscribe, () => TAB_SLOT.settled);
   const linkLocale = sites.find((s) => s.id === site)?.urlStrategy === "hostPerLocale" ? locale : null;
   const secret = token.data?.secret ?? null;
-  const src = config.previewUrl && secret && tabSlot !== null ? previewLink(config.previewUrl, secret, path, null, `${tabSlot}p${side === "before" ? "b" : "a"}`, linkLocale, { static: true }) : null;
+  const template = config.previewUrl ?? null;
+  const src = template && secret && tabSlot !== null ? previewLink(template, secret, path, window.location.origin, `${tabSlot}${side === "before" ? "b" : "a"}`, linkLocale, { static: true }) : null;
+  const frame = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    const origin = template ? previewOrigin(template) : null;
+    if (template === null || origin === null) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== origin || frame.current === null || event.source !== frame.current.contentWindow) return;
+      const message = readPreviewMessage(event.data);
+      if (message?.kind === "ready") PREVIEW_SUPPORT.set(supportKey(template, site), message.features.includes("compare") ? "compares" : "older");
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [template, site]);
   if (src === null) return <span className="page-picture-wait" aria-hidden="true" />;
   return (
     <span className="page-picture-window">
-      <iframe className="page-picture-frame" src={src} title={t("pictures.frame", { side: label, path })} tabIndex={-1} aria-hidden="true" loading="lazy" referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms" data-testid={`page-picture-${side}`} />
+      <iframe ref={frame} className="page-picture-frame" src={src} title={t("pictures.frame", { side: label, path })} tabIndex={-1} aria-hidden="true" loading="lazy" referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms" data-testid={`page-picture-${side}`} />
     </span>
   );
 }

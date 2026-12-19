@@ -124,12 +124,16 @@ The author checking their own work before publishing uses the same page.
    changeset; anything else is a new `conflict`/`changesetNotPublished` in `ReasonCatalog`, beside `changesetNotOpen`).
    `GET /api/query/v1/preview` (`src/Aronia.AspNetCore/QueryEndpoints.cs`) answers the same fields, and `PreviewSession`
    (`packages/preview/src/server.ts`) gains them as optional; older adapters ignore them.
-7. **Two frames in one tab need two slots, and a frame's slot state of its own.** The slots are the tab's slot plus `-a` and `-b`,
+7. **Two frames in one tab need two slots, and a frame's slot state of its own.** The slots are the tab's slot plus `a` and `b`,
    and `usePreviewToken` (`packages/admin/src/editor/preview/frame.ts`) keys its tokens by kind. That isn't enough: two frames of one
    site in one tab share the site's `sessionStorage`, so in the spike frame A took frame B's slot. The bootstrap
    (`bootstrapScript` in `packages/preview/src/server.ts`) also writes its slot state to `window.name` (prefixed; one per frame, kept
    across navigation), and `readSlotState` (`slot.ts`) reads that first. Proven on one site, across sites with partitioned cookies
    (CHIPS), and with third-party cookies blocked. The selector cookie stays last writer wins, only for loads that name no slot.
+   *After review:* a site on an older package keeps its slot state in `sessionStorage` only, so the admin loads a second frame of
+   a site only once a first said `compare` (a static frame says it once too), shows an older one a side at a time and the
+   pictures not at all, with a note to update; and since a tab now uses three slots (the pictures reuse `a` and `b`), the cap on
+   slots per site went from eight to sixteen (about 2.2 KB of `Cookie` header; 07 says why).
 8. **The protocol gains one additive feature, `compare`**, named in `aronia:ready`'s `features` (`PREVIEW_FEATURES` in
    `packages/preview/src/bridge.ts`), as M23's `open` was:
    - admin to page: `{ type: "aronia:outline", version, entries: [{ entry, paths? }], style: "solid" | "dashed", labels }`. The
@@ -207,7 +211,7 @@ Each ends with a verifier whose findings go into the next.
   screenshot; the docs. *As built (M24-C)*: all of it. Decided while building it: blocks are paired only between matched ones, at
   the same place, of one type and attributes, keeping a third of their words; lists, quotes and tables stay whole; the limits are
   cells of the comparison table after the common start and end (`DIFF_LIMITS`). The pictures share the compare route's tokens and
-  use the tab's slot with `pb`/`pa`. In a published compare the entries not selected are still outlined whole (their changed
+  use the compare route's slots, the tab's with `b`/`a` (after review; they were `pb`/`pa`). In a published compare the entries not selected are still outlined whole (their changed
   paths would take an `entries.diff` per part), and the open compare stays on `changesets.get`/`changesets.diff`, which its
   decision needs anyway.
 

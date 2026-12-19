@@ -1,7 +1,8 @@
 // Comparing a changeset on its pages (M24-A2, docs/spec/13-admin.md#comparing-on-the-pages-m24) on the fake host:
 // `/admin/changesets/{id}/compare` with two frames (Before on a published-only token, After on the changeset's, each on a
 // slot of its own), outlines of the changed regions, scrolling relayed from one frame to the other (and not while Scroll
-// together is off), the fallback for an overlay that doesn't compare, flip mode below 1100 px with F, the rail's
+// together is off), an older overlay shown one side at a time with the selected entry highlighted, After loaded only once
+// Before's overlay said it compares, flip mode below 1100 px with F, the rail's
 // Reviewed ticks bound to each entry's fingerprint, the entry's pages, Approve from the bar, and the ways in.
 import { RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -9,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeHost, servicesFor, type Call, type Json } from "./harness.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { memoryRouter } from "../src/router.js";
+import { PREVIEW_SUPPORT, supportKey } from "../src/editor/preview/support.js";
 import { changesets, compareHost, ids, type CompareOptions } from "../testing/fixtures.js";
 import { entryFingerprint, forgetReviewed, readReviewed, writeReviewed } from "../src/pages/compare/reviewed.js";
 import { readCompareSearch, compareHref } from "../src/pages/compare/search.js";
@@ -23,9 +25,15 @@ function viewport(width: number, height = 900) {
   (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height });
 }
 
-beforeEach(() => viewport(1440));
+// The site's overlay is known to compare (its first frame said so), so both frames load at once; `the site's preview package`
+// below starts from nothing known.
+beforeEach(() => {
+  viewport(1440);
+  PREVIEW_SUPPORT.set(supportKey(PREVIEW, "main"), "compares");
+});
 afterEach(() => {
   cleanup();
+  PREVIEW_SUPPORT.clear();
   sessionStorage.clear();
   localStorage.clear();
 });
@@ -148,20 +156,6 @@ describe("the compare route", () => {
     expect(reveals(before)).toHaveLength(2);
   });
 
-  it("highlights the selected entry where the overlay doesn't compare, and says the frames don't scroll together", async () => {
-    open(at());
-    const before = await frameOf("before");
-    const after = await frameOf("after");
-    fromSite(before, ready("/garden-talk-in-april", ["stega", "patch"]));
-    fromSite(after, ready("/garden-talk-in-april"));
-    await waitFor(() => expect(sent(before, "aronia:highlight").at(-1)).toEqual({ type: "aronia:highlight", version: 2, entry: ids.gardenTalk }));
-    expect(sent(before, "aronia:outline")).toEqual([]);
-    expect(await screen.findByTestId("compare-unsynced")).toBeTruthy();
-    expect(screen.getByRole("checkbox", { name: "Scroll together" }).hasAttribute("disabled")).toBe(true);
-    fromSite(after, scroll);
-    expect(sent(before, "aronia:scrollTo")).toEqual([]);
-  });
-
   it("flips below 1100 px: one frame shown, the other kept, and F toggles them", async () => {
     viewport(900);
     open(at());
@@ -260,6 +254,49 @@ describe("the compare route", () => {
     await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `/api/authoring/v1/changesets/${CS}/approve`)).toBe(true));
     const call = fake.calls.find((c) => pathOf(c) === `/api/authoring/v1/changesets/${CS}/approve`)!;
     expect(call.body).toEqual({ contentHash: "c0ffee", comment: "Checked on the pages" });
+  });
+});
+
+describe("the site's preview package", () => {
+  beforeEach(() => PREVIEW_SUPPORT.clear());
+  const loaded = (side: "before" | "after") => within(screen.getByTestId(`compare-frame-${side}`)).queryByTestId("preview-frame");
+
+  it("loads After only once Before's overlay said it compares, and then both side by side", async () => {
+    open(at());
+    const before = await frameOf("before");
+    // An older overlay keeps one slot state per tab: until Before says, After waits.
+    expect(await screen.findByTestId("compare-waiting-after")).toBeTruthy();
+    expect(loaded("after")).toBeNull();
+    fromSite(before, ready("/garden-talk-in-april"));
+    const after = await frameOf("after");
+    expect(new URL(after.src).hash).toMatch(/slot=[A-Za-z0-9]{12}a(&|$)/);
+    expect(screen.getByTestId("compare").dataset["flip"]).toBeUndefined();
+    expect(screen.queryByTestId("compare-older")).toBeNull();
+  });
+
+  it("shows an older overlay one side at a time, each loaded alone, and says to update the site's packages", async () => {
+    open(at());
+    const before = await frameOf("before");
+    fromSite(before, ready("/garden-talk-in-april", ["stega", "patch", "edit"]));
+    expect(await screen.findByTestId("compare-older")).toBeTruthy();
+    const main = screen.getByTestId("compare");
+    await waitFor(() => expect(main.dataset["flip"]).toBe("true"));
+    // No Side by side to choose; After is shown, and loaded alone.
+    expect(screen.queryByTestId("compare-sides")).toBeNull();
+    const after = await frameOf("after");
+    await waitFor(() => expect(loaded("before")).toBeNull());
+    fromSite(after, ready("/garden-talk-in-april", ["stega", "patch", "edit"]));
+    await waitFor(() => expect(sent(after, "aronia:highlight").at(-1)).toEqual({ type: "aronia:highlight", version: 2, entry: ids.gardenTalk }));
+    // Flipping to Before loads it, and After goes.
+    fireEvent.keyDown(window, { key: "f" });
+    expect(await frameOf("before")).toBeTruthy();
+    await waitFor(() => expect(loaded("after")).toBeNull());
+  });
+
+  it("loads After alone first where Before has no page", async () => {
+    open(at(`?entry=${ids.springHours}`));
+    expect(await screen.findByTestId("compare-placeholder-before")).toBeTruthy();
+    expect(await frameOf("after")).toBeTruthy();
   });
 });
 

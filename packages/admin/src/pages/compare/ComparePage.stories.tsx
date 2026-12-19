@@ -67,5 +67,8 @@ export const PublishedMoved: Story = { args: { id: changesets.published, search:
 /** An entry whose replaced version isn't in this database: Before shows it as published now, with a note. */
 export const PublishedBeforeMissing: Story = { args: { id: changesets.published, search: { entry: ids.contact } }, parameters: { fakeHost: publishedCompareHost() } };
 
+/** A site on an older preview package: the sides one at a time, each loaded alone, and a note to update its packages. */
+export const OlderPackage: Story = { parameters: { previewSupport: "older" } };
+
 /** A host without a preview site: nothing to compare. */
 export const NoPreview: Story = { parameters: { previewSite: false } };

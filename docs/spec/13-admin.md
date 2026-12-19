@@ -1503,7 +1503,11 @@ phone's screen (below 760 px) and at Desktop's elsewhere; choosing either writes
 
 - **The frames** are the full screen's (`usePreviewFrame`, `PreviewStage`, `useDeviceFit`), one `PreviewChannel` each. Before
   reads with a published-only token and After with the changeset's (`usePreviewToken` keys tokens by kind), each on the tab's slot
-  with a letter after it (`a`, `b`), so the two frames of one site keep their own sessions. Desktop draws them at 1024 px
+  with a letter after it (`a`, `b`), so the two frames of one site keep their own sessions. Until a frame of the site said its
+  overlay compares (`aronia:ready` naming `compare`; `editor/preview/support.ts` keeps what any frame of the site said for the
+  page's life), only Before loads (After where Before has no page), and After waits; an overlay that doesn't compare (an older
+  package, which keeps one slot state per tab, so two frames would read one slot) is shown in flip mode, the side shown loaded
+  alone, with a note that the site's Aronia packages should be updated to see the sides side by side. Desktop draws them at 1024 px
   (`COMPARE_DESKTOP_PIXELS`, narrower than the editor's 1280, so two frames side by side are scaled less and their text stays
   legible) and Phone at 390, scaled to fit. A side where the page doesn't exist shows a placeholder: a page the changeset creates has no Before, one
   it deletes or unpublishes no After. A page the changeset moves opens at each side's own address.
@@ -1514,8 +1518,8 @@ phone's screen (below 760 px) and at Desktop's elsewhere; choosing either writes
   the other as `aronia:scrollTo` (`scroll.ts`) while **Scroll together** is on: the overlay keeps the content both pages share at
   the same height, holding while the other frame is in content only it has. Picking an entry or a page in the rail (and the first
   page) brings the entry's first outlined region into view in both frames, once each frame shows the page asked for (an author's
-  card far down an article, say). A frame whose overlay doesn't compare gets `aronia:highlight` of the selected entry, and the bar says
-  the frames don't scroll together (Scroll together is then off). A page the person goes to inside a frame is shown in both, and a
+  card far down an article, say). A frame whose overlay doesn't compare gets `aronia:highlight` of the selected entry (and, as above,
+  the sides show one at a time). A page the person goes to inside a frame is shown in both, and a
   region of another of the changeset's entries clicked there selects it.
 - **Flip mode** below 1100 px, or chosen beside **Side by side**: one frame in the place of both, with **Live now** and **With this
   changeset** (F toggles them, not while typing). The other frame stays loaded under it and scrolls along, so flipping keeps the
@@ -1598,8 +1602,11 @@ phone's screen (below 760 px) and at Desktop's elsewhere; choosing either writes
 - **Pictures of pages** (`pages/changeset/PagePictures.tsx`): each entry on a changeset's page that the person can compare gets its
   first page before and after (an open changeset's from `entryPlaces` once on screen, a published one's from `changesets.compare`),
   as frames loaded with `static=1` (no stream, no overlay; [07](07-frontend.md#comparing-two-frames-m24)) at the compare route's
-  desktop width, scaled to 240 by 150 px (136 by 96 on a phone), on the tab's slot with `pb` and `pa` and the same tokens as the
-  compare route. `PictureBudget` lets a pair load only while it is on screen (an IntersectionObserver) and only the first three on
+  desktop width, scaled to 240 by 150 px (136 by 96 on a phone), on the tab's slot with `b` and `a` (the compare route's; the two
+  are never on screen at once in a tab, so a tab uses three slots at most) and the same tokens as the compare route. Their links
+  name the admin's origin, so a static frame says once that it is there; until a frame of the site said `compare`, only the
+  first pair's first frame loads (`PictureBudget.probe`), and for an older overlay the pictures give way to a note above the
+  list (`PicturesNote`). `PictureBudget` lets a pair load only while it is on screen (an IntersectionObserver) and only the first three on
   screen at once, in the page's order; the others are placeholders until scrolled to. A side without a page says so ("A new page",
   "Taken down", "No page here"); an entry without a page on either side shows nothing. The pair is one link to the compare route at
   its entry.

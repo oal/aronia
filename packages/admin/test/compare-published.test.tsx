@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeHost, servicesFor, type Call } from "./harness.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { memoryRouter } from "../src/router.js";
+import { PREVIEW_SUPPORT, supportKey } from "../src/editor/preview/support.js";
 import { changesets, ids, publishedComparison, publishedCompareHost, type PublishedCompareOptions } from "../testing/fixtures.js";
 import { publishedFingerprint, publishedPlace, type ComparedEntry } from "../src/pages/compare/published.js";
 import { OUTDATED_PROBE_MS } from "../src/editor/preview/frame.js";
@@ -23,9 +24,15 @@ function viewport(width: number, height = 900) {
   (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height });
 }
 
-beforeEach(() => viewport(1440));
+// The site's overlay is known to compare (its first frame said so), so both frames load at once; `the site's preview package`
+// below starts from nothing known.
+beforeEach(() => {
+  viewport(1440);
+  PREVIEW_SUPPORT.set(supportKey(PREVIEW, "main"), "compares");
+});
 afterEach(() => {
   cleanup();
+  PREVIEW_SUPPORT.clear();
   sessionStorage.clear();
   localStorage.clear();
 });

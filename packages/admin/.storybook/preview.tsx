@@ -4,12 +4,14 @@
 // Authoring API gives its answers as `parameters.fakeHost` (a Handler, as the tests write them; testing/fixtures.ts has
 // the library's), and one that works in a changeset names it as `parameters.workingIn` (the tab's choice, which the
 // admin reads from sessionStorage when it starts). `parameters.previewSite: true` gives the editor a preview route: the
-// static sample page under public/preview-site. `parameters.assistant` is `aronia-config`'s assistant (the host has it on).
+// static sample page under public/preview-site, whose overlay is taken to compare (it says nothing itself), or with
+// `parameters.previewSupport: "older"` to be an older one. `parameters.assistant` is `aronia-config`'s assistant (the host has it on).
 import type { Decorator, Preview } from "@storybook/react-vite";
 import { useState, type ReactNode } from "react";
 import { isUiLanguage, type UiLanguage } from "../src/i18n/i18n.js";
 import { FakeAdmin, fakeHost, servicesFor, testQueryClient, type Handler } from "../testing/fakeHost.js";
 import type { AssistantConfig } from "../src/assistant/wire.js";
+import { PREVIEW_SUPPORT, supportKey, type FrameSupport } from "../src/editor/preview/support.js";
 import "../src/styles.css";
 import "./preview.css";
 
@@ -31,6 +33,7 @@ function StoryAdmin({
   handler,
   workingIn,
   previewUrl,
+  previewSupport,
   assistant,
   children,
 }: {
@@ -38,10 +41,14 @@ function StoryAdmin({
   handler: Handler;
   workingIn: string | null;
   previewUrl: string | null;
+  previewSupport: FrameSupport;
   assistant: AssistantConfig | null;
   children: ReactNode;
 }) {
   const [admin] = useState(() => {
+    // The sample page says nothing of its overlay: what it would say is the story's.
+    PREVIEW_SUPPORT.clear();
+    if (previewUrl !== null) PREVIEW_SUPPORT.set(supportKey(previewUrl, "main"), previewSupport);
     try {
       if (workingIn) sessionStorage.setItem(WORKING_KEY, workingIn);
       else sessionStorage.removeItem(WORKING_KEY);
@@ -72,8 +79,9 @@ const withAdmin: Decorator = (Story, context) => {
   const workingIn = typeof context.parameters["workingIn"] === "string" ? context.parameters["workingIn"] : null;
   const previewUrl = context.parameters["previewSite"] === true ? previewSiteUrl() : null;
   const assistant = (context.parameters["assistant"] as AssistantConfig | undefined) ?? null;
+  const previewSupport: FrameSupport = context.parameters["previewSupport"] === "older" ? "older" : "compares";
   return (
-    <StoryAdmin key={`${language}|${context.id}`} language={language} handler={handler} workingIn={workingIn} previewUrl={previewUrl} assistant={assistant}>
+    <StoryAdmin key={`${language}|${context.id}`} language={language} handler={handler} workingIn={workingIn} previewUrl={previewUrl} previewSupport={previewSupport} assistant={assistant}>
       <Story />
     </StoryAdmin>
   );

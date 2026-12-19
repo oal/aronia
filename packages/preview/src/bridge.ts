@@ -178,6 +178,12 @@ const PRESSES = ["pointerdown", "mousedown", "pointerup", "mouseup"] as const;
  */
 export const PREVIEW_FEATURES: readonly string[] = ["stega", "patch", "edit", "point", "open", "compare"];
 
+/**
+ * What a static frame (a picture of the page, M24) says in its one `aronia:ready`: that it is static, and that it keeps its
+ * slot state apart from the tab's other frames (`compare`), so the admin may load more pictures of the site at once.
+ */
+export const STATIC_FEATURES: readonly string[] = ["compare", "static"];
+
 /** The person's own gestures in a frame, after which its scrolling is theirs for a moment (M24). */
 const GESTURES = ["wheel", "touchstart", "touchmove", "keydown", "pointerdown"] as const;
 
@@ -366,8 +372,16 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   // layer; the selector cookie, pointed at it on load and on every interaction, covers a load nothing could name.
   const slot = claimPreviewSlot(doc);
   const uninstall = installSlotTransport(doc);
-  // A static frame (a picture of the page, M24): its requests still name its slot, and nothing else is drawn or said.
-  if (isStatic(doc)) return uninstall;
+  // A static frame (a picture of the page, M24): its requests still name its slot, nothing is drawn, and it says only that
+  // it is there (once, to an admin origin the host confirms), so the admin knows the site keeps its frames apart.
+  if (isStatic(doc)) {
+    const at = options.adminOrigin !== undefined ? options.adminOrigin : (options.session.adminOrigin ?? null);
+    if (win.parent !== win && typeof at === "string" && at.length > 0) {
+      const ready: ReadyMessage = { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: withoutSlotParam(win.location.pathname + win.location.search), features: [...STATIC_FEATURES] };
+      win.parent.postMessage(ready, at);
+    }
+    return uninstall;
+  }
   const claim = () => void claimPreviewSlot(doc);
   const style = doc.createElement("style");
   style.textContent = OVERLAY_STYLE;

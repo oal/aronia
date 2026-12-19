@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { Handler } from "../../../testing/fakeHost.js";
 import { ago, changesets, inHours } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
-import { PagePictures, PictureBudgetProvider, type PicturePlace } from "./PagePictures.js";
+import { PagePictures, PictureBudgetProvider, PicturesNote, type PicturePlace } from "./PagePictures.js";
 
 const ENTRY = "0195f3b0-0000-7000-8000-00000000e001";
 
@@ -22,6 +22,7 @@ function Pictures({ place, published = true, created = false, count = 1 }: { pla
   return (
     <StoryRouter path={`/changesets/${changesets.april}`}>
       <PictureBudgetProvider>
+        <PicturesNote />
         {Array.from({ length: count }, (_, i) => (
           <PagePictures key={i} changeset={changesets.april} entry={`${ENTRY.slice(0, -1)}${i}`} title="Garden talk in April" published={published} place={place} created={created} />
         ))}
@@ -50,3 +51,5 @@ export const BeforeAndAfter: Story = {};
 export const NewPage: Story = { args: { place: { site: "main", locale: "en", before: null, after: "/garden-talk-in-april" }, created: true } };
 /** Six entries: the first three on screen load, the others wait until they are scrolled to. */
 export const ManyEntries: Story = { args: { count: 6 } };
+/** A site on an older preview package: a note in place of the pictures (two frames of it in one tab would read one slot). */
+export const OlderPackage: Story = { args: { count: 2 }, parameters: { previewSupport: "older" } };

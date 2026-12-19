@@ -1658,18 +1658,27 @@ this names `compare` in `aronia:ready`'s `features`, and without it each side se
   that entry's first outlined region (else its first region) into view instead, its top 15 % down the viewport, and stays put on a
   page without one: the admin's way to show what a pick in its rail is about.
 - **Without `compare`** the admin posts `aronia:highlight` of the selected entry to that frame and doesn't sync its scrolling.
-- **Two sessions in one tab.** Each frame has a slot of its own, the tab's slot with `-a` or `-b` after it, so the two frames'
+- **Two sessions in one tab.** Each frame has a slot of its own, the tab's slot with `a` or `b` after it, so the two frames'
   cookies never overwrite each other ([The admin preview pane](#the-admin-preview-pane)). Two frames of one site in one tab also
   share the site's `sessionStorage`, so the bootstrap writes its slot state to the frame's `window.name` too, as `aronia:preview=`
   and the state's JSON (it is per frame and kept across navigation), and reading the slot state looks there first. A frame whose
   name the site or its embedder set (without the prefix) keeps it, and reads `sessionStorage` as before. The selector cookie stays
-  last writer wins, for loads that name no slot.
+  last writer wins, for loads that name no slot. An overlay that predates this keeps its slot state in `sessionStorage` only, so
+  whichever of two frames of a site bootstrapped last would decide the slot both read (the stream, the fetches' header, reloads
+  and navigations): Before would show After after the first edit or click. So the admin loads a second frame of a site only once
+  a first said `aronia:ready` naming `compare` (`editor/preview/support.ts`, which any frame of the site teaches, the pane's
+  included, for the page's life); for an overlay that doesn't, it shows one frame of the site at a time, and says the site's
+  packages should be updated.
 - **Pictures of pages.** The changeset page's small before and after pictures (M24-C) are frames loaded with `static=1` in the
   preview link's fragment (`previewLink`'s `static` option). The bootstrap keeps it in the frame's slot state; the bridge then opens
-  no stream, and the overlay draws nothing and says nothing, while the frame's requests still name its slot. They are loaded lazily,
+  no stream, and the overlay draws nothing, while the frame's requests still name its slot. It says one thing: an
+  `aronia:ready` naming `compare` and `static` (`STATIC_FEATURES`), once, to an admin origin the host confirms (the pictures' links
+  name the admin's origin, as the pane's do), so the admin knows the site keeps its frames apart. They are loaded lazily,
   only while on screen and at most three pairs live (the admin's `PictureBudget`): each live frame holds the preview stream open, and over HTTP/1.1 a browser allows six connections
-  a host, shared by every admin tab, so a seventh frame's requests stall. An overlay that predates the flag ignores it, and that
-  frame is live.
+  a host, shared by every admin tab, so a seventh frame's requests stall. They use the compare route's slots (the tab's with `b`
+  and `a`): the two are never on screen at once in a tab. An overlay that predates the flag ignores it, and that frame is live and
+  keeps one slot state per tab, so until a frame of the site said `compare` only the first pair's first frame loads; for an older
+  overlay the pictures give way to a note that the site's packages should be updated.
 - **What the frames read.** An open changeset's before frame previews what is published only, with a token made with `published:
   true`; its after frame previews the changeset as the pane does. A published changeset's frames each read a version overlay
   (`versions: { changeset, side }`, [06](06-api.md#comparing-a-changeset-m24), since M24-B1); both read as previews do, so members-only

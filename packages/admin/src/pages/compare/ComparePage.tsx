@@ -4,7 +4,9 @@
 // at a time (flip), scrolling together on the changed regions, which are outlined in both. The rail lists the changeset's
 // entries with the reviewer's own ticks (Reviewed, or Looked at for a published one) and the selected entry's pages; the
 // drawer shows its field changes; the bar decides (Approve…, Reject…), or says when and by whom it was published. The
-// address is its state (`search.ts`). The shell leaves it bare. Holds no rule: the core decides every call.
+// address is its state (`search.ts`). The shell leaves it bare. A site's second frame loads only once its first said its
+// overlay compares; an older overlay is shown one side at a time (`editor/preview/support.ts`). Holds no rule: the core
+// decides every call.
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -20,6 +22,7 @@ import { actorName, changesetTitle, reviewActions } from "../../model/review.js"
 import { usesByEntry } from "../../model/uses.js";
 import { useMediaQuery } from "../../editor/preview/layout.js";
 import { entryPlaces } from "../../editor/preview/changesetPage.js";
+import { supportKey, usePreviewSupport } from "../../editor/preview/support.js";
 import { PreviewChannel, previewOrigin, samePath, sitePath, type FocusRequest, type OutlineSet, type ScrollPosition } from "../../editor/preview/link.js";
 import { EntryChanges, comparable } from "../ChangesetReview.js";
 import { useChangesetDecision, useChangesetDiff } from "../changeset/decision.js";
@@ -313,8 +316,15 @@ function Compare({ id, search, template, origin, changeset, published }: { id: s
   const phone = useMediaQuery(PHONE_QUERY);
   const short = useMediaQuery(SHORT_QUERY);
   const [flipChosen, setFlipChosen] = useState(false);
-  const flip = narrow || flipChosen;
+  // Whether the site's overlay keeps two frames apart (07, "Two sessions in one tab"): an older one keeps one slot state
+  // per tab, so its two frames would read one slot. Until a frame said so, only one loads; for an older one, flip mode with
+  // the side shown loaded alone.
+  const support = usePreviewSupport(site === null ? null : supportKey(template, site));
+  const older = support === "older";
+  const flip = narrow || flipChosen || older;
   const [side, setSide] = useState<CompareSide>("after");
+  const first: CompareSide = chosen !== null && chosen.before === null ? "after" : "before";
+  const live = (at: CompareSide) => support === "compares" || (support === undefined ? at === first : at === side);
   const device: CompareDevice = search.device ?? (phone ? "phone" : "desktop");
   const [outlined, setOutlined] = useState(true);
   const [together, setTogether] = useState(true);
@@ -462,8 +472,8 @@ function Compare({ id, search, template, origin, changeset, published }: { id: s
     const common = { template, site, changeset: id, linkLocale, device, fallback: selectedId, reveal, onScroll, onShowing, onFocus, onStatus, versions: published !== null };
     frames = (
       <div className="compare-frames" data-flip={flip ? "true" : undefined} data-device={device}>
-        <CompareFrame {...common} side="before" label={labels.before} channel={before} path={chosen.before} placeholder={placeholderBefore} hidden={flip && side !== "before"} outline={outlines?.before ?? null} />
-        <CompareFrame {...common} side="after" label={labels.after} channel={after} path={chosen.after} placeholder={placeholderAfter} hidden={flip && side !== "after"} outline={outlines?.after ?? null} />
+        <CompareFrame {...common} side="before" label={labels.before} channel={before} path={chosen.before} placeholder={placeholderBefore} hidden={flip && side !== "before"} live={live("before")} outline={outlines?.before ?? null} />
+        <CompareFrame {...common} side="after" label={labels.after} channel={after} path={chosen.after} placeholder={placeholderAfter} hidden={flip && side !== "after"} live={live("after")} outline={outlines?.after ?? null} />
       </div>
     );
   }
@@ -515,7 +525,7 @@ function Compare({ id, search, template, origin, changeset, published }: { id: s
           {phone ? <ComparePicker entries={entries} selected={selectedId} onSelect={onSelect} reviewed={reviewed} wording={wording} pages={railPages} current={chosen?.key ?? null} onPage={onPage} /> : null}
           <CompareToolbar
             flip={flip}
-            canSideBySide={!narrow}
+            canSideBySide={!narrow && !older}
             onFlip={setFlipChosen}
             side={side}
             onSide={setSide}
@@ -526,6 +536,7 @@ function Compare({ id, search, template, origin, changeset, published }: { id: s
             together={together}
             onTogether={setTogether}
             unsynced={unsynced}
+            older={older}
             labels={labels}
           />
           {selected?.compared ? <CompareNotes entry={selected.compared} moved={moved} /> : null}

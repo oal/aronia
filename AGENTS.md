@@ -98,8 +98,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (`pages/compare`): two preview frames, before and after, scrolled together with the changed regions outlined, a rail of the
   changeset's entries with Reviewed ticks kept in the browser, the field changes in a drawer, and Approve from the bar. The overlay's
   side is the `compare` feature (additive, version 2 stays: `aronia:outline`, `aronia:scrollTo`, `aronia:scroll`, sent only when
-  the frame named it; the admin's end in `editor/preview/link.ts`) and `static=1` frames that open no stream (the changeset page's
-  pictures, `pages/changeset/PagePictures.tsx`, at most three pairs live). An open changeset is compared with what is published; a
+  the frame named it; the admin's end in `editor/preview/link.ts`) and `static=1` frames that open no stream and say only one
+  `aronia:ready` (the changeset page's pictures, `pages/changeset/PagePictures.tsx`, at most three pairs live). An older overlay
+  keeps one slot state per tab, so the admin loads a second frame of a site only once one said `compare`
+  (`editor/preview/support.ts`; older: one side at a time, and no pictures). An open changeset is compared with what is published; a
   published one as a **version overlay**: its entries at the versions it replaced or published, stored once per changeset and side
   and read like a preview layer (`PreviewSession.versions`). The overlay is written only by `preview.createToken`
   (`VersionOverlayBuilder`); reads never build one, and `previews.pruneOverlays` (`VersionOverlayPruneJob`) removes those no token

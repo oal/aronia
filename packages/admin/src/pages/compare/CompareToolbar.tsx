@@ -1,6 +1,7 @@
 // The compare route's controls (M24, docs/spec/13-admin.md#comparing-on-the-pages-m24): side by side or flip (flip only
 // below about 1100 px), Before or After in flip mode (F toggles it), Desktop or Phone, Outline changes, Scroll together,
-// and a line on what the frames don't show. Holds no rule.
+// and a line on what the frames don't show (or that the site's preview package is older, so the sides show one at a time).
+// Holds no rule.
 import { ToggleButton, ToggleButtonGroup, type Key } from "react-aria-components";
 import { CheckboxField } from "../../components/ui.js";
 import { Icon } from "../../components/icons.js";
@@ -24,6 +25,8 @@ export interface CompareToolbarProps {
   onTogether: (together: boolean) => void;
   /** A frame's overlay doesn't compare (an older package): its scrolling isn't synced. */
   unsynced: boolean;
+  /** The site's overlay is older: the sides show one at a time, and the note says to update it. */
+  older?: boolean;
   /** What each side is called (an open changeset's, or a published one's). */
   labels?: { before: string; after: string };
 }
@@ -34,7 +37,7 @@ function only<T extends string>(keys: Set<Key> | "all", fallback: T): T {
   return (first as T | undefined) ?? fallback;
 }
 
-export function CompareToolbar({ flip, canSideBySide, onFlip, side, onSide, device, onDevice, outline, onOutline, together, onTogether, unsynced, labels }: CompareToolbarProps) {
+export function CompareToolbar({ flip, canSideBySide, onFlip, side, onSide, device, onDevice, outline, onOutline, together, onTogether, unsynced, older = false, labels }: CompareToolbarProps) {
   const { t } = useI18n();
   const named = labels ?? { before: t("compare.before"), after: t("compare.after") };
   return (
@@ -81,7 +84,12 @@ export function CompareToolbar({ flip, canSideBySide, onFlip, side, onSide, devi
         {t("compare.together")}
       </CheckboxField>
 
-      {unsynced ? (
+      {older ? (
+        <p className="compare-unsynced" role="status" data-testid="compare-older">
+          <Icon name="info" />
+          {t("compare.older")}
+        </p>
+      ) : unsynced ? (
         <p className="compare-unsynced" role="status" data-testid="compare-unsynced">
           <Icon name="info" />
           {t("compare.unsynced")}

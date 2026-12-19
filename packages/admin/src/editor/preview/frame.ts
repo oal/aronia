@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useApp } from "../../app.js";
 import type { PreviewPlace } from "../../api.js";
+import { PREVIEW_SUPPORT, supportKey } from "./support.js";
 import { DEVICE_PIXELS, TAB_SLOT, previewLink, readPreviewMessage, samePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate, type ScrollPosition } from "./link.js";
 
 const DEVICE_KEY = "aronia:preview-device";
@@ -221,8 +222,8 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
 
   // The fields the page may edit: sent when they change (the channel sends only what changed, and again after a load).
   useEffect(() => channel.fields(fields), [channel, fields]);
-  const where = useRef({ site, secret, linkLocale });
-  where.current = { site, secret, linkLocale };
+  const where = useRef({ site, secret, linkLocale, template });
+  where.current = { site, secret, linkLocale, template };
   const showingRef = useRef<string | null>(null);
   const follows = useRef(0);
   useEffect(() => {
@@ -247,6 +248,9 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
         showingRef.current = message.path;
         setShowing(message.path);
         setReady(true);
+        // Whether the site's overlay keeps two frames of a tab apart: the compare route and the pictures load a second
+        // frame of the site only once one said so.
+        PREVIEW_SUPPORT.set(supportKey(where.current.template, where.current.site), message.features.includes("compare") ? "compares" : "older");
         // Pointing that the new page's overlay can't take ends there, and the pointer hears it.
         if (channel.ready(message.features)) onPointRef.current?.(null);
         onPageLoadRef.current?.();
