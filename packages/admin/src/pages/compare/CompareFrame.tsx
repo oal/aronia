@@ -1,0 +1,131 @@
+// One of the compare route's two frames (M24, docs/spec/13-admin.md#comparing-on-the-pages-m24): Before (what is published
+// now, a published-only token) or After (the changeset's stack), each on a slot of its own (the tab's slot and a letter),
+// drawn at the chosen width and scaled to fit, with the page's address above it. The frame's overlay outlines the
+// changeset's changed regions (`aronia:outline`: after solid, before dashed) and says where the person scrolled it; an
+// overlay that doesn't compare (an older package) highlights the selected entry instead. A side where the page doesn't
+// exist shows a placeholder saying why. Holds no rule.
+import { useEffect } from "react";
+import { useI18n } from "../../i18n/i18n.js";
+import { EmptyState } from "../../components/ui.js";
+import { ProblemNotice } from "../../components/Problem.js";
+import { PreviewStage } from "../../editor/preview/PreviewPane.js";
+import { DEVICE_PIXELS, type FocusRequest, type OutlineSet, type PreviewChannel, type ScrollPosition } from "../../editor/preview/link.js";
+import { useDeviceFit, usePreviewFrame } from "../../editor/preview/frame.js";
+import type { CompareDevice } from "./search.js";
+import type { CompareSide } from "./scroll.js";
+
+/** What a frame says of itself: whether its page is shown, and whether its overlay compares. */
+export interface FrameStatus {
+  ready: boolean;
+  compares: boolean;
+}
+
+export interface CompareFrameProps {
+  side: CompareSide;
+  channel: PreviewChannel;
+  template: string;
+  site: string;
+  changeset: string;
+  linkLocale: string | null;
+  /** The page this side shows; null when it doesn't exist on this side (`placeholder` says why). */
+  path: string | null;
+  placeholder: { title: string; text: string } | null;
+  device: CompareDevice;
+  /** Flip mode's other side: kept loaded (and scrolled along) under the one shown. */
+  hidden: boolean;
+  /** The changed regions to outline, or null for none. */
+  outline: OutlineSet | null;
+  /** The entry to highlight where the overlay doesn't compare. */
+  fallback: string | null;
+  onScroll: (side: CompareSide, position: ScrollPosition) => void;
+  onShowing: (side: CompareSide, path: string, own: boolean) => void;
+  onFocus: (focus: FocusRequest) => void;
+  onStatus: (side: CompareSide, status: FrameStatus | null) => void;
+}
+
+export function CompareFrame(props: CompareFrameProps) {
+  const { t } = useI18n();
+  const { side, path, placeholder, hidden, onStatus } = props;
+  const label = side === "before" ? t("compare.before") : t("compare.after");
+  // A side with no page says nothing of scrolling.
+  useEffect(() => {
+    if (path === null) onStatus(side, null);
+  }, [path, side, onStatus]);
+  return (
+    <section className={`compare-frame compare-frame-${side}`} data-side={side} data-hidden={hidden ? "true" : undefined} aria-label={label} aria-hidden={hidden ? true : undefined} data-testid={`compare-frame-${side}`}>
+      <header className="compare-frame-head">
+        <span className="compare-frame-label">
+          <span className="compare-frame-swatch" aria-hidden="true" />
+          {label}
+        </span>
+        <span className="compare-frame-path" data-testid={`compare-path-${side}`}>
+          {path ?? "—"}
+        </span>
+      </header>
+      {path === null ? (
+        <div className="compare-placeholder" data-testid={`compare-placeholder-${side}`}>
+          <EmptyState icon="preview" title={placeholder?.title ?? t("compare.placeholder.none")}>
+            {placeholder ? <p>{placeholder.text}</p> : null}
+          </EmptyState>
+        </div>
+      ) : (
+        <LiveFrame {...props} path={path} label={label} />
+      )}
+    </section>
+  );
+}
+
+function LiveFrame({ side, channel, template, site, changeset, linkLocale, path, device, outline, fallback, onScroll, onShowing, onFocus, onStatus, label }: CompareFrameProps & { path: string; label: string }) {
+  const { t } = useI18n();
+  const frame = usePreviewFrame({
+    channel,
+    template,
+    site,
+    changeset,
+    linkLocale,
+    start: path,
+    published: side === "before",
+    slotSuffix: side === "before" ? "b" : "a",
+    onFocus,
+    onShowing: (shown, own) => onShowing(side, shown, own),
+    onScroll: (position) => onScroll(side, position),
+  });
+  const fit = useDeviceFit(DEVICE_PIXELS[device], frame.src);
+  // Outlines go to an overlay that compares (the channel sends them again after each load).
+  useEffect(() => {
+    channel.outline(outline);
+  }, [channel, outline]);
+  useEffect(() => () => void channel.outline(null), [channel]);
+  const compares = frame.ready && channel.has("compare");
+  useEffect(() => {
+    onStatus(side, { ready: frame.ready, compares });
+  }, [side, frame.ready, compares, onStatus]);
+  useEffect(() => () => onStatus(side, null), [side, onStatus]);
+  // An older overlay: the selected entry highlighted, as the editor's pane does.
+  useEffect(() => {
+    if (!frame.ready || compares) return;
+    channel.highlight({ entry: fallback });
+  }, [channel, frame.ready, compares, fallback]);
+
+  if (frame.token.isError) {
+    return (
+      <div className="preview-state compare-state">
+        <ProblemNotice error={frame.token.error} />
+      </div>
+    );
+  }
+  if (!frame.src) return <p className="preview-state compare-state muted">{t("preview.loading")}</p>;
+  return (
+    <PreviewStage
+      className={`preview-stage compare-stage preview-stage-${device}`}
+      fit={fit}
+      device={device}
+      src={frame.src}
+      nonce={frame.nonce}
+      frameRef={frame.frameRef}
+      title={t("compare.frameTitle", { side: label, path })}
+      ready={frame.ready}
+      showing={frame.showing}
+    />
+  );
+}

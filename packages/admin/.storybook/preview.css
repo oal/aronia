@@ -210,3 +210,8 @@ body {
   font-size: 0.85rem;
   text-transform: uppercase;
 }
+
+/* The compare route's rail at its width beside the frames. */
+.compare-story-rail {
+  width: 288px;
+}

@@ -30,11 +30,14 @@ function sectionOf(pathname: string) {
  * changeset frame, global search and the assistant's button; the page itself in `main`; the assistant's panel docked on
  * the right when it is open (docs/spec/13-admin.md#the-assistant-m22).
  */
+/** The routes drawn without the admin's frame. */
+const BARE_ROUTES: ReadonlySet<string> = new Set(["/preview", "/changesets/$id/compare"]);
+
 export function Shell() {
-  // The full-screen preview (M22-A) draws nothing of the admin's frame: the site and its bar only.
+  // The full-screen preview (M22-A) and the compare route (M24) draw nothing of the admin's frame: the site and their bars only.
   // By the route drawn, not the address: as the person leaves, the address is the next page's while the preview is still
   // drawn, and putting the shell around it then would mount it a second time.
-  const bare = useRouterState({ select: (s) => s.matches.at(-1)?.routeId === "/preview" });
+  const bare = useRouterState({ select: (s) => BARE_ROUTES.has(s.matches.at(-1)?.routeId ?? "") });
   if (bare) return <Outlet />;
   return (
     <Frame>

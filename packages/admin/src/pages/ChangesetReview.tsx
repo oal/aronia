@@ -1,11 +1,10 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { Link } from "@tanstack/react-router";
 import { mayRun, useAccess, useApp } from "../app.js";
-import { describeProblem, errorText, explainReserved, type ProblemView } from "../api.js";
+import { describeProblem, errorText, explainReserved } from "../api.js";
 import { FieldChanges, type Titles } from "../components/FieldDiff.js";
 import { useReferenceTitles } from "../components/useTitles.js";
 import { Icon } from "../components/icons.js";
@@ -16,9 +15,9 @@ import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { changeKey, groupChanges } from "../model/diff.js";
 import { readForm, typeLabel, type FormModel } from "../model/form.js";
 import { actorName, actorWithClient, authorText, changesetOffers, changesetTitle, methodLabel, reviewActions, stepLabel, type Review } from "../model/review.js";
-import { refreshAfterChange } from "../components/refresh.js";
 import { namesLabel, whoLabel } from "../model/visibility.js";
 import { ChangesetManage } from "./changeset/ChangesetActions.js";
+import { useChangesetDecision, useChangesetDiff, type EntryDiff } from "./changeset/decision.js";
 import { ChangesetEntries } from "./changeset/ChangesetEntries.js";
 import { fullScreenSearch } from "../editor/preview/fullScreen.js";
 import { changesetPreviewPage, entriesWithPages } from "../editor/preview/changesetPage.js";
@@ -26,110 +25,12 @@ import { changesetPreviewPage, entriesWithPages } from "../editor/preview/change
 /** How often the page reads the changeset again. */
 const REFRESH_MS = 30_000;
 
-type Diff = AuthoringResult<"changesets.diff">;
-type EntryDiff = Diff["entries"][number];
-
-/** How many entries each changesets.diff call reads: the page loads them all, page after page, before Approve is offered. */
-export const DIFF_PAGE_SIZE = 200;
-
-/**
- * The diff's pages read so far, as one: every entry, the review and state as the last page had them, and whether the
- * whole changeset is loaded, from one content hash (pages read across an edit don't make a whole).
- */
-interface LoadedDiff {
-  contentHash: string;
-  state: Diff["state"];
-  review: Diff["review"];
-  entries: EntryDiff[];
-  total: number;
-  complete: boolean;
-  consistent: boolean;
-}
-
-function mergePages(pages: readonly Diff[]): LoadedDiff | undefined {
-  const last = pages[pages.length - 1];
-  if (!last) return undefined;
-  const consistent = pages.every((p) => p.contentHash === last.contentHash);
-  return {
-    contentHash: last.contentHash,
-    state: last.state,
-    review: last.review,
-    entries: pages.flatMap((p) => p.entries),
-    total: last.total,
-    complete: consistent && (last.next ?? null) === null,
-    consistent,
-  };
-}
-
-/**
- * What a person asked to approve before the host sent them to step up: kept in this tab's sessionStorage (never in the
- * URL), with a random nonce that is the only thing the return URL carries. Coming back, the page approves only when
- * the URL's nonce is this tab's, for this changeset, recent, and the content is still the hash the person reviewed; a
- * link with a nonce this browser never made does nothing.
- */
-export interface ApproveIntent {
-  changeset: string;
-  contentHash: string;
-  nonce: string;
-  comment: string;
-  at: number;
-}
-
-const INTENT_KEY = "aronia:approve-intent";
-
-/** How long an intent stays good: the step-up page's own window is minutes. */
-export const INTENT_LIFETIME_MS = 15 * 60_000;
-
-function newNonce(): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-/** Stores the intent (replacing any earlier one) and returns it. */
-export function saveIntent(changeset: string, contentHash: string, comment: string, now: number = Date.now()): ApproveIntent {
-  const intent: ApproveIntent = { changeset, contentHash, nonce: newNonce(), comment, at: now };
-  try {
-    sessionStorage.setItem(INTENT_KEY, JSON.stringify(intent));
-  } catch {
-    // Storage may be unavailable (a private window): coming back, the person approves again by hand.
-  }
-  return intent;
-}
-
-/**
- * The stored intent the return URL's nonce names, for this changeset and still recent; it is cleared either way, so a
- * nonce acts at most once.
- */
-export function takeIntent(changeset: string, nonce: string, now: number = Date.now()): ApproveIntent | null {
-  let stored: unknown = null;
-  try {
-    const text = sessionStorage.getItem(INTENT_KEY);
-    sessionStorage.removeItem(INTENT_KEY);
-    stored = text ? JSON.parse(text) : null;
-  } catch {
-    return null;
-  }
-  if (typeof stored !== "object" || stored === null) return null;
-  const o = stored as Record<string, unknown>;
-  if (o["nonce"] !== nonce || o["changeset"] !== changeset || typeof o["contentHash"] !== "string" || typeof o["at"] !== "number") return null;
-  if (now - o["at"] > INTENT_LIFETIME_MS || o["at"] > now + 60_000) return null;
-  return { changeset, nonce, contentHash: o["contentHash"], comment: typeof o["comment"] === "string" ? o["comment"] : "", at: o["at"] };
-}
-
-/** The step-up page the problem names, coming back to this page with `?resume=<nonce>` (and nothing else of the intent). */
-export function stepUpWithResume(stepUp: string, nonce: string, origin: string): string {
-  const url = new URL(stepUp, origin);
-  const back = url.searchParams.get("return") ?? "/admin/";
-  const [path] = back.split("?");
-  url.searchParams.set("return", `${path}?resume=${encodeURIComponent(nonce)}`);
-  return url.pathname + url.search;
-}
+export { DIFF_PAGE_SIZE, INTENT_LIFETIME_MS, saveIntent, stepUpWithResume, takeIntent, type ApproveIntent } from "./changeset/decision.js";
 
 export function ChangesetReview({ id, resume }: { id: string; resume: string | null }) {
   const i18n = useI18n();
   const { t } = i18n;
-  const { api, config, navigate: go } = useApp();
+  const { api, config } = useApp();
   const access = useAccess();
   const kindLabel = useKindLabel();
   const client = useQueryClient();
@@ -144,27 +45,19 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
     refetchOnWindowFocus: "always",
   });
   // Every page of the diff, one after another: a reviewer approves the whole changeset, so all of it is shown first.
-  const pages = useInfiniteQuery({
-    queryKey: ["changeset", id, "diff"],
-    queryFn: ({ pageParam }) => api.call("changesets.diff", { changeset: id, limit: DIFF_PAGE_SIZE, ...(pageParam === null ? {} : { cursor: pageParam }) }),
-    initialPageParam: null as string | null,
-    getNextPageParam: (page) => page.next ?? null,
-  });
-  const loaded = useMemo(() => mergePages(pages.data?.pages ?? []), [pages.data]);
-  useEffect(() => {
-    if (pages.isError || pages.isFetching || !loaded) return;
-    if (!loaded.consistent) {
-      // It changed between two pages: read it again from the start.
-      void pages.refetch();
-    } else if (pages.hasNextPage) {
-      void pages.fetchNextPage();
-    }
-  }, [pages, loaded]);
-  const diff = { data: loaded?.complete ? loaded : undefined, isFetching: pages.isFetching };
+  const { pages, loaded, complete } = useChangesetDiff(id);
+  const diff = { data: complete, isFetching: pages.isFetching };
   // The changeset's content changed (an edit, an entry added or removed, an agent's write): the diff and the validation
   // are read again for it, and the approval state comes with them.
   // Only a change of the hash changesets.get reports counts (not a difference from the diff's, which may be newer).
-  const [done, setDone] = useState<string | null>(null);
+  const decision = useChangesetDecision({
+    id,
+    view: diff.data,
+    fetching: diff.isFetching,
+    resume,
+    onResumed: () => void navigate({ to: "/changesets/$id", params: { id }, search: {}, replace: true }),
+  });
+  const { comment, setComment, rejectComment, setRejectComment, problem, setProblem, done, setDone, reviewedHash, approve, reject } = decision;
   const currentHash = changeset.data?.contentHash;
   const seenHash = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -184,85 +77,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
   const changedValues = useMemo(() => (loaded?.entries ?? []).flatMap((entry) => entry.parts.flatMap((part) => part.changes.flatMap((change) => [change.before, change.after]))), [loaded]);
   const titles = useReferenceTitles(changedValues);
 
-  const [comment, setComment] = useState("");
   const [rejecting, setRejecting] = useState(false);
-  const [rejectComment, setRejectComment] = useState("");
-  const [problem, setProblem] = useState<ProblemView | null>(null);
-
-  // The content the person opened: Approve sends this hash, never a newer one they haven't looked at. If a refetch
-  // brings other content, the page says so and Approve waits until they confirm they reviewed it as it is now.
-  const [reviewedHash, setReviewedHash] = useState<string | null>(null);
-  useEffect(() => {
-    if (reviewedHash === null && diff.data && resume === null) setReviewedHash(diff.data.contentHash);
-  }, [reviewedHash, diff.data, resume]);
-
-  const refresh = () => refreshAfterChange(client, id);
-
-  const approve = useMutation({
-    mutationFn: ({ contentHash, note }: { contentHash: string; note: string }) =>
-      api.call("changesets.approve", { changeset: id, contentHash, ...(note ? { comment: note } : {}) }),
-    onSuccess: async () => {
-      setProblem(null);
-      setDone(t("review.approvedDone"));
-      await refresh();
-    },
-    onError: async (error, { contentHash, note }) => {
-      const view = describeProblem(error, i18n);
-      if (isAroniaError(error, "refused") && error.reason === "stepUpRequired" && view.stepUp) {
-        // Confirm it's you, then come back here: this tab remembers what to approve; the URL carries only a nonce.
-        const intent = saveIntent(id, contentHash, note);
-        go(stepUpWithResume(view.stepUp, intent.nonce, window.location.origin));
-        return;
-      }
-      setDone(null);
-      setProblem(view);
-      await refresh();
-    },
-  });
-
-  const reject = useMutation({
-    mutationFn: () => api.call("changesets.reject", { changeset: id, comment: rejectComment.trim() }),
-    onSuccess: async () => {
-      setProblem(null);
-      setRejecting(false);
-      setRejectComment("");
-      setDone(t("review.rejectedDone"));
-      await refresh();
-    },
-    onError: async (error) => {
-      setDone(null);
-      setProblem(describeProblem(error, i18n));
-      await refresh();
-    },
-  });
-
-  // Back from the step-up page: approve once, only what this tab asked to approve, if the content is still that.
-  const resumed = useRef(false);
-  useEffect(() => {
-    if (resume === null || resumed.current || !diff.data || diff.isFetching) return;
-    resumed.current = true;
-    void navigate({ to: "/changesets/$id", params: { id }, search: {}, replace: true });
-    const intent = takeIntent(id, resume);
-    if (intent === null) {
-      // A link this tab never made (or an old one): nothing is approved; the page is an ordinary review.
-      setReviewedHash(diff.data.contentHash);
-      return;
-    }
-    setComment(intent.comment);
-    setReviewedHash(intent.contentHash);
-    if (diff.data.contentHash === intent.contentHash && reviewActions(diff.data.state, diff.data.review).canApprove) {
-      approve.mutate({ contentHash: intent.contentHash, note: intent.comment });
-    } else if (diff.data.contentHash !== intent.contentHash) {
-      setProblem({
-        title: t("review.resumeChanged.title"),
-        message: t("review.resumeChanged.message"),
-        hint: t("review.resumeChanged.hint"),
-        reason: "contentChanged",
-        code: "conflict",
-        stepUp: null,
-      });
-    }
-  }, [resume, diff.data, diff.isFetching, id, navigate, approve, t]);
 
   // Preview (M22-A): the full-screen preview at the changeset's first page (in the changeset's order, the first of its
   // first 20 entries with an address there, its own or its place's in the changeset's tree), else the front page of the
@@ -299,8 +114,10 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
   const canApprove = actions.canApprove && mayApprove;
   const canReject = actions.canReject && mayRun(access.data, "changesets.reject");
   const offers = changesetOffers(changeset.data.state, (op) => mayRun(access.data, op));
-  const changedSince = reviewedHash !== null && reviewedHash !== view.contentHash;
+  const changedSince = decision.changedSince;
   const busy = approve.isPending || reject.isPending || diff.isFetching || !view.complete;
+  // Compare on pages (M24): an open changeset's, beside its preview. A published changeset's comes with M24-B.
+  const compares = Boolean(config.previewUrl) && mayRun(access.data, "preview.createToken") && comparable(changeset.data.state);
   return (
     <article className="review" aria-busy={busy}>
       <header className="page-header review-header">
@@ -328,6 +145,12 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
         </div>
         {config.previewUrl && view.entries.length > 0 && mayRun(access.data, "preview.createToken") ? (
           <div className="page-actions">
+            {compares ? (
+              <Link to="/changesets/$id/compare" params={{ id }} search={{}} className="button button-secondary" data-testid="changeset-compare">
+                <Icon name="swap" />
+                {t("compare.open")}
+              </Link>
+            ) : null}
             <Button icon="fullScreen" onPress={() => preview.mutate()} isDisabled={preview.isPending} data-testid="changeset-preview">
               {preview.isPending ? t("review.preview.opening") : t("review.preview.open")}
             </Button>
@@ -351,12 +174,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
           <p>{t("review.changedSince.text")}</p>
           {reviewedHash !== null ? <HashDetails hash={view.contentHash} opened={reviewedHash} summary={t("review.changedSince.hashes")} testId="changed-since-hash" /> : null}
           <div className="buttons">
-            <Button
-              onPress={() => {
-                setReviewedHash(view.contentHash);
-                setProblem(null);
-              }}
-            >
+            <Button onPress={decision.confirmReviewed}>
               {t("review.changedSince.confirm")}
             </Button>
           </div>
@@ -377,7 +195,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
                 className="decide"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (reviewedHash !== null && !changedSince) approve.mutate({ contentHash: reviewedHash, note: comment.trim() });
+                  decision.approveReviewed();
                 }}
               >
                 <TextAreaField label={t("review.comment")} value={comment} onChange={setComment} maxLength={2000} rows={3} />
@@ -398,7 +216,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
                 className="decide decide-reject"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  reject.mutate();
+                  reject.mutate(undefined, { onSuccess: () => setRejecting(false) });
                 }}
               >
                 <TextAreaField label={t("review.rejectComment")} value={rejectComment} onChange={setRejectComment} isRequired maxLength={2000} rows={3} />
@@ -434,7 +252,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
             {view.entries.length === 0 && view.complete ? (
               <p className="section-text">{t("review.nothing")}</p>
             ) : (
-              view.entries.map((entry) => <EntryChanges key={entry.entry} entry={entry} changeset={id} model={model} titles={titles} />)
+              view.entries.map((entry) => <EntryChanges key={entry.entry} entry={entry} changeset={id} model={model} titles={titles} compare={compares} />)
             )}
           </section>
           {view.review ? <History review={view.review} /> : null}
@@ -486,7 +304,17 @@ function firstLocale(entry: EntryDiff): string | null {
   return entry.parts.find((p) => p.locale !== null)?.locale ?? null;
 }
 
-function EntryChanges({ entry, changeset, model, titles }: { entry: EntryDiff; changeset: string; model: FormModel; titles: Titles }) {
+/** Whether a changeset in this state is compared on its pages as an open one (M24-A): open until it is published or abandoned. */
+export function comparable(state: string | null | undefined): boolean {
+  return state === "open" || state === "in_review" || state === "approved" || state === "scheduled" || state === "failed";
+}
+
+/**
+ * An entry's changes in a changeset (the changeset's page, and the compare route's drawer): its structural changes, a
+ * visibility change, and its field changes per variant. `compare` adds the link that compares it on its pages (M24);
+ * `heading` false leaves the entry's own heading out (the drawer names it).
+ */
+export function EntryChanges({ entry, changeset, model, titles, compare = false, heading = true }: { entry: EntryDiff; changeset: string; model: FormModel; titles: Titles; compare?: boolean; heading?: boolean }) {
   const i18n = useI18n();
   const { t } = i18n;
   const title = entry.title ?? t("entry.untitled");
@@ -496,8 +324,8 @@ function EntryChanges({ entry, changeset, model, titles }: { entry: EntryDiff; c
   // A visibility change is a row of its own below, with what it does to the pages it covers.
   const structural = entry.changes.filter((c) => !(entry.created && c.kind === "create") && !(entry.visibility && c.kind === "visibility"));
   return (
-    <section className="card entry" aria-label={title}>
-      <header className="entry-header">
+    <section className={heading ? "card entry" : "entry entry-bare"} aria-label={title}>
+      <header className="entry-header" hidden={!heading}>
         <h3 className="entry-title">
           <Link to="/entries/$id" params={{ id: entry.entry }} search={{ changeset, ...(firstLocale(entry) ? { locale: firstLocale(entry)! } : {}) }}>
             {title}
@@ -508,6 +336,12 @@ function EntryChanges({ entry, changeset, model, titles }: { entry: EntryDiff; c
           <Badge tone="success" className="badge-added">
             {t("review.newEntry")}
           </Badge>
+        ) : null}
+        {compare ? (
+          <Link to="/changesets/$id/compare" params={{ id: changeset }} search={{ entry: entry.entry }} className="entry-compare" aria-label={t("compare.entry", { title })} data-testid="entry-compare">
+            <Icon name="swap" />
+            {t("compare.short")}
+          </Link>
         ) : null}
       </header>
       {structural.length > 0 ? (

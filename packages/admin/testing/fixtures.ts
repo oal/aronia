@@ -873,6 +873,80 @@ export function changesetHost(id: string, options: ChangesetOptions & LibraryOpt
   };
 }
 
+// Comparing a changeset on its pages (M24): the changeset's host with each entry's page before and after (Garden talk
+// changed in place, Spring opening hours new, Board members moved), Garden talk used by the front page and by the main
+// menu (which has no page), and preview tokens of both kinds.
+
+export interface CompareOptions extends ChangesetOptions {
+  /** Garden talk's revision in English (an edit in the changeset raises it, and its Reviewed tick goes). */
+  revision?: number;
+  /** preview.createToken answers this for a published-only token instead (an older host, say). */
+  publishedRefused?: boolean;
+}
+
+/** The pages of the changeset's entries: their address as published (null: none) and in the changeset. */
+export const comparePages: { [id: string]: { title: string; type: string; before: string | null; after: string | null } } = {
+  [ids.gardenTalk]: { title: "Garden talk in April", type: "eventPage", before: "/garden-talk-in-april", after: "/garden-talk-in-april" },
+  [ids.springHours]: { title: "Spring opening hours", type: "newsStory", before: null, after: "/news/spring-opening-hours" },
+  [ids.board]: { title: "Board members", type: "landingPage", before: "/board-members", after: "/about-us/board-members" },
+};
+
+/** The changeset's host with what the compare route reads (changesets.get and diff, entries.get on both sides, where used, tokens). */
+export function compareHost(id: string = changesets.newsletter, options: CompareOptions & LibraryOptions = {}): Handler {
+  const review = changesetHost(id, options);
+  return (call: Call) => {
+    const url = new URL(call.path, "https://cms.example.com");
+    const path = url.pathname;
+    if (path === `${BASE}/access`) return ok(accessOf({ operations: [...changesetOperations, "entries.get", "entries.whereUsed", "sites.tree"], approve: options.approve ?? true }));
+    if (path === `${BASE}/changesets/${id}` && call.method === "GET" && options.revision !== undefined && !options.missing) {
+      const view = changesetView(id, options);
+      const entries = (view["entries"] as { [key: string]: Json }[]).map((e) =>
+        e["id"] === ids.gardenTalk ? { ...e, parts: (e["parts"] as { [key: string]: Json }[]).map((p) => (p["locale"] === "en" ? { ...p, revision: options.revision! } : p)) } : e,
+      );
+      return ok({ ...view, entries });
+    }
+    if (path === `${BASE}/preview-tokens`) {
+      const published = (call.body as { published?: Json } | null)?.published === true;
+      if (published && options.publishedRefused) return problemOf(400, "usage", "badInput", "published isn't an input this host takes.", "Update the host.");
+      return { status: 201, body: previewToken() };
+    }
+    const entryMatch = /^\/api\/authoring\/v1\/entries\/([^/]+)$/.exec(path);
+    if (entryMatch && call.method === "GET") {
+      const entry = entryMatch[1]!;
+      const known = comparePages[entry];
+      if (known) {
+        const inChangeset = url.searchParams.get("changeset") !== null;
+        const at = inChangeset ? known.after : known.before;
+        if (!inChangeset && known.before === null) return problemOf(404, "not_found", "entryNotFound", "No entry has that id here.", "Check the id.");
+        return ok({
+          id: entry,
+          type: known.type,
+          locale: "en",
+          sys: { site: "main", version: null, revision: 3, status: at === null ? "unpublished" : inChangeset ? "changed" : "published", title: known.title, url: at, locales: ["en"], createdAt: ago(9000), updatedAt: ago(30), publishedAt: ago(9000), firstPublishedAt: ago(9000), parent: null, leases: [] },
+          fields: { title: known.title },
+        });
+      }
+    }
+    if (path === `${BASE}/entries/${ids.gardenTalk}/references`) {
+      const summary = (rowId: string, type: string, title: string, at: string | null): Json => ({ id: rowId, type, locale: at === null ? null : "en", title, status: "published", site: "main", url: at, locales: ["en"], parent: null, updatedAt: ago(600) });
+      const row = (rowId: string, type: string, title: string, at: string | null): Json => ({
+        from: { id: rowId, type, sys: { title, url: at } },
+        to: { id: ids.gardenTalk, type: "eventPage", sys: { title: "Garden talk in April", url: "/garden-talk-in-april" } },
+        locale: at === null ? null : "en",
+        path: at === null ? "items[k:a1].link" : "sections[k:s1].events[0]",
+        kind: "reference",
+        required: false,
+        published: true,
+        draft: true,
+        summary: summary(rowId, type, title, at),
+      });
+      return ok({ items: [row(ids.home, "landingPage", "Welcome to the library", "/"), row(ids.mainMenu, "menu", "Main menu", null)], next: null });
+    }
+    if (path.startsWith(`${BASE}/entries/`) && path.endsWith("/references")) return ok({ items: [], next: null });
+    return review(call);
+  };
+}
+
 // The media library: the library's images and a PDF, with thumbnails drawn as SVG (no files needed).
 
 const svg = (sky: string, ground: string, shapes: string): string =>

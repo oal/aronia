@@ -1,0 +1,50 @@
+// Covers: CompareBar.tsx, CompareToolbar.tsx, CompareFrame.tsx (the page's parts, in its states here)
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { changesets, compareHost, ids } from "../../../testing/fixtures.js";
+import { StoryRouter } from "../../../testing/StoryRouter.js";
+import { ComparePage } from "./ComparePage.js";
+import type { CompareSearch } from "./search.js";
+
+function Page({ id, search }: { id: string; search: CompareSearch }) {
+  return (
+    <StoryRouter path={`/changesets/${id}/compare`}>
+      <ComparePage id={id} search={search} />
+    </StoryRouter>
+  );
+}
+
+/**
+ * Comparing a changeset on its pages (M24): the bar with Approve… and Reject…, the rail of entries with Reviewed ticks and
+ * the selected entry's pages, the two frames (Live now, With this changeset; flip below about 1100 px) and the drawer of
+ * field changes. The frames here are a static sample page.
+ */
+const meta = {
+  title: "Changesets/Compare on pages",
+  component: Page,
+  args: { id: changesets.newsletter, search: {} },
+  parameters: { layout: "fullscreen", fakeHost: compareHost(changesets.newsletter), previewSite: true },
+} satisfies Meta<typeof Page>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+/** A changeset in review, at its first entry: changed in place, so both frames show its page. */
+export const InReview: Story = {};
+
+/** A page the changeset creates: Live now has a placeholder. */
+export const NewPage: Story = { args: { search: { entry: ids.springHours } } };
+
+/** A page the changeset moves: each frame at its own address. */
+export const MovedPage: Story = { args: { search: { entry: ids.board } } };
+
+/** At a phone's width. */
+export const PhoneWidth: Story = { args: { search: { device: "phone" } } };
+
+/** An open changeset Ola may not approve: no decision in the bar. */
+export const OpenNotInReview: Story = { args: { id: changesets.april }, parameters: { fakeHost: compareHost(changesets.april) } };
+
+/** A published changeset: compared in a later version, said so with the way back. */
+export const Published: Story = { args: { id: changesets.published }, parameters: { fakeHost: compareHost(changesets.published) } };
+
+/** A host without a preview site: nothing to compare. */
+export const NoPreview: Story = { parameters: { previewSite: false } };

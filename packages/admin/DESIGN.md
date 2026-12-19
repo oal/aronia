@@ -424,6 +424,24 @@ once something changed) and **Done** (primary). A single field's label isn't rep
 - **The question** (`.field-surface-question`): takes the foot's place, never a second dialog; the safe answer is primary and
   has the focus: Keep changes after Escape, Continue editing where what was typed isn't finished.
 
+### Comparing on the pages (M24)
+Full screen, drawn without the admin's frame (`pages/compare`). **Before is amber, After is teal**: the frame labels
+(`.compare-frame-before`, `--attn`, a dashed swatch; `.compare-frame-after`, `--cs-ink`, a solid `--cs` swatch) match the
+outlines the site's overlay draws, so the pair reads the same in the frame and around it.
+- **The bar** (`.compare-bar`): `--surface` along the top, back to the changeset (`.compare-back`, quiet, `arrowLeft`), the title
+  at `--text-lg` with the changeset page's badges, and Reject… then Approve… (primary) at its end; each opens a dialog.
+- **The rail** (`.compare-rail`): 288 px of `--surface` on the left; *Reviewed n of m* over a 6 px `--cs` bar; each entry a
+  row with its tick and a button (title `--weight-semibold`, type and change in `--text-3`); the selected one on
+  `--accent-soft`, its pages under it in `--font-mono`, the current one with a `--border-strong` box. Under 760 px it sits above
+  the frames, at most 40% of the height.
+- **The controls** (`.compare-toolbar`): `--surface-2`, the preview pane's segmented groups (`.preview-devices`) for layout, side
+  and width, then the two checkboxes; the unsynced note in `--attn` on a line of its own.
+- **The frames** (`.compare-frame`): `--radius-lg` cards with their label and address in a head; the site on `--canvas`, flush at
+  Desktop, a shadowed card at Phone. In flip mode both share one grid cell and the hidden one is `visibility: hidden`, so it
+  keeps its layout and scroll. A missing side is a dashed `--surface-2` placeholder (`.compare-placeholder`).
+- **The drawer** (`.compare-drawer`): `--surface` under the frames, at most 42% of the height, its head sticky with the toggle,
+  the type and the Reviewed tick.
+
 ## Do's and Don'ts
 
 ### Do:

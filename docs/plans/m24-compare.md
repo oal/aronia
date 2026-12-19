@@ -6,9 +6,10 @@ read source in [03](../spec/03-content-model.md#preview) and [05](../spec/05-sto
 [12](../spec/12-roadmap.md#comparing-a-changeset-on-its-pages-m24). Decided with the repository owner after a review of three clickable
 prototypes (direction A of the three). The [spikes](#spikes) have run, and what they found is folded in below.
 
-**Status.** M24-A1 is built: published-only preview tokens (item 1), the slot state per frame in `window.name` (item 7), the
-`compare` feature in the overlay and in the admin's channel (item 8), and the static flag for pictures of pages (`static=1`, item
-9). Next is M24-A2, the compare route in the admin; then M24-B and M24-C.
+**Status.** M24-A is built. M24-A1: published-only preview tokens (item 1), the slot state per frame in `window.name` (item 7),
+the `compare` feature in the overlay and in the admin's channel (item 8), and the static flag for pictures of pages (`static=1`,
+item 9). M24-A2: the compare route for open changesets in the admin (`packages/admin/src/pages/compare`; as built in
+[13](../spec/13-admin.md#comparing-on-the-pages-m24)), with `E2E_ONLY=m24`. Next are M24-B and M24-C.
 
 ## What it is
 
@@ -170,7 +171,7 @@ ADR 0037 records the stored version overlay: its tables, the derived layer id, h
 Each ends with a verifier whose findings go into the next.
 
 - **M24-A, comparing an open changeset.** In two steps: M24-A1 (built) the core and protocol pieces (published-only tokens, the
-  slot state per frame, the `compare` feature and the static flag), M24-A2 the route and what it shows. Published-only preview tokens (the published source with preview behaviour on the scope);
+  slot state per frame, the `compare` feature and the static flag), M24-A2 (built) the route and what it shows. Published-only preview tokens (the published source with preview behaviour on the scope);
   slot state per frame in `window.name`; the `compare` feature in the overlay and the admin; the
   compare route for open changesets with two frames, flip mode and the width switch; the rail (the entry's own page and where it is
   used); the reviewed ticks in the browser; the drawer as the changeset page has it; Approve and Reject from the top bar; **Compare

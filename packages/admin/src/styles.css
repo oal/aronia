@@ -5056,6 +5056,459 @@ a.editor-layer:hover {
   display: grid;
   place-items: center;
 }
+/* Comparing a changeset on its pages (M24): the bar along the top (back, title and badges, the decision), the rail of the
+   changeset's entries on the left, and beside it the controls, the two frames (Before and After, side by side, or stacked
+   in one place in flip mode, the side not shown kept laid out and hidden, so it scrolls along) and the drawer of field
+   changes. Before is marked in the attention amber, After in the changeset teal: the outlines the site's overlay draws
+   use the same pair. */
+.compare {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+}
+.compare-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.compare-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius);
+  color: var(--text-2);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+}
+.compare-back:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.compare-back:focus-visible,
+.compare-entry-pick:focus-visible,
+.compare-page:focus-visible,
+.compare-drawer-toggle:focus-visible,
+.entry-compare:focus-visible,
+a.button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+a.button:hover {
+  background: var(--hover);
+}
+.compare-heading {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.compare-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.compare-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.compare-kind {
+  color: var(--text-3);
+  font-size: var(--text-sm);
+}
+.compare-decide {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+.compare-notices {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5) 0;
+}
+.compare-body {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: 288px minmax(0, 1fr);
+  min-height: 0;
+}
+.compare-rail {
+  overflow: auto;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+.compare-progress {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+.compare-progress-text {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.compare-progress-bar {
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  accent-color: var(--cs);
+  appearance: none;
+}
+.compare-progress-bar::-webkit-progress-bar {
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+}
+.compare-progress-bar::-webkit-progress-value {
+  border-radius: var(--radius-pill);
+  background: var(--cs);
+}
+.compare-progress-bar::-moz-progress-bar {
+  border-radius: var(--radius-pill);
+  background: var(--cs);
+}
+.compare-entries,
+.compare-page-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.compare-entry {
+  border-bottom: 1px solid var(--border);
+}
+.compare-entry[data-selected] {
+  background: var(--accent-soft);
+}
+.compare-entry-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+}
+.compare-entry-row .checkbox {
+  padding-top: 2px;
+}
+.compare-entry-pick {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.compare-entry-title {
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+.compare-entry-meta {
+  color: var(--text-3);
+  font-size: var(--text-sm);
+}
+.compare-entry-badge {
+  margin-top: var(--space-1);
+}
+.compare-pages {
+  display: grid;
+  gap: var(--space-1);
+  padding: 0 var(--space-3) var(--space-3) calc(var(--space-4) + 28px);
+}
+.compare-page {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.compare-page:hover {
+  background: var(--surface);
+}
+.compare-page[aria-current] {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+.compare-page-path {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.compare-page-via,
+.compare-pages-note {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}
+.compare-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.compare-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.compare-hint {
+  font-size: var(--text-sm);
+}
+.compare-unsynced {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--attn);
+  font-size: var(--text-sm);
+}
+.compare-unsynced .icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.compare-frames {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  min-height: 240px;
+  padding: var(--space-3);
+}
+.compare-frames[data-flip] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.compare-frames[data-flip] > .compare-frame {
+  grid-area: 1 / 1;
+}
+.compare-frames-empty {
+  display: grid;
+  place-items: center;
+}
+.compare-frame {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.compare-frame[data-hidden] {
+  visibility: hidden;
+}
+.compare-frame-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
+.compare-frame-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--weight-semibold);
+}
+.compare-frame-before .compare-frame-label {
+  color: var(--attn);
+}
+.compare-frame-after .compare-frame-label {
+  color: var(--cs-ink);
+}
+.compare-frame-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--cs);
+}
+.compare-frame-before .compare-frame-swatch {
+  border: 2px dashed var(--attn);
+  background: var(--attn-soft);
+}
+.compare-frame-path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compare-stage {
+  padding: 0;
+  background: var(--canvas);
+}
+.compare-stage .preview-viewport {
+  border-radius: 0;
+  box-shadow: none;
+}
+.compare-frames[data-device="phone"] .compare-stage {
+  padding: var(--space-3);
+}
+.compare-frames[data-device="phone"] .compare-stage .preview-viewport {
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.compare-state {
+  flex: 1 1 auto;
+}
+.compare-placeholder {
+  display: grid;
+  flex: 1 1 auto;
+  place-items: center;
+  margin: var(--space-3);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.compare-drawer {
+  flex: none;
+  max-height: 42vh;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.compare-drawer-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  background: var(--surface);
+}
+.compare-drawer[data-open] .compare-drawer-head {
+  border-bottom: 1px solid var(--border);
+}
+.compare-drawer-title {
+  margin: 0;
+  font-size: var(--text-base);
+}
+.compare-drawer-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 32px;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+.compare-drawer-toggle .icon {
+  width: 16px;
+  height: 16px;
+}
+.compare-drawer-head > .chip {
+  padding: 0;
+  background: none;
+  color: var(--text-3);
+  font-size: var(--text-sm);
+}
+.compare-drawer-tick {
+  margin-left: auto;
+}
+.compare-drawer-body {
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+.entry-bare > .entry-header[hidden] {
+  display: none;
+}
+.entry-compare {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+}
+.entry-compare:hover {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+.entry-compare .icon {
+  width: 14px;
+  height: 14px;
+}
+.compare-missing {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: var(--space-6);
+}
+@media (max-width: 759px) {
+  .compare {
+    overflow: auto;
+  }
+  .compare-bar {
+    padding: var(--space-2) var(--space-3);
+  }
+  .compare-decide {
+    margin-left: 0;
+  }
+  .compare-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+  .compare-rail {
+    max-height: 40vh;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .compare-main {
+    min-height: 0;
+  }
+  .compare-frames {
+    min-height: 70vh;
+    padding: var(--space-2);
+  }
+  .compare-drawer {
+    max-height: none;
+  }
+  .compare-hint {
+    display: none;
+  }
+}
 .fs-missing {
   display: grid;
   min-height: 100vh;

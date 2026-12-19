@@ -15,6 +15,9 @@ import { createPeopleHost, demoRoles } from "./people.js";
 import { createSettingsHost, type SettingsState } from "./settings.js";
 import { createSystemHost } from "./system.js";
 
+/** The layer a published-only preview token names (M24): what is published now, no drafts. */
+const PUBLISHED_ONLY = "published";
+
 const BASE = "/api/authoring/v1";
 const SHARED = "shared";
 const LOCALES = ["en", "nb"] as const;
@@ -638,7 +641,8 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     if (path === "/schema") return ok({ hash: "demo", applied: true, appliedHash: "demo", manifest });
     if (path === `/sites/${SITE}/tree`) return ok({ site: SITE, changeset: q.get("changeset"), items: [], next: null });
     if (path === "/preview-tokens") {
-      const layer = Array.isArray(body["changesets"]) && typeof body["changesets"][0] === "string" ? body["changesets"][0] : SHARED;
+      // A published-only token (the compare route's Before, M24) reads what is published: its secret names `published`.
+      const layer = body["published"] === true ? PUBLISHED_ONLY : Array.isArray(body["changesets"]) && typeof body["changesets"][0] === "string" ? body["changesets"][0] : SHARED;
       return created({
         token: { id: `pt-${layer}`, kind: "preview", name: "Preview", display: "arp_demo…", user: null, client: null, agent: false, scopes: [], roles: [], site: SITE, createdAt: now(), expiresAt: new Date(Date.now() + 3_600_000).toISOString(), lastUsedAt: null, revokedAt: null },
         secret: `demo-${layer}`,
@@ -821,7 +825,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
   return {
     handler: (call) => changesetHandler(call) ?? handler(call),
     store: {
-      preview: (layer, locale) => fieldsIn(layer, locale),
+      preview: (layer, locale) => (layer === PUBLISHED_ONLY ? (published[locale] ?? null) : fieldsIn(layer, locale)),
       subscribe: (listener) => {
         listeners.add(listener);
         return () => void listeners.delete(listener);
