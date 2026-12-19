@@ -69,7 +69,7 @@ export function CompareToolbar({ flip, canSideBySide, onFlip, side, onSide, devi
       <CheckboxField isSelected={outline} onChange={onOutline}>
         {t("compare.outline")}
       </CheckboxField>
-      <CheckboxField isSelected={together} onChange={onTogether} isDisabled={unsynced}>
+      <CheckboxField isSelected={together && !unsynced} onChange={onTogether} isDisabled={unsynced}>
         {t("compare.together")}
       </CheckboxField>
       {flip ? <span className="compare-hint muted">{t("compare.flipKey")}</span> : null}

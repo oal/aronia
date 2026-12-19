@@ -5628,3 +5628,133 @@ export async function m22Flow({ browser, host, storageState, out, dev, article, 
   if (cs !== null && !live) await asDev("POST", `changesets/${cs}/abandon`, {}).catch(() => {});
   return written;
 }
+
+/**
+ * M24-A2: comparing an open changeset on its pages. A changeset with a page's heading and summary changed (a long page it makes under About us), in review,
+ * opened from its page's Compare on pages: Before (published now) and After (the changeset) side by side, both loaded with
+ * their overlays comparing, the changed regions outlined in both (After solid, Before dashed), a wheel over After scrolling
+ * Before along, the article ticked Reviewed (kept across a reload, cleared when it is edited in the changeset), then
+ * approved from the bar (through the step-up page, which comes back to the compare route). At a phone's width in
+ * Norwegian and dark: flip mode, one frame shown, F flipping it. Axe and CSP clean; screenshots in m24.
+ */
+export async function m24Flow({ browser, host, storageState, out, dev, page: under, passkeys }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const kit = flowKit({ browser, host, out, asDev, written });
+  const { open, check, shoot, until } = kit;
+  // A page long enough to scroll, published, under the page given (the front page's child).
+  const parent = (await asDev("GET", `entries/${under}?locale=en`)).sys.parent ?? under;
+  const paragraphs = Array.from({ length: 24 }, (_, i) => `Paragraph ${i + 1} of the compare walk: the nursery's beds, paths and greenhouses, described at length so the page scrolls.`).join("\n\n");
+  const made = await asDev("POST", "entries", { type: "landingPage", site: "main", parent, locale: "en", fields: { slug: `compare-walk-${Date.now()}`, heading: "The compare walk", summary: "A long page.", body: md(paragraphs) } });
+  const article = made.entry.id;
+  await asDev("POST", `entries/${article}/publish`, {});
+  const cs = (await asDev("POST", "changesets", { title: "Compare walk" })).id;
+  await asDev("POST", `changesets/${cs}/entries`, { entry: article });
+  const shared = (await asDev("GET", `entries/${article}?locale=en`)).fields;
+  await asDev("PATCH", `entries/${article}`, { changeset: cs, locale: "en", set: { heading: `${shared.heading} (compared)`, summary: "A summary written for the compare walk, longer than the one published." } });
+  await asDev("POST", `changesets/${cs}/request-review`, { comment: "Please look at the pages." });
+  const frameOf = (page, side) => page.getByTestId(`compare-frame-${side}`).locator('[data-testid="preview-frame"]');
+  const siteOf = (page, side) => page.frameLocator(`[data-testid="compare-frame-${side}"] [data-testid="preview-frame"]`);
+  const outlines = async (page, side) => siteOf(page, side).locator("#aronia-regions > .aronia-compare-outline").count().catch(() => 0);
+  const scrollY = (page, side) => siteOf(page, side).locator("html").evaluate(() => window.scrollY).catch(() => -1);
+
+  // 1. From the changeset's page: Compare on pages opens the route with both frames.
+  const a = await open({ passkeys, storageState });
+  await a.page.goto(`${host}/admin/changesets/${cs}`);
+  await a.page.getByTestId("changeset-compare").click();
+  await a.page.waitForURL(new RegExp(`/admin/changesets/${cs}/compare`), { timeout: 15_000 });
+  for (const side of ["before", "after"]) await frameOf(a.page, side).and(a.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail(`the ${side} frame didn't load`));
+  if ((await a.page.locator(".app-rail, .app-top").count()) !== 0) fail("the compare route draws the admin's frame");
+  const src = async (side) => new URL(await frameOf(a.page, side).getAttribute("src"));
+  const [before, after] = [await src("before"), await src("after")];
+  if (before.searchParams.get("path") !== after.searchParams.get("path")) fail(`the frames show different pages: ${before} and ${after}`);
+  const slot = (u) => /slot=([A-Za-z0-9]+)/.exec(u.hash)?.[1] ?? "";
+  if (slot(before) === slot(after) || slot(before).slice(0, -1) !== slot(after).slice(0, -1)) fail(`the frames' slots aren't the tab's with a letter each: ${slot(before)}, ${slot(after)}`);
+  if ((await a.page.getByTestId("compare-unsynced").count()) !== 0) fail("the sample site's overlay doesn't compare");
+  ok("Compare on pages opens both frames on the same page, each on the tab's slot with a letter, their overlays comparing");
+  const heading = clean => (clean ?? "").replace(/⁤[​‌‍⁠]*⁤?/g, "").trim();
+  await until("After doesn't show the changeset's heading", async () => heading(await siteOf(a.page, "after").locator("h1").first().textContent().catch(() => "")).endsWith("(compared)"));
+  await until("Before doesn't show the published heading", async () => {
+    const shown = heading(await siteOf(a.page, "before").locator("h1").first().textContent().catch(() => ""));
+    return shown.length > 0 && !shown.endsWith("(compared)");
+  });
+  await until("the changed regions aren't outlined in both frames", async () => (await outlines(a.page, "after")) > 0 && (await outlines(a.page, "before")) > 0);
+  const dashed = await siteOf(a.page, "before").locator("#aronia-regions > .aronia-compare-outline[data-style=dashed]").count();
+  if (dashed === 0) fail("Before's outlines aren't dashed");
+  ok(`After shows the changeset's heading and Before the published one; the changed regions are outlined in both (${dashed} dashed before)`);
+
+  // 2. Scrolling together: a wheel over After scrolls Before along.
+  await a.page.waitForTimeout(500);
+  const startBefore = await scrollY(a.page, "before");
+  const box = await frameOf(a.page, "after").boundingBox();
+  await a.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await a.page.mouse.wheel(0, 900);
+  let scrolled = false;
+  for (let i = 0; i < 40 && !scrolled; i++) {
+    scrolled = (await scrollY(a.page, "after")) > 0 && (await scrollY(a.page, "before")) !== startBefore;
+    if (!scrolled) await new Promise((r) => setTimeout(r, 250));
+  }
+  if (!scrolled) fail(`Before didn't scroll along (it is at ${await scrollY(a.page, "before")}, After at ${await scrollY(a.page, "after")})`);
+  ok(`a wheel over After scrolled Before along (to ${await scrollY(a.page, "before")} px)`);
+  await shoot(a.page, "compare-en-light-desktop");
+  await check(a.page, a.errors, "the compare route (en, light)");
+
+  // 3. Reviewed: ticked, kept across a reload, cleared by an edit in the changeset.
+  const rail = a.page.getByTestId("compare-rail");
+  await rail.locator("label.checkbox").first().click();
+  await until("the progress didn't count the tick", async () => (await a.page.getByTestId("compare-progress").textContent()) === "Reviewed 1 of 1");
+  await a.page.reload();
+  await until("the tick wasn't kept across a reload", async () => (await a.page.getByTestId("compare-progress").textContent()) === "Reviewed 1 of 1");
+  await asDev("PATCH", `entries/${article}`, { changeset: cs, locale: "en", set: { summary: "A summary changed again after the tick." } });
+  await a.page.reload();
+  await until("an edit in the changeset didn't clear the tick", async () => (await a.page.getByTestId("compare-progress").textContent()) === "Reviewed 0 of 1");
+  await rail.locator("label.checkbox").first().click();
+  ok("the Reviewed tick is kept across a reload and cleared by an edit in the changeset");
+
+  // 4. Approve from the bar (through the step-up page, back to the compare route).
+  await a.page.getByTestId("compare-approve").and(a.page.locator(":enabled")).click({ timeout: 20_000 });
+  const dialog = a.page.getByRole("dialog");
+  await dialog.getByRole("textbox").fill("Checked on the pages.");
+  await shoot(a.page, "compare-approve-dialog-en-light-desktop");
+  await dialog.getByTestId("compare-approve-submit").click();
+  const outcome = await Promise.race([
+    a.page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
+    a.page.getByTestId("compare-done").waitFor({ timeout: 15_000 }).then(() => "approved"),
+  ]);
+  if (outcome === "step-up") {
+    await a.page.getByRole("button", { name: "Confirm with your passkey" }).click();
+    await a.page.waitForURL(new RegExp(`/admin/changesets/${cs}/compare`), { timeout: 15_000 });
+    await a.page.getByTestId("compare-done").waitFor({ timeout: 15_000 });
+  }
+  await kit.waitState(cs, "approved", "after approving from the compare route");
+  if (new URL(a.page.url()).searchParams.get("resume") !== null) fail("the resume nonce stayed in the address");
+  const steps = (await asDev("GET", `changesets/${cs}`)).review.approvals;
+  if (!steps.some((s) => s.comment === "Checked on the pages.")) fail(`the approval didn't carry the comment: ${JSON.stringify(steps)}`);
+  ok(`approved from the compare route${outcome === "step-up" ? ", through the step-up page and back" : ""}, with the comment`);
+  await shoot(a.page, "compare-approved-en-light-desktop");
+  await a.context.close();
+
+  // 5. A phone's width, Norwegian and dark: flip mode, F flips.
+  const b = await open({ lang: "nb", theme: "dark", device: "phone", storageState });
+  await b.page.goto(`${host}/admin/changesets/${cs}/compare?device=phone`);
+  await b.page.getByTestId("compare").and(b.page.locator('[data-flip="true"]')).waitFor({ timeout: 15_000 }).catch(() => fail("the compare route isn't in flip mode at a phone's width"));
+  await frameOf(b.page, "after").and(b.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 });
+  const hidden = (side) => b.page.getByTestId(`compare-frame-${side}`).getAttribute("data-hidden");
+  if ((await hidden("before")) !== "true" || (await hidden("after")) !== null) fail("flip mode doesn't show After alone first");
+  await shoot(b.page, "compare-nb-dark-phone-after");
+  await b.page.locator("body").click({ position: { x: 5, y: 5 } }).catch(() => {});
+  await b.page.keyboard.press("f");
+  await until("F didn't flip to Before", async () => (await hidden("before")) === null && (await hidden("after")) === "true", 20);
+  await b.page.getByTestId("compare-side-after").click();
+  await until("the toggle didn't flip back to After", async () => (await hidden("after")) === null, 20);
+  await b.page.keyboard.press("f");
+  await until("F didn't flip to Before again", async () => (await hidden("before")) === null, 20);
+  await shoot(b.page, "compare-nb-dark-phone-before");
+  await check(b.page, b.errors, "the compare route (nb, dark, phone)");
+  ok("at a phone's width in Norwegian and dark: flip mode with After first, F and the toggle flip it; axe and CSP clean");
+  await b.context.close();
+
+  await asDev("POST", `changesets/${cs}/abandon`, {});
+  return written;
+}

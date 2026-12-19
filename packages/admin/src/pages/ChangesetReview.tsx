@@ -309,10 +309,15 @@ export function comparable(state: string | null | undefined): boolean {
   return state === "open" || state === "in_review" || state === "approved" || state === "scheduled" || state === "failed";
 }
 
+/** A variant's heading in an entry's changes, a level below whatever names the entry. */
+function PartHead({ level, children }: { level: 3 | 4; children: string }) {
+  return level === 3 ? <h3 className="part-head">{children}</h3> : <h4 className="part-head">{children}</h4>;
+}
+
 /**
  * An entry's changes in a changeset (the changeset's page, and the compare route's drawer): its structural changes, a
  * visibility change, and its field changes per variant. `compare` adds the link that compares it on its pages (M24);
- * `heading` false leaves the entry's own heading out (the drawer names it).
+ * `heading` false leaves the entry's own heading out (the drawer names it), and its parts' headings move up a level.
  */
 export function EntryChanges({ entry, changeset, model, titles, compare = false, heading = true }: { entry: EntryDiff; changeset: string; model: FormModel; titles: Titles; compare?: boolean; heading?: boolean }) {
   const i18n = useI18n();
@@ -361,7 +366,7 @@ export function EntryChanges({ entry, changeset, model, titles, compare = false,
       {parts.length === 0 && structural.length === 0 && !entry.visibility ? <p className="muted">{t("review.noFieldChanges")}</p> : null}
       {parts.map((part) => (
         <div className="part" key={part.locale ?? "invariant"}>
-          <h4 className="part-head">{part.locale ? t("review.part.locale", { locale: i18n.languageName(part.locale) }) : t("review.part.invariant")}</h4>
+          <PartHead level={heading ? 4 : 3}>{part.locale ? t("review.part.locale", { locale: i18n.languageName(part.locale) }) : t("review.part.invariant")}</PartHead>
           {part.conflicts.length > 0 ? (
             <Notice tone="warning" role="alert">
               <p>{t("review.conflicts", { count: part.conflicts.length })}</p>

@@ -18,7 +18,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { crossSiteFlow, editorFlow, fourEyesFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, m22Flow, m23Flow, pageEditFlow, pageFollowsFlow, seed, sessionToken, stegaFlow, tour, editorTour, sectionsTour } from "./admin-shots.mjs";
+import { crossSiteFlow, editorFlow, fourEyesFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, m22Flow, m23Flow, m24Flow, pageEditFlow, pageFollowsFlow, seed, sessionToken, stegaFlow, tour, editorTour, sectionsTour } from "./admin-shots.mjs";
 
 const [pwDir, work] = process.argv.slice(2);
 const env = (name) => process.env[name] ?? fail(`${name} isn't set`);
@@ -49,6 +49,7 @@ const m20dOut = join(repo, "artifacts/admin-shots/m20-d");
 const m21bOut = join(repo, "artifacts/admin-shots/m21-b");
 const m22aOut = join(repo, "artifacts/admin-shots/m22-a");
 const m23Out = join(repo, "artifacts/admin-shots/m23");
+const m24Out = join(repo, "artifacts/admin-shots/m24");
 // E2E_PHASE=assistant: M22-B's assistant, after e2e-admin.sh restarts the host with a model (the scripted one, or a real
 // one with E2E_ASSISTANT_LIVE=1, whose shots go to m22-b-live).
 const assistantLive = process.env.E2E_ASSISTANT_LIVE === "1";
@@ -58,7 +59,7 @@ const m22cOut = join(repo, assistantLive ? "artifacts/admin-shots/m22-c-live" : 
 // E2E_PHASE=cross-site: only the preview on another site, with the session and article a main pass saved (e2e-admin.sh
 // runs it after restarting the host with its preview site on 127.0.0.1). E2E_ONLY=m14a skips the earlier milestones'
 // tours and flows (the sign-in, approval, seed and entry editor still run): a quicker loop while working on M14-A
-// (E2E_ONLY=m14b, m15a, m15b, m17a, m17b, m17c, m18c, m20d, m21b, m22a, m22b, m22 and m23 likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
+// (E2E_ONLY=m14b, m15a, m15b, m17a, m17b, m17c, m18c, m20d, m21b, m22a, m22b, m22, m23 and m24 likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
 // host with Aronia:Approvals:FourEyes, with the session and Ola's passkeys the main pass saved.
 const phase = process.env.E2E_PHASE ?? "main";
 const only = process.env.E2E_ONLY ?? null;
@@ -360,6 +361,9 @@ try {
   // 9s. M23: the page's fields opened over the full-screen preview (beside the region, in a dialog without room, in a
   // drawer on a phone with a simulated keyboard; Escape's question, Undo, links, a held entry; Norwegian and dark); m23.
   if (runs("m23")) files.push(...(await m23Flow({ browser, host, storageState: state, out: m23Out, dev: devToken })));
+  // 9t. M24-A2: an open changeset compared on its pages (both frames, outlines, scrolling together, a Reviewed tick kept and
+  // cleared by an edit, approved from the bar through step-up; flip mode at a phone's width with F, Norwegian and dark); m24.
+  if (runs("m24")) files.push(...(await m24Flow({ browser, host, storageState: state, out: m24Out, dev: devToken, page: seeded.about, passkeys: olaPasskeys })));
   writeFileSync(join(work, "shots.txt"), files.join("\n"));
 
   // 10. Sign out from the person's menu: the session ends; the page's token stops working.
