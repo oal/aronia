@@ -3,12 +3,15 @@
 // the site and where edits go). The toolbar switches the language (en/nb) and the theme. A story that needs the
 // Authoring API gives its answers as `parameters.fakeHost` (a Handler, as the tests write them; testing/fixtures.ts has
 // the library's), and one that works in a changeset names it as `parameters.workingIn` (the tab's choice, which the
-// admin reads from sessionStorage when it starts). `parameters.previewSite: true` gives the editor a preview route: the
+// admin reads from sessionStorage when it starts), and the site switcher's choice as `parameters.site` (`*`: All sites).
+// `parameters.previewSite: true` gives the editor a preview route: the
 // static sample page under public/preview-site. `parameters.assistant` is `aronia-config`'s assistant (the host has it on).
+// `parameters.favicons` gives sites' favicons by origin (a data: URL each; testing/fixtures.ts has some): without it every
+// site shows its letters, and no story fetches a site's favicon from the network.
 import type { Decorator, Preview } from "@storybook/react-vite";
 import { useState, type ReactNode } from "react";
 import { isUiLanguage, type UiLanguage } from "../src/i18n/i18n.js";
-import { FakeAdmin, fakeHost, servicesFor, testQueryClient, type Handler } from "../testing/fakeHost.js";
+import { FakeAdmin, fakeHost, servicesFor, testQueryClient, type Handler, type RenderOptions } from "../testing/fakeHost.js";
 import type { AssistantConfig } from "../src/assistant/wire.js";
 import "../src/styles.css";
 import "./preview.css";
@@ -16,6 +19,8 @@ import "./preview.css";
 export type Theme = "light" | "dark";
 
 const WORKING_KEY = "aronia:working-in";
+/** The site switcher's choice in the tab (`*`: All sites); `parameters.site` sets it, else the tab hasn't chosen. */
+const SITE_KEY = "aronia:site";
 
 /**
  * The sample site's page (public/preview-site, a static library page) as the preview route a story's editor frames:
@@ -30,25 +35,31 @@ function StoryAdmin({
   language,
   handler,
   workingIn,
+  site,
   previewUrl,
   assistant,
+  favicons,
   children,
 }: {
   language: UiLanguage;
   handler: Handler;
   workingIn: string | null;
+  site: string | null;
   previewUrl: string | null;
   assistant: AssistantConfig | null;
+  favicons: RenderOptions["favicons"];
   children: ReactNode;
 }) {
   const [admin] = useState(() => {
     try {
       if (workingIn) sessionStorage.setItem(WORKING_KEY, workingIn);
       else sessionStorage.removeItem(WORKING_KEY);
+      if (site) sessionStorage.setItem(SITE_KEY, site);
+      else sessionStorage.removeItem(SITE_KEY);
     } catch {
       // Without storage the story shows the shared draft.
     }
-    return { services: servicesFor(fakeHost(handler), { browserLanguages: [language], previewUrl, assistant }), queries: testQueryClient() };
+    return { services: servicesFor(fakeHost(handler), { browserLanguages: [language], previewUrl, assistant, ...(favicons ? { favicons } : {}) }), queries: testQueryClient() };
   });
   return (
     <FakeAdmin services={admin.services} queries={admin.queries}>
@@ -70,10 +81,21 @@ const withAdmin: Decorator = (Story, context) => {
   const language: UiLanguage = isUiLanguage(locale) ? locale : "en";
   const handler = (context.parameters["fakeHost"] as Handler | undefined) ?? noAnswers;
   const workingIn = typeof context.parameters["workingIn"] === "string" ? context.parameters["workingIn"] : null;
+  const site = typeof context.parameters["site"] === "string" ? context.parameters["site"] : null;
   const previewUrl = context.parameters["previewSite"] === true ? previewSiteUrl() : null;
   const assistant = (context.parameters["assistant"] as AssistantConfig | undefined) ?? null;
+  const favicons = context.parameters["favicons"] as RenderOptions["favicons"];
   return (
-    <StoryAdmin key={`${language}|${context.id}`} language={language} handler={handler} workingIn={workingIn} previewUrl={previewUrl} assistant={assistant}>
+    <StoryAdmin
+      key={`${language}|${context.id}`}
+      language={language}
+      handler={handler}
+      workingIn={workingIn}
+      site={site}
+      previewUrl={previewUrl}
+      assistant={assistant}
+      favicons={favicons}
+    >
       <Story />
     </StoryAdmin>
   );

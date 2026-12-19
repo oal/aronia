@@ -458,6 +458,9 @@ public sealed record EntryFindRow(Guid Id, DateTimeOffset CreatedAt, DateTimeOff
 /// </summary>
 public sealed record ChangesetListFilter(string? OwnerId = null, string? AuthorId = null, ActorRef? NotAuthor = null)
 {
+    /// <summary>Only changesets that touch an entry of this site (a draft, a recorded change or a version of one).</summary>
+    public string? Site { get; init; }
+
     /// <summary>Only changesets an author wrote to through this client (with <see cref="AuthorId"/>, the same author).</summary>
     public string? AuthorClient { get; init; }
 
@@ -624,3 +627,52 @@ public sealed record LeaseRow(
 
 /// <summary>A lease's holder as a takeover keeps it (<see cref="LeaseRow.TakenOverFrom"/>): the actor, and whether it held the lease as an agent.</summary>
 public sealed record LeaseHolder(Operations.ActorRef Actor, bool Agent);
+
+/// <summary>
+/// What a site holds, read before it is removed (<see cref="IContentStore.GetSiteFootprintAsync"/>): what would go, and
+/// what stops it. Lists hold the first few ids; the counts are whole.
+/// </summary>
+public sealed record SiteFootprint
+{
+    /// <summary>Its entries, of any lifecycle (the first few), and how many.</summary>
+    public IReadOnlyList<Guid> Entries { get; init; } = [];
+
+    public int EntryCount { get; init; }
+
+    /// <summary>Its entries live in some locale: the removal waits until they are unpublished.</summary>
+    public IReadOnlyList<Guid> Live { get; init; } = [];
+
+    public int LiveCount { get; init; }
+
+    /// <summary>Active entries outside the site whose drafts or published versions refer to its entries.</summary>
+    public IReadOnlyList<Guid> ReferencedFrom { get; init; } = [];
+
+    public int ReferencedFromCount { get; init; }
+
+    /// <summary>Shared entries with a variant in a locale only this site has (removing a locale isn't supported yet).</summary>
+    public IReadOnlyList<Guid> SharedVariants { get; init; } = [];
+
+    public int SharedVariantCount { get; init; }
+
+    /// <summary>Changesets scheduled (or publishing) that hold its entries: the removal waits until they are unscheduled.</summary>
+    public IReadOnlyList<Guid> ScheduledChangesets { get; init; } = [];
+
+    /// <summary>Changesets still under way (open, in review, approved, failed) that hold drafts or changes of its entries: they lose them.</summary>
+    public IReadOnlyList<Guid> Changesets { get; init; } = [];
+
+    public int Drafts { get; init; }
+
+    public int Versions { get; init; }
+
+    /// <summary>Its routes other than redirects (canonical, fallback, mounts and anchors).</summary>
+    public int Routes { get; init; }
+
+    /// <summary>Its redirects, by hand and from history.</summary>
+    public int Redirects { get; init; }
+
+    /// <summary>Tokens bound to it that aren't revoked (read and preview tokens).</summary>
+    public int Tokens { get; init; }
+
+    /// <summary>Stored grants limited to it (or to a subtree of one of its pages).</summary>
+    public int Grants { get; init; }
+}

@@ -86,6 +86,10 @@ internal sealed partial class SqliteIdentityStore(SqliteSession session) : Sqlit
     public async ValueTask<IReadOnlyList<UserGrantRow>> GetGrantsAsync(string userId, CancellationToken ct) =>
         await ListAsync($"SELECT {RoleGrantColumns} FROM grants WHERE user_id = $1 ORDER BY role, source, limits_key", MapRoleGrant, ct, Sql.Text(userId)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<UserGrantRow>> DeleteSiteGrantsAsync(string site, CancellationToken ct) =>
+        await WriteListAsync($"DELETE FROM grants WHERE site = $1 OR subtree IN (SELECT id FROM entries WHERE site_id = $1) RETURNING {RoleGrantColumns}",
+            MapRoleGrant, ct, Sql.Text(site)).ConfigureAwait(false);
+
     public async ValueTask SetGrantsAsync(string userId, string source, IReadOnlyCollection<GrantedRole> grants, DateTimeOffset now, CancellationToken ct,
         ActorRef? grantedBy = null, bool localDeveloper = false)
     {

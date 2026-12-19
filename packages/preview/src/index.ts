@@ -38,8 +38,9 @@ export {
   requestedPreviewSlot,
   resolveOfRequest,
   safeRedirectPath,
+  siteOfRequest,
 } from "./server.js";
-export type { PreviewOptions, PreviewSession, RequestResolvers, RequestSite } from "./server.js";
+export type { PreviewOptions, PreviewSession, RequestResolvers, RequestSite, RequestSiteChoice, SiteSource } from "./server.js";
 export { componentScope, editableAttributes, editableComponentAttributes, editableRef, entryScope, parseEditableRef } from "./editable.js";
 export type { ComponentField, ComponentIn, EditableAttributes, EditableComponent, EditableEntry, EditableScope, FieldPath } from "./editable.js";
 export { componentEdit, viewFor } from "./views.js";

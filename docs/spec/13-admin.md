@@ -104,6 +104,84 @@ and Settings, which only the sheet holds. Left out for want of data the admin ha
 (the host has none; the origin's host shows), the person's role under their name (the email shows), and a count beside
 Changesets.
 
+### The admin follows the chosen site
+
+With more than one site ([docs/plans/multi-site.md](../plans/multi-site.md)) the **site switcher** offers **All sites**
+and each site, named by its label in the UI language (`sites.list`'s `labels`, then `label`, the model's `[Display]`),
+else its origin's host, else its id. The choice stays per tab (`sessionStorage`, `*` for All sites). Until the tab has
+chosen, it is All sites for someone whose access reaches more than one site (`access.mine`'s `sites`), else the first
+site they read.
+
+Each site has a **mark** (`components/SiteMark.tsx`), in the switcher (its button and the open list), on Content's site
+cards and in the changeset site chips: the site's favicon, else its letters on its tint. All sites has a neutral mark.
+
+- **The favicon** loads in the browser straight from the site's origin as `sites.list` gives it (a host per locale: the
+  site's origin, else its first locale's that has one): `<origin>/favicon.ico`, then `<origin>/favicon.svg`. It is
+  looked for off the page and swapped in only once it has loaded, in the same box, so nothing moves and a failure
+  leaves no broken image. What an origin gave, a favicon or nothing, is kept per origin for the page's life
+  (`model/favicons.ts`), so the switcher, the chips and the cards look once between them. The admin's CSP lists the
+  sites' origins in `img-src` for it ([09](09-security.md#web-hardening)). It is decorative (`alt=""`, hidden from
+  assistive technology): the site's name is always beside it.
+- **The letters** (`model/siteMark.ts`): the first letter of the name the switcher shows (`siteLabel`), or of its first
+  two words when it has more than one ("City Museum" → CM), upper-cased. The tint is one of eight (`--site-1-…` to
+  `--site-8-…`, light and dark), picked from the site's id (FNV-1a), so a site has the same colour in every tab and on
+  every machine; never teal or magenta, which are changesets' and agents'. Each tint keeps AA contrast on cards, in
+  lists and, brighter under the sidebar's dark, in the switcher (`test/tokens.test.ts`).
+
+- **Follow it:** Home's panels (the changeset panels through `changesets.list`'s `site`, changesets that touch the site;
+  Recently edited keeps the site's entries and the shared ones, which belong to every site), the Changesets list (its
+  `site`, said in the lede) and the palette's search (`entries.search`'s `site`: the site's entries and the shared ones).
+- **Across every site:** the media library, People, System and a changeset's page.
+- **One site always:** Content's page tree, a site's own types (pages, types with `[AllowedIn]`), its settings and its
+  menus. Under All sites, Content shows no tree: its landing page is **Choose a site**
+  (`pages/content/SitesOverview.tsx`, `sites-overview`), a card per site the person reads in `sites.list`'s order with
+  its mark, its name and host, its locales, its root page (`sites.tree` with `depth: 0, limit: 1`, else *No root page yet*) and
+  how many changesets touching it wait for review (`changesets.list` with `site`, `state: in_review` and `limit: 21`, so
+  20 or fewer as counted, then "20+"); no counts of pages or entries. **Open** on a card chooses the site in the
+  switcher for the whole admin, and its page tree takes the card's place, with focus on its heading. The index keeps
+  **Sites** (the overview) and only the types whose entries may be shared, as the core says: those in `access.mine`'s
+  `unsited` (not a page, a singleton or a redirect, and without `[AllowedIn]`, `ContentTypeSchema.MayBelongToNoSite`),
+  entries and assets; where the rest was it says *Pages, menus and site settings show once you open a site*. Their lists
+  show every site's entries and the shared ones. A link to another type's list under All sites goes to the overview
+  (replacing the URL with `/admin/content`); an entry's editor opens as always, from the entry's own site. Content waits
+  for the choice to be known (the site switcher's, else access.mine's sites) before it reads a site's tree or a list,
+  and the switcher offers All sites only to someone who reads more than one site.
+- **Where things are:** with more than one site, the Changesets list, Home's changeset rows and a changeset's page name
+  the sites it touches (`changesets.list`'s and `changesets.get`'s `sites`, `components/ChangesetSites.tsx`: a chip per
+  site with its mark, "Touches …" for screen readers). The palette marks a shared entry *Shared*, and under All sites names each
+  result's site; Recently edited marks shared entries (and each entry's site under All sites).
+- **Preview goes by each site's address** (`sites.list`'s `preview`, a locale's own with a host per locale; [Preview](#preview)).
+  The editor previews an entry of a site on its own site. A shared entry (an author) previews through the pages that use
+  it on one site: the chosen one when its pages there use it, else (All sites, or no page there) the first site in
+  `sites.list`'s order whose pages use it and that has a preview address; the pane lists only that site's pages. A page
+  whose site has no preview address says so in the form (`editor-no-preview`, naming `Aronia:Sites:{site}:PreviewUrl`)
+  instead of offering Preview; the full screen says the same for such a site (`fs-no-preview`). A changeset's page and
+  the assistant's changeset card offer Preview when a site the changeset touches has a preview address, and open it on
+  the first of its entries on such a site; when none has, they say so in Preview's place (`changeset-no-preview`).
+  Settings → Sites shows each site's preview address, or why there is none. The editor's frame keeps one
+  `PreviewChannel` for its life and gives it each frame's origin (`attach(frame, origin)`), so a pane that moves to an
+  entry of another site (another origin) keeps working: messages go to, and are taken only from, the frame's own origin.
+- **Types by site:** a type with `[AllowedIn]` (the manifest's `allowedSites`, `TypeDef.sites`) is offered only in
+  its sites: the Content index, New page and New child page in the tree, and the palette's New … (`allowedIn` in
+  `model/form.ts`). The core refuses the rest as before.
+- **Shared entries under a site limit** ([09](09-security.md#grant-limits-m21)): a grant limited to a site never
+  changes an entry of no site. The core says so in `entries.get`'s `sys.rights` (empty lists for such an actor), and the
+  editor opens the entry read-only with **Shared across sites** and the reason (`editor-shared-read-only`) instead of
+  the general notice about grant limits; the admin holds no rule of its own here.
+
+Stories: the site mark (one letter and two, every tint, a favicon loaded, loading and failing), the switcher (All
+sites, a site chosen, one site in access, the marks with a favicon and two letters), Home, the Changesets list and the palette under
+All sites and with a site chosen, Content under All sites (the overview with two sites, a site with a changeset waiting
+for review and one without a root page; the index; the frame on desktop and phone) and with a site chosen, a
+changeset's page touching two sites and one touching only a site without a preview address, the editor on a shared author for a site-limited person and on a page of a site without a preview
+address, the full screen on such a site and Settings → Sites (`libraryHost({ twoSites: true })`; the events site has no
+preview address). Tests: `test/multi-site.test.tsx` (and `test/content.test.tsx` for types by site). The browser proof is
+`multisiteFlow` in `scripts/admin-shots.mjs`, run by `e2e-admin.sh` (`E2E_ONLY=multisite`) on the sample's two sites,
+Example and Docs, each previewing at its own address: Content under All sites (the cards, the index, a site's own type
+sent to the overview) and Open, the switcher, each site's tree, Content index and palette types,
+the shared author marked *Shared*, each site's page in the editor's pane, the Changesets list by site, and a guide
+published in Docs; screenshots in `artifacts/admin-shots/multisite/`.
+
 ## Where edits go
 
 - **The shared draft by default.** Opening an entry and typing writes its shared draft, the everyday flow
@@ -453,7 +531,7 @@ M12-B (as built below). Decisions the sections here leave open:
   as it would anyway; separate browsers aren't counted (the core keeps one row per holder, not per tab).
 - **Assets.** An upload in place (`uploads.create`) makes an entry of the asset type that matches the file's kind, in
   the form's layer, and references it. Thumbnails are read through `uploads.file` (`w=256`) and shown as data URLs, so
-  the CSP's `img-src 'self' data:` stays as it is. An asset nobody has described yet goes by its file's name.
+  the CSP's `img-src` needs no origin for them (it lists only the sites' origins, for their favicons). An asset nobody has described yet goes by its file's name.
 - **References** show the stub's title; stubs carry published titles only, so a referenced entry that isn't published
   is read once (`entries.get` in the form's layer) for its draft title.
 
@@ -693,9 +771,11 @@ leaves open:
 ## Preview
 
 - The pane shows the site through a **preview token** for the current layer's stack (`preview.createToken`: the shared
-  drafts, or the working changeset), at the site's preview URL (`Aronia:Admin:PreviewUrl`). It reloads through the
+  drafts, or the working changeset), at the site's preview address (`sites.list`'s `preview`, a locale's own with a host per locale:
+  `Aronia:Sites:{site}:PreviewUrl`, else the site's origin; an entry without a site previews on one site its pages use,
+  [The admin follows the chosen site](#the-admin-follows-the-chosen-site)). It reloads through the
   existing SSE `change` event after each write ([07](07-frontend.md#preview)).
-- **Framing:** the admin's CSP gets a `frame-src` for the preview URL's origin. The overlay learns the admin's origin
+- **Framing:** the admin's CSP gets a `frame-src` with every site's preview origin. The overlay learns the admin's origin
   from the preview handshake (the token's link carries it, checked against the configured admin origin), not from the
   referrer, which the admin doesn't send.
 - **The protocol** is `aronia:focus` (preview to admin, `{ entry, locale, path }`) and `aronia:highlight` (admin to
@@ -1362,7 +1442,9 @@ versions, leases and where used).
 ## Changesets
 
 - **The list:** every changeset the actor can see, filtered by state, kind (named, agent, migration, sync), owner and
-  author, with "waiting for my review" computed by the core (`changesets.list`).
+  author, with "waiting for my review" computed by the core (`changesets.list`). The core also filters by the site a
+  changeset touches (`site`) and names each changeset's sites (`sites`, on the list's items and `changesets.get`), so the
+  list can follow the site switcher and a changeset show the sites it spans; shared entries belong to no site.
 - **Create** with a title and description, and **work in** one (the working-in switch).
 - **A changeset's page** is the review page (its diff, validation, review state and history, authors, the approve and
   reject flow with step-up, as built in M8-C; [09](09-security.md#approvals)), plus its entries with add and remove
@@ -1539,9 +1621,11 @@ offers "Everyone's connections" only with `tokens.manage`.
 icon neutral, not tinted). Stories: General (the browser's language, no user, a phone), Passkeys (none, one, several)
 and Connections (each kind, none), on `settingsHost`.
 
-*Sites*: `/admin/settings/sites` shows each served site from `sites.list`, read only: its id, its locales (the
-default marked), how its addresses carry the locale, its origin, its aliases and whether search engines may index it,
-headed by the origin's host. A note says these come from the host's configuration in this environment, not from
+*Sites*: `/admin/settings/sites` shows each served site from `sites.list`, read only: its id, its name (the model's
+label in the UI language), its locales (the default marked), how its addresses carry the locale, its origin, its
+aliases, where the admin previews it (`preview`, per locale with a host per locale, or "None: neither a preview URL nor
+an origin here" with a warning naming `Aronia:Sites:{site}:PreviewUrl`) and whether search engines may index it, headed
+by its name ([The admin follows the chosen site](#the-admin-follows-the-chosen-site)). A note says these come from the host's configuration in this environment, not from
 content ([ADR 0029](../adr/0029-site-host-names-in-configuration.md)), and where (`Aronia:Sites:{site}`); a site
 without an origin gets a warning naming the key to set. A site with a host per locale shows each locale's origin and
 aliases instead (`sites.list`'s `origins` and `localeAliases`), and a warning for each locale without an origin, naming
@@ -1660,8 +1744,9 @@ fit in when they come (they did in M21-A, above). The top level has the same `pu
 `approve` (a person, a user and not an agent, whom the policy lets run `changesets.approve`; approving one also needs a
 stepped-up session and, with four-eyes, not being its author), the actor (`kind`, `id`, `name`, `client`, `agent`), its
 `scopes`, and its `preferences` (null for an actor without a stored user). *M15-B*: `unsited` lists the same rows for the types whose
-entries can stand outside any site (an author, a tag: types that can be entries but aren't pages), with the approval
-policy asked for no site, so the editor names Publish… right for them.
+entries can stand outside any site (an author, a tag: the types `entries.create` takes without a site, so not pages,
+singletons, redirects or types limited to some sites with `[AllowedIn]`), with the approval policy asked for no site, so
+the editor names Publish… right for them, and Content under All sites lists them.
 
 ## Languages
 
@@ -1880,7 +1965,7 @@ the browser in both themes and at phone width, with no sideways scroll on a phon
 
 - `packages/admin` stays private, built by `Aronia.Admin`'s own build and embedded, never committed ([AGENTS.md](../../AGENTS.md)).
   Heavy parts (the rich-text editor, the media library, People) load when first opened. The page is configured through
-  the `aronia-config` meta tag (`previewUrl` and the shipped languages; the admin's origin in a preview link is the
+  the `aronia-config` meta tag (the shipped languages and the assistant; each site's preview address is `sites.list`'s; the admin's origin in a preview link is the
   page's own, which the host confirms to the site from `Aronia:Admin:Origin` or its issuer).
 - Vitest with Testing Library on happy-dom against the fake host (`test/harness.tsx`), axe per page, and the catalog
   coverage test. `scripts/e2e-admin.sh` grows with each milestone: editing, autosave and conflicts across two browsers,
@@ -1931,7 +2016,7 @@ the browser in both themes and at phone width, with no sideways scroll on a phon
   theirs, and translation mode beside the editor, each step with axe and the CSP check. Vitest adds
   `test/richtext-editor.test.tsx` and `test/richtext-roundtrip.test.ts`.
 - *As built (M13-B)*: `e2e-admin.sh` builds the sample front end and serves it on `http://localhost` as the host's
-  preview site (`Aronia:Admin:PreviewUrl`, `ARONIA_E2E_ADMIN_WEB_PORT`), checks the admin's CSP frames that origin
+  preview site (`Aronia:Sites:main:PreviewUrl`, `ARONIA_E2E_ADMIN_WEB_PORT`), checks the admin's CSP frames that origin
   only, and `m13bFlow` writes to `artifacts/admin-shots/m13-b/`: the article's page beside its form (the link's token
   and admin origin checked) in English light and Norwegian dark, the summary focused and outlined in the page, the
   hero's headline clicked in the page and focused in the form, the heading edited and shown after autosave, the

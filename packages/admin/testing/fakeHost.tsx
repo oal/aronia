@@ -7,6 +7,7 @@ import { authoringFor, previewResolverFor, uploaderFor } from "../src/api.js";
 import { AppProvider, AppRoot, type AppServices } from "../src/app.js";
 import { assistantClientFor, type AssistantConfig } from "../src/assistant/wire.js";
 import type { UiLanguage } from "../src/i18n/i18n.js";
+import { faviconsFor, type Favicons } from "../src/model/favicons.js";
 import { Session, type SessionEnvironment } from "../src/session.js";
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
@@ -156,6 +157,10 @@ function json(status: number, body: Json, headers: { [name: string]: string } = 
 }
 
 export interface RenderOptions {
+  /**
+   * The preview address every site has where the host's sites.list doesn't give one (the host's
+   * Aronia:Sites:{site}:PreviewUrl): the test's or story's preview site. Default none.
+   */
   previewUrl?: string | null;
   /** The browser's languages (default `en-US`). */
   browserLanguages?: readonly string[];
@@ -163,6 +168,26 @@ export interface RenderOptions {
   languages?: readonly UiLanguage[];
   /** `aronia-config`'s assistant (default none: the host doesn't have it on). */
   assistant?: AssistantConfig | null;
+  /**
+   * Sites' favicons: by origin, the one URL its favicon loads from (a data: URL or one served beside the stories), or the
+   * page's favicons as a test controls them. Default none: every site shows its letters, and nothing is fetched.
+   */
+  favicons?: { readonly [origin: string]: string } | Favicons;
+}
+
+/** The page's favicons for a story or test: only the URLs it names are tried, so nothing reaches the network. */
+export function fakeFavicons(favicons: RenderOptions["favicons"] = {}): Favicons {
+  if (isFavicons(favicons)) return favicons;
+  return faviconsFor({
+    urlsOf: (origin) => {
+      const url = favicons[origin];
+      return url !== undefined ? [url] : [];
+    },
+  });
+}
+
+function isFavicons(favicons: NonNullable<RenderOptions["favicons"]>): favicons is Favicons {
+  return typeof (favicons as Partial<Favicons>).want === "function";
 }
 
 export type FakeHost = ReturnType<typeof fakeHost>;
@@ -170,15 +195,30 @@ export type FakeHost = ReturnType<typeof fakeHost>;
 /** The admin's services (session, Authoring API client, uploads, configuration) against the fake host. */
 export function servicesFor(host: FakeHost, options: RenderOptions = {}): AppServices {
   const session = new Session(host.env);
+  const fetchImpl = withPreview(host.fetch, options.previewUrl ?? null);
   return {
     session,
-    api: authoringFor(session, host.fetch),
-    config: { previewUrl: options.previewUrl ?? null, languages: options.languages ?? ["en", "nb"], assistant: options.assistant ?? null },
+    api: authoringFor(session, fetchImpl),
+    config: { languages: options.languages ?? ["en", "nb"], assistant: options.assistant ?? null },
     navigate: host.env.navigate,
     browserLanguages: options.browserLanguages ?? ["en-US"],
     upload: uploaderFor(session, host.fetch),
     resolvePreview: previewResolverFor(host.fetch),
     assistant: assistantClientFor(session, host.fetch),
+    favicons: fakeFavicons(options.favicons),
+  };
+}
+
+/** The fetch with sites.list's sites given `preview` where the handler says nothing about it. */
+function withPreview(fetchImpl: typeof fetch, preview: string | null): typeof fetch {
+  if (preview === null) return fetchImpl;
+  return async (input, init) => {
+    const response = await fetchImpl(input, init);
+    if (new URL(String(input), "https://cms.example.com").pathname !== `${BASE}/sites` || !response.ok) return response;
+    const body = (await response.json()) as { items?: { preview?: string | null; previews?: { [locale: string]: string } }[] };
+    // A site the handler gave a preview of its own (or none: `preview: null`) keeps it.
+    const items = (body.items ?? []).map((site) => (site.preview !== undefined ? site : { ...site, preview }));
+    return new Response(JSON.stringify({ ...body, items }), { status: response.status, headers: response.headers });
   };
 }
 

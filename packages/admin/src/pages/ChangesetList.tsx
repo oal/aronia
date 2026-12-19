@@ -3,13 +3,15 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button as AriaButton } from "react-aria-components";
 import type { AuthoringInput, AuthoringResult } from "@aronia-cms/client/authoring";
-import { mayRun, useAccess, useApp, useWorkingIn } from "../app.js";
+import { mayRun, useAccess, useApp, useSite, useWorkingIn } from "../app.js";
+import { ChangesetSites } from "../components/ChangesetSites.js";
 import { NewChangesetDialog } from "../components/WorkingIn.js";
 import { Icon } from "../components/icons.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, EmptyState, PageHeader, RelativeTime, SelectField, StateBadge, useKindLabel, useStateLabel, type Option } from "../components/ui.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { authorsText, changesetTitle } from "../model/review.js";
+import { siteLabelOf } from "../model/site.js";
 
 type Summary = AuthoringResult<"changesets.list">["items"][number];
 
@@ -40,9 +42,13 @@ export function readFilters(search: Record<string, unknown>): ChangesetFilters {
   return filters;
 }
 
-/** changesets.list's input for the filters (waiting for my review lists changesets in review only). */
-export function listInput(filters: ChangesetFilters): AuthoringInput<"changesets.list"> {
+/**
+ * changesets.list's input for the filters (waiting for my review lists changesets in review only), and the site the
+ * switcher has chosen (those that touch it; null: every site).
+ */
+export function listInput(filters: ChangesetFilters, site: string | null = null): AuthoringInput<"changesets.list"> {
   const input: AuthoringInput<"changesets.list"> = {};
+  if (site !== null) input.site = site;
   if (filters.show === "review") input.awaitingMyReview = true;
   if (filters.show === "mine") input.owner = "me";
   if (filters.show === "wrote") input.author = "me";
@@ -62,10 +68,13 @@ export function ChangesetList({ filters }: { filters: ChangesetFilters }) {
   const navigate = useNavigate();
   const stateLabel = useStateLabel();
   const kindLabel = useKindLabel();
+  const { scope, sites, ready } = useSite();
   useDocumentTitle(t("nav.changesets"));
-  const input = listInput(filters);
+  const input = listInput(filters, scope);
   const query = useInfiniteQuery({
     queryKey: ["changesets", "list", input],
+    // Once the site is known (the switcher's choice decides what is listed).
+    enabled: ready,
     queryFn: ({ pageParam }) => api.call("changesets.list", { ...input, limit: PAGE_SIZE, ...(pageParam === null ? {} : { after: pageParam }) }),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.next ?? null,
@@ -92,7 +101,7 @@ export function ChangesetList({ filters }: { filters: ChangesetFilters }) {
     <div className="changesets">
       <PageHeader
         title={t("nav.changesets")}
-        lede={t("changesets.lede")}
+        lede={scope ? t("changesets.ledeSite", { site: siteLabelOf(sites, scope, i18n.lang) }) : t("changesets.lede")}
         actions={
           mayRun(access.data, "changesets.create") ? (
             <Button variant="primary" icon="plus" onPress={() => setCreating(true)} data-testid="new-changeset-button">
@@ -193,6 +202,7 @@ const kindLabel = useKindLabel();
                   {changesetTitle(item, i18n)}
                 </Link>
                 {item.kind !== "named" ? <span className="chip">{kindLabel(item.kind)}</span> : null}
+                <ChangesetSites sites={item.sites} />
                 {item.state === "scheduled" && item.publishAt ? <span className="cell-detail">{t("changesets.publishesAt", { when: i18n.dateTime(item.publishAt) })}</span> : null}
               </td>
               <td data-label={t("changesets.col.state")}>

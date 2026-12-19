@@ -221,7 +221,7 @@ async function claude(host, oidcBase) {
   const home = found.items[0]?.id ?? fail("find_entries found no landing page");
   const edited = await call("update_entry", { entry: home, locale: "en", set: { heading: "Welcome from Claude", body: { $markdown: "Fresh **words**, drafted by an assistant." } } });
   if (edited.target.kind !== "changeset") fail(`the edit went to ${edited.target.kind}, not Claude's changeset`);
-  const preview = await call("preview_link", { changesets: [edited.target.changeset.id] });
+  const preview = await call("preview_link", { site: "main", changesets: [edited.target.changeset.id] });
   // An agent's changeset has no title: it is named from its owner and client, as each surface does.
   const target = edited.target.changeset;
   const named = target.title || `${target.owner?.client ?? "An agent"}'s changes for ${target.owner?.id ?? "someone"}`;

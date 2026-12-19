@@ -1,10 +1,10 @@
-import type { AroniaClient, SchemaShape, TagCollector } from "@aronia-cms/client";
+import type { AroniaClient, AroniaError, SchemaShape, TagCollector } from "@aronia-cms/client";
 import type { PreviewSession } from "@aronia-cms/preview";
 
 /**
- * What the middleware puts in `Astro.locals.aronia` for each request: the client bound to the request (the preview
- * token from the HttpOnly cookie in preview, and the request's tag collector), and the preview session (null outside
- * preview). Declare it in `src/env.d.ts`:
+ * What the middleware puts in `Astro.locals.aronia` for each request: the client bound to the request (its site, the
+ * preview token from the HttpOnly cookie in preview, and the request's tag collector), and the preview session (null
+ * outside preview). Declare it in `src/env.d.ts`:
  *
  * ```ts
  * declare namespace App {
@@ -22,6 +22,11 @@ export interface AroniaLocals<S extends SchemaShape> {
    * a host per locale, and `Cache-Control: no-store` for a host that is no origin of the site.
    */
   responseHeaders?: Headers;
+  /**
+   * Set when the request's host is no site's (an app serving several sites, on an indexable site): `client` isn't bound
+   * to a site then, and `resolvePage` answers 404.
+   */
+  unknownHost?: AroniaError;
 }
 
 /** The request's Aronia locals, or a TypeError naming the missing middleware. */

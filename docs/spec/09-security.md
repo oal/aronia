@@ -567,6 +567,11 @@ As built (M21-A):
   `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. A site
   limit doesn't narrow the feeds (`sync.changes`, the change feed, the event log), nor the Query API (read and preview
   tokens are their own grants).
+- **Shared entries are their own place.** An entry of no site (an author, a term, a shared component) belongs to no
+  site, so a grant limited to a site never changes it, whichever site uses it: only a grant without a site limit does (a
+  types grant on `author`, say, or no limit at all). Reading stays open to every grant (above). This is the rule, not a
+  gap: a shared entry shows in every site that refers to it, so a person who may change one site's entries mustn't change
+  what the others show.
 - **Field permissions** a limited grant gives (`[RequiresPermission]`) hold only at its places: the patch notes them and
   the entry's draft write (or a create's place) asks for them where the entry is.
 - **No escalation.** `users.setRoles` and `users.invite` need, for every grant added or removed, a grant of the caller's
@@ -578,8 +583,8 @@ As built (M21-A):
   every entry of the type there, and `limited` lists each narrower grant (`{ permissions, subtree, locales, ownOnly }`).
 
 Deviations: the media library has no folders yet, so a subtree names a page only, and a types limit covers assets. A
-locale limit never covers the invariant part (shared fields, an entry's place, deleting or moving it). An entry of no
-site isn't in a site limit's reach for changes (a types grant without a site covers it). Changing the settings entry
+locale limit never covers the invariant part (shared fields, an entry's place, deleting or moving it). Shared entries are
+outside every site limit's reach for changes (above). Changing the settings entry
 that mounts a collection is checked as an edit of that entry, not as a move of every entry mounted there.
 
 As built (M21-B):
@@ -1172,7 +1177,7 @@ lists files finds it: make the asset restricted too).
   diff page after page and offers Approve only once every page is shown, all with one content hash, reading it again
   from the start when the hash changed between pages), its validation, its review state and history (requests,
   approvals with how the approver stepped up, rejections, drops) and authors, a preview link when
-  `Aronia:Admin:PreviewUrl` (or `Aronia:Mcp:PreviewUrl`) is set, and Approve (sending the content hash the person
+  a site has a preview address (`sites.list`'s `preview`: `Aronia:Sites:{site}:PreviewUrl`, else its origin), and Approve (sending the content hash the person
   opened, never a newer one: when a refetch brings other content the page says so and Approve waits until they confirm
   they reviewed it as it is now) and Reject (with a comment). Refused for want of a step-up, the page keeps what the
   person asked to approve (the changeset, the hash, the comment and a random nonce) in the tab's `sessionStorage` and
@@ -1209,13 +1214,16 @@ lists files finds it: make the asset restricted too).
 - The review UI (`/admin`, M8-C) has the auth pages' hardening: `Content-Security-Policy: default-src 'none';
   script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self';
   form-action 'self'; frame-ancestors 'none'; base-uri 'none'` (no inline script or style: the host's settings reach the
-  page in a meta tag; no images from elsewhere (M9-A): the diff shows an image's reference, never loads it from another
-  origin), `X-Frame-Options: DENY`, `nosniff`, no referrer,
+  page in a meta tag; the diff shows an image's reference, never loads it from another origin (M9-A)), `X-Frame-Options: DENY`, `nosniff`, no referrer,
   `Cross-Origin-Opener-Policy: same-origin`; its index page is `no-store`, its hashed files (`/admin/static/…`, since M14-B;
-  `/admin/assets` is the media library) are cached for a year as immutable, and a missing file is a 404, never the index page. Since M13-B, when a preview URL is configured
-  (`Aronia:Admin:PreviewUrl`, else `Aronia:Mcp:PreviewUrl`), the policy adds `frame-src <that URL's origin>` and
-  nothing else, so the editor's preview pane can frame the site and no other origin; the admin itself still can't be
-  framed. The pane's frame sends no referrer, and the messages between the two are bound to both origins and a protocol
+  `/admin/assets` is the media library) are cached for a year as immutable, and a missing file is a 404, never the index page. Since M13-B, when a site has a preview address
+  (`Aronia:Sites:{site}:PreviewUrl`, a locale's own with a host per locale, else its origin;
+  [03](03-content-model.md#sites)), the policy adds `frame-src` with every site's preview origin and nothing else, so the
+  editor's preview pane can frame the sites and no other origin; the admin itself still can't be
+  framed. `img-src` also lists every served site's origin (with a host per locale, each locale's; origins only, never a
+  path or a wildcard), from which the admin loads each site's favicon as its mark
+  ([13](13-admin.md#the-admin-follows-the-chosen-site)); nothing else loads images from there. The pane's frame sends
+  no referrer, and the messages between the two are bound to both origins and a protocol
   version ([07](07-frontend.md#the-admin-preview-pane)). The site's overlay trusts the admin origin only as the host
   confirms it (`GET /api/query/v1/preview`'s `adminOrigin`, from `Aronia:Admin:Origin` or the issuer), never as the
   link alone or the referrer claims it. *M14-A*: the frame is sandboxed (`allow-scripts allow-same-origin allow-forms
@@ -1224,9 +1232,10 @@ lists files finds it: make the asset restricted too).
   *M14-A2*: the focus message also needs the frame to have the admin's focus (`document.activeElement` is the iframe:
   a click or key press in it puts it there, a gesture elsewhere in the admin takes it away), so an activation from the
   admin's own controls doesn't count. The preview site belongs on another origin than the admin: on the same origin the
-  sandbox's `allow-same-origin` gives the site's scripts the admin's storage and DOM, so the host warns at startup
-  when the preview URL's origin is the admin's (`AdminPreviewOriginCheck`, comparing `Aronia:Admin:PreviewUrl` or
-  `Aronia:Mcp:PreviewUrl` with `Aronia:Admin:Origin`, else the issuer).
+  sandbox's `allow-same-origin` gives the site's scripts the admin's storage and DOM, so the host warns at startup,
+  per site, when a site's preview origin is the admin's (`AdminPreviewOriginCheck`, comparing every site's and locale's
+  preview address, those derived from an origin included, with `Aronia:Admin:Origin`, else the issuer; a site the host
+  renders itself may share the admin's address on purpose, and isn't checked).
 - Rate limits per actor, client and IP, with bounded keys ([06 API](06-api.md#rate-limits)). As built (M10-A): per API
   policy, counted per replica, an IPv6 /64 as one network, `429` with `Retry-After` and the IETF `RateLimit` headers.
   M10-B: a token counts against its actor and client only on an API that accepts it (anything else counts against

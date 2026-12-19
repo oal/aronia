@@ -120,7 +120,9 @@ These are deliberate. Each one is a common source of scope creep and of bugs in 
 - **Admin-authored code** (JS validators, scripts). Validation is C#.
 - **Runtime-defined content types** and a visual schema builder.
 - **Hard multi-tenant isolation.** The schema leaves room for it but doesn't implement it. See
-  [ADR 0012](../adr/0012-multi-site-single-tenant.md).
+  [ADR 0012](../adr/0012-multi-site-single-tenant.md). Several sites in one install are for one organisation's related
+  sites (brands, markets, sub-sites) that share the model, users, media and deploys. Unrelated tenants, or teams whose
+  model must move on its own schedule, use separate installs.
 - **Search analytics, best bets, synonyms management, A/B testing, personalization, forms.** These are candidates
   for modules later.
 - **Row-level security in Postgres.** The application owns its tables. Authorization is enforced in the domain

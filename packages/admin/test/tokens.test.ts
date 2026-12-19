@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parseTokens, resolve, themes } from "../src/docs/tokens.js";
+import { SITE_TINTS } from "../src/model/siteMark.js";
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 const admin = parseTokens(read("../src/styles.css"));
@@ -21,6 +22,15 @@ describe.each([
   it("writes the same dark values for data-theme and prefers-color-scheme", () => {
     expect(Object.fromEntries(set.darkMedia)).toEqual(Object.fromEntries(set.dark));
   });
+});
+
+it("has a light and a dark tile for every site tint", () => {
+  const { light, dark } = themes(admin);
+  for (let i = 1; i <= SITE_TINTS; i++) {
+    for (const name of [`site-${i}-soft`, `site-${i}-ink`, `site-${i}-rail`]) expect(light.has(name), name).toBe(true);
+    for (const name of [`site-${i}-soft`, `site-${i}-ink`]) expect(admin.dark.has(name), `dark ${name}`).toBe(true);
+    expect(dark.get(`site-${i}-soft`)).not.toBe(light.get(`site-${i}-soft`));
+  }
 });
 
 it("gives the host's pages the admin's values", () => {
@@ -72,6 +82,11 @@ const TEXT: [string, string][] = [
   ["rail-dim", "rail"],
   ["rail-ink", "rail-2"],
   ["rail-dim", "rail-2"],
+  // Sites' letter tiles: on cards and in lists, and on the sidebar (the tile brighter, the letters the sidebar's dark).
+  ...Array.from({ length: SITE_TINTS }, (_, i): [string, string][] => [
+    [`site-${i + 1}-ink`, `site-${i + 1}-soft`],
+    ["rail", `site-${i + 1}-rail`],
+  ]).flat(),
 ];
 const EDGES: [string, string][] = [
   ...["control-border", "focus"].flatMap((edge): [string, string][] => grounds.map((g) => [edge, g])),

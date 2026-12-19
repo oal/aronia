@@ -157,7 +157,8 @@ internal sealed record SiteModel(
     EquatableArray<FallbackModel> Fallbacks = default,
     bool FallbacksDeclared = false,
     string FallbackRouting = "none",
-    bool FieldFallback = false)
+    bool FieldFallback = false,
+    string? Label = null)
 {
     public bool HasErrors => Diagnostics.Any(d => d.Descriptor.DefaultSeverity == DiagnosticSeverity.Error);
 }
@@ -752,10 +753,12 @@ internal static class ModelParser
         {
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidSite, location, id, $"'{type.Name}' must be a top-level partial class"));
         }
-        if (ReadDisplay(type, type.Name, diagnostics) is { } siteDisplay)
+        // A site's name for people (the admin's site switcher); its id stays what every API names.
+        var siteDisplay = ReadDisplay(type, type.Name, diagnostics);
+        if (siteDisplay is { } display && (display.Description is not null || display.Group is not null || display.Order is not null))
         {
-            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, siteDisplay.Location, "Display", type.Name,
-                "sites are named by their id; [Display] labels content types, fields and enum members"));
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, display.Location, "Display", type.Name,
+                "a site takes a name only ([Display(\"Docs\")]); Description, Group and Order are for content types and fields"));
         }
 
         var strategyValue = attribute.NamedArguments.FirstOrDefault(a => a.Key == "UrlStrategy").Value.Value as int? ?? 0;
@@ -820,7 +823,8 @@ internal static class ModelParser
             fallbacks.ToEquatableArray(),
             declared.Count > 0,
             fallbackRouting,
-            fieldFallback);
+            fieldFallback,
+            siteDisplay?.Name);
     }
 
     public static ModelMarker? ParseMarker(INamedTypeSymbol type)

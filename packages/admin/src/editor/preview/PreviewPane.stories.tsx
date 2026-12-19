@@ -4,7 +4,7 @@ import { problem, type Handler } from "../../../testing/fakeHost.js";
 import { SAMPLE_ID, ScratchForm, formHost, type Scratch } from "../../../testing/editorStory.js";
 import { ago, changesetRecords, changesets, ids, inHours } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
-import { useApp } from "../../app.js";
+import { usePreviewTemplate } from "../../app.js";
 import { PreviewChannel, previewOrigin } from "./link.js";
 import { PreviewPane } from "./PreviewPane.js";
 
@@ -59,8 +59,7 @@ const closedHost: Handler = (call) => {
 };
 
 function Pane({ routed, closed = false }: { routed: boolean; closed?: boolean }) {
-  const { config } = useApp();
-  const template = config.previewUrl ?? "";
+  const template = usePreviewTemplate("main") ?? "";
   const origin = previewOrigin(template);
   const channel = useMemo(() => (origin ? new PreviewChannel(origin) : null), [origin]);
   return (

@@ -174,7 +174,11 @@ extracts and registers trusted documents. As built (M9-B1): the model build writ
   problem in `errors` (its field null); a request that ran nothing throws a `AroniaError` with the GraphQL error's
   `code`, `reason`, `status` and `hint`. Cache tags (the header and `extensions.cacheTags`) reach the tag collector as a
   REST call's do, and `withToken` sends a preview token, so `@aronia-cms/tanstack-start`'s `withRequest` merges a GraphQL
-  call's tags into the page's `Cache-Tag` (and the page cache) and reads the preview stack with no change.
+  call's tags into the page's `Cache-Tag` (and the page cache) and reads the preview stack with no change. A root field
+  reads the site its arguments name, so a client bound to a site (`cms.forSite(site)`, or `createClient`'s `site`) fills
+  in a `$site` the document's operation declares and the call didn't give (an explicit value, `null` included, stays);
+  a document without a `$site` variable is sent as it is. That is how a page's GraphQL follows the adapters' site per
+  request.
 - **The sample** (`samples/web`) renders the article page's author card and tags through GraphQL: gql.tada over the
   generated introspection (`src/graphql`), the `ArticleDetails` query with its `AuthorCard` fragment, and a server
   function calling `client.graphql` inside `withRequest`; the rest stays on the typed REST client. `scripts/e2e-m1.sh`
@@ -235,7 +239,9 @@ Also: timeouts, one retry for GETs on network failures and 502/503/504, in-fligh
 `Cache-Tag`, plus `meta.cacheTags` in the body; failed responses report theirs too, so a resolve miss's
 `r:{site}:{locale}` reaches the page), `withToken(token)` and a per-request `token` (the seam preview tokens use),
 and `AroniaError` (with the failed response's `cacheTags`; a 200 whose body isn't JSON is `internal`/`badResponse`).
-The default site is the schema's only site.
+The default site is the schema's only site. A client on a schema with several sites and no `site` has none (`cms.siteId` is null): a query that
+needs a site and names none throws, pointing at `cms.forSite(site)`, a client bound to one site that keeps the token,
+visitor, stega and tag collector (the adapters bind each request's client so; [several sites](#several-sites-in-one-app)).
 
 **As built (M5-A): the typed query builder.** `cms.q` builds descriptors for every kind: `resolve(path)`,
 `entries(type)`, `counts(type, field)`, `entry(id, { type })`, `tree()`, `singleton(type, { key })`, `routes()`, `search(q, { type })`,
@@ -431,6 +437,25 @@ has a `fallback`. A template may carry `head(entry)`, and `pageHead` builds the 
   test). A cursor the host refuses (`usage`, a database reset) starts over. A static Astro build over a fake Query API, built
   twice, is its test (the second build reads no routes). Draining the feed from the start reads the whole event log
   once; a site with a long history pays that on its first build.
+
+#### Several sites in one app
+
+One TanStack Start or Astro app can serve several sites of a host, as [Razor](#requests) does, in Razor's order. The rule is
+`@aronia-cms/preview`'s `siteOfRequest(cms, request, { site, preview })`: the adapter's `site` option (`RequestOptions.site`,
+`AroniaMiddlewareOptions.site`), else the client's own (`createClient`'s `site`, or the schema's only site), else the
+host's only served site (`cms.sites()`, kept a minute), else the preview token's site in preview (the `site` the preview
+check, `GET /preview`, answers with), else the site one of whose origins (any locale's) is the request's host, else the
+site the CMS says the host is an alias of (`resolve?url=` for the host's root: a redirect to that site's origin, kept a
+minute per host). A host that is no site's is the first site's on a probe host (an IP address, `localhost`) or where that
+site isn't indexable, and otherwise a 404 (`not_found`, reason `host`; `no-store`), so a proxy that rewrites `Host` shows up.
+`withRequest` and `loadPage` (TanStack Start) and the middleware (Astro, into `Astro.locals.aronia.client`) bind the
+request's client to that site with `cms.forSite(site)`, so a page's own reads (menus, singletons, listings, and
+GraphQL documents that declare `$site`) go to its site, and `cms.site()` is its site for the head. A page whose site was picked per request varies on `Host`
+(`Vary: Host`), so the page cache keeps a page per site; with a host per locale the locale is then picked within the
+site as before. A server route outside a page's server function (`/sitemap.xml`, `/robots.txt`) takes a client for its
+request's site from `clientForRequest(cms, request)` (TanStack Start) or `Astro.locals.aronia.client`; `sitemap` and
+`robots` take the site they are given. A prerendered Astro page reads the `site` option, else the client's own. A single
+site app asks nothing more than before: its client has its site.
 
 **The sample front end** (`samples/web`) and the starter (`dotnet new aronia`, `web/`) are this pattern: `src/server.ts`
 mounts `aroniaHandler()`, `src/server/page.ts` is `createServerFn(…).validator(pathInput).handler(({ data }) =>
@@ -696,7 +721,7 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   the site has no page and the app has an endpoint for other methods, the answer is ASP.NET Core's 405 with `Allow`; a page and the
   endpoint its form posts to can share an address. A path below `/api/authoring`, `/api/query` or `/__aronia` that nothing answers is the API's 404, never a page. The site's
   endpoints count against the `query` rate-limit policy.
-- **Which site and locale.** The rules are [`resolveOfRequest`](#per-framework)'s. A host that serves several sites renders the
+- **Which site and locale.** The rules are [`resolveOfRequest`](#per-framework)'s and [`siteOfRequest`](#several-sites-in-one-app)'s. A host that serves several sites renders the
   one in `options.Site`, else a preview token's, else the one whose host name the request came to. An alias gets a permanent
   redirect to the origin. On a site whose paths name the locale every other host name shows the page, and its canonical URL names
   the origin. With a host per locale, or several sites in one host, a host name that is nobody's is a 404 where the site is
@@ -719,8 +744,9 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   `options.CacheControl`, by default `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`, for pages, redirects
   and 404s; `private, max-age=0` for a page read with a visitor's groups; `private, no-store` in a preview; `no-store` for errors
   and host names that aren't the site's. What a template sets as `private` or `no-store` stays, also when it then finds nothing. Only an answer
-  with a cache tag is kept, since nothing else would purge it. `NavigateTo` on the site's own host is sent as a path. `Vary` has `Host` with a host per
-  locale and `Cookie` when the visitor hook is set.
+  with a cache tag is kept, since nothing else would purge it. `NavigateTo` on the site's own host is sent as a path. `Vary` has `Host` when the host name
+  picked the site (a host serving several sites without `options.Site`, as the adapters do) or the locale (a host per locale), and
+  `Cookie` when the visitor hook is set; a host serving one site with paths that name the locale sends no `Vary: Host`.
 - **Visitors.** `options.VisitorGroups` is a function of the `HttpContext`: the groups of the signed-in user, an empty list for
   one in none, `null` for a visitor who isn't signed in. It isn't asked in a preview.
 - **`sitemap.xml`** lists each locale's pages with their alternates and last change, or the request host's locale with a host
@@ -750,8 +776,9 @@ same model, content and database as `samples/Example.Cms`. The two sites look th
 they say and drives the admin's preview pane on this one ([11](11-dx-testing.md#the-razor-front-end)). It is written to be read:
 `App.razor`, then `Layouts`, `Templates` (a component per page type) and `Components`.
 
-The host works out the preview URL the admin's pane and preview links open: its own preview route on the site's origin, or on the
-address the admin was opened at where the two share it. `Aronia:Admin:PreviewUrl` overrides it. When the site and the admin have
+The host works out the preview URL the admin's pane and preview links open: its own preview route on the site's origin, or, when the
+site has no origin, on the CMS's address (`Aronia:Admin:Origin`, else wherever the admin was opened). `Aronia:Sites:{site}:PreviewUrl`
+overrides it ([03](03-content-model.md#sites)). When the site and the admin have
 host names of their own, the preview trusts the admin's origin by `Aronia:Admin:Origin`, else `Aronia:Identity:Issuer`.
 
 **The starter** is `dotnet new aronia --frontend razor` ([11](11-dx-testing.md#project-template)): the templates, the layout and the
@@ -1079,7 +1106,8 @@ SSR requests ──with preview token──▶ Query API (overlay; private, no-s
   the cookie swap, `/__aronia/preview/exit`, the badge and the SSE bridge came with M6 (below). `@aronia-cms/client` already takes
   a per-request `token`, so a preview read is `client.run(q, { token })`.
 - As built (M6-A), the handshake's server side: `preview.createToken` (`aronia cs preview`, the `preview_link` MCP
-  tool) makes the token and, with the project's `preview.url`, the link. The adapter's route validates the token it was
+  tool) makes the token and the link: the host puts the token in the site's preview address (`url`, from
+  `Aronia:Sites:{site}:PreviewUrl` or the site's origin, [03](03-content-model.md#sites)). The adapter's route validates the token it was
   posted with `GET /api/query/v1/preview` (`Authorization: Bearer arp_…`): `{ kind: "preview", site, changesets,
   shared, expiresAt }` on success, `unauthenticated` (`invalidToken`, `tokenExpired`, `tokenRevoked`) otherwise. It
   then sets the cookie to expire at `expiresAt` (never later) and redirects to the same-origin relative path. SSR reads
@@ -1189,8 +1217,8 @@ admin's origin and the site must let the admin frame it.
   (`navigator.userActivation.isActive`, which a frame's activation sets for the page that frames it), so a script in the
   previewed site can't move the form's focus by itself.
 - **Origins** are compared as a browser does: scheme, host in ASCII (punycode) and port when it isn't the scheme's
-  default, without user info. The host builds `frame-src` and `adminOrigin` that way from `Aronia:Admin:PreviewUrl` and
-  `Aronia:Admin:Origin`.
+  default, without user info. The host builds `frame-src` and `adminOrigin` that way from every site's preview address
+  (`Aronia:Sites:{site}:PreviewUrl`, else its origin) and `Aronia:Admin:Origin`.
 - **Across sites.** `e2e-admin.sh` runs the preview a second time with the site on `http://127.0.0.1` framed by the
   admin on `http://localhost` (two sites): the page, an unpublished image and an edit all show, through the partitioned
   cookies. Chromium treats both as secure contexts; on plain http under another host name, `Secure` cookies don't

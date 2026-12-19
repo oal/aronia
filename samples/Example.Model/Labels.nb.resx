@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Norwegian Bokmål labels for the admin (docs/spec/13-admin.md#languages). Keys: {type}, {type}:description,
-  {type}.{field}, {type}.{field}:description, {object}.{field}, group:{name} and {enum}.{member}. The build writes them
+  {type}.{field}, {type}.{field}:description, {object}.{field}, group:{name}, {enum}.{member} and site:{id}. The build writes them
   into aronia.schema.json; a key the model doesn't have fails it, and a [Display] text missing here is a warning.
 -->
 <root>
@@ -17,6 +17,39 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
+  <data name="site:main" xml:space="preserve">
+    <value>Eksempel</value>
+  </data>
+  <data name="site:docs" xml:space="preserve">
+    <value>Dokumentasjon</value>
+  </data>
+  <data name="docPage" xml:space="preserve">
+    <value>Veiledning</value>
+  </data>
+  <data name="docPage:description" xml:space="preserve">
+    <value>En side i hjelpesenteret.</value>
+  </data>
+  <data name="docPage.slug" xml:space="preserve">
+    <value>Adresse</value>
+  </data>
+  <data name="docPage.heading" xml:space="preserve">
+    <value>Overskrift</value>
+  </data>
+  <data name="docPage.summary" xml:space="preserve">
+    <value>Sammendrag</value>
+  </data>
+  <data name="docPage.summary:description" xml:space="preserve">
+    <value>En setning eller to til listen i delen og lenkeforhåndsvisninger.</value>
+  </data>
+  <data name="docPage.body" xml:space="preserve">
+    <value>Tekst</value>
+  </data>
+  <data name="docPage.author" xml:space="preserve">
+    <value>Forfatter</value>
+  </data>
+  <data name="docPage.tags" xml:space="preserve">
+    <value>Emneord</value>
+  </data>
   <data name="article" xml:space="preserve">
     <value>Artikkel</value>
   </data>

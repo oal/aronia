@@ -41,6 +41,12 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
         await ListAsync("UPDATE api_tokens SET revoked_at = $2 WHERE (id = $1 OR details ->> 'parent' = $1::text) AND revoked_at IS NULL RETURNING token_hash",
             r => (byte[])r.GetValue(0), ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<TokenRow>> RevokeSiteTokensAsync(string site, DateTimeOffset at, CancellationToken ct) =>
+        await ListAsync(
+            "UPDATE api_tokens SET revoked_at = $2 WHERE (site_id = $1 OR details ->> 'parent' IN (SELECT id::text FROM api_tokens WHERE site_id = $1)) " +
+            $"AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2) RETURNING {TokenColumns}",
+            MapToken, ct, Sql.Text(site), Sql.Time(at)).ConfigureAwait(false);
+
     public async ValueTask TouchTokenAsync(Guid id, DateTimeOffset at, CancellationToken ct) =>
         await ExecuteAsync("UPDATE api_tokens SET last_used_at = $2 WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < $2)", ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
 

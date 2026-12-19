@@ -8,7 +8,10 @@
 #   2. compare: every page of the sitemap, in both locales, and the edges (a page hidden from search engines, 404s, redirects of
 #      a page and of a section, odd spellings): status, Location, Cache-Control, cache tags, title, description, robots,
 #      canonical, hreflang, structured data, the text, headings, landmarks, links and images say the same; every image
-#      candidate answers. The differences that are meant are named in the script.
+#      candidate answers. The differences that are meant are named in the script. Then the same for the sample's second
+#      site, the help centre (docs, on http://docs.localhost), whose pages both front ends pick by the request's host name.
+#   2b. docs: the help centre's draft previewed with a token of its site, at the preview address the host builds for it
+#      and through the TanStack site's preview route; a main-site token doesn't show it.
 #   3. look: pages on a desktop and a phone, light and dark: axe (serious and critical), no errors, no CSP violations, no
 #      sideways scroll, and pictures of both sites.
 #   4. preview: the admin frames the page; typing shows there and the host renders the draft; a click opens the field, also of a
@@ -23,7 +26,7 @@
 # Needs: podman (or docker), dotnet, node, npm, pnpm, curl. Ports: ARONIA_E2E_RAZOR_PG_PORT, ARONIA_E2E_RAZOR_PORT (the host and
 # its site), ARONIA_E2E_RAZOR_SITE_PORT (the site-only host) and ARONIA_E2E_RAZOR_WEB_PORT (TanStack Start); ARONIA_E2E_RAZOR_CONTAINER names the container, and
 # ARONIA_E2E_RAZOR_PLAYWRIGHT the folder playwright-core and headless Chromium are installed into once (default
-# ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright, shared with scripts/e2e-admin.sh). ARONIA_E2E_RAZOR_ONLY=compare (or look,
+# ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright, shared with scripts/e2e-admin.sh). ARONIA_E2E_RAZOR_ONLY=compare (or docs, look,
 # preview, siteonly, production) runs one part while iterating. ARONIA_E2E_STORAGE=sqlite runs the host on a SQLite file in
 # artifacts/e2e-razor/db instead of Postgres, without a container; 5 is then that a site-only host and a second process are refused, and
 # 6 leaves out the missing database. Everything it starts is stopped and removed on exit (by PID, and the
@@ -40,6 +43,8 @@ PLAYWRIGHT="${ARONIA_E2E_RAZOR_PLAYWRIGHT:-${XDG_CACHE_HOME:-$HOME/.cache}/aroni
 PLAYWRIGHT_VERSION="1.65.0"
 WORK="$ROOT/artifacts/e2e-razor"
 SITE="http://localhost:$PORT"
+# The second site (the help centre): *.localhost is the loopback, so the same host answers it by its host name.
+DOCS="http://docs.localhost:$PORT"
 OTHER="http://127.0.0.1:$PORT"
 ALONE="http://127.0.0.1:$SITE_PORT"
 WEB="http://127.0.0.1:$WEB_PORT"
@@ -107,7 +112,8 @@ start_host() {
     exec env "ASPNETCORE_ENVIRONMENT=$environment" "ASPNETCORE_URLS=$SITE" \
       "ConnectionStrings__aronia=$CONNECTION" \
       "Blobs__Root=$WORK/blobs" "Aronia__Media__StagingDirectory=$WORK/staging" \
-      "Aronia__Sites__main__Origin=$SITE" Aronia__Sites__main__Indexable=true "$@" dotnet Example.Razor.dll
+      "Aronia__Sites__main__Origin=$SITE" Aronia__Sites__main__Indexable=true \
+      "Aronia__Sites__docs__Origin=$DOCS" Aronia__Sites__docs__Indexable=true "$@" dotnet Example.Razor.dll
   ) >"$log" 2>&1 &
   HOST_PID=$!
   for _ in $(seq 1 120); do
@@ -145,7 +151,7 @@ SQL
 }
 
 # Runs one flow of the checks against the site.
-check() { E2E_PLAYWRIGHT="$PLAYWRIGHT" E2E_SITE="${E2E_SITE:-$SITE}" E2E_ADMIN="$SITE" E2E_WEB="$WEB" E2E_SHOTS="$WORK/shots" node scripts/razor-e2e.mjs "$1" || fail "$1"; }
+check() { E2E_PLAYWRIGHT="$PLAYWRIGHT" E2E_SITE="${E2E_SITE:-$SITE}" E2E_ADMIN="$SITE" E2E_WEB="$WEB" E2E_DOCS="$DOCS" E2E_SHOTS="$WORK/shots" node scripts/razor-e2e.mjs "$1" || fail "$1"; }
 
 step "Building the Razor site, the CLI and the TanStack site"
 dotnet publish samples/Example.Razor -c Release -o "$WORK/site" -m:2 -v q -clp:ErrorsOnly >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log" >&2; fail "the Razor site didn't build"; }
@@ -185,6 +191,11 @@ ok "the Razor site at $SITE with its admin, the TanStack site at $WEB"
 if runs compare; then
   step "The two sites say the same"
   check compare
+fi
+
+if runs docs; then
+  step "The help centre in preview, with a token of its site"
+  check docs
 fi
 
 if runs look; then

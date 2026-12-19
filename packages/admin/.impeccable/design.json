@@ -207,6 +207,174 @@
         "dark": "#7fb8e6",
         "cssVar": "--person"
       },
+      "site-1-soft": {
+        "role": "site",
+        "displayName": "Site Blue (a site's letter tile)",
+        "canonical": "#e3edf9",
+        "dark": "#16304f",
+        "cssVar": "--site-1-soft"
+      },
+      "site-1-ink": {
+        "role": "site",
+        "displayName": "Site Blue Ink (its letters)",
+        "canonical": "#1d4f86",
+        "dark": "#b9d6f7",
+        "cssVar": "--site-1-ink"
+      },
+      "site-1-rail": {
+        "role": "site",
+        "displayName": "Site Blue on the Sidebar",
+        "canonical": "#6ea6e6",
+        "dark": "#6ea6e6",
+        "cssVar": "--site-1-rail"
+      },
+      "site-2-soft": {
+        "role": "site",
+        "displayName": "Site Green (a site's letter tile)",
+        "canonical": "#e6f0dc",
+        "dark": "#24361a",
+        "cssVar": "--site-2-soft"
+      },
+      "site-2-ink": {
+        "role": "site",
+        "displayName": "Site Green Ink (its letters)",
+        "canonical": "#3d5a1e",
+        "dark": "#c6e3a6",
+        "cssVar": "--site-2-ink"
+      },
+      "site-2-rail": {
+        "role": "site",
+        "displayName": "Site Green on the Sidebar",
+        "canonical": "#8fc25b",
+        "dark": "#8fc25b",
+        "cssVar": "--site-2-rail"
+      },
+      "site-3-soft": {
+        "role": "site",
+        "displayName": "Site Ochre (a site's letter tile)",
+        "canonical": "#f6eccb",
+        "dark": "#3d3214",
+        "cssVar": "--site-3-soft"
+      },
+      "site-3-ink": {
+        "role": "site",
+        "displayName": "Site Ochre Ink (its letters)",
+        "canonical": "#6b5200",
+        "dark": "#f0dc95",
+        "cssVar": "--site-3-ink"
+      },
+      "site-3-rail": {
+        "role": "site",
+        "displayName": "Site Ochre on the Sidebar",
+        "canonical": "#d6b23c",
+        "dark": "#d6b23c",
+        "cssVar": "--site-3-rail"
+      },
+      "site-4-soft": {
+        "role": "site",
+        "displayName": "Site Slate (a site's letter tile)",
+        "canonical": "#e4e7ee",
+        "dark": "#262c3a",
+        "cssVar": "--site-4-soft"
+      },
+      "site-4-ink": {
+        "role": "site",
+        "displayName": "Site Slate Ink (its letters)",
+        "canonical": "#364156",
+        "dark": "#cfd6e6",
+        "cssVar": "--site-4-ink"
+      },
+      "site-4-rail": {
+        "role": "site",
+        "displayName": "Site Slate on the Sidebar",
+        "canonical": "#8e9ab3",
+        "dark": "#8e9ab3",
+        "cssVar": "--site-4-rail"
+      },
+      "site-5-soft": {
+        "role": "site",
+        "displayName": "Site Orange (a site's letter tile)",
+        "canonical": "#f8e6dc",
+        "dark": "#44261a",
+        "cssVar": "--site-5-soft"
+      },
+      "site-5-ink": {
+        "role": "site",
+        "displayName": "Site Orange Ink (its letters)",
+        "canonical": "#8a3b17",
+        "dark": "#f6c3a6",
+        "cssVar": "--site-5-ink"
+      },
+      "site-5-rail": {
+        "role": "site",
+        "displayName": "Site Orange on the Sidebar",
+        "canonical": "#e3895a",
+        "dark": "#e3895a",
+        "cssVar": "--site-5-rail"
+      },
+      "site-6-soft": {
+        "role": "site",
+        "displayName": "Site Purple (a site's letter tile)",
+        "canonical": "#f1e4f5",
+        "dark": "#3a2246",
+        "cssVar": "--site-6-soft"
+      },
+      "site-6-ink": {
+        "role": "site",
+        "displayName": "Site Purple Ink (its letters)",
+        "canonical": "#6a2c80",
+        "dark": "#e5c2f0",
+        "cssVar": "--site-6-ink"
+      },
+      "site-6-rail": {
+        "role": "site",
+        "displayName": "Site Purple on the Sidebar",
+        "canonical": "#c58ad9",
+        "dark": "#c58ad9",
+        "cssVar": "--site-6-rail"
+      },
+      "site-7-soft": {
+        "role": "site",
+        "displayName": "Site Rose (a site's letter tile)",
+        "canonical": "#fbe3e6",
+        "dark": "#46202a",
+        "cssVar": "--site-7-soft"
+      },
+      "site-7-ink": {
+        "role": "site",
+        "displayName": "Site Rose Ink (its letters)",
+        "canonical": "#8f2436",
+        "dark": "#f6bfc8",
+        "cssVar": "--site-7-ink"
+      },
+      "site-7-rail": {
+        "role": "site",
+        "displayName": "Site Rose on the Sidebar",
+        "canonical": "#e47a8c",
+        "dark": "#e47a8c",
+        "cssVar": "--site-7-rail"
+      },
+      "site-8-soft": {
+        "role": "site",
+        "displayName": "Site Brown (a site's letter tile)",
+        "canonical": "#f1e7dd",
+        "dark": "#3a2a1c",
+        "cssVar": "--site-8-soft"
+      },
+      "site-8-ink": {
+        "role": "site",
+        "displayName": "Site Brown Ink (its letters)",
+        "canonical": "#69401f",
+        "dark": "#ecd3bb",
+        "cssVar": "--site-8-ink"
+      },
+      "site-8-rail": {
+        "role": "site",
+        "displayName": "Site Brown on the Sidebar",
+        "canonical": "#c9a07a",
+        "dark": "#c9a07a",
+        "cssVar": "--site-8-rail"
+      },
       "attention": {
         "role": "state",
         "displayName": "Attention Amber",

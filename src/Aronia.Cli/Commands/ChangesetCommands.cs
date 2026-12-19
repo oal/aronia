@@ -34,9 +34,10 @@ internal static class ChangesetCommands
         var state = new Option<string?>("--state") { Description = "Only changesets in this state (open, in_review, approved, scheduled, publishing, published, failed, abandoned).", HelpName = "state" };
         var every = new Option<bool>("--all") { Description = "Every changeset, published and abandoned ones too." };
         var limit = new Option<int?>("--limit") { Description = "How many.", HelpName = "n" };
-        var list = new Command("ls", "List the changesets still under way (changesets.list with finished=false): not published or abandoned, most recently updated first. --all lists every one, --state one state.")
+        var inSite = new Option<string?>("--site") { Description = "Only changesets that touch an entry of this site (shared entries belong to none).", HelpName = "site" };
+        var list = new Command("ls", "List the changesets still under way (changesets.list with finished=false): not published or abandoned, most recently updated first. --all lists every one, --state one state, --site those touching one site.")
         {
-            state, every, limit,
+            state, every, limit, inSite,
         };
         list.Aliases.Add("list");
         Verb.Connected(list, context, output, async (parse, connection, ct) =>
@@ -54,6 +55,10 @@ internal static class ChangesetCommands
             if (parse.GetValue(limit) is { } n)
             {
                 input["limit"] = n;
+            }
+            if (parse.GetValue(inSite) is { } siteId)
+            {
+                input["site"] = siteId;
             }
             var result = await Exec.RunAsync(connection, "changesets.list", input, new ExecOptions(), ct).ConfigureAwait(false);
             var current = connection.Target;
@@ -183,13 +188,13 @@ internal static class ChangesetCommands
         (string?)changeset?["review"]?["approvalPath"] is { } path ? new Uri(connection.BaseUrl, path.TrimStart('/')).ToString()
         : (string?)changeset?["id"] is { } id ? new Uri(connection.BaseUrl, $"admin/changesets/{id}").ToString() : null;
 
-    /// <summary>A preview of changesets over the shared drafts (preview.createToken): the token, and the front end's preview URL when aronia.json configures one.</summary>
+    /// <summary>A preview of changesets over the shared drafts (preview.createToken): the token, and the link the host builds from the site's preview address.</summary>
     public static Command Preview(CliContext context, Func<CliOutput> output)
     {
         var changesets = new Argument<string[]>("changeset") { Description = "The changesets to preview, lowest layer first (default: the current target; for an agent, its own changeset).", Arity = ArgumentArity.ZeroOrMore };
         var site = new Option<string?>("--site") { Description = "The site (default: the only one).", HelpName = "site" };
         var noShared = new Option<bool>("--no-shared") { Description = "Leave the shared drafts out (preview the changesets over published content only)." };
-        var command = new Command("preview", "A preview link for changesets (preview.createToken): a preview token, and the front end's preview URL when aronia.json has preview.url.")
+        var command = new Command("preview", "A preview link for changesets (preview.createToken): a preview token, and the link to open when the site has a preview address on the host (Aronia:Sites:{site}:PreviewUrl, else its origin).")
         {
             changesets, site, noShared,
         };
@@ -199,7 +204,7 @@ internal static class ChangesetCommands
                 : connection.Target is { } t && t != "shared" ? [t]
                 : connection.Context.IsAgent && await AgentChangesetAsync(connection, ct).ConfigureAwait(false) is { } own ? [own] : [];
             var data = await PreviewLinkAsync(connection, ids, parse.GetValue(site), !parse.GetValue(noShared), ct).ConfigureAwait(false);
-            return Exec.Print(output(), data, text: (string?)data["url"] ?? $"preview token: {data["token"]}\n(set preview.url in aronia.json for a link to the front end)");
+            return Exec.Print(output(), data, text: (string?)data["url"] ?? $"preview token: {data["token"]}\n(the site has no preview address on the host: set Aronia:Sites:{data["site"]}:PreviewUrl, or its Origin, for a link)");
         });
         return command;
     }
@@ -209,8 +214,11 @@ internal static class ChangesetCommands
         var schema = await FieldValues.SchemaAsync(connection, ct).ConfigureAwait(false);
         if (site is null)
         {
-            site = schema.Sites.Count == 1 ? schema.Sites[0].Id
-                : throw new CliProblemException(new CliProblem("usage", "badInput", "Pick a site with --site.", Hint: $"The sites are: {string.Join(", ", schema.Sites.Select(s => s.Id))}."));
+            // The sites the host serves (sites.list), not the model's: a host may serve one of several declared sites.
+            var sites = await Exec.RunAsync(connection, "sites.list", [], new ExecOptions(), ct).ConfigureAwait(false);
+            var served = (sites.Data?["items"]?.AsArray() ?? []).Select(s => (string?)s!["id"]).OfType<string>().ToList();
+            site = served.Count == 1 ? served[0]
+                : throw new CliProblemException(new CliProblem("usage", "badInput", "Pick a site with --site.", Hint: $"The sites are: {string.Join(", ", served)}."));
         }
         // A site with a host per locale: its paths name no locale, so the root's query names the default one.
         var declared = schema.Sites.FirstOrDefault(s => s.Id == site);
@@ -218,7 +226,8 @@ internal static class ChangesetCommands
         var input = new JsonObject { ["site"] = site, ["shared"] = shared, ["changesets"] = new JsonArray([.. changesets.Select(c => (JsonNode)c)]) };
         var result = await Exec.RunAsync(connection, "preview.createToken", input, new ExecOptions(), ct).ConfigureAwait(false);
         var secret = (string?)result.Data?["secret"];
-        var url = connection.Config?.PreviewUrl is { } template && secret is not null ? template.Replace("{token}", Uri.EscapeDataString(secret), StringComparison.Ordinal) : null;
+        // The host builds the link from the site's preview address; a site it renders on its own address previews there.
+        var url = (string?)result.Data?["url"] is { } link ? new Uri(connection.BaseUrl, link).ToString() : null;
         return new JsonObject
         {
             ["token"] = secret,

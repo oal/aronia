@@ -1,0 +1,6 @@
+/* A guide's byline and tags, as an article's. */
+.byline { display: flex; flex-wrap: wrap; gap: 0 1rem; margin: 0; color: var(--muted); font-size: 0.95rem; }
+.byline .author { color: var(--ink); font-weight: 600; }
+.article-footer { max-width: var(--text); margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
+.tags { display: flex; flex-wrap: wrap; gap: 0.5rem; list-style: none; padding: 0; margin: 0 0 1.5rem; font-size: 0.85rem; }
+.tags li { padding: 0.15rem 0.75rem; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); }

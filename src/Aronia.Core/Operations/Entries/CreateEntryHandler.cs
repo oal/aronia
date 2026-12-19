@@ -30,8 +30,10 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
                 "Create an entry of the type that replaces it.");
         }
         var siteId = ResolveSite(ctx, op, type.SiteScoped);
-        if (type.AllowedSites is { } allowedSites && (siteId is null || !allowedSites.Contains(siteId)))
+        if (siteId is null ? !type.MayBelongToNoSite : !type.AllowedIn(siteId))
         {
+            // Pages, singletons and redirects have a site by now (ResolveSite), so this is the type's [AllowedIn].
+            var allowedSites = type.AllowedSites ?? [];
             throw Fail.Usage(UsageReason.BadInput,
                 $"'{type.Key}' entries belong to {(allowedSites.Count == 1 ? "the site" : "one of the sites")} {string.Join(", ", allowedSites.Select(s => $"'{s}'"))}" +
                     (siteId is null ? ", so they can't be shared." : $", not '{siteId}'."),

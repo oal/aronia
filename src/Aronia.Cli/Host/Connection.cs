@@ -59,6 +59,11 @@ internal sealed class Connection : IDisposable
     public static Connection Open(CliContext context, CliOutput output, string? environment, bool? agent = null)
     {
         var config = ProjectConfig.Find(context);
+        // Once, however many environments a command opens.
+        foreach (var warning in (config?.Warnings ?? []).Where(w => !output.Warnings.Any(o => o is JsonValue v && v.TryGetValue(out string? text) && text == w)))
+        {
+            output.Warnings.Add(warning);
+        }
         var name = environment ?? context.GetEnvironmentVariable("ARONIA_ENV");
         if (name is not null && Uri.TryCreate(name, UriKind.Absolute, out var direct) && direct.Scheme is "http" or "https")
         {

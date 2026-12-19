@@ -305,7 +305,7 @@ async function roundOf(m, into, memory, index) {
       const article = (await author('GET', '/entries?site=main&type=article&limit=1')).items.map(idOf)[0];
       await author('PATCH', `/entries/${article}`, { set: { hero: picture } });
       await author('POST', `/entries/${article}/publish`, {});
-      return Object.values((await call('GET', `/api/query/v1/entries/${article}?select=hero:card`)).fields.hero.presets);
+      return Object.values((await call('GET', `/api/query/v1/entries/${article}?site=main&select=hero:card`)).fields.hero.presets);
     };
     await time('image: first rendering', blobs.length, async (i, urls) => { const u = new URL(urls[0], base); await page(u.pathname + u.search); }, { before: i => hero(blobs[i]) });
   }

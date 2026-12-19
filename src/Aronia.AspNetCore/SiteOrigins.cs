@@ -15,9 +15,9 @@ public sealed class AroniaSiteOptions
     /// The site's origin: a scheme, a host and an optional port, no path (<c>https://www.example.com</c>,
     /// <c>http://localhost:3000</c>). Front ends build absolute URLs from it (<c>GET /sites</c>), and
     /// <c>GET /resolve?url=</c> picks the site by its host. A site with a host per locale has none: each locale has its
-    /// own (<see cref="Locales"/>).
+    /// own (<see cref="Locales"/>). An empty value is none, as for <c>PreviewUrl</c> (a deploy's template can leave it empty).
     /// </summary>
-    public string? Origin { get; set; }
+    public string? Origin { get; set => field = string.IsNullOrWhiteSpace(value) ? null : value; }
 
     /// <summary>
     /// Other host names the site answers on (<c>example.com</c>, <c>www.example.org:8443</c>): a URL on one resolves to a
@@ -33,6 +33,14 @@ public sealed class AroniaSiteOptions
     public bool? Indexable { get; set; }
 
     /// <summary>
+    /// Where the admin, MCP, the CLI and the assistant open a preview of the site: an origin (<c>https://preview.example.com</c>),
+    /// to which the standard route <c>/__aronia/preview?path=/#token={token}</c> is added, or a URL with <c>{token}</c> where the
+    /// preview token goes. Unset: the site's origin with the standard route; without an origin, the site has no preview. With a
+    /// host per locale, the default of every locale's (<see cref="AroniaSiteLocaleOptions.PreviewUrl"/>). Empty or blank is unset.
+    /// </summary>
+    public string? PreviewUrl { get; set => field = string.IsNullOrWhiteSpace(value) ? null : value; }
+
+    /// <summary>
     /// Per locale, for a site with a host per locale (<c>UrlStrategy.HostPerLocale</c>) only: each locale's origin and
     /// aliases (<c>Aronia:Sites:{site}:Locales:{locale}:Origin</c>, <c>:Aliases</c>), in place of the site's.
     /// </summary>
@@ -45,16 +53,22 @@ public sealed class AroniaSiteOptions
 /// </summary>
 public sealed class AroniaSiteLocaleOptions
 {
-    /// <summary>The locale's origin (<c>https://www.example.no</c>): a scheme, a host and an optional port, no path.</summary>
-    public string? Origin { get; set; }
+    /// <summary>The locale's origin (<c>https://www.example.no</c>): a scheme, a host and an optional port, no path. Empty is none.</summary>
+    public string? Origin { get; set => field = string.IsNullOrWhiteSpace(value) ? null : value; }
 
     /// <summary>Other host names the locale answers on, each redirecting to the same path on the locale's origin.</summary>
     public List<string> Aliases { get; set; } = [];
+
+    /// <summary>
+    /// Where the locale is previewed, in place of the site's <see cref="AroniaSiteOptions.PreviewUrl"/>: an origin (the standard
+    /// route is added) or a URL with <c>{token}</c>. Unset (empty or blank): the site's, else the locale's origin with the standard route.
+    /// </summary>
+    public string? PreviewUrl { get; set => field = string.IsNullOrWhiteSpace(value) ? null : value; }
 }
 
 /// <summary>
 /// Where each served site is public in this environment (<c>Aronia:Sites:{site}:Origin</c>, <c>:Aliases</c>,
-/// <c>:Indexable</c>, and for a host per locale <c>:Locales:{locale}:Origin</c> and <c>:Aliases</c>;
+/// <c>:Indexable</c>, <c>:PreviewUrl</c>, and for a host per locale <c>:Locales:{locale}:Origin</c>, <c>:Aliases</c> and <c>:PreviewUrl</c>;
 /// docs/spec/03-content-model.md#sites), and which site (and, with a host per locale, which locale) a URL belongs to by
 /// its host. When no site has an origin and the host serves one site, every host is that site's (and names no locale).
 /// </summary>
@@ -65,7 +79,13 @@ public sealed class SiteOrigins : IUrlSites
     private readonly Dictionary<string, SiteAddress> _addresses = new(StringComparer.Ordinal);
     private readonly bool _indexableByDefault;
 
-    public SiteOrigins(IOptions<AroniaHostOptions> options, SchemaRegistry registry)
+    public SiteOrigins(IOptions<AroniaHostOptions> options, SchemaRegistry registry) : this(options, registry, null, null)
+    {
+    }
+
+    /// <param name="rendered">The site this host renders itself (<c>AddRazorSite</c>), which previews on the CMS's address when it has no origin.</param>
+    /// <param name="cms">The CMS's origin, for that preview.</param>
+    internal SiteOrigins(IOptions<AroniaHostOptions> options, SchemaRegistry registry, RenderedSite? rendered, ICmsOrigin? cms)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(registry);
@@ -85,6 +105,15 @@ public sealed class SiteOrigins : IUrlSites
         {
             throw new InvalidOperationException(string.Join(" ", problems));
         }
+        // A site this host renders and that has no origin answers on the CMS's address: its preview is there too (the CMS's
+        // configured origin, else wherever the CMS is opened, which a relative route leaves to whoever opens it).
+        var renders = rendered is not null && !options.Value.SiteOnly;
+        var cmsOrigin = Uri.TryCreate(cms?.Configured, UriKind.Absolute, out var cmsUrl) && cmsUrl.Scheme is "http" or "https" ? $"{cmsUrl.Scheme}://{cmsUrl.Authority}" : null;
+        string? PreviewOf(SiteDefinition site, string? configured, string? origin) =>
+            configured is { Length: > 0 } ? PreviewTemplate(configured)
+            : origin is not null ? origin + PreviewRoute
+            : renders && rendered!.Renders(site.Id) ? cmsOrigin + PreviewRoute
+            : null;
         foreach (var served in _served)
         {
             var site = options.Value.Sites.GetValueOrDefault(served.Id) ?? new AroniaSiteOptions();
@@ -95,16 +124,40 @@ public sealed class SiteOrigins : IUrlSites
                 foreach (var locale in served.Locales)
                 {
                     var configured = site.Locales.GetValueOrDefault(locale);
-                    locales[locale] = Add(served, locale, configured?.Origin, configured?.Aliases ?? []);
+                    var address = Add(served, locale, configured?.Origin, configured?.Aliases ?? []);
+                    locales[locale] = address with { Preview = PreviewOf(served, configured?.PreviewUrl is { Length: > 0 } own ? own : site.PreviewUrl, address.Origin) };
                 }
-                _addresses[served.Id] = new SiteAddress(locales[served.DefaultLocale].Origin, [], indexable) { Locales = locales, PerLocale = true };
+                _addresses[served.Id] = new SiteAddress(locales[served.DefaultLocale].Origin, [], indexable)
+                {
+                    Locales = locales, PerLocale = true, Preview = locales[served.DefaultLocale].Preview,
+                };
             }
-            else if (options.Value.Sites.ContainsKey(served.Id))
+            else
             {
                 var address = Add(served, null, site.Origin, site.Aliases);
-                _addresses[served.Id] = new SiteAddress(address.Origin, address.Aliases, indexable);
+                _addresses[served.Id] = new SiteAddress(address.Origin, address.Aliases, indexable) { Preview = PreviewOf(served, site.PreviewUrl, address.Origin) };
             }
         }
+    }
+
+    /// <summary>The standard preview route a front end serves (<c>@aronia-cms/preview</c>, <c>Aronia.Razor</c>), with <c>{token}</c> where the token goes.</summary>
+    internal const string PreviewRoute = RenderedSite.Path + "/preview?path=/#token={token}";
+
+    /// <summary>
+    /// A configured preview address as a template with <c>{token}</c>: an origin gets the standard route; a URL with
+    /// <c>{token}</c> stays as it is. Null when it is neither (an absolute http(s) URL without user info).
+    /// </summary>
+    internal static string? PreviewTemplate(string text)
+    {
+        var trimmed = text?.Trim() ?? "";
+        if (ParseOrigin(trimmed) is { } origin)
+        {
+            return origin.Origin + PreviewRoute;
+        }
+        return trimmed.Contains("{token}", StringComparison.Ordinal) && Uri.TryCreate(trimmed.Replace("{token}", "t", StringComparison.Ordinal), UriKind.Absolute, out var uri)
+            && uri.Scheme is "http" or "https" && uri.HostNameType != UriHostNameType.Unknown && uri.UserInfo.Length == 0
+            ? trimmed
+            : null;
     }
 
     /// <summary>Adds an origin and its aliases (a site's, or with a host per locale a locale's) to the hosts URLs are matched on.</summary>
@@ -226,8 +279,13 @@ public sealed class SiteOrigins : IUrlSites
             }
             taken.Add((host, port, defaults, owner));
         }
-        void Check(string owner, string key, string? originText, IReadOnlyList<string> aliasNames)
+        void Check(string owner, string key, string? originText, IReadOnlyList<string> aliasNames, string? preview)
         {
+            if (preview is { Length: > 0 } && PreviewTemplate(preview) is null)
+            {
+                problems.Add($"{key}:PreviewUrl is '{preview}', which is neither an origin (such as https://preview.example.com, to which the standard route {PreviewRoute} is added) " +
+                    "nor an http(s) URL with {token} where the preview token goes (such as https://preview.example.com/preview#token={token}).");
+            }
             (string Origin, string Host, int? Port)? origin = null;
             if (originText is { } text)
             {
@@ -264,10 +322,10 @@ public sealed class SiteOrigins : IUrlSites
         }
         foreach (var (site, options) in sites)
         {
-            Check(site, $"Aronia:Sites:{site}", options.Origin, options.Aliases);
+            Check(site, $"Aronia:Sites:{site}", options.Origin, options.Aliases, options.PreviewUrl);
             foreach (var (locale, localeOptions) in options.Locales)
             {
-                Check($"{site}:{locale}", $"Aronia:Sites:{site}:Locales:{locale}", localeOptions.Origin, localeOptions.Aliases);
+                Check($"{site}:{locale}", $"Aronia:Sites:{site}:Locales:{locale}", localeOptions.Origin, localeOptions.Aliases, localeOptions.PreviewUrl);
             }
         }
         return problems;
@@ -284,10 +342,10 @@ public sealed class SiteOrigins : IUrlSites
         origin.Host == alias.Host && (alias.Port is null ? origin.Port is null : alias.Port == (origin.Port ?? new Uri(origin.Origin).Port));
 
     /// <summary>The keys a site's section takes (<c>Aronia:Sites:{site}:…</c>).</summary>
-    internal static readonly string[] SiteKeys = ["Origin", "Aliases", "Indexable", "Locales"];
+    internal static readonly string[] SiteKeys = ["Origin", "Aliases", "Indexable", "PreviewUrl", "Locales"];
 
     /// <summary>The keys a locale's section takes (<c>Aronia:Sites:{site}:Locales:{locale}:…</c>).</summary>
-    internal static readonly string[] LocaleKeys = ["Origin", "Aliases"];
+    internal static readonly string[] LocaleKeys = ["Origin", "Aliases", "PreviewUrl"];
 
     /// <summary>
     /// The problems of <c>Aronia:Sites</c> that only the raw configuration shows: a key no site takes (a typo such as

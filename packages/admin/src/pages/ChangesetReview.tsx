@@ -4,7 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { Link } from "@tanstack/react-router";
-import { mayRun, useAccess, useApp } from "../app.js";
+import { mayRun, useAccess, useAnyPreview, useApp, useHasPreview, useSite } from "../app.js";
+import { ChangesetSites } from "../components/ChangesetSites.js";
+import { siteLabelOf } from "../model/site.js";
 import { describeProblem, errorText, explainReserved, type ProblemView } from "../api.js";
 import { FieldChanges, type Titles } from "../components/FieldDiff.js";
 import { useReferenceTitles } from "../components/useTitles.js";
@@ -129,7 +131,10 @@ export function stepUpWithResume(stepUp: string, nonce: string, origin: string):
 export function ChangesetReview({ id, resume }: { id: string; resume: string | null }) {
   const i18n = useI18n();
   const { t } = i18n;
-  const { api, config, navigate: go } = useApp();
+  const { api, navigate: go } = useApp();
+  const anyPreview = useAnyPreview();
+  const hasPreview = useHasPreview();
+  const { sites } = useSite();
   const access = useAccess();
   const kindLabel = useKindLabel();
   const client = useQueryClient();
@@ -269,8 +274,9 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
   // first entry's site; Exit comes back here. The entries are read a few at a time, not one after another.
   const preview = useMutation({
     mutationFn: async () => {
-      if (!config.previewUrl) throw new Error(t("review.preview.nothing"));
-      const page = await changesetPreviewPage(api, id, entriesWithPages(loaded?.entries ?? []));
+      if (!anyPreview) throw new Error(t("review.preview.nothing"));
+      // Its entries on a site with a preview address here (each site's own, sites.list's `preview`).
+      const page = await changesetPreviewPage(api, id, entriesWithPages(loaded?.entries ?? []), hasPreview);
       if (page === "nothing") throw new Error(t("review.preview.nothing"));
       if (page === "noSite") throw new Error(t("review.preview.noSite"));
       return page;
@@ -293,6 +299,9 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
 
   // Shown as the pages arrive; Approve waits until every page is in (a reviewer approves the whole changeset).
   const view = loaded;
+  // Preview needs a site it touches with a preview address here (one of shared entries alone is looked up as it opens).
+  const touched = changeset.data.sites ?? [];
+  const previewable = touched.length === 0 || touched.some(hasPreview);
   const actions = reviewActions(changeset.data.state, changeset.data.review);
   // access.mine hides what would be refused (a convenience: the core decides every call).
   const mayApprove = access.data === undefined || (access.data.approve && mayRun(access.data, "changesets.approve"));
@@ -308,6 +317,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
           <div className="review-badges">
             <StateBadge state={changeset.data.state} testId="state" />
             {changeset.data.kind !== "named" ? <span className="chip">{kindLabel(changeset.data.kind)}</span> : null}
+            <ChangesetSites sites={changeset.data.sites} />
             {/* An approved changeset's state badge says it already (and a done notice may too): this one is for a
                 changeset approved in another state (scheduled, say). */}
             {changeset.data.review.approved && changeset.data.state !== "approved" ? (
@@ -326,12 +336,18 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
           {changeset.data.description ? <p className="page-lede">{changeset.data.description}</p> : null}
           <HashDetails hash={view.contentHash} testId="content-hash" />
         </div>
-        {config.previewUrl && view.entries.length > 0 && mayRun(access.data, "preview.createToken") ? (
-          <div className="page-actions">
-            <Button icon="fullScreen" onPress={() => preview.mutate()} isDisabled={preview.isPending} data-testid="changeset-preview">
-              {preview.isPending ? t("review.preview.opening") : t("review.preview.open")}
-            </Button>
-          </div>
+        {anyPreview && view.entries.length > 0 && mayRun(access.data, "preview.createToken") ? (
+          previewable ? (
+            <div className="page-actions">
+              <Button icon="fullScreen" onPress={() => preview.mutate()} isDisabled={preview.isPending} data-testid="changeset-preview">
+                {preview.isPending ? t("review.preview.opening") : t("review.preview.open")}
+              </Button>
+            </div>
+          ) : (
+            <p className="page-actions review-no-preview muted" data-testid="changeset-no-preview">
+              {t("review.preview.unavailable", { sites: i18n.list(touched.map((site) => siteLabelOf(sites, site, i18n.lang))) })}
+            </p>
+          )
         ) : null}
       </header>
 

@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useApp } from "../../app.js";
 import type { PreviewPlace } from "../../api.js";
-import { DEVICE_PIXELS, TAB_SLOT, previewLink, readPreviewMessage, samePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate } from "./link.js";
+import { DEVICE_PIXELS, TAB_SLOT, previewLink, previewOrigin, readPreviewMessage, samePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate } from "./link.js";
 
 const DEVICE_KEY = "aronia:preview-device";
 
@@ -245,14 +245,16 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
     };
   }, [channel, resolvePreview]);
 
+  // The frame's site's origin: the channel compares messages with it (one channel may show sites on other origins).
+  const frameOrigin = previewOrigin(template);
   const frameRef = useCallback(
     (frame: HTMLIFrameElement | null) => {
-      channel.attach(frame);
+      channel.attach(frame, frame === null ? undefined : frameOrigin);
       // A new frame element loads its page anew; one going away takes its page with it.
       if (frame !== null) ownLoad.current = true;
       onPageLoadRef.current?.();
     },
-    [channel],
+    [channel, frameOrigin],
   );
 
   /** The page the frame shows, else the one it was opened at. */

@@ -2,7 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import type { AuthoringInput, AuthoringResult } from "@aronia-cms/client/authoring";
-import { useAccess, useApp, useSessionInfo, useWorkingIn } from "../app.js";
+import { useAccess, useApp, useSessionInfo, useSite, useWorkingIn } from "../app.js";
+import { ChangesetSites } from "../components/ChangesetSites.js";
+import { siteLabelOf } from "../model/site.js";
 import { Icon } from "../components/icons.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { EmptyState, EntryStatusBadge, PageHeader, Panel, RelativeTime, StateBadge, useKindLabel } from "../components/ui.js";
@@ -23,14 +25,18 @@ function countOf(items: readonly unknown[] | undefined, more: boolean): string |
   return more ? `${items.length}+` : String(items.length);
 }
 
-/** Changesets for a panel: one list call per input, merged newest first, or in the server's order for one sorted input (publishAt). */
+/**
+ * Changesets for a panel: one list call per input, merged newest first, or in the server's order for one sorted input
+ * (publishAt). With a site chosen in the switcher, those that touch it (changesets.list's `site`).
+ */
 function useChangesets(key: string, inputs: readonly AuthoringInput<"changesets.list">[], enabled = true) {
   const { api } = useApp();
+  const { scope, ready } = useSite();
   return useQuery({
-    queryKey: ["changesets", "home", key],
-    enabled,
+    queryKey: ["changesets", "home", key, scope],
+    enabled: enabled && ready,
     queryFn: async () => {
-      const pages = await Promise.all(inputs.map((input) => api.call("changesets.list", { ...input, limit: HOME_LIMIT })));
+      const pages = await Promise.all(inputs.map((input) => api.call("changesets.list", { ...input, ...(scope ? { site: scope } : {}), limit: HOME_LIMIT })));
       const merged = pages.flatMap((p) => p.items);
       const items = inputs.length === 1 && inputs[0]?.sort === "publishAt" ? merged : merged.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       return { items: items.slice(0, HOME_LIMIT), more: items.length > HOME_LIMIT || pages.some((p) => p.next !== null) };
@@ -43,15 +49,16 @@ function useChangesets(key: string, inputs: readonly AuthoringInput<"changesets.
  * scheduled publishes, the entries they edited last, and the changesets agents have open.
  */
 export function Home() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const info = useSessionInfo();
   const access = useAccess();
+  const { scope, sites } = useSite();
   useDocumentTitle(t("nav.home"));
   const mayApprove = access.data?.approve ?? false;
   const name = info ? (wellKnownName(info.user, { t }) ?? info.user.name ?? null) : null;
   return (
     <div className="home">
-      <PageHeader title={name ? t("home.greeting", { name: name.split(" ")[0] ?? name }) : t("nav.home")} lede={t("home.lede")} />
+      <PageHeader title={name ? t("home.greeting", { name: name.split(" ")[0] ?? name }) : t("nav.home")} lede={scope ? t("home.ledeSite", { site: siteLabelOf(sites, scope, lang) }) : t("home.lede")} />
       <div className="home-grid">
         {mayApprove ? <ReviewPanel /> : null}
         <MinePanel />
@@ -76,6 +83,7 @@ function ChangesetRows({ items, meta }: { items: readonly Changeset[]; meta: (it
             </Link>
             <p className="row-meta">
               {item.kind !== "named" ? <span className="chip">{kind(item.kind)}</span> : null}
+              <ChangesetSites sites={item.sites} />
               {meta(item)}
             </p>
           </div>
@@ -185,16 +193,25 @@ function ScheduledPanel() {
   );
 }
 
+/** How many entries Recently edited shows. */
+const RECENT = 6;
+
 function RecentPanel() {
   const { t, lang } = useI18n();
   const { api } = useApp();
   // In a changeset (the working-in switch), the entries as that changeset has them.
   const { changeset, checking } = useWorkingIn();
+  const { scope, sites, ready } = useSite();
   const query = useQuery({
-    queryKey: ["entries", "home", "recent", changeset],
-    // Not in a changeset the tab is still reading before it takes it up (it may be finished).
-    enabled: !checking,
-    queryFn: () => api.call("entries.find", { editedBy: "me", sort: "-updatedAt", limit: 6, ...(changeset ? { changeset } : {}) }),
+    queryKey: ["entries", "home", "recent", changeset, scope],
+    // Not in a changeset the tab is still reading before it takes it up (it may be finished), nor before the site is known.
+    enabled: !checking && ready,
+    queryFn: async () => {
+      // With a site chosen, its entries and the shared ones (which belong to every site): entries.find's `site` leaves the
+      // shared out, so the person's last edits are read and those of other sites left out here, from a longer page.
+      const page = await api.call("entries.find", { editedBy: "me", sort: "-updatedAt", limit: scope ? RECENT * 4 : RECENT, ...(changeset ? { changeset } : {}) });
+      return scope ? { ...page, items: page.items.filter((e) => e.site === null || e.site === scope).slice(0, RECENT) } : page;
+    },
   });
   const schema = useQuery({ queryKey: ["schema"], queryFn: () => api.call("schema.get"), staleTime: 5 * 60_000 });
   const model = useMemo(() => readModel(schema.data?.manifest, lang), [schema.data, lang]);
@@ -216,6 +233,7 @@ function RecentPanel() {
                   </Link>
                   <p className="row-meta">
                     <span className="chip">{model.types.get(entry.type)?.name ?? entry.type}</span>
+                    {sites.length > 1 && (scope === null || entry.site === null) ? <span className="chip">{entry.site === null ? t("site.shared") : siteLabelOf(sites, entry.site, lang)}</span> : null}
                     <span>
                       {t("home.edited")} <RelativeTime value={entry.lastEdit?.at ?? entry.updatedAt} />
                     </span>

@@ -1,5 +1,5 @@
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, type RouterHistory } from "@tanstack/react-router";
-import { lazy, Suspense } from "react";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, type RouterHistory } from "@tanstack/react-router";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Loading } from "./components/Problem.js";
 import { NotFound, Shell } from "./components/Shell.js";
 import { readEditorSearch, type EditorSearch } from "./editor/search.js";
@@ -7,9 +7,10 @@ import { readFullScreenSearch, type FullScreenSearch } from "./editor/preview/fu
 import { useI18n } from "./i18n/i18n.js";
 import { ChangesetList, readFilters, type ChangesetFilters } from "./pages/ChangesetList.js";
 import { ChangesetReview } from "./pages/ChangesetReview.js";
-import { ContentLayout, useContentModel, useSiteLocale } from "./pages/content/ContentLayout.js";
+import { ContentLayout, useContentModel, useSharedTypes, useSiteLocale } from "./pages/content/ContentLayout.js";
 import { ContentTree, readContentSearch, type ContentSearch } from "./pages/content/ContentTree.js";
 import { hasTree } from "./pages/content/rules.js";
+import { SitesOverview } from "./pages/content/SitesOverview.js";
 import { readTypeListSearch, TypeList, type TypeListSearch } from "./pages/content/TypeList.js";
 import { readAssetSearch, type AssetSearch } from "./pages/assets/search.js";
 import { useSite, useWorkingIn } from "./app.js";
@@ -51,7 +52,7 @@ const changeset = createRoute({
 /** The Content section: its index beside the tree and the type lists. */
 const content = createRoute({ getParentRoute: () => root, path: "/content", component: ContentLayout });
 
-/** The page tree, `?deleted=1` for the deleted pages. */
+/** The page tree, `?deleted=1` for the deleted pages; under All sites, the sites to choose from (no site's tree). */
 const contentTree = createRoute({
   getParentRoute: () => content,
   path: "/",
@@ -59,10 +60,17 @@ const contentTree = createRoute({
   component: function ContentTreeRoute() {
     const { t } = useI18n();
     const { model } = useContentModel();
-    const { site } = useSite();
+    const { site, allSites } = useSite();
     const locale = useSiteLocale();
     const search = contentTree.useSearch();
+    // Open on the sites to choose from: the tree that takes their place focuses its heading, once (a child's effect runs
+    // before this one, which then clears the flag).
+    const [opened, setOpened] = useState(false);
+    useEffect(() => {
+      if (opened && !allSites) setOpened(false);
+    }, [opened, allSites]);
     if (!model || site === null) return null;
+    if (allSites) return <SitesOverview onOpen={() => setOpened(true)} />;
     if (!hasTree(model)) {
       return (
         <>
@@ -73,11 +81,14 @@ const contentTree = createRoute({
         </>
       );
     }
-    return <ContentTree model={model} site={site} locale={locale} search={search} />;
+    return <ContentTree model={model} site={site} locale={locale} search={search} focusHeading={opened} />;
   },
 });
 
-/** A type's entries, the filters and sort in the URL. */
+/**
+ * A type's entries, the filters and sort in the URL. Under All sites only a type whose entries may be shared lists (its
+ * entries of every site and the shared ones); a link to a site's own type goes to the sites to choose from.
+ */
 const typeList = createRoute({
   getParentRoute: () => content,
   path: "/types/$type",
@@ -87,11 +98,13 @@ const typeList = createRoute({
     const { type: key } = typeList.useParams();
     const search = typeList.useSearch();
     const { model } = useContentModel();
-    const { site } = useSite();
+    const { site, allSites } = useSite();
+    const shared = useSharedTypes();
     const { changeset } = useWorkingIn();
     const type = model?.types.get(key);
     if (!model) return null;
     if (!type || type.kind === "component") return <NotFound />;
+    if (allSites && !shared.has(type.key)) return <Navigate to="/content" search={{}} replace />;
     return <TypeList key={`${key}|${site ?? ""}|${changeset ?? ""}`} model={model} type={type} search={search} />;
   },
 });

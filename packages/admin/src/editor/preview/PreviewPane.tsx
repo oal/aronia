@@ -89,6 +89,8 @@ export interface PreviewPage {
   path: string;
   /** The locale `path` is in, or null when it isn't known (the address its reference gives, which may be another locale's). */
   locale: string | null;
+  /** The page's site (a shared entry is used on several), or null when it isn't known. */
+  site: string | null;
 }
 
 /**
@@ -112,7 +114,7 @@ export function usePreviewPages(target: EditorTarget, usesLocale: string | null,
     // locale's address opens that locale's page, so it is only the last resort).
     const urlOf = (item: NonNullable<typeof uses.data>["items"][number]) => item.summary?.url ?? item.from.sys.url ?? null;
     const chosen = usesByEntry(uses.data?.items ?? [], locale, (item) => !!urlOf(item));
-    return [...chosen.values()].map((item): PreviewPage => ({ id: item.from.id, title: item.summary?.title ?? item.from.sys.title ?? t("entry.untitled"), type: item.from.type, path: sitePath(urlOf(item)!), locale: item.summary?.url ? item.summary.locale : null }));
+    return [...chosen.values()].map((item): PreviewPage => ({ id: item.from.id, title: item.summary?.title ?? item.from.sys.title ?? t("entry.untitled"), type: item.from.type, path: sitePath(urlOf(item)!), locale: item.summary?.url ? item.summary.locale : null, site: item.summary?.site ?? null }));
   }, [uses.data, locale, t]);
   return { uses, pages };
 }
@@ -156,7 +158,9 @@ export function PreviewPane({ channel, template, site, target, usesLocale = null
     },
   });
   const own = routed ? (url ?? treeUrl.data ?? null) : null;
-  const { uses, pages } = usePreviewPages(target, usesLocale, !routed);
+  // The pages on the pane's site (a shared entry's pages on other sites preview on theirs).
+  const { uses, pages: allPages } = usePreviewPages(target, usesLocale, !routed);
+  const pages = useMemo(() => allPages.filter((p) => p.site === null || p.site === site), [allPages, site]);
   // A site with a host per locale: its paths name no locale, so the link and the resolver carry the chosen page's, else
   // the form's. Before the pages are read, an entry without locales was opened from a page in `usesLocale`.
   const page = pages.find((p) => p.path === chosen);

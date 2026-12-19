@@ -123,11 +123,14 @@ pnpm install && pnpm build                       # at the repository root
 pnpm --filter example-web dev                    # Vite dev server on port 3000 (ARONIA_URL defaults to http://localhost:5180)
 ```
 
+The sample has two sites, picked by host name: the journal at http://localhost:3000 and its help centre at
+http://docs.localhost:3000 (`*.localhost` reaches your own machine in browsers).
+
 The same site is also written in Razor, for .NET teams who don't want Node: the CMS, the admin and the website in one process
 ([samples/Example.Razor](samples/Example.Razor/Program.cs)):
 
 ```sh
-dotnet watch --project samples/Example.Razor     # http://localhost:5190, the admin at /admin; the same database
+dotnet watch --project samples/Example.Razor     # http://localhost:5190 (and http://docs.localhost:5190), the admin at /admin; the same database
 ```
 
 Remove the database container when you're done: `podman rm -f aronia-pg`. [AGENTS.md](AGENTS.md) has the details,

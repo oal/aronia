@@ -11,7 +11,7 @@ public sealed partial class RemoteMcpTests
     [Fact]
     public async Task The_host_serves_the_review_ui_at_admin_with_hashed_immutable_assets_and_the_auth_pages_hardening()
     {
-        await using var setup = await StartAsync(extra: new() { ["Aronia:Admin:PreviewUrl"] = "https://www.example.com/preview#token={token}" }, configure: c => c.AddMcp().AddAdmin());
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Sites:main:PreviewUrl"] = "https://www.example.com/preview#token={token}" }, configure: c => c.AddMcp().AddAdmin());
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = setup.Host.Address };
 
         using (var bare = await http.GetAsync("/admin", Ct))
@@ -32,14 +32,15 @@ public sealed partial class RemoteMcpTests
         var csp = page.Headers.GetValues("Content-Security-Policy").Single();
         Assert.Contains("script-src 'self'", csp, StringComparison.Ordinal);
         Assert.Contains("frame-ancestors 'none'", csp, StringComparison.Ordinal);
-        // M13-B: the preview pane frames the preview route's origin, and nothing else.
+        // M13-B: the preview pane frames the site's preview origin, and nothing else.
         Assert.EndsWith("; frame-src https://www.example.com", csp, StringComparison.Ordinal);
         Assert.DoesNotContain("unsafe-inline", csp, StringComparison.Ordinal);
         Assert.Equal("DENY", page.Headers.GetValues("X-Frame-Options").Single());
         Assert.Equal("nosniff", page.Headers.GetValues("X-Content-Type-Options").Single());
         Assert.True(page.Headers.CacheControl!.NoStore);
         var html = await page.Content.ReadAsStringAsync(Ct);
-        Assert.Contains("&quot;previewUrl&quot;:&quot;https://www.example.com/preview#token={token}&quot;", html, StringComparison.Ordinal);
+        // Each site's preview address comes from sites.list, not the page.
+        Assert.DoesNotContain("&quot;previewUrl&quot;", html, StringComparison.Ordinal);
         // The shipped UI languages, from the core's one list (the page picks among them).
         Assert.Contains("&quot;languages&quot;:[&quot;en&quot;,&quot;nb&quot;]", html, StringComparison.Ordinal);
         // No inline style either: React Aria's pressable rule is in the stylesheet, and the page marks it present.
@@ -89,12 +90,15 @@ public sealed partial class RemoteMcpTests
     [Fact]
     public async Task Without_a_session_the_ui_asks_for_a_token_and_is_sent_to_sign_in_back_to_the_page()
     {
-        // The MCP server's preview URL when the admin has none of its own; set to nothing, the page frames nothing.
-        await using var setup = await StartAsync(extra: new() { ["Aronia:Mcp:PreviewUrl"] = "" }, configure: c => c.AddMcp().AddAdmin());
+        // A site without an origin or a preview address has no preview: the page frames nothing.
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Sites:main:PreviewUrl"] = "" }, configure: c => c.AddMcp().AddAdmin());
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = setup.Host.Address };
         using (var page = await http.GetAsync("/admin/", Ct))
         {
-            Assert.DoesNotContain("frame-src", page.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+            var csp = page.Headers.GetValues("Content-Security-Policy").Single();
+            Assert.DoesNotContain("frame-src", csp, StringComparison.Ordinal);
+            // No origin either: images from the admin's own origin and data: URLs only.
+            Assert.Contains("img-src 'self' data:; connect-src", csp, StringComparison.Ordinal);
         }
         using var request = new HttpRequestMessage(HttpMethod.Post, "/auth/session/token");
         request.Headers.Add("Origin", setup.Host.Address!.GetLeftPart(UriPartial.Authority));
@@ -120,11 +124,15 @@ public sealed partial class RemoteMcpTests
         await using var setup = await StartAsync(extra: new()
         {
             ["Aronia:Admin:Origin"] = "https://editor:secret@Bücher.Example.com:443/admin/",
-            ["Aronia:Admin:PreviewUrl"] = "https://user@Vorschau.Bücher.Example.com:8443/__aronia/preview?path=/#token={token}",
+            ["Aronia:Sites:main:PreviewUrl"] = "https://Vorschau.Bücher.Example.com:8443/__aronia/preview?path=/#token={token}",
+            ["Aronia:Sites:main:Origin"] = "https://Bibliothek.Bücher.Example.com:443",
         }, configure: c => c.AddMcp().AddAdmin());
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = setup.Host.Address };
         using var page = await http.GetAsync("/admin/", Ct);
-        Assert.EndsWith("; frame-src https://vorschau.xn--bcher-kva.example.com:8443", page.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        var csp = page.Headers.GetValues("Content-Security-Policy").Single();
+        Assert.EndsWith("; frame-src https://vorschau.xn--bcher-kva.example.com:8443", csp, StringComparison.Ordinal);
+        // The site's origin, where its favicon is (its mark), the same way.
+        Assert.Contains("img-src 'self' data: https://bibliothek.xn--bcher-kva.example.com;", csp, StringComparison.Ordinal);
         var created = (await setup.Host.Authoring.PostJson("preview-tokens", new System.Text.Json.Nodes.JsonObject { ["site"] = "main", ["shared"] = true })).Expect(HttpStatusCode.Created).Json;
         var session = (await setup.Host.Query.GetJson("preview", PreviewTests.With((string)created["secret"]!))).Expect(HttpStatusCode.OK);
         Assert.Equal("https://xn--bcher-kva.example.com", (string?)session.Json["adminOrigin"]);

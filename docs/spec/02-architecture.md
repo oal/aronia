@@ -188,8 +188,8 @@ that run from different folders read each other's form tokens and cookies only w
 5. On a release, deploy the host with the CMS first, then the site-only host, and then purge the CDN, as for any change to the
    templates. Publishing content needs no such purge: pages carry cache tags ([07](07-frontend.md#the-razor-front-end-m19)).
 
-The admin's preview pane and preview links go to the site's origin on their own (`Aronia:Admin:PreviewUrl` overrides it). Several
-site-only hosts can run side by side.
+The admin's preview pane and preview links go to the site's origin on their own (`Aronia:Sites:{site}:PreviewUrl` overrides
+it, [03](03-content-model.md#sites)). Several site-only hosts can run side by side.
 
 ### SQLite storage
 

@@ -750,9 +750,10 @@ by environment sync, keeps the environment's own addresses.
 
 | Setting | Used for |
 |---|---|
-| `Aronia:Sites:{site}:Origin` | The site's **origin**: a scheme, a host and an optional port, no path (`https://www.example.com`). Front ends build absolute URLs from it (canonical links, `hreflang`, sitemaps, `robots.txt`) through `GET /sites` ([06](06-api.md#sites)); `GET /resolve?url=` picks the site by its host. |
+| `Aronia:Sites:{site}:Origin` | The site's **origin**: a scheme, a host and an optional port, no path (`https://www.example.com`). Front ends build absolute URLs from it (canonical links, `hreflang`, sitemaps, `robots.txt`) through `GET /sites` ([06](06-api.md#sites)); `GET /resolve?url=` picks the site by its host. An empty value is none (a deploy's template that leaves a site without one). |
 | `Aronia:Sites:{site}:Aliases` | Other host names the site answers on (`example.com`, `www.example.org:8443`): a URL on one resolves to a redirect (308) to the same path and query on the origin (`GET /resolve?url=`, which the adapters ask for a request on a host that isn't the origin, [07](07-frontend.md#seo-and-i18n-helpers)). Aliases need an origin. |
 | `Aronia:Sites:{site}:Indexable` | Whether search engines may index the site (front ends write `robots.txt` and `noindex` from it). Unset, it is true only when `Aronia:Environment` is `production`, so a staging copy is never indexed. |
+| `Aronia:Sites:{site}:PreviewUrl` | Where the site is **previewed**: the admin's preview pane and full screen, `preview.createToken`'s `url`, MCP's `preview_link`, `aronia cs preview` and the assistant open it. An origin (`https://preview.example.com`), to which the standard preview route `/__aronia/preview?path=/#token={token}` is added, or an http(s) URL with `{token}` where the preview token goes (`https://preview.example.com/preview#token={token}`). Unset, the site previews at its origin with the standard route; a site the host renders itself (`AddRazorSite`) without an origin previews on the CMS's address; any other site without an origin has no preview, and the admin says so. Empty or blank is unset, as for `Origin`. `sites.list` gives the result ([06](06-api.md#sites)). |
 
 With a host per locale, each locale has its own origin and aliases instead, and the site's own `Origin` and `Aliases`
 are refused:
@@ -761,6 +762,7 @@ are refused:
 |---|---|
 | `Aronia:Sites:{site}:Locales:{locale}:Origin` | The locale's origin (`https://www.example.no`): its pages' absolute URLs, and the host `GET /resolve?url=` picks the site and the locale by. Required for every locale outside development and test. |
 | `Aronia:Sites:{site}:Locales:{locale}:Aliases` | The locale's other host names: a URL on one redirects to the same path on the locale's origin. |
+| `Aronia:Sites:{site}:Locales:{locale}:PreviewUrl` | Where the locale is previewed, in place of the site's `PreviewUrl` (the same forms). Unset: the site's, else the locale's origin with the standard route. |
 
 A site with another URL strategy refuses `Locales`. In development and test a locale may go without an origin: its
 pages resolve by path with the locale (`resolve?path=/&locale=nb`) but no URL names them, and `aronia doctor` reports
@@ -774,7 +776,8 @@ an alias that is the origin's host on the port the origin is on (it would redire
 an origin on another port, such as `https://example.com:8443`, is fine and redirects there; beside a port-less origin
 it is refused), a host given to two sites (or two locales; a name without a port overlaps the same name with the
 scheme's default port, `example.com` with `example.com:443` beside `https://`, `:80` or `:443` as an alias), a site the host doesn't serve, the old `Hosts` key (renamed to `Origin` and
-`Aliases`), a key a site or a locale doesn't take (a typo such as `Orgin`), a locale the site doesn't have, or the keys
+`Aliases`), a `PreviewUrl` that is neither an origin nor an http(s) URL with `{token}` (or has a user), the removed
+`Aronia:Admin:PreviewUrl` and `Aronia:Mcp:PreviewUrl` (one preview address for every site, replaced by each site's), a key a site or a locale doesn't take (a typo such as `Orgin`), a locale the site doesn't have, or the keys
 of the other URL strategies (above). The checks are the same for a locale's origin and aliases as for a site's.
 
 **A host per locale, as built.** The locale prefix is empty, so the root page is at `/` in every locale and two locales
@@ -796,10 +799,15 @@ property, `QueryProperties`, leaves that case out on purpose). An entry named by
 with a path, plans) takes `site:locale:/path` or a URL; a bare `site:/path` works when every locale with that path has
 the same page there, and is refused as ambiguous otherwise.
 
-Not built yet: a separate **preview** origin per site (today the front end's preview route is
-`Aronia:Admin:PreviewUrl` and `Aronia:Mcp:PreviewUrl`, which a host that renders the site itself works out), and a **media** host per site (today `Aronia:Media:BaseUrl`
-puts every asset URL on another origin, recommended so uploads never run on the site's origin,
-[09 Security](09-security.md#content-and-upload-safety)).
+**Adding and removing a site** goes through the schema plan ([04](04-schema.md#schema-migrations)). A new site needs
+nothing stored; when it brings a locale no other site had, shared entries without variants get their documents there.
+A site removed from the code is removed only once nothing of it is live or scheduled and nothing outside it refers to
+its entries; then the destructive step deletes its entries with all their history, revokes its tokens, removes grants
+limited to it and stops webhooks filtering on it ([Removing a site](04-schema.md#removing-a-site)). Shared entries stay:
+they belong to no site.
+
+Not built yet: a **media** host per site (today `Aronia:Media:BaseUrl` puts every asset URL on another origin,
+recommended so uploads never run on the site's origin, [09 Security](09-security.md#content-and-upload-safety)).
 
 ### Route patterns
 

@@ -18,6 +18,7 @@ import {
   type ResolvedEntry,
   type SchemaShape,
   type Site,
+  type SiteOf,
   type TagCache,
   type Visitor,
 } from "@aronia-cms/client";
@@ -30,6 +31,7 @@ import {
   redirectOfRequest,
   resolveOfRequest,
   requestedPreviewSlot,
+  siteOfRequest,
   type PreviewSession,
 } from "@aronia-cms/preview";
 
@@ -47,6 +49,13 @@ export function pathInput(path: unknown): string {
 export interface RequestOptions {
   /** The CMS's base URL, for the preview check. Default `ARONIA_URL`. */
   baseUrl?: string;
+  /**
+   * The site to read, by id, for an app that serves several (docs/spec/07-frontend.md#which-site-and-locale). Without it
+   * the client's own site is read (`createClient`'s `site`, or the schema's only one); on a schema with several sites,
+   * the host's only served site, else the preview token's site in preview, else the site the request's host name is
+   * an origin (or an alias) of.
+   */
+  site?: string;
   /** The response header that carries cache tags. Default `Cache-Tag`. */
   tagHeader?: string;
   /** A fetch implementation for the preview check. Defaults to the global `fetch`. */
@@ -144,11 +153,16 @@ export async function withRequest<S extends SchemaShape, T>(
     throw withoutAddress(error, baseUrl);
   });
   const tags = createTagCollector();
-  const client = (preview ? cms.withToken(preview.token).withStega(previewWantsStega(preview.session, options.stega)) : cms.withVisitor(options.visitor ?? null)).withTags(tags);
   // An error (a 500, the CMS unavailable) is never cached for a year: only a page, a redirect or a not-found is (each
   // tagged, so a publish purges it).
   let failed = false;
   try {
+    // The request's site (the option, the client's own, the preview token's, or the host name's): every read through
+    // the client goes there. An app serving several sites picks it per request, so its pages vary on the host.
+    const { site, perRequest } = await siteOfRequest(cms, request, { site: options.site ?? null, preview: preview?.session ?? null });
+    if (perRequest) varyOnHost();
+    const bound = cms.forSite(site as SiteOf<S>);
+    const client = (preview ? bound.withToken(preview.token).withStega(previewWantsStega(preview.session, options.stega)) : bound.withVisitor(options.visitor ?? null)).withTags(tags);
     return await run(client, preview?.session ?? null);
   } catch (error) {
     failed = !isRedirect(error) && !isNotFound(error);
@@ -248,7 +262,21 @@ export async function loadPage<S extends SchemaShape>(cms: AroniaClient<S>, path
       }
     },
     options,
-  );
+  ).catch((error: unknown) => {
+    // A host that is no site's (an app serving several, on an indexable site) is a not-found too.
+    if (isAroniaError(error, "not_found")) throw notFound();
+    throw error;
+  });
+}
+
+/**
+ * A client bound to the site of a request outside a page's server function, such as a server route's `/sitemap.xml`
+ * or `/robots.txt`, by the same rule as `withRequest` (the `site` option, the client's own, else the request's host name;
+ * no preview): an app serving several sites answers each host with its own site's routes and indexability.
+ */
+export async function clientForRequest<S extends SchemaShape>(cms: AroniaClient<S>, request: Request, options: { site?: string } = {}): Promise<AroniaClient<S>> {
+  const { site } = await siteOfRequest(cms, request, { site: options.site ?? null });
+  return cms.forSite(site as SiteOf<S>);
 }
 
 export interface AroniaHandlerOptions {

@@ -64,4 +64,10 @@ export const Loading: Story = { parameters: { fakeHost: changesetHost(changesets
 export const NotFound: Story = { parameters: { fakeHost: changesetHost(changesets.newsletter, { missing: true }) } };
 
 /** On a phone: the panels above the changes, the diff's columns stacked. */
+/** Two sites: the changeset touches both (named in the header), and previews on the one with a preview address. */
+export const TwoSites: Story = { args: { id: changesets.april }, parameters: { fakeHost: changesetHost(changesets.april, { twoSites: true }), previewSite: true } };
+
+/** It touches only the events site, which has no preview address here: the header says so where Preview would be. */
+export const NoPreviewForItsSite: Story = { args: { id: changesets.summer }, parameters: { fakeHost: changesetHost(changesets.summer, { twoSites: true }), previewSite: true } };
+
 export const Phone: Story = { globals: { viewport: { value: "mobile2", isRotated: false } } };

@@ -1,4 +1,4 @@
-@* The three newest articles, with a link to the journal. Nothing until there is one. *@
+@* The three newest articles, with a link to the journal. Nothing until there is one, and nothing on the help centre, which has no journal. *@
 @inherits SiteComponent
 
 @if (_articles.Count > 0)
@@ -26,6 +26,10 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (!Request.HasJournal())
+        {
+            return;
+        }
         _articles = await Site.Query<Article>().OrderByDescending(a => a.PublishedOn).Take(3).ToListAsync();
         _journal = UrlOf((await Site.SingletonAsync<SiteSettings>())?.Entry.NewsPage);
     }

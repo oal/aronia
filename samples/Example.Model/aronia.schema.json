@@ -1,9 +1,17 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:8c48d327faa9b7e007655caf3a61b598ccc06891577f0985962fc900a8aa80bc",
+  "hash": "sha256:3a51fd1ed46c618c6b47a12bfdbd8d192290714da3eccbe64bb9c97071e6089e",
   "sites": [
     {
+      "id": "docs",
+      "label": "Docs",
+      "locales": ["en", "nb"],
+      "defaultLocale": "en",
+      "urlStrategy": "localePrefixExceptDefault"
+    },
+    {
       "id": "main",
+      "label": "Example",
       "locales": ["en", "nb"],
       "defaultLocale": "en",
       "urlStrategy": "localePrefixExceptDefault"
@@ -20,6 +28,7 @@
         "tokens": ["mount:siteSettings:newsPage", "field:publishedOn:yyyy", "slug"],
         "tree": false
       },
+      "allowedSites": ["main"],
       "label": "Article",
       "description": "A journal story, listed under the journal by year.",
       "fields": [
@@ -273,6 +282,112 @@
           "personalData": true,
           "label": "Email",
           "description": "Not shown on the site."
+        }
+      ]
+    },
+    {
+      "key": "docPage",
+      "name": "DocPage",
+      "kind": "page",
+      "localized": true,
+      "titleField": "heading",
+      "route": {
+        "tokens": ["parent", "slug"],
+        "tree": true
+      },
+      "allowedSites": ["docs"],
+      "label": "Guide",
+      "description": "A page of the help centre.",
+      "fields": [
+        {
+          "key": "slug",
+          "kind": "slug",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": true
+        },
+        {
+          "key": "heading",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 120
+          },
+          "builtIn": false,
+          "label": "Heading"
+        },
+        {
+          "key": "summary",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 300
+          },
+          "builtIn": false,
+          "label": "Summary",
+          "description": "A sentence or two for the section's list and link previews.",
+          "multiLine": true
+        },
+        {
+          "key": "body",
+          "kind": "richText",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": true,
+          "default": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": []
+          },
+          "constraints": {},
+          "builtIn": false,
+          "label": "Text"
+        },
+        {
+          "key": "author",
+          "kind": "ref",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["author"],
+          "label": "Author",
+          "group": "Details"
+        },
+        {
+          "key": "tags",
+          "kind": "refs",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": [],
+          "constraints": {
+            "maxItems": 5
+          },
+          "builtIn": false,
+          "targets": ["tag"],
+          "filterable": true,
+          "label": "Tags",
+          "group": "Details"
         }
       ]
     },
@@ -614,6 +729,7 @@
         "tree": true
       },
       "childTypes": ["landingPage"],
+      "allowedSites": ["main"],
       "label": "Journal",
       "description": "Where articles are listed, by year.",
       "fields": [
@@ -766,6 +882,7 @@
       "localized": false,
       "titleField": null,
       "route": null,
+      "allowedSites": ["main"],
       "singleton": true,
       "label": "Site settings",
       "fields": [
@@ -1036,6 +1153,15 @@
       "author.email": "E-post",
       "author.email:description": "Vises ikke p\u00e5 nettstedet.",
       "author.name": "Navn",
+      "docPage": "Veiledning",
+      "docPage.author": "Forfatter",
+      "docPage.body": "Tekst",
+      "docPage.heading": "Overskrift",
+      "docPage.slug": "Adresse",
+      "docPage.summary": "Sammendrag",
+      "docPage.summary:description": "En setning eller to til listen i delen og lenkeforh\u00e5ndsvisninger.",
+      "docPage.tags": "Emneord",
+      "docPage:description": "En side i hjelpesenteret.",
       "factBox": "Faktaboks",
       "factBox.facts": "Fakta",
       "factBox.note": "Merknad",
@@ -1079,6 +1205,8 @@
       "redirect.fromLocale": "Spr\u00e5k for adressen",
       "redirect.status": "Statuskode",
       "redirect.to": "Til",
+      "site:docs": "Dokumentasjon",
+      "site:main": "Eksempel",
       "siteSettings": "Innstillinger for nettstedet",
       "siteSettings.menu": "Meny (utg\u00e5tt)",
       "siteSettings.menu:description": "Erstattet av hovedmenyen og bunnmenyen.",

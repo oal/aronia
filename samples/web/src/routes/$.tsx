@@ -16,7 +16,7 @@ import { LatestArticles } from "../templates/NewsPage";
  * The one catch-all route (docs/spec/07-frontend.md#routing-one-catch-all-route): resolve the path through the
  * Query API (the preview stack in preview), then render the template for the entry's type. A redirect (a moved page, or
  * one of the old site's addresses) comes back as the router's redirect with its status, and a path nothing holds as its
- * not-found page (404). Nothing here knows a page type's fields; the journal and the front page also get the newest
+ * not-found page (404). The site is the request's host name's (the shop, or its help centre), or the preview's. Nothing here knows a page type's fields; the journal and the front page also get the newest
  * articles (a listing through the query engine), an article its author and tags through GraphQL, and a page below the
  * front page its section's pages from the tree.
  */
@@ -24,7 +24,9 @@ export const Route = createFileRoute("/$")({
   loader: async ({ location }) => {
     const { page, preview, site } = await resolvePage({ data: location.pathname });
     const { type, locale } = page.entry;
-    const listsArticles = type === "newsPage" || (type === "landingPage" && page.breadcrumbs.length === 0);
+    // The journal is the shop's (articles are allowed in the main site only): its front page lists them, the help
+    // centre's doesn't.
+    const listsArticles = page.entry.sys.site === "main" && (type === "newsPage" || (type === "landingPage" && page.breadcrumbs.length === 0));
     // A landing page's section: the page itself just below the front page, else its ancestor there.
     const section = type === "landingPage" && page.breadcrumbs.length > 0 ? (page.breadcrumbs[1]?.id ?? page.entry.id) : null;
     const [latest, details, nav] = await Promise.all([

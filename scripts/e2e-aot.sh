@@ -37,7 +37,8 @@ step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 fail() { printf '\033[31mFAIL: %s\033[0m\n' "$*" >&2; exit 1; }
 ok() { printf '  ok: %s\n' "$*"; }
 json() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const $=JSON.parse(s);const v=eval(process.argv[1]);console.log(typeof v==="string"?v:JSON.stringify(v));})' "$@"; }
-read_api() { curl -fsS "$QUERY$1"; }
+# The sample serves two sites: reads that aren't under /sites/{site} name the main one.
+read_api() { local p="$1"; case "$p" in /entries*|/search*) [[ "$p" == *site=* ]] || { [[ "$p" == *\?* ]] && p="$p&site=main" || p="$p?site=main"; };; esac; curl -fsS "$QUERY$p"; }
 authoring() { curl -fsS -H "Authorization: Bearer $DEV_TOKEN" -H 'Content-Type: application/json' "$@"; }
 
 cleanup() {

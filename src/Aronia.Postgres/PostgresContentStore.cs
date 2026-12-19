@@ -215,7 +215,10 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     /// <summary>The advisory lock every writer of entries shares, and a transaction over very many entries takes exclusively.</summary>
     internal static long EntriesLockKey(string lockPrefix) => Migrator.LockKey(lockPrefix + "entries");
 
-    private long EntryLockKey(Guid id) => Migrator.LockKey(_lockPrefix + "entry:" + id.ToString());
+    private long EntryLockKey(Guid id) => EntryLockKey(_lockPrefix, id);
+
+    /// <summary>An entry's advisory lock (a test holds one to stop a writer at its entry locks).</summary>
+    internal static long EntryLockKey(string lockPrefix, Guid id) => Migrator.LockKey(lockPrefix + "entry:" + id.ToString());
 
     public async ValueTask<EntryRow?> LockEntryAsync(Guid id, CancellationToken ct)
     {
@@ -914,10 +917,14 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             "AND ($7::text IS NULL OR EXISTS (SELECT 1 FROM changeset_authors a WHERE a.changeset_id = c.id AND a.actor_id = $7)) " +
             "AND ($8::text IS NULL OR NOT EXISTS (SELECT 1 FROM changeset_authors a WHERE a.changeset_id = c.id AND a.actor_kind = $8 AND a.actor_id = $9)) " +
             "AND ($10::text IS NULL OR EXISTS (SELECT 1 FROM changeset_authors a WHERE a.changeset_id = c.id AND ($7::text IS NULL OR a.actor_id = $7) AND $10 = ANY(a.clients))) " +
+            // Touches the site: a draft, a recorded change or a published version (what a published changeset leaves; checkpoints don't count) of one of its entries.
+            "AND ($11::text IS NULL OR EXISTS (SELECT 1 FROM drafts d JOIN entries e ON e.id = d.entry_id WHERE d.changeset_id = c.id AND e.site_id = $11) " +
+            "OR EXISTS (SELECT 1 FROM changes x JOIN entries e ON e.id = x.entry_id WHERE x.changeset_id = c.id AND e.site_id = $11) " +
+            "OR EXISTS (SELECT 1 FROM versions v JOIN entries e ON e.id = v.entry_id WHERE v.changeset_id = c.id AND v.kind = 'published' AND e.site_id = $11)) " +
             (filter?.ByPublishAt == true ? "ORDER BY publish_at, id LIMIT $3" : "ORDER BY updated_at DESC, id DESC LIMIT $3"),
             MapChangeset, ct, states is null ? Sql.NullTextArray() : Sql.TextArray(states), Sql.Text(kind), Sql.Int(limit),
             Sql.Time(after?.UpdatedAt), Sql.Uuid(after?.Id), Sql.Text(filter?.OwnerId), Sql.Text(filter?.AuthorId),
-            Sql.Text(filter?.NotAuthor?.Kind.ToString().ToLowerInvariant()), Sql.Text(filter?.NotAuthor?.Id), Sql.Text(filter?.AuthorClient)).ConfigureAwait(false);
+            Sql.Text(filter?.NotAuthor?.Kind.ToString().ToLowerInvariant()), Sql.Text(filter?.NotAuthor?.Id), Sql.Text(filter?.AuthorClient), Sql.Text(filter?.Site)).ConfigureAwait(false);
 
     public async ValueTask LockAgentKeyAsync(string ownerKey, CancellationToken ct) =>
         await AdvisoryLockAsync("agent:" + ownerKey, exclusive: true, beforeWrites: true, ct).ConfigureAwait(false);

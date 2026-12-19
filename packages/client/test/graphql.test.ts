@@ -221,4 +221,34 @@ describe("graphql", () => {
     expect(documentText(ArticleDetails)).toBeNull();
     expect(resolveDocument(ArticleDetails, documents)).toEqual({ operationName: "ArticleDetails", id: "a".repeat(64), query: text, stale: false });
   });
+  it("gives a client's bound site to a document that declares $site and wasn't given one", async () => {
+    const { impl, calls } = fakeFetch(() => ok(answer));
+    const cms = createClient({ baseUrl: "https://cms.example.com", fetch: impl, trustedDocuments: false });
+    type Vars = { id: string; site?: string | null };
+    const withSite = "query Entry($id: ID!, $site: String) { entry(id: $id, site: $site) { id } }" as string & DocumentDecoration<{ entry: { id: string } | null }, Vars>;
+    const variablesOf = (i: number) => new URL(calls[i]!.url).searchParams.get("variables");
+
+    await cms.forSite("docs").graphql(withSite, { id: "1" });
+    expect(variablesOf(0)).toBe('{"id":"1","site":"docs"}');
+    // What the caller gives stays, null included; a client bound to no site sends nothing more.
+    await cms.forSite("docs").graphql(withSite, { id: "1", site: "main" });
+    expect(variablesOf(1)).toBe('{"id":"1","site":"main"}');
+    await cms.forSite("docs").graphql(withSite, { id: "1", site: null });
+    expect(variablesOf(2)).toBe('{"id":"1","site":null}');
+    await cms.graphql(withSite, { id: "1" });
+    expect(variablesOf(3)).toBe('{"id":"1"}');
+    // createClient's own site binds as forSite does, and a parsed document's variable definitions are read.
+    const bound = createClient({ baseUrl: "https://cms.example.com", fetch: impl, trustedDocuments: false, site: "docs" });
+    const parsed = parse("query Entry($id: ID!, $site: String) { entry(id: $id, site: $site) { id } }") as unknown as DocumentNodeLike & DocumentDecoration<{ entry: { id: string } | null }, Vars>;
+    await bound.graphql(parsed, { id: "1" });
+    expect(variablesOf(4)).toBe('{"id":"1","site":"docs"}');
+    // A document without $site (an argument named site, a variable named otherwise, a shorthand query) is sent as it is.
+    await bound.graphql("query Entry($id: ID!, $siteId: String) { entry(id: $id, site: $siteId) { id } }" as string & DocumentDecoration<unknown, { id: string }>, { id: "1" });
+    expect(variablesOf(5)).toBe('{"id":"1"}');
+    await bound.graphql('{ entry(id: "1", site: "main") { id } }' as string & DocumentDecoration<unknown, {}>);
+    expect(variablesOf(6)).toBeNull();
+    // Of several operations, the one named runs.
+    await bound.graphql("query A($id: ID!) { entry(id: $id) { id } } query B($site: String) { menu(site: $site) { id } }" as string & DocumentDecoration<unknown, { id: string }>, { id: "1" });
+    expect(variablesOf(7)).toBe('{"id":"1"}');
+  });
 });

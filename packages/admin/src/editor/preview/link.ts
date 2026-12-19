@@ -364,8 +364,8 @@ export interface PagePatch {
 }
 
 /**
- * The channel to the site in the pane's iframe: messages go to the preview route's origin only (a page elsewhere in the
- * frame never gets them), and the last highlight goes again when the overlay says it is listening (after every load).
+ * The channel to the site in the pane's iframe: messages go to the origin of the preview route the frame was given only
+ * (a page elsewhere in the frame never gets them; each frame its own, so one channel serves sites on different origins), and the last highlight goes again when the overlay says it is listening (after every load).
  * Patches go only to an overlay that said it takes them (`features` in its `aronia:ready`), at most once per animation
  * frame per field: a frame's keystrokes are one patch, from the value before the first to the value after the last.
  */
@@ -382,10 +382,21 @@ export class PreviewChannel {
   private isPointing = false;
   private openedRef: Pick<FocusRequest, "entry" | "locale" | "path"> | null = null;
 
+  /** The origin of the preview route the frame loads (its site's), which messages go to and come from. */
+  private frameOrigin: string | null;
+
+  /** `origin`: the frames' origin until a frame is attached with its own (a channel for one site). */
   constructor(
-    readonly origin: string,
+    origin: string | null = null,
     private readonly schedule: (callback: () => void) => unknown = (callback) => requestAnimationFrame(() => callback()),
-  ) {}
+  ) {
+    this.frameOrigin = origin;
+  }
+
+  /** The origin of the site in the frame: messages go there only, and only its come in. */
+  get origin(): string | null {
+    return this.frameOrigin;
+  }
 
   /** The iframe the site loads in, or null. */
   get element(): HTMLIFrameElement | null {
@@ -393,12 +404,14 @@ export class PreviewChannel {
   }
 
   /**
-   * The iframe the site loads in (null when it goes). A new frame's overlay says again what it does. Pointing outlives a
-   * frame that goes (a Reload, a remount): the next frame's `ready` asks again, if its overlay points.
+   * The iframe the site loads in (null when it goes), at the origin of its site's preview route (`origin`; the channel's
+   * until now when left out). A new frame's overlay says again what it does. Pointing outlives a frame that goes (a
+   * Reload, a remount): the next frame's `ready` asks again, if its overlay points.
    */
-  attach(frame: HTMLIFrameElement | null): void {
-    if (frame !== this.frame) this.features = new Set();
+  attach(frame: HTMLIFrameElement | null, origin?: string | null): void {
+    if (frame !== this.frame || (origin !== undefined && origin !== this.frameOrigin)) this.features = new Set();
     this.frame = frame;
+    if (origin !== undefined) this.frameOrigin = origin;
   }
 
   /** Whether the overlay in the frame said it does `feature` (`patch`, `stega`). */
@@ -409,7 +422,7 @@ export class PreviewChannel {
   /** Whether a message came from the site in the pane (its window and origin). */
   owns(event: MessageEvent): boolean {
     const window = this.frame?.contentWindow ?? null;
-    return window !== null && event.source === window && event.origin === this.origin;
+    return window !== null && this.frameOrigin !== null && event.source === window && event.origin === this.frameOrigin;
   }
 
   /**
@@ -553,7 +566,7 @@ export class PreviewChannel {
 
   private post(message: object): void {
     try {
-      this.frame?.contentWindow?.postMessage(message, this.origin);
+      if (this.frameOrigin !== null) this.frame?.contentWindow?.postMessage(message, this.frameOrigin);
     } catch {
       // A frame between pages: the next ready sends it again.
     }

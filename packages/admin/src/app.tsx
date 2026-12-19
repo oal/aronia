@@ -7,7 +7,9 @@ import { AssistantProvider } from "./assistant/AssistantProvider.js";
 import type { AdminConfig } from "./config.js";
 import { I18nProvider, isUiLanguage, type UiLanguage } from "./i18n/i18n.js";
 import { pickLanguage } from "./i18n/language.js";
+import type { Favicons } from "./model/favicons.js";
 import { FINISHED_STATES, readWorkingIn, writeWorkingIn } from "./model/workingIn.js";
+import { previewTemplateOf, previewsAnywhere } from "./model/site.js";
 import type { Session, SessionToken } from "./session.js";
 
 /** What every page uses: the session, the Authoring API client and the host's configuration. */
@@ -25,6 +27,8 @@ export interface AppServices {
   resolvePreview: PreviewResolver;
   /** The assistant's endpoints (M22); a test passes the fake host's. */
   assistant: AssistantClient;
+  /** Sites' favicons, looked for once per origin for the page's life; a test or story passes its own, which fetch nothing. */
+  favicons: Favicons;
 }
 
 const AppContext = createContext<AppServices | null>(null);
@@ -111,6 +115,8 @@ export function useUiLanguage(): UiLanguage {
 }
 
 const SITE_KEY = "aronia:site";
+/** What the tab keeps for "All sites" (no site id is `*`). */
+const ALL_SITES = "*";
 
 function readStoredSite(): string | null {
   try {
@@ -120,36 +126,103 @@ function readStoredSite(): string | null {
   }
 }
 
-export interface SiteChoice {
-  sites: AuthoringResult<"sites.list">["items"];
-  /** The site pages work in: the one chosen in this tab, else the first. Null until the sites are read (or with none). */
-  site: string | null;
-  setSite: (site: string) => void;
+function storeSite(value: string): void {
+  try {
+    sessionStorage.setItem(SITE_KEY, value);
+  } catch {
+    // Without storage the choice lasts until the page reloads.
+  }
 }
 
-const SiteContext = createContext<SiteChoice>({ sites: [], site: null, setSite: () => {} });
+export interface SiteChoice {
+  sites: AuthoringResult<"sites.list">["items"];
+  /**
+   * The site pages that work in one site use (the Content section, creating, a bare path, an entry without a site's
+   * preview): the one chosen in this tab, else (with "All sites") the last one chosen, else the first the person reads,
+   * else the first. Null until the sites are read (or with none).
+   */
+  site: string | null;
+  /**
+   * What lists follow (Home's panels, the Changesets list, the palette's search): the chosen site, or null for "All
+   * sites" (and with one site, whose lists need no filter).
+   */
+  scope: string | null;
+  /** Whether "All sites" is chosen (only for someone who reads more than one site). */
+  allSites: boolean;
+  /** Whether "All sites" may be chosen: the person reads more than one site (access.mine's `sites`). */
+  mayChooseAll: boolean;
+  /** Chooses a site, or null for "All sites". */
+  setSite: (site: string | null) => void;
+  /**
+   * Whether the choice is known (the sites read, and the person's access unless the tab chose one site): lists wait for
+   * it, and so does Content, which shows a site's tree or the sites to choose from.
+   */
+  ready: boolean;
+}
 
-/** The site switcher's choice, remembered per tab (sessionStorage). */
+const SiteContext = createContext<SiteChoice>({ sites: [], site: null, scope: null, allSites: false, mayChooseAll: false, setSite: () => {}, ready: true });
+
+/**
+ * The site switcher's choice, remembered per tab (sessionStorage). Until the tab chooses, "All sites" for a person whose
+ * access reaches more than one site (access.mine's `sites`), else the first site they read. "All sites" is only ever
+ * chosen for such a person: a tab that kept it for someone who now reads one site shows that site.
+ */
 function SiteProvider({ children }: { children: ReactNode }) {
   const { api } = useApp();
+  const access = useAccess();
   const sites = useQuery({ queryKey: ["sites"], queryFn: () => api.call("sites.list"), staleTime: 10 * 60_000 });
-  const [chosen, setChosen] = useState<string | null>(readStoredSite);
-  const setSite = useCallback((site: string) => {
-    setChosen(site);
-    try {
-      sessionStorage.setItem(SITE_KEY, site);
-    } catch {
-      // Without storage the choice lasts until the page reloads.
-    }
+  const [stored, setStored] = useState<string | null>(readStoredSite);
+  // The last site chosen, kept while "All sites" is (for pages that need one site).
+  const [last, setLast] = useState<string | null>(() => (stored !== ALL_SITES ? stored : null));
+  const setSite = useCallback((site: string | null) => {
+    setStored(site ?? ALL_SITES);
+    if (site !== null) setLast(site);
+    storeSite(site ?? ALL_SITES);
   }, []);
   const items = useMemo(() => sites.data?.items ?? [], [sites.data]);
-  const site = items.find((s) => s.id === chosen)?.id ?? items[0]?.id ?? null;
-  const value = useMemo(() => ({ sites: items, site, setSite }), [items, site, setSite]);
+  const readable = useMemo(() => (access.data?.sites ?? []).map((s) => s.site).filter((id) => items.some((s) => s.id === id)), [access.data, items]);
+  const several = items.length > 1;
+  // All sites only for someone whose access reaches several sites (decided once access.mine is in): the default when the
+  // tab hasn't chosen, and kept when it chose it.
+  const mayChooseAll = several && readable.length > 1;
+  const allSites = mayChooseAll && (stored === ALL_SITES || stored === null);
+  const chosen = stored !== ALL_SITES ? stored : last;
+  const site = items.find((s) => s.id === chosen)?.id ?? readable[0] ?? items[0]?.id ?? null;
+  const scope = allSites || !several ? null : site;
+  const ready = sites.isFetched && (!several || access.isFetched || (stored !== null && stored !== ALL_SITES));
+  const value = useMemo(() => ({ sites: items, site, scope, allSites, mayChooseAll, setSite, ready }), [items, site, scope, allSites, mayChooseAll, setSite, ready]);
   return <SiteContext.Provider value={value}>{children}</SiteContext.Provider>;
 }
 
 export function useSite(): SiteChoice {
   return useContext(SiteContext);
+}
+
+/** Whether any site has a preview address here (before the page to preview, and with it the site, is known). */
+export function useAnyPreview(): boolean {
+  const { sites } = useSite();
+  return sites.some(previewsAnywhere);
+}
+
+/**
+ * Where a site is previewed (sites.list's `preview`, a locale's own with a host per locale): a URL with `{token}`, or null
+ * when the site has none here. Without a site, the chosen one's.
+ */
+export function usePreviewTemplate(site: string | null = null, locale: string | null = null): string | null {
+  const { sites, site: chosen } = useSite();
+  return previewTemplateOf(sites.find((s) => s.id === (site ?? chosen)), locale);
+}
+
+/** Where each site is previewed: a function from a site (and a locale of it) to its template with `{token}`, or null. */
+export function usePreviewTemplates(): (site: string | null, locale?: string | null) => string | null {
+  const { sites } = useSite();
+  return useCallback((site: string | null, locale: string | null = null) => (site === null ? null : previewTemplateOf(sites.find((s) => s.id === site), locale)), [sites]);
+}
+
+/** Whether a site has a preview address here (any locale of it, with a host per locale). */
+export function useHasPreview(): (site: string) => boolean {
+  const { sites } = useSite();
+  return useCallback((site: string) => previewsAnywhere(sites.find((s) => s.id === site)), [sites]);
 }
 
 /** An open form's check before the tab's edits go elsewhere: resolves whether the switch may go ahead. */

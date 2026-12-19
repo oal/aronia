@@ -180,10 +180,10 @@ public sealed class M14AFixTests
         }, configuration: new Dictionary<string, string?>
         {
             ["Aronia:Admin:Origin"] = "https://cms.example.com",
-            ["Aronia:Admin:PreviewUrl"] = "https://cms.example.com/__aronia/preview?path=/#token={token}",
+            ["Aronia:Sites:main:PreviewUrl"] = "https://cms.example.com/__aronia/preview?path=/#token={token}",
         }))
         {
-            Assert.Contains(sink.Messages, m => m.Contains("admin's own origin (https://cms.example.com)", StringComparison.Ordinal));
+            Assert.Contains(sink.Messages, m => m.Contains("The preview of the site 'main' is on the admin's own origin (https://cms.example.com)", StringComparison.Ordinal));
         }
 
         var apart = new WarningSink();
@@ -194,7 +194,7 @@ public sealed class M14AFixTests
         }, configuration: new Dictionary<string, string?>
         {
             ["Aronia:Admin:Origin"] = "https://cms.example.com",
-            ["Aronia:Admin:PreviewUrl"] = "https://www.example.com/__aronia/preview?path=/#token={token}",
+            ["Aronia:Sites:main:PreviewUrl"] = "https://www.example.com/__aronia/preview?path=/#token={token}",
         }))
         {
             Assert.DoesNotContain(apart.Messages, m => m.Contains("admin's own origin", StringComparison.Ordinal));

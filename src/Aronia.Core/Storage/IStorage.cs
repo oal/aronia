@@ -720,6 +720,12 @@ public interface IContentStore
         (DateTimeOffset UpdatedAt, Guid Id)? after = null, ChangesetListFilter? filter = null);
 
     /// <summary>
+    /// The sites the entries of each changeset belong to (those of its drafts, recorded changes and versions), in site
+    /// order per changeset; shared entries belong to none.
+    /// </summary>
+    ValueTask<IReadOnlyList<(Guid Changeset, string Site)>> GetChangesetSitesAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Serialises the first writes of one agent (by owner key) for the rest of the transaction, before anything is
     /// written, so two of them never create its per-client changeset twice or lock in opposite orders.
     /// </summary>
@@ -963,6 +969,33 @@ public interface IContentStore
 
     /// <summary>Removes the documents, drafts and routes left by a type's (deleted) entries.</summary>
     ValueTask PruneTypeAsync(string type, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// What removing a site would remove, and what stops it (docs/spec/04-schema.md#removing-a-site): its entries (live
+    /// ones, the first <paramref name="sample"/> of each list), the entries outside it that refer to them, the shared
+    /// entries with a variant in <paramref name="orphanLocales"/> (the site's locales no other site has), the changesets
+    /// that hold its entries, its routes and redirects, and its read and preview tokens and grants limited to it.
+    /// </summary>
+    ValueTask<SiteFootprint> GetSiteFootprintAsync(string site, IReadOnlyCollection<string> orphanLocales, int sample, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>Every entry of a site (any lifecycle, made in a changeset or not), by id.</summary>
+    ValueTask<IReadOnlyList<Guid>> GetSiteEntryIdsAsync(string site, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Right before a site's removal: keeps any other transaction from making a new reference to its entries until this one
+    /// ends (on Postgres its entries' rows are locked, which a reference's foreign key check waits for; on SQLite the
+    /// transaction is already the only writer), then returns the active entries outside it whose drafts or published
+    /// versions refer to one (the first <paramref name="sample"/>), and how many there are. Its entries must be locked.
+    /// </summary>
+    ValueTask<(IReadOnlyList<Guid> Entries, int Count)> HoldSiteEntriesAsync(string site, int sample, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Removes a site's content for good: its entries with their parts, versions, drafts, recorded changes, references,
+    /// documents, search documents, find keys, places, leases and sync rows; its routes (redirects included) and placements
+    /// (its tree versions stay, so a site of the same id never matches an old cursor); the shared documents in <paramref name="orphanLocales"/>, and those locales' rows; and the site's
+    /// row. Returns the changesets not yet published or abandoned that lost drafts or changes.
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid>> RemoveSiteAsync(string site, IReadOnlyCollection<string> orphanLocales, CancellationToken cancellationToken);
 
     /// <summary>
     /// Active entries whose visibility names a visibility group: their own (as the shared draft has it), their effective

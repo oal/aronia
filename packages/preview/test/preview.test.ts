@@ -19,6 +19,7 @@ import {
   requestedPreviewLocale,
   requestedPreviewSlot,
   resolveOfRequest,
+  siteOfRequest,
   MAX_PREVIEW_SLOTS,
   safeRedirectPath,
   startPreviewBridge,
@@ -398,6 +399,58 @@ describe("resolveOfRequest on a site whose paths name the locale", () => {
     expect((await resolveOfRequest(site, request("http://web.internal:3000/b"), { path: "/b", preview: false }, resolvers)).result.kind).toBe("entry");
     expect((await resolveOfRequest(site, request("https://docs.example.org/"), { path: "/", preview: false }, resolvers)).result.kind).toBe("entry");
     expect(asked).toEqual(["url:http://web.internal:3000/a", "path", "path", "url:https://docs.example.org/", "path"]);
+  });
+});
+
+describe("siteOfRequest: the site a request is for", () => {
+  const main = { id: "main", origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.no" }, indexable: true };
+  const docs = { id: "docs", origin: "https://docs.example.org", origins: { en: "https://docs.example.org" }, indexable: true };
+  const asked: string[] = [];
+  const notFound = (reason: string) =>
+    new AroniaError({ type: "urn:aronia:problem:not_found", title: "Not found", status: 404, code: "not_found", reason, detail: null, hint: null, fix: null, errors: [] });
+  const client = (siteId: string | null, items = [main, docs]) => ({
+    siteId,
+    sites: async () => (asked.push("sites"), { items }),
+    resolveUrl: async (url: string) => {
+      asked.push(`url:${url}`);
+      if (new URL(url).host === "docs.example.net") return { kind: "redirect", location: "https://docs.example.org/", status: 308 };
+      if (new URL(url).host === "example.com") return { kind: "entry", route: { site: "main", locale: "en" } };
+      throw notFound("host");
+    },
+  });
+  const request = (url: string) => ({ url });
+
+  it("takes the explicit site, or the client's own, asking nothing", async () => {
+    asked.length = 0;
+    expect(await siteOfRequest(client(null), request("https://docs.example.org/"), { site: "main", preview: { site: "docs" } })).toEqual({ site: "main", perRequest: false });
+    expect(await siteOfRequest(client("docs"), request("https://www.example.com/"))).toEqual({ site: "docs", perRequest: false });
+    expect(asked).toEqual([]);
+  });
+
+  it("takes the host's only site, whatever the host", async () => {
+    expect(await siteOfRequest(client(null, [docs]), request("https://www.example.com/"), { preview: { site: "main" } })).toEqual({ site: "docs", perRequest: false });
+  });
+
+  it("takes the preview token's site over the host's", async () => {
+    expect(await siteOfRequest(client(null), request("https://www.example.com/"), { preview: { site: "docs" } })).toEqual({ site: "docs", perRequest: true });
+  });
+
+  it("picks the site by the request's host: any locale's origin, then an alias the CMS knows (asked once a minute)", async () => {
+    asked.length = 0;
+    expect((await siteOfRequest(client(null), request("https://docs.example.org/guide"))).site).toBe("docs");
+    expect((await siteOfRequest(client(null), request("https://www.example.no/"))).site).toBe("main");
+    expect(asked).toEqual(["sites", "sites"]);
+    asked.length = 0;
+    expect(await siteOfRequest(client(null), request("https://docs.example.net/a"))).toEqual({ site: "docs", perRequest: true });
+    expect((await siteOfRequest(client(null), request("https://docs.example.net/b"))).site).toBe("docs");
+    expect((await siteOfRequest(client(null), request("https://example.com/b"))).site).toBe("main");
+    expect(asked).toEqual(["sites", "url:https://docs.example.net/", "sites", "sites", "url:https://example.com/"]);
+  });
+
+  it("serves a probe host or a site that isn't indexable the first site, and refuses another unknown host", async () => {
+    expect((await siteOfRequest(client(null), request("http://localhost:3000/"))).site).toBe("main");
+    expect((await siteOfRequest(client(null, [{ ...main, indexable: false }, docs]), request("http://web.internal:3000/"))).site).toBe("main");
+    await expect(siteOfRequest(client(null), request("http://web.internal:3000/"))).rejects.toMatchObject({ code: "not_found", reason: "host" });
   });
 });
 

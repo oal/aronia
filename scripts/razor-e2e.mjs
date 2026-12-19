@@ -1,7 +1,9 @@
 // The checks of scripts/e2e-razor.sh, which starts what they run against: the sample site in Razor (samples/Example.Razor, the
 // CMS host and the site in one process) and in TanStack Start (samples/web) over the same host and content.
 //
-//   node scripts/razor-e2e.mjs compare        every page of both sites, in both locales, compared
+//   node scripts/razor-e2e.mjs compare        every page of both front ends, in both locales, compared, on both sites (the
+//                                             main site and the help centre, E2E_DOCS, asked for by its host name)
+//   node scripts/razor-e2e.mjs docs           the help centre previewed with a token of its own site, on both front ends
 //   node scripts/razor-e2e.mjs look           the pages in a browser: axe, errors, and pictures of both sites (E2E_SHOTS)
 //   node scripts/razor-e2e.mjs preview        the admin's preview pane on the Razor site (E2E_ADMIN and E2E_SITE may differ)
 //   node scripts/razor-e2e.mjs refused        a page at /admin, where the site and the CMS share a host name
@@ -17,6 +19,9 @@ const env = (name, fallback) => process.env[name] ?? fallback;
 const SITE = env('E2E_SITE', 'http://localhost:5197');
 const ADMIN = env('E2E_ADMIN', SITE);
 const WEB = env('E2E_WEB', 'http://127.0.0.1:3197');
+// The second site (the help centre), on a host name of its own: both front ends answer it there, picking the site by the
+// request's host name.
+const DOCS = env('E2E_DOCS', 'http://docs.localhost:5197');
 const SHOTS = env('E2E_SHOTS', 'artifacts/e2e-razor/shots');
 const require = createRequire(env('E2E_PLAYWRIGHT', `${process.env.HOME}/.cache/aronia/playwright`) + '/node_modules/');
 const { chromium } = require('playwright-core');
@@ -110,6 +115,44 @@ function readPage({ html, base }) {
 
 const tagsOf = (response) => new Set((response.headers.get('cache-tag') ?? '').split(',').map((t) => t.trim()).filter(Boolean));
 
+/**
+ * Compares what the two front ends answer at each path: status, Location, Cache-Control, whether it varies by host, cache tags (but those `onlyWeb`
+ * says only the TanStack site reads), and a page's head, text, outline, landmarks, links and images, read against the
+ * site's origin `base`. Collects the images' candidates.
+ */
+async function comparePages(parser, target) {
+  const { base, paths, images, same, differ, onlyWeb } = target;
+  for (const path of paths) {
+    const [razor, web] = await Promise.all([target.razor(path), target.web(path)]);
+    same(path, 'status', razor.status, web.status);
+    const location = (r) => r.headers.get('location') && new URL(r.headers.get('location'), base + path).href.replace(WEB, base);
+    same(path, 'location', location(razor), location(web));
+    same(path, 'Cache-Control', razor.headers.get('cache-control'), web.headers.get('cache-control'));
+    // Both serve two sites and pick one by the host name, so what is at a path depends on it.
+    const variesByHost = (r) => (r.headers.get('vary') ?? '').toLowerCase().split(',').map((n) => n.trim()).includes('host');
+    same(path, 'Vary: Host', variesByHost(razor), variesByHost(web));
+    if (razor.status < 300 || razor.status >= 400) {
+      // A redirect's body isn't a page, and only the TanStack site reads the menus for one.
+      const [razorTags, webTags] = [tagsOf(razor), tagsOf(web)];
+      same(path, 'cache tags only Razor has', [...razorTags].filter((t) => !webTags.has(t)), []);
+      same(path, 'cache tags only TanStack has', [...webTags].filter((t) => !razorTags.has(t) && !onlyWeb(path, t)), []);
+      same(path, 'a cache tag', razorTags.size > 0, true);
+    }
+    if (!(razor.headers.get('content-type') ?? '').startsWith('text/html') || !(web.headers.get('content-type') ?? '').startsWith('text/html')) {
+      same(path, 'content type', razor.headers.get('content-type'), web.headers.get('content-type'));
+      continue;
+    }
+    const a = await parser.evaluate(readPage, { html: razor.body, base });
+    const b = await parser.evaluate(readPage, { html: web.body, base });
+    for (const part of Object.keys(a.head)) same(path, part, a.head[part], b.head[part]);
+    for (const part of ['lines', 'outline', 'landmarks', 'links', 'images']) {
+      if (a[part].length !== b[part].length) differ(path, `${part}: how many`, a[part], b[part]);
+      else a[part].forEach((value, i) => same(path, `${part}[${i}]`, value, b[part][i]));
+    }
+    for (const image of a.images) [...image.srcset, ...image.sources.flatMap((s) => s.srcset)].forEach((c) => images.add(c.split(' ')[0]));
+  }
+}
+
 async function compare() {
   const parser = await browser.newPage();
   const problems = [];
@@ -141,7 +184,6 @@ async function compare() {
     '/About', '/about?utm_source=x', '/?page=2', '/journal?page=2', '/favicon.ico', '/index.html',
   ];
 
-  const images = new Set();
   // What the TanStack site reads and the Razor one doesn't: the site's settings on every page (with the menus), ten articles
   // for the front page's three, and each article's tags as entries, where the Razor one shows their reference's title.
   const entriesOf = async (type) => (await (await fetch(`${SITE}/api/query/v1/entries?site=main&locale=en&type=${type}&limit=100`)).json()).items.map((e) => `e:${e.id}`);
@@ -149,35 +191,33 @@ async function compare() {
   const tagTags = new Set(await entriesOf('tag'));
   const articleTags = new Set(await entriesOf('article'));
   expect(tagTags.size > 0 && articleTags.size > 3, 'the seed has no tags or too few articles');
-  for (const path of [...paths, ...edges]) {
-    const [razor, web] = await Promise.all([get(SITE, path), get(WEB, path)]);
-    same(path, 'status', razor.status, web.status);
-    const location = (r, base) => r.headers.get('location') && new URL(r.headers.get('location'), SITE + path).href.replace(base, SITE);
-    same(path, 'location', location(razor, SITE), location(web, WEB));
-    same(path, 'Cache-Control', razor.headers.get('cache-control'), web.headers.get('cache-control'));
-    if (razor.status < 300 || razor.status >= 400) {
-      // A redirect's body isn't a page, and only the TanStack site reads the menus for one.
-      const [razorTags, webTags] = [tagsOf(razor), tagsOf(web)];
-      const front = new URL(path, SITE).pathname === '/' || path === '/nb';
-      same(path, 'cache tags only Razor has', [...razorTags].filter((t) => !webTags.has(t)), []);
-      same(path, 'cache tags only TanStack has', [...webTags].filter((t) => !razorTags.has(t) && !settingsTags.has(t) && !tagTags.has(t) && !(front && articleTags.has(t))), []);
-      same(path, 'a cache tag', razorTags.size > 0, true);
-    }
-    if (!(razor.headers.get('content-type') ?? '').startsWith('text/html') || !(web.headers.get('content-type') ?? '').startsWith('text/html')) {
-      same(path, 'content type', razor.headers.get('content-type'), web.headers.get('content-type'));
-      continue;
-    }
-    const a = await parser.evaluate(readPage, { html: razor.body, base: SITE });
-    const b = await parser.evaluate(readPage, { html: web.body, base: SITE });
-    for (const part of Object.keys(a.head)) same(path, part, a.head[part], b.head[part]);
-    for (const part of ['lines', 'outline', 'landmarks', 'links', 'images']) {
-      if (a[part].length !== b[part].length) differ(path, `${part}: how many`, a[part], b[part]);
-      else a[part].forEach((value, i) => same(path, `${part}[${i}]`, value, b[part][i]));
-    }
-    for (const image of a.images) [...image.srcset, ...image.sources.flatMap((s) => s.srcset)].forEach((c) => images.add(c.split(' ')[0]));
-  }
+  const images = new Set();
+  await comparePages(parser, { base: SITE, razor: (path) => get(SITE, path), web: (path) => get(WEB, path), paths: [...paths, ...edges], images, same, differ, onlyWeb: (path, t) => settingsTags.has(t) || tagTags.has(t) || ((new URL(path, SITE).pathname === '/' || path === '/nb') && articleTags.has(t)) });
   if (problems.length > 0) fail(`the sites differ:\n    ${problems.join('\n    ')}`);
-  ok(`${paths.length + edges.length} addresses say the same on both sites`);
+  ok(`${paths.length + edges.length} addresses say the same on both front ends`);
+
+  // The help centre (the docs site): both front ends asked for its pages by its host name, as a proxy in front of them
+  // would: every page of its own sitemap, an old address of its own, the main site's pages (not there) and nothing at all.
+  const docsRazor = (path) => getByName(SITE, DOCS, path);
+  const docsWeb = (path) => getByName(WEB, DOCS, path);
+  const [docsMap, docsWebMap] = await Promise.all([docsRazor('/sitemap.xml'), docsWeb('/sitemap.xml')]);
+  const docsListed = await urls(docsMap.body);
+  same('docs /sitemap.xml', 'pages', docsListed, await urls(docsWebMap.body));
+  const docsLocs = docsListed.map((u) => new URL(u.find((c) => c.startsWith('loc ')).slice(4)));
+  const docsPaths = docsLocs.map((url) => url.pathname);
+  expect(docsLocs.every((url) => url.origin === new URL(DOCS).origin) && ['/', '/nb', '/care', '/care/washing-shells', '/nb/stell/vask-skalljakker'].every((p) => docsPaths.includes(p)) && !docsPaths.some((p) => paths.includes(p) && p !== '/' && p !== '/nb'),
+    `the help centre's sitemap lists ${docsLocs.join(', ')}`);
+  const [docsRobots, docsWebRobots] = await Promise.all([docsRazor('/robots.txt'), docsWeb('/robots.txt')]);
+  same('docs /robots.txt', 'text', docsRobots.body.trim(), docsWebRobots.body.trim());
+  expect(docsRobots.body.includes(`${DOCS}/sitemap.xml`), `the help centre's robots.txt reads ${docsRobots.body}`);
+  const docsEdges = ['/nope', '/nb/nope', '/care/nope', '/vask', '/journal', '/about', '/journal/2026/layering-for-autumn-hikes', '/en', '/Care'];
+  await comparePages(parser, { base: DOCS, razor: docsRazor, web: docsWeb, paths: [...docsPaths, ...docsEdges], images, same, differ, onlyWeb: () => false });
+  if (problems.length > 0) fail(`the help centre differs:\n    ${problems.join('\n    ')}`);
+  const guide = await parser.evaluate(readPage, { html: (await docsRazor('/care/washing-shells')).body, base: DOCS });
+  expect(guide.head.canonical === `${DOCS}/care/washing-shells` && guide.lines.includes('by Ingrid Haugland') && guide.lines.includes('Hiking') && guide.lines.includes('Halvard Help'),
+    `the guide reads ${JSON.stringify({ head: guide.head, lines: guide.lines })}`);
+  expect((await docsRazor('/journal')).status === 404 && (await get(SITE, '/care')).status === 404, 'a page of one site answers on the other\'s host name');
+  ok(`the help centre: ${docsPaths.length + docsEdges.length} addresses say the same on both front ends, picked by the host name; its guides name the shared author and tags, and neither site answers the other's pages`);
   expect([...images].every((i) => i.startsWith('/__aronia/api/query/v1/assets/')), `an image isn't at the site's own address: ${[...images][0]}`);
   for (const image of images) {
     const response = await fetch(SITE + image);
@@ -394,14 +434,17 @@ async function preview() {
 /** The site's pages as visitors see them: pictures of both sites, axe, and nothing logged. */
 async function look() {
   const paths = ['/', '/nb', '/about/workshop', '/journal', '/journal/2026/layering-for-autumn-hikes', '/nope'];
+  // The help centre in the browser at its own host name (*.localhost is the loopback): the Razor site only, since the
+  // TanStack one answers it at another port.
+  const docsPaths = ['/', '/care', '/care/washing-shells', '/nb/stell/vask-skalljakker'];
   const devices = { desktop: { viewport: { width: 1440, height: 900 } }, phone: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } };
   for (const [device, options] of Object.entries(devices)) {
     for (const colorScheme of ['light', 'dark']) {
-      for (const [name, base] of [['razor', SITE], ['tanstack', WEB]]) {
+      for (const [name, base, pages] of [['razor', SITE, paths], ['tanstack', WEB, paths], ['razor-docs', DOCS, docsPaths]]) {
         const { context, page, errors } = await open({ ...options, colorScheme });
         // The TanStack site's images are the CMS host's, which a proxy in front of both serves.
         await context.route(`${WEB}/api/query/**`, async (route) => route.fulfill({ response: await route.fetch({ url: route.request().url().replace(WEB, SITE) }) }));
-        for (const path of paths) {
+        for (const path of pages) {
           await page.goto(base + path, { waitUntil: 'networkidle' });
           // Every lazy image, then back to the top for the picture.
           await page.evaluate(async () => {
@@ -414,19 +457,62 @@ async function look() {
           });
           const label = `${path === '/' ? 'front' : path.split('/').pop()}-${device}-${colorScheme}`;
           await page.screenshot({ path: `${SHOTS}/${label}-${name}.png`, fullPage: true });
-          if (name !== 'razor') continue;
+          if (name === 'tanstack') continue;
           await axe(page, `${path} (${device}, ${colorScheme})`);
           const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
           expect(wide <= 0, `${path} scrolls sideways by ${wide} px (${device})`);
           expect((await page.evaluate(() => [...document.images].filter((i) => i.naturalWidth === 0).length)) === 0, `${path} has a broken image`);
         }
         const logged = errors.filter((e) => !/status of 404 .*\/nope\)$/.test(e));
-        if (name === 'razor') expect(logged.length === 0, `the site logged ${logged.join(' | ')}`);
+        if (name !== 'tanstack') expect(logged.length === 0, `the site logged ${logged.join(' | ')}`);
         await context.close();
       }
     }
   }
-  ok(`${paths.length} pages on a desktop and a phone, light and dark: axe, no errors, no sideways scroll`);
+  ok(`${paths.length} pages and ${docsPaths.length} of the help centre on a desktop and a phone, light and dark: axe, no errors, no sideways scroll`);
+}
+
+// ---------------------------------------------------------------- the help centre in preview
+
+/**
+ * The help centre's draft, previewed with a token of its site: at the address the host builds for the docs site (its own
+ * origin, on the Razor site) and through the TanStack site's preview route, where the token picks the site whatever the
+ * host name. Visitors see the published guide, and a token of the main site doesn't show the help centre's pages.
+ */
+async function docsPreview() {
+  const path = '/pitching-skjold-2';
+  const resolved = await (await fetch(`${ADMIN}/api/query/v1/sites/docs/resolve?path=${path}`)).json();
+  const entry = resolved.entry.id;
+  const original = resolved.entry.fields.heading;
+  const drafted = `${original}, drafted`;
+  await author('PATCH', `entries/${entry}`, { locale: 'en', set: { heading: drafted } });
+  try {
+    const token = await author('POST', 'preview-tokens', { site: 'docs', shared: true });
+    expect(token.token.site === 'docs' && new URL(token.url).origin === new URL(DOCS).origin, `the help centre's preview address is ${token.url}`);
+    const at = (url) => url.replace(/\?path=[^#]*#/, `?path=${encodeURIComponent(path)}#`);
+    for (const [name, url] of [['razor', at(token.url)], ['tanstack', at(`${WEB}/__aronia/preview?path=/#token=${token.secret}`)]]) {
+      const { context, page, errors } = await open();
+      await page.goto(url);
+      await page.waitForURL((u) => u.pathname === path, { timeout: 15_000 });
+      await until(async () => `${name} doesn't show the help centre's draft: ${await textOf(page.locator('h1'))}`, async () => (await textOf(page.locator('h1'))) === drafted);
+      expect((await textOf(page.locator('.site-header .wordmark-sub'))) === 'Help', `${name} previews the guide in the ${await textOf(page.locator('.site-header .wordmark-sub'))} site's frame`);
+      await page.screenshot({ path: `${SHOTS}/docs-preview-${name}.png` });
+      expect(errors.length === 0, `${name} logged ${errors.join(' | ')}`);
+      await context.close();
+    }
+    const live = (await getByName(SITE, DOCS, path)).body;
+    expect(live.includes(original) && !live.includes(drafted), 'the draft shows to visitors');
+    // A token of the main site reads the main site, where the guide isn't.
+    const other = await author('POST', 'preview-tokens', { site: 'main', shared: true });
+    const { context, page } = await open();
+    await page.goto(at(`${WEB}/__aronia/preview?path=/#token=${other.secret}`));
+    await page.waitForURL((u) => u.pathname === path, { timeout: 15_000 });
+    expect((await textOf(page.locator('h1'))) === 'Page not found', `a token of the main site shows ${await textOf(page.locator('h1'))} at ${path}`);
+    await context.close();
+    ok('the help centre previews with a token of its own site on both front ends (at its own origin on the Razor site); visitors and a main-site token see none of it');
+  } finally {
+    await author('PATCH', `entries/${entry}`, { locale: 'en', set: { heading: original } });
+  }
 }
 
 // ---------------------------------------------------------------- the CMS's addresses, and a host that serves the site alone
@@ -560,7 +646,7 @@ async function down() {
 }
 
 try {
-  const flow = { compare, look, preview, refused, siteonly, production, down }[process.argv[2]] ?? fail(`no flow ${process.argv[2]}`);
+  const flow = { compare, docs: docsPreview, look, preview, refused, siteonly, production, down }[process.argv[2]] ?? fail(`no flow ${process.argv[2]}`);
   await flow();
 } catch (error) {
   console.error(`FAIL: ${error.stack ?? error}`);

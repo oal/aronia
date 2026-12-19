@@ -154,6 +154,7 @@ export interface ChangesetsAbandonResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -269,6 +270,7 @@ export interface ChangesetsAddEntryResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -380,6 +382,7 @@ export interface ChangesetsApproveResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -492,6 +495,7 @@ export interface ChangesetsCreateResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -708,6 +712,7 @@ export interface ChangesetsGetResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -728,6 +733,7 @@ export interface ChangesetsListInput {
   sort?: string | null;
   limit?: number | null;
   after?: string | null;
+  site?: string | null;
 }
 
 export interface ChangesetsListResult {
@@ -755,6 +761,7 @@ export interface ChangesetsListResult {
       firstAt: string;
       name?: string | null;
     })[];
+    sites?: string[];
   })[];
   next: string | null;
 }
@@ -862,6 +869,7 @@ export interface ChangesetsPublishResult {
         name?: string | null;
       })[];
     };
+    sites?: string[];
     warnings?: ({
       code: string;
       path: string | null;
@@ -997,6 +1005,7 @@ export interface ChangesetsRejectResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -1109,6 +1118,7 @@ export interface ChangesetsRemoveEntryResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -1220,6 +1230,7 @@ export interface ChangesetsRequestReviewResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -1333,6 +1344,7 @@ export interface ChangesetsScheduleResult {
         name?: string | null;
       })[];
     };
+    sites?: string[];
     warnings?: ({
       code: string;
       path: string | null;
@@ -1451,6 +1463,7 @@ export interface ChangesetsUnscheduleResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -1563,6 +1576,7 @@ export interface ChangesetsUpdateResult {
       name?: string | null;
     })[];
   };
+  sites?: string[];
   warnings?: ({
     code: string;
     path: string | null;
@@ -5128,6 +5142,7 @@ export interface PreviewCreateTokenResult {
     revokedAt: string | null;
   };
   secret: string;
+  url?: string | null;
 }
 
 export type RolesListInput = { [key: string]: never };
@@ -5218,7 +5233,7 @@ export interface SchemaApplyResult {
     fromHash?: string | null;
     toHash: string;
     steps: ({
-      kind: "addSite" | "alterSite" | "addType" | "alterType" | "addField" | "alterField" | "require" | "rename" | "retire" | "prune" | "localize" | "index" | "route" | "addGroup" | "unsupported";
+      kind: "addSite" | "alterSite" | "removeSite" | "addType" | "alterType" | "addField" | "alterField" | "require" | "rename" | "retire" | "prune" | "localize" | "index" | "route" | "addGroup" | "unsupported";
       site?: string | null;
       type?: string | null;
       field?: string | null;
@@ -5231,7 +5246,7 @@ export interface SchemaApplyResult {
       supported?: boolean;
       expandCompatible?: boolean;
       actions?: ({
-        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts" | "purgeType";
+        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts" | "purgeType" | "removeSite";
         site?: string | null;
         type?: string | null;
         field?: string | null;
@@ -5243,6 +5258,19 @@ export interface SchemaApplyResult {
       })[];
       affected?: string[];
       affectedCount?: number | null;
+      removal?: {
+        entries?: number;
+        drafts?: number;
+        versions?: number;
+        routes?: number;
+        redirects?: number;
+        changesets?: string[];
+        tokens?: number;
+        grants?: number;
+        webhooks?: string[];
+        disabledWebhooks?: string[];
+        locales?: string[];
+      } | null;
     })[];
     canApply?: boolean;
     hasDestructive?: boolean;
@@ -5260,7 +5288,7 @@ export interface SchemaApproveResult {
     fromHash?: string | null;
     toHash: string;
     steps: ({
-      kind: "addSite" | "alterSite" | "addType" | "alterType" | "addField" | "alterField" | "require" | "rename" | "retire" | "prune" | "localize" | "index" | "route" | "addGroup" | "unsupported";
+      kind: "addSite" | "alterSite" | "removeSite" | "addType" | "alterType" | "addField" | "alterField" | "require" | "rename" | "retire" | "prune" | "localize" | "index" | "route" | "addGroup" | "unsupported";
       site?: string | null;
       type?: string | null;
       field?: string | null;
@@ -5273,7 +5301,7 @@ export interface SchemaApproveResult {
       supported?: boolean;
       expandCompatible?: boolean;
       actions?: ({
-        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts" | "purgeType";
+        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts" | "purgeType" | "removeSite";
         site?: string | null;
         type?: string | null;
         field?: string | null;
@@ -5285,6 +5313,19 @@ export interface SchemaApproveResult {
       })[];
       affected?: string[];
       affectedCount?: number | null;
+      removal?: {
+        entries?: number;
+        drafts?: number;
+        versions?: number;
+        routes?: number;
+        redirects?: number;
+        changesets?: string[];
+        tokens?: number;
+        grants?: number;
+        webhooks?: string[];
+        disabledWebhooks?: string[];
+        locales?: string[];
+      } | null;
     })[];
     canApply?: boolean;
     hasDestructive?: boolean;
@@ -5312,7 +5353,7 @@ export interface SchemaPlanResult {
     fromHash?: string | null;
     toHash: string;
     steps: ({
-      kind: "addSite" | "alterSite" | "addType" | "alterType" | "addField" | "alterField" | "require" | "rename" | "retire" | "prune" | "localize" | "index" | "route" | "addGroup" | "unsupported";
+      kind: "addSite" | "alterSite" | "removeSite" | "addType" | "alterType" | "addField" | "alterField" | "require" | "rename" | "retire" | "prune" | "localize" | "index" | "route" | "addGroup" | "unsupported";
       site?: string | null;
       type?: string | null;
       field?: string | null;
@@ -5325,7 +5366,7 @@ export interface SchemaPlanResult {
       supported?: boolean;
       expandCompatible?: boolean;
       actions?: ({
-        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts" | "purgeType";
+        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts" | "purgeType" | "removeSite";
         site?: string | null;
         type?: string | null;
         field?: string | null;
@@ -5337,6 +5378,19 @@ export interface SchemaPlanResult {
       })[];
       affected?: string[];
       affectedCount?: number | null;
+      removal?: {
+        entries?: number;
+        drafts?: number;
+        versions?: number;
+        routes?: number;
+        redirects?: number;
+        changesets?: string[];
+        tokens?: number;
+        grants?: number;
+        webhooks?: string[];
+        disabledWebhooks?: string[];
+        locales?: string[];
+      } | null;
     })[];
     canApply?: boolean;
     hasDestructive?: boolean;
@@ -5361,6 +5415,10 @@ export interface SitesListResult {
     indexable: boolean;
     origins: { [key: string]: string };
     localeAliases: { [key: string]: string[] };
+    label?: string | null;
+    labels?: { [key: string]: string };
+    preview?: string | null;
+    previews?: { [key: string]: string };
   })[];
 }
 
@@ -5719,6 +5777,7 @@ export interface TokensCreateResult {
     revokedAt: string | null;
   };
   secret: string;
+  url?: string | null;
 }
 
 export interface TokensListInput {
@@ -6451,7 +6510,7 @@ export interface AuthoringOperations {
   "changesets.diff": { input: ChangesetsDiffInput; result: ChangesetsDiffResult };
   /** Read a changeset: its state, row version, content hash, and every entry it changes (drafted parts with their changed fields and conflicts, and structural changes). */
   "changesets.get": { input: ChangesetsGetInput; result: ChangesetsGetResult };
-  /** List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author (and the client an author wrote through), or those awaiting your review. */
+  /** List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author (and the client an author wrote through), the site whose entries they touch, or those awaiting your review. Each item names the sites its entries belong to. */
   "changesets.list": { input: ChangesetsListInput; result: ChangesetsListResult };
   /** Publish a changeset atomically: validate its whole future published state, then publish every draft and structural change, or nothing. With contentHash, refused when the content changed since. */
   "changesets.publish": { input: ChangesetsPublishInput; result: ChangesetsPublishResult };
@@ -6577,7 +6636,7 @@ export interface AuthoringOperations {
   "passkeys.register": { input: PasskeysRegisterInput; result: PasskeysRegisterResult };
   /** Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. A dry run is the real run, rolled back. */
   "plans.apply": { input: PlansApplyInput; result: PlansApplyResult };
-  /** Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), for one site, short-lived (default 1 hour, at most 24). */
+  /** Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), for one site, short-lived (default 1 hour, at most 24). url is the site's preview link with the token in it, when the site has a preview address (sites.list's preview). */
   "preview.createToken": { input: PreviewCreateTokenInput; result: PreviewCreateTokenResult };
   /** List the roles: the built-in ones (admin, editor, author, viewer) and those in Aronia:Access:Roles, with their permissions. Roles are defined in configuration; users.setRoles grants them. */
   "roles.list": { input: RolesListInput; result: RolesListResult };
@@ -6595,7 +6654,7 @@ export interface AuthoringOperations {
   "schema.get": { input: SchemaGetInput; result: SchemaGetResult };
   /** Diff the applied manifest against the code's manifest: the steps a schema apply would take, each classified as consumer-safe or breaking, destructive or not, with the stored entries it affects. */
   "schema.plan": { input: SchemaPlanInput; result: SchemaPlanResult };
-  /** List the sites this host serves: each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}). */
+  /** List the sites this host serves: each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}); its label (and translations) from the model, and where it is previewed: a template with {token} (Aronia:Sites:{site}:PreviewUrl, else its origin's /__aronia/preview?path=/#token={token}), per locale too. */
   "sites.list": { input: SitesListInput; result: SitesListResult };
   /** A site's page tree as the shared drafts (or a changeset) have it, depth first, a page at a time: published, changed and unpublished pages alike, each with its title, type, status per locale and whether it has children. Paged with next; the cost is the page's, never the tree's. */
   "sites.tree": { input: SitesTreeInput; result: SitesTreeResult };
