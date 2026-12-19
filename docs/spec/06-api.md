@@ -940,7 +940,7 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
   references, batch, GraphQL, typed reads); `where` and `sort` on one are `usage`/`fieldHidden` for such a reader, and
   `select` leaves it out. In the GraphQL schema such a field is nullable. *As built (M20-B)*: omitted from every
   shaped document (search hits, trees, `resolve` and stubs included); a preview reads group fields but never a
-  `Visibility.Nobody` field; an answer carrying such a returned field is `private` (one that doesn't return it stays
+  `Visibility.Nobody` field; an answer carrying such a field is `private` (one that doesn't return it stays
   shareable); never in a search index.
 - **Restricted assets' URLs** in answers are signed and expire ([09](09-security.md#visibility-m20)).
 
@@ -1068,7 +1068,8 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   (trimmed from its returned `Document`, and not making the answer restricted or private) and returns its `Document`
   cut to the selection. Field fallback checks only selected fields and reads the lenders' documents cut to
   them: a restricted lender that only has a value for an unselected field no longer makes the answer restricted, so an
-  answer that would otherwise be publicly cacheable stays so (and one that lends to a selected field still doesn't).
+  answer that would otherwise be publicly cacheable stays so (while one that takes a selected field's value from a
+  restricted lender is still private).
 - **`where`** takes bracket syntax over REST and the same structure as JSON (for batch): a field maps to a value
   (equality) or to operators; `and`/`or` take lists, `not` an object. Content fields must be `[Filterable]` in every
   queried type (a content-field filter needs `type`); values are typed by the field (`usage`/`badInput` otherwise). A text

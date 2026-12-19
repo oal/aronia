@@ -12,8 +12,8 @@ ARONIA_PERF=1 ARONIA_PERF_RUNS=7 dotnet test tests/Aronia.IntegrationTests --fil
 | Read | before (`e8bcaf63`) | after |
 |---|---|---|
 | `Query<LandingPage>().Take(500)` (every field) | 5.8 MB / 13 ms | 5.8 MB / 10 ms |
-| `Query<LandingPage>().Select(p => new { p.Summary }).Take(500)` | – | 3.7 MB / 7 ms |
-| REST `entries?…&select=summary` | 5.8 MB / 13 ms | 3.7 MB / 7 ms |
+| `Query<LandingPage>().Select(p => new { p.Summary }).Take(500)` | – | 3.7 MB / 6 ms |
+| REST `entries?…&select=summary` | 5.8 MB / 13 ms | 3.7 MB / 6 ms |
 
 The reader's whole-entry read is unchanged (it selects every field); the shaper's early field cut takes a REST
 `select=summary` from 5.8 MB to 3.7 MB, and the typed selector reaches the same cost while returning an `EntryValue`.

@@ -302,7 +302,7 @@ public sealed class SiteReader
             var value = projection.Read(entry);
             if (projection.HasComputed)
             {
-                Model.TrimProjectedDocument(item, types, projection.Plan, include);
+                Model.TrimProjectedDocument(item, types, selection);
             }
             items.Add(new EntryValue<TResult>(item, value));
         }

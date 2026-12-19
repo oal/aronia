@@ -73,6 +73,10 @@ public sealed partial record Essay : IPage<Essay>, IHeaded
     [Computed]
     public int NoteLength => Note?.Length ?? 0;
 
+    /// <summary>A computed value read from a reference's stub, for reference visibility accounting.</summary>
+    [Computed]
+    public string AuthorId => Author?.Id.ToString() ?? "";
+
     [Invariant, Filterable, Sortable]
     public EssayKind Kind { get; init; } = EssayKind.Story;
 

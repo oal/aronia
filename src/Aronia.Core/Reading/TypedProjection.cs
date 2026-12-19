@@ -233,11 +233,11 @@ internal sealed partial class ReadModel
     }
 
     /// <summary>
-    /// Cuts a shaped document down to what a projection's selector named (plus whole fields that <c>Include</c> asked
-    /// for) after its model was built: a computed property's inputs are read for the model (so it evaluates) but aren't
-    /// part of the document the selector returns unless they were selected or included themselves.
+    /// Cuts a shaped document down to what its selection returns after a projection's model was built: model-only fields
+    /// (a computed property's inputs) are removed at every level, while fields selected or added by <c>Include</c> stay
+    /// (recursing into the selection's nested expansions and including the renamed aliases the shaper serves).
     /// </summary>
-    public JsonObject TrimProjectedDocument(JsonObject document, IReadOnlyList<ContentTypeSchema> types, SelectionPlan plan, IReadOnlyList<IReadOnlyList<string>> include)
+    public JsonObject TrimProjectedDocument(JsonObject document, IReadOnlyList<ContentTypeSchema> types, Selection selection)
     {
         var typeKey = (string?)document["type"]!;
         var code = types.FirstOrDefault(t => (ReadType(t)?.Key ?? t.Key) == typeKey);
@@ -245,128 +245,105 @@ internal sealed partial class ReadModel
         {
             return document;
         }
-        var keepWhole = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var path in include)
-        {
-            if (path.Count > 0 && code.FindField(ReadModel.FieldKey(path[0])) is { } codeField && ReadField(read, codeField) is { } readField)
-            {
-                keepWhole.Add(readField.Key);
-            }
-        }
-        TrimFields(fields, code, read, plan, keepWhole);
+        TrimFields(fields, code, read, selection.ForEntryType(typeKey!));
         return document;
     }
 
-    private void TrimFields(JsonObject values, IFieldSet code, IFieldSet read, SelectionPlan plan, IReadOnlySet<string>? preserveWhole = null)
+    private void TrimFields(JsonObject values, IFieldSet code, IFieldSet read, Selection selection)
     {
-        var keep = new HashSet<string>(StringComparer.Ordinal);
-        var objects = new Dictionary<string, (IFieldSet Code, IFieldSet Read, SelectionPlan Plan)>(StringComparer.Ordinal);
-        var components = new Dictionary<string, (FieldSchema Code, FieldSchema Read, SelectionPlan Plan)>(StringComparer.Ordinal);
-        var refs = new Dictionary<string, (FieldSchema Code, FieldSchema Read, SelectionPlan Plan)>(StringComparer.Ordinal);
-        foreach (var (key, selected) in plan.Fields)
+        var codeByRead = new Dictionary<string, FieldSchema>(StringComparer.Ordinal);
+        foreach (var codeField in code.Fields)
         {
-            if (code is ContentTypeSchema codeType && codeType.FindField(key) is null && codeType.Computed.Any(c => c.Key == key))
+            if (ReadField(read, codeField) is { } readField)
             {
-                if (read is ContentTypeSchema readType && readType.Computed.FirstOrDefault(c => c.Key == key) is { } computed)
+                codeByRead[readField.Key] = codeField;
+            }
+        }
+        var readByKey = read.Fields.ToDictionary(f => f.Key, StringComparer.Ordinal);
+        var aliases = new Dictionary<string, FieldSchema>(StringComparer.Ordinal);
+        foreach (var field in read.Fields)
+        {
+            foreach (var alias in field.RenamedFrom)
+            {
+                if (read.FindField(alias) is null)
                 {
-                    keep.Add(computed.Key);
+                    aliases[alias] = field;
+                }
+            }
+        }
+        var nested = new List<(FieldSchema Code, FieldSchema Read, FieldSelection Chosen)>();
+        foreach (var (key, _) in values.ToList())
+        {
+            if (aliases.ContainsKey(key))
+            {
+                continue;
+            }
+            if (readByKey.TryGetValue(key, out var readField))
+            {
+                var chosen = selection.Fields.TryGetValue(key, out var fieldSelection) ? fieldSelection : null;
+                if (!selection.IncludesAll && (chosen is null || chosen.ModelOnly))
+                {
+                    values.Remove(key);
+                    continue;
+                }
+                if (chosen is not null && codeByRead.TryGetValue(key, out var codeField))
+                {
+                    nested.Add((codeField, readField, chosen));
                 }
                 continue;
             }
-            var codeField = code.FindField(key);
-            if (codeField is null || ReadField(read, codeField) is not { } readField)
+            // A computed value or another key not in the model's normal fields.
+            var chosenComputed = selection.Fields.TryGetValue(key, out var computedSelection) ? computedSelection : null;
+            if (!selection.IncludesAll && (chosenComputed is null || chosenComputed.ModelOnly))
             {
-                continue;
+                values.Remove(key);
             }
-            keep.Add(readField.Key);
-            foreach (var alias in readField.RenamedFrom)
-            {
-                if (values.ContainsKey(alias))
-                {
-                    keep.Add(alias);
-                }
-            }
-            if (preserveWhole?.Contains(readField.Key) == true || selected.ExpandWhole || selected.Inner is not { Fields.Count: > 0 } inner)
+        }
+        foreach (var (codeField, readField, chosen) in nested)
+        {
+            if (!values.TryGetPropertyValue(readField.Key, out var value) || value is null)
             {
                 continue;
             }
             switch (codeField.Kind)
             {
-                case FieldKind.Object or FieldKind.Objects when codeField.Object is { } codeObject && readField.Object is { } readObject:
-                    objects[readField.Key] = (codeObject, readObject, inner);
+                case FieldKind.Object when (chosen.Nested ?? chosen.Expand) is { } inner && codeField.Object is { } codeObject && readField.Object is { } readObject:
+                    TrimObjects(value, codeObject, readObject, inner);
                     break;
-                case FieldKind.Component or FieldKind.Components:
-                    components[readField.Key] = (codeField, readField, inner);
+                case FieldKind.Objects when (chosen.Nested ?? chosen.Expand) is { } innerObjects && codeField.Object is { } codeItem && readField.Object is { } readItem:
+                    TrimObjects(value, codeItem, readItem, innerObjects);
                     break;
-                case FieldKind.Ref or FieldKind.Refs:
-                    refs[readField.Key] = (codeField, readField, inner);
+                case FieldKind.Component or FieldKind.Components when (chosen.Nested ?? chosen.Expand) is { } innerComponent:
+                    TrimComponents(value, codeField, innerComponent);
+                    break;
+                case FieldKind.Ref or FieldKind.Refs when (chosen.Expand ?? chosen.Nested) is { } expand:
+                    TrimReferences(value, codeField, expand);
                     break;
             }
         }
-        if (preserveWhole is not null)
-        {
-            foreach (var key in preserveWhole)
-            {
-                if (values.ContainsKey(key))
-                {
-                    keep.Add(key);
-                }
-            }
-        }
-        var selectedKeys = new HashSet<string>(keep, StringComparer.Ordinal);
-        // The shaper serves every field's declared earlier keys as aliases, were the field selected or not.
-        var aliases = new List<(string Key, string Owner)>();
-        foreach (var field in read.Fields)
-        {
-            foreach (var alias in field.RenamedFrom)
-            {
-                if (values.ContainsKey(alias))
-                {
-                    keep.Add(alias);
-                    aliases.Add((alias, field.Key));
-                }
-            }
-        }
-        foreach (var key in values.Select(p => p.Key).ToList())
-        {
-            if (!keep.Contains(key))
-            {
-                values.Remove(key);
-            }
-        }
+        // Renamed fields' earlier keys are served as aliases (null for a field the selection doesn't return; a returned
+        // field keeps the alias the shaper made, which is the stub it cloned before pending references were shaped).
         foreach (var (alias, owner) in aliases)
         {
-            if (!selectedKeys.Contains(owner) && values.ContainsKey(alias))
+            if (!values.ContainsKey(alias))
+            {
+                continue;
+            }
+            var returned = values.ContainsKey(owner.Key)
+                && (selection.IncludesAll
+                    || (selection.Fields.TryGetValue(owner.Key, out var chosen) && !chosen.ModelOnly));
+            if (!returned)
             {
                 values[alias] = null;
             }
         }
-        foreach (var (key, value) in values.ToList())
-        {
-            if (value is null)
-            {
-                continue;
-            }
-            if (objects.TryGetValue(key, out var o))
-            {
-                TrimObjects(value, o.Code, o.Read, o.Plan);
-            }
-            else if (components.TryGetValue(key, out var c))
-            {
-                TrimComponents(value, c.Code, c.Plan);
-            }
-            else if (refs.TryGetValue(key, out var r))
-            {
-                TrimReferences(value, r.Code, r.Plan);
-            }
-        }
     }
 
-    private void TrimObjects(JsonNode value, IFieldSet code, IFieldSet read, SelectionPlan plan)
+    private void TrimObjects(JsonNode value, IFieldSet code, IFieldSet read, Selection selection)
     {
         if (value is JsonObject obj)
         {
-            TrimFields(obj, code, read, plan);
+            TrimFields(obj, code, read, selection);
         }
         else if (value is JsonArray items)
         {
@@ -374,28 +351,28 @@ internal sealed partial class ReadModel
             {
                 if (item["fields"] is JsonObject itemFields)
                 {
-                    TrimFields(itemFields, code, read, plan);
+                    TrimFields(itemFields, code, read, selection);
                 }
             }
         }
     }
 
-    private void TrimReferences(JsonNode value, FieldSchema codeField, SelectionPlan plan)
+    private void TrimReferences(JsonNode value, FieldSchema codeField, Selection selection)
     {
         if (value is JsonArray list)
         {
             foreach (var item in list.OfType<JsonObject>())
             {
-                TrimReference(item, codeField, plan);
+                TrimReference(item, codeField, selection);
             }
         }
         else if (value is JsonObject entry)
         {
-            TrimReference(entry, codeField, plan);
+            TrimReference(entry, codeField, selection);
         }
     }
 
-    private void TrimReference(JsonObject entry, FieldSchema codeField, SelectionPlan plan)
+    private void TrimReference(JsonObject entry, FieldSchema codeField, Selection selection)
     {
         if (entry["type"] is not JsonValue typeValue || !typeValue.TryGetValue<string>(out var typeKey) || entry["fields"] is not JsonObject fields)
         {
@@ -405,28 +382,28 @@ internal sealed partial class ReadModel
         {
             if (Code.FindType(key) is { } codeTarget && (ReadType(codeTarget)?.Key ?? codeTarget.Key) == typeKey)
             {
-                TrimFields(fields, codeTarget, ReadType(codeTarget) ?? codeTarget, plan);
+                TrimFields(fields, codeTarget, ReadType(codeTarget) ?? codeTarget, selection.ForEntryType(typeKey));
                 return;
             }
         }
     }
 
-    private void TrimComponents(JsonNode value, FieldSchema codeField, SelectionPlan plan)
+    private void TrimComponents(JsonNode value, FieldSchema codeField, Selection selection)
     {
         if (value is JsonArray items)
         {
             foreach (var item in items.OfType<JsonObject>())
             {
-                TrimComponent(item, codeField, plan);
+                TrimComponent(item, codeField, selection);
             }
         }
         else if (value is JsonObject item)
         {
-            TrimComponent(item, codeField, plan);
+            TrimComponent(item, codeField, selection);
         }
     }
 
-    private void TrimComponent(JsonObject component, FieldSchema codeField, SelectionPlan plan)
+    private void TrimComponent(JsonObject component, FieldSchema codeField, Selection selection)
     {
         if (component["type"] is not JsonValue typeValue || !typeValue.TryGetValue<string>(out var typeKey)
             || component["fields"] is not JsonObject fields)
@@ -437,7 +414,7 @@ internal sealed partial class ReadModel
         {
             if (Code.FindType(key) is { } codeComponent && (ReadType(codeComponent)?.Key ?? codeComponent.Key) == typeKey)
             {
-                TrimFields(fields, codeComponent, ReadType(codeComponent) ?? codeComponent, plan);
+                TrimFields(fields, codeComponent, ReadType(codeComponent) ?? codeComponent, selection.ForComponent(typeKey));
                 return;
             }
         }
@@ -551,10 +528,17 @@ internal sealed partial class ReadModel
 
         private sealed record CollectionInfo(string Path, Info Element) : Info(Path);
 
+        private sealed record ContainerInfo(string Path, IReadOnlyDictionary<string, Info> Members) : Info(Path);
+
         private bool IsRoot(Info info) => info is ModelInfo model && ReferenceEquals(model.Frame, _rootPlan);
 
-        private static bool IsModelBearing(Info info) =>
-            info is ModelInfo or RefInfo or ComponentInfo || (info is CollectionInfo collection && IsModelBearing(collection.Element));
+        private static bool IsModelBearing(Info info) => info switch
+        {
+            ModelInfo or RefInfo or ComponentInfo => true,
+            CollectionInfo collection => IsModelBearing(collection.Element),
+            ContainerInfo container => container.Members.Values.Any(IsModelBearing),
+            _ => false,
+        };
 
         /// <summary>The selector returns or embeds a model value whole: all fields of its model are needed.</summary>
         private void MarkWhole(Info info)
@@ -577,6 +561,12 @@ internal sealed partial class ReadModel
                 case CollectionInfo collection:
                     MarkWhole(collection.Element);
                     break;
+                case ContainerInfo container:
+                    foreach (var member in container.Members.Values)
+                    {
+                        MarkWhole(member);
+                    }
+                    break;
             }
         }
 
@@ -593,28 +583,14 @@ internal sealed partial class ReadModel
             MemberInitExpression init => MemberInit(init),
             ListInitExpression init => ListInit(init),
             IndexExpression index => Index(index),
-            NewArrayExpression array => VisitAll(array, array.Expressions, _rootName),
-            TypeBinaryExpression check => Visit(check.Expression),
+            NewArrayExpression array => NewArray(array),
+            TypeBinaryExpression check => Visit(check.Expression) is { } checkedInfo ? new FieldInfo(checkedInfo.Path) : new FieldInfo(_rootName),
             DefaultExpression => new FieldInfo(_rootName),
             InvocationExpression invoke => Invocation(invoke),
             SwitchExpression s => Switch(s),
             LambdaExpression => throw Refuse("The selector contains a nested lambda the selector can't read.", node, _rootName),
             _ => throw Refuse($"The selector uses {node.NodeType}, which can't say what it reads.", node, _rootName),
         };
-
-        private Info VisitAll(Expression node, IReadOnlyList<Expression> parts, string path)
-        {
-            foreach (var part in parts)
-            {
-                var info = Visit(part);
-                if (IsRoot(info))
-                {
-                    throw Refuse($"The selector passes '{_rootName}' itself on, so it doesn't say what it reads.", part, _rootName);
-                }
-                MarkWhole(info);
-            }
-            return new FieldInfo(path);
-        }
 
         private Info Parameter(ParameterExpression p)
         {
@@ -658,9 +634,12 @@ internal sealed partial class ReadModel
                         components = [.. component.Components];
                     }
                     return new ModelInfo(path, components, component.Plan.Children(), component.Plan);
+                case ContainerInfo container when container.Members.TryGetValue(member.Name, out var memberInfo):
+                    return memberInfo;
                 case CollectionInfo:
                 case RefInfo:
                 case ComponentInfo:
+                case ContainerInfo:
                 case FieldInfo:
                     return new FieldInfo(path);
                 default:
@@ -711,10 +690,9 @@ internal sealed partial class ReadModel
 
         private static readonly HashSet<string> ElementPreserving = new(StringComparer.Ordinal)
         {
-            "Where", "OfType", "OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending", "Order", "OrderDescending",
-            "Skip", "SkipWhile", "Take", "TakeWhile", "Distinct", "DistinctBy", "Reverse", "AsEnumerable", "AsQueryable",
-            "ToList", "ToArray", "ToHashSet", "Cast", "DefaultIfEmpty", "Append", "Prepend", "Concat", "Union", "UnionBy",
-            "Intersect", "IntersectBy", "Except", "ExceptBy",
+            "Where", "OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending", "Order", "OrderDescending",
+            "Skip", "SkipWhile", "SkipLast", "Take", "TakeWhile", "TakeLast", "Distinct", "DistinctBy", "Reverse",
+            "AsEnumerable", "AsQueryable", "ToList", "ToArray", "ToHashSet", "DefaultIfEmpty", "Append", "Prepend",
         };
 
         private static readonly HashSet<string> ElementReturning = new(StringComparer.Ordinal)
@@ -723,97 +701,185 @@ internal sealed partial class ReadModel
             "MaxBy", "MinBy",
         };
 
+        private static readonly HashSet<string> ScalarReturning = new(StringComparer.Ordinal)
+        {
+            "Any", "All", "Count", "LongCount", "Sum", "Min", "Max", "Average", "Contains", "SequenceEqual",
+        };
+
+        private static readonly HashSet<string> SequenceCombining = new(StringComparer.Ordinal)
+        {
+            "Concat", "Union", "UnionBy", "Intersect", "IntersectBy", "Except", "ExceptBy", "Join", "GroupJoin", "Zip",
+        };
+
         private Info Call(MethodCallExpression call)
         {
+            var name = call.Method.Name;
+            var extension = call.Object is null && call.Method.IsStatic && IsCollectionMethod(call.Method) && call.Arguments.Count > 0;
             Info? receiver = null;
-            var arguments = new List<Info>();
-            Info? lambdaBody = null;
             if (call.Object is not null)
             {
                 receiver = Visit(call.Object);
                 if (receiver is ModelInfo model)
                 {
-                    throw Refuse($"The selector calls method '{call.Method.Name}' on '{model.Path}', so it doesn't say what it reads.", call, model.Path);
+                    throw Refuse($"The selector calls method '{name}' on '{model.Path}', so it doesn't say what it reads.", call, model.Path);
+                }
+                if (name == "get_Item" && receiver is CollectionInfo indexedReceiver)
+                {
+                    foreach (var argument in call.Arguments)
+                    {
+                        var index = Visit(argument);
+                        if (IsRoot(index) || IsModelBearing(index))
+                        {
+                            throw Refuse($"The selector passes '{index.Path}' to an index, so it doesn't say what it reads.", argument, index.Path);
+                        }
+                    }
+                    return indexedReceiver.Element;
+                }
+                if (IsModelBearing(receiver))
+                {
+                    throw Refuse($"The selector calls method '{name}' on '{receiver.Path}', so it doesn't say what it reads.", call, receiver.Path);
                 }
             }
-            var extension = call.Object is null && call.Method.IsStatic && IsCollectionMethod(call.Method) && call.Arguments.Count > 0;
-            if (extension)
+            else if (extension)
             {
                 receiver = Visit(call.Arguments[0]);
                 if (receiver is ModelInfo model)
                 {
-                    throw Refuse($"The selector passes '{model.Path}' to '{call.Method.Name}', so it doesn't say what it reads.", call, model.Path);
+                    throw Refuse($"The selector passes '{model.Path}' to '{name}', so it doesn't say what it reads.", call, model.Path);
                 }
-                arguments.Add(receiver);
             }
-            var source = receiver as CollectionInfo;
+            var source = receiver as CollectionInfo
+                ?? (extension && receiver is FieldInfo fieldReceiver ? new CollectionInfo(fieldReceiver.Path, fieldReceiver) : null);
             var parameters = call.Method.GetParameters();
-            for (var i = extension ? 1 : 0; i < call.Arguments.Count; i++)
-            {
-                var argument = call.Arguments[i];
-                if (argument is UnaryExpression { NodeType: ExpressionType.Quote, Operand: LambdaExpression quoted })
-                {
-                    argument = quoted;
-                }
-                if (argument is LambdaExpression lambda)
-                {
-                    lambdaBody = Lambda(lambda, source);
-                    arguments.Add(lambdaBody);
-                    continue;
-                }
-                if (source is not null && IsModelBearing(source.Element) && i < parameters.Length && IsDelegateType(parameters[i].ParameterType))
-                {
-                    throw Refuse($"The selector passes a captured delegate to '{call.Method.Name}', so it can't say what it reads.", argument, source.Element.Path);
-                }
-                var value = Visit(argument);
-                if (IsRoot(value))
-                {
-                    throw Refuse($"The selector passes '{value.Path}' itself to '{call.Method.Name}', so it doesn't say what it reads.", argument, value.Path);
-                }
-                if (value is ModelInfo model)
-                {
-                    throw Refuse($"The selector passes '{model.Path}' to '{call.Method.Name}', so it doesn't say what it reads.", argument, model.Path);
-                }
-                if (receiver is FieldInfo && call.Method.DeclaringType is { } delegateType && IsDelegateType(delegateType) && IsModelBearing(value))
-                {
-                    throw Refuse($"The selector passes a captured delegate a model value '{value.Path}', so it can't say what it reads.", argument, value.Path);
-                }
-                arguments.Add(value);
-            }
-            if (call.Method.Name is "get_Item" && call.Object is not null && receiver is CollectionInfo indexed)
+            var start = extension ? 1 : 0;
+            if (name == "get_Item" && call.Object is not null && receiver is CollectionInfo indexed)
             {
                 return indexed.Element;
             }
-            if (source is not null)
+            if (source is not null && CollectionCall(call, name, source, parameters, start) is { } result)
             {
-                var name = call.Method.Name;
-                if (name == "Select")
+                return result;
+            }
+            if (source is not null && IsModelBearing(source.Element))
+            {
+                throw Refuse($"The selector calls '{name}' on '{source.Path}', which isn't supported for a model collection.", call, source.Path);
+            }
+            for (var i = start; i < call.Arguments.Count; i++)
+            {
+                var argument = VisitArgument(call, call.Arguments[i], i < parameters.Length ? parameters[i] : null, i == start ? source?.Element : null);
+                if (IsModelBearing(argument))
                 {
-                    return new CollectionInfo($"{source.Path}.Select", lambdaBody ?? new FieldInfo(source.Path));
-                }
-                if (name == "SelectMany")
-                {
-                    var element = lambdaBody is CollectionInfo nested ? nested.Element : lambdaBody ?? new FieldInfo(source.Path);
-                    return new CollectionInfo($"{source.Path}.SelectMany", element);
-                }
-                if (ElementPreserving.Contains(name))
-                {
-                    return new CollectionInfo($"{source.Path}.{name}", source.Element);
-                }
-                if (ElementReturning.Contains(name))
-                {
-                    return source.Element;
+                    throw Refuse($"The selector passes '{argument.Path}' to '{name}', so it doesn't say what it reads.", call, argument.Path);
                 }
             }
-            return new FieldInfo($"{receiver?.Path ?? _rootName}.{call.Method.Name}()");
+            return new FieldInfo($"{receiver?.Path ?? _rootName}.{name}()");
         }
 
-        private Info Lambda(LambdaExpression lambda, Info? collection)
+        private Info? CollectionCall(MethodCallExpression call, string name, CollectionInfo source, ParameterInfo[] parameters, int start)
         {
-            var element = collection is CollectionInfo c ? c.Element : new FieldInfo(lambda.Parameters.Count > 0 ? lambda.Parameters[0].Name ?? _rootName : _rootName);
+            if (name == "Select")
+            {
+                var body = VisitArgument(call, call.Arguments[start], parameters[start], source.Element, new FieldInfo("index"));
+                return new CollectionInfo($"{source.Path}.Select", body);
+            }
+            if (name == "SelectMany")
+            {
+                var selector = VisitArgument(call, call.Arguments[start], parameters[start], source.Element, new FieldInfo("index"));
+                var inner = selector is CollectionInfo nested ? nested.Element : selector;
+                if (call.Arguments.Count > start + 1)
+                {
+                    var result = VisitArgument(call, call.Arguments[start + 1], parameters[start + 1], source.Element, inner);
+                    return new CollectionInfo($"{source.Path}.SelectMany", result);
+                }
+                return new CollectionInfo($"{source.Path}.SelectMany", inner);
+            }
+            if (name is "Cast" or "OfType")
+            {
+                var narrowed = call.Method.IsGenericMethod ? Narrow(source.Element, call.Method.GetGenericArguments()[0]) : source.Element;
+                return new CollectionInfo($"{source.Path}.{name}", narrowed);
+            }
+            if (ElementPreserving.Contains(name))
+            {
+                VisitCollectionArguments(call, start, parameters, source.Element, new FieldInfo("index"));
+                return new CollectionInfo($"{source.Path}.{name}", source.Element);
+            }
+            if (ElementReturning.Contains(name))
+            {
+                VisitCollectionArguments(call, start, parameters, source.Element);
+                return source.Element;
+            }
+            if (ScalarReturning.Contains(name))
+            {
+                VisitCollectionArguments(call, start, parameters, source.Element);
+                return new FieldInfo($"{source.Path}.{name}()");
+            }
+            if (name is "GroupBy" or "ToDictionary" or "ToLookup" or "Aggregate")
+            {
+                if (IsModelBearing(source.Element))
+                {
+                    throw Refuse($"The selector uses '{name}' on '{source.Path}', which isn't supported for a model collection.", call, source.Path);
+                }
+                VisitCollectionArguments(call, start, parameters, source.Element);
+                return new FieldInfo($"{source.Path}.{name}()");
+            }
+            if (SequenceCombining.Contains(name))
+            {
+                if (IsModelBearing(source.Element))
+                {
+                    throw Refuse($"The selector uses '{name}' on '{source.Path}', which isn't supported for a model collection.", call, source.Path);
+                }
+                VisitCollectionArguments(call, start, parameters, source.Element);
+                return new FieldInfo($"{source.Path}.{name}()");
+            }
+            if (name is "Chunk" && IsModelBearing(source.Element))
+            {
+                throw Refuse($"The selector uses '{name}' on '{source.Path}', which isn't supported for a model collection.", call, source.Path);
+            }
+            return null;
+        }
+
+        private void VisitCollectionArguments(MethodCallExpression call, int start, ParameterInfo[] parameters, Info element, Info? second = null)
+        {
+            for (var i = start; i < call.Arguments.Count; i++)
+            {
+                VisitArgument(call, call.Arguments[i], i < parameters.Length ? parameters[i] : null,
+                    i == start ? element : null, i == start ? second : null);
+            }
+        }
+
+        private Info VisitArgument(MethodCallExpression call, Expression argument, ParameterInfo? parameter, Info? first = null, Info? second = null)
+        {
+            if (argument is UnaryExpression { NodeType: ExpressionType.Quote, Operand: LambdaExpression quoted })
+            {
+                argument = quoted;
+            }
+            if (argument is LambdaExpression lambda)
+            {
+                return Lambda(lambda, first, second);
+            }
+            var value = Visit(argument);
+            if (IsRoot(value))
+            {
+                throw Refuse($"The selector passes '{value.Path}' itself to '{call.Method.Name}', so it doesn't say what it reads.", argument, value.Path);
+            }
+            if (IsModelBearing(value))
+            {
+                throw Refuse($"The selector passes '{value.Path}' to '{call.Method.Name}', so it doesn't say what it reads.", argument, value.Path);
+            }
+            if (first is not null && IsModelBearing(first) && parameter is not null && IsDelegateType(parameter.ParameterType))
+            {
+                throw Refuse($"The selector passes a captured delegate to '{call.Method.Name}', so it can't say what it reads.", argument, first.Path);
+            }
+            return value;
+        }
+
+        private Info Lambda(LambdaExpression lambda, Info? first, Info? second)
+        {
             for (var i = 0; i < lambda.Parameters.Count; i++)
             {
-                _bindings[lambda.Parameters[i]] = i == 0 ? element : new FieldInfo(lambda.Parameters[i].Name ?? _rootName);
+                _bindings[lambda.Parameters[i]] = i == 0 && first is not null ? first
+                    : i == 1 && second is not null ? second
+                    : new FieldInfo(lambda.Parameters[i].Name ?? _rootName);
             }
             try
             {
@@ -822,7 +888,6 @@ internal sealed partial class ReadModel
                 {
                     throw Refuse($"The selector returns '{_rootName}' itself from a lambda, so it doesn't say what it reads.", lambda.Body, _rootName);
                 }
-                MarkWhole(body);
                 return body;
             }
             finally
@@ -832,6 +897,16 @@ internal sealed partial class ReadModel
                     _bindings.Remove(parameter);
                 }
             }
+        }
+
+        private Info Narrow(Info info, Type type)
+        {
+            if (info is ModelInfo infoModel)
+            {
+                var narrowed = infoModel.Sets.Where(s => type.IsAssignableFrom(model.ClrTypeOf(s))).Cast<IFieldSet>().ToList();
+                return narrowed.Count == 0 ? infoModel : infoModel with { Sets = narrowed };
+            }
+            return info;
         }
 
         private static bool IsDelegateType(Type type) =>
@@ -934,12 +1009,29 @@ internal sealed partial class ReadModel
             return new FieldInfo(_rootName);
         }
 
+        private static bool IsContainer(Type type) =>
+            type.Name.Contains("AnonymousType", StringComparison.Ordinal)
+            || type.Name.StartsWith("<>", StringComparison.Ordinal)
+            || (type.IsGenericType && type.GetGenericTypeDefinition().FullName?.StartsWith("System.ValueTuple", StringComparison.Ordinal) == true)
+            || (type.IsGenericType && type.GetGenericTypeDefinition().FullName?.StartsWith("System.Tuple", StringComparison.Ordinal) == true);
+
         private Info New(NewExpression node)
         {
-            var container = node.Type.Name.Contains("AnonymousType", StringComparison.Ordinal)
-                || node.Type.Name.StartsWith("<>", StringComparison.Ordinal)
-                || (node.Type.IsGenericType && node.Type.GetGenericTypeDefinition().FullName?.StartsWith("System.ValueTuple", StringComparison.Ordinal) == true)
-                || (node.Type.IsGenericType && node.Type.GetGenericTypeDefinition().FullName?.StartsWith("System.Tuple", StringComparison.Ordinal) == true);
+            if (IsContainer(node.Type))
+            {
+                var members = new Dictionary<string, Info>(StringComparer.Ordinal);
+                for (var i = 0; i < node.Arguments.Count; i++)
+                {
+                    var info = Visit(node.Arguments[i]);
+                    if (IsRoot(info))
+                    {
+                        throw Refuse($"The selector passes '{info.Path}' itself on, so it doesn't say what it reads.", node, info.Path);
+                    }
+                    var memberName = i < node.Members?.Count ? node.Members![i].Name : $"Item{i + 1}";
+                    members[memberName] = info;
+                }
+                return new ContainerInfo(_rootName, members);
+            }
             foreach (var argument in node.Arguments)
             {
                 var info = Visit(argument);
@@ -947,24 +1039,64 @@ internal sealed partial class ReadModel
                 {
                     throw Refuse($"The selector passes '{info.Path}' itself on, so it doesn't say what it reads.", node, info.Path);
                 }
-                if (info is ModelInfo model)
+                if (IsModelBearing(info))
                 {
-                    if (!container)
-                    {
-                        throw Refuse($"The selector passes '{model.Path}' to a constructor, so it doesn't say what it reads.", node, model.Path);
-                    }
-                }
-                if (container)
-                {
-                    MarkWhole(info);
+                    throw Refuse($"The selector passes '{info.Path}' to a constructor, so it doesn't say what it reads.", node, info.Path);
                 }
             }
             return new FieldInfo(_rootName);
         }
 
+        private Info NewArray(NewArrayExpression node)
+        {
+            var elements = new List<Info>();
+            foreach (var expression in node.Expressions)
+            {
+                var info = Visit(expression);
+                if (IsRoot(info))
+                {
+                    throw Refuse($"The selector passes '{info.Path}' itself on, so it doesn't say what it reads.", node, info.Path);
+                }
+                elements.Add(info);
+            }
+            return MakeCollection(_rootName, elements, node);
+        }
+
+        private Info MakeCollection(string path, IReadOnlyList<Info> elements, Expression node)
+        {
+            if (elements.Count == 0)
+            {
+                return new CollectionInfo(path, new FieldInfo(path));
+            }
+            var element = elements[0];
+            if (IsModelBearing(element))
+            {
+                for (var i = 1; i < elements.Count; i++)
+                {
+                    if (!SameSource(element, elements[i]))
+                    {
+                        throw Refuse($"The selector combines '{element.Path}' with '{elements[i].Path}' in a collection, so it doesn't say what it reads.", node, element.Path);
+                    }
+                }
+            }
+            return new CollectionInfo(path, element);
+        }
+
+        private static bool SameSource(Info a, Info b) => (a, b) switch
+        {
+            (ModelInfo x, ModelInfo y) => ReferenceEquals(x.Frame, y.Frame),
+            (RefInfo x, RefInfo y) => ReferenceEquals(x.Plan, y.Plan) && ReferenceEquals(x.Field, y.Field),
+            (ComponentInfo x, ComponentInfo y) => ReferenceEquals(x.Plan, y.Plan) && ReferenceEquals(x.Field, y.Field),
+            (CollectionInfo x, CollectionInfo y) => SameSource(x.Element, y.Element),
+            (ContainerInfo x, ContainerInfo y) => x.Members.Count == y.Members.Count
+                && x.Members.All(p => y.Members.TryGetValue(p.Key, out var other) && SameSource(p.Value, other)),
+            _ => a is FieldInfo && b is FieldInfo,
+        };
+
         private Info MemberInit(MemberInitExpression node)
         {
             Visit(node.NewExpression);
+            var members = new Dictionary<string, Info>(StringComparer.Ordinal);
             foreach (var binding in node.Bindings)
             {
                 if (binding is MemberAssignment assignment)
@@ -974,15 +1106,16 @@ internal sealed partial class ReadModel
                     {
                         throw Refuse($"The selector passes '{info.Path}' itself on, so it doesn't say what it reads.", assignment, info.Path);
                     }
-                    MarkWhole(info);
+                    members[assignment.Member.Name] = info;
                 }
             }
-            return new FieldInfo(_rootName);
+            return members.Count == 0 ? new FieldInfo(_rootName) : new ContainerInfo(_rootName, members);
         }
 
         private Info ListInit(ListInitExpression node)
         {
             Visit(node.NewExpression);
+            var elements = new List<Info>();
             foreach (var init in node.Initializers)
             {
                 foreach (var argument in init.Arguments)
@@ -992,10 +1125,10 @@ internal sealed partial class ReadModel
                     {
                         throw Refuse($"The selector passes '{info.Path}' itself on, so it doesn't say what it reads.", init, info.Path);
                     }
-                    MarkWhole(info);
+                    elements.Add(info);
                 }
             }
-            return new FieldInfo(_rootName);
+            return MakeCollection(_rootName, elements, node);
         }
 
         private Info Index(IndexExpression node)
@@ -1012,9 +1145,9 @@ internal sealed partial class ReadModel
                 {
                     throw Refuse($"The selector passes '{info.Path}' itself on, so it doesn't say what it reads.", argument, info.Path);
                 }
-                if (info is ModelInfo model)
+                if (IsModelBearing(info))
                 {
-                    throw Refuse($"The selector passes '{model.Path}' to an index, so it doesn't say what it reads.", argument, model.Path);
+                    throw Refuse($"The selector passes '{info.Path}' to an index, so it doesn't say what it reads.", argument, info.Path);
                 }
             }
             return receiver is CollectionInfo collection ? collection.Element : new FieldInfo($"{receiver.Path}[…]");
@@ -1126,6 +1259,32 @@ internal sealed partial class ReadModel
         }
 
         private static void TypeToken(StringBuilder sb, Type? type) => Token(sb, type?.AssemblyQualifiedName ?? type?.FullName);
+
+        private static void MethodToken(StringBuilder sb, MethodInfo? method)
+        {
+            if (method is null)
+            {
+                sb.Append('~');
+                return;
+            }
+            TypeToken(sb, method.DeclaringType);
+            sb.Append('.');
+            Token(sb, method.Name);
+            sb.Append(method.IsStatic ? "|static|" : "|instance|");
+            TypeToken(sb, method.ReturnType);
+            sb.Append('(');
+            foreach (var parameter in method.GetParameters())
+            {
+                TypeToken(sb, parameter.ParameterType);
+                sb.Append(parameter.IsOut ? ":out," : ",");
+            }
+            sb.Append(")|");
+            foreach (var argument in method.GetGenericArguments())
+            {
+                TypeToken(sb, argument);
+                sb.Append(',');
+            }
+        }
 
         private static void Build(Expression e, StringBuilder sb, Dictionary<ParameterExpression, int> parameters)
         {
@@ -1239,9 +1398,7 @@ internal sealed partial class ReadModel
                     sb.Append("B(").Append(b.NodeType).Append(':');
                     TypeToken(sb, b.Type);
                     sb.Append(':').Append(b.IsLifted).Append(':').Append(b.IsLiftedToNull).Append(':');
-                    TypeToken(sb, b.Method?.DeclaringType);
-                    sb.Append('.');
-                    Token(sb, b.Method?.Name);
+                    MethodToken(sb, b.Method);
                     sb.Append(':');
                     Build(b.Left, sb, parameters);
                     sb.Append(';');
@@ -1325,6 +1482,7 @@ internal sealed partial class ReadModel
                     sb.Append('|').Append(init.Initializers.Count).Append('|');
                     foreach (var initializer in init.Initializers)
                     {
+                        MethodToken(sb, initializer.AddMethod);
                         sb.Append(initializer.Arguments.Count).Append(':');
                         foreach (var argument in initializer.Arguments)
                         {
@@ -1383,6 +1541,10 @@ internal sealed partial class ReadModel
                     break;
                 case SwitchExpression s:
                     sb.Append("S(");
+                    TypeToken(sb, s.Type);
+                    sb.Append('|');
+                    MethodToken(sb, s.Comparison);
+                    sb.Append('|');
                     Build(s.SwitchValue, sb, parameters);
                     sb.Append('|').Append(s.Cases.Count).Append('|');
                     foreach (var arm in s.Cases)
@@ -1432,20 +1594,60 @@ internal sealed partial class ReadModel
             }
             TypeToken(sb, value.GetType());
             sb.Append(':');
-            if (value is string s)
+            switch (value)
             {
-                sb.Append("str");
-                Token(sb, s);
-            }
-            else if (value is IFormattable formattable)
-            {
-                sb.Append("fmt");
-                Token(sb, formattable.ToString(null, CultureInfo.InvariantCulture));
-            }
-            else
-            {
-                sb.Append("obj");
-                Token(sb, value.ToString());
+                case Type declared:
+                    sb.Append("type");
+                    TypeToken(sb, declared);
+                    break;
+                case string s:
+                    sb.Append("str");
+                    Token(sb, s);
+                    break;
+                case DateTime dateTime:
+                    sb.Append("dt");
+                    Token(sb, dateTime.ToString("O", CultureInfo.InvariantCulture));
+                    break;
+                case DateTimeOffset offset:
+                    sb.Append("dto");
+                    Token(sb, offset.ToString("O", CultureInfo.InvariantCulture));
+                    break;
+                case DateOnly date:
+                    sb.Append("date");
+                    Token(sb, date.ToString("O", CultureInfo.InvariantCulture));
+                    break;
+                case TimeOnly time:
+                    sb.Append("time");
+                    Token(sb, time.ToString("O", CultureInfo.InvariantCulture));
+                    break;
+                case Guid guid:
+                    sb.Append("guid");
+                    Token(sb, guid.ToString("D", CultureInfo.InvariantCulture));
+                    break;
+                case TimeSpan span:
+                    sb.Append("span");
+                    Token(sb, span.ToString("c", CultureInfo.InvariantCulture));
+                    break;
+                case double number:
+                    sb.Append("double");
+                    Token(sb, number.ToString("R", CultureInfo.InvariantCulture));
+                    break;
+                case float number:
+                    sb.Append("float");
+                    Token(sb, number.ToString("R", CultureInfo.InvariantCulture));
+                    break;
+                case decimal number:
+                    sb.Append("decimal");
+                    Token(sb, number.ToString("G29", CultureInfo.InvariantCulture));
+                    break;
+                case IFormattable formattable:
+                    sb.Append("fmt");
+                    Token(sb, formattable.ToString(null, CultureInfo.InvariantCulture));
+                    break;
+                default:
+                    sb.Append("obj");
+                    Token(sb, value.ToString());
+                    break;
             }
         }
 

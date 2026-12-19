@@ -683,14 +683,20 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   names it in `Include`; `Include("Author")` adds the reference whole to the selection even when the selector didn't name
   it, while `Value` still exposes only what the selector returns. Over an interface or several returned types, the same
   member names become a per-type selection. A computed property evaluates on the model from its inputs, so the projection
-  reads them too (as model-only fields, trimmed from the returned `Document`); those inputs don't make the answer
-  restricted, only returned fields do, so a projected computed value is as cacheable as REST's `select` of the same key.
+  reads them too (as model-only fields, trimmed from the returned `Document`; a field the reader isn't shown is read
+  only for the model and never returned); those inputs don't make the answer restricted, only returned fields do, so a
+  projected computed value is as cacheable as REST's `select` of the same key.
   The selector is parsed, checked and compiled once per structural expression shape in a bounded cache (literal
-  constants are part of the key); a captured closure value
-  compiles the projection per call while its selection shape is cached, so each capture sees its own value. An expression
-  that can't say what it reads throws an `ArgumentException` naming the member or path: returning or passing the entry
-  itself (`d => d`, `new { d }`, `Helper(d)`), calling a method on the entry or on a referenced/component model, or
-  passing a referenced model to a helper.
+  constants and their types are part of the key); a captured closure value compiles the projection per call while its
+  selection shape is cached, so each capture sees its own value. The selector may chain LINQ operators that keep or
+  return modeled elements (`Where`, `OrderBy`, `Select`, `SelectMany`, `First`, `ToList` and their kinds), and scalar
+  aggregates over them (`Any`, `Count`, `Sum`, `Min`, `Max`); operators that combine or regroup model-bearing
+  collections (`GroupBy`, `ToDictionary`/`ToLookup`, `Aggregate`, `Concat`, `Union`/`Intersect`/`Except` and their `By`
+  forms, `Join`/`GroupJoin`, `Zip`, `Chunk`) aren't supported. An expression that can't say what it reads throws an
+  `ArgumentException` naming the member, method or path: returning or passing the entry itself (`d => d`, `new { d }`,
+  `Helper(d)`), calling a method on the entry or on a referenced/component model, passing a model-bearing value (an
+  entry, reference, component, collection or container of them) to a helper, or using a model-collection operator
+  outside those above.
 - **Counts** are `CountByAsync(field, limit)` on a query: `Site.Query<Post>().CountByAsync(p => p.Tags)` is how many of the
   query's entries have each tag, the largest counts first ([06](06-api.md#counts)), as `ValueCounts<T>`: `Items` (`Value` and
   `Count`) and `More`. The field is a `[Filterable]` reference, reference list, list, enum or boolean. The query's filters hold;
