@@ -3972,7 +3972,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   if (ringed !== "solid") fail(`the focused preview frame shows no ring (${ringed})`);
   await shoot(k.page, "keyboard-focus-preview-en-light-desktop");
   await k.page.goto(`${host}/admin/changesets/${talk}`);
-  await k.page.getByTestId("changeset-entries").waitFor({ timeout: 15_000 });
+  await k.page.getByTestId("published-entries").waitFor({ timeout: 15_000 });
   await tabStops(k.page, 20, "Changeset page");
   await check(k.page, k.errors, "changeset page after the keyboard pass", { strict: true });
   await k.context.close();
@@ -3997,7 +3997,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
     await visit(`/admin/entries/${article}?locale=en`, (p) => p.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 }), "editor");
     await visit("/admin/content", (p) => p.locator('[role="row"]').first().waitFor({ timeout: 15_000 }), "tree");
     await visit("/admin/people", (p) => p.getByTestId("people-list").waitFor({ timeout: 15_000 }), "people");
-    await visit(`/admin/changesets/${talk}`, (p) => p.getByTestId("changeset-entries").waitFor({ timeout: 15_000 }), "changeset");
+    await visit(`/admin/changesets/${talk}`, (p) => p.getByTestId("published-entries").waitFor({ timeout: 15_000 }), "changeset");
     await r.context.close();
     ok(`the editor, the tree, People and a changeset page reflow at ${label} px without sideways scrolling`);
   }
