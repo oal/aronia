@@ -53,6 +53,17 @@
   --accent-soft: #ebebfa;
   --accent-soft-text: #33298b;
   --focus: #4a40b4;
+  /* Colour: sites. A tint per site, picked from its id, for its letter tile when its favicon doesn't load: the tile
+     (soft) with its letters (ink, 4.5:1), and on the sidebar a brighter tile (rail) under --rail letters. Never teal
+     (changesets) or magenta (agents). */
+  --site-1-soft: #e3edf9; --site-1-ink: #1d4f86; --site-1-rail: #6ea6e6;
+  --site-2-soft: #e6f0dc; --site-2-ink: #3d5a1e; --site-2-rail: #8fc25b;
+  --site-3-soft: #f6eccb; --site-3-ink: #6b5200; --site-3-rail: #d6b23c;
+  --site-4-soft: #e4e7ee; --site-4-ink: #364156; --site-4-rail: #8e9ab3;
+  --site-5-soft: #f8e6dc; --site-5-ink: #8a3b17; --site-5-rail: #e3895a;
+  --site-6-soft: #f1e4f5; --site-6-ink: #6a2c80; --site-6-rail: #c58ad9;
+  --site-7-soft: #fbe3e6; --site-7-ink: #8f2436; --site-7-rail: #e47a8c;
+  --site-8-soft: #f1e7dd; --site-8-ink: #69401f; --site-8-rail: #c9a07a;
   /* Colour: the frame (the sidebar) and the mark */
   --rail: #0b0920;
   --rail-2: #252050;
@@ -165,6 +176,15 @@
   --accent-soft: #24244f;
   --accent-soft-text: #ccd0f7;
   --focus: #aeb3f7;
+  /* Colour: sites (the sidebar's tiles are the same in both themes) */
+  --site-1-soft: #16304f; --site-1-ink: #b9d6f7;
+  --site-2-soft: #24361a; --site-2-ink: #c6e3a6;
+  --site-3-soft: #3d3214; --site-3-ink: #f0dc95;
+  --site-4-soft: #262c3a; --site-4-ink: #cfd6e6;
+  --site-5-soft: #44261a; --site-5-ink: #f6c3a6;
+  --site-6-soft: #3a2246; --site-6-ink: #e5c2f0;
+  --site-7-soft: #46202a; --site-7-ink: #f6bfc8;
+  --site-8-soft: #3a2a1c; --site-8-ink: #ecd3bb;
   --rail: #080716;
   --rail-2: #1f1b40;
   --rail-ink: #f1f2fb;
@@ -223,6 +243,15 @@
     --accent-soft: #24244f;
     --accent-soft-text: #ccd0f7;
     --focus: #aeb3f7;
+    /* Colour: sites (the sidebar's tiles are the same in both themes) */
+    --site-1-soft: #16304f; --site-1-ink: #b9d6f7;
+    --site-2-soft: #24361a; --site-2-ink: #c6e3a6;
+    --site-3-soft: #3d3214; --site-3-ink: #f0dc95;
+    --site-4-soft: #262c3a; --site-4-ink: #cfd6e6;
+    --site-5-soft: #44261a; --site-5-ink: #f6c3a6;
+    --site-6-soft: #3a2246; --site-6-ink: #e5c2f0;
+    --site-7-soft: #46202a; --site-7-ink: #f6bfc8;
+    --site-8-soft: #3a2a1c; --site-8-ink: #ecd3bb;
     --rail: #080716;
     --rail-2: #1f1b40;
     --rail-ink: #f1f2fb;
@@ -453,7 +482,8 @@ blockquote {
   gap: var(--space-2);
   width: 100%;
   margin-bottom: 14px;
-  padding: 10px 12px;
+  /* Room for the chosen site's mark (28 px and the gap), which sits over the button's start. */
+  padding: 10px 12px 10px calc(12px + 28px + var(--space-2));
   border: 0;
   border-radius: var(--radius);
   background: rgb(255 255 255 / 0.08);
@@ -472,10 +502,20 @@ blockquote {
   /* Room for the label, which sits over the button's top left. */
   padding-top: calc(var(--text-xs) * 1.5);
 }
+.site-switcher-mark {
+  display: flex;
+  position: absolute;
+  top: 0;
+  bottom: 14px;
+  left: 12px;
+  align-items: center;
+  pointer-events: none;
+}
 .site-switcher-label {
   position: absolute;
   top: 10px;
-  left: 12px;
+  /* After the mark, over the name. */
+  left: calc(12px + 28px + var(--space-2));
   color: var(--rail-dim);
   font-size: var(--text-xs);
   line-height: 1.5;
@@ -494,6 +534,105 @@ blockquote {
 }
 .site-switcher-popover {
   min-width: 220px;
+}
+
+/* ---------- Site marks ---------- */
+/* A site's mark (SiteMark.tsx): its favicon on a quiet tile, else its letters on its tint. The same box either way, so
+   nothing moves when the favicon loads. */
+.site-tint-1 { --tint-soft: var(--site-1-soft); --tint-ink: var(--site-1-ink); --tint-rail: var(--site-1-rail); }
+.site-tint-2 { --tint-soft: var(--site-2-soft); --tint-ink: var(--site-2-ink); --tint-rail: var(--site-2-rail); }
+.site-tint-3 { --tint-soft: var(--site-3-soft); --tint-ink: var(--site-3-ink); --tint-rail: var(--site-3-rail); }
+.site-tint-4 { --tint-soft: var(--site-4-soft); --tint-ink: var(--site-4-ink); --tint-rail: var(--site-4-rail); }
+.site-tint-5 { --tint-soft: var(--site-5-soft); --tint-ink: var(--site-5-ink); --tint-rail: var(--site-5-rail); }
+.site-tint-6 { --tint-soft: var(--site-6-soft); --tint-ink: var(--site-6-ink); --tint-rail: var(--site-6-rail); }
+.site-tint-7 { --tint-soft: var(--site-7-soft); --tint-ink: var(--site-7-ink); --tint-rail: var(--site-7-rail); }
+.site-tint-8 { --tint-soft: var(--site-8-soft); --tint-ink: var(--site-8-ink); --tint-rail: var(--site-8-rail); }
+.site-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--tint-soft);
+  color: var(--tint-ink);
+  font-weight: var(--weight-bold);
+  line-height: 1;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+.site-mark-sm {
+  width: 28px;
+  height: 28px;
+  font-size: var(--text-sm);
+}
+.site-mark-sm[data-letters="2"] {
+  font-size: var(--text-xs);
+}
+.site-mark-lg {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius);
+  font-size: var(--text-lg);
+}
+.site-mark-lg[data-letters="2"] {
+  font-size: var(--text-base);
+}
+/* In a chip: as tall as its words, the letters as small as they go. */
+.site-mark-chip {
+  width: 15px;
+  height: 15px;
+  border-radius: 3px;
+  font-size: 0.5625rem;
+  letter-spacing: 0;
+}
+.site-mark-chip[data-letters="2"] {
+  width: 19px;
+}
+.site-mark-favicon {
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.site-mark-favicon img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.site-mark-sm.site-mark-favicon img {
+  width: 20px;
+  height: 20px;
+}
+.site-mark-lg.site-mark-favicon img {
+  width: 32px;
+  height: 32px;
+}
+.site-mark-chip.site-mark-favicon {
+  background: none;
+  box-shadow: none;
+}
+.site-mark-all {
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+.site-mark-all .icon {
+  width: 16px;
+  height: 16px;
+}
+/* On the sidebar (dark in both themes): the tint's bright tile under the sidebar's own dark, All sites an outline. */
+.site-switcher-mark .site-mark[data-mark="letters"] {
+  background: var(--tint-rail);
+  color: var(--rail);
+}
+.site-switcher-mark .site-mark-all {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.3);
+  color: var(--rail-ink);
+}
+.site-option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
 }
 .app-nav {
   display: grid;
@@ -1160,7 +1299,7 @@ blockquote {
   font-weight: var(--weight-semibold);
   white-space: nowrap;
 }
-/* The sites a changeset touches (with more than one site): a chip per site, its globe-like mark before the name. */
+/* The sites a changeset touches (with more than one site): a chip per site, its mark before the name. */
 .changeset-sites {
   display: inline-flex;
   flex-wrap: wrap;
@@ -1171,7 +1310,8 @@ blockquote {
   margin-inline-start: 4px;
 }
 .chip-site {
-  gap: 3px;
+  gap: 4px;
+  padding-inline-start: 3px;
 }
 .chip-site .icon {
   width: 1.1em;
@@ -2518,6 +2658,18 @@ table.list tbody tr:hover td {
     box-shadow: inset 0 0 0 1px var(--border-strong);
   }
   .more-site .site-switcher-label {
+    color: var(--text-2);
+  }
+  .more-site .site-switcher-mark {
+    bottom: 0;
+  }
+  .more-site .site-switcher-mark .site-mark[data-mark="letters"] {
+    background: var(--tint-soft);
+    color: var(--tint-ink);
+  }
+  .more-site .site-switcher-mark .site-mark-all {
+    background: var(--surface-3);
+    box-shadow: none;
     color: var(--text-2);
   }
   .more-list {
@@ -5657,20 +5809,6 @@ a.editor-layer:hover {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-}
-.site-card-mark {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius);
-  background: var(--accent-soft);
-  color: var(--accent-soft-text);
-}
-.site-card-mark .icon {
-  width: 22px;
-  height: 22px;
 }
 .site-card-name {
   display: grid;

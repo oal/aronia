@@ -1214,14 +1214,16 @@ lists files finds it: make the asset restricted too).
 - The review UI (`/admin`, M8-C) has the auth pages' hardening: `Content-Security-Policy: default-src 'none';
   script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self';
   form-action 'self'; frame-ancestors 'none'; base-uri 'none'` (no inline script or style: the host's settings reach the
-  page in a meta tag; no images from elsewhere (M9-A): the diff shows an image's reference, never loads it from another
-  origin), `X-Frame-Options: DENY`, `nosniff`, no referrer,
+  page in a meta tag; the diff shows an image's reference, never loads it from another origin (M9-A)), `X-Frame-Options: DENY`, `nosniff`, no referrer,
   `Cross-Origin-Opener-Policy: same-origin`; its index page is `no-store`, its hashed files (`/admin/static/…`, since M14-B;
   `/admin/assets` is the media library) are cached for a year as immutable, and a missing file is a 404, never the index page. Since M13-B, when a site has a preview address
   (`Aronia:Sites:{site}:PreviewUrl`, a locale's own with a host per locale, else its origin;
   [03](03-content-model.md#sites)), the policy adds `frame-src` with every site's preview origin and nothing else, so the
   editor's preview pane can frame the sites and no other origin; the admin itself still can't be
-  framed. The pane's frame sends no referrer, and the messages between the two are bound to both origins and a protocol
+  framed. `img-src` also lists every served site's origin (with a host per locale, each locale's; origins only, never a
+  path or a wildcard), from which the admin loads each site's favicon as its mark
+  ([13](13-admin.md#the-admin-follows-the-chosen-site)); nothing else loads images from there. The pane's frame sends
+  no referrer, and the messages between the two are bound to both origins and a protocol
   version ([07](07-frontend.md#the-admin-preview-pane)). The site's overlay trusts the admin origin only as the host
   confirms it (`GET /api/query/v1/preview`'s `adminOrigin`, from `Aronia:Admin:Origin` or the issuer), never as the
   link alone or the referrer claims it. *M14-A*: the frame is sandboxed (`allow-scripts allow-same-origin allow-forms

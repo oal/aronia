@@ -165,20 +165,26 @@ internal sealed partial class AdminJsonContext : JsonSerializerContext;
 /// <summary>
 /// <c>/admin</c>: hashed files under <c>/admin/static/</c> (cached for a year, immutable), and the index page for every
 /// other path under <c>/admin/</c> (the router's pages; never cached), with the auth pages' hardening: a CSP allowing only
-/// this origin's scripts, styles and connections (no inline script: the host's settings go in a meta tag), frames from
-/// the sites' preview origins only (the preview pane; none when no site has a preview), <c>frame-ancestors 'none'</c>,
-/// <c>nosniff</c> and no referrer.
+/// this origin's scripts, styles and connections (no inline script: the host's settings go in a meta tag), images from
+/// the sites' origins besides its own (each site's favicon, its mark), frames from the sites' preview origins only (the
+/// preview pane; none when no site has a preview), <c>frame-ancestors 'none'</c>, <c>nosniff</c> and no referrer.
 /// </summary>
 internal sealed class AdminEndpoints : IAroniaEndpoints
 {
-    /// <summary>The page's Content-Security-Policy (docs/spec/09-security.md#web-hardening), without a preview frame.</summary>
-    public const string ContentSecurityPolicy =
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; " +
-        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+    private const string PolicyToImages = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:";
 
-    /// <summary>The policy with <c>frame-src</c> for the sites' preview origins, when there are any.</summary>
-    public static string ContentSecurityPolicyFor(IReadOnlyList<string> frameOrigins) =>
-        frameOrigins.Count == 0 ? ContentSecurityPolicy : $"{ContentSecurityPolicy}; frame-src {string.Join(' ', frameOrigins)}";
+    private const string PolicyAfterImages = "; connect-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+    /// <summary>The page's Content-Security-Policy (docs/spec/09-security.md#web-hardening), without sites' origins.</summary>
+    public const string ContentSecurityPolicy = PolicyToImages + PolicyAfterImages;
+
+    /// <summary>
+    /// The policy with the sites' origins in <c>img-src</c> (their favicons), and <c>frame-src</c> for the sites' preview
+    /// origins when there are any.
+    /// </summary>
+    public static string ContentSecurityPolicyFor(IReadOnlyList<string> imageOrigins, IReadOnlyList<string> frameOrigins) =>
+        PolicyToImages + string.Concat(imageOrigins.Select(o => " " + o)) + PolicyAfterImages +
+        (frameOrigins.Count == 0 ? "" : $"; frame-src {string.Join(' ', frameOrigins)}");
 
     private const string ConfigPlaceholder = "<meta name=\"aronia-config\" content=\"{}\" />";
 
@@ -202,10 +208,27 @@ internal sealed class AdminEndpoints : IAroniaEndpoints
             .OfType<string>().Distinct(StringComparer.Ordinal)];
     }
 
+    /// <summary>
+    /// Every served site's origins, where the admin loads its favicon from: the site's and, with a host per locale, each
+    /// locale's; as origins (scheme, punycode host and port), never a path or a wildcard.
+    /// </summary>
+    private static List<string> SiteOriginsOf(HttpContext context)
+    {
+        var sites = context.RequestServices.GetRequiredService<SiteOrigins>();
+        return [.. context.RequestServices.GetRequiredService<Aronia.Schema.SchemaRegistry>().ServedSites
+            .SelectMany(s =>
+            {
+                var address = sites.AddressOf(s.Id);
+                return address.Origins(s.Locales).Values.Prepend(address.Origin);
+            })
+            .Select(o => Uri.TryCreate(o, UriKind.Absolute, out var uri) ? AroniaAdminOptions.OriginOf(uri) : null)
+            .OfType<string>().Distinct(StringComparer.Ordinal)];
+    }
+
     private static void Harden(HttpContext context)
     {
         var response = context.Response;
-        response.Headers.ContentSecurityPolicy = ContentSecurityPolicyFor(PreviewOriginsOf(context));
+        response.Headers.ContentSecurityPolicy = ContentSecurityPolicyFor(SiteOriginsOf(context), PreviewOriginsOf(context));
         response.Headers.XFrameOptions = "DENY";
         response.Headers.XContentTypeOptions = "nosniff";
         response.Headers["Referrer-Policy"] = "no-referrer";

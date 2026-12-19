@@ -66,8 +66,13 @@ public sealed class SitePreviewTests
         // The admin frames every site's preview origin, and nothing else.
         using var http = new HttpClient(host.CreateHandler()) { BaseAddress = host.Authoring.BaseAddress };
         using var page = await http.GetAsync(new Uri(host.Authoring.BaseAddress!, "/admin/"), Ct);
-        Assert.EndsWith("; frame-src https://www.example.com https://preview.example.org https://en.example.net https://preview.example.net:8443",
-            page.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        var csp = page.Headers.GetValues("Content-Security-Policy").Single();
+        Assert.EndsWith("; frame-src https://www.example.com https://preview.example.org https://en.example.net https://preview.example.net:8443", csp, StringComparison.Ordinal);
+        // Its images come from every site's origins (each locale's, with a host per locale), where the sites' favicons are:
+        // origins only, never a path or a wildcard; docs has a preview address but no origin, so nothing of it.
+        var images = csp.Split(';', StringSplitOptions.TrimEntries).Single(d => d.StartsWith("img-src ", StringComparison.Ordinal));
+        Assert.Equal("img-src 'self' data: https://www.example.com https://en.example.net https://nb.example.net", images);
+        Assert.All(images.Split(' ').Skip(3), source => Assert.Matches("^https://[a-z0-9.-]+(:[0-9]+)?$", source));
     }
 
     [Fact]

@@ -70,6 +70,10 @@ admin shows such an entry read-only ("Shared across sites") with the reason, fro
 - The choice stays per tab; "All sites" is the default, and offered at all, only for someone whose grants cover
   several sites.
 - Changesets may span sites; the list and the review show the sites a changeset touches.
+- Each site has a mark, so sites tell apart at a glance in the switcher, on Content's cards and in the changeset chips:
+  its favicon, loaded by the browser from the site's origin (`/favicon.ico`, then `/favicon.svg`; the admin's CSP adds
+  the sites' origins to `img-src`), else its letters on one of eight tints picked from its id. All sites has a neutral
+  mark.
 - The editor's preview uses the entry's site's preview URL from `sites.list` (a shared entry: the chosen site's).
 
 ## Deferred

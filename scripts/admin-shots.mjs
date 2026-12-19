@@ -5637,7 +5637,9 @@ export async function m22Flow({ browser, host, storageState, out, dev, article, 
  * tree; the Content index and the palette's New … offer a type only in the sites it is allowed in (`[AllowedIn]`: a guide
  * in Docs, an article in Example); a shared author is labelled Shared in the palette's results; the editor's preview pane
  * opens each site's page at that site's preview address (sites.list's `preview`); the Changesets list follows the chosen
- * site, with each changeset's sites; and a guide made in a changeset in Docs is published from the changeset's page.
+ * site, with each changeset's sites; and a guide made in a changeset in Docs is published from the changeset's page. Each
+ * site has its mark (its favicon from its origin when that serves one, else its letters) on its card, in the switcher and
+ * in the changeset chips, with no CSP violation (the admin's img-src lists the sites' origins).
  * Screenshots in artifacts/admin-shots/multisite/.
  */
 export async function multisiteFlow({ browser, host, storageState, out, dev, article, tag = "" }) {
@@ -5687,6 +5689,24 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
     await page.getByRole("option", { name, exact: true }).click();
     await page.getByTestId("site-switcher").locator(".site-switcher-value").filter({ hasText: name }).waitFor({ timeout: 15_000 });
   };
+  // A site's mark (or All sites'): a favicon that rendered, else one or two capital letters, else All sites' neutral one.
+  const markIn = async (scope, where) => {
+    const mark = scope.locator(".site-mark").first();
+    await mark.waitFor({ timeout: 15_000 }).catch(() => fail(`${where} shows no site mark`));
+    const kind = await mark.getAttribute("data-mark");
+    if (kind === "favicon") {
+      if (!(await mark.locator("img").evaluate((img) => img.complete && img.naturalWidth > 0))) fail(`${where}'s favicon didn't render`);
+    } else if (kind === "letters") {
+      const letters = (await mark.innerText()).trim();
+      if (!/^\p{Lu}{1,2}$/u.test(letters)) fail(`${where}'s mark shows ${JSON.stringify(letters)}`);
+    } else if (kind !== "all") fail(`${where}'s mark is ${kind}`);
+    return kind;
+  };
+  // The switcher's options and the chips by their names, without their marks' letters.
+  const optionNames = (page) =>
+    page.getByRole("listbox").getByRole("option").evaluateAll((els) => els.map((el) => (el.querySelector(".site-option > span:not(.site-mark)") ?? el).textContent.trim()));
+  const chipNames = (chips) =>
+    chips.evaluateAll((els) => els.map((el) => [...el.childNodes].filter((n) => !(n instanceof Element && n.classList.contains("site-mark"))).map((n) => n.textContent).join("").trim()));
   await a.page.getByRole("heading", { level: 1, name: "Choose a site" }).waitFor({ timeout: 15_000 }).catch(() => fail("under All sites Content doesn't show the sites to choose from"));
   if ((await a.page.getByRole("treegrid").count()) !== 0) fail("under All sites Content shows a page tree");
   const cardNames = (await a.page.locator(".site-card h2").allInnerTexts()).map((t) => t.trim());
@@ -5701,13 +5721,18 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   if (types[0] !== "Sites" || types.includes("Page tree") || types.includes("Article") || types.includes("Guide") || types.includes("Site settings") || !types.includes("Author"))
     fail(`under All sites the Content index lists ${types.join(", ")}`);
   if (!(await index.getByTestId("content-index-sites-hint").isVisible())) fail("under All sites the Content index doesn't say where pages, menus and settings went");
+  const marks = [];
+  for (const site of ["main", "docs"]) marks.push(`${site}: ${await markIn(a.page.getByTestId(`site-card-${site}`), `${site}'s card`)}`);
+  if ((await markIn(switcher.locator(".site-switcher-mark"), "the switcher under All sites")) !== "all") fail("under All sites the switcher shows a site's mark");
+  // Each site's favicon is looked for at its origin (sites.list's): let that settle, so a refused load would be a violation now.
+  await a.page.waitForLoadState("networkidle").catch(() => {});
   await check(a.page, a.errors, "Content under All sites (en, light, desktop)");
   await shoot(a.page, "overview-en-light-desktop");
   // A link to a site's own type under All sites goes to the sites to choose from.
   await a.page.goto(`${host}/admin/content/types/article`);
   await a.page.waitForURL(/\/admin\/content$/, { timeout: 15_000 }).catch(() => fail(`under All sites a link to the article list stays at ${a.page.url()}`));
   await a.page.getByRole("heading", { level: 1, name: "Choose a site" }).waitFor({ timeout: 15_000 });
-  ok("under All sites Content shows a card per site (root page, review) and an index of shared types only; a site's own type goes to the overview");
+  ok(`under All sites Content shows a card per site (its mark, root page, review; ${marks.join(", ")}) and an index of shared types only; a site's own type goes to the overview`);
 
   // 2. Open on a card chooses the site for the whole admin; the switcher lists All sites, Example and Docs; choosing one changes the page tree.
   await mainCard.getByRole("button", { name: "Open Example" }).click();
@@ -5717,9 +5742,11 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   const row = (title) => tree.getByRole("row", { name: title, exact: true });
   await row(mainHome.title).waitFor({ timeout: 15_000 }).catch(() => fail(`Example's tree doesn't show ${mainHome.title}`));
   if ((await row("Help centre").count()) !== 0) fail("Example's tree shows the docs site's front page");
+  await markIn(switcher.locator(".site-switcher-mark"), "the switcher with Example chosen");
   await switcher.locator("button").first().click();
-  const options = (await a.page.getByRole("listbox").getByRole("option").allInnerTexts()).map((o) => o.trim());
+  const options = await optionNames(a.page);
   if (options.join("|") !== "All sites|Example|Docs") fail(`the switcher offers ${options.join(", ")}`);
+  for (const name of options) await markIn(a.page.getByRole("option", { name, exact: true }), `the switcher's ${name}`);
   await check(a.page, a.errors, "the site switcher open (en, light, desktop)");
   await shoot(a.page, "switcher-en-light-desktop");
   await a.page.keyboard.press("Escape");
@@ -5800,8 +5827,10 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   if (titles.join("|") !== journalTitle) fail(`in Example the Changesets list shows ${titles.join(", ") || "neither"}`);
   titles = await listed("All sites");
   if (titles.length !== 2) fail(`under All sites the Changesets list shows ${titles.join(", ")}`);
-  const chips = (await a.page.getByRole("row").filter({ hasText: guidesTitle }).getByTestId("changeset-sites").locator(".chip-site").allInnerTexts()).map((c) => c.trim()).join(", ");
+  const guideChips = a.page.getByRole("row").filter({ hasText: guidesTitle }).getByTestId("changeset-sites").locator(".chip-site");
+  const chips = (await chipNames(guideChips)).join(", ");
   if (chips !== "Docs") fail(`the guide's changeset names its sites as ${chips}`);
+  await markIn(guideChips.first(), "the guide's changeset's Docs chip");
   await check(a.page, a.errors, "the Changesets list under All sites (en, light, desktop)");
   await shoot(a.page, "changesets-all-sites-en-light-desktop");
   ok("the Changesets list shows the guide's changeset in Docs, Journal edits in Example, and both, with their sites, under All sites");
@@ -5826,7 +5855,7 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   await check(nb.page, nb.errors, "Content under All sites (nb, dark, desktop)");
   await shoot(nb.page, "overview-nb-dark-desktop");
   await nb.page.getByTestId("site-switcher").locator("button").first().click();
-  const nbOptions = (await nb.page.getByRole("listbox").getByRole("option").allInnerTexts()).map((o) => o.trim());
+  const nbOptions = await optionNames(nb.page);
   if (!nbOptions.includes("Dokumentasjon") || !nbOptions.includes("Alle nettsteder")) fail(`in Norwegian the switcher offers ${nbOptions.join(", ")}`);
   await nb.page.getByRole("option", { name: "Dokumentasjon", exact: true }).click();
   await nb.page.getByRole("treegrid").getByRole("row", { name: "Help centre", exact: true }).waitFor({ timeout: 15_000 });

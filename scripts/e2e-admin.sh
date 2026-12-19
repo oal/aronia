@@ -132,7 +132,8 @@
 #      field, a simulated on-screen keyboard, the handle tapped and dragged, a swipe down, a link selected before it is
 #      followed; a phone on its side; Norwegian and dark. Screenshots in artifacts/admin-shots/m23/. E2E_ONLY=m23.
 #  22. Several sites (scripts/admin-shots.mjs multisiteFlow, in the main pass): the sample's Example and Docs. The switcher
-#      lists All sites and both; each site's tree, Content index and palette's New … are its own (a guide only in Docs, an
+#      lists All sites and both, each with its mark (its favicon, else its letters; on the cards and chips too, with no
+#      CSP violation); each site's tree, Content index and palette's New … are its own (a guide only in Docs, an
 #      article only in Example); the shared author is labelled Shared; the editor previews each site's page at its own
 #      preview address (Docs' on 127.0.0.1); the Changesets list follows the site; a guide made in a changeset in Docs is
 #      published from its page; Norwegian and dark. Screenshots in artifacts/admin-shots/multisite/. E2E_ONLY=multisite.

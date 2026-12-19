@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { accessOf, type Handler } from "../../../testing/fakeHost.js";
-import { libraryHost } from "../../../testing/fixtures.js";
+import { libraryFavicon, libraryHost, libraryOrigin } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { SitesOverview } from "./SitesOverview.js";
 
@@ -25,8 +25,13 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Two sites, each with its root page, nothing waiting for review. */
+/** Two sites, each with its root page, nothing waiting for review; neither has a favicon, so each shows its letters. */
 export const TwoSites: Story = {};
+
+/** Three sites: the library with its favicon, the events site and City Museum with their letters (one and two). */
+export const WithFavicon: Story = {
+  parameters: { fakeHost: libraryHost({ twoSites: true, museum: true, nothingInReview: true }), favicons: { [libraryOrigin]: libraryFavicon } },
+};
 
 /** The library has a changeset waiting for review. */
 export const WaitingForReview: Story = { parameters: { fakeHost: libraryHost({ twoSites: true }) } };

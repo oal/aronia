@@ -7,6 +7,7 @@ import { authoringFor, previewResolverFor, uploaderFor } from "../src/api.js";
 import { AppProvider, AppRoot, type AppServices } from "../src/app.js";
 import { assistantClientFor, type AssistantConfig } from "../src/assistant/wire.js";
 import type { UiLanguage } from "../src/i18n/i18n.js";
+import { faviconsFor, type Favicons } from "../src/model/favicons.js";
 import { Session, type SessionEnvironment } from "../src/session.js";
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
@@ -167,6 +168,26 @@ export interface RenderOptions {
   languages?: readonly UiLanguage[];
   /** `aronia-config`'s assistant (default none: the host doesn't have it on). */
   assistant?: AssistantConfig | null;
+  /**
+   * Sites' favicons: by origin, the one URL its favicon loads from (a data: URL or one served beside the stories), or the
+   * page's favicons as a test controls them. Default none: every site shows its letters, and nothing is fetched.
+   */
+  favicons?: { readonly [origin: string]: string } | Favicons;
+}
+
+/** The page's favicons for a story or test: only the URLs it names are tried, so nothing reaches the network. */
+export function fakeFavicons(favicons: RenderOptions["favicons"] = {}): Favicons {
+  if (isFavicons(favicons)) return favicons;
+  return faviconsFor({
+    urlsOf: (origin) => {
+      const url = favicons[origin];
+      return url !== undefined ? [url] : [];
+    },
+  });
+}
+
+function isFavicons(favicons: NonNullable<RenderOptions["favicons"]>): favicons is Favicons {
+  return typeof (favicons as Partial<Favicons>).want === "function";
 }
 
 export type FakeHost = ReturnType<typeof fakeHost>;
@@ -184,6 +205,7 @@ export function servicesFor(host: FakeHost, options: RenderOptions = {}): AppSer
     upload: uploaderFor(session, host.fetch),
     resolvePreview: previewResolverFor(host.fetch),
     assistant: assistantClientFor(session, host.fetch),
+    favicons: fakeFavicons(options.favicons),
   };
 }
 

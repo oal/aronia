@@ -95,7 +95,10 @@ public sealed partial class RemoteMcpTests
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = setup.Host.Address };
         using (var page = await http.GetAsync("/admin/", Ct))
         {
-            Assert.DoesNotContain("frame-src", page.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+            var csp = page.Headers.GetValues("Content-Security-Policy").Single();
+            Assert.DoesNotContain("frame-src", csp, StringComparison.Ordinal);
+            // No origin either: images from the admin's own origin and data: URLs only.
+            Assert.Contains("img-src 'self' data:; connect-src", csp, StringComparison.Ordinal);
         }
         using var request = new HttpRequestMessage(HttpMethod.Post, "/auth/session/token");
         request.Headers.Add("Origin", setup.Host.Address!.GetLeftPart(UriPartial.Authority));
@@ -122,10 +125,14 @@ public sealed partial class RemoteMcpTests
         {
             ["Aronia:Admin:Origin"] = "https://editor:secret@Bücher.Example.com:443/admin/",
             ["Aronia:Sites:main:PreviewUrl"] = "https://Vorschau.Bücher.Example.com:8443/__aronia/preview?path=/#token={token}",
+            ["Aronia:Sites:main:Origin"] = "https://Bibliothek.Bücher.Example.com:443",
         }, configure: c => c.AddMcp().AddAdmin());
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = setup.Host.Address };
         using var page = await http.GetAsync("/admin/", Ct);
-        Assert.EndsWith("; frame-src https://vorschau.xn--bcher-kva.example.com:8443", page.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        var csp = page.Headers.GetValues("Content-Security-Policy").Single();
+        Assert.EndsWith("; frame-src https://vorschau.xn--bcher-kva.example.com:8443", csp, StringComparison.Ordinal);
+        // The site's origin, where its favicon is (its mark), the same way.
+        Assert.Contains("img-src 'self' data: https://bibliothek.xn--bcher-kva.example.com;", csp, StringComparison.Ordinal);
         var created = (await setup.Host.Authoring.PostJson("preview-tokens", new System.Text.Json.Nodes.JsonObject { ["site"] = "main", ["shared"] = true })).Expect(HttpStatusCode.Created).Json;
         var session = (await setup.Host.Query.GetJson("preview", PreviewTests.With((string)created["secret"]!))).Expect(HttpStatusCode.OK);
         Assert.Equal("https://xn--bcher-kva.example.com", (string?)session.Json["adminOrigin"]);

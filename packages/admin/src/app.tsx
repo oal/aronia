@@ -7,6 +7,7 @@ import { AssistantProvider } from "./assistant/AssistantProvider.js";
 import type { AdminConfig } from "./config.js";
 import { I18nProvider, isUiLanguage, type UiLanguage } from "./i18n/i18n.js";
 import { pickLanguage } from "./i18n/language.js";
+import type { Favicons } from "./model/favicons.js";
 import { FINISHED_STATES, readWorkingIn, writeWorkingIn } from "./model/workingIn.js";
 import { previewTemplateOf, previewsAnywhere } from "./model/site.js";
 import type { Session, SessionToken } from "./session.js";
@@ -26,6 +27,8 @@ export interface AppServices {
   resolvePreview: PreviewResolver;
   /** The assistant's endpoints (M22); a test passes the fake host's. */
   assistant: AssistantClient;
+  /** Sites' favicons, looked for once per origin for the page's life; a test or story passes its own, which fetch nothing. */
+  favicons: Favicons;
 }
 
 const AppContext = createContext<AppServices | null>(null);

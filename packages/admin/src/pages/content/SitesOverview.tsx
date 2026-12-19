@@ -1,13 +1,14 @@
 // Content under All sites (docs/spec/13-admin.md#the-admin-follows-the-chosen-site): pages, menus and site settings
 // belong to one site, so Content shows no page tree there. It shows a card per site the person reads, in sites.list's
-// order: its name and host, its locales, its root page (sites.tree, one item) and how many changesets touching it wait
-// for review (changesets.list's `site` and `state`). Open chooses the site for the whole admin, which shows its tree.
+// order: its mark (its favicon, else its letters), its name and host, its locales, its root page (sites.tree, one item)
+// and how many changesets touching it wait for review (changesets.list's `site` and `state`). Open chooses the site for the whole admin, which shows its tree.
 // No counts of pages or entries: nothing in the API gives them cheaply, and nothing here needs them.
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useAccess, useApp, useSite, useWorkingIn } from "../../app.js";
 import { useBreadcrumbs } from "../../components/frame.js";
 import { Icon } from "../../components/icons.js";
+import { SiteMark } from "../../components/SiteMark.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Badge, Button, EmptyState, PageHeader } from "../../components/ui.js";
 import { useMediaQuery } from "../../editor/preview/layout.js";
@@ -100,9 +101,7 @@ function SiteCard({ site, onOpen }: { site: Site; onOpen?: () => void }) {
   return (
     <section className="panel site-card" aria-labelledby={heading} data-testid={`site-card-${site.id}`}>
       <header className="site-card-head">
-        <span className="site-card-mark" aria-hidden="true">
-          <Icon name="site" />
-        </span>
+        <SiteMark site={site} label={name} size="lg" />
         <div className="site-card-name">
           <h2 id={heading} className="site-card-title">
             {name}

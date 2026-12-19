@@ -304,6 +304,8 @@ export interface LibraryOptions {
   eventsWithoutRoot?: boolean;
   /** No changeset is in review (Content's overview: nothing waiting on any site). */
   nothingInReview?: boolean;
+  /** With two sites, a third: City Museum (two words, so two letters in its mark), with its root page. */
+  museum?: boolean;
   /** Ola's grant is limited to this page's subtree (M21-B): the tree says, per page, what he may change there. */
   limitedTo?: string;
 }
@@ -365,6 +367,22 @@ const operations = [
 
 const ok = (body: Json): Answer => ({ status: 200, body });
 
+/**
+ * A favicon for the library's site (a book on its own colour), as a data URL: a story or test gives it by origin
+ * (`favicons: { [libraryOrigin]: libraryFavicon }`), so nothing is fetched.
+ */
+export const libraryFavicon =
+  "data:image/svg+xml," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#c2410c"/><path d="M8 9.5c2.6-1 5.3-.9 8 .8v13c-2.7-1.6-5.4-1.8-8-.8z" fill="#fff"/><path d="M24 9.5c-2.6-1-5.3-.9-8 .8v13c2.7-1.6 5.4-1.8 8-.8z" fill="#fde7d8"/></svg>',
+  );
+
+/** A favicon that doesn't load (not an image), as a data URL: the site keeps its letters. */
+export const brokenFavicon = "data:image/png;base64,bm90IGFuIGltYWdl";
+
+/** The library's origin (sites.list's `origin` for `main`). */
+export const libraryOrigin = "https://library.example.com";
+
 /** The library as the fake host answers it. */
 export function libraryHost(options: LibraryOptions = {}): Handler {
   return (call: Call) => {
@@ -377,7 +395,12 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
       return ok(
         options.limitedTo
           ? limitedAccess(options.limitedTo)
-          : accessOf({ operations, approve: options.approve ?? true, unsited, ...(readsBoth ? { sites: [{ site: "main", types: [] }, { site: "events", types: [] }] } : {}) }),
+          : accessOf({
+              operations,
+              approve: options.approve ?? true,
+              unsited,
+              ...(readsBoth ? { sites: [{ site: "main", types: [] }, { site: "events", types: [] }, ...(options.museum ? [{ site: "museum", types: [] }] : [])] } : {}),
+            }),
       );
     if (path === `${BASE}/sites`)
       return ok({
@@ -392,6 +415,15 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
                   id: "events", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin: options.noEventsOrigin ? null : "https://events.example.org", aliases: [], indexable: false,
                   origins: options.noEventsOrigin ? {} : { en: "https://events.example.org" }, localeAliases: {}, label: "Events", labels: { en: "Events", nb: "Arrangementer" },
                   // No preview address here (none configured, and in Settings' story none derived from the origin either).
+                  preview: null, previews: {},
+                },
+              ]
+            : []),
+          ...(options.twoSites && options.museum
+            ? [
+                {
+                  id: "museum", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: "https://museum.example.net", aliases: [], indexable: true,
+                  origins: { en: "https://museum.example.net", nb: "https://museum.example.net" }, localeAliases: {}, label: "City Museum", labels: { en: "City Museum", nb: "Bymuseet" },
                   preview: null, previews: {},
                 },
               ]
@@ -415,6 +447,8 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
       const items = options.eventsWithoutRoot || q.get("root") ? [] : [node(eventsRoot, "landingPage", "What's on", 0, null, "published", null)];
       return ok({ site: "events", changeset: layer, items, next: null });
     }
+    if (path === `${BASE}/sites/museum/tree`)
+      return ok({ site: "museum", changeset: layer, items: q.get("root") ? [] : [node("0195f3b0-0000-7000-8000-0000000000f1", "landingPage", "Visit the museum", 0, null, "published", null)], next: null });
     if (path === `${BASE}/sites/main/tree`) {
       const root = q.get("root");
       const level = treeLevel(root, layer);

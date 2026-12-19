@@ -6,10 +6,12 @@
 // admin reads from sessionStorage when it starts), and the site switcher's choice as `parameters.site` (`*`: All sites).
 // `parameters.previewSite: true` gives the editor a preview route: the
 // static sample page under public/preview-site. `parameters.assistant` is `aronia-config`'s assistant (the host has it on).
+// `parameters.favicons` gives sites' favicons by origin (a data: URL each; testing/fixtures.ts has some): without it every
+// site shows its letters, and no story fetches a site's favicon from the network.
 import type { Decorator, Preview } from "@storybook/react-vite";
 import { useState, type ReactNode } from "react";
 import { isUiLanguage, type UiLanguage } from "../src/i18n/i18n.js";
-import { FakeAdmin, fakeHost, servicesFor, testQueryClient, type Handler } from "../testing/fakeHost.js";
+import { FakeAdmin, fakeHost, servicesFor, testQueryClient, type Handler, type RenderOptions } from "../testing/fakeHost.js";
 import type { AssistantConfig } from "../src/assistant/wire.js";
 import "../src/styles.css";
 import "./preview.css";
@@ -36,6 +38,7 @@ function StoryAdmin({
   site,
   previewUrl,
   assistant,
+  favicons,
   children,
 }: {
   language: UiLanguage;
@@ -44,6 +47,7 @@ function StoryAdmin({
   site: string | null;
   previewUrl: string | null;
   assistant: AssistantConfig | null;
+  favicons: RenderOptions["favicons"];
   children: ReactNode;
 }) {
   const [admin] = useState(() => {
@@ -55,7 +59,7 @@ function StoryAdmin({
     } catch {
       // Without storage the story shows the shared draft.
     }
-    return { services: servicesFor(fakeHost(handler), { browserLanguages: [language], previewUrl, assistant }), queries: testQueryClient() };
+    return { services: servicesFor(fakeHost(handler), { browserLanguages: [language], previewUrl, assistant, ...(favicons ? { favicons } : {}) }), queries: testQueryClient() };
   });
   return (
     <FakeAdmin services={admin.services} queries={admin.queries}>
@@ -80,8 +84,18 @@ const withAdmin: Decorator = (Story, context) => {
   const site = typeof context.parameters["site"] === "string" ? context.parameters["site"] : null;
   const previewUrl = context.parameters["previewSite"] === true ? previewSiteUrl() : null;
   const assistant = (context.parameters["assistant"] as AssistantConfig | undefined) ?? null;
+  const favicons = context.parameters["favicons"] as RenderOptions["favicons"];
   return (
-    <StoryAdmin key={`${language}|${context.id}`} language={language} handler={handler} workingIn={workingIn} site={site} previewUrl={previewUrl} assistant={assistant}>
+    <StoryAdmin
+      key={`${language}|${context.id}`}
+      language={language}
+      handler={handler}
+      workingIn={workingIn}
+      site={site}
+      previewUrl={previewUrl}
+      assistant={assistant}
+      favicons={favicons}
+    >
       <Story />
     </StoryAdmin>
   );

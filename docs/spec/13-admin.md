@@ -112,6 +112,22 @@ else its origin's host, else its id. The choice stays per tab (`sessionStorage`,
 chosen, it is All sites for someone whose access reaches more than one site (`access.mine`'s `sites`), else the first
 site they read.
 
+Each site has a **mark** (`components/SiteMark.tsx`), in the switcher (its button and the open list), on Content's site
+cards and in the changeset site chips: the site's favicon, else its letters on its tint. All sites has a neutral mark.
+
+- **The favicon** loads in the browser straight from the site's origin as `sites.list` gives it (a host per locale: the
+  site's origin, else its first locale's that has one): `<origin>/favicon.ico`, then `<origin>/favicon.svg`. It is
+  looked for off the page and swapped in only once it has loaded, in the same box, so nothing moves and a failure
+  leaves no broken image. What an origin gave, a favicon or nothing, is kept per origin for the page's life
+  (`model/favicons.ts`), so the switcher, the chips and the cards look once between them. The admin's CSP lists the
+  sites' origins in `img-src` for it ([09](09-security.md#web-hardening)). It is decorative (`alt=""`, hidden from
+  assistive technology): the site's name is always beside it.
+- **The letters** (`model/siteMark.ts`): the first letter of the name the switcher shows (`siteLabel`), or of its first
+  two words when it has more than one ("City Museum" → CM), upper-cased. The tint is one of eight (`--site-1-…` to
+  `--site-8-…`, light and dark), picked from the site's id (FNV-1a), so a site has the same colour in every tab and on
+  every machine; never teal or magenta, which are changesets' and agents'. Each tint keeps AA contrast on cards, in
+  lists and, brighter under the sidebar's dark, in the switcher (`test/tokens.test.ts`).
+
 - **Follow it:** Home's panels (the changeset panels through `changesets.list`'s `site`, changesets that touch the site;
   Recently edited keeps the site's entries and the shared ones, which belong to every site), the Changesets list (its
   `site`, said in the lede) and the palette's search (`entries.search`'s `site`: the site's entries and the shared ones).
@@ -119,7 +135,7 @@ site they read.
 - **One site always:** Content's page tree, a site's own types (pages, types with `[AllowedIn]`), its settings and its
   menus. Under All sites, Content shows no tree: its landing page is **Choose a site**
   (`pages/content/SitesOverview.tsx`, `sites-overview`), a card per site the person reads in `sites.list`'s order with
-  its name and host, its locales, its root page (`sites.tree` with `depth: 0, limit: 1`, else *No root page yet*) and
+  its mark, its name and host, its locales, its root page (`sites.tree` with `depth: 0, limit: 1`, else *No root page yet*) and
   how many changesets touching it wait for review (`changesets.list` with `site`, `state: in_review` and `limit: 21`, so
   20 or fewer as counted, then "20+"); no counts of pages or entries. **Open** on a card chooses the site in the
   switcher for the whole admin, and its page tree takes the card's place, with focus on its heading. The index keeps
@@ -132,7 +148,7 @@ site they read.
   and the switcher offers All sites only to someone who reads more than one site.
 - **Where things are:** with more than one site, the Changesets list, Home's changeset rows and a changeset's page name
   the sites it touches (`changesets.list`'s and `changesets.get`'s `sites`, `components/ChangesetSites.tsx`: a chip per
-  site, "Touches …" for screen readers). The palette marks a shared entry *Shared*, and under All sites names each
+  site with its mark, "Touches …" for screen readers). The palette marks a shared entry *Shared*, and under All sites names each
   result's site; Recently edited marks shared entries (and each entry's site under All sites).
 - **Preview goes by each site's address** (`sites.list`'s `preview`, a locale's own with a host per locale; [Preview](#preview)).
   The editor previews an entry of a site on its own site. A shared entry (an author) previews through the pages that use
@@ -153,7 +169,8 @@ site they read.
   editor opens the entry read-only with **Shared across sites** and the reason (`editor-shared-read-only`) instead of
   the general notice about grant limits; the admin holds no rule of its own here.
 
-Stories: the switcher (All sites, a site chosen, one site in access), Home, the Changesets list and the palette under
+Stories: the site mark (one letter and two, every tint, a favicon loaded, loading and failing), the switcher (All
+sites, a site chosen, one site in access, the marks with a favicon and two letters), Home, the Changesets list and the palette under
 All sites and with a site chosen, Content under All sites (the overview with two sites, a site with a changeset waiting
 for review and one without a root page; the index; the frame on desktop and phone) and with a site chosen, a
 changeset's page touching two sites and one touching only a site without a preview address, the editor on a shared author for a site-limited person and on a page of a site without a preview
@@ -514,7 +531,7 @@ M12-B (as built below). Decisions the sections here leave open:
   as it would anyway; separate browsers aren't counted (the core keeps one row per holder, not per tab).
 - **Assets.** An upload in place (`uploads.create`) makes an entry of the asset type that matches the file's kind, in
   the form's layer, and references it. Thumbnails are read through `uploads.file` (`w=256`) and shown as data URLs, so
-  the CSP's `img-src 'self' data:` stays as it is. An asset nobody has described yet goes by its file's name.
+  the CSP's `img-src` needs no origin for them (it lists only the sites' origins, for their favicons). An asset nobody has described yet goes by its file's name.
 - **References** show the stub's title; stubs carry published titles only, so a referenced entry that isn't published
   is read once (`entries.get` in the form's layer) for its draft title.
 

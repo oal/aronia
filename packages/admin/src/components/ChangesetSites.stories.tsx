@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { libraryHost } from "../../testing/fixtures.js";
+import { libraryFavicon, libraryHost, libraryOrigin } from "../../testing/fixtures.js";
 import { ChangesetSites } from "./ChangesetSites.js";
 
-/** The sites a changeset touches, by name, in the Changesets list, on Home and in the review (with more than one site). */
+/** The sites a changeset touches, by name with each site's mark, in the Changesets list, on Home and in the review (with more than one site). */
 const meta = {
   title: "Building blocks/Changeset sites",
   component: ChangesetSites,
@@ -18,3 +18,9 @@ export const TwoSites: Story = {};
 
 /** One site. */
 export const OneSite: Story = { args: { sites: ["main"] } };
+
+/** The library has a favicon: it shows in the library's chip; City Museum shows its two letters. */
+export const WithMarks: Story = {
+  args: { sites: ["events", "main", "museum"] },
+  parameters: { fakeHost: libraryHost({ twoSites: true, museum: true }), favicons: { [libraryOrigin]: libraryFavicon } },
+};

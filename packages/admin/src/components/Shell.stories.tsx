@@ -4,8 +4,9 @@ import { useSite } from "../app.js";
 import { ContentLayout, useContentModel, useSiteLocale } from "../pages/content/ContentLayout.js";
 import { ContentTree } from "../pages/content/ContentTree.js";
 import { SitesOverview } from "../pages/content/SitesOverview.js";
+import { ChangesetList } from "../pages/ChangesetList.js";
 import { Home } from "../pages/Home.js";
-import { changesets, ids, libraryHost } from "../../testing/fixtures.js";
+import { changesets, ids, libraryFavicon, libraryHost, libraryOrigin } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { useFoldedRail } from "./frame.js";
 import { Frame } from "./Shell.js";
@@ -29,10 +30,10 @@ function Folded({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-function ShellAt({ path, page }: { path: string; page: "home" | "tree" }) {
+function ShellAt({ path, page }: { path: string; page: "home" | "tree" | "changesets" }) {
   return (
     <StoryRouter path={path}>
-      <Frame>{page === "home" ? <Home /> : <TreePage />}</Frame>
+      <Frame>{page === "home" ? <Home /> : page === "changesets" ? <ChangesetList filters={{}} /> : <TreePage />}</Frame>
     </StoryRouter>
   );
 }
@@ -92,6 +93,24 @@ export const TwoSitesContentPhone: Story = {
 export const TwoSitesContentOneChosen: Story = {
   args: { path: "/content", page: "tree" },
   parameters: { fakeHost: libraryHost({ twoSites: true }), site: "events" },
+};
+
+/** Three sites' marks: the library's favicon, the events site's letter and City Museum's two, on the cards and in the switcher. */
+export const SiteMarks: Story = {
+  args: { path: "/content", page: "tree" },
+  parameters: { fakeHost: libraryHost({ twoSites: true, museum: true }), favicons: { [libraryOrigin]: libraryFavicon } },
+};
+
+/** The marks with City Museum chosen: its two letters in the switcher. */
+export const SiteMarksOneChosen: Story = {
+  args: { path: "/content", page: "tree" },
+  parameters: { fakeHost: libraryHost({ twoSites: true, museum: true }), favicons: { [libraryOrigin]: libraryFavicon }, site: "museum" },
+};
+
+/** The Changesets list under All sites: each changeset's site chips with the sites' marks. */
+export const SiteMarksChangesets: Story = {
+  args: { path: "/changesets", page: "changesets" },
+  parameters: { fakeHost: libraryHost({ twoSites: true, museum: true }), favicons: { [libraryOrigin]: libraryFavicon } },
 };
 
 /** Folded to the icon rail (a page asks for it: the entry editor's Canvas layout). */
