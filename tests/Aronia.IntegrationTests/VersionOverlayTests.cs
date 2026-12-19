@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Testing;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -149,5 +150,213 @@ public sealed class VersionOverlayTests
         Same(Differences(reads, after, await SnapshotAsync(host, reads, afterToken)));
         var beforeToken = await TokenAsync(host, cs, "before");
         Same(Differences(reads, before, await SnapshotAsync(host, reads, beforeToken)));
+    }
+
+    private static async Task<JsonObject> CompareAsync(AroniaTestHost host, string changeset) =>
+        (await host.Authoring.GetJson($"changesets/{changeset}/compare")).Expect(HttpStatusCode.OK).Json.AsObject();
+
+    private static JsonObject Compared(JsonObject comparison, string entry) =>
+        comparison["entries"]!.AsArray().Single(e => (string?)e!["entry"] == entry)!.AsObject();
+
+    [Fact]
+    public async Task A_moved_page_reads_its_old_content_at_todays_path_before_and_compare_names_the_path_it_had()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var q = await Entries.CreateAndPublishAsync(host, Entries.Article("q", "Q heading", author, parent: root));
+        var p = await Entries.CreateAndPublishAsync(host, Entries.Article("p", "P heading", author, parent: root));
+        host.Clock.Advance(TimeSpan.FromMinutes(5));
+
+        var cs = await Cs.CreateAsync(host);
+        (await Routes.MoveAsync(host, p, new JsonObject { ["parent"] = q, ["changeset"] = cs })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, p, cs, new JsonObject { ["heading"] = "P heading, moved" })).Expect(HttpStatusCode.OK);
+        string[] reads =
+        [
+            "sites/docs/resolve?path=/en/p&select=heading",
+            "sites/docs/resolve?path=/en/q/p&select=heading",
+            $"entries/{p}?site=docs&select=heading",
+            "sites/docs/tree?depth=3&select=heading",
+            "sites/docs/routes",
+        ];
+        host.Clock.Advance(TimeSpan.FromMinutes(5));
+        (await host.Authoring.PostJson($"changesets/{cs}/publish")).Expect(HttpStatusCode.OK);
+        var after = await SnapshotAsync(host, reads, null);
+        host.Clock.Advance(TimeSpan.FromMinutes(5));
+        Same(Differences(reads, after, await SnapshotAsync(host, reads, await TokenAsync(host, cs, "after"))));
+
+        // The overlay is content on today's addresses (ADR 0037): before, the page holds what it held, where it is now.
+        var before = await TokenAsync(host, cs, "before");
+        var moved = (await host.Query.GetJson("sites/docs/resolve?path=/en/q/p&select=heading", PreviewTests.With(before))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("P heading", (string?)moved["entry"]!["fields"]!["heading"]);
+        var old = (await host.Query.GetJson("sites/docs/resolve?path=/en/p", PreviewTests.With(before))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("redirect", (string?)old["kind"]);
+
+        var compared = Compared(await CompareAsync(host, cs), p);
+        Assert.Equal("moved", (string?)compared["kind"]);
+        var page = compared["pages"]!.AsArray().Single()!;
+        Assert.Equal("/en/q/p", (string?)page["path"]);
+        Assert.Equal("/en/p", (string?)page["previousPath"]);
+        Assert.NotNull((string?)page["key"]);
+    }
+
+    [Fact]
+    public async Task Compare_names_each_entry_its_kind_and_its_versions()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (cs, x, y, z, author, _, _, _) = await PublishedChangesetAsync(host);
+
+        var comparison = await CompareAsync(host, cs);
+        Assert.Equal("published", (string?)comparison["state"]);
+        Assert.Equal("current", (string?)comparison["visibility"]);
+        Assert.NotNull((string?)comparison["publishedAt"]);
+        Assert.Equal(4, (int)comparison["total"]!);
+        Assert.Equal("changed", (string?)Compared(comparison, x)["kind"]);
+        Assert.Equal("unpublished", (string?)Compared(comparison, y)["kind"]);
+        Assert.Equal("created", (string?)Compared(comparison, z)["kind"]);
+        Assert.Equal("changed", (string?)Compared(comparison, author)["kind"]);
+
+        var part = Compared(comparison, x)["parts"]!.AsArray().Single(p => p!["after"] is not null)!;
+        Assert.NotNull((string?)part["before"]);
+        Assert.NotNull((string?)part["after"]);
+        Assert.Equal((string?)part["after"], (string?)part["current"]);
+        Assert.Null(Compared(comparison, x)["changedAgain"]);
+        Assert.False((bool)Compared(comparison, x)["beforeMissing"]!);
+
+        Assert.All(Compared(comparison, z)["parts"]!.AsArray(), created => Assert.Null((string?)created!["before"]));
+        var down = Compared(comparison, y);
+        Assert.All(down["parts"]!.AsArray(), part => Assert.Null((string?)part!["after"]));
+        var downPage = down["pages"]!.AsArray().Single()!;
+        Assert.Null((string?)downPage["path"]);
+        Assert.Equal("/en/y", (string?)downPage["previousPath"]);
+
+        // Paged in entry id order.
+        var first = (await host.Authoring.GetJson($"changesets/{cs}/compare?limit=3")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(3, first["entries"]!.AsArray().Count);
+        var second = (await host.Authoring.GetJson($"changesets/{cs}/compare?limit=3&cursor={Uri.EscapeDataString((string)first["next"]!)}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Single(second["entries"]!.AsArray());
+        Assert.Null(second["next"]);
+        string[] all = [x, y, z, author];
+        Assert.Equal(all.Order(StringComparer.Ordinal),
+            first["entries"]!.AsArray().Concat(second["entries"]!.AsArray()).Select(e => (string)e!["entry"]!).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_entry_published_again_since_is_changed_again_and_the_after_side_keeps_the_changesets_version()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (cs, x, _, _, _, _, _, _) = await PublishedChangesetAsync(host);
+
+        (await Cs.PatchAsync(host, x, null, new JsonObject { ["heading"] = "X heading, again" })).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, x);
+
+        var after = await TokenAsync(host, cs, "after");
+        var read = (await host.Query.GetJson($"entries/{x}?site=docs&select=heading", PreviewTests.With(after))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("X heading, edited", (string?)read["fields"]!["heading"]);
+        var before = await TokenAsync(host, cs, "before");
+        read = (await host.Query.GetJson($"entries/{x}?site=docs&select=heading", PreviewTests.With(before))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("X heading", (string?)read["fields"]!["heading"]);
+
+        var compared = Compared(await CompareAsync(host, cs), x);
+        Assert.NotNull(compared["changedAgain"]);
+        Assert.NotNull((string?)compared["changedAgain"]!["at"]);
+        Assert.Contains(compared["parts"]!.AsArray(), part => (string?)part!["after"] is { } a && a != (string?)part["current"]);
+    }
+
+    [Fact]
+    public async Task A_replaced_version_not_in_the_database_is_before_missing_and_reads_as_published()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (cs, _, _, _, author, _, _, _) = await PublishedChangesetAsync(host);
+
+        // As after a sync that brought only the newest version: the author's versions before the changeset's are gone.
+        await Database.ExecuteAsync(host, "DELETE FROM aronia.versions WHERE entry_id = $1::uuid AND id NOT IN (SELECT published_version_id FROM aronia.parts WHERE entry_id = $1::uuid AND published_version_id IS NOT NULL)", author);
+
+        var compared = Compared(await CompareAsync(host, cs), author);
+        Assert.True((bool)compared["beforeMissing"]!);
+        Assert.Contains(compared["parts"]!.AsArray(), part => part!["after"] is not null && part["before"] is null);
+
+        var before = await TokenAsync(host, cs, "before");
+        var read = (await host.Query.GetJson($"entries/{author}?site=docs", PreviewTests.With(before))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Kari Nordmann", (string?)read["fields"]!["name"]);
+    }
+
+    [Fact]
+    public async Task Tokens_and_compare_refuse_what_has_no_versions()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (cs, x, _, _, _, _, _, _) = await PublishedChangesetAsync(host);
+
+        var open = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, x, open, new JsonObject { ["heading"] = "X heading, drafted" })).Expect(HttpStatusCode.OK);
+        var versions = (string changeset, string side) => new JsonObject { ["changeset"] = changeset, ["side"] = side };
+        (await host.Authoring.PostJson("preview-tokens", new JsonObject { ["site"] = "docs", ["versions"] = versions(open, "after") }))
+            .Problem(HttpStatusCode.Conflict, "conflict", "changesetNotPublished");
+        (await host.Authoring.PostJson("preview-tokens", new JsonObject { ["site"] = "docs", ["versions"] = versions(cs, "during") }))
+            .Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await host.Authoring.PostJson("preview-tokens", new JsonObject { ["site"] = "docs", ["published"] = true, ["versions"] = versions(cs, "after") }))
+            .Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await host.Authoring.PostJson("preview-tokens", new JsonObject { ["site"] = "docs", ["versions"] = versions(Guid.NewGuid().ToString(), "after") }))
+            .Problem(HttpStatusCode.NotFound, "not_found", "changeset");
+
+        // An open changeset compares its drafts against what is published.
+        var comparison = await CompareAsync(host, open);
+        Assert.Null(comparison["publishedAt"]);
+        var part = Compared(comparison, x)["parts"]!.AsArray().Single(p => p!["revision"] is not null)!;
+        Assert.Null((string?)part["after"]);
+        Assert.Equal((string?)part["before"], (string?)part["current"]);
+
+        var abandoned = await Cs.CreateAsync(host);
+        (await host.Authoring.PostConfirmed($"changesets/{abandoned}/abandon")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.GetJson($"changesets/{abandoned}/compare")).Problem(HttpStatusCode.Conflict, "conflict", "changesetNotOpen");
+    }
+
+    [Fact]
+    public async Task A_token_for_an_overlay_built_on_another_model_is_outdated()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (cs, x, _, _, _, _, _, _) = await PublishedChangesetAsync(host);
+
+        var token = await TokenAsync(host, cs, "before");
+        await Database.ExecuteAsync(host, TestDb.Either(
+            "UPDATE aronia.api_tokens SET details = jsonb_set(details, '{versions,schemaHash}', '\"sha256:older\"') WHERE kind = 'preview'",
+            "UPDATE api_tokens SET details = json_set(details, '$.versions.schemaHash', 'sha256:older') WHERE kind = 'preview'"));
+        (await host.Query.GetJson($"entries/{x}?site=docs", PreviewTests.With(token))).Problem(HttpStatusCode.Conflict, "conflict", "previewOutdated");
+    }
+
+    [Fact]
+    public async Task The_prune_job_removes_overlays_no_token_needs()
+    {
+        await using var host = await Hosts.StartAsync();
+        var scheduler = host.Services.GetRequiredService<Aronia.Jobs.JobScheduler>();
+        var (cs, _, _, _, _, _, _, _) = await PublishedChangesetAsync(host);
+        var count = () => Database.ScalarAsync(host, "SELECT count(*) FROM aronia.version_overlays");
+        async Task<int> PruneAsync()
+        {
+            var queued = (await host.Authoring.PostJson("jobs/previews.pruneOverlays/run")).Expect(HttpStatusCode.Accepted).Json;
+            await scheduler.RunPendingAsync(TestContext.Current.CancellationToken);
+            var run = (await host.Authoring.GetJson($"jobs/runs/{queued["id"]}")).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal("succeeded", (string?)run["state"]);
+            return (int)run["result"]!["overlays"]!;
+        }
+
+        var created = (await host.Authoring.PostJson("preview-tokens", new JsonObject
+        {
+            ["site"] = "docs", ["versions"] = new JsonObject { ["changeset"] = cs, ["side"] = "before" },
+        })).Expect(HttpStatusCode.Created).Json;
+        await TokenAsync(host, cs, "after");
+        Assert.Equal(2, await count());
+        Assert.Equal(0, await PruneAsync());
+
+        // Built for a model no longer applied: kept while a live token names it, removed once none does.
+        await Database.ExecuteAsync(host, "UPDATE aronia.version_overlays SET schema_hash = 'sha256:older'");
+        Assert.Equal(0, await PruneAsync());
+        (await host.Authoring.PostJson($"tokens/{created["token"]!["id"]}/revoke")).Expect(HttpStatusCode.OK);
+        Assert.Equal(1, await PruneAsync());
+        Assert.Equal(1, await count());
+
+        // None made for longer than the retention (seven days, more than a token lives).
+        host.Clock.Advance(TimeSpan.FromDays(8));
+        Assert.Equal(1, await PruneAsync());
+        Assert.Equal(0, await count());
     }
 }

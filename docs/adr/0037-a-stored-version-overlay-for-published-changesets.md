@@ -58,7 +58,7 @@ It overlays content, not addresses, and these are stated where the admin shows t
 - vector search leaves overlaid entries out (full-text search has them, from the documents);
 - if a replaced version isn't in the database (a sync, a restore), that part reads as published now.
 
-It is exact for a recent publish (while nothing else has published, after equals what is published and before equals a read taken
+It is exact for a recent publish of a changeset that moves or renames no page (while nothing else has published, after equals what is published and before equals a read taken
 just before the publish: `VersionOverlayTests` and the property in `QueryProperties`), and drifts slowly as the rest of the site changes.
 
 ## Considered options
