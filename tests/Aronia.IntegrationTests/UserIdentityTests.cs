@@ -3,8 +3,13 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.AspNetCore;
 using Aronia.Email;
+using Aronia.Identity;
 using Aronia.Mcp;
+using Aronia.Operations.Users;
+using Aronia.Storage;
+using Aronia.TestModel;
 using Aronia.Testing;
 using Aronia.TestStorage;
 
@@ -606,6 +611,107 @@ public sealed partial class RemoteMcpTests
         Assert.Equal(before, Mail(setup).Sent.Count);
         await scheduler.RunPendingAsync(Ct);
         Assert.Contains("/auth/recovery?token=", LastTo(setup, "ola@example.com").Text, StringComparison.Ordinal);
+    }
+
+
+    [Fact]
+    public async Task Handed_or_repeated_administrator_recovery_links_replace_queued_recovery_emails()
+    {
+        await using var setup = await StartAsync();
+        var host = setup.Host;
+        var scheduler = host.Services.GetRequiredService<Jobs.JobScheduler>();
+        await InviteAsync(setup, "ola@example.com", "Ola", "editor");
+        using (var laptop = new SignInBrowser())
+        {
+            await laptop.RegisterPasskeyAsync(LinkIn(LastTo(setup, "ola@example.com"), "invitation"), cancellationToken: Ct);
+        }
+
+        // An email recovery link is queued, then replaced by a handed recovery link before the job runs: no email goes out
+        // and the handed link is still the one that works.
+        var sent = Mail(setup).Sent.Count;
+        (await host.Authoring.PostJson("users/ola@example.com/recover")).Expect(HttpStatusCode.OK);
+        var handed = (await host.Authoring.PostConfirmed("users/ola@example.com/recover", new JsonObject { ["delivery"] = "link" })).Expect(HttpStatusCode.OK).Json;
+        await scheduler.RunPendingAsync(Ct);
+        Assert.Equal(sent, Mail(setup).Sent.Count);
+        using (var phone = new SignInBrowser())
+        {
+            await phone.RegisterPasskeyAsync(new Uri((string)handed["link"]!), cancellationToken: Ct);
+            await PasskeySignInAsync(setup, phone);
+        }
+
+        // Two recovery emails asked for before the job runs: the second replaces the first, so one email and one link go out.
+        var before = Mail(setup).Sent.Count;
+        (await host.Authoring.PostJson("users/ola@example.com/recover")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson("users/ola@example.com/recover")).Expect(HttpStatusCode.OK);
+        await scheduler.RunPendingAsync(Ct);
+        Assert.Equal(before + 1, Mail(setup).Sent.Count);
+        Assert.Contains("/auth/recovery?token=", LastTo(setup, "ola@example.com").Text, StringComparison.Ordinal);
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.user_links WHERE user_id = 'ola@example.com' AND kind = 'recovery' AND used_at IS NULL"));
+    }
+
+    [Fact]
+    public async Task Disabling_deleting_or_revoking_an_invitation_cancels_queued_account_emails()
+    {
+        await using var setup = await StartAsync();
+        var host = setup.Host;
+        var scheduler = host.Services.GetRequiredService<Jobs.JobScheduler>();
+        JsonObject Invite(string email) => new() { ["email"] = email, ["roles"] = new JsonArray("editor") };
+
+        // Disabling a user drops their queued invitations.
+        (await host.Authoring.PostJson("users", Invite("disabled@example.com"))).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson("users/disabled@example.com/disable")).Expect(HttpStatusCode.OK);
+        await scheduler.RunPendingAsync(Ct);
+        Assert.DoesNotContain(Mail(setup).Sent, m => m.To == "disabled@example.com");
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.recovery_requests WHERE user_id = 'disabled@example.com'"));
+
+        // Deleting a user drops theirs too.
+        (await host.Authoring.PostJson("users", Invite("deleted@example.com"))).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson("users/deleted@example.com/delete")).Expect(HttpStatusCode.OK);
+        await scheduler.RunPendingAsync(Ct);
+        Assert.DoesNotContain(Mail(setup).Sent, m => m.To == "deleted@example.com");
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.recovery_requests WHERE email = 'deleted@example.com' OR user_id = 'deleted@example.com'"));
+
+        // Revoking an invitation drops its queued email and leaves the user invited with no invitation pending.
+        (await host.Authoring.PostJson("users", Invite("revoked@example.com"))).Expect(HttpStatusCode.Created);
+        var revoked = (await host.Authoring.PostJson("users/revoked@example.com/invitation/revoke")).Expect(HttpStatusCode.OK).Json;
+        Assert.Null(revoked["invitationExpiresAt"]);
+        await scheduler.RunPendingAsync(Ct);
+        Assert.DoesNotContain(Mail(setup).Sent, m => m.To == "revoked@example.com");
+
+        // A new invitation replaces the queued one: one email goes out for the address.
+        var before = Mail(setup).Sent.Count(m => m.To == "again@example.com");
+        (await host.Authoring.PostJson("users", Invite("again@example.com"))).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson("users", Invite("again@example.com"))).Expect(HttpStatusCode.Created);
+        await scheduler.RunPendingAsync(Ct);
+        Assert.Equal(before + 1, Mail(setup).Sent.Count(m => m.To == "again@example.com"));
+    }
+
+    [Fact]
+    public async Task The_mail_job_locks_the_user_before_claiming_a_queued_email_so_an_operation_holding_the_user_cannot_deadlock()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "SQLite has one writer, so the job and the operation serialize before taking any rows.");
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddIdentity());
+        (await host.Authoring.PostJson("users", new JsonObject { ["email"] = "ola@example.com", ["roles"] = new JsonArray("editor") })).Expect(HttpStatusCode.Created);
+        var storage = host.Services.GetRequiredService<IStorage>();
+        // An operation's transaction locks the user's row, as disabling or inviting them does.
+        var operation = await storage.BeginAsync(Ct);
+        await operation.Identity.LockUserAsync("ola@example.com", Ct);
+        var scheduler = host.Services.GetRequiredService<Jobs.JobScheduler>();
+        var job = Task.Run(() => scheduler.RunPendingAsync(Ct), Ct);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (await Database.ScalarAsync(host,
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM users WHERE id = $1 FOR UPDATE%'") == 0)
+        {
+            Assert.True(DateTime.UtcNow < deadline, "the mail job waits for the user's row");
+            await Task.Delay(20, Ct);
+        }
+        // With the user's row held, the operation deletes the user's queued email: it must not wait on a row lock the job took first.
+        await operation.Identity.DeletePendingEmailsAsync("ola@example.com", UserAccounts.InvitationEmailKinds, Ct);
+        await operation.CommitAsync(Ct);
+        await job.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.recovery_requests"));
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.job_runs WHERE job = 'users.recovery' AND state = 'failed'"));
     }
 
     [Fact]

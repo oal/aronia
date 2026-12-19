@@ -334,9 +334,9 @@ public sealed partial class UserAccounts(
     internal async ValueTask<(DateTimeOffset Expires, string? Link)> SendRecoveryAsync(OperationContext ctx, UserRow user, bool handed, CancellationToken ct)
     {
         var lifetime = handed ? options.HandedLinkLifetime : options.RecoveryLifetime;
-        // An invited user's pending invitation goes: the recovery link replaces it.
+        // An invited user's pending invitation goes: the recovery link replaces it, and an earlier queued recovery email too.
         await ctx.Session.Identity.DeleteUnusedLinksAsync(user.Id, InvitationKind, ct).ConfigureAwait(false);
-        await ctx.Session.Identity.DeletePendingEmailsAsync(user.Id, InvitationEmailKinds, ct).ConfigureAwait(false);
+        await ctx.Session.Identity.DeletePendingEmailsAsync(user.Id, [.. InvitationEmailKinds, AdminRecoveryEmailKind], ct).ConfigureAwait(false);
         var expires = ctx.Now + lifetime;
         if (handed)
         {
@@ -432,11 +432,40 @@ public sealed partial class UserAccounts(
             await using (var session = await storage.BeginAsync(ct).ConfigureAwait(false))
             {
                 var store = session.Identity;
-                if (await store.TakeRecoveryRequestAsync(ct).ConfigureAwait(false) is not { } request)
+                if (await store.PeekRecoveryRequestAsync(ct).ConfigureAwait(false) is not { } candidate)
                 {
                     break;
                 }
-                if ((request.LocalDeveloper && !access.LocalDeveloperAllowed) || (request.ExpiresAt is { } due && due <= now))
+                var skip = (candidate.LocalDeveloper && !access.LocalDeveloperAllowed) || (candidate.ExpiresAt is { } due && due <= now);
+                UserRow? user = null;
+                if (!skip)
+                {
+                    // Lock the user's row first: an operation that changes a user locks their row before deleting the user's
+                    // queued emails, so claiming the queued row before locking the user would invert that order (ADR 0022).
+                    switch (candidate.Kind)
+                    {
+                        case InvitationEmailKind or InvitationProviderEmailKind or AdminRecoveryEmailKind:
+                            user = candidate.UserId is { } id ? await store.LockUserAsync(id, ct).ConfigureAwait(false) : null;
+                            break;
+                        default:
+                            var address = candidate.Email;
+                            user = candidate.RequestedAt + options.RecoveryLifetime <= now ? null : await store.LockUserAsync(address, ct).ConfigureAwait(false);
+                            if (user is null && candidate.RequestedAt + options.RecoveryLifetime > now && access.RolesOf(address).Count > 0)
+                            {
+                                user = new UserRow(address, address, null, now, null) { InvitedAt = now };
+                                await store.InsertUserAsync(user, ct).ConfigureAwait(false);
+                            }
+                            break;
+                    }
+                }
+                var request = await store.ClaimRecoveryRequestAsync(candidate.Id, ct).ConfigureAwait(false);
+                if (request is null)
+                {
+                    // Another worker claimed it between the peek and the claim.
+                    await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                    continue;
+                }
+                if (skip)
                 {
                     await session.CommitAsync(ct).ConfigureAwait(false);
                     skipped++;
@@ -448,7 +477,6 @@ public sealed partial class UserAccounts(
                 {
                     case InvitationEmailKind or InvitationProviderEmailKind:
                     {
-                        var user = request.UserId is { } id ? await store.LockUserAsync(id, ct).ConfigureAwait(false) : null;
                         if (user is null || user.DisabledAt is not null || user.LastSignInAt is not null)
                         {
                             break;
@@ -481,7 +509,6 @@ public sealed partial class UserAccounts(
                     }
                     case AdminRecoveryEmailKind:
                     {
-                        var user = request.UserId is { } id ? await store.LockUserAsync(id, ct).ConfigureAwait(false) : null;
                         if (user is null || user.DisabledAt is not null || request.ExpiresAt is not { } expires || !await MayRecoverAsync(store, user.Id, ct).ConfigureAwait(false))
                         {
                             break;
@@ -501,23 +528,16 @@ public sealed partial class UserAccounts(
                     }
                     default:
                     {
-                        var address = request.Email;
-                        var user = request.RequestedAt + options.RecoveryLifetime <= now ? null : await store.LockUserAsync(address, ct).ConfigureAwait(false);
-                        if (user is null && request.RequestedAt + options.RecoveryLifetime > now && access.RolesOf(address).Count > 0)
-                        {
-                            user = new UserRow(address, address, null, now, null) { InvitedAt = now };
-                            await store.InsertUserAsync(user, ct).ConfigureAwait(false);
-                        }
                         if (user is { DisabledAt: null } && sender is not null && await MayRecoverAsync(store, user.Id, ct).ConfigureAwait(false))
                         {
                             await store.DeleteUnusedLinksAsync(user.Id, RecoveryKind, ct).ConfigureAwait(false);
                             var secret = Secret();
                             var expires = now + options.RecoveryLifetime;
-                            await store.InsertLinkAsync(new UserLinkRow(Hash(secret), RecoveryKind, user.Id, address, now, expires, null, null), ct).ConfigureAwait(false);
+                            await store.InsertLinkAsync(new UserLinkRow(Hash(secret), RecoveryKind, user.Id, request.Email, now, expires, null, null), ct).ConfigureAwait(false);
                             recipient = user.Id;
                             // In the person's language (their preference, else English): the request doesn't say who asked.
-                            message = new EmailMessage(address, HostText.Format("Email.Recovery.Subject", user.Language, HostOf(baseUrl)),
-                                HostText.Format("Email.Recovery.Body", user.Language, HostOf(baseUrl), address, $"{baseUrl}/auth/recovery?token={secret}", HostText.DateTime(expires, user.Language)))
+                            message = new EmailMessage(request.Email, HostText.Format("Email.Recovery.Subject", user.Language, HostOf(baseUrl)),
+                                HostText.Format("Email.Recovery.Body", user.Language, HostOf(baseUrl), request.Email, $"{baseUrl}/auth/recovery?token={secret}", HostText.DateTime(expires, user.Language)))
                             {
                                 ToName = user.Name,
                                 Language = HostText.Culture(user.Language).Name,

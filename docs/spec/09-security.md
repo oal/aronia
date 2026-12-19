@@ -146,7 +146,7 @@ below). The principles below hold in both.
     does it remove the other passkeys and the password and revoke their tokens, connections and sessions. Either way a
     notice goes to the address, and `user.recovered` records which. An address with a role in `Aronia:Access:Grants`
     but no user yet gets a link too, which creates the user: that is how an installation's first administrator sets up
-    their passkey. With jobs off (`Aronia:Jobs:Enabled: false`, a restored copy) no recovery email goes out.
+    their passkey. With jobs off (`Aronia:Jobs:Enabled: false`, a restored copy) no queued account email goes out.
   - **Language** (M11-D, [13](13-admin.md#choosing-the-language)): the host's pages (sign-in, consent, the device
     sign-in, invitation, recovery, step-up, the done and error pages) and its emails are in English or Norwegian
     Bokmål, from .NET resources (`HostText`). A page is in the person's preference when it knows the person (a

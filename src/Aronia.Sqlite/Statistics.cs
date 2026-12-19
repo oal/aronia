@@ -59,6 +59,7 @@ internal static class Statistics
         ["reference_index_to"] = ("reference_index", "100000 20"),
         ["reference_index_to_page"] = ("reference_index", "45000 10 2 2 2 1 1 1"),
         ["reference_index_to_published"] = ("reference_index", "40000 10"),
+        ["recovery_requests_user_kind"] = ("recovery_requests", "100 10 1"),
         ["routes_anchor"] = ("routes", "100 50 25 5 1"),
         ["routes_anchor_entry"] = ("routes", "100 2"),
         ["routes_anchor_lookup"] = ("routes", "100 50 25 1"),

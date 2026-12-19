@@ -78,7 +78,7 @@ public sealed class IdentityTests
             await s.InsertSessionAsync(new UserSessionRow(Id, Kari, Hash("s"), "passkey", Now, Now, Now.AddDays(1), null), Ct);
             await s.SetSessionCeremonyAsync(Id, "state", Ct);
         }, async s => await s.TakeSessionCeremonyAsync(Id, Ct) == "state"),
-        ["recovery request"] = (s => s.InsertRecoveryRequestAsync(new RecoveryRequestRow(Id, Kari, "https://cms.example.com", Now), Ct), async s => await s.TakeRecoveryRequestAsync(Ct) is not null),
+        ["recovery request"] = (s => s.InsertRecoveryRequestAsync(new RecoveryRequestRow(Id, Kari, "https://cms.example.com", Now), Ct), async s => await s.PeekRecoveryRequestAsync(Ct) is { } request && await s.ClaimRecoveryRequestAsync(request.Id, Ct) is not null),
         ["client's place"] = (async s => await s.InsertClientAsync(new ClientRow("dcr_1", "dynamic", "An app", [], [], [], Now, null) { ExpiresAt = Now.AddDays(1) }, Ct), s => s.EvictUnusedClientAsync(Now, Ct)),
     };
 

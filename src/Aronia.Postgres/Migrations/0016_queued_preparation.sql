@@ -13,3 +13,4 @@ ALTER TABLE recovery_requests ADD COLUMN expires_at timestamptz;
 ALTER TABLE recovery_requests ADD COLUMN actor_name text;
 ALTER TABLE recovery_requests ADD COLUMN created_by jsonb;
 ALTER TABLE recovery_requests ADD COLUMN local_developer boolean NOT NULL DEFAULT false;
+CREATE INDEX recovery_requests_user_kind ON recovery_requests (user_id, kind);

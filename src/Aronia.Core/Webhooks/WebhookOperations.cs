@@ -449,13 +449,13 @@ internal sealed class TestWebhookPreparer(WebhookSender sender, Hosting.Environm
     public async ValueTask<object?> PrepareAsync(object input, PreparationContext context, CancellationToken cancellationToken)
     {
         var operation = (TestWebhook)input;
-        if (context.DryRun)
-        {
-            return null;
-        }
         if (environment is not null)
         {
             await environment.EnsureOutboundAsync("sending a test webhook", cancellationToken).ConfigureAwait(false);
+        }
+        if (context.DryRun)
+        {
+            return null;
         }
         WebhookRow webhook;
         await using (var read = await context.Storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))

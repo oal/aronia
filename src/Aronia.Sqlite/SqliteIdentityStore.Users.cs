@@ -248,18 +248,11 @@ internal sealed partial class SqliteIdentityStore
         LocalDeveloper = r.GetBoolean(11),
     };
 
-    public async ValueTask<RecoveryRequestRow?> TakeRecoveryRequestAsync(CancellationToken ct)
-    {
-        // The job asks every few seconds: an empty queue is seen without taking the right to write.
-        if ((await ListAsync("SELECT EXISTS (SELECT 1 FROM recovery_requests)", r => r.GetBoolean(0), ct).ConfigureAwait(false)) is [false])
-        {
-            return null;
-        }
-        return (await WriteListAsync($"""
-            DELETE FROM recovery_requests WHERE id = (SELECT id FROM recovery_requests ORDER BY requested_at, id LIMIT 1)
-            RETURNING {RequestColumns}
-            """, MapRequest, ct).ConfigureAwait(false)).FirstOrDefault();
-    }
+    public ValueTask<RecoveryRequestRow?> PeekRecoveryRequestAsync(CancellationToken ct) =>
+        SingleAsync($"SELECT {RequestColumns} FROM recovery_requests ORDER BY requested_at, id LIMIT 1", MapRequest, ct);
+
+    public async ValueTask<RecoveryRequestRow?> ClaimRecoveryRequestAsync(Guid id, CancellationToken ct) =>
+        (await WriteListAsync($"DELETE FROM recovery_requests WHERE id = $1 RETURNING {RequestColumns}", MapRequest, ct, Sql.Uuid(id)).ConfigureAwait(false)).FirstOrDefault();
 
     public ValueTask DeletePendingEmailsAsync(string userId, IReadOnlyCollection<string> kinds, CancellationToken ct) =>
         WriteAsync("DELETE FROM recovery_requests WHERE user_id = $1 AND kind IN (SELECT value FROM json_each($2))", ct, Sql.Text(userId), Sql.TextArray(kinds));

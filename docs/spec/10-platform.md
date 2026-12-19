@@ -158,7 +158,8 @@ As built (M6-A):
   `webhooks.update` with `enabled: true` turns it on again and resets the count. The first 2 KB of
   each response and the error are kept on the delivery for 30 days. `webhooks.test` posts a signed `webhook.test`
   message before its transaction opens, waits no lock or connection on the receiver, and records the delivery after
-  with the receiver's answer; `webhooks.redeliver` queues a delivery again, dead ones too.
+  with the receiver's answer (a concurrent revoke or deletion can't retract a request already going out; recording it
+  still needs the operation's checks); `webhooks.redeliver` queues a delivery again, dead ones too.
 - **SSRF guards.** `SafeHttp`'s connect callback resolves the host and connects only to an address it checked:
   private, loopback, link-local, CGNAT, multicast, documentation and reserved ranges (IPv4, IPv6, mapped and NAT64)
   are refused, redirects are never followed, no proxy is used, and response reads are capped. A webhook URL must be

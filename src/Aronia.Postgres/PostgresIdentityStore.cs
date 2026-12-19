@@ -645,11 +645,11 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
         LocalDeveloper = r.GetBoolean(11),
     };
 
-    public ValueTask<RecoveryRequestRow?> TakeRecoveryRequestAsync(CancellationToken ct) =>
-        SingleAsync($"""
-            DELETE FROM recovery_requests WHERE id = (SELECT id FROM recovery_requests ORDER BY requested_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-            RETURNING {RequestColumns}
-            """, MapRequest, ct);
+    public ValueTask<RecoveryRequestRow?> PeekRecoveryRequestAsync(CancellationToken ct) =>
+        SingleAsync($"SELECT {RequestColumns} FROM recovery_requests ORDER BY requested_at, id LIMIT 1", MapRequest, ct);
+
+    public ValueTask<RecoveryRequestRow?> ClaimRecoveryRequestAsync(Guid id, CancellationToken ct) =>
+        SingleAsync($"DELETE FROM recovery_requests WHERE id = $1 RETURNING {RequestColumns}", MapRequest, ct, Sql.Uuid(id));
 
     public async ValueTask DeletePendingEmailsAsync(string userId, IReadOnlyCollection<string> kinds, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM recovery_requests WHERE user_id = $1 AND kind = ANY($2)", ct, Sql.Text(userId), Sql.TextArray(kinds)).ConfigureAwait(false);

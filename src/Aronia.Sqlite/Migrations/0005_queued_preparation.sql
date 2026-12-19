@@ -13,3 +13,4 @@ ALTER TABLE recovery_requests ADD COLUMN expires_at TEXT;
 ALTER TABLE recovery_requests ADD COLUMN actor_name TEXT;
 ALTER TABLE recovery_requests ADD COLUMN created_by TEXT;
 ALTER TABLE recovery_requests ADD COLUMN local_developer INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX recovery_requests_user_kind ON recovery_requests (user_id, kind);

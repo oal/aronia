@@ -425,8 +425,11 @@ public interface IIdentityStore
     /// <summary>Queues an account email (the <c>users.recovery</c> job handles it outside the request or operation).</summary>
     ValueTask InsertRecoveryRequestAsync(RecoveryRequestRow row, CancellationToken ct);
 
-    /// <summary>Takes the oldest queued account email (removed; <c>SKIP LOCKED</c>, so workers never take the same one), or null.</summary>
-    ValueTask<RecoveryRequestRow?> TakeRecoveryRequestAsync(CancellationToken ct);
+    /// <summary>The oldest queued account email, read without locking it (null when the queue is empty).</summary>
+    ValueTask<RecoveryRequestRow?> PeekRecoveryRequestAsync(CancellationToken ct);
+
+    /// <summary>Claims (removes) a peeked queued account email by its id; null when another worker claimed it meanwhile.</summary>
+    ValueTask<RecoveryRequestRow?> ClaimRecoveryRequestAsync(Guid id, CancellationToken ct);
 
     /// <summary>Removes a user's queued emails of these kinds (a new invitation or recovery link replaces the old one).</summary>
     ValueTask DeletePendingEmailsAsync(string userId, IReadOnlyCollection<string> kinds, CancellationToken ct);
