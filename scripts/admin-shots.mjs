@@ -5927,32 +5927,37 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   if ((await body.locator(".block-same > summary").count()) === 0) fail("the unchanged paragraphs aren't collapsed");
   if ((await body.locator(".block-added").count()) !== 4) fail(`the four inserted paragraphs aren't marked added: ${await body.locator(".block-added").count()}`);
   ok(`the body's edit is diffed inline ("slowly" inserted), unchanged paragraphs collapsed (${await body.locator(".block-same > summary").first().textContent()}), the inserted ones added whole`);
-  const pictures = e.page.locator('[data-testid="page-pictures"]');
+  // The article's card (the author's comes first in the changeset's order; it has no page of its own, so it shows the page that
+  // shows it, the article's).
+  const card = e.page.locator(`li[data-entry="${article}"]`);
+  const pictures = card.locator('[data-testid="page-pictures"]');
   await pictures.first().waitFor({ timeout: 20_000 }).catch(() => fail("no page pictures on the changeset's page"));
   await pictures.first().scrollIntoViewIfNeeded();
   await e.page.locator('[data-testid="page-pictures"][data-live="true"]').first().waitFor({ timeout: 20_000 }).catch(() => fail("no live page pictures on the changeset's page"));
   const live = await e.page.locator('[data-testid="page-pictures"][data-live="true"]').count();
   if (live < 1 || live > 3) fail(`${live} pairs of pictures are live`);
   for (const side of ["before", "after"]) {
-    const frame = e.page.getByTestId(`page-picture-${side}`).first();
+    const frame = card.getByTestId(`page-picture-${side}`).first();
     await frame.waitFor({ timeout: 20_000 }).catch(() => fail(`no ${side} picture`));
     const u = new URL(await frame.getAttribute("src"));
     if (!/(^#|&)static=1(&|$)/.test(u.hash)) fail(`the ${side} picture isn't static: ${u}`);
     if (!new RegExp(`slot=[A-Za-z0-9]{12}${side === "before" ? "b" : "a"}(&|$)`).test(u.hash)) fail(`the ${side} picture's slot: ${u.hash}`);
   }
-  const pictureHeading = (side) => e.page.frameLocator(`[data-testid="page-picture-${side}"]`).first().locator("h1").first().textContent({ timeout: 2_000 }).then(heading).catch(() => "");
+  const pictureHeading = (side) => card.frameLocator(`[data-testid="page-picture-${side}"]`).first().locator("h1").first().textContent({ timeout: 2_000 }).then(heading).catch(() => "");
   await until("the After picture doesn't show the changeset's heading", async () => (await pictureHeading("after")).endsWith("(compared)"));
   await until("the Before picture doesn't show the published heading", async () => {
     const h = await pictureHeading("before");
     return h.length > 0 && !h.endsWith("(compared)");
   });
+  const shownOn = (await e.page.locator(`li[data-entry="${author}"] [data-testid="pictures-shown-on"]`).textContent({ timeout: 20_000 }).catch(() => null))?.trim();
+  if (!shownOn?.startsWith("Shown on: ")) fail(`the author's card doesn't name the page that shows it: ${shownOn}`);
   await e.page.waitForTimeout(1500);
   if (streams.length > 0) fail(`the pictures opened the preview stream: ${streams.join(", ")}`);
   await shoot(e.page, "m24c-changeset-pictures-en-light-desktop");
   await check(e.page, e.errors, "the changeset's page with pictures and the inline diff (en, light)");
   await pictures.first().getByRole("link").click();
   await e.page.waitForURL((url) => url.pathname.endsWith(`/admin/changesets/${cs}/compare`) && url.searchParams.get("entry") === article, { timeout: 15_000 }).catch(() => fail(`the pictures don't open the compare route at the article: ${e.page.url()}`));
-  ok(`the changeset's page shows ${live} live pair(s) of static pictures (Before published, After the changeset's), no stream opened; a pair opens the compare route at its entry`);
+  ok(`the changeset's page shows ${live} live pair(s) of static pictures (Before published, After the changeset's), no stream opened; a pair opens the compare route at its entry; the author is pictured on the page that shows it ("${shownOn}")`);
   await e.context.close();
 
   await asDev("POST", `changesets/${cs}/abandon`, {});
