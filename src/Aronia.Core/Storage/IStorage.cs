@@ -525,8 +525,14 @@ public interface IContentStore
     /// <summary>An entry's canonical and fallback routes.</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetEntryRoutesAsync(Guid entryId, CancellationToken cancellationToken);
 
-    /// <summary>An entry's route history: the redirects its old paths left (full paths), newest first.</summary>
+    /// <summary>An entry's route history: the redirects its old paths left (full paths), newest first (by when, then by id: ids are time-ordered).</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetRouteHistoryAsync(Guid entryId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The entries' publication events (<c>entry.published</c>, <c>entry.unpublished</c>, <c>entry.deleted</c>, <c>entry.restored</c>) in log
+    /// order (events_entry): what was live when, without a tie between two publishes at the same instant (M24-B).
+    /// </summary>
+    ValueTask<IReadOnlyList<PublicationEventRow>> GetPublicationEventsAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
 
     /// <summary>
     /// Writes a version overlay (M24-B, ADR 0037): its row, then its documents and routes in place of any it had. Its row is written

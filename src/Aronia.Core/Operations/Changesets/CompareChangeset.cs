@@ -111,6 +111,10 @@ internal sealed class CompareChangesetHandler : IOperationHandler<CompareChanges
         var parentIds = mine.SelectMany(v => v.ParentVersionIds).Distinct().ToList();
         var parents = parentIds.Count == 0 ? new Dictionary<Guid, VersionRow>()
             : (await ctx.Content.GetVersionsAsync(parentIds, ct).ConfigureAwait(false)).ToDictionary(v => v.Id);
+        // Each part's live version on both sides, from the publication events in log order (the versions by time for an entry without them).
+        var sides = published ? await PublicationHistory.SidesAsync(ctx, changeset.Id, page, ct).ConfigureAwait(false) : [];
+        var sideIds = sides.Values.SelectMany(s => s.Before.Values).Distinct().ToList();
+        var present = sideIds.Count == 0 ? [] : (await ctx.Content.GetVersionsAsync(sideIds, ct).ConfigureAwait(false)).Select(v => v.Id).ToHashSet();
         var entries = new List<ComparedEntry>();
         foreach (var id in page)
         {
@@ -149,7 +153,27 @@ internal sealed class CompareChangesetHandler : IOperationHandler<CompareChanges
                     var current = part.Part.PublishedVersionId;
                     var unpublished = own.Any(c => c.Kind == ChangeKinds.Unpublish && (c.Locale == part.Locale || c.Locale is null)) || own.Any(c => c.Kind == ChangeKinds.Delete);
                     Guid? before;
-                    if (version is not null)
+                    if (sides.TryGetValue(id, out var side))
+                    {
+                        var key = PublicationHistory.Key(part);
+                        Guid? then = side.Before.TryGetValue(key, out var b) ? b : null;
+                        Guid? now = side.After.TryGetValue(key, out var a) ? a : null;
+                        if (version is null && !unpublished)
+                        {
+                            continue;
+                        }
+                        // A replaced version that isn't in this database (a sync, a restore) is missing: the before side reads it as published now.
+                        var gone = then is { } t && !present.Contains(t);
+                        missing |= gone;
+                        parts.Add(new ComparedPart(part.IsInvariant ? null : part.Locale, gone ? null : then, now, current));
+                        continue;
+                    }
+                    if (version is not null && own.Any(c => c.Kind == ChangeKinds.Restore))
+                    {
+                        // A restored entry was deleted before it: nothing was live to replace.
+                        before = null;
+                    }
+                    else if (version is not null)
                     {
                         before = version.ParentVersionIds.Select(p => parents.GetValueOrDefault(p)).FirstOrDefault(p => p is { Kind: VersionRow.Published })?.Id
                             ?? (await ctx.Content.GetVersionAsOfAsync(id, part.Locale, publishedAt.AddTicks(-1), ct).ConfigureAwait(false))?.Id;
@@ -157,7 +181,8 @@ internal sealed class CompareChangesetHandler : IOperationHandler<CompareChanges
                     }
                     else if (unpublished)
                     {
-                        before = (await ctx.Content.GetVersionAsOfAsync(id, part.Locale, publishedAt.AddTicks(-1), ct).ConfigureAwait(false))?.Id;
+                        // It published no version of the part, so the one live when it published is the one it took down.
+                        before = (await ctx.Content.GetVersionAsOfAsync(id, part.Locale, publishedAt, ct).ConfigureAwait(false))?.Id;
                     }
                     else
                     {

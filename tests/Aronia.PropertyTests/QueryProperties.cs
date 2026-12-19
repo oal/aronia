@@ -467,12 +467,35 @@ public sealed class QueryProperties
             {
                 await api.SendAsync(HttpMethod.Post, $"entries/{id}/publish", null, HttpStatusCode.OK);
             }
-            foreach (var changeset in changesets)
-            {
-                await api.SendAsync(HttpMethod.Post, $"changesets/{changeset}/publish", null, HttpStatusCode.OK);
-            }
+            await api.SendAsync(HttpMethod.Post, $"changesets/{changesets[0]}/publish", null, HttpStatusCode.OK);
+            // The site as it was just before the upper changeset published: what its version overlay's before side reads.
+            var beforeUpper = await ReadSiteAsync(api, null);
+            await ReadLocalizedAsync(api, localized, null, beforeUpper);
+            await api.SendAsync(HttpMethod.Post, $"changesets/{changesets[1]}/publish", null, HttpStatusCode.OK);
             var published = await ReadSiteAsync(api, null);
             await ReadLocalizedAsync(api, localized, null, published);
+
+            // A version overlay (M24-B, ADR 0037) of the changeset published last: its after side reads as published, and its
+            // before side as the site did before it published, while nothing has published since. Pages answer at today's
+            // paths on both sides, so the before side is exact only when the changeset renamed no page.
+            foreach (var side in new[] { "after", "before" })
+            {
+                if (side == "before" && program.Changes.Any(c => c is SetField { Layer: 2, Field: "slug" }))
+                {
+                    continue;
+                }
+                var versions = new JsonObject { ["changeset"] = changesets[1], ["side"] = side };
+                var mainToken = (string)(await api.SendAsync(HttpMethod.Post, "preview-tokens", new JsonObject { ["site"] = "main", ["versions"] = versions.DeepClone() }, HttpStatusCode.Created))["secret"]!;
+                var overlaid = await ReadSiteAsync(api, mainToken);
+                var localizedToken = (string)(await api.SendAsync(HttpMethod.Post, "preview-tokens", new JsonObject { ["site"] = localized, ["versions"] = versions.DeepClone() }, HttpStatusCode.Created))["secret"]!;
+                await ReadLocalizedAsync(api, localized, localizedToken, overlaid);
+                var expected = side == "after" ? published : beforeUpper;
+                Assert.True(overlaid.Count == expected.Count, $"{side}: reads differ: {string.Join(", ", overlaid.Keys.Except(expected.Keys))} | {string.Join(", ", expected.Keys.Except(overlaid.Keys))}");
+                foreach (var (name, value) in overlaid)
+                {
+                    Assert.True(JsonNode.DeepEquals(value, expected[name]), $"{side} {name}:\noverlay  {value?.ToJsonString()}\nexpected {expected[name]?.ToJsonString()}");
+                }
+            }
             if (hosts)
             {
                 // Not only the same: on nb's host, the en-only page is nb's fallback route, and so are the breadcrumbs.

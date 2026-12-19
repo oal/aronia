@@ -13,8 +13,8 @@ namespace Aronia.Operations.Entries;
 /// Builds and stores a version overlay (M24-B, ADR 0037): for a published changeset, a side and a site, the documents, routes and
 /// tree places of the changeset's entries at the versions of that side, over what is published now. After: the versions it
 /// published. Before: the versions those replaced (each published version's parent of kind <c>published</c>, else the part's
-/// version as of just before the publish), none for a part it created. Parts it didn't publish read as they were at its publish
-/// (after) or just before it (before); an entry it deleted or took down has no document after it.
+/// version as of just before the publish), none for a part it created. Parts it didn't publish read as they were at its publish on
+/// both sides; an entry it deleted or took down has no document after it.
 /// <para>
 /// It overlays content, not addresses: every overlaid page keeps today's path on both sides (a page with none today, one the
 /// changeset took down, the newest path of its route history), and tree pages keep their published places (a page with no
@@ -64,8 +64,15 @@ internal static class VersionOverlayBuilder
         var today = (await ctx.Content.GetCanonicalRoutesAsync(ids, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
         var visibilities = await ctx.Content.GetEffectiveVisibilitiesAsync(ids, ct).ConfigureAwait(false);
         var placements = (await ctx.Content.GetPlacementsAsync(ids, ct).ConfigureAwait(false)).Where(p => p.SiteId == site.Id).ToDictionary(p => p.EntryId);
-        // Parts it didn't publish read as they were just before its publish (before) or once it had published (after).
-        var at = after ? publishedAt : publishedAt.AddTicks(-1);
+        // Each part's live version on this side, from the publication events in log order; the versions by time only for an entry the log
+        // has no events of this changeset for.
+        var sides = await PublicationHistory.SidesAsync(ctx, changesetId, ids, ct).ConfigureAwait(false);
+        var sideIds = sides.Values.SelectMany(s => (after ? s.After : s.Before).Values).Distinct().ToList();
+        var sideVersions = sideIds.Count == 0 ? new Dictionary<Guid, VersionRow>()
+            : (await ctx.Content.GetVersionsAsync(sideIds, ct).ConfigureAwait(false)).ToDictionary(v => v.Id);
+        // Parts it didn't publish read as they were when it published, on both sides (it didn't change them; a version published at
+        // the same instant before it counts). A version it replaced is found by its parents, else as of just before.
+        var before = publishedAt.AddTicks(-1);
         var documents = new List<StoredOverlayDocument>();
         var routes = new List<OverlayRoute>();
         foreach (var id in ids)
@@ -93,9 +100,24 @@ internal static class VersionOverlayBuilder
             {
                 continue;
             }
+            // An entry it restored was deleted before it: nothing of it was live then.
+            var restored = own.Any(c => c.Kind == ChangeKinds.Restore);
+            var logged = sides.TryGetValue(id, out var side);
             foreach (var part in loaded.AllParts.ToList())
             {
                 var mine = published.FirstOrDefault(v => v.EntryId == id && v.Locale == part.Locale);
+                if (logged)
+                {
+                    VersionRow? then = null;
+                    if ((after ? side.After : side.Before).TryGetValue(PublicationHistory.Key(part), out var thenId) && !sideVersions.TryGetValue(thenId, out then))
+                    {
+                        // The version isn't in this database (a sync, a restore): the part reads as published now.
+                        continue;
+                    }
+                    loaded = WithVersion(ctx, loaded, part, then);
+                    continue;
+                }
+                var downHere = own.Any(c => c.Kind == ChangeKinds.Delete || (c.Kind == ChangeKinds.Unpublish && (c.Locale is null || c.Locale == part.Locale)));
                 VersionRow? version;
                 if (mine is not null && after)
                 {
@@ -103,29 +125,36 @@ internal static class VersionOverlayBuilder
                 }
                 else if (mine is not null)
                 {
-                    version = mine.ParentVersionIds.Select(p => parents.GetValueOrDefault(p)).FirstOrDefault(p => p is { Kind: VersionRow.Published })
-                        ?? await ctx.Content.GetVersionAsOfAsync(id, part.Locale, at, ct).ConfigureAwait(false);
-                    if (version is null && mine.ParentVersionIds.Any(p => !parents.ContainsKey(p)))
+                    version = restored ? null
+                        : mine.ParentVersionIds.Select(p => parents.GetValueOrDefault(p)).FirstOrDefault(p => p is { Kind: VersionRow.Published })
+                        ?? await ctx.Content.GetVersionAsOfAsync(id, part.Locale, before, ct).ConfigureAwait(false);
+                    if (version is null && !restored && mine.ParentVersionIds.Any(p => !parents.ContainsKey(p)))
                     {
                         // The version it replaced isn't in this database (a sync, a restore): the part reads as published now.
                         continue;
                     }
                 }
-                else if (after && own.Any(c => c.Kind == ChangeKinds.Unpublish && c.Locale == part.Locale))
+                else if (downHere)
                 {
+                    // It took the part down: live until then (the version live when it published), gone after.
+                    version = after ? null : await ctx.Content.GetVersionAsOfAsync(id, part.Locale, publishedAt, ct).ConfigureAwait(false);
+                }
+                else if (restored || part.Published is null)
+                {
+                    // Not live now and not taken down by it: not live then either (as far as this database tells; a part taken down
+                    // since reads as down on both sides).
                     version = null;
+                }
+                else if (part.Published.CreatedAt <= publishedAt)
+                {
+                    version = part.Published;
                 }
                 else
                 {
-                    version = await ctx.Content.GetVersionAsOfAsync(id, part.Locale, at, ct).ConfigureAwait(false);
+                    // Published again since: the version live when it published.
+                    version = await ctx.Content.GetVersionAsOfAsync(id, part.Locale, publishedAt, ct).ConfigureAwait(false);
                 }
-                version = version is null ? null : version with { Data = ctx.Schema.History.DropStale(loaded.Type, version.Data, version.SchemaHash) };
-                loaded = loaded.WithPart(part with
-                {
-                    Draft = null,
-                    Published = version,
-                    Part = part.Part with { PublishedAt = version?.CreatedAt, PublishedVersionId = version?.Id },
-                });
+                loaded = WithVersion(ctx, loaded, part, version);
             }
             var live = Publishing.LiveKeys(ctx.Schema, loaded).Where(k => k.SiteId is null || k.SiteId == site.Id).ToList();
             var paths = today[id].Where(r => r.SiteId == site.Id).ToList();
@@ -159,6 +188,18 @@ internal static class VersionOverlayBuilder
             Tombstones(documents, routes, site, input.Entry, keys.Where(k => !live.Contains(k)));
         }
         return (documents, routes);
+    }
+
+    /// <summary>The entry with the part at <paramref name="version"/> (null: not live), its values read through the model's key history.</summary>
+    private static LoadedEntry WithVersion(OperationContext ctx, LoadedEntry loaded, PartState part, VersionRow? version)
+    {
+        version = version is null ? null : version with { Data = ctx.Schema.History.DropStale(loaded.Type, version.Data, version.SchemaHash) };
+        return loaded.WithPart(part with
+        {
+            Draft = null,
+            Published = version,
+            Part = part.Part with { PublishedAt = version?.CreatedAt, PublishedVersionId = version?.Id },
+        });
     }
 
     /// <summary>Hides the published documents (and a page's routes) of an entry's keys on this side.</summary>

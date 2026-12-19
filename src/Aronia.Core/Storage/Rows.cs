@@ -630,6 +630,9 @@ public sealed record LeaseHolder(Operations.ActorRef Actor, bool Agent);
 /// schema hash its documents were projected with, under the layer id derived from those four; when it was built and when a
 /// preview token was last made for it.
 /// </summary>
+/// <summary>An entry's publication event (M24-B): its position in the log, type, changeset and payload.</summary>
+public sealed record PublicationEventRow(Guid EntryId, long Position, string Type, Guid? ChangesetId, JsonObject Payload);
+
 public sealed record VersionOverlayRow(Guid LayerId, Guid ChangesetId, string Side, string SiteId, string SchemaHash, DateTimeOffset BuiltAt, DateTimeOffset LastUsedAt);
 
 /// <summary>A version overlay's document, and for a tree page the sort key of its place.</summary>
