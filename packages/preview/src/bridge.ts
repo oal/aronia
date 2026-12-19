@@ -29,13 +29,16 @@ import type { PreviewSession } from "./server.js";
 import { claimPreviewSlot, installSlotTransport, readSlotState, reloadPreview, withoutSlotParam } from "./slot.js";
 import {
   GESTURE_MS,
-  MAX_ANCHORS,
   REFERENCE_LINE,
+  REVEAL_LINE,
   SETTLE_MS,
+  anchorsAt,
   fingerprint,
+  lineTarget,
   readOutline,
   readScrollTo,
   type OutlineMessage,
+  type PlacedRegion,
   type ScrollAnchor,
   type ScrollMessage,
   type ScrollToMessage,
@@ -977,33 +980,43 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     const print = fingerprint(text);
     return print.length > 0 ? print : null;
   };
+  /** The regions of an outlined entry, in the page's order: at its changed paths (inside them, else the closest around each). */
+  const outlinedRegions = (want: { entry: string; paths?: string[] }, regions: readonly Placed[]): Placed[] => {
+    const mine = regions.filter((r) => r.entry === want.entry);
+    const matched =
+      want.paths === undefined
+        ? mine
+        : want.paths.flatMap((path) => {
+            const inside = mine.filter((r) => pathWithin(r.path, path));
+            if (inside.length > 0) return inside;
+            const around = mine.filter((r) => pathWithin(path, r.path));
+            const longest = Math.max(0, ...around.map((r) => r.path.length));
+            return around.filter((r) => r.path.length === longest);
+          });
+    // One region per element that no other outlined region of the entry holds, in the page's order.
+    const chosen = new Set(matched.map((r) => r.element));
+    const seen = new Set<Element | MarkRegion>();
+    return regions.filter((r) => {
+      if (!matched.includes(r) || seen.has(r.region)) return false;
+      seen.add(r.region);
+      for (let up = r.element.parentElement; up !== null; up = up.parentElement) if (chosen.has(up)) return false;
+      return true;
+    });
+  };
   const drawOutlines = () => {
     for (const box of [...layer.querySelectorAll(".aronia-compare-outline,.aronia-compare-label")]) box.remove();
     if (outline === null || outline.entries.length === 0) return;
     const regions = allRegions();
     for (const want of outline.entries) {
-      const mine = regions.filter((r) => r.entry === want.entry);
-      // The changed paths' regions (inside them), else the closest region around each, as a highlight finds them.
-      const matched =
-        want.paths === undefined
-          ? mine
-          : want.paths.flatMap((path) => {
-              const inside = mine.filter((r) => pathWithin(r.path, path));
-              if (inside.length > 0) return inside;
-              const around = mine.filter((r) => pathWithin(path, r.path));
-              const longest = Math.max(0, ...around.map((r) => r.path.length));
-              return around.filter((r) => r.path.length === longest);
-            });
-      // One box per region that no other outlined region of the entry holds.
-      const chosen = new Set(matched.map((r) => r.element));
-      const outer = [...new Set(matched)].filter((r) => {
-        for (let up = r.element.parentElement; up !== null; up = up.parentElement) if (chosen.has(up)) return false;
-        return true;
-      });
       let first: DOMRect[] | null = null;
-      for (const r of outer) {
+      // A region found twice (an attribute and the mark in its own text, two changed paths of one component) is drawn once.
+      const drawn = new Set<string>();
+      for (const r of outlinedRegions(want, regions)) {
         const rects = (isMark(r.region) ? marks.boxes(r.region) : [r.region.getBoundingClientRect()]).filter((x) => x.width > 0 && x.height > 0);
         if (rects.length === 0) continue;
+        const key = rects.map((x) => `${Math.round(x.left)},${Math.round(x.top)},${Math.round(x.width)},${Math.round(x.height)}`).join(";");
+        if (drawn.has(key)) continue;
+        drawn.add(key);
         const box = doc.createElement("div");
         box.className = "aronia-compare-outline";
         box.setAttribute("data-style", outline.style);
@@ -1014,43 +1027,40 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       }
       const text = outline.labels[want.entry];
       if (first !== null && text !== undefined && text.length > 0) {
-        // One label per entry, on its first region's top edge.
+        // One label per entry, above its first region's right end (clear of the text a region usually starts with, as a
+        // name above a bio), inside it only where there is no room above (the page's top edge).
         const label = doc.createElement("div");
         label.className = "aronia-compare-label";
         label.setAttribute("data-style", outline.style);
+        label.setAttribute("data-entry", want.entry);
         label.textContent = text;
         layer.appendChild(label);
-        label.style.left = `${Math.min(...first.map((x) => x.left)) + win.scrollX}px`;
-        label.style.top = `${Math.max(0, Math.min(...first.map((x) => x.top)) + win.scrollY - label.offsetHeight - 6)}px`;
+        const top = Math.min(...first.map((x) => x.top)) + win.scrollY;
+        const right = Math.max(...first.map((x) => x.right)) + win.scrollX;
+        const left = Math.min(...first.map((x) => x.left)) + win.scrollX;
+        const above = top - label.offsetHeight - 6;
+        label.toggleAttribute("data-inside", above < 0);
+        label.style.left = `${Math.max(left, right - label.offsetWidth)}px`;
+        label.style.top = `${above < 0 ? top + 4 : above}px`;
       }
     }
   };
   const line = () => win.innerHeight * REFERENCE_LINE;
   const scrollRange = () => Math.max(1, root.scrollHeight - win.innerHeight);
-  /** Where the page is: the regions at and nearest the reference line, leaves before containers. */
-  const position = (): { anchors: ScrollAnchor[]; ratio: number } => {
-    const at = line();
+  /** Every region on the page as anchors measure it: the viewport's coordinates, with its text's fingerprint. */
+  const placed = (): PlacedRegion[] => {
     const regions = allRegions();
     const held = holders(regions);
-    const rows = regions.flatMap((r) => {
+    return regions.flatMap((r) => {
       const rect = rectOf(r.region);
-      return rect ? [{ r, rect }] : [];
+      return rect ? [{ entry: r.entry, path: r.path, occurrence: r.occurrence, text: textOf(r, held), top: rect.y, height: rect.height }] : [];
     });
-    const distance = (rect: RegionRect) => (rect.y <= at && rect.y + rect.height > at ? 0 : Math.min(Math.abs(rect.y - at), Math.abs(rect.y + rect.height - at)));
-    const across = rows.filter((x) => distance(x.rect) === 0);
-    const leaves = across.filter((x) => !held.has(x.r.element)).sort((a, b) => a.rect.height - b.rect.height);
-    const near = rows.filter((x) => distance(x.rect) > 0 && !held.has(x.r.element)).sort((a, b) => distance(a.rect) - distance(b.rect));
-    const containers = across.filter((x) => held.has(x.r.element)).sort((a, b) => a.rect.height - b.rect.height);
-    const picked = [...leaves.slice(0, 3), ...near.slice(0, 6), ...containers.slice(0, 2)].slice(0, MAX_ANCHORS);
-    const anchors = picked.map(({ r, rect }) => ({
-      entry: r.entry,
-      path: r.path,
-      occurrence: r.occurrence,
-      text: textOf(r, held),
-      offset: Math.min(1, Math.max(0, (at - rect.y) / Math.max(1, rect.height))),
-    }));
-    return { anchors, ratio: Math.min(1, Math.max(0, win.scrollY / scrollRange())) };
   };
+  /** Where the page is: every region near the reference line, with the pixels from its top to the line, and how far down it is. */
+  const position = (): { anchors: ScrollAnchor[]; ratio: number } => ({
+    anchors: anchorsAt(placed(), line()),
+    ratio: Math.min(1, Math.max(0, win.scrollY / scrollRange())),
+  });
   // The person's own gestures in this frame: only scrolling shortly after one is theirs (a scroll the admin asked for isn't).
   let gestureAt = Number.NEGATIVE_INFINITY;
   const onGesture = () => {
@@ -1072,28 +1082,28 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       win.parent.postMessage(message, adminOrigin!);
     });
   };
-  /** Scrolls so the reference line is where an anchor says (the same address and text, then the same address and occurrence), else to the ratio. */
-  const scrollToPosition = (target: { anchors: readonly ScrollAnchor[]; ratio: number }) => {
-    const regions = allRegions();
-    const held = holders(regions);
-    const passes: ((r: Placed, a: ScrollAnchor) => boolean)[] = [
-      (r, a) => a.text !== null && r.entry === a.entry && r.path === a.path && textOf(r, held) === a.text,
-      (r, a) => r.entry === a.entry && r.path === a.path && r.occurrence === a.occurrence,
-    ];
+  /**
+   * Scrolls so the reference line is where the other frame's is, by the anchors both pages share (`lineTarget`), else to
+   * the ratio. With an entry, its first outlined region (else its first region) comes into view instead, near the top; a
+   * page without one stays where it is.
+   */
+  const scrollToPosition = (target: ScrollToMessage) => {
     let top: number | null = null;
-    found: for (const pass of passes) {
-      for (const a of target.anchors) {
-        // Of several with the same text, the one at the nearest occurrence.
-        const hits = regions.filter((r) => pass(r, a)).sort((x, y) => Math.abs(x.occurrence - a.occurrence) - Math.abs(y.occurrence - a.occurrence));
-        for (const hit of hits) {
-          const rect = rectOf(hit.region);
-          if (rect === null) continue;
-          top = win.scrollY + rect.y + a.offset * rect.height - line();
-          break found;
-        }
+    if (target.entry !== undefined) {
+      const regions = allRegions();
+      const want = outline?.entries.find((e) => e.entry === target.entry);
+      const found = [...(want ? outlinedRegions(want, regions) : []), ...regions.filter((r) => r.entry === target.entry)];
+      for (const r of found) {
+        const rect = rectOf(r.region);
+        if (rect === null) continue;
+        top = win.scrollY + rect.y - win.innerHeight * REVEAL_LINE;
+        break;
       }
+      if (top === null) return;
+    } else {
+      const shift = lineTarget(target.anchors, placed(), line());
+      top = shift === null ? target.ratio * scrollRange() : win.scrollY + shift;
     }
-    top ??= target.ratio * scrollRange();
     const next = Math.max(0, Math.min(Math.round(top), root.scrollHeight - win.innerHeight));
     // At once, never smoothly (a site's `scroll-behavior: smooth` included), and no gesture of the person's in this frame.
     gestureAt = Number.NEGATIVE_INFINITY;

@@ -41,19 +41,25 @@ describe("the channel (M24)", () => {
     expect(sent).toEqual([]);
   });
 
-  it("scrolls a frame to where the other is, the ratio and offsets kept in 0..1", () => {
+  it("scrolls a frame to where the other is (the ratio kept in 0..1, offsets in pixels as said), and brings an entry into view", () => {
     const { c, sent } = channel();
     c.ready(["compare"]);
-    c.scrollTo({ anchors: [{ entry: "a1", path: "body", occurrence: 2, text: "Second block", offset: 0.2 }], ratio: 1.4 });
-    expect(sent).toEqual([{ type: "aronia:scrollTo", version: 2, anchors: [{ entry: "a1", path: "body", occurrence: 2, text: "Second block", offset: 0.2 }], ratio: 1 }]);
+    c.scrollTo({ anchors: [{ entry: "a1", path: "body", occurrence: 2, text: "Second block", offset: -40, height: 120 }], ratio: 1.4 });
+    expect(sent).toEqual([{ type: "aronia:scrollTo", version: 2, anchors: [{ entry: "a1", path: "body", occurrence: 2, text: "Second block", offset: -40, height: 120 }], ratio: 1 }]);
+    sent.length = 0;
+    expect(c.reveal("au")).toBe(true);
+    expect(sent).toEqual([{ type: "aronia:scrollTo", version: 2, anchors: [], ratio: 0, entry: "au" }]);
+    c.ready([]);
+    expect(c.reveal("au")).toBe(false);
   });
 
   it("reads where the page is, and nothing malformed", () => {
-    const anchor = { entry: "a1", path: "body", occurrence: 0, text: null, offset: 1.5 };
+    const anchor = { entry: "a1", path: "body", occurrence: 0, text: null, offset: 1500, height: 300 };
     expect(readPreviewMessage({ type: "aronia:scroll", version: 2, anchors: [anchor], ratio: 0.3 })).toEqual({
       kind: "scroll",
-      scroll: { anchors: [{ ...anchor, offset: 1 }], ratio: 0.3 },
+      scroll: { anchors: [anchor], ratio: 0.3 },
     });
+    expect(readPreviewMessage({ type: "aronia:scroll", version: 2, anchors: [{ ...anchor, height: -1 }], ratio: 0 })).toBeNull();
     expect(readPreviewMessage({ type: "aronia:scroll", version: 1, anchors: [], ratio: 0 })).toBeNull();
     expect(readPreviewMessage({ type: "aronia:scroll", version: 2, anchors: [{ ...anchor, occurrence: -1 }], ratio: 0 })).toBeNull();
     expect(readPreviewMessage({ type: "aronia:scroll", version: 2, anchors: [{ ...anchor, entry: "" }], ratio: 0 })).toBeNull();

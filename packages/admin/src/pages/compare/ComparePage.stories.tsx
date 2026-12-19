@@ -37,8 +37,14 @@ export const NewPage: Story = { args: { search: { entry: ids.springHours } } };
 /** A page the changeset moves: each frame at its own address. */
 export const MovedPage: Story = { args: { search: { entry: ids.board } } };
 
-/** At a phone's width. */
+/** Frames drawn at a phone's width on a wide screen. */
 export const PhoneWidth: Story = { args: { search: { device: "phone" } } };
+
+/** On a phone: the entry and the page as two selects above one frame, drawn at a phone's width. */
+export const OnAPhone: Story = { globals: { viewport: { value: "mobile2", isRotated: false } } };
+
+/** Flip chosen on a wide screen: one frame, with Live now and With this changeset, and F to flip. */
+export const Flipped: Story = { globals: { viewport: { value: "tablet", isRotated: false } } };
 
 /** An open changeset Ola may not approve: no decision in the bar. */
 export const OpenNotInReview: Story = { args: { id: changesets.april }, parameters: { fakeHost: compareHost(changesets.april) } };

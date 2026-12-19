@@ -1,8 +1,9 @@
 // The compare route's rail (M24, docs/spec/13-admin.md#comparing-on-the-pages-m24): the changeset's entries in its order,
 // each with a Reviewed tick (the reviewer's own note, kept in this browser), how many are ticked, and for the selected
 // entry the pages it shows on: its own address, then the pages that use it one step out, and how many entries use it
-// without a page. Picking a page loads it in both frames. Holds no rule.
-import { Badge, CheckboxField } from "../../components/ui.js";
+// without a page. Picking a page loads it in both frames. On a phone's screen the rail is two selects above the frames
+// instead (`ComparePicker`): the entry (ticked ones marked) and the page. Holds no rule.
+import { Badge, CheckboxField, SelectField } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 
 /** An entry in the rail, as the page worked it out from changesets.get. */
@@ -102,5 +103,43 @@ export function CompareRail({ entries, selected, onSelect, reviewed, onReviewed,
         })}
       </ul>
     </nav>
+  );
+}
+
+export interface ComparePickerProps {
+  entries: readonly RailEntry[];
+  selected: string | null;
+  onSelect: (entry: string) => void;
+  reviewed: ReadonlySet<string>;
+  pages: readonly RailPage[] | null;
+  current: string | null;
+  onPage: (page: RailPage) => void;
+}
+
+/** The rail on a phone's screen: the entry and the page as two selects, so the frames start near the top. */
+export function ComparePicker({ entries, selected, onSelect, reviewed, pages, current, onPage }: ComparePickerProps) {
+  const { t } = useI18n();
+  const entryOptions = entries.map((e) => ({ id: e.id, label: reviewed.has(e.id) ? t("compare.pick.reviewed", { title: e.title }) : e.title }));
+  const pageOptions = (pages ?? []).map((p) => ({ id: p.key, label: p.via !== null ? `${p.label} (${p.via})` : p.label }));
+  const ticked = entries.filter((e) => reviewed.has(e.id)).length;
+  return (
+    <div className="compare-picker" role="group" aria-label={t("compare.rail")} data-testid="compare-picker">
+      {selected !== null ? <SelectField className="compare-pick-entry" label={t("compare.pick.entry")} value={selected} onChange={onSelect} options={entryOptions} /> : null}
+      {pageOptions.length > 0 && current !== null && pageOptions.some((o) => o.id === current) ? (
+        <SelectField
+          className="compare-pick-page"
+          label={t("compare.pick.page")}
+          value={current}
+          onChange={(key) => {
+            const page = pages?.find((p) => p.key === key);
+            if (page) onPage(page);
+          }}
+          options={pageOptions}
+        />
+      ) : null}
+      <p className="compare-picker-progress muted" data-testid="compare-progress">
+        {t("compare.progress", { done: ticked, count: entries.length })}
+      </p>
+    </div>
   );
 }

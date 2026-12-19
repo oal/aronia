@@ -133,9 +133,12 @@
 #      followed; a phone on its side; Norwegian and dark. Screenshots in artifacts/admin-shots/m23/. E2E_ONLY=m23.
 #  22. Since M24-A2 (scripts/admin-shots.mjs m24Flow, in the main pass): an open changeset compared on its pages. Compare
 #      on pages from its page, Before and After loaded on slots of their own with overlays that compare, the changed regions
-#      outlined in both, a wheel over After scrolling Before along, a Reviewed tick kept across a reload and cleared by an
-#      edit, Approve… from the bar through the step-up page back to the route; flip mode at a phone's width with F,
-#      Norwegian and dark. Screenshots in artifacts/admin-shots/m24/. E2E_ONLY=m24.
+#      outlined in both, a wheel over After scrolling Before along, wheels over either frame keeping the heading or
+#      paragraph both pages share at the reference line within 4 px (After longer in the middle), picking the author
+#      bringing its card into view in both, a Reviewed tick kept across a reload and cleared by an edit, Approve… from the
+#      bar through the step-up page back to the route; on a phone, the entry and page selects above the frame, Phone by
+#      default, picking the author there, flip mode with F, Norwegian and dark. Screenshots in artifacts/admin-shots/m24/.
+#      E2E_ONLY=m24.
 #
 # Playwright (playwright-core) and its headless Chromium are installed once into ARONIA_E2E_ADMIN_PLAYWRIGHT (default
 # ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright), never into the repository or globally. Everything the script starts is

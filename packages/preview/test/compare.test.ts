@@ -3,7 +3,7 @@
 // regions (`aronia:outline`), the page says where it is when the person scrolls it (`aronia:scroll`), and the admin moves
 // the other frame there (`aronia:scrollTo`). An admin that doesn't send an outline gets exactly what it got before.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PREVIEW_FEATURES, fingerprint, mountPreviewOverlay, readOutline, readScrollTo, stegaEncode, type PreviewSession, type ScrollAnchor } from "../src/index.js";
+import { PREVIEW_FEATURES, anchorsAt, fingerprint, lineTarget, mountPreviewOverlay, readOutline, readScrollTo, stegaEncode, type PlacedRegion, type PreviewSession, type ScrollAnchor } from "../src/index.js";
 
 const ADMIN = "https://cms.example.com";
 const session: PreviewSession = { kind: "preview", site: "main", changesets: [], shared: false, published: true, expiresAt: null, adminOrigin: ADMIN };
@@ -121,26 +121,33 @@ describe("comparing two frames (M24)", () => {
     const [message] = of("aronia:scroll");
     expect(of("aronia:scroll")).toHaveLength(1);
     // The line is 300 px down the viewport: 700 on the page, inside the second block (600..1100) and the body.
-    expect(message!.anchors![0]).toEqual({ entry: "a1", path: "body", occurrence: 2, text: "Second block about pears", offset: 0.2 });
+    // Each with the pixels from its top to the line, and its height.
+    expect(message!.anchors![0]).toEqual({ entry: "a1", path: "body", occurrence: 2, text: "Second block about pears", offset: 100, height: 500 });
     // The body holds the blocks: it carries no fingerprint.
-    expect(message!.anchors!.find((a) => a.occurrence === 0 && a.path === "body")).toMatchObject({ text: null });
+    expect(message!.anchors!.find((a) => a.occurrence === 0 && a.path === "body")).toMatchObject({ text: null, offset: 600, height: 1000 });
+    // Regions nobody changed are anchors too, above the line and below it.
+    expect(message!.anchors!.find((a) => a.path === "title")).toMatchObject({ entry: "a1", text: "Title", offset: 700, height: 80 });
+    expect(message!.anchors!.find((a) => a.entry === "au")).toMatchObject({ text: "Kari", offset: -500, height: 200 });
     expect(message!.ratio).toBeCloseTo(400 / 2000);
-    expect(message!.anchors!.every((a) => a.offset >= 0 && a.offset <= 1)).toBe(true);
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 700);
     window.dispatchEvent(new Event("scroll"));
     flush();
     expect(of("aronia:scroll")).toHaveLength(1);
   });
 
-  it("scrolls at once to the anchor with the same text, else the same occurrence, else the ratio, and says nothing of it", () => {
+  it("scrolls at once to where the anchors both pages share put the line, else the ratio, and says nothing of it", () => {
     page();
     send({ type: "aronia:outline", entries: [], style: "solid", labels: {} });
-    // The other side's page has a block before it: the same text is found at another occurrence.
-    send({ type: "aronia:scrollTo", anchors: [{ entry: "a1", path: "body", occurrence: 5, text: "Second block about pears", offset: 0.5 }], ratio: 0.9 });
+    // The other side's page has a block before it: the same text is found at another occurrence, 250 px into it.
+    send({ type: "aronia:scrollTo", anchors: [{ entry: "a1", path: "body", occurrence: 5, text: "Second block about pears", offset: 250, height: 500 }], ratio: 0.9 });
     expect(scrollTo).toHaveBeenLastCalledWith({ top: 600 + 250 - 300, left: 0, behavior: "instant" });
-    send({ type: "aronia:scrollTo", anchors: [{ entry: "au", path: "name", occurrence: 0, text: "Someone else", offset: 0 }], ratio: 0.9 });
+    // A changed text that is the only one at its address is found by it.
+    send({ type: "aronia:scrollTo", anchors: [{ entry: "au", path: "name", occurrence: 0, text: "Someone else", offset: 0, height: 200 }], ratio: 0.9 });
     expect(scrollTo).toHaveBeenLastCalledWith({ top: 1200 - 300, left: 0, behavior: "instant" });
-    send({ type: "aronia:scrollTo", anchors: [{ entry: "gone", path: "x", occurrence: 0, text: null, offset: 0 }], ratio: 0.5 });
+    // 50 px past the bottom of the only region found: the same 50 px past it here.
+    send({ type: "aronia:scrollTo", anchors: [{ entry: "a1", path: "title", occurrence: 0, text: "Title", offset: 130, height: 80 }], ratio: 0.9 });
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0 + 130 - 300 < 0 ? 0 : 130 - 300, left: 0, behavior: "instant" });
+    send({ type: "aronia:scrollTo", anchors: [{ entry: "gone", path: "x", occurrence: 0, text: null, offset: 0, height: 10 }], ratio: 0.5 });
     expect(scrollTo).toHaveBeenLastCalledWith({ top: 1000, left: 0, behavior: "instant" });
     // The scroll it made isn't the person's, even right after their gesture.
     window.dispatchEvent(new Event("wheel"));
@@ -149,6 +156,62 @@ describe("comparing two frames (M24)", () => {
     window.dispatchEvent(new Event("scroll"));
     flush();
     expect(of("aronia:scroll")).toEqual([]);
+  });
+
+  it("brings an entry's first outlined region into view, and stays put on a page without it", () => {
+    page(`<p id="bio" data-aronia="au:en:bio">Writes about pears.</p>`);
+    at(document.querySelector("#bio")!, 1500, 40);
+    send({ type: "aronia:outline", entries: [{ entry: "au", paths: ["bio"] }], style: "solid", labels: {} });
+    // The changed bio, not the name before it: its top 15 % down the viewport.
+    send({ type: "aronia:scrollTo", anchors: [], ratio: 0, entry: "au" });
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 1500 - 150, left: 0, behavior: "instant" });
+    // An entry outlined nowhere on the page: its first region.
+    send({ type: "aronia:scrollTo", anchors: [], ratio: 0, entry: "a1" });
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0, behavior: "instant" });
+    scrollTo.mockClear();
+    send({ type: "aronia:scrollTo", anchors: [], ratio: 0, entry: "elsewhere" });
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("draws a region found twice once, and puts its label above its right end, inside at the page's top", () => {
+    const by = page(`<p id="lead" data-aronia="a1:en:summary">${stegaEncode("A lead", "a1:en:summary")}</p>`);
+    at(by("#lead"), 2000, 60);
+    send({ type: "aronia:outline", entries: [{ entry: "a1", paths: ["title", "summary"] }], style: "solid", labels: { a1: "Article: The article" } });
+    // The summary's attribute and the mark in its own text are one region: one box each for the title and the summary.
+    expect(document.querySelectorAll(".aronia-compare-outline")).toHaveLength(2);
+    const [label] = [...document.querySelectorAll<HTMLElement>(".aronia-compare-label")];
+    // The title is at the page's top: no room above it.
+    expect(label!.hasAttribute("data-inside")).toBe(true);
+    expect(label!.style.top).toBe("4px");
+    send({ type: "aronia:outline", entries: [{ entry: "au" }], style: "solid", labels: { au: "Author: Kari" } });
+    const card = document.querySelector<HTMLElement>(".aronia-compare-label")!;
+    expect(card.hasAttribute("data-inside")).toBe(false);
+    expect(card.style.top).toBe(`${1200 - card.offsetHeight - 6}px`);
+    expect(card.style.left).toBe(`${600 - card.offsetWidth}px`);
+  });
+
+  it("keeps content both pages share aligned, and holds while the other page is in a stretch only it has", () => {
+    const region = (path: string, top: number, height: number, text: string | null = path): PlacedRegion => ({ entry: "a", path, occurrence: 0, text, top, height });
+    // The leading page: p1, an inserted block, p2. The line (300) is 100 px into the inserted block.
+    const lead = [region("p1", 0, 200), region("new", 200, 400), region("p2", 600, 200)];
+    const anchors = anchorsAt(lead, 300);
+    expect(anchors.map((a) => [a.path, a.offset])).toEqual([["new", 100], ["p1", 300], ["p2", -300]]);
+    // This page has p1 and p2 only (at its own scroll): the line goes a quarter of the way through the gap between them.
+    // This page has p1 and p2 only, 40 px apart (at its own scroll): the line goes a quarter of the way through that gap,
+    // as the other's is a quarter of the way through its 400 px.
+    const here = [region("p1", -500, 200), region("p2", -260, 200)];
+    expect(lineTarget(anchors, here, 300)).toBeCloseTo(-300 + 0.25 * 40 - 300);
+    // Inside a block both have, the same pixel is at the line.
+    const inside = anchorsAt(lead, 700);
+    expect(lineTarget(inside, here, 300)).toBe(-260 + 100 - 300);
+    // Past the last shared block, as far past it.
+    expect(lineTarget([{ entry: "a", path: "p2", occurrence: 0, text: "p2", offset: 260, height: 200 }], here, 300)).toBe(-260 + 260 - 300);
+    // Nothing shared: no answer (the ratio decides).
+    expect(lineTarget([{ entry: "b", path: "x", occurrence: 0, text: null, offset: 0, height: 1 }], here, 300)).toBeNull();
+    // A changed block at a repeated address isn't trusted over a sure one on the same side.
+    const blocks = [region("body", 0, 100, "one"), region("body", 120, 100, "two")].map((r, i) => ({ ...r, occurrence: i }));
+    const changed = [{ entry: "a", path: "body", occurrence: 1, text: "two, changed", offset: 50, height: 100 }, { entry: "a", path: "body", occurrence: 0, text: "one", offset: 170, height: 100 }];
+    expect(lineTarget(changed, blocks, 300)).toBe(100 + 70 - 300);
   });
 
   it("reads only well-formed messages of its version", () => {
@@ -162,12 +225,14 @@ describe("comparing two frames (M24)", () => {
       style: "solid",
       labels: { a: "A" },
     });
-    expect(readScrollTo({ type: "aronia:scrollTo", version: 2, anchors: [{ entry: "a", path: "p", occurrence: -1, text: null, offset: 0 }], ratio: 0 }, 2)).toBeNull();
-    expect(readScrollTo({ type: "aronia:scrollTo", version: 2, anchors: [{ entry: "a", path: "p", occurrence: 0, text: "x", offset: 3 }], ratio: -1 }, 2)).toEqual({
+    expect(readScrollTo({ type: "aronia:scrollTo", version: 2, anchors: [{ entry: "a", path: "p", occurrence: -1, text: null, offset: 0, height: 1 }], ratio: 0 }, 2)).toBeNull();
+    expect(readScrollTo({ type: "aronia:scrollTo", version: 2, anchors: [{ entry: "a", path: "p", occurrence: 0, text: null, offset: 0, height: -1 }], ratio: 0 }, 2)).toBeNull();
+    expect(readScrollTo({ type: "aronia:scrollTo", version: 2, anchors: [{ entry: "a", path: "p", occurrence: 0, text: "x", offset: -30, height: 12 }], ratio: -1, entry: "e" }, 2)).toEqual({
       type: "aronia:scrollTo",
       version: 2,
-      anchors: [{ entry: "a", path: "p", occurrence: 0, text: "x", offset: 1 }],
+      anchors: [{ entry: "a", path: "p", occurrence: 0, text: "x", offset: -30, height: 12 }],
       ratio: 0,
+      entry: "e",
     });
     expect(fingerprint(`  ${stegaEncode("Hello", "a:en:p")}\n  world `)).toBe("Hello world");
   });

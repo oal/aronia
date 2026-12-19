@@ -1,6 +1,6 @@
 // The compare route's address (M24, docs/spec/13-admin.md#comparing-on-the-pages-m24):
 // `/admin/changesets/{id}/compare?entry=&site=&path=&locale=&device=` is its state (the entry selected in the rail, the page
-// both frames show, the width they are drawn at), so a reload and a shared link land on the same comparison; `resume` is
+// both frames show, the width they are drawn at; without one, Phone on a phone's screen and Desktop elsewhere), so a reload and a shared link land on the same comparison; `resume` is
 // the step-up page's way back (Approve). Holds no rule.
 
 /** The widths the compare route draws its frames at. */
@@ -27,7 +27,7 @@ export function readCompareSearch(search: Record<string, unknown>): CompareSearc
   if (site) out.site = site;
   if (path) out.path = path.startsWith("/") ? path : `/${path}`;
   if (locale) out.locale = locale;
-  if (search["device"] === "phone") out.device = "phone";
+  if (search["device"] === "phone" || search["device"] === "desktop") out.device = search["device"];
   if (resume) out.resume = resume;
   return out;
 }

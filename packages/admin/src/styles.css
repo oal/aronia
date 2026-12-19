@@ -5264,10 +5264,61 @@ a.button:hover {
   font-size: var(--text-xs);
 }
 .compare-main {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+}
+/* The skip to the drawer, before the frames: shown when focused (the frames hold the site's own tab stops). */
+.compare-skip {
+  position: absolute;
+  z-index: 2;
+  left: var(--space-3);
+  top: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--accent-solid);
+  color: var(--on-accent);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+.compare-skip:not(:focus) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.compare-skip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+/* The rail on a phone's screen: the entry and the page as two selects above the frames. */
+.compare-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.compare-picker > .select-field {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.compare-picker .select-button {
+  width: 100%;
+}
+.compare-picker-progress {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
 }
 .compare-toolbar {
   display: flex;
@@ -5279,7 +5330,17 @@ a.button:hover {
   background: var(--surface-2);
 }
 .compare-hint {
+  color: var(--text-3);
   font-size: var(--text-sm);
+}
+.compare-hint kbd {
+  padding: 0 5px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  font: var(--text-xs) / 1.5 var(--font-mono);
 }
 .compare-unsynced {
   display: flex;
@@ -5392,12 +5453,16 @@ a.button:hover {
   border-radius: var(--radius);
   background: var(--surface-2);
 }
+/* Open, the drawer is a third of the screen high whatever the entry's changes, which scroll inside it: the frames keep
+   their size from entry to entry. */
 .compare-drawer {
   flex: none;
-  max-height: 42vh;
   overflow: auto;
   border-top: 1px solid var(--border);
   background: var(--surface);
+}
+.compare-drawer[data-open] {
+  height: 33vh;
 }
 .compare-drawer-head {
   position: sticky;
@@ -5488,12 +5553,6 @@ a.button:hover {
   }
   .compare-body {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto;
-  }
-  .compare-rail {
-    max-height: 40vh;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
   }
   .compare-main {
     min-height: 0;
@@ -5502,11 +5561,8 @@ a.button:hover {
     min-height: 70vh;
     padding: var(--space-2);
   }
-  .compare-drawer {
-    max-height: none;
-  }
-  .compare-hint {
-    display: none;
+  .compare-drawer[data-open] {
+    height: auto;
   }
 }
 .fs-missing {
