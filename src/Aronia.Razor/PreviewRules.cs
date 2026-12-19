@@ -20,8 +20,11 @@ internal static partial class PreviewRules
     public const string LocaleHeader = "aronia-preview-locale";
     public const string LocaleParameter = "aronia_locale";
 
-    /// <summary>How many slots' cookies a browser keeps on the site: entering one more expires the oldest.</summary>
-    public const int MaxSlots = 8;
+    /// <summary>
+    /// How many slots' cookies a browser keeps on the site: entering one more expires the oldest. Sixteen is five admin
+    /// tabs comparing at once (three slots each) in about 2.2 KB of the <c>Cookie</c> header (07, "Slots").
+    /// </summary>
+    public const int MaxSlots = 16;
 
     public static string SlotTokenCookie(string slot) => "aronia_preview_s_" + slot;
 

@@ -1148,9 +1148,14 @@ admin's origin and the site must let the admin frame it.
   cookies, `aronia_preview_s_<slot>` (the token) and `aronia_preview_admin_s_<slot>` (the admin origin), both `HttpOnly`
   with the attributes and expiry above, and a script-readable selector, `aronia_preview_slot=<slot>` (`Path=/`, and
   `Secure; SameSite=None; Partitioned`, or `SameSite=Lax` where the cookie isn't secure), and redirects to the page with
-  `aronia_slot=<slot>` in its query. Entering a slot expires the cookies of the oldest other slots beyond eight
-  (`MAX_PREVIEW_SLOTS`; browsers send a path's cookies oldest first), so admin tabs opened and closed over a day don't
-  pile cookies up.
+  `aronia_slot=<slot>` in its query. Entering a slot expires the cookies of the oldest other slots beyond sixteen
+  (`MAX_PREVIEW_SLOTS`, `PreviewRules.MaxSlots`; browsers send a path's cookies oldest first), so admin tabs opened and closed over
+  a day don't pile cookies up. Sixteen because an admin tab uses up to three slots at once (the pane's, and the compare route's
+  or the changeset page's pictures' two, M24), so five tabs comparing at once keep theirs, and because each slot costs the
+  `Cookie` header about 140 bytes (its token and admin-origin cookies, with a 13-character slot, a 36-character token and an
+  origin like `https://cms.example.com`): sixteen are about 2.2 KB, and about 4 KB at the longest slots and a 100-character
+  origin, well under the 8 KB that proxies commonly allow a request's headers, with room for the site's own cookies (the
+  preview package's test measures both).
   - **Every request names its slot** (M14-A2), so no cookie both frames write decides what a request reads: the
     frame's overlay and bridge install a transport (`installSlotTransport`) that adds a `aronia-preview-slot` header to
     the frame's same-origin `fetch`es (a client-side router's loaders and server functions, and so every refresh), and

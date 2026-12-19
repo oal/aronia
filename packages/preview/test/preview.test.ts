@@ -250,23 +250,44 @@ describe("slots: a token per frame, not per cookie jar (M14-A)", () => {
     expect(requestedPreviewLocale(at("https://www.example.com/x"))).toBeNull();
   });
 
-  it("the pane's first load names its slot in the URL, and entering a slot expires the oldest slots beyond eight", async () => {
+  it("the pane's first load names its slot in the URL, and entering a slot expires the oldest slots beyond sixteen", async () => {
     const entered = await enter({ token, slot: "SlotA1234", path: "/en/news?page=2" });
     expect(entered.headers.get("location")).toBe("/en/news?page=2&aronia_slot=SlotA1234");
     expect(entered.headers.getSetCookie()).toHaveLength(3);
-    // Nine other slots in the jar (oldest first, as browsers send them) and the one entered again: two go.
-    const old = Array.from({ length: 9 }, (_, i) => `Slot${i}xxxxx`);
+    // Seventeen other slots in the jar (oldest first, as browsers send them) and the one entered again: two go.
+    const old = Array.from({ length: 17 }, (_, i) => `Slot${i}xxxxx`);
     const jar = [...old.map((name) => `${slotCookieName(name)}=${other}`), `${slotCookieName("SlotA1234")}=${token}`, `${PREVIEW_COOKIE}=${other}`].join("; ");
     const request = new Request("https://www.example.com/__aronia/preview", { method: "POST", headers: { cookie: jar }, body: new URLSearchParams({ path: "/", token, slot: "SlotA1234" }) });
     const cookies = (await handlePreviewRequest(request, opts))!.headers.getSetCookie();
     const expired = cookies.filter((c) => c.endsWith("Max-Age=0")).map((c) => c.slice(0, c.indexOf("=")));
     // (The entered slot's admin cookie is cleared too: this link named no admin origin.)
     expect(expired).toEqual([slotAdminCookieName("SlotA1234"), slotCookieName(old[0]!), slotAdminCookieName(old[0]!), slotCookieName(old[1]!), slotAdminCookieName(old[1]!)]);
-    expect(MAX_PREVIEW_SLOTS).toBe(8);
+    expect(MAX_PREVIEW_SLOTS).toBe(16);
     // At the cap, nothing goes.
     const few = old.slice(2).map((name) => `${slotCookieName(name)}=${other}`).join("; ");
     const again = new Request("https://www.example.com/__aronia/preview", { method: "POST", headers: { cookie: few }, body: new URLSearchParams({ path: "/", token, slot: "SlotA1234" }) });
     expect((await handlePreviewRequest(again, opts))!.headers.getSetCookie()).toHaveLength(3);
+  });
+
+  it("sixteen slots' cookies fit the Cookie header with room to spare", async () => {
+    // What a browser sends back for each slot entered from the admin: the token and the admin origin, as entering sets them.
+    const header = async (slotLength: number, admin: string) => {
+      const real = `arp_${"x".repeat(32)}`;
+      const parts: string[] = [];
+      for (let i = 0; i < MAX_PREVIEW_SLOTS; i++) {
+        const slot = `${i}`.padStart(slotLength, "S");
+        const request = new Request("https://www.example.com/__aronia/preview", { method: "POST", body: new URLSearchParams({ path: "/", token: real, slot, admin }) });
+        const confirms: typeof fetch = async () => new Response(JSON.stringify({ ...session, adminOrigin: admin }), { headers: { "Content-Type": "application/json" } });
+        const set = (await handlePreviewRequest(request, { baseUrl: "https://cms.example.com", fetch: confirms }))!.headers.getSetCookie();
+        expect(set[1]).not.toContain("Max-Age=0");
+        parts.push(...set.filter((c) => !c.includes("Max-Age=0") && !c.startsWith("aronia_preview_slot=")).map((c) => c.slice(0, c.indexOf(";"))));
+      }
+      return new TextEncoder().encode(parts.join("; ")).length;
+    };
+    // An admin tab's slot and a letter (13 characters) and a short admin origin: about 2.2 KB.
+    expect(await header(13, "https://cms.example.com")).toBeLessThan(2500);
+    // The longest slots and a long origin: still about half of the 8 KB proxies commonly allow.
+    expect(await header(32, `https://${"a".repeat(80)}.example.com`)).toBeLessThan(4500);
   });
 
   it("the bootstrap gives a link without a slot a random one of its own, so a new tab's preview is that tab's only", () => {

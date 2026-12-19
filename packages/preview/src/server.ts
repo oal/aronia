@@ -364,8 +364,14 @@ export async function enterPreview(request: Request, options: PreviewOptions): P
   }
 }
 
-/** How many slots' cookies a browser keeps on the site: entering one more expires the oldest. */
-export const MAX_PREVIEW_SLOTS = 8;
+/**
+ * How many slots' cookies a browser keeps on the site: entering one more expires the oldest. An admin tab uses three (the
+ * pane's, and the compare route's or the changeset page's pictures' `a` and `b`), so sixteen is five tabs comparing at once.
+ * A slot's two cookies are about 140 bytes of the `Cookie` header (a 13-character slot, a 36-character token, an admin
+ * origin like `https://cms.example.com`), so sixteen are about 2.2 KB, and about 4 KB at the longest slots and a long
+ * origin: well under the 8 KB that proxies commonly allow a request's headers, with room for the site's own cookies.
+ */
+export const MAX_PREVIEW_SLOTS = 16;
 
 /** A same-origin path with a query parameter set (`aronia_slot`, `aronia_locale`). */
 function pathWithParam(path: string, name: string, value: string): string {
