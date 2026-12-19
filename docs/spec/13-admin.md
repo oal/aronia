@@ -1584,7 +1584,8 @@ change, as they were and as they will be. The author checking their own work bef
   the only decision the host stores, and storing ticks would make a second, weaker one that others could mistake for review.
   Signing out forgets them, as it does the recent entries.
 - **Older sites.** The frames need the preview overlay's `compare` feature ([07](07-frontend.md#comparing-two-frames-m24)). A
-  site on an older package is still shown, with the selected entry highlighted, and the bar says its scrolling isn't synced.
+  site on an older package keeps one slot state per tab, so two of its frames would read one session: it is shown one side at a
+  time (the side shown loaded alone, with the selected entry highlighted), with a note that its Aronia packages should be updated.
 
 **As built (M24-A2).** `pages/compare/ComparePage.tsx`, loaded when first opened and drawn without the admin's frame, as the full
 screen is. Its address is its state: `?entry=&site=&path=&locale=&device=` (`search.ts`), so a reload and a shared link land on the
