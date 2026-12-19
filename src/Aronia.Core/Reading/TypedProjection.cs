@@ -395,6 +395,11 @@ internal sealed partial class ReadModel
             {
                 continue;
             }
+            if (owner.Visibility is not null && !owner.Admits(reader))
+            {
+                values.Remove(alias);
+                continue;
+            }
             var returned = values.ContainsKey(owner.Key)
                 && (selection.IncludesAll
                     || (selection.Fields.TryGetValue(owner.Key, out var chosen) && !chosen.ModelOnly));

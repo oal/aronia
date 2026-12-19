@@ -34,7 +34,7 @@ public sealed partial record Person : IEntry
     public string NameUpper => Name.ToUpperInvariant();
 
     /// <summary>For signed-in readers only, read by a computed property too.</summary>
-    [Visibility(Visibility.SignedIn)]
+    [Visibility(Visibility.SignedIn), RenamedFrom("oldSecret")]
     public string? Secret { get; init; }
 
     [Computed]

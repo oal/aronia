@@ -1061,9 +1061,9 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   field no such type has, or a sub-selection none of them accepts, is `badSelect`. A catch-all route can so select `heading,author{name}` whatever page it lands on.
 
   The shaper cuts fields before parsing and upgrading: when `select` names fields (rather than `*`), only those fields'
-  stored keys (their aliases and earlier or newer keys) and the type's computed values become nodes and are upgraded;
-  unselected fields never become nodes and are only filled with their defaults internally for the upgrade (the response
-  still omits them, exactly as before). What is returned is unchanged. A computed value's
+  stored keys (their aliases and earlier or newer keys) and the type's computed values are parsed from storage;
+  unselected fields only receive default nodes internally for the upgrade and are dropped before the response (so the
+  response omits them, exactly as before). What is returned is unchanged. A computed value's
   key can be selected too; a typed selector that reads one also reads its inputs for the C# model as model-only fields
   (trimmed from its returned `Document`, and not making the answer restricted or private, also under a reference
   `Include` returns whole: visible fields stay returned there, a hidden input is read only for the model and trimmed)

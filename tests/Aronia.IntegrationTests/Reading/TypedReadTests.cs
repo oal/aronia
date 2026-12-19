@@ -1577,8 +1577,10 @@ public sealed class TypedReadTests : IDisposable
         var item = Assert.Single(included);
         Assert.Equal(3, item.Value.SecretLength);
         Assert.Equal(Without(rest.Json, "meta").ToJsonString(), item.Document.ToJsonString());
-        Assert.DoesNotContain("secret", item.Document["fields"]!["author"]!["fields"]!.AsObject().Select(p => p.Key));
-        Assert.Contains("secretLength", item.Document["fields"]!["author"]!["fields"]!.AsObject().Select(p => p.Key));
+        var includedFields = item.Document["fields"]!["author"]!["fields"]!.AsObject();
+        Assert.DoesNotContain("secret", includedFields.Select(p => p.Key));
+        Assert.DoesNotContain("oldSecret", includedFields.Select(p => p.Key));
+        Assert.Contains("secretLength", includedFields.Select(p => p.Key));
         Assert.False(site.Personal);
 
         var whole = await site.Query<Essay>().Where("id", Id("ridge"))
@@ -1587,8 +1589,19 @@ public sealed class TypedReadTests : IDisposable
         Assert.Equal(3, returned.Value.SecretLength);
         Assert.Equal(3, returned.Value.Entry!.SecretLength);
         Assert.Equal(Without(rest.Json, "meta").ToJsonString(), returned.Document.ToJsonString());
-        Assert.DoesNotContain("secret", returned.Document["fields"]!["author"]!["fields"]!.AsObject().Select(p => p.Key));
+        var returnedFields = returned.Document["fields"]!["author"]!["fields"]!.AsObject();
+        Assert.DoesNotContain("secret", returnedFields.Select(p => p.Key));
+        Assert.DoesNotContain("oldSecret", returnedFields.Select(p => p.Key));
         Assert.False(site.Personal);
+
+        // A signed-in reader admitted to the field keeps it and its deprecated alias.
+        var signedIn = await OpenAsync(host, new ReadRequest { VisitorGroups = [] });
+        var admitted = await signedIn.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => new { Entry = e.Author.Entry }).ToListAsync(Ct);
+        var admittedFields = Assert.Single(admitted).Document["fields"]!["author"]!["fields"]!.AsObject();
+        Assert.Equal("shh", (string?)admittedFields["secret"]);
+        Assert.Equal("shh", (string?)admittedFields["oldSecret"]);
+        Assert.True(signedIn.Personal);
     }
 
     [Fact]

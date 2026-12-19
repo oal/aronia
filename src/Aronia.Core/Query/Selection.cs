@@ -354,7 +354,8 @@ public static class SelectParser
             var schemaField = set.FindField(name)
                 ?? (set as ContentTypeSchema)?.FindByAlias(name)
                 ?? (set as ContentTypeSchema)?.Computed.FirstOrDefault(c => c.Key == name)
-                ?? throw Error(path, $"{Describe(path)} has no field '{name}'", set.Fields.Select(f => f.Key));
+                ?? throw Error(path, $"{Describe(path)} has no field '{name}'",
+                    set.Fields.Select(f => f.Key).Concat((set as ContentTypeSchema)?.Computed.Select(c => c.Key) ?? []).Distinct());
             fields[name] = CheckField(field, context, schemaField, Join(path, name), depth);
         }
         return new Selection(selection.IncludesAll, selection.Sys, fields, new Dictionary<string, Selection>(StringComparer.Ordinal));
