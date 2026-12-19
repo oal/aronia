@@ -670,6 +670,15 @@ public interface IContentStore
     /// </summary>
     ValueTask<IReadOnlyList<ReferenceRow>> GetPublishedReferencesToAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// For each of these entries, the first entry whose published version references it (in the reference index's order: by
+    /// the referring entry's id, then locale) and that has a canonical route in the locale it references it from (any locale, from
+    /// an invariant field, whose locale is <see cref="PartRow.Invariant"/>): a page that
+    /// shows an entry without a page of its own (changesets.compare, M24). Entries without one are left out. One statement,
+    /// each entry's scan stopping at its first such row.
+    /// </summary>
+    ValueTask<IReadOnlyList<(Guid Entry, Guid Page, string Locale)>> GetFirstReferringPagesAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
     /// <summary>Reference rows from an entry: its published versions' only, or its drafts' as well.</summary>
     ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesFromAsync(Guid entryId, bool publishedOnly, CancellationToken cancellationToken);
 

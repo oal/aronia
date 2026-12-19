@@ -427,6 +427,13 @@ export interface ChangesetsCompareResult {
       at: string;
     } | null;
     beforeMissing?: boolean;
+    shownOn?: {
+      entry: string;
+      title: string | null;
+      site: string;
+      locale: string;
+      path: string;
+    } | null;
   })[];
   total: number;
   next?: string | null;
@@ -6501,7 +6508,7 @@ export interface AuthoringOperations {
   "changesets.addEntry": { input: ChangesetsAddEntryInput; result: ChangesetsAddEntryResult };
   /** Approve a changeset as it is (bound to its content hash): only a person, in a first-party session on the host's pages with a recent step-up (a passkey, or the identity provider's multi-factor sign-in); tokens with API scopes alone can't. Any edit afterwards drops the approval. With four-eyes on, nobody who wrote to it can. */
   "changesets.approve": { input: ChangesetsApproveInput; result: ChangesetsApproveResult };
-  /** What a changeset changes on its pages, before and after, a page of entries at a time in entry id order (M24): each entry's kind (changed, created, deleted, unpublished, moved), its parts' before, after and current version ids (a published changeset) or draft revisions (an open one), whether a part was published again since (changedAgain), whether a replaced version is missing (beforeMissing), and its own pages (today's path and tree key, and the path it had before). Both sides show today's visibility (visibility: current). An abandoned changeset has nothing to compare. */
+  /** What a changeset changes on its pages, before and after, a page of entries at a time in entry id order (M24): each entry's kind (changed, created, deleted, unpublished, moved), its parts' before, after and current version ids (a published changeset) or draft revisions (an open one), whether a part was published again since (changedAgain), whether a replaced version is missing (beforeMissing), and its own pages (today's path and tree key, and the path it had before); an entry without a page of its own (an author, an image) names a published page that shows it (shownOn: the first that references it). Both sides show today's visibility (visibility: current). An abandoned changeset has nothing to compare. */
   "changesets.compare": { input: ChangesetsCompareInput; result: ChangesetsCompareResult };
   /** Create a named changeset: forked drafts and structural changes that are validated as a whole and published atomically, now or at a scheduled time. */
   "changesets.create": { input: ChangesetsCreateInput; result: ChangesetsCreateResult };

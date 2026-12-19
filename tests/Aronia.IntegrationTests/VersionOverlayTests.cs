@@ -255,6 +255,33 @@ public sealed class VersionOverlayTests
     }
 
     [Fact]
+    public async Task An_entry_without_a_page_names_the_first_published_page_that_shows_it()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (cs, x, _, _, author, _, _, _) = await PublishedChangesetAsync(host);
+
+        // The author has no page: the first page whose published version references it (Home, made first) shows it, on both sides.
+        var shown = Compared(await CompareAsync(host, cs), author)["shownOn"]!;
+        Assert.Equal("Home", (string?)shown["title"]);
+        Assert.Equal("docs", (string?)shown["site"]);
+        Assert.Equal("en", (string?)shown["locale"]);
+        Assert.StartsWith("/en", (string)shown["path"]!);
+        var home = (await host.Authoring.GetJson($"entries/{shown["entry"]}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Home", (string?)home["sys"]!["title"]);
+        // A page of its own needs none.
+        Assert.Null(Compared(await CompareAsync(host, cs), x)["shownOn"]);
+
+        // An open changeset's too, and an entry nothing published references has none.
+        var open = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, author, open, new JsonObject { ["name"] = "Kari N." })).Expect(HttpStatusCode.OK);
+        var lone = await Entries.CreateAndPublishAsync(host, Entries.Author("Nobody"));
+        (await Cs.PatchAsync(host, lone, open, new JsonObject { ["name"] = "Still nobody" })).Expect(HttpStatusCode.OK);
+        var comparison = await CompareAsync(host, open);
+        Assert.Equal("Home", (string?)Compared(comparison, author)["shownOn"]!["title"]);
+        Assert.Null(Compared(comparison, lone)["shownOn"]);
+    }
+
+    [Fact]
     public async Task An_entry_published_again_since_is_changed_again_and_the_after_side_keeps_the_changesets_version()
     {
         await using var host = await Hosts.StartAsync();

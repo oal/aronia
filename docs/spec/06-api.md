@@ -292,6 +292,11 @@ Published-only tokens are built (M24-A1), and version overlays and `changesets.c
   reader's grants leave out is named only (id and type), as in `changesets.diff`. It needs `content:read`.
   *Since M24-B2*: the answer names who published the changeset (`publishedBy`, an actor with their name, as `changesets.get`'s
   people are), and `changedAgain.by` is such an actor too.
+  *Since the M24 review*: an entry without a page of its own (an author, an image) names a published page that shows it,
+  `shownOn` (`entry`, `title`, `site`, `locale`, `path`): of the published entries that reference it, the first by entry id with a
+  canonical route in a site the reader's grants include, in the referring part's locale (any, for an invariant field). It is read
+  for the whole page of entries at once (one query for the referrers, one for their routes, one for their titles); an entry nothing
+  published shows has none.
 
 ## Conventions (both APIs)
 

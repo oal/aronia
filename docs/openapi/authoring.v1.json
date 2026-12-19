@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:4f1dcb497dcb199e4cfdb8756b97befd0034c905b6d048cbb11afc6d43a523b3"
+    "x-aronia-catalog-hash": "sha256:866e7d2e54795ec3d7d29e5a25992414f2301d518bd23fa06b4e8b8b5e748883"
   },
   "servers": [
     {
@@ -766,7 +766,7 @@
     "/changesets/{changeset}/compare": {
       "get": {
         "operationId": "changesets.compare",
-        "summary": "What a changeset changes on its pages, before and after, a page of entries at a time in entry id order (M24): each entry's kind (changed, created, deleted, unpublished, moved), its parts' before, after and current version ids (a published changeset) or draft revisions (an open one), whether a part was published again since (changedAgain), whether a replaced version is missing (beforeMissing), and its own pages (today's path and tree key, and the path it had before). Both sides show today's visibility (visibility: current). An abandoned changeset has nothing to compare.",
+        "summary": "What a changeset changes on its pages, before and after, a page of entries at a time in entry id order (M24): each entry's kind (changed, created, deleted, unpublished, moved), its parts' before, after and current version ids (a published changeset) or draft revisions (an open one), whether a part was published again since (changedAgain), whether a replaced version is missing (beforeMissing), and its own pages (today's path and tree key, and the path it had before); an entry without a page of its own (an author, an image) names a published page that shows it (shownOn: the first that references it). Both sides show today's visibility (visibility: current). An abandoned changeset has nothing to compare.",
         "tags": [
           "changesets"
         ],
@@ -13715,6 +13715,40 @@
                 },
                 "beforeMissing": {
                   "type": "boolean"
+                },
+                "shownOn": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "site": {
+                      "type": "string"
+                    },
+                    "locale": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "title",
+                    "site",
+                    "locale",
+                    "path"
+                  ]
                 }
               },
               "required": [

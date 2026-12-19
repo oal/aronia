@@ -6,7 +6,7 @@ using Aronia.Storage;
 namespace Aronia.Operations.Changesets;
 
 [Operation("changesets.compare", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "What a changeset changes on its pages, before and after, a page of entries at a time in entry id order (M24): each entry's kind (changed, created, deleted, unpublished, moved), its parts' before, after and current version ids (a published changeset) or draft revisions (an open one), whether a part was published again since (changedAgain), whether a replaced version is missing (beforeMissing), and its own pages (today's path and tree key, and the path it had before). Both sides show today's visibility (visibility: current). An abandoned changeset has nothing to compare.")]
+    Summary = "What a changeset changes on its pages, before and after, a page of entries at a time in entry id order (M24): each entry's kind (changed, created, deleted, unpublished, moved), its parts' before, after and current version ids (a published changeset) or draft revisions (an open one), whether a part was published again since (changedAgain), whether a replaced version is missing (beforeMissing), and its own pages (today's path and tree key, and the path it had before); an entry without a page of its own (an author, an image) names a published page that shows it (shownOn: the first that references it). Both sides show today's visibility (visibility: current). An abandoned changeset has nothing to compare.")]
 [HttpEndpoint("GET", "changesets/{changeset}/compare")]
 [OperationExample("Compare a changeset on its pages", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
 [OperationExample("The next page", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "limit": 200, "cursor": "AQGV87AaK3w9jk9aa3yNngEBlfOiWxx9Lo86S1xtfo-QXCF5DA" }""")]
@@ -55,7 +55,16 @@ public sealed record ComparedEntry(Guid Entry, string Type, string? Title, strin
 
     /// <summary>A version the changeset replaced isn't in this database (a sync, a restore): the before side shows that part as published now.</summary>
     public bool BeforeMissing { get; init; }
+
+    /// <summary>
+    /// For an entry without a page of its own (no <see cref="ComparedEntry.Pages"/>): a published page that shows it, the first whose
+    /// published version references it (by the page's id); null when none does, or none the reader's grants read.
+    /// </summary>
+    public ComparedShownOn? ShownOn { get; init; }
 }
+
+/// <summary>A page that shows an entry without one of its own: the page's entry, its title, and its address now (the same on both sides).</summary>
+public sealed record ComparedShownOn(Guid Entry, string? Title, string Site, string Locale, string Path);
 
 /// <summary>
 /// A part (null locale: the invariant part). Of a published changeset: the version it replaced (<see cref="Before"/>, null when it
@@ -245,6 +254,7 @@ internal sealed class CompareChangesetHandler : IOperationHandler<CompareChanges
             }
             entries.Add(new ComparedEntry(id, input.Entry.Type, title, kind, parts, pages) { BeforeMissing = missing });
         }
+        await ShownOnAsync(ctx, entries, ct).ConfigureAwait(false);
         // Who published again since, and who published the changeset, by the names Aronia knows for them now (one read).
         var publisher = published ? versions.FirstOrDefault()?.Actor : null;
         var names = await ActorNames.LoadAsync(ctx, againBy.Select(a => a.By.Id).Concat(publisher is null ? [] : [publisher.Id]), ct).ConfigureAwait(false);
@@ -256,6 +266,55 @@ internal sealed class CompareChangesetHandler : IOperationHandler<CompareChanges
         {
             Total = total, Next = next, PublishedAt = changeset.PublishedAt, PublishedBy = publisher is null ? null : names.View(publisher),
         };
+    }
+
+    /// <summary>
+    /// Names a page that shows each listed entry without a page of its own (its <see cref="ComparedEntry.ShownOn"/>): the first
+    /// published referrer with a route, found for the whole page of entries in one read, with those pages' routes and titles in two more.
+    /// </summary>
+    private static async ValueTask ShownOnAsync(OperationContext ctx, List<ComparedEntry> entries, CancellationToken ct)
+    {
+        var without = entries.Where(e => e.Pages.Count == 0 && e.Title is not null).Select(e => e.Entry).ToList();
+        if (without.Count == 0)
+        {
+            return;
+        }
+        var found = await ctx.Content.GetFirstReferringPagesAsync(without, ct).ConfigureAwait(false);
+        if (found.Count == 0)
+        {
+            return;
+        }
+        var pageIds = found.Select(f => f.Page).Distinct().ToList();
+        var routes = (await ctx.Content.GetCanonicalRoutesAsync(pageIds, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
+        var inputs = await ctx.Content.GetEntryInputsAsync(pageIds, ct).ConfigureAwait(false);
+        var shown = new Dictionary<Guid, ComparedShownOn>();
+        foreach (var (entry, page, locale) in found)
+        {
+            // A reference from an invariant field (no locale) is shown on the page in every locale: the first route the reader reads.
+            var route = routes[page].FirstOrDefault(r => (locale == PartRow.Invariant || r.Locale == locale) && ctx.Actor.ReadsSite(r.SiteId));
+            if (route is null || !inputs.TryGetValue(page, out var input) || ctx.Schema.FindType(input.Entry.Type) is null)
+            {
+                continue;
+            }
+            string? title = null;
+            try
+            {
+                var loaded = EntryLoader.Load(ctx, input with { Drafts = [] }, null);
+                title = EntryLoader.Title(loaded.Type, loaded.CurrentFields(route.Locale));
+            }
+            catch (ProblemException)
+            {
+                // A page this reader can't load: named by its address alone.
+            }
+            shown[entry] = new ComparedShownOn(page, title, route.SiteId, route.Locale, route.Path);
+        }
+        for (var i = 0; i < entries.Count; i++)
+        {
+            if (shown.TryGetValue(entries[i].Entry, out var on))
+            {
+                entries[i] = entries[i] with { ShownOn = on };
+            }
+        }
     }
 
     /// <summary>What the changeset does to the entry, the strongest first: deleted, unpublished (the whole entry), created, moved, changed.</summary>

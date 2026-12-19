@@ -769,6 +769,24 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
                 "ORDER BY to_entry_id, from_entry_id, from_locale COLLATE \"C\", field_path",
                 MapReference, ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<(Guid Entry, Guid Page, string Locale)>> GetFirstReferringPagesAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0
+            ? []
+            : await ListAsync(
+                // Each entry's referrers in `reference_index_to_page`'s order, the first with a route in its locale.
+                """
+                SELECT t.id, f.from_entry_id, f.from_locale
+                FROM unnest($1::uuid[]) AS t(id)
+                CROSS JOIN LATERAL (
+                    SELECT ri.from_entry_id, ri.from_locale FROM reference_index ri
+                    WHERE ri.to_entry_id = t.id AND ri.published AND ri.from_entry_id <> t.id
+                      AND EXISTS (SELECT 1 FROM routes ro WHERE ro.entry_id = ri.from_entry_id AND (ro.locale = ri.from_locale OR ri.from_locale = '') AND ro.kind = 'canonical')
+                    ORDER BY ri.from_entry_id, ri.from_locale COLLATE "C"
+                    LIMIT 1) f
+                ORDER BY t.id
+                """,
+                r => (r.GetGuid(0), r.GetGuid(1), r.GetString(2)), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesFromAsync(Guid entryId, bool publishedOnly, CancellationToken ct) =>
         await ListAsync(
             $"SELECT {ReferenceColumns} FROM reference_index WHERE from_entry_id = $1 AND (published OR (draft AND NOT $2)) " +
