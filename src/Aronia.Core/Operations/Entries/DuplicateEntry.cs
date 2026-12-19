@@ -56,6 +56,14 @@ internal sealed class DuplicateEntryHandler : IOperationHandler<DuplicateEntry, 
 
     public async ValueTask<EntryWriteResult> Handle(DuplicateEntry op, OperationContext ctx, CancellationToken ct)
     {
+        // Duplicating a tree page into the shared draft takes the publish lock before locking entries: the create can
+        // re-key unplaced siblings (draft_places), shared state a changeset publish reads (ADR 0022).
+        if (!ChangeRecording.Recorded(ctx, op.Changeset, op.Target) &&
+            await ctx.Content.GetEntryAsync(op.Entry.Id, ct).ConfigureAwait(false) is { } sourceRow &&
+            ctx.Schema.FindType(sourceRow.Type) is { IsTreePage: true })
+        {
+            await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
+        }
         // The source is locked (it is read, and the copy names it as its neighbour); the copy's own writes resolve the same target.
         var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id, writes: false).ConfigureAwait(false);
         // The copy's id is known now, so its lock comes before the first write too (nobody else knows the id: no lock order to keep).

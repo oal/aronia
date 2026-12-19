@@ -595,6 +595,9 @@ internal static class Publisher
     {
         // The confirmation policy asks about operations that change published state.
         ctx.ChangedPublishedState = true;
+        // Every publish writes shared publishing state (versions, lifecycle, visibility, placement, routes): approved
+        // changesets holding these entries or their tree descendants are checked for stale approvals when it ends.
+        ctx.RecordSharedStateChange(outcomes.Select(o => o.After.Entry.Id));
         // Everything the publish is bound to was read while preparing and validating it. From here on it reads what it
         // wrote itself (a parent it just published, with new version ids), which a dry run and its real call can't share.
         ctx.SealObservations();

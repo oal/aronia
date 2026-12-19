@@ -193,7 +193,14 @@ request's time, so preview reads of an unchanged stack agree and sort by `update
 - **The publish lock.** Every operation that changes published state takes one global transaction-scoped advisory
   lock (`pg_advisory_xact_lock`) before it validates ([ADR 0019](../adr/0019-global-publish-lock.md)). Row locks
   protect single parts, but not rules that span entries: required references, `[Unique]` and validation against
-  scheduled changesets. Draft writes and plan application don't take the lock.
+  scheduled changesets. Draft writes and plan application don't take the lock, except a shared-draft tree create,
+  duplicate or re-key, which writes a drafted place a changeset publish reads and takes the publish lock before its
+  entry locks, so it waits behind an in-progress publish as a move does.
+- **Approval drops.** An operation that changes shared publishing state marks the affected entries and, after its
+  writes, checks only approved changesets holding one of them or a tree descendant under their row locks (last in the
+  lock order, in id order); a cheap existence check skips that lookup when no changeset is approved. An approval that
+  no longer matches the changeset's content hash moves the changeset back to `in_review` with
+  `changeset.approvalDropped`.
 - **Optimistic concurrency at the API.**
   - Writes to a draft take the draft revision the caller last saw (`If-Match` / `baseRevision`). Patches merge
     when the top-level fields they touch are unchanged since that revision; otherwise they are a `conflict`.

@@ -33,7 +33,9 @@ internal static class ChangesetViews
                 [.. changes.Where(c => c.EntryId == id && c.Kind != ChangeKinds.Create).Select(c => new ChangesetChange(c.Kind, c.Locale))]));
         }
         var done = row.State is ChangesetStates.Published or ChangesetStates.Abandoned;
-        var hash = done && row.ContentHash is { } stored ? stored : await ChangesetRules.ContentHashAsync(ctx, row.Id, ct).ConfigureAwait(false);
+        var hash = done && row.ContentHash is { } stored
+            ? stored
+            : await ChangesetRules.ContentHashAsync(ctx, row.Id, drafts, changes, inputs, ct).ConfigureAwait(false);
         var review = await ChangesetReviews.ViewAsync(ctx, row.Id, hash, ct).ConfigureAwait(false);
         var names = await ActorNames.LoadAsync(ctx, [row.Owner.Id], ct).ConfigureAwait(false);
         var sites = await ctx.Content.GetChangesetSitesAsync([row.Id], ct).ConfigureAwait(false);

@@ -204,17 +204,44 @@ public static class ChangesetReviews
         }
         var reviews = (await ctx.Content.GetReviewsAsync(approved, ct).ConfigureAwait(false)).ToLookup(r => r.ChangesetId);
         var authors = (await ctx.Content.GetAuthorsAsync(approved, ct).ConfigureAwait(false)).ToLookup(a => a.ChangesetId);
-        var drafts = (await ctx.Content.GetChangesetDraftsAsync(approved, ct).ConfigureAwait(false)).ToLookup(d => d.ChangesetId);
-        var changes = (await ctx.Content.GetChangesAsync(approved, ct).ConfigureAwait(false)).ToLookup(c => c.ChangesetId);
-        var approvers = new Dictionary<string, Actor?>(StringComparer.Ordinal);
+        // A stored approved changeset with no approval left to count since its last rejection or drop shows in_review
+        // without reading its entries, routes or anchors.
+        var candidates = new List<Guid>();
         foreach (var id in approved)
         {
-            var hash = ChangesetRules.ContentHash(drafts[id], changes[id]);
+            if (HasUnvoidedApproval([.. reviews[id]]))
+            {
+                candidates.Add(id);
+            }
+            else
+            {
+                shown[id] = ChangesetStates.InReview;
+            }
+        }
+        if (candidates.Count == 0)
+        {
+            return shown;
+        }
+        var drafts = (await ctx.Content.GetChangesetDraftsAsync(candidates, ct).ConfigureAwait(false)).ToLookup(d => d.ChangesetId);
+        var changes = (await ctx.Content.GetChangesAsync(candidates, ct).ConfigureAwait(false)).ToLookup(c => c.ChangesetId);
+        var entryIds = drafts.SelectMany(g => g).Select(d => d.EntryId).Concat(changes.SelectMany(g => g).Select(c => c.EntryId)).Distinct().ToList();
+        var inputs = await ctx.Content.GetEntryInputsAsync(entryIds, ct).ConfigureAwait(false);
+        var parents = candidates.SelectMany(id => ChangesetRules.ParentIds(id, drafts[id], changes[id], inputs)).Distinct().Order().ToList();
+        var snapshot = await ChangesetRules.SnapshotAsync(ctx, entryIds, parents, inputs, ct).ConfigureAwait(false);
+        var states = candidates.ToDictionary(id => id, id => ChangesetRules.EntryStates(id, drafts[id], changes[id], snapshot));
+        var approvers = new Dictionary<string, Actor?>(StringComparer.Ordinal);
+        foreach (var id in candidates)
+        {
+            var hash = ChangesetRules.ContentHash(drafts[id], changes[id], states[id]);
             var counting = await CountingAsync(ctx, Approvals([.. reviews[id]], hash).Valid, [.. authors[id]], lockAccess: false, ct, firstOnly: true, approvers).ConfigureAwait(false);
             shown[id] = counting.Count > 0 ? ChangesetStates.Approved : ChangesetStates.InReview;
         }
         return shown;
     }
+
+    /// <summary>Whether any approval after the last rejection or drop was not voided (one that can count for some hash).</summary>
+    private static bool HasUnvoidedApproval(IReadOnlyList<ChangesetReviewRow> reviews) =>
+        reviews.Skip(Since(reviews)).Any(r => r.Kind == Approved && r.VoidedAt is null);
 
     /// <summary>
     /// The state a view shows: <c>approved</c> only while an approval counts (its approver may have been disabled, lost
@@ -405,23 +432,36 @@ public static class ChangesetReviews
     public static async ValueTask FlushWritesAsync(OperationContext ctx, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(ctx);
-        var touched = ctx.WrittenChangesets.Keys.Concat(ctx.ChangedChangesets).Distinct().Order().ToList();
+        var shared = ctx.SharedStateEntries.Count > 0;
+        var touched = new SortedSet<Guid>(ctx.WrittenChangesets.Keys.Concat(ctx.ChangedChangesets));
+        if (shared && await ctx.Content.AnyApprovedChangesetAsync(ct).ConfigureAwait(false))
+        {
+            // Shared publishing state changed and some changeset is approved: check only approved changesets holding an
+            // affected entry or its tree descendant, under their row locks (last in the lock order), and drop approvals
+            // that no longer match. With no approved changeset the recursive affected-changeset query is skipped; a
+            // concurrent approval committing after this check still binds to the content hash and every read/publish
+            // gate refuses it as stale because the shared state changed.
+            foreach (var id in await ctx.Content.GetApprovedChangesetIdsAffectedByEntriesAsync(ctx.SharedStateEntries, ct).ConfigureAwait(false))
+            {
+                touched.Add(id);
+            }
+        }
         foreach (var id in touched)
         {
             // An edit holds the changeset's lock (shared, or exclusive when it was approved), which an approval takes
             // exclusively: it sees the approval or the approval waits. A side effect holds none, so it reads the row
             // locked: an approval committed meanwhile is seen (and dropped), one still running waits for this to commit.
-            var side = ctx.ChangedChangesets.Contains(id) && !ctx.WrittenChangesets.ContainsKey(id);
+            var written = ctx.WrittenChangesets.TryGetValue(id, out var approved);
+            var side = !written && (ctx.ChangedChangesets.Contains(id) || shared);
             if (await (side ? ctx.Content.GetChangesetForUpdateAsync(id, ct) : ctx.Content.GetChangesetAsync(id, ct)).ConfigureAwait(false) is not { } changeset)
             {
                 continue;
             }
-            var written = ctx.WrittenChangesets.TryGetValue(id, out var approved);
             if (written)
             {
                 await ctx.Content.RecordAuthorsAsync([new ChangesetAuthorRow(id, ctx.Actor.Kind, ctx.Actor.Id, ctx.Actor.Agent, ctx.Now) { Client = ctx.Actor.AuthorClient }], ct).ConfigureAwait(false);
             }
-            if (!(approved || ctx.ChangedChangesets.Contains(id)) || changeset.State != ChangesetStates.Approved)
+            if (!(approved || ctx.ChangedChangesets.Contains(id) || shared) || changeset.State != ChangesetStates.Approved)
             {
                 continue;
             }

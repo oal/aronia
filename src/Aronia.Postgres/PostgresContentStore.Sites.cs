@@ -144,6 +144,40 @@ internal sealed partial class PostgresContentStore
         return changesets;
     }
 
+    public async ValueTask<bool> AnyApprovedChangesetAsync(CancellationToken ct) =>
+        (await ListAsync("SELECT EXISTS (SELECT 1 FROM changesets WHERE state = 'approved')", r => r.GetBoolean(0), ct).ConfigureAwait(false))[0];
+
+    public async ValueTask<IReadOnlyList<Guid>> GetApprovedChangesetIdsAffectedByEntriesAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0 ? [] : await ListAsync(
+            """
+            WITH RECURSIVE affected(id) AS (
+                SELECT unnest($1::uuid[])
+                UNION
+                SELECT e.child FROM (
+                    SELECT p.entry_id AS child, p.parent_id AS parent FROM placements p WHERE p.parent_id IS NOT NULL
+                    UNION ALL SELECT dp.entry_id, dp.parent_id FROM draft_places dp WHERE dp.parent_id IS NOT NULL
+                    UNION ALL SELECT d.entry_id, d.parent_id FROM drafts d JOIN changesets c ON c.id = d.changeset_id
+                        WHERE c.state = 'approved' AND d.parent_id IS NOT NULL
+                    UNION ALL SELECT ch.entry_id, (ch.payload ->> 'parent')::uuid FROM changes ch JOIN changesets c ON c.id = ch.changeset_id
+                        WHERE c.state = 'approved' AND ch.kind IN ('create', 'move') AND ch.payload ->> 'parent' IS NOT NULL
+                    UNION ALL SELECT r.entry_id, a.entry_id FROM routes r JOIN routes a ON a.id = r.anchor_route_id WHERE a.entry_id IS NOT NULL
+                    UNION ALL SELECT dr.entry_id, dr.anchor_entry_id FROM draft_routes dr JOIN changesets c ON c.id = dr.layer_id
+                        WHERE c.state = 'approved' AND dr.anchor_entry_id IS NOT NULL
+                    UNION ALL SELECT dr.entry_id, e.id FROM entries e JOIN draft_routes dr ON dr.kind = 'mount' AND dr.anchor_key LIKE 'mount:' || e.type || '.%'
+                        JOIN changesets c ON c.id = dr.layer_id AND c.state = 'approved'
+                    UNION ALL SELECT r.entry_id, e.id FROM entries e JOIN routes a ON a.kind = 'mount' AND a.anchor_key LIKE 'mount:' || e.type || '.%'
+                        JOIN routes r ON r.anchor_route_id = a.id
+                ) e JOIN affected a ON e.parent = a.id
+            )
+            SELECT c.id FROM changesets c
+            WHERE c.state = 'approved'
+              AND (
+                  EXISTS (SELECT 1 FROM drafts d WHERE d.changeset_id = c.id AND d.entry_id IN (SELECT id FROM affected))
+                  OR EXISTS (SELECT 1 FROM changes ch WHERE ch.changeset_id = c.id AND ch.entry_id IN (SELECT id FROM affected))
+              )
+            ORDER BY c.id
+            """, r => r.GetGuid(0), ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<(Guid Changeset, string Site)>> GetChangesetSitesAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken ct) =>
         changesetIds.Count == 0 ? [] : await ListAsync(
             """

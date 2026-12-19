@@ -40,6 +40,12 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
                 $"Create it with site set to {string.Join(" or ", allowedSites.Select(s => $"'{s}'"))}.",
                 [new ProblemError("/site", "badInput", "The type isn't allowed in this site")]);
         }
+        // A shared-draft tree page can re-key unplaced siblings (draft_places), which changesets publishing read: take
+        // the publish lock before any entry, changeset or placement lock (ADR 0022).
+        if (type.IsTreePage && !ChangeRecording.Recorded(ctx, op.Changeset, op.Target))
+        {
+            await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
+        }
         var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct).ConfigureAwait(false);
         Guid? parentId = null;
         if (op.Parent is { } parentRef)

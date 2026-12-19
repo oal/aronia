@@ -272,6 +272,20 @@ public sealed class OperationContext
     internal IReadOnlyCollection<Guid> ChangedChangesets => _changedChangesets;
 
     /// <summary>
+    /// The entries whose shared publishing state this operation changed (lifecycle, published base versions, visibility,
+    /// placement/drafted place, routes, or a parent's routes/visibility): when the operation ends,
+    /// <see cref="ChangesetReviews.FlushWritesAsync"/> checks only the approved changesets holding one of them or a tree
+    /// descendant and drops approvals whose content hash no longer matches.
+    /// </summary>
+    internal IReadOnlyCollection<Guid> SharedStateEntries => _sharedStateEntries;
+
+    private readonly HashSet<Guid> _sharedStateEntries = [];
+
+    internal void RecordSharedStateChange(Guid entryId) => _sharedStateEntries.Add(entryId);
+
+    internal void RecordSharedStateChange(IEnumerable<Guid> entryIds) => _sharedStateEntries.UnionWith(entryIds);
+
+    /// <summary>
     /// Notes that a changeset's content changed as a side effect, not as a write into it: another publish rebased its
     /// drafts, or a schema plan rewrote them. Nobody becomes its author, but an approval of the content it had is dropped
     /// when the operation ends (<see cref="Changesets.ChangesetReviews.FlushWritesAsync"/>).
