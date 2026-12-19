@@ -4796,7 +4796,7 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   ok("Exit lands back on the changeset's page");
   await a.context.close();
 
-  // 6. Norwegian and dark at phone width: no device widths, the bar above the bottom edge, Exit last.
+  // 7. Norwegian and dark at phone width: no device widths, the bar above the bottom edge, Exit last.
   const b = await open({ theme: "dark", lang: "nb", viewport: "phone" });
   await b.page.goto(`${host}/admin/preview?site=${encodeURIComponent(address.searchParams.get("site"))}&layer=${cs}&path=${encodeURIComponent(articlePath)}&locale=en`);
   await b.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the full-screen preview didn't load at phone width"));
@@ -5630,7 +5630,9 @@ export async function m22Flow({ browser, host, storageState, out, dev, article, 
 }
 
 /**
- * Several sites (docs/spec/13-admin.md#the-admin-follows-the-chosen-site): the sample's two, Example (main) and Docs, on the real host. The
+ * Several sites (docs/spec/13-admin.md#the-admin-follows-the-chosen-site): the sample's two, Example (main) and Docs, on the real host. Under
+ * All sites Content shows no tree but a card per site (its root page, what waits for review) and an index of what belongs to
+ * no site; Open on a card chooses the site for the whole admin. The
  * switcher lists All sites and both by their labels (Docs as Dokumentasjon in Norwegian); choosing one changes the page
  * tree; the Content index and the palette's New … offer a type only in the sites it is allowed in (`[AllowedIn]`: a guide
  * in Docs, an article in Example); a shared author is labelled Shared in the palette's results; the editor's preview pane
@@ -5676,8 +5678,8 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
     })
   ).entry.id;
 
-  // 1. The switcher: All sites, Example and Docs; choosing one changes the page tree.
-  const a = await open({ storageState });
+  // 1. Content under All sites: no tree, a card per site, and an index of what belongs to no site.
+  const a = await open({ storageState, viewport: { width: 1280, height: 800 } });
   await a.page.goto(`${host}/admin/content`);
   const switcher = a.page.getByTestId("site-switcher");
   const choose = async (page, name) => {
@@ -5685,19 +5687,42 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
     await page.getByRole("option", { name, exact: true }).click();
     await page.getByTestId("site-switcher").locator(".site-switcher-value").filter({ hasText: name }).waitFor({ timeout: 15_000 });
   };
+  await a.page.getByRole("heading", { level: 1, name: "Choose a site" }).waitFor({ timeout: 15_000 }).catch(() => fail("under All sites Content doesn't show the sites to choose from"));
+  if ((await a.page.getByRole("treegrid").count()) !== 0) fail("under All sites Content shows a page tree");
+  const cardNames = (await a.page.locator(".site-card h2").allInnerTexts()).map((t) => t.trim());
+  if (cardNames.join("|") !== "Example|Docs") fail(`the overview's cards are ${cardNames.join(", ")}`);
+  const mainCard = a.page.getByTestId("site-card-main");
+  await mainCard.getByTestId("site-card-root").filter({ hasText: mainHome.title }).waitFor({ timeout: 15_000 }).catch(() => fail(`Example's card doesn't name its root page ${mainHome.title}`));
+  await a.page.getByTestId("site-card-docs").getByTestId("site-card-root").filter({ hasText: "Help centre" }).waitFor({ timeout: 15_000 }).catch(() => fail("Docs' card doesn't name its root page Help centre"));
+  await mainCard.getByTestId("site-card-review").locator(".badge").waitFor({ timeout: 15_000 });
+  const index = a.page.locator(".content-index");
+  const indexed = async () => (await index.locator(".content-index-link, a").allInnerTexts()).map((t) => t.trim());
+  let types = await indexed();
+  if (types[0] !== "Sites" || types.includes("Page tree") || types.includes("Article") || types.includes("Guide") || types.includes("Site settings") || !types.includes("Author"))
+    fail(`under All sites the Content index lists ${types.join(", ")}`);
+  if (!(await index.getByTestId("content-index-sites-hint").isVisible())) fail("under All sites the Content index doesn't say where pages, menus and settings went");
+  await check(a.page, a.errors, "Content under All sites (en, light, desktop)");
+  await shoot(a.page, "overview-en-light-desktop");
+  // A link to a site's own type under All sites goes to the sites to choose from.
+  await a.page.goto(`${host}/admin/content/types/article`);
+  await a.page.waitForURL(/\/admin\/content$/, { timeout: 15_000 }).catch(() => fail(`under All sites a link to the article list stays at ${a.page.url()}`));
+  await a.page.getByRole("heading", { level: 1, name: "Choose a site" }).waitFor({ timeout: 15_000 });
+  ok("under All sites Content shows a card per site (root page, review) and an index of shared types only; a site's own type goes to the overview");
+
+  // 2. Open on a card chooses the site for the whole admin; the switcher lists All sites, Example and Docs; choosing one changes the page tree.
+  await mainCard.getByRole("button", { name: "Open Example" }).click();
+  await switcher.locator(".site-switcher-value").filter({ hasText: "Example" }).waitFor({ timeout: 15_000 }).catch(() => fail("Open Example didn't choose Example in the switcher"));
+  const tree = a.page.getByRole("treegrid");
+  const row = (title) => tree.getByRole("row", { name: title, exact: true });
+  await row(mainHome.title).waitFor({ timeout: 15_000 }).catch(() => fail(`Example's tree doesn't show ${mainHome.title}`));
+  if ((await row("Help centre").count()) !== 0) fail("Example's tree shows the docs site's front page");
   await switcher.locator("button").first().click();
   const options = (await a.page.getByRole("listbox").getByRole("option").allInnerTexts()).map((o) => o.trim());
   if (options.join("|") !== "All sites|Example|Docs") fail(`the switcher offers ${options.join(", ")}`);
   await check(a.page, a.errors, "the site switcher open (en, light, desktop)");
   await shoot(a.page, "switcher-en-light-desktop");
-  await a.page.getByRole("option", { name: "Example", exact: true }).click();
-  const tree = a.page.getByRole("treegrid");
-  const row = (title) => tree.getByRole("row", { name: title, exact: true });
-  await row(mainHome.title).waitFor({ timeout: 15_000 }).catch(() => fail(`Example's tree doesn't show ${mainHome.title}`));
-  if ((await row("Help centre").count()) !== 0) fail("Example's tree shows the docs site's front page");
-  const index = a.page.locator(".content-index");
-  const indexed = async () => (await index.locator(".content-index-link, a").allInnerTexts()).map((t) => t.trim());
-  let types = await indexed();
+  await a.page.keyboard.press("Escape");
+  types = await indexed();
   if (!types.includes("Article") || !types.includes("Site settings") || types.includes("Guide")) fail(`Example's Content index lists ${types.join(", ")}`);
   await check(a.page, a.errors, "the page tree in Example (en, light, desktop)");
   await shoot(a.page, "tree-example-en-light-desktop");
@@ -5710,7 +5735,7 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   await shoot(a.page, "tree-docs-en-light-desktop");
   ok("the switcher lists All sites, Example and Docs; each site's tree and Content index are its own (a guide only in Docs, an article only in Example)");
 
-  // 2. The palette: New … offers the site's types; the shared author is labelled Shared.
+  // 3. The palette: New … offers the site's types; the shared author is labelled Shared.
   const palette = async (text) => {
     await a.page.getByTestId("search-button").click();
     await a.page.getByTestId("palette-input").fill(text);
@@ -5738,7 +5763,7 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   await closePalette();
   ok("the palette's New … offers a guide in Docs and an article in Example, and labels the shared author Shared");
 
-  // 3. The preview pane opens each site's page at its own preview address.
+  // 4. The preview pane opens each site's page at its own preview address.
   const previewOf = async (id, base, heading, changeset = null) => {
     await a.page.goto(`${host}/admin/entries/${id}?locale=en${changeset ? `&changeset=${changeset}` : ""}`);
     await a.page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
@@ -5757,7 +5782,7 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   await shoot(a.page, "preview-docs-en-light-desktop");
   ok(`the editor previews the article at ${mainSrc.origin} and the guide at ${docsSrc.origin}, each site's own preview address`);
 
-  // 4. The Changesets list follows the chosen site, and names each changeset's sites.
+  // 5. The Changesets list follows the chosen site, and names each changeset's sites.
   // (The editor has no sidebar: the switcher is chosen on the list's page.)
   await a.page.goto(`${host}/admin/changesets`);
   const listed = async (site) => {
@@ -5780,7 +5805,7 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   await shoot(a.page, "changesets-all-sites-en-light-desktop");
   ok("the Changesets list shows the guide's changeset in Docs, Journal edits in Example, and both, with their sites, under All sites");
 
-  // 5. The guide published from its changeset's page; the docs site serves it, main doesn't.
+  // 6. The guide published from its changeset's page; the docs site serves it, main doesn't.
   await a.page.goto(`${host}/admin/changesets/${guides}`);
   await a.page.getByText("Washing shell jackets").first().waitFor({ timeout: 15_000 });
   await shoot(a.page, "changeset-guide-en-light-desktop", { fullPage: true });
@@ -5793,8 +5818,12 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   ok(`the guide was published from its changeset's page and is live in Docs at ${path}, not in Example`);
 
   // 6. Norwegian and dark: the docs site by its Norwegian label.
-  const nb = await open({ storageState, lang: "nb", theme: "dark" });
+  const nb = await open({ storageState, lang: "nb", theme: "dark", viewport: { width: 1280, height: 800 } });
   await nb.page.goto(`${host}/admin/content`);
+  await nb.page.getByRole("heading", { level: 1, name: "Velg et nettsted" }).waitFor({ timeout: 15_000 }).catch(() => fail("in Norwegian Content under All sites doesn't show the sites to choose from"));
+  await nb.page.getByTestId("site-card-docs").getByTestId("site-card-root").filter({ hasText: "Help centre" }).waitFor({ timeout: 15_000 });
+  await check(nb.page, nb.errors, "Content under All sites (nb, dark, desktop)");
+  await shoot(nb.page, "overview-nb-dark-desktop");
   await nb.page.getByTestId("site-switcher").locator("button").first().click();
   const nbOptions = (await nb.page.getByRole("listbox").getByRole("option").allInnerTexts()).map((o) => o.trim());
   if (!nbOptions.includes("Dokumentasjon") || !nbOptions.includes("Alle nettsteder")) fail(`in Norwegian the switcher offers ${nbOptions.join(", ")}`);
@@ -5803,6 +5832,13 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   await check(nb.page, nb.errors, "the page tree in Docs (nb, dark, desktop)");
   await shoot(nb.page, "tree-docs-nb-dark-desktop");
   await nb.context.close();
+  // At phone width: the cards one above the other, the index folded above them.
+  const phone = await open({ storageState, viewport: { width: 390, height: 844 }, touch: true });
+  await phone.page.goto(`${host}/admin/content`);
+  await phone.page.getByTestId("site-card-docs").getByTestId("site-card-root").filter({ hasText: "Help centre" }).waitFor({ timeout: 15_000 }).catch(() => fail("at phone width the overview doesn't show"));
+  await check(phone.page, phone.errors, "Content under All sites (en, light, phone)");
+  await shoot(phone.page, "overview-en-light-phone");
+  await phone.context.close();
   await asDev("POST", `changesets/${journalEdits}/abandon`, {});
   await waitState(guides, "published", "at the end");
   ok("in Norwegian and dark the switcher names the docs site Dokumentasjon");

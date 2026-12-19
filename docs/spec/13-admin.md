@@ -116,8 +116,17 @@ site they read.
   Recently edited keeps the site's entries and the shared ones, which belong to every site), the Changesets list (its
   `site`, said in the lede) and the palette's search (`entries.search`'s `site`: the site's entries and the shared ones).
 - **Across every site:** the media library, People, System and a changeset's page.
-- **One site always:** Content is one site's. Under All sites it shows the last site chosen in the tab (else the first
-  the person reads) and says so above the page (`content-all-sites`).
+- **One site always:** Content's page tree, a site's own types (pages, types with `[AllowedIn]`), its settings and its
+  menus. Under All sites, Content shows no tree: its landing page is **Choose a site** (`pages/content/SitesOverview.tsx`,
+  `sites-overview`), a card per site the person reads in `sites.list`'s order with its name and host, its locales, its
+  root page (`sites.tree` with `depth: 0, limit: 1`, else *No root page yet*) and how many changesets touching it wait
+  for review (`changesets.list` with `site` and `state: in_review`, up to 20, then "20+"); no counts of pages or
+  entries. **Open** on a card chooses the site in the switcher for the whole admin, and its page tree takes the card's
+  place. The index keeps **Sites** (the overview) and only the types whose entries may be shared, the core's rule: not
+  a page, a singleton or a redirect, and without `[AllowedIn]` (`mayBeShared` in `pages/content/rules.ts`), entries and
+  assets; where the rest was it says *Pages, menus and site settings show once you open a site*. Their lists show every
+  site's entries and the shared ones. A link to another type's list under All sites goes to the overview (replacing
+  the URL with `/admin/content`); an entry's editor opens as always, from the entry's own site.
 - **Where things are:** with more than one site, the Changesets list, Home's changeset rows and a changeset's page name
   the sites it touches (`changesets.list`'s and `changesets.get`'s `sites`, `components/ChangesetSites.tsx`: a chip per
   site, "Touches …" for screen readers). The palette marks a shared entry *Shared*, and under All sites names each
@@ -142,12 +151,14 @@ site they read.
   the general notice about grant limits; the admin holds no rule of its own here.
 
 Stories: the switcher (All sites, a site chosen, one site in access), Home, the Changesets list and the palette under
-All sites and with a site chosen, a changeset's page touching two sites and one touching only a site without a
-preview address, the editor on a shared author for a site-limited person and on a page of a site without a preview
+All sites and with a site chosen, Content under All sites (the overview with two sites, a site with a changeset waiting
+for review and one without a root page; the index; the frame on desktop and phone) and with a site chosen, a
+changeset's page touching two sites and one touching only a site without a preview address, the editor on a shared author for a site-limited person and on a page of a site without a preview
 address, the full screen on such a site and Settings → Sites (`libraryHost({ twoSites: true })`; the events site has no
 preview address). Tests: `test/multi-site.test.tsx` (and `test/content.test.tsx` for types by site). The browser proof is
 `multisiteFlow` in `scripts/admin-shots.mjs`, run by `e2e-admin.sh` (`E2E_ONLY=multisite`) on the sample's two sites,
-Example and Docs, each previewing at its own address: the switcher, each site's tree, Content index and palette types,
+Example and Docs, each previewing at its own address: Content under All sites (the cards, the index, a site's own type
+sent to the overview) and Open, the switcher, each site's tree, Content index and palette types,
 the shared author marked *Shared*, each site's page in the editor's pane, the Changesets list by site, and a guide
 published in Docs; screenshots in `artifacts/admin-shots/multisite/`.
 

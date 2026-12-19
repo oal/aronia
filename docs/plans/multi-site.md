@@ -64,6 +64,9 @@ admin shows such an entry read-only ("Shared across sites") with the reason, fro
 - **Follows it, with "All sites":** Home's panels, the Changesets list (a new `site` filter on `changesets.list` in the
   core: changesets that touch the site) and the palette's search (`entries.search` with `site`; shared entries labelled).
 - **Across all sites:** the media library, People, System, changeset review.
+- **One site's:** Content's page tree, a site's own types, its settings and menus. Under "All sites" Content shows no
+  tree but a card per site to open (its root page, what waits for review; Open chooses the site for the whole admin),
+  and its index keeps only Assets and the types whose entries may be shared.
 - The choice stays per tab; "All sites" is the default only for someone whose grants cover several sites.
 - Changesets may span sites; the list and the review show the sites a changeset touches.
 - The editor's preview uses the entry's site's preview URL from `sites.list` (a shared entry: the chosen site's).
