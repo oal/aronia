@@ -240,11 +240,11 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
         </div>
 
         <div className="review-main">
-          <ChangesetEntries view={changeset.data} canAdd={offers.addEntry} canRemove={offers.removeEntry} />
+          {published ? null : <ChangesetEntries view={changeset.data} canAdd={offers.addEntry} canRemove={offers.removeEntry} />}
           <section className="changes" aria-labelledby="changes">
             <div className="section-head-row">
               <h2 id="changes" className="section-title">
-                {t("review.changes")}
+                {t(published ? "compare.published.list" : "review.changes")}
               </h2>
               {published ? (
                 comparison.data?.complete && comparison.data.total > 0 ? (
@@ -266,7 +266,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
               ) : publishedEntries.length === 0 ? (
                 <p className="section-text">{t("compare.published.listEmpty")}</p>
               ) : (
-                <ul className="published-entries" aria-label={t("compare.published.list")} data-testid="published-entries">
+                <ul className="published-entries" aria-labelledby="changes" data-testid="published-entries">
                   {publishedEntries.map((entry) => (
                     <PublishedEntry key={entry.entry} entry={entry} changeset={id} model={model} compare={compares} />
                   ))}

@@ -290,6 +290,8 @@ Published-only tokens are built (M24-A1), and version overlays and `changesets.c
   `unpublished` (the whole entry), `created`, `moved`, `changed`. Of an open changeset, `publishedAt` is null and a part is listed
   when the changeset drafts it, with `before` and `current` the published version and `revision` its draft's. An entry of a site the
   reader's grants leave out is named only (id and type), as in `changesets.diff`. It needs `content:read`.
+  *Since M24-B2*: the answer names who published the changeset (`publishedBy`, an actor with their name, as `changesets.get`'s
+  people are), and `changedAgain.by` is such an actor too.
 
 ## Conventions (both APIs)
 

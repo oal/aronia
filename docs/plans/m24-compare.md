@@ -11,8 +11,9 @@ the `compare` feature in the overlay and in the admin's channel (item 8), and th
 item 9). M24-A2: the compare route for open changesets in the admin (`packages/admin/src/pages/compare`; as built in
 [13](../spec/13-admin.md#comparing-on-the-pages-m24)), with `E2E_ONLY=m24`. M24-B1, the core of M24-B, is built: the stored version
 overlay on both providers ([ADR 0037](../adr/0037-a-stored-version-overlay-for-published-changesets.md)), `preview.createToken`'s
-`versions`, `changesets.compare`, `previews.pruneOverlays`, and `PreviewSession.versions`; see *As built (M24-B1)* below. Next are the
-admin's published compare (the rest of M24-B) and M24-C.
+`versions`, `changesets.compare`, `previews.pruneOverlays`, and `PreviewSession.versions`; see *As built (M24-B1)* below. M24-B2, the admin's published compare, is built: as built in
+[13](../spec/13-admin.md#comparing-on-the-pages-m24), with `changesets.compare`'s `publishedBy` and `changedAgain.by` as names and
+`entries.diff`'s `none`. M24-B is done; next is M24-C.
 
 ## What it is
 

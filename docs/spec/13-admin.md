@@ -1455,8 +1455,8 @@ and `schemaHost`.
 
 ### Comparing on the pages (M24)
 
-The route for an open changeset is built (M24-A2); a published changeset's comes with M24-B (what it reads, the version overlay and `changesets.compare`, is built in
-M24-B1), and the pictures and Home's panel
+The route for an open changeset is built (M24-A2), and a published changeset's (M24-B: the version overlay and `changesets.compare` in
+M24-B1, the admin's side in M24-B2); the pictures and Home's panel come
 with M24-C ([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), [plan](../plans/m24-compare.md)). A changeset's
 page shows its changes field by field; a reviewer of someone else's work, often an agent's, also wants to see the pages they
 change, as they were and as they will be. The author checking their own work before publishing uses the same page.
@@ -1539,7 +1539,7 @@ phone's screen (below 760 px) and at Desktop's elsewhere; choosing either writes
   to confirm first, and step-up comes back to the compare route with only a nonce in the address.
 - **Ways in**: **Compare on pages** in the changeset page's header beside Preview, and **Compare** on each entry in its changes,
   opening at that entry; both only for a changeset that is open, in review, approved, scheduled or failed, and only where a preview
-  site is set up and `access.mine` allows `preview.createToken`. A published changeset's route says comparing it comes later.
+  site is set up and `access.mine` allows `preview.createToken`. A published changeset's are as built in M24-B2, below.
 - Stories: `ComparePage.stories.tsx` (in review, a new page, a moved page, a phone's width, on a phone, flipped, an open
   changeset, a published one, no preview), `CompareRail.stories.tsx` (with the phone's selects) and `CompareDrawer.stories.tsx`, on `compareHost` (`testing/fixtures.ts`). Tests:
   `test/compare.test.tsx`. The admin demonstration answers a published-only token with the published article, so its changeset's
@@ -1547,6 +1547,36 @@ phone's screen (below 760 px) and at Desktop's elsewhere; choosing either writes
   longer in the middle, wheels over either frame keep the heading or paragraph both pages share at the leading frame's reference
   line within a few pixels in the other; picking its author brings the author's card into view in both; on a phone, the selects,
   Phone by default, and the frame near the top.
+
+**As built (M24-B2).** A published changeset's compare is the same route and components, reading `changesets.compare` instead of
+`changesets.get` (`pages/compare/published.ts`'s `useChangesetComparison`, every page of it before anything is drawn).
+
+- **The sides** are named **Before this changeset** and **As it published it**. Each frame reads with a `preview.createToken` of
+  `versions: {changeset, side}` (`usePreviewToken`'s kinds `before` and `after`). The frames can't say why a read failed, so a
+  versions frame that isn't ready three seconds after it was asked for a page probes its token through the Query API's `resolve`
+  (`AppServices.checkPreview`, `previewCheckerFor` in `api.ts`): on `previewOutdated` (a schema plan applied since the token was
+  made) it makes a new token once, silently, and only when the next probe says the same does the frame say so (`compare.outdated`).
+- **The bar** says when and by whom it was published (`publishedAt`, `publishedBy`) where Approve and Reject would be.
+- **The rail** shows each entry's kind (changed, created, deleted, unpublished, moved) and its notes as badges: **Changed again since**,
+  **Before not in this database**, **Moved**. Its ticks read **Looked at**, keyed to the parts' after versions
+  (`publishedFingerprint`). Under the bar, `CompareNotes.tsx` says what the selected entry's notes mean: who published it again and
+  when, that Before shows today's published version where the replaced one is missing, and the old address of a page it moved.
+- **Places** come from `changesets.compare`'s pages (`publishedPlace`): a page it created has a placeholder before, one it took down
+  a placeholder after and opens at its last address; the pages that use an entry are `entries.whereUsed` of the published content.
+- **The drawer** shows `entries.diff` per part between the before and after versions it published (`usePublishedDiff`; from `none`
+  for a part it created), with its structural change (a delete, unpublish or move) added as the changeset page shows one.
+- **The changeset's page** for a published changeset lists `changesets.compare`'s entries under **Entries it published**, in place of
+  its entries and what publishing it changes (`published-entries`): the title, type and
+  kind, a **Changed again since** badge with who and when, the address with the old one for a move, and **Compare** at that entry;
+  **Compare on pages** sits in the header.
+- Stories: `ComparePage.stories.tsx`'s `Published` (and a created, an unpublished, a moved entry and a missing before),
+  `CompareRail.stories.tsx`'s `Published` and on a phone, `CompareDrawer.stories.tsx`'s `Published` and `Notes`, and
+  `ChangesetReview.stories.tsx`'s `Published`, on `publishedCompareHost` (`testing/fixtures.ts`). Tests:
+  `test/compare-published.test.tsx` (tokens, labels, placeholders, notes, the drawer's diffs, Looked at, the outdated retry) and
+  `test/demo-published.test.ts`: the demonstration records what each publish replaced and answers `changesets.compare` and versions
+  tokens from it. `E2E_ONLY=m24` goes on with a changeset `plans.apply` publishes (a changed article and author, a created and an
+  unpublished article) and the article published again since: its page's list, both frames at their versions, outlines, the note,
+  the placeholders, Looked at, and Norwegian in dark.
 
 ## People
 

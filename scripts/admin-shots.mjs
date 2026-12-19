@@ -13,7 +13,7 @@
 //   E2E_HOST=http://localhost:5184 node scripts/admin-shots.mjs <playwright dir> <work dir>
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -5909,5 +5909,86 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   await b.context.close();
 
   await asDev("POST", `changesets/${cs}/abandon`, {});
+
+  // 6. A published changeset (M24-B2), as `aronia seed` leaves one: plans.apply puts its steps in a named changeset and
+  // publishes it. It changes the article's heading and summary and the author's bio, creates an article and takes another
+  // down; then the article's summary is edited and published again outside it (changed again since).
+  const stamp = Date.now();
+  const doomed = (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", fields: { slug: `compare-gone-${stamp}`, heading: "A page the plan takes down", summary: "Here until the plan.", body: md("Short-lived."), publishedOn: "2026-12-01", author } })).entry.id;
+  await asDev("POST", `entries/${doomed}/publish`, {});
+  const applied = await asDev("POST", "plans/apply", {
+    plan: {
+      version: 1,
+      namespace: randomUUID(),
+      changeset: { title: "Compare walk, published" },
+      publish: true,
+      steps: [
+        { set: article, locale: "en", fields: { heading: "The compare walk, as published", summary: "The summary this plan published." } },
+        { set: author, fields: { bio: "Walks the nursery's paths with a notebook, published by a plan." } },
+        { create: "article", key: "made", site: "main", locale: "en", fields: { slug: `compare-made-${stamp}`, heading: "A page the plan made", summary: "New with the plan.", body: md("Made by the plan."), publishedOn: "2026-12-13", author } },
+        { unpublish: doomed },
+      ],
+    },
+  });
+  const pub = applied.changeset;
+  if (!applied.published || !pub) fail(`the plan didn't publish its changeset: ${JSON.stringify(applied)}`);
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { summary: "Edited and published again after the plan." } });
+  await asDev("POST", `entries/${article}/publish`, {});
+  const compared = await asDev("GET", `changesets/${pub}/compare`);
+  const kinds = Object.fromEntries(compared.entries.map((e) => [e.entry, e.kind]));
+  if (kinds[article] !== "changed" || kinds[doomed] !== "unpublished" || !compared.entries.some((e) => e.kind === "created")) fail(`changesets.compare's kinds: ${JSON.stringify(kinds)}`);
+  if (!compared.entries.find((e) => e.entry === article)?.changedAgain) fail("changesets.compare doesn't say the article was changed again since");
+  ok(`plans.apply published "Compare walk, published" (${compared.entries.length} entries: changed, created, unpublished), and the article was published again since`);
+
+  // Its page lists what it published, with Compare on pages.
+  const c = await open({ passkeys, storageState });
+  await c.page.goto(`${host}/admin/changesets/${pub}`);
+  await c.page.getByTestId("published-entries").waitFor({ timeout: 15_000 }).catch(() => fail("a published changeset's page doesn't list its entries"));
+  const listed = await c.page.getByTestId("published-entry").count();
+  if (listed !== compared.entries.length) fail(`the published changeset's page lists ${listed} entries, not ${compared.entries.length}`);
+  await shoot(c.page, "compare-published-changeset-en-light-desktop");
+  await check(c.page, c.errors, "a published changeset's page (en, light)");
+  await c.page.getByTestId("changeset-compare").click();
+  await c.page.waitForURL(new RegExp(`/admin/changesets/${pub}/compare`), { timeout: 15_000 });
+  await until("the published compare's bar doesn't say when and by whom", async () => /\S/.test((await c.page.getByTestId("compare-published").textContent().catch(() => "")) ?? ""));
+  if ((await c.page.getByTestId("compare-approve").count()) !== 0) fail("a published changeset offers Approve");
+  await pick(c.page, "The compare walk, as published").click();
+  for (const side of ["before", "after"]) await frameOf(c.page, side).and(c.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail(`the published compare's ${side} frame didn't load`));
+  const tokens = await c.page.evaluate(() => performance.getEntriesByType("resource").filter((r) => r.name.includes("/preview-tokens")).length);
+  if (tokens < 2) fail(`the published compare made ${tokens} preview tokens`);
+  await until("Before this changeset doesn't show the heading it replaced", async () => heading(await siteOf(c.page, "before").locator("h1").first().textContent().catch(() => "")) === "The compare walk");
+  await until("As it published it doesn't show the plan's heading", async () => heading(await siteOf(c.page, "after").locator("h1").first().textContent().catch(() => "")) === "The compare walk, as published");
+  const afterText = await siteOf(c.page, "after").locator("body").textContent().catch(() => "");
+  if (afterText.includes("Edited and published again after the plan.")) fail("As it published it shows today's summary, not the plan's");
+  if (!afterText.includes("The summary this plan published.")) fail("As it published it doesn't show the summary the plan published");
+  await until("the published compare's changed regions aren't outlined in both frames", async () => (await outlines(c.page, "after")) > 0 && (await outlines(c.page, "before")) > 0);
+  await c.page.getByTestId("compare-note-again").waitFor({ timeout: 10_000 }).catch(() => fail("no note that the article was changed again since"));
+  if (!/^Looked at 0 of \d+$/.test((await c.page.getByTestId("compare-progress").textContent()) ?? "")) fail(`the published compare's progress: ${await c.page.getByTestId("compare-progress").textContent()}`);
+  ok("the published compare: Before this changeset shows the heading it replaced, As it published it the plan's (not today's summary), outlines in both, the changed-again note, Looked at");
+  await shoot(c.page, "compare-published-changed-again-en-light-desktop");
+  await check(c.page, c.errors, "the published compare (en, light)");
+  await tickOf(c.page, "The compare walk, as published").click();
+  await until("Looked at didn't count the tick", async () => /^Looked at 1 of/.test((await c.page.getByTestId("compare-progress").textContent()) ?? ""));
+  // The article it made: a placeholder Before; the one it took down: a placeholder After.
+  await pick(c.page, "A page the plan made").click();
+  await c.page.getByTestId("compare-placeholder-before").waitFor({ timeout: 15_000 }).catch(() => fail("no placeholder before for the article the plan made"));
+  await frameOf(c.page, "after").and(c.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail("the made article's After didn't load"));
+  await shoot(c.page, "compare-published-created-en-light-desktop");
+  await pick(c.page, "A page the plan takes down").click();
+  await c.page.getByTestId("compare-placeholder-after").waitFor({ timeout: 15_000 }).catch(() => fail("no placeholder after for the article the plan took down"));
+  await frameOf(c.page, "before").and(c.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail("the taken-down article's Before didn't load at its last address"));
+  await shoot(c.page, "compare-published-unpublished-en-light-desktop");
+  ok("the article the plan made has a placeholder before, the one it took down a placeholder after and its last page before");
+  await c.context.close();
+
+  // In Norwegian and dark: the sides' own names, axe and CSP clean.
+  const d = await open({ lang: "nb", theme: "dark", storageState });
+  await d.page.goto(`${host}/admin/changesets/${pub}/compare?entry=${article}`);
+  await frameOf(d.page, "after").and(d.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail("the published compare didn't load in Norwegian"));
+  if (!((await d.page.getByTestId("compare-frame-before").textContent()) ?? "").includes("Før endringssettet")) fail("Before isn't named for a published changeset in Norwegian");
+  await shoot(d.page, "compare-published-nb-dark-desktop");
+  await check(d.page, d.errors, "the published compare (nb, dark)");
+  ok("the published compare in Norwegian and dark: its sides named, axe and CSP clean");
+  await d.context.close();
   return written;
 }

@@ -157,6 +157,10 @@ describe("a published changeset's page", () => {
     expect((await screen.findByTestId("changeset-compare")).getAttribute("href")).toBe(`/admin/changesets/${CS}/compare`);
     expect(within(list).getAllByTestId("entry-compare")[0]!.getAttribute("href")).toBe(`/admin/changesets/${CS}/compare?entry=${ids.gardenTalk}`);
     expect(screen.queryByTestId("changeset-preview")).toBeNull();
+    // Its own list, under its own heading; not the open changeset's entries (its drafts are gone) or "what publishing it changes".
+    expect(screen.getByRole("list", { name: "Entries it published" })).toBe(list);
+    expect(screen.queryByText("What publishing it changes")).toBeNull();
+    expect(screen.queryByTestId("add-entry")).toBeNull();
   });
 });
 
