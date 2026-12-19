@@ -270,7 +270,7 @@ describe("slots: a token per frame, not per cookie jar (M14-A)", () => {
   });
 
   it("the bootstrap gives a link without a slot a random one of its own, so a new tab's preview is that tab's only", () => {
-    const run = (hash: string, search = "?path=/en") => {
+    const run = (hash: string, search = "?path=/en", name = "") => {
       const posted: Record<string, string>[] = [];
       const stored: string[] = [];
       const fields: { name: string; value: string }[] = [];
@@ -281,9 +281,10 @@ describe("slots: a token per frame, not per cookie jar (M14-A)", () => {
           return {};
         },
       };
-      const fn = new Function("location", "history", "sessionStorage", "document", "crypto", "URLSearchParams", bootstrapScript());
-      fn({ hash, pathname: "/__aronia/preview", search }, { replaceState: () => {} }, { setItem: (_: string, v: string) => stored.push(v) }, doc, globalThis.crypto, URLSearchParams);
-      return { form: posted[0]!, stored: JSON.parse(stored[0]!) as { slot: string; locale: string | null } };
+      const frame = { name };
+      const fn = new Function("location", "history", "sessionStorage", "document", "crypto", "URLSearchParams", "window", bootstrapScript());
+      fn({ hash, pathname: "/__aronia/preview", search }, { replaceState: () => {} }, { setItem: (_: string, v: string) => stored.push(v) }, doc, globalThis.crypto, URLSearchParams, frame);
+      return { form: posted[0]!, stored: JSON.parse(stored[0]!) as { slot: string; locale: string | null; static?: boolean }, name: frame.name };
     };
     const named = run(`#token=${token}&slot=SlotA1234`);
     expect(named.form.slot).toBe("SlotA1234");
@@ -301,11 +302,23 @@ describe("slots: a token per frame, not per cookie jar (M14-A)", () => {
     expect(nb.form.locale).toBe("nb");
     expect(nb.stored.locale).toBe("nb");
     expect(run(`#token=${token}`, "?path=/&locale=%3Cx%3E").form.locale).toBe("");
+    // The frame's own copy (M24): two frames of one site in one tab share the sessionStorage, not the window's name.
+    expect(named.name).toBe(`aronia:preview=${JSON.stringify({ slot: "SlotA1234", secure: true, locale: null })}`);
+    expect(run(`#token=${token}&slot=SlotB1234`, "?path=/en", named.name).name).toContain('"slot":"SlotB1234"');
+    // A name the site gave the frame is left alone (that frame reads the sessionStorage, as before).
+    expect(run(`#token=${token}&slot=SlotB1234`, "?path=/en", "site-frame").name).toBe("site-frame");
+    // A picture of the page (M24): static, kept with the slot.
+    const still = run(`#token=${token}&slot=SlotA1234&static=1`);
+    expect(still.stored.static).toBe(true);
+    expect(still.form.slot).toBe("SlotA1234");
+    expect(named.stored).not.toHaveProperty("static");
   });
 
   it("the bootstrap posts the fragment's slot and leaves it, with the cookie flavour, in the tab's storage", () => {
     expect(bootstrapScript()).toContain('["slot",id]');
-    expect(bootstrapScript()).toContain('sessionStorage.setItem("aronia:preview",JSON.stringify({slot:id,secure:true,locale:l||null}))');
+    expect(bootstrapScript()).toContain('{slot:id,secure:true,locale:l||null}');
+    expect(bootstrapScript()).toContain('sessionStorage.setItem("aronia:preview",st)');
+    expect(bootstrapScript()).toContain('window.name="aronia:preview="+st');
     expect(bootstrapScript("/__aronia/preview", false)).toContain("secure:false");
   });
 });

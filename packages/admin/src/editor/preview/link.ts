@@ -5,8 +5,9 @@
 // plain text field changes, `aronia:patch` to it (M17-B, docs/spec/07-frontend.md#editing-on-the-page), and since M17-C
 // `aronia:fields` to it (the open form's fields it takes from the page) and `aronia:edit` from it (a region's text edited
 // in place), each with the protocol's version, and since M22-A `aronia:point` to it (the next region clicked comes back as
-// `aronia:focus`, for the assistant; the overlay says `aronia:point` with `on: false` when Escape ends it). Paths are the
-// form's own (`sections[k:7Hq2].headline`), the addresses `editable()` emits. Holds no rule.
+// `aronia:focus`, for the assistant; the overlay says `aronia:point` with `on: false` when Escape ends it), and since M24
+// (`compare`) `aronia:outline` and `aronia:scrollTo` to it and `aronia:scroll` from it, for two frames compared side by side
+// (docs/spec/07-frontend.md#comparing-two-frames-m24). Paths are the form's own (`sections[k:7Hq2].headline`), the addresses `editable()` emits. Holds no rule.
 
 /** The preview protocol's version, on every message (2 since M17; a message with another version is ignored). */
 export const PROTOCOL_VERSION = 2;
@@ -26,13 +27,32 @@ export function previewOrigin(template: string): string | null {
   }
 }
 
+/** More of what a preview link says (M24). */
+export interface PreviewLinkOptions {
+  /**
+   * A picture of the page (`static=1` in the fragment): the frame's bridge opens no stream and its overlay draws nothing and
+   * says nothing, so many frames don't hold the site's connections (over HTTP/1.1 a browser allows a host six). An overlay
+   * that predates it ignores it, and the frame is live.
+   */
+  static?: boolean;
+}
+
 /**
  * The preview link for a token, opening `path`: the template's `{token}` filled in and its `path` set; with
  * `adminOrigin`, `&admin=` in the fragment, and with `slot`, `&slot=` (the pane's link; a link for a new tab names
  * neither, so it never touches the pane's cookies). With `locale` (a site with a host per locale, whose paths name
- * none), `&locale=` beside the path, which the front end's preview route carries along.
+ * none), `&locale=` beside the path, which the front end's preview route carries along. With `options.static`,
+ * `&static=1` (M24).
  */
-export function previewLink(template: string, token: string, path: string, adminOrigin: string | null, slot: string | null = null, locale: string | null = null): string | null {
+export function previewLink(
+  template: string,
+  token: string,
+  path: string,
+  adminOrigin: string | null,
+  slot: string | null = null,
+  locale: string | null = null,
+  options: PreviewLinkOptions = {},
+): string | null {
   let url: URL;
   try {
     url = new URL(template.replace("{token}", encodeURIComponent(token)));
@@ -41,7 +61,11 @@ export function previewLink(template: string, token: string, path: string, admin
   }
   url.searchParams.set("path", path.startsWith("/") ? path : `/${path}`);
   if (locale !== null) url.searchParams.set("locale", locale);
-  const extra = [...(adminOrigin !== null ? [`admin=${encodeURIComponent(adminOrigin)}`] : []), ...(slot !== null ? [`slot=${slot}`] : [])];
+  const extra = [
+    ...(adminOrigin !== null ? [`admin=${encodeURIComponent(adminOrigin)}`] : []),
+    ...(slot !== null ? [`slot=${slot}`] : []),
+    ...(options.static === true ? ["static=1"] : []),
+  ];
   if (extra.length > 0) {
     const hash = url.hash.replace(/^#/, "");
     url.hash = [...(hash.length > 0 ? [hash] : []), ...extra].join("&");
@@ -286,15 +310,91 @@ export interface PageEdit {
 const EDIT_PHASES: ReadonlySet<string> = new Set(["start", "input", "commit", "cancel"]);
 
 /**
- * Reads a message from the preview: `aronia:ready` (with the page's path and what the overlay does beyond focus and
- * highlight, its `features`), `aronia:focus`, `aronia:edit`, `aronia:point` or `aronia:region`; null for anything else.
+ * A place on a page, by a region (`compare`, M24): its address, which of the regions with that address it is in the
+ * page's order (`occurrence`), a short fingerprint of its text (null for a region holding others, as a rich-text field's
+ * whole region does), and how far into its height the page's reference line is (`offset`, 0 to 1).
  */
-export function readPreviewMessage(
-  data: unknown,
-): { kind: "ready"; path: string; features: string[] } | { kind: "focus"; focus: FocusRequest } | { kind: "edit"; edit: PageEdit } | { kind: "point"; on: boolean } | { kind: "region"; region: RegionUpdate } | null {
+export interface ScrollAnchor {
+  entry: string;
+  path: string;
+  occurrence: number;
+  text: string | null;
+  offset: number;
+}
+
+/** Where a page is (`aronia:scroll` from it, `aronia:scrollTo` to the other frame): anchors, nearest first, and how far down it is (0 to 1). */
+export interface ScrollPosition {
+  anchors: ScrollAnchor[];
+  ratio: number;
+}
+
+/**
+ * What a frame outlines (`aronia:outline`, M24): the changed entries' regions (at `paths`, the changed ones; all of an
+ * entry's without), `solid` (after) or `dashed` (before), with a label per entry (by id).
+ */
+export interface OutlineSet {
+  entries: { entry: string; paths?: string[] }[];
+  style: "solid" | "dashed";
+  labels: Record<string, string>;
+}
+
+/** How many anchors a position carries at most. */
+const MAX_ANCHORS = 16;
+
+function readAnchor(value: unknown): ScrollAnchor | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { entry, path, occurrence, text, offset } = value as { [K in keyof ScrollAnchor]?: unknown };
+  if (typeof entry !== "string" || typeof path !== "string" || entry.length === 0 || path.length === 0) return null;
+  if (typeof occurrence !== "number" || !Number.isInteger(occurrence) || occurrence < 0) return null;
+  if (typeof offset !== "number" || !Number.isFinite(offset)) return null;
+  if (text !== null && text !== undefined && typeof text !== "string") return null;
+  return { entry, path, occurrence, text: typeof text === "string" && text.length > 0 ? text : null, offset: Math.min(1, Math.max(0, offset)) };
+}
+
+function readPosition(anchors: unknown, ratio: unknown): ScrollPosition | null {
+  if (!Array.isArray(anchors) || typeof ratio !== "number" || !Number.isFinite(ratio)) return null;
+  const read = anchors.slice(0, MAX_ANCHORS).map(readAnchor);
+  if (read.some((a) => a === null)) return null;
+  return { anchors: read as ScrollAnchor[], ratio: Math.min(1, Math.max(0, ratio)) };
+}
+
+/** A message from the preview, read. */
+export type PreviewMessage =
+  | { kind: "ready"; path: string; features: string[] }
+  | { kind: "focus"; focus: FocusRequest }
+  | { kind: "edit"; edit: PageEdit }
+  | { kind: "point"; on: boolean }
+  | { kind: "region"; region: RegionUpdate }
+  | { kind: "scroll"; scroll: ScrollPosition };
+
+/**
+ * Reads a message from the preview: `aronia:ready` (with the page's path and what the overlay does beyond focus and
+ * highlight, its `features`), `aronia:focus`, `aronia:edit`, `aronia:point`, `aronia:region` or `aronia:scroll` (M24, the
+ * person scrolled the page); null for anything else.
+ */
+export function readPreviewMessage(data: unknown): PreviewMessage | null {
   if (typeof data !== "object" || data === null) return null;
-  const m = data as { type?: unknown; version?: unknown; entry?: unknown; locale?: unknown; path?: unknown; features?: unknown; value?: unknown; phase?: unknown; on?: unknown; rect?: unknown; open?: unknown; ended?: unknown };
+  const m = data as {
+    type?: unknown;
+    version?: unknown;
+    entry?: unknown;
+    locale?: unknown;
+    path?: unknown;
+    features?: unknown;
+    value?: unknown;
+    phase?: unknown;
+    on?: unknown;
+    rect?: unknown;
+    open?: unknown;
+    ended?: unknown;
+    anchors?: unknown;
+    ratio?: unknown;
+  };
   if (m.version !== PROTOCOL_VERSION) return null;
+  if (m.type === "aronia:scroll") {
+    const scroll = readPosition(m.anchors, m.ratio);
+    return scroll === null ? null : { kind: "scroll", scroll };
+  }
   // The overlay ended pointing itself (Escape there): M22-A.
   if (m.type === "aronia:point" && typeof m.on === "boolean") return { kind: "point", on: m.on };
   if (m.type === "aronia:ready") {
@@ -381,6 +481,7 @@ export class PreviewChannel {
   private fieldsJson: string | null = null;
   private isPointing = false;
   private openedRef: Pick<FocusRequest, "entry" | "locale" | "path"> | null = null;
+  private outlined: OutlineSet | null = null;
 
   constructor(
     readonly origin: string,
@@ -425,6 +526,7 @@ export class PreviewChannel {
     // The open field before the highlight, as when it opens: the page doesn't scroll to a region that shows.
     if (this.openedRef !== null) this.opened(this.openedRef);
     if (this.last !== null) this.post(this.highlightMessage(this.last));
+    if (this.outlined !== null) this.outline(this.outlined);
     // A new page while pointing: it is asked again (an overlay that doesn't point ends it).
     if (!this.isPointing) return false;
     return !this.point(true);
@@ -523,6 +625,41 @@ export class PreviewChannel {
     this.openedRef = ref;
     if (!this.has("open")) return;
     this.post({ type: "aronia:opened", version: PROTOCOL_VERSION, ref: ref === null ? null : { entry: ref.entry, locale: ref.locale, path: ref.path } });
+  }
+
+  /**
+   * Outlines a changeset's changed regions in the frame (`aronia:outline`, M24), again after every load; an empty set
+   * clears them. Sent only to an overlay that compares (`features` has `compare`), and it is that overlay's cue to say
+   * where its page is when the person scrolls it (`aronia:scroll`). Null: outline nothing, and stop sending. Returns
+   * whether the overlay compares: one that doesn't gets a highlight of the selected entry instead (the caller's).
+   */
+  outline(set: OutlineSet | null): boolean {
+    this.outlined = set;
+    if (!this.has("compare")) return false;
+    const sent = set ?? { entries: [], style: "solid", labels: {} };
+    this.post({
+      type: "aronia:outline",
+      version: PROTOCOL_VERSION,
+      entries: sent.entries.map((e) => ({ entry: e.entry, ...(e.paths !== undefined ? { paths: [...e.paths] } : {}) })),
+      style: sent.style,
+      labels: { ...sent.labels },
+    });
+    return true;
+  }
+
+  /**
+   * Scrolls the frame to where the other frame is (`aronia:scrollTo`, M24): the overlay goes to the first anchor it finds,
+   * else to the ratio, at once, and says nothing of a scroll it made. Returns whether it was sent (the overlay compares).
+   */
+  scrollTo(position: ScrollPosition): boolean {
+    if (!this.has("compare")) return false;
+    this.post({
+      type: "aronia:scrollTo",
+      version: PROTOCOL_VERSION,
+      anchors: position.anchors.slice(0, MAX_ANCHORS).map((a) => ({ ...a })),
+      ratio: Math.min(1, Math.max(0, position.ratio)),
+    });
+    return true;
   }
 
   /** A plain text field changed as the editor typed: the page follows (on the next animation frame). */

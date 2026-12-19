@@ -33,6 +33,7 @@ import {
   PREVIEW_SLOT_HEADER,
   PREVIEW_SLOT_PARAM,
   PREVIEW_SLOT_STORAGE,
+  PREVIEW_SLOT_WINDOW_NAME,
   isPreviewLocale,
   isPreviewSlot,
   slotAdminCookieName,
@@ -48,6 +49,7 @@ export {
   PREVIEW_SLOT_HEADER,
   PREVIEW_SLOT_PARAM,
   PREVIEW_SLOT_STORAGE,
+  PREVIEW_SLOT_WINDOW_NAME,
   isPreviewLocale,
   isPreviewSlot,
   slotAdminCookieName,
@@ -66,6 +68,11 @@ export interface PreviewSession {
   site: string;
   changesets: string[];
   shared: boolean;
+  /**
+   * Whether the token reads what is published only, as a preview (M24: the before side of a changeset compared on its
+   * pages). Optional: an older CMS doesn't send it, and an adapter that doesn't know it previews the same pages.
+   */
+  published?: boolean;
   expiresAt: string | null;
   /**
    * The admin's origin (`https://cms.example.com`): from `checkPreviewToken`, the one the CMS serves its admin at (its
@@ -173,6 +180,7 @@ export async function checkPreviewToken(token: string, options: Pick<PreviewOpti
     site: session.site,
     changesets: session.changesets ?? [],
     shared: session.shared === true,
+    ...(session.published === true ? { published: true } : {}),
     expiresAt: session.expiresAt ?? null,
     adminOrigin: normalizeOrigin(session.adminOrigin),
   };
@@ -206,14 +214,19 @@ export function clearPreviewCookie(options: Pick<PreviewOptions, "secureCookie">
  * admin's preview pane), the pane's slot (`&slot=`) and the path to go to, to the adapter route as a form. A link
  * without a slot (Open in a new tab, a shared link) gets a random one, so the preview is that tab's only: the site in
  * any other tab shows what is published. It leaves the slot and the cookie flavour in the tab's sessionStorage for the
- * overlay and the bridge.
+ * overlay and the bridge, and in the frame's `window.name` (prefixed `aronia:preview=`, unless the frame has a name of its
+ * own), since two frames of one site in one tab share the sessionStorage (M24). `&static=1` (M24) marks a picture of the
+ * page: kept in the slot state, it tells the bridge and the overlay to stay away.
  */
 export function bootstrapScript(basePath: string = PREVIEW_PATH, secureCookie = true): string {
-  return `(function(){var h=location.hash,m=/(?:^#|&)token=(arp_[A-Za-z0-9_-]+)/.exec(h),a=/(?:^#|&)admin=([^&]{1,600})/.exec(h),s=/(?:^#|&)slot=([A-Za-z0-9]{8,32})(?:&|$)/.exec(h);history.replaceState(null,"",location.pathname+location.search);` +
+  return `(function(){var h=location.hash,m=/(?:^#|&)token=(arp_[A-Za-z0-9_-]+)/.exec(h),a=/(?:^#|&)admin=([^&]{1,600})/.exec(h),s=/(?:^#|&)slot=([A-Za-z0-9]{8,32})(?:&|$)/.exec(h),t=/(?:^#|&)static=1(?:&|$)/.test(h);history.replaceState(null,"",location.pathname+location.search);` +
     `var id=s?s[1]:"";if(!id){var c="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",b=new Uint8Array(16);crypto.getRandomValues(b);for(var i=0;i<16;i++)id+=c.charAt(b[i]%62);}` +
     `if(!m){document.body.textContent="This preview link has no token.";return;}` +
     `var q=new URLSearchParams(location.search),l=q.get("locale")||"";if(!/^[A-Za-z0-9-]{1,35}$/.test(l))l="";` +
-    `try{sessionStorage.setItem(${JSON.stringify(PREVIEW_SLOT_STORAGE)},JSON.stringify({slot:id,secure:${secureCookie ? "true" : "false"},locale:l||null}));}catch(e){}` +
+    `var st=JSON.stringify(t?{slot:id,secure:${secureCookie ? "true" : "false"},locale:l||null,static:true}:{slot:id,secure:${secureCookie ? "true" : "false"},locale:l||null});try{sessionStorage.setItem(${JSON.stringify(PREVIEW_SLOT_STORAGE)},st);}catch(e){}` +
+    // Per frame (M24): two frames of one site in one tab share its sessionStorage; window.name is the frame's own. A name
+    // the site gave the frame (not ours) is left alone, and that frame reads sessionStorage as before.
+    `try{var w=window.name;if(!w||w.indexOf(${JSON.stringify(PREVIEW_SLOT_WINDOW_NAME)})===0)window.name=${JSON.stringify(PREVIEW_SLOT_WINDOW_NAME)}+st;}catch(e){}` +
     `var f=document.createElement("form");f.method="post";f.action=${JSON.stringify(basePath)};` +
     `var o="";try{o=a?decodeURIComponent(a[1]):"";}catch(e){}` +
     `[["token",m[1]],["admin",o],["slot",id],["path",q.get("path")||"/"],["locale",l]].forEach(function(p){var i=document.createElement("input");i.type="hidden";i.name=p[0];i.value=p[1];f.appendChild(i);});` +

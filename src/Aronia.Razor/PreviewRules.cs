@@ -217,15 +217,17 @@ internal static partial class PreviewRules
 
     /// <summary>
     /// The bootstrap page's script, the one <c>bootstrapScript</c> in <c>server.ts</c> writes: it posts the link's fragment
-    /// (which no server and no log sees) to the route, and leaves the slot for the overlay.
+    /// (which no server and no log sees) to the route, and leaves the slot for the overlay (in the tab's sessionStorage and the
+    /// frame's <c>window.name</c>).
     /// </summary>
     public static string BootstrapScript(bool secure) =>
         """
-        (function(){var h=location.hash,m=/(?:^#|&)token=(arp_[A-Za-z0-9_-]+)/.exec(h),a=/(?:^#|&)admin=([^&]{1,600})/.exec(h),s=/(?:^#|&)slot=([A-Za-z0-9]{8,32})(?:&|$)/.exec(h);history.replaceState(null,"",location.pathname+location.search);
+        (function(){var h=location.hash,m=/(?:^#|&)token=(arp_[A-Za-z0-9_-]+)/.exec(h),a=/(?:^#|&)admin=([^&]{1,600})/.exec(h),s=/(?:^#|&)slot=([A-Za-z0-9]{8,32})(?:&|$)/.exec(h),t=/(?:^#|&)static=1(?:&|$)/.test(h);history.replaceState(null,"",location.pathname+location.search);
         var id=s?s[1]:"";if(!id){var c="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",b=new Uint8Array(16);crypto.getRandomValues(b);for(var i=0;i<16;i++)id+=c.charAt(b[i]%62);}
         if(!m){document.body.textContent="This preview link has no token.";return;}
         var q=new URLSearchParams(location.search),l=q.get("locale")||"";if(!/^[A-Za-z0-9-]{1,35}$/.test(l))l="";
-        try{sessionStorage.setItem("aronia:preview",JSON.stringify({slot:id,secure:%SECURE%,locale:l||null}));}catch(e){}
+        var st=JSON.stringify(t?{slot:id,secure:%SECURE%,locale:l||null,static:true}:{slot:id,secure:%SECURE%,locale:l||null});try{sessionStorage.setItem("aronia:preview",st);}catch(e){}
+        try{var w=window.name;if(!w||w.indexOf("aronia:preview=")===0)window.name="aronia:preview="+st;}catch(e){}
         var f=document.createElement("form");f.method="post";f.action="/__aronia/preview";
         var o="";try{o=a?decodeURIComponent(a[1]):"";}catch(e){}
         [["token",m[1]],["admin",o],["slot",id],["path",q.get("path")||"/"],["locale",l]].forEach(function(p){var i=document.createElement("input");i.type="hidden";i.name=p[0];i.value=p[1];f.appendChild(i);});
