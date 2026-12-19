@@ -30,14 +30,25 @@ function framed() {
   channel.attach({ contentWindow: frameWindow } as unknown as HTMLIFrameElement);
   const field = (name: string) => page.querySelector<HTMLElement>(`[data-field="${name}"]`)!;
   const outlined = () => [...page.querySelectorAll(".is-highlighted")].map((el) => el.getAttribute("data-field"));
-  return { posted, channel, field, outlined };
+  return { posted, channel, field, outlined, page };
 }
 
 describe("the demonstration's preview page", () => {
   it("says it is ready, naming no feature it doesn't have", () => {
     const { posted } = framed();
-    // It takes focus and highlight only: a feature named here is one the admin relies on (PreviewChannel.has).
-    expect(posted.map(readPreviewMessage)).toEqual([{ kind: "ready", path: "/en/journal/bergen", features: [] }]);
+    // Focus, highlight and compare's outlines and scrolling (M24): a feature named here is one the admin relies on (PreviewChannel.has).
+    expect(posted.map(readPreviewMessage)).toEqual([{ kind: "ready", path: "/en/journal/bergen", features: ["compare"] }]);
+  });
+
+  it("outlines the changed fields the compare route names, dashed for before, and clears them", () => {
+    const { channel, page } = framed();
+    // What the page said it can do (its aronia:ready), as the pane hears it.
+    channel.ready(["compare"]);
+    channel.outline({ entries: [{ entry: ids.article, paths: ["summary"] }], style: "dashed", labels: {} });
+    expect([...page.querySelectorAll(".is-outlined")].map((el) => el.getAttribute("data-field"))).toEqual(["summary"]);
+    expect(page.querySelector(".is-outlined")?.classList.contains("is-dashed")).toBe(true);
+    channel.outline(null);
+    expect(page.querySelectorAll(".is-outlined")).toHaveLength(0);
   });
 
   it("asks for the field of a region clicked", () => {

@@ -3,8 +3,9 @@
 // any protocol), and asks again whenever the admin says a write happened. To the pane that frames it, it speaks the
 // preview protocol as a site's bridge would (version 2, PROTOCOL_VERSION in src/editor/preview/link.ts): aronia:ready after
 // loading, aronia:focus when a region is clicked, and it outlines the region aronia:highlight names. Of the overlay's other
-// features it does only `compare`'s outlines (aronia:outline, M24: the changed fields outlined, solid or dashed), so the
-// compare route shows the article as a real site would; it doesn't scroll along. Demonstration content only.
+// features it does only `compare` (M24): aronia:outline (the changed fields outlined, solid or dashed), aronia:scrollTo (an
+// entry's region, else how far down) and aronia:scroll after the person scrolls (by how far down only), so the compare route
+// shows the article as a real site would. Demonstration content only.
 (function () {
   "use strict";
   var ENTRY = "0195f3b0-0000-7000-8000-00000000b001";
@@ -109,6 +110,14 @@
       var parts = region.getAttribute("data-aronia").split(":");
       window.parent.postMessage({ type: "aronia:focus", version: VERSION, entry: parts[0], locale: parts[1], path: parts.slice(2).join(":") }, adminOrigin);
     });
+    // How far down, said only after the person's own gesture, so two frames never echo each other.
+    var gesture = 0;
+    ["wheel", "touchmove", "keydown", "pointerdown"].forEach(function (name) { window.addEventListener(name, function () { gesture = Date.now(); }, { passive: true }); });
+    window.addEventListener("scroll", function () {
+      if (Date.now() - gesture > 1000) return;
+      var room = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      window.parent.postMessage({ type: "aronia:scroll", version: VERSION, anchors: [], ratio: Math.min(1, Math.max(0, window.scrollY / room)) }, adminOrigin);
+    }, { passive: true });
     window.addEventListener("message", function (event) {
       if (event.source !== window.parent || event.origin !== adminOrigin) return;
       var m = event.data || {};
@@ -123,6 +132,12 @@
             if (m.style === "dashed") el.classList.add("is-dashed");
           });
         });
+        return;
+      }
+      if (m.type === "aronia:scrollTo" && m.version === VERSION) {
+        var at = typeof m.entry === "string" ? document.querySelector(".is-outlined") || document.querySelector("[data-aronia]") : null;
+        if (at && m.entry === ENTRY) at.scrollIntoView({ block: "start" });
+        else if (typeof m.entry !== "string" && typeof m.ratio === "number") window.scrollTo(0, m.ratio * Math.max(0, document.documentElement.scrollHeight - window.innerHeight));
         return;
       }
       if (m.type !== "aronia:highlight" || m.version !== VERSION) return;
