@@ -361,9 +361,9 @@ public sealed partial class UserAccounts(
     /// <summary>Records a queued account email in the operation's transaction and asks the worker to send it after commit.</summary>
     private async ValueTask QueueEmailAsync(OperationContext ctx, RecoveryRequestRow row, CancellationToken ct)
     {
-        if (jobs is null || jobs.Find(RecoveryEmailJob.Name) is null)
+        if (jobs is null || jobs.Find(RecoveryEmailJob.Name) is null || !jobs.Options.Enabled)
         {
-            throw Fail.Unavailable(UnavailableReason.EmailUnavailable, "This host runs no jobs, so it can't send email outside a transaction.",
+            throw Fail.Unavailable(UnavailableReason.EmailUnavailable, "This host doesn't run jobs, so it can't send email outside a transaction.",
                 "Run the host with the worker role and jobs enabled (Aronia:Jobs:Enabled).");
         }
         await ctx.Session.Identity.InsertRecoveryRequestAsync(row, ct).ConfigureAwait(false);

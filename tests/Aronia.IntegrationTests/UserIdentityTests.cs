@@ -567,6 +567,23 @@ public sealed partial class RemoteMcpTests
     }
 
 
+
+    [Fact]
+    public async Task Invitation_and_recovery_emails_are_unavailable_when_jobs_are_off()
+    {
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Jobs:Enabled"] = "false" });
+        var host = setup.Host;
+        var invite = (await host.Authoring.PostJson("users", new JsonObject { ["email"] = "ola@example.com" }))
+            .Expect(HttpStatusCode.ServiceUnavailable).Json;
+        Assert.Equal("emailUnavailable", (string?)invite["reason"]);
+        Assert.Equal(HttpStatusCode.NotFound, (await host.Authoring.GetJson("users/ola@example.com")).Status);
+
+        // A handed link makes no email and still works; a recovery link by email is refused.
+        (await host.Authoring.PostConfirmed("users", new JsonObject { ["email"] = "ola@example.com", ["delivery"] = "link" })).Expect(HttpStatusCode.Created);
+        var recover = (await host.Authoring.PostJson("users/ola@example.com/recover")).Expect(HttpStatusCode.ServiceUnavailable).Json;
+        Assert.Equal("emailUnavailable", (string?)recover["reason"]);
+    }
+
     [Fact]
     public async Task Invitations_and_administrator_recovery_emails_are_queued_and_a_mail_failure_is_the_jobs_run()
     {
