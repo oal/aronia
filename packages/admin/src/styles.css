@@ -5465,11 +5465,15 @@ a.button:hover {
   border-bottom: 1px solid var(--border);
   font-size: var(--text-sm);
 }
+/* One line always: the path gives way (ellipsis), so both frames' heads, and so the frames, are the same height and
+   their overlays' reference lines (a share of each frame's height) sit at the same place. */
 .compare-frame-label {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: var(--space-2);
   font-weight: var(--weight-semibold);
+  white-space: nowrap;
 }
 .compare-frame-before .compare-frame-label {
   color: var(--attn);

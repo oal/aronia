@@ -5804,6 +5804,10 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   const off = measured.filter((m) => m.off !== null);
   if (off.length < 5) fail(`too few shared paragraphs at the reference line to measure: ${said}`);
   const worst = Math.max(...off.map((m) => Math.abs(m.off)));
+  // Each overlay's reference line is a share of its own frame's height: frames of different heights (a head that wraps
+  // over a long address) would put shared content that far apart however well they scroll.
+  const heights = await Promise.all(["before", "after"].map(async (side) => (await frameOf(a.page, side).boundingBox())?.height ?? -1));
+  if (Math.abs(heights[0] - heights[1]) > 1) fail(`the frames aren't the same height (Before ${heights[0]} px, After ${heights[1]} px)`);
   if (worst > 4) fail(`the frames don't keep shared content aligned (worst ${worst} px): ${said}`);
   ok(`scrolling either frame keeps the paragraph both pages share at the reference line aligned (worst ${worst} px over ${off.length} measurements)`);
   await shoot(a.page, "compare-aligned-en-light-desktop");
