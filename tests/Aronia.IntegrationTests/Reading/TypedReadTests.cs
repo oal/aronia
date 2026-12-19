@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Net;
 using System.Text.Json.Nodes;
 using Aronia.Content;
@@ -849,6 +850,10 @@ public sealed class TypedReadTests : IDisposable
 
     private static string DescribeEntry(Person person) => person.Name;
 
+    private static string ProbeOverload(object value) => "object";
+
+    private static string ProbeOverload(IComparable value) => "comparable";
+
     [Fact]
     public async Task A_projected_query_matches_REST_and_reads_only_what_its_selector_names()
     {
@@ -1009,6 +1014,15 @@ public sealed class TypedReadTests : IDisposable
         Assert.Contains("itself", self.Message, StringComparison.Ordinal);
         var wrapped = Assert.Throws<ArgumentException>(() => query.Select(e => new { e }));
         Assert.Contains("'e'", wrapped.Message, StringComparison.Ordinal);
+        var array = Assert.Throws<ArgumentException>(() => query.Select(e => new[] { e }));
+        Assert.Contains("'e'", array.Message, StringComparison.Ordinal);
+        var lambda = Assert.Throws<ArgumentException>(() => query.Select(e => e.Topics.Select(_ => e)));
+        Assert.Contains("'e'", lambda.Message, StringComparison.Ordinal);
+        var switchParameter = Expression.Parameter(typeof(Essay), "e");
+        var switchedBody = Expression.Switch(Expression.Property(switchParameter, nameof(Essay.Kind)), switchParameter,
+            Expression.SwitchCase(switchParameter, Expression.Constant(EssayKind.Guide)));
+        var switched = Assert.Throws<ArgumentException>(() => query.Select(Expression.Lambda<Func<Essay, Essay>>(switchedBody, switchParameter)));
+        Assert.Contains("'e'", switched.Message, StringComparison.Ordinal);
         var method = Assert.Throws<ArgumentException>(() => query.Select(e => e.ToString()));
         Assert.Contains("ToString", method.Message, StringComparison.Ordinal);
         Assert.Contains("'e'", method.Message, StringComparison.Ordinal);
@@ -1105,5 +1119,179 @@ public sealed class TypedReadTests : IDisposable
         Assert.True((bool)entries["pageInfo"]!["hasNextPage"]!);
         Assert.Equal(site.CacheTags.Order(StringComparer.Ordinal),
             answer["extensions"]!["cacheTags"]!.AsArray().Select(t => (string)t!).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_projected_query_traverses_chained_linq_operators()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host);
+        const string topicsSelect = "topics{label}";
+        var rest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select={Uri.EscapeDataString(topicsSelect)}")).Expect(HttpStatusCode.OK);
+
+        var chained = await site.Query<Essay>().Where("id", Id("ridge")).Select(e => new
+        {
+            Labels = e.Topics.Where(t => t.Title != "").Select(t => t.Entry!.Label).ToList(),
+            Ordered = e.Topics.OrderBy(t => t.Title).Select(t => t.Entry!.Label).ToList(),
+            Indexed = e.Topics.Select((t, i) => t.Entry!.Label + ":" + i).ToList(),
+            Filtered = e.Topics.Where((t, i) => t.Title != "" && i >= 0).Select(t => t.Entry!.Label).ToList(),
+        }).ToListAsync(Ct);
+        var item = Assert.Single(chained);
+        Assert.Equal(["Hiking", "Camping"], item.Value.Labels);
+        Assert.Equal(["Camping", "Hiking"], item.Value.Ordered);
+        Assert.Equal(["Hiking:0", "Camping:1"], item.Value.Indexed);
+        Assert.Equal(["Hiking", "Camping"], item.Value.Filtered);
+        Assert.Equal(Without(rest.Json, "meta").ToJsonString(), item.Document.ToJsonString());
+
+        const string partsSelect = "parts{...byline{text}}";
+        var partsRest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select={Uri.EscapeDataString(partsSelect)}")).Expect(HttpStatusCode.OK);
+        var parts = await site.Query<Essay>().Where("id", Id("ridge")).Select(e => new
+        {
+            Texts = e.Parts.Where(p => p.Key == "own").Select(p => ((Byline)p.Value!).Text).ToList(),
+            Keys = e.Parts.OrderBy(p => p.Key).Select(p => p.Key).ToList(),
+        }).ToListAsync(Ct);
+        Assert.Equal(["Own"], parts[0].Value.Texts);
+        Assert.Equal(["box", "lent", "own"], parts[0].Value.Keys);
+        Assert.Equal(Without(partsRest.Json, "meta").ToJsonString(), parts[0].Document.ToJsonString());
+
+        // A captured delegate over references is refused, while one over scalar values is fine.
+        Func<Ref<Topic>, bool> predicate = t => t.Title != "";
+        var refused = Assert.Throws<ArgumentException>(() => site.Query<Essay>().Select(e => e.Topics.Where(predicate).Select(t => t.Entry!.Label).ToList()));
+        Assert.Contains("captured delegate", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Where", refused.Message, StringComparison.Ordinal);
+        Func<string?, bool> nonEmpty = s => s?.Length > 0;
+        var scalar = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => e.Topics.Select(t => t.Title).Where(nonEmpty).ToList()).ToListAsync(Ct);
+        Assert.Equal(["Hiking", "Camping"], Assert.Single(scalar).Value);
+    }
+
+    [Fact]
+    public async Task A_projected_query_reads_and_trims_computed_fields_inside_references()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host);
+        var nested = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => new { e.Heading, e.Author.Entry!.NameUpper }).ToListAsync(Ct);
+        var rest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select={Uri.EscapeDataString("heading,author{nameUpper}")}")).Expect(HttpStatusCode.OK);
+        Assert.Equal(("The ridge", "KARI"), (nested[0].Value.Heading, nested[0].Value.NameUpper));
+        Assert.Equal(Without(rest.Json, "meta").ToJsonString(), nested[0].Document.ToJsonString());
+
+        var both = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => new { e.Author.Entry!.Name, e.Author.Entry!.NameUpper }).ToListAsync(Ct);
+        var bothRest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select={Uri.EscapeDataString("author{name,nameUpper}")}")).Expect(HttpStatusCode.OK);
+        Assert.Equal(("Kari", "KARI"), (both[0].Value.Name, both[0].Value.NameUpper));
+        Assert.Equal(Without(bothRest.Json, "meta").ToJsonString(), both[0].Document.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_projected_computed_field_keeps_included_references_in_the_document()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host);
+        var included = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => new { e.SummaryLength }).Include(nameof(Essay.Author)).ToListAsync(Ct);
+        var rest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select={Uri.EscapeDataString("summaryLength,author{*}")}")).Expect(HttpStatusCode.OK);
+        Assert.Equal(20, Assert.Single(included).Value.SummaryLength);
+        Assert.Equal(Without(rest.Json, "meta").ToJsonString(), included[0].Document.ToJsonString());
+
+        var mixed = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => new { e.SummaryLength, e.Author.Entry!.Name }).Include(nameof(Essay.Author)).ToListAsync(Ct);
+        Assert.Equal((20, "Kari"), (mixed[0].Value.SummaryLength, mixed[0].Value.Name));
+        Assert.Equal(Without(rest.Json, "meta").ToJsonString(), mixed[0].Document.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_projected_cache_key_distinguishes_literals_and_method_overloads()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host);
+        var literal1 = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => string.Concat(e.Heading, "a);C(System.String:b")).ToListAsync(Ct);
+        var literal2 = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => string.Concat(e.Heading, "a", "b")).ToListAsync(Ct);
+        Assert.Equal("The ridgea);C(System.String:b", literal1[0].Value);
+        Assert.Equal("The ridgeab", literal2[0].Value);
+
+        var parameter = Expression.Parameter(typeof(Essay), "e");
+        var heading = Expression.Property(parameter, nameof(Essay.Heading));
+        const System.Reflection.BindingFlags Static = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+        var objectCall = typeof(TypedReadTests).GetMethod(nameof(ProbeOverload), Static, null, [typeof(object)], null)!;
+        var comparableCall = typeof(TypedReadTests).GetMethod(nameof(ProbeOverload), Static, null, [typeof(IComparable)], null)!;
+        Assert.NotNull(objectCall);
+        Assert.NotNull(comparableCall);
+        var first = Expression.Lambda<Func<Essay, string>>(Expression.Call(objectCall, heading), parameter);
+        var second = Expression.Lambda<Func<Essay, string>>(Expression.Call(comparableCall, heading), parameter);
+        var firstResult = await site.Query<Essay>().Where("id", Id("ridge")).Select(first).ToListAsync(Ct);
+        var secondResult = await site.Query<Essay>().Where("id", Id("ridge")).Select(second).ToListAsync(Ct);
+        Assert.Equal("object", firstResult[0].Value);
+        Assert.Equal("comparable", secondResult[0].Value);
+    }
+
+    [Fact]
+    public async Task Returned_reference_and_component_models_are_selected_whole()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host);
+        var whole = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => new { Entry = e.Author.Entry, Name = e.Author.Entry!.Name }).ToListAsync(Ct);
+        var rest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select={Uri.EscapeDataString("author{*}")}")).Expect(HttpStatusCode.OK);
+        Assert.Equal(("Kari", "Writes.", Id("press"), "Kari"),
+            (whole[0].Value.Entry!.Name, whole[0].Value.Entry!.Bio, whole[0].Value.Entry!.Company!.Id, whole[0].Value.Name));
+        Assert.Equal(Without(rest.Json, "meta").ToJsonString(), whole[0].Document.ToJsonString());
+
+        var part = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => new { Part = e.Parts[0], Text = ((Byline)e.Parts[0].Value!).Text }).ToListAsync(Ct);
+        var partRest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select={Uri.EscapeDataString("parts{*}")}")).Expect(HttpStatusCode.OK);
+        Assert.Equal(("Own", "Own", Id("kari")),
+            (((Byline)part[0].Value.Part.Value!).Text, part[0].Value.Text, ((Byline)part[0].Value.Part.Value!).Person!.Id));
+        Assert.Equal(Without(partRest.Json, "meta").ToJsonString(), part[0].Document.ToJsonString());
+    }
+
+    [Fact]
+    public async Task Computed_projection_inputs_do_not_make_the_answer_personal()
+    {
+        await using var host = await StartAsync();
+        var scopes = host.Services.GetRequiredService<ReadScopes>();
+        var readers = host.Services.GetRequiredService<SiteReaders>();
+        async Task<ReadScope> MemberScopeAsync() => await scopes.CreateAsync(scopes.Site("main"),
+            new QueryAccess(Reader.WithGroups([]), ReadSource.Published, Personal: false), false, Ct);
+
+        // SummaryLength's inputs are public; NoteLength's input Note is signed-in only, and still the returned document
+        // only carries the computed output, so it isn't marked restricted (as REST select=noteLength isn't).
+        var computed = readers.Open(await MemberScopeAsync(), "en");
+        var typed = await computed.Query<Essay>().Where("id", Id("ridge")).Select(e => new { e.NoteLength }).ToListAsync(Ct);
+        Assert.Equal(12, Assert.Single(typed).Value.NoteLength);
+        Assert.False(computed.Personal);
+        var engine = host.Services.GetRequiredService<QueryEngine>();
+        var rest = await engine.EntryAsync(await MemberScopeAsync(), Id("ridge"), "en", "noteLength", Ct);
+        Assert.False(rest.Restricted);
+        Assert.Equal(rest.Body!.ToJsonString(), typed[0].Document.ToJsonString());
+
+        // Naming the restricted field itself still returns it and marks the answer personal.
+        var explicitNote = readers.Open(await MemberScopeAsync(), "en");
+        var withNote = await explicitNote.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => new { e.NoteLength, e.Note }).ToListAsync(Ct);
+        Assert.Equal((12, "Bring a map."), (withNote[0].Value.NoteLength, withNote[0].Value.Note));
+        Assert.True(explicitNote.Personal);
+    }
+
+    [Fact]
+    public async Task An_entry_of_a_type_the_model_does_not_know_returns_no_fields_by_a_selection_as_before()
+    {
+        await using var host = await StartAsync();
+        var scopes = host.Services.GetRequiredService<ReadScopes>();
+        var scope = await scopes.CreateAsync(scopes.Site("main"),
+            new QueryAccess(Reader.Anonymous, ReadSource.Published, Personal: false), false, Ct);
+        var shaper = new DocumentShaper(host.Services.GetRequiredService<QueryEngine>(), scope, Ct);
+        var id = Guid.CreateVersion7();
+        var document = new JsonObject
+        {
+            ["id"] = id.ToString(), ["type"] = "gone", ["locale"] = "en", ["site"] = "main",
+            ["sys"] = new JsonObject { ["title"] = "Gone", ["url"] = "/en/gone", ["publishedAt"] = "2027-01-01T00:00:00Z" },
+            ["fields"] = new JsonObject { ["heading"] = "Gone", ["summary"] = "Summary" },
+        }.ToJsonString();
+        var shaped = await shaper.ShapeAsync([new ShapeRequest(new DocumentHit(id, "main", "en", "gone", "public", document), SelectParser.Parse("heading"), "en")]);
+        Assert.Equal("{}", shaped[0]["fields"]!.ToJsonString());
+        Assert.Equal(("gone", "en"), ((string?)shaped[0]["type"], (string?)shaped[0]["locale"]));
     }
 }

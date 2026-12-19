@@ -300,9 +300,9 @@ public sealed class SiteReader
         {
             var entry = (T)Model.ReadEntry(item, selection, query: true, template: false, _includes)!;
             var value = projection.Read(entry);
-            if (projection.Plan.Computed)
+            if (projection.HasComputed)
             {
-                Model.TrimProjectedDocument(item, types, projection.Plan);
+                Model.TrimProjectedDocument(item, types, projection.Plan, include);
             }
             items.Add(new EntryValue<TResult>(item, value));
         }

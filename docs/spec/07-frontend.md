@@ -683,8 +683,10 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   names it in `Include`; `Include("Author")` adds the reference whole to the selection even when the selector didn't name
   it, while `Value` still exposes only what the selector returns. Over an interface or several returned types, the same
   member names become a per-type selection. A computed property evaluates on the model from its inputs, so the projection
-  reads them too and still returns its `Document` cut to the selector. The selector is parsed, checked and compiled once
-  per structural expression shape in a bounded cache (literal constants are part of the key); a captured closure value
+  reads them too (as model-only fields, trimmed from the returned `Document`); those inputs don't make the answer
+  restricted, only returned fields do, so a projected computed value is as cacheable as REST's `select` of the same key.
+  The selector is parsed, checked and compiled once per structural expression shape in a bounded cache (literal
+  constants are part of the key); a captured closure value
   compiles the projection per call while its selection shape is cached, so each capture sees its own value. An expression
   that can't say what it reads throws an `ArgumentException` naming the member or path: returning or passing the entry
   itself (`d => d`, `new { d }`, `Helper(d)`), calling a method on the entry or on a referenced/component model, or

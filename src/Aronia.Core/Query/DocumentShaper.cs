@@ -174,6 +174,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         var keys = new HashSet<string>(StringComparer.Ordinal);
         if (type is null)
         {
+            // A type only the applied model has: HideFields leaves every field out below, as before the early cut.
             return keys;
         }
         foreach (var computed in type.Computed)
@@ -192,7 +193,14 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     }
 
     private static bool Selected(Selection selection, FieldSchema field) =>
-        selection.IncludesAll || selection.Fields.Keys.Any(k => k == field.Key || field.ReadKeys.Contains(k));
+        selection.IncludesAll
+        || selection.Fields.Any(p => !p.Value.ModelOnly && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)));
+
+    /// <summary>Whether a selection returns a field's value (a model-only computed input is not returned).</summary>
+    private static bool Returned(Selection? selection, FieldSchema field) =>
+        selection is null
+        || selection.IncludesAll
+        || selection.Fields.Any(p => !p.Value.ModelOnly && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)));
 
     private async ValueTask ShapeLevelAsync(List<Node> nodes, int depth)
     {
@@ -230,7 +238,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         foreach (var node in nodes)
         {
             // After fallback, so a hidden field never takes another locale's value either.
-            HideFields(node.Type, node.Fields);
+            HideFields(node.Type, node.Fields, node.Selection);
         }
 
         // Project the top level first, so only selected fields' references are loaded.
@@ -306,7 +314,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             }
             PublishedReads.AddAliases(node.Type!, node.Fields);
             // A hidden field's earlier keys stay out too.
-            HideFields(node.Type, node.Fields);
+            HideFields(node.Type, node.Fields, node.Selection);
         }
 
         if (pending.Count > 0)
@@ -463,7 +471,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     /// includes makes it personal (<see cref="Restricted"/>). Of a type this model doesn't know (the applied one is newer)
     /// every field is left out.
     /// </summary>
-    private void HideFields(ContentTypeSchema? type, JsonObject fields)
+    private void HideFields(ContentTypeSchema? type, JsonObject fields, Selection? selection = null)
     {
         if (type is null)
         {
@@ -478,7 +486,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             }
             if (field.Admits(scope.Reader))
             {
-                if (fields.ContainsKey(field.Key))
+                if (fields.ContainsKey(field.Key) && Returned(selection, field))
                 {
                     Restricted = true;
                 }

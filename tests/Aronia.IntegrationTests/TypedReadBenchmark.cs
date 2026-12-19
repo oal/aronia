@@ -61,7 +61,7 @@ public sealed class TypedReadBenchmark(ITestOutputHelper output)
         var bodyChars = probe[0].Document["fields"]!["body"]!.ToJsonString().Length;
         var report = new StringBuilder();
         report.AppendLine(CultureInfo.InvariantCulture,
-            $"Typed reads on {count + 1} entries, one with a {bodyChars:N0}-char rich-text body JSON ({runs} runs, median):");
+            $"Typed reads on {count + 1} entries, {count} with a {bodyChars:N0}-char rich-text body JSON ({runs} runs, median):");
         report.AppendLine();
         report.AppendLine("| Read | Allocated (MB) | Time (ms) |");
         report.AppendLine("|---|---|---|");

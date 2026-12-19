@@ -30,6 +30,9 @@ public sealed partial record Person : IEntry
     [Localized]
     public string? Bio { get; init; }
 
+    [Computed]
+    public string NameUpper => Name.ToUpperInvariant();
+
     public Ref<Company>? Company { get; init; }
 
     public Components<IPart> Parts { get; init; } = [];
@@ -65,6 +68,10 @@ public sealed partial record Essay : IPage<Essay>, IHeaded
     /// <summary>A computed value from two selected-to-be fields: the projection keeps its inputs for the model, then trims its document.</summary>
     [Computed]
     public int SummaryLength => Heading.Length + (Summary?.Length ?? 0);
+
+    /// <summary>A computed value whose input is restricted to signed-in readers.</summary>
+    [Computed]
+    public int NoteLength => Note?.Length ?? 0;
 
     [Invariant, Filterable, Sortable]
     public EssayKind Kind { get; init; } = EssayKind.Story;

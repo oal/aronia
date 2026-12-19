@@ -940,7 +940,8 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
   references, batch, GraphQL, typed reads); `where` and `sort` on one are `usage`/`fieldHidden` for such a reader, and
   `select` leaves it out. In the GraphQL schema such a field is nullable. *As built (M20-B)*: omitted from every
   shaped document (search hits, trees, `resolve` and stubs included); a preview reads group fields but never a
-  `Visibility.Nobody` field; an answer carrying such a field is `private`; never in a search index.
+  `Visibility.Nobody` field; an answer carrying such a returned field is `private` (one that doesn't return it stays
+  shareable); never in a search index.
 - **Restricted assets' URLs** in answers are signed and expire ([09](09-security.md#visibility-m20)).
 
 ### Endpoints
@@ -1061,9 +1062,11 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
 
   The shaper cuts fields before parsing and upgrading: when `select` names fields (rather than `*`), only those fields'
   stored keys (their aliases and earlier or newer keys) and the type's computed values become nodes and are upgraded;
-  unselected fields never become nodes and are left at their defaults. What is returned is unchanged. A computed value's
-  key can be selected too; a typed selector that reads one also reads its inputs for the C# model and returns its
-  `Document` cut to the selection. Field fallback checks only selected fields and reads the lenders' documents cut to
+  unselected fields never become nodes and are only filled with their defaults internally for the upgrade (the response
+  still omits them, exactly as before). What is returned is unchanged. A computed value's
+  key can be selected too; a typed selector that reads one also reads its inputs for the C# model as model-only fields
+  (trimmed from its returned `Document`, and not making the answer restricted or private) and returns its `Document`
+  cut to the selection. Field fallback checks only selected fields and reads the lenders' documents cut to
   them: a restricted lender that only has a value for an unselected field no longer makes the answer restricted, so an
   answer that would otherwise be publicly cacheable stays so (and one that lends to a selected field still doesn't).
 - **`where`** takes bracket syntax over REST and the same structure as JSON (for batch): a field maps to a value

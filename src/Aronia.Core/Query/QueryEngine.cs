@@ -1572,13 +1572,16 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             ? known.GetOrAdd((schema, string.Join(',', types.Select(t => t.Key)) + (possible is null ? "" : "/" + string.Join(',', possible.Select(t => t.Key)))), _ => CheckSelectionOnce(selection, schema, types, possible))
             : CheckSelectionOnce(selection, schema, types, possible);
 
+    private static FieldSchema? Selectable(ContentTypeSchema type, string name) =>
+        type.FindByAlias(name) ?? type.Computed.FirstOrDefault(c => c.Key == name);
+
     private Selection CheckSelectionOnce(Selection selection, ContentSchema schema, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<ContentTypeSchema>? possible)
     {
         if (selection == Selection.All)
         {
             return selection;
         }
-        if (types.Count == 1 && possible is not null && selection.Fields.Keys.Any(k => types[0].FindByAlias(k) is null))
+        if (types.Count == 1 && possible is not null && selection.Fields.Keys.Any(k => Selectable(types[0], k) is null))
         {
             // Resolve and an entry by id learn the type when read: a shared field another type they may return has is left
             // out for this one, as in a reference to several types. It is checked against the types that have it, so a bad
@@ -1586,14 +1589,14 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             // different kinds), refused with the first refusal when none does. A field none of them has is refused below.
             foreach (var (name, field) in selection.Fields)
             {
-                if (types[0].FindByAlias(name) is not null)
+                if (Selectable(types[0], name) is not null)
                 {
                     continue;
                 }
                 var alone = new Selection(false, false, new Dictionary<string, FieldSelection>(StringComparer.Ordinal) { [name] = field },
                     new Dictionary<string, Selection>(StringComparer.Ordinal));
                 ProblemException? refusal = null;
-                foreach (var owner in possible.Where(t => t.FindByAlias(name) is not null))
+                foreach (var owner in possible.Where(t => Selectable(t, name) is not null))
                 {
                     try
                     {
@@ -1612,7 +1615,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 }
             }
             selection = new Selection(selection.IncludesAll, selection.Sys,
-                selection.Fields.Where(f => types[0].FindByAlias(f.Key) is not null || possible.All(t => t.FindByAlias(f.Key) is null)).ToDictionary(f => f.Key, f => f.Value, StringComparer.Ordinal),
+                selection.Fields.Where(f => Selectable(types[0], f.Key) is not null || possible.All(t => Selectable(t, f.Key) is null)).ToDictionary(f => f.Key, f => f.Value, StringComparer.Ordinal),
                 selection.Fragments);
         }
         if (selection.Fragments.Count > 0)
@@ -1641,7 +1644,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 {
                     // The shared fields this type has (or no queried type has, so the check names them), then its fragment.
                     var shared = new Selection(selection.IncludesAll, selection.Sys,
-                        selection.Fields.Where(f => type.FindByAlias(f.Key) is not null || each.All(t => t.FindByAlias(f.Key) is null)).ToDictionary(f => f.Key, f => f.Value, StringComparer.Ordinal),
+                        selection.Fields.Where(f => Selectable(type, f.Key) is not null || each.All(t => Selectable(t, f.Key) is null)).ToDictionary(f => f.Key, f => f.Value, StringComparer.Ordinal),
                         selection.Fragments.Where(f => f.Key == type.Key).ToDictionary(f => f.Key, f => f.Value, StringComparer.Ordinal));
                     perType[type.Key] = CheckSelection(shared.ForEntryType(type.Key), schema, [type]);
                 }
@@ -1661,7 +1664,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             {
                 // Fields another queried type has are fine; check each type against the fields it has.
                 var own = new Selection(selection.IncludesAll, selection.Sys,
-                    selection.Fields.Where(f => type.FindByAlias(f.Key) is not null || types.All(t => t.FindByAlias(f.Key) is null)).ToDictionary(f => f.Key, f => f.Value, StringComparer.Ordinal),
+                    selection.Fields.Where(f => Selectable(type, f.Key) is not null || types.All(t => Selectable(t, f.Key) is null)).ToDictionary(f => f.Key, f => f.Value, StringComparer.Ordinal),
                     selection.Fragments);
                 var checkedSelection = SelectParser.Check(own, schema, type, presets);
                 if (types.Count == 1)
