@@ -34,10 +34,14 @@ import { createPeopleHost } from "./people.js";
 import { createSettingsHost, type SettingsState } from "./settings.js";
 import { createSystemHost } from "./system.js";
 import { editorPath } from "./DemoSwitch.js";
+import { assistantChangeset, assistantChangesetView, assistantConfig, shortenTurn } from "../testing/assistantFixtures.js";
+import { scriptTurn } from "../testing/assistantScript.js";
+
+export const assistantWorldConfig = assistantConfig;
 
 const BASE = "/api/authoring/v1";
 
-export type World = "journal" | "library";
+export type World = "journal" | "library" | "assistant";
 export interface Scene {
   world: World;
   /** The admin path it opens at, after /admin. */
@@ -50,6 +54,8 @@ export const scenes = {
   home: library("/"),
   tree: library("/content"),
   editor: { world: "journal", path: editorPath },
+  preview: { world: "journal", path: "/preview?site=journal&layer=shared&path=/&locale=en&from=/" },
+  assistant: { world: "assistant", path: "/" },
   changesets: library("/changesets"),
   review: library(`/changesets/${changesets.newsletter}`),
   media: library("/assets"),
@@ -949,5 +955,38 @@ export function libraryWorld(): Handler {
     }
     if (path.startsWith("/changesets")) return decisions(call);
     return tree(call);
+  };
+}
+
+/**
+ * The library with the assistant on for Ola (docs: the assistant's panel and a turn that made a changeset).
+ * The library world answers everything else; this adds the assistant's state and one scripted turn, and grants
+ * `assistant.use`, so the panel opens and a sent message comes back as a finished turn with a changeset card.
+ */
+export function assistantWorld(): Handler {
+  const library = libraryWorld();
+  return async (call: Call) => {
+    const url = new URL(call.path, "https://library.example.com");
+    const path = url.pathname.slice(BASE.length);
+    if (path === "/assistant" && call.method === "GET") {
+      return {
+        status: 200,
+        body: { on: true, off: null, models: ["default"], defaultModel: "default", budget: { day: "2026-11-29", daily: 100_000, used: 28_000, remaining: 72_000 } },
+      };
+    }
+    if (path === "/assistant/turns" && call.method === "POST") {
+      return { status: 200, events: scriptTurn([], shortenTurn).events };
+    }
+    if (path === `/changesets/${assistantChangeset}` && call.method === "GET") {
+      return { status: 200, body: assistantChangesetView() };
+    }
+    const answer = await library(call);
+    if (path === "/access" && answer !== undefined && "body" in answer && typeof answer.body === "object" && answer.body !== null && !Array.isArray(answer.body)) {
+      const body = answer.body as { [key: string]: Json };
+      const permissions = Array.isArray(body["permissions"]) ? (body["permissions"] as Json[]) : [];
+      const next = permissions.includes("assistant.use") ? permissions : [...permissions, "assistant.use"];
+      return { ...answer, body: { ...body, permissions: next } };
+    }
+    return answer;
   };
 }

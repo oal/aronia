@@ -90,6 +90,22 @@ const shots = {
     alt: "System › Jobs: the background jobs, their schedules and last runs, each with Run now.",
     pins: { runNow: '[aria-label="Run now: versions.prune"]', list: "main table" },
   },
+  assistant: {
+    scene: "assistant",
+    alt: "The assistant panel after a turn: the message sent, the steps it took, its answer, and the changeset created on its first write.",
+    steps: [
+      { click: '[data-testid="assistant-button"]' },
+      { fill: '[data-testid="assistant-box"]', text: "Make the intro of the spring hours story shorter" },
+      { click: '[data-testid="assistant-send"]' },
+      { wait: '[data-testid="assistant-changeset"]' },
+    ],
+    pins: { panel: '[data-testid="assistant-panel"]', changeset: '[data-testid="assistant-changeset"]', log: '[data-testid="assistant-log"]', box: '[data-testid="assistant-box"]' },
+  },
+  preview: {
+    scene: "preview",
+    alt: "The full-screen preview: the site in the window, with the admin reduced to a bar along the bottom.",
+    pins: { bar: '[data-testid="fs-bar"]', devices: '[data-testid="preview-device-desktop"]', edit: '[data-testid="fs-edit"]', exit: '[data-testid="fs-exit"]' },
+  },
 };
 
 const [pwDir, demoDir] = process.argv.slice(2);
@@ -129,6 +145,11 @@ try {
     await page.goto(`${origin}/index.html?scene=${shot.scene}`);
     await page.locator("main h1").first().waitFor();
     if (shot.click) await page.locator(shot.click).first().click();
+    for (const step of shot.steps ?? []) {
+      if (step.click) await page.locator(step.click).first().click();
+      else if (step.fill) await page.locator(step.fill).first().fill(step.text);
+      else if (step.wait) await page.locator(step.wait).first().waitFor();
+    }
     await settle(page);
     if (errors.length > 0) fail(`${name}: the page threw: ${errors.join("; ")}`);
 
