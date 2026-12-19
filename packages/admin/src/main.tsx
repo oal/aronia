@@ -6,6 +6,7 @@ import { authoringFor, previewCheckerFor, previewResolverFor, uploaderFor } from
 import { AppProvider, AppRoot, type AppServices } from "./app.js";
 import { assistantClientFor } from "./assistant/wire.js";
 import { readConfig } from "./config.js";
+import { faviconsFor } from "./model/favicons.js";
 import { createAdminRouter } from "./router.js";
 import { browserEnvironment, Session, SignInRequired } from "./session.js";
 import "./styles.css";
@@ -22,6 +23,7 @@ const services: AppServices = {
   resolvePreview: previewResolverFor(),
   checkPreview: previewCheckerFor(),
   assistant: assistantClientFor(session),
+  favicons: faviconsFor(),
 };
 const queries = new QueryClient({
   defaultOptions: {

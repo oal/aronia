@@ -69,7 +69,9 @@ function today(): { today: string; timeZone: string } {
 export function useTurnContext(extra?: JsonObject): () => JsonObject {
   const { lang } = useI18n();
   const { name } = usePersonName();
-  const { site } = useSite();
+  // The site chosen in the switcher; none under All sites (the open entry and the page say where).
+  const chosen = useSite();
+  const site = chosen.allSites ? null : chosen.site;
   const { changeset } = useWorkingIn();
   const { focus, pointed } = useAssistant();
   const pathname = useRouterState({ select: (s) => s.location.pathname });

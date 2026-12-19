@@ -7,6 +7,9 @@ namespace Aronia.Sqlite;
 
 internal sealed partial class SqliteIdentityStore(SqliteSession session) : SqliteStoreBase(session), IIdentityStore
 {
+    /// <summary>Serializes token creation and every token revocation (SQLite has one writer; same transaction guard).</summary>
+    private ValueTask LockTokensAsync(CancellationToken ct) => Session.Operations.LockTokensAsync(ct);
+
     /// <summary>
     /// Every write of a user's takes this shared, first, and some then wait for another site's network: so shared, it isn't
     /// the right to write. A session that comes to write after someone else had it exclusively starts over instead.
@@ -86,6 +89,10 @@ internal sealed partial class SqliteIdentityStore(SqliteSession session) : Sqlit
     public async ValueTask<IReadOnlyList<UserGrantRow>> GetGrantsAsync(string userId, CancellationToken ct) =>
         await ListAsync($"SELECT {RoleGrantColumns} FROM grants WHERE user_id = $1 ORDER BY role, source, limits_key", MapRoleGrant, ct, Sql.Text(userId)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<UserGrantRow>> DeleteSiteGrantsAsync(string site, CancellationToken ct) =>
+        await WriteListAsync($"DELETE FROM grants WHERE site = $1 OR subtree IN (SELECT id FROM entries WHERE site_id = $1) RETURNING {RoleGrantColumns}",
+            MapRoleGrant, ct, Sql.Text(site)).ConfigureAwait(false);
+
     public async ValueTask SetGrantsAsync(string userId, string source, IReadOnlyCollection<GrantedRole> grants, DateTimeOffset now, CancellationToken ct,
         ActorRef? grantedBy = null, bool localDeveloper = false)
     {
@@ -115,8 +122,12 @@ internal sealed partial class SqliteIdentityStore(SqliteSession session) : Sqlit
             """, r => new UserSignInMethods(r.GetInt32(0), r.GetBoolean(1), r.GetTexts(2)), ct, Sql.Text(userId)).ConfigureAwait(false))!;
 
     public async ValueTask<DateTimeOffset?> GetInvitationExpiryAsync(string userId, CancellationToken ct) =>
-        (await ListAsync("SELECT max(expires_at) FROM user_links WHERE user_id = $1 AND kind = 'invitation' AND used_at IS NULL", r => r.GetTimeOrNull(0), ct,
-            Sql.Text(userId)).ConfigureAwait(false))[0];
+        (await ListAsync("""
+            SELECT max(expires_at) FROM (
+                SELECT expires_at FROM user_links WHERE user_id = $1 AND kind = 'invitation' AND used_at IS NULL
+                UNION ALL SELECT expires_at FROM recovery_requests WHERE user_id = $1 AND kind = 'invitation' AND expires_at IS NOT NULL
+            ) invitation
+            """, r => r.GetTimeOrNull(0), ct, Sql.Text(userId)).ConfigureAwait(false))[0];
 
     private const string LinkColumns = "token_hash, kind, user_id, email, created_at, expires_at, used_at, created_by, local_developer";
 
@@ -136,13 +147,16 @@ internal sealed partial class SqliteIdentityStore(SqliteSession session) : Sqlit
 
     public async ValueTask<RevokedCredentials> RevokeAllCredentialsAsync(DateTimeOffset at, Guid? keepToken, Guid? keepSession, CancellationToken ct)
     {
-        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
-        // What the caller signs in with stays: its token, the token that made it, their connection, session and client.
+        await LockTokensAsync(ct).ConfigureAwait(false);
+        // What the caller signs in with stays: its token, every token that made it, their connection, session and client.
         IReadOnlyList<(Guid Id, string? Authorization, string? Session, string? Client)> kept = keepToken is null ? [] : await ListAsync("""
-            WITH own AS (SELECT id, user_id, kind, details FROM api_tokens WHERE id = $1),
-            parent AS (SELECT t.id, t.user_id, t.kind, t.details FROM own o JOIN api_tokens t ON t.id = o.details ->> 'parent')
+            WITH RECURSIVE owned(id, user_id, kind, details) AS (
+                SELECT id, user_id, kind, details FROM api_tokens WHERE id = $1
+                UNION
+                SELECT t.id, t.user_id, t.kind, t.details FROM owned o JOIN api_tokens t ON t.id = o.details ->> 'parent'
+            )
             SELECT id, details ->> 'authorization', details ->> 'session', CASE WHEN kind = 'oauth' AND user_id IS NULL THEN details ->> 'clientId' END
-            FROM (SELECT * FROM own UNION ALL SELECT * FROM parent) k
+            FROM owned
             """, r => (Id: r.GetGuid(0), Authorization: r.GetText(1), Session: r.GetText(2), Client: r.GetText(3)), ct, Sql.Uuid(keepToken)).ConfigureAwait(false);
         static IEnumerable<Guid> Ids(IEnumerable<string?> texts) => texts.Select(t => Guid.TryParse(t, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty);
         var authorizations = Ids(kept.Select(k => k.Authorization)).ToArray();

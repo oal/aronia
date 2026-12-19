@@ -146,7 +146,16 @@ public sealed record TokenView(
 }
 
 /// <summary>A new token: its view and its secret, shown this once.</summary>
-public sealed record CreatedToken(TokenView Token, string Secret);
+public sealed record CreatedToken(TokenView Token, string Secret)
+{
+    /// <summary>
+    /// A preview token's link: the site's preview address with the token in it (<c>sites.list</c>'s <c>preview</c>; with a host
+    /// per locale the default locale's). Relative (the standard route alone) for a site the host renders on the CMS's own
+    /// address; null for other tokens and for a site without a preview.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Url { get; init; }
+}
 
 public sealed record TokenList(IReadOnlyList<TokenView> Items, string? Next);
 
@@ -176,7 +185,7 @@ public sealed record RevokeToken : IOperation<TokenView>
 }
 
 [Operation("preview.createToken", Effect = Effect.Write, Scope = Scopes.ContentRead,
-    Summary = "Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), what is published only (published: true), or a published changeset's version overlay (versions: { changeset, side }), for one site, short-lived (default 1 hour, at most 24).")]
+    Summary = "Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), what is published only (published: true), or a published changeset's version overlay (versions: { changeset, side }), for one site, short-lived (default 1 hour, at most 24). url is the site's preview link with the token in it, when the site has a preview address (sites.list's preview).")]
 [HttpEndpoint("POST", "preview-tokens", SuccessStatus = 201)]
 [OperationExample("Preview a changeset over the shared drafts", """{ "site": "main", "changesets": ["0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"], "shared": true }""")]
 [OperationExample("Preview what is published only (a changeset's before side)", """{ "site": "main", "published": true }""")]
@@ -227,6 +236,32 @@ internal static class TokenSecrets
     public static string Display(string secret) => secret[..Math.Min(secret.Length, 10)] + "…";
 }
 
+internal static class TokenSites
+{
+    /// <summary>
+    /// Whether the latest applied manifest still declares <paramref name="site"/> (the operation's schema view can be
+    /// older than a removal committed while this transaction waited for the token lock).
+    /// </summary>
+    public static async ValueTask<bool> DeclaredAsync(OperationContext ctx, string site, CancellationToken ct)
+    {
+        if (await ctx.Session.Schema.GetLatestRevisionAsync(ct).ConfigureAwait(false) is { } latest)
+        {
+            try
+            {
+                if (JsonNode.Parse(latest.ManifestJson) is JsonObject manifest && manifest["sites"] is JsonArray sites)
+                {
+                    return sites.Any(s => string.Equals((string?)s?["id"], site, StringComparison.Ordinal));
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // Fall back to the schema this request goes by.
+            }
+        }
+        return ctx.Schema.FindSite(site) is not null;
+    }
+}
+
 internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandler<CreateToken, CreatedToken>
 {
     public static readonly TimeSpan DefaultLifetime = TimeSpan.FromDays(90);
@@ -238,6 +273,11 @@ internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandl
         var actor = ctx.Actor;
         var kind = op.KindOrDefault;
         OAuthClients.RefuseClientActor(actor, "create tokens");
+        // Token creation and revocation are serialized for the rest of the transaction (ADR 0022's token lock): a revoke
+        // that wins revokes this token too, or this creation sees the revoked creator and is refused. All times and
+        // expiry checks after the wait use the clock read here, not the operation's time before it waited.
+        await ctx.Session.Operations.LockTokensAsync(ct).ConfigureAwait(false);
+        var now = ctx.Clock.GetUtcNow();
         if (kind != TokenKinds.Personal && !actor.HasPermission(Permissions.TokensManage))
         {
             throw Fail.Refused(RefusedReason.MissingPermission, $"Creating a {kind} token needs the permission 'tokens.manage'.",
@@ -248,6 +288,10 @@ internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandl
             throw Fail.Refused(RefusedReason.MissingPermission, "Only a user has personal access tokens.", "Create a service token (kind: service) with tokens.manage.");
         }
         var creator = actor.TokenId is { } tokenId ? await ctx.Session.Operations.GetTokenAsync(tokenId, ct).ConfigureAwait(false) : null;
+        if (actor.TokenId is not null && creator is null)
+        {
+            throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The token creating this token no longer exists.", "Sign in again.");
+        }
         TokenRow? signIn = null;
         if (creator is not null && !actor.HasPermission(Permissions.TokensManage))
         {
@@ -282,12 +326,14 @@ internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandl
                 $"A service token's roles can't grant '{beyond}', which {actor.Name ?? actor.Id} doesn't have{(actor.TokenId is null ? "" : " with this token")}.",
                 "Give the token roles within your own permissions, or ask an administrator.");
         }
-        if (op.Site is { } site && ctx.Schema.FindSite(site) is null)
+        if (op.Site is { } site && !await TokenSites.DeclaredAsync(ctx, site, ct).ConfigureAwait(false))
         {
             throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{site}'.", $"Sites: {string.Join(", ", ctx.Schema.Sites.Select(s => s.Id))}.");
         }
-        var expires = op.ExpiresAt ?? (kind == TokenKinds.Personal ? ctx.Now + DefaultLifetime : null);
-        if (expires is { } at && (at <= ctx.Now || at > ctx.Now + MaxLifetime))
+        // Personal tokens default to 90 days; service and read tokens are long-lived by design (no default expiry) and
+        // outlive a creator that merely expires, though revoking or disabling the creator revokes them too.
+        var expires = op.ExpiresAt ?? (kind == TokenKinds.Personal ? now + DefaultLifetime : null);
+        if (expires is { } at && (at <= now || at > now + MaxLifetime))
         {
             throw Fail.Usage(UsageReason.BadInput, "expiresAt must be in the future and at most a year away.", "Leave it out for the default (90 days for personal tokens).");
         }
@@ -314,17 +360,31 @@ internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandl
         }
         await Users.StepUps.RequireToMintAsync(ctx, "Creating a token", ct).ConfigureAwait(false);
         var details = new JsonObject();
-        if (signIn is not null)
+        if (creator is not null)
         {
-            details["parent"] = signIn.Id.ToString();
+            // Every token made with another belongs to it: revoking the creator, or ending its connection, session or
+            // user, revokes this one too. The creator is locked FOR SHARE, so a concurrent revoke waits and then includes
+            // this token, or won the race and this creation is refused (docs/spec/09-security.md#identity).
+            var connection = await TokenConnections.BindAsync(ctx, creator, ct).ConfigureAwait(false);
+            creator = await ctx.Session.Operations.LockTokenAsync(creator.Id, ct).ConfigureAwait(false);
+            now = ctx.Clock.GetUtcNow();
+            if (creator is null || creator.RevokedAt is not null)
+            {
+                throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The token creating this token was revoked.", "Sign in again.");
+            }
+            if (creator.ExpiresAt is { } creatorExpires && creatorExpires <= now)
+            {
+                throw Fail.Unauthenticated(UnauthenticatedReason.TokenExpired, "The token creating this token has expired.", "Sign in again.");
+            }
+            details["parent"] = creator.Id.ToString();
+            if (connection is not null)
+            {
+                details["authorization"] = connection;
+            }
         }
-        else if (op.Groups is { Count: > 0 } groups)
+        if (op.Groups is { Count: > 0 } groups)
         {
             details["groups"] = new JsonArray([.. groups.Distinct(StringComparer.Ordinal).Select(g => (JsonNode)g)]);
-        }
-        if (await TokenConnections.BindAsync(ctx, creator, ct).ConfigureAwait(false) is { } connection)
-        {
-            details["authorization"] = connection;
         }
         if (kind == TokenKinds.Personal)
         {
@@ -337,7 +397,7 @@ internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandl
         var secret = TokenSecrets.New(kind);
         var row = new TokenRow(ctx.NewId(), kind, OperationExecutor.HashToken(secret), TokenSecrets.Display(secret), op.Name.Trim(),
             kind == TokenKinds.Personal ? actor.Id : null, op.Client ?? (kind == TokenKinds.Personal ? null : op.Name.Trim()), op.Agent || actor.Agent,
-            scopes, roles, op.Site, details, ctx.Now, actor.ToRef(), expires, null, null);
+            scopes, roles, op.Site, details, now, actor.ToRef(), expires, null, null);
         await ctx.Session.Operations.InsertTokenAsync(row, ct).ConfigureAwait(false);
         TokenEvents.Emit(ctx, EventTypes.TokenCreated, row);
         return new CreatedToken(TokenView.From(row), secret);
@@ -390,15 +450,24 @@ internal sealed class RevokeTokenHandler(AccessOptions access, TokenAuthenticato
     }
 }
 
-internal sealed class CreatePreviewTokenHandler : IOperationHandler<CreatePreviewToken, CreatedToken>
+internal sealed class CreatePreviewTokenHandler(Content.IUrlSites? hosts = null) : IOperationHandler<CreatePreviewToken, CreatedToken>
 {
     /// <summary>The longest a preview token lives (its <c>expiresAt</c> at most this far away).</summary>
     public static readonly TimeSpan MaxLifetime = TimeSpan.FromHours(24);
 
     public async ValueTask<CreatedToken> Handle(CreatePreviewToken op, OperationContext ctx, CancellationToken ct)
     {
+        if (op.Versions is { } pinned)
+        {
+            // A version overlay's rows go with its changeset: its lock, shared, comes before the token lock and anything
+            // written (ADR 0022's order: changeset locks, then the token lock).
+            await ctx.Content.LockChangesetAsync(pinned.Changeset, exclusive: false, ct).ConfigureAwait(false);
+        }
+        // Token creation and revocation are serialized for the rest of the transaction (ADR 0022's token lock).
+        await ctx.Session.Operations.LockTokensAsync(ct).ConfigureAwait(false);
+        var now = ctx.Clock.GetUtcNow();
         // A site a grant's site limit leaves out isn't there for the actor (docs/spec/09-security.md#grant-limits-m21).
-        if (ctx.Schema.FindSite(op.Site) is null || !ctx.Actor.ReadsSite(op.Site))
+        if (!await TokenSites.DeclaredAsync(ctx, op.Site, ct).ConfigureAwait(false) || !ctx.Actor.ReadsSite(op.Site))
         {
             throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{op.Site}'.", $"Sites: {string.Join(", ", ctx.Schema.Sites.Where(s => ctx.Actor.ReadsSite(s.Id)).Select(s => s.Id))}.");
         }
@@ -434,9 +503,11 @@ internal sealed class CreatePreviewTokenHandler : IOperationHandler<CreatePrevie
                 throw Fail.Conflict(ConflictReason.ChangesetNotPublished, $"The changeset '{versions.Changeset}' is {changeset.State}: only a published changeset has versions to compare.",
                     "Preview an open changeset with changesets (its after side) and published: true (its before side).");
             }
-            // Its lock, shared, before anything is written (ADR 0022's order): the overlay's rows go with the changeset.
-            await ctx.Content.LockChangesetAsync(changeset.Id, exclusive: false, ct).ConfigureAwait(false);
-            var overlay = await Entries.VersionOverlayBuilder.BuildAsync(ctx, changeset, versions.Side, ctx.Schema.FindSite(op.Site)!, ct).ConfigureAwait(false);
+            // Its changeset is locked above (shared), before the token lock and anything written.
+            // The site is declared (above), though perhaps only by a manifest newer than the one this request goes by.
+            var site = ctx.Schema.FindSite(op.Site)
+                ?? throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{op.Site}' in the model this host runs yet.", "Try again once the host follows the applied model.");
+            var overlay = await Entries.VersionOverlayBuilder.BuildAsync(ctx, changeset, versions.Side, site, ct).ConfigureAwait(false);
             return await IssueAsync(op, ctx, new JsonObject
             {
                 ["changesets"] = new JsonArray(),
@@ -445,7 +516,7 @@ internal sealed class CreatePreviewTokenHandler : IOperationHandler<CreatePrevie
                 {
                     ["changeset"] = changeset.Id.ToString(), ["side"] = versions.Side, ["overlay"] = overlay.LayerId.ToString(), ["schemaHash"] = overlay.SchemaHash,
                 },
-            }, ct).ConfigureAwait(false);
+            }, now, ct).ConfigureAwait(false);
         }
         if (!published && !op.Shared && (op.Changesets ?? []).Count == 0)
         {
@@ -473,13 +544,13 @@ internal sealed class CreatePreviewTokenHandler : IOperationHandler<CreatePrevie
         {
             details["published"] = true;
         }
-        return await IssueAsync(op, ctx, details, ct).ConfigureAwait(false);
+        return await IssueAsync(op, ctx, details, now, ct).ConfigureAwait(false);
     }
 
-    private static async ValueTask<CreatedToken> IssueAsync(CreatePreviewToken op, OperationContext ctx, JsonObject details, CancellationToken ct)
+    private async ValueTask<CreatedToken> IssueAsync(CreatePreviewToken op, OperationContext ctx, JsonObject details, DateTimeOffset now, CancellationToken ct)
     {
-        var expires = op.ExpiresAt ?? ctx.Now.AddHours(1);
-        if (expires <= ctx.Now || expires > ctx.Now + MaxLifetime)
+        var expires = op.ExpiresAt ?? now.AddHours(1);
+        if (expires <= now || expires > now + MaxLifetime)
         {
             throw Fail.Usage(UsageReason.BadInput, "A preview token's expiresAt must be in the future and at most 24 hours away.", "Leave it out for one hour.");
         }
@@ -496,24 +567,38 @@ internal sealed class CreatePreviewTokenHandler : IOperationHandler<CreatePrevie
         var secret = TokenSecrets.New(TokenKinds.Preview);
         if (ctx.Actor.TokenId is { } parent)
         {
+            var creator = await ctx.Session.Operations.GetTokenAsync(parent, ct).ConfigureAwait(false);
+            var connection = await TokenConnections.BindAsync(ctx, creator, ct).ConfigureAwait(false);
+            creator = await ctx.Session.Operations.LockTokenAsync(parent, ct).ConfigureAwait(false);
+            now = ctx.Clock.GetUtcNow();
+            if (creator is null || creator.RevokedAt is not null)
+            {
+                throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The token creating this preview token was revoked.", "Sign in again.");
+            }
+            if (creator.ExpiresAt is { } creatorExpires && creatorExpires <= now)
+            {
+                throw Fail.Unauthenticated(UnauthenticatedReason.TokenExpired, "The token creating this preview token has expired.", "Sign in again.");
+            }
             // Revoking the token that created it revokes the preview token too, and so does revoking the connection
             // that token belongs to (an OAuth access token's, which is purged a day after it expires).
-            details["parent"] = parent.ToString();
-            var creator = await ctx.Session.Operations.GetTokenAsync(parent, ct).ConfigureAwait(false);
-            if (await TokenConnections.BindAsync(ctx, creator, ct).ConfigureAwait(false) is { } connection)
+            details["parent"] = creator.Id.ToString();
+            if (connection is not null)
             {
                 details["authorization"] = connection;
             }
-            if (creator is not null && LocalDeveloperCredentials.Made(creator))
+            if (LocalDeveloperCredentials.Made(creator))
             {
                 LocalDeveloperCredentials.Stamp(details);
             }
         }
         var row = new TokenRow(ctx.NewId(), TokenKinds.Preview, OperationExecutor.HashToken(secret), TokenSecrets.Display(secret), "Preview",
-            ctx.Actor.Id, ctx.Actor.Client, false, [], [], op.Site, details, ctx.Now, ctx.Actor.ToRef(), expires, null, null);
+            ctx.Actor.Id, ctx.Actor.Client, false, [], [], op.Site, details, now, ctx.Actor.ToRef(), expires, null, null);
         await ctx.Session.Operations.InsertTokenAsync(row, ct).ConfigureAwait(false);
         TokenEvents.Emit(ctx, EventTypes.TokenCreated, row);
-        return new CreatedToken(TokenView.From(row), secret);
+        return new CreatedToken(TokenView.From(row), secret)
+        {
+            Url = hosts?.AddressOf(op.Site).Preview is { } template ? Content.SiteAddress.PreviewUrl(template, secret) : null,
+        };
     }
 }
 
@@ -538,7 +623,7 @@ internal static class TokenConnections
             return null;
         }
         var authorization = await ctx.Session.Identity.LockAuthorizationAsync(id, ct).ConfigureAwait(false);
-        if (authorization is null || authorization.RevokedAt is not null || authorization.ExpiresAt <= ctx.Now)
+        if (authorization is null || authorization.RevokedAt is not null || authorization.ExpiresAt <= ctx.Clock.GetUtcNow())
         {
             throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The sign-in this token belongs to was revoked or has expired.", "Sign in again.");
         }

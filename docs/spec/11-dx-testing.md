@@ -40,7 +40,7 @@ Example/
   ([12](12-roadmap.md#after-v1)).
   A dotted name works (`-n Acme.Site`: the AppHost names Aspire's `Projects.Acme_Site_Cms`, through a derived symbol
   that turns non-identifier characters into `_`), and `--frontend none` leaves out `web/` and everything in
-  `aronia.json` and the AppHost that names it (`codegen`, `preview`, `dev.web`; the AppHost runs no `codegen --watch`).
+  `aronia.json` and the AppHost that names it (`codegen`, `dev.web`; the AppHost runs no `codegen --watch`).
 - **The blog (`--starter blog`), as built:** the same project with another model, seed, site and tests: posts with a photo, a
   category, tags and an author, the front page, category and tag pages with cursor paging, a tag cloud with counts, search, an RSS feed
   and structured data. The menu is the site's tree. One stylesheet of some eighty lines and one font file are all its design.
@@ -72,11 +72,12 @@ Example/
   then under its AppHost (the seeded page; M10-C2).
   As built (M7): the host calls `AddMcp()` (the remote MCP server at `/mcp` with its OAuth flow), and the project has a
   `.mcp.json` pointing Claude Code at `http://localhost:5180/mcp`; in development the local developer signs in, and
-  `aronia.WithOidc(authority, clientId, secret)` in the AppHost names an identity provider instead. `WithAronia` also
-  sets the host's `Aronia:Mcp:PreviewUrl` to the front end's preview route, and with `site:` (the starter passes
-  `"main"`) the site's origin (`Aronia:Sites:{site}:Origin`) to the front end's address, so the head's canonical and
-  `hreflang` links are absolute; `aronia dev` does the same for a model with exactly one site. For a site with a host
-  per locale both set the default locale's origin (`Aronia:Sites:{site}:Locales:{locale}:Origin`; `WithAronia` takes
+  `aronia.WithOidc(authority, clientId, secret)` in the AppHost names an identity provider instead. With `site:` (the
+  starter passes `"main"`), `WithAronia` also sets the site's origin and preview address (`Aronia:Sites:{site}:Origin`
+  and `:PreviewUrl`) to the front end's address, so the head's canonical and `hreflang` links are absolute and the
+  admin's preview, MCP's `preview_link` and `aronia cs preview` open the front end's preview route; `aronia dev` does
+  the same for a model with exactly one site (without a site, nothing previews at the front end). For a site with a host
+  per locale both set the default locale's (`Aronia:Sites:{site}:Locales:{locale}:Origin` and `:PreviewUrl`; `WithAronia` takes
   `locale:`), since one front end on one port is one host: the other locales resolve by path with their locale, and
   get an origin of their own in configuration (another port, or a name such as `nb.localhost` that resolves to the
   same machine). The template E2E checks `.mcp.json` and the
@@ -89,7 +90,7 @@ Example/
   `Aronia.Sqlite` and the packages it uses instead of the metapackage, `aronia.json` has `"dev": { "storage": "sqlite" }`, so the AppHost and `aronia dev`
   start no container, and its tests run on SQLite too.
 - **Ports.** `--cms-port` (default 5180) and `--web-port` (default 5181) set the two local ports where the template
-  writes them: `aronia.json` (the local environment's URL, `dev.webPort` and `preview.url`), the host's launch profile,
+  writes them: `aronia.json` (the local environment's URL and `dev.webPort`), the host's launch profile,
   `.mcp.json` and the front end's default `ARONIA_URL`. After that `aronia.json` is where they live: `aronia dev` and
   the AppHost both read them there (the AppHost gives the host the local environment's port whatever its launch
   profile says, and the front end `aronia.WebPort`), so moving a port later means `aronia.json`, plus the launch
@@ -99,7 +100,7 @@ Example/
 - As built (M19-C): `--frontend razor` writes no `web/`. The host's project has the site
   ([07](07-frontend.md#the-razor-front-end-m19)), so there is one project to run and deploy and no Node: `App.razor` (the document),
   `Layouts/MainLayout.razor`, `Templates/` (the page type's template, the 404 page and the error page), `wwwroot/site.css`, and
-  `AddRazorSite<App>()` and `MapStaticAssets()` in `Program.cs`. `aronia.json` names the preview URL on the host's port and no codegen; `aronia
+  `AddRazorSite<App>()` and `MapStaticAssets()` in `Program.cs`. `aronia.json` names no codegen (the site previews at its origin, the host's own port, in `appsettings.Development.json`); `aronia
   dev` and the AppHost start Postgres (not with `--storage sqlite`) and the host; `Example.Tests` also asks for a published page. The project sets
   `RequiresAspNetWebAssets` to false, as the SDK would otherwise add Blazor's script package. A content type without a template
   is `ARN0034`, an error under the template's warnings as errors. `tanstack` stays the default.
@@ -128,7 +129,7 @@ files work with older CLIs.
 | `codegen.output` | Where `aronia codegen` writes the TypeScript module. Without it, `src/aronia.gen.ts` in the working directory. |
 | `codegen.graphql` | GraphQL's outputs beside the module (M9-B2): with it, `aronia codegen` writes `aronia.introspection.gen.ts`; its `documents` (globs relative to this file, such as `["web/src/**/*.{ts,tsx}"]`) are extracted as trusted documents into `aronia.documents.gen.ts` and `aronia.documents.json` ([07](07-frontend.md#two-ways-to-query-one-engine)). |
 | `seed` | The seed plan `aronia seed` and `aronia reset` apply. Default `seed/plan.yaml`. |
-| `preview.url` | The front end's preview URL with `{token}` where the preview token goes (`aronia cs preview`, the MCP's `preview_link`). |
+| `preview` | Removed: the host gives preview links from each site's preview address (`Aronia:Sites:{site}:PreviewUrl`, else its origin; [03](03-content-model.md#sites)). A file that still has it works, and commands that talk to a host say so in `meta.warnings` (`aronia doctor` as a `config` warning). |
 | `dev` | What `aronia dev` starts: `host` (the host project's directory), `web` (the front end's), `webPort` (default 5181) and `storage`: `postgres` (the default) has `aronia dev` and the AppHost start a database container, `sqlite` has them start none, as the host opens its own file. |
 
 The sample site keeps its `aronia.json` in `samples/`, which plays the role of the project root. It is the website of
@@ -176,7 +177,7 @@ Then the loop is:
   ([08](08-agents.md#install-and-connect)). As built (M8-A), an
   MCP host's sign-in in development without an identity provider shows the sign-in page with "Continue as the local
   developer" beside the passkey button (straight through when `Aronia:Identity:BuiltInUsers` is false), and
-  invitation and recovery emails go to the host's log (the development sender).
+  invitation and recovery emails go to the host's log when the worker's job sends them (the development sender).
 - **Two projects at once.** Each project's `aronia dev` names its Postgres container after its directory; give the
   second one another `--pg-port`, and its host and front end other ports (`aronia.json`'s local URL and `dev.webPort`). Browsers keep cookies per host
   name, not per port, so in development the host puts its port in its sign-in cookies' names (`aronia_session_5280`,
@@ -250,8 +251,8 @@ As built (M6-B):
   delayed-ACK interval, about 40 ms a read; `ARONIA_DEV_HOST_NETWORK=0` or `1` decides instead), the host under `dotnet watch` at the `local` environment's URL with a development
   token (and `DOTNET_WATCH_SUPPRESS_BROWSER_REFRESH=1`: the refresh script and its WebSocket would trip the CSP of
   the host's own pages), the seed once it is ready (`--no-seed`), `codegen --watch` (when `aronia.json` has `codegen.output`), and the front end's `npm run dev` (after `npm install` when needed; `--no-web`) on
-  `dev.webPort` with `ARONIA_URL`, the revalidate webhook and the preview URL (`Aronia:Mcp:PreviewUrl`, which the admin's
-  preview pane falls back to) wired as Aspire does. Child output is prefixed (`[host]`,
+  `dev.webPort` with `ARONIA_URL`, the revalidate webhook and, for a model with one site, the site's origin and preview
+  address (`Aronia:Sites:{site}:Origin` and `:PreviewUrl`) wired as Aspire does. Child output is prefixed (`[host]`,
   `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume.
   - It is a log whoever runs it, an agent included: its notes, the seed's outcome and codegen's lines are text on
     stderr, and stdout carries only its result when it stops (the output contract's envelope when piped).
@@ -283,7 +284,7 @@ from it, and for each environment (or the one named): reachability (`GET /api/qu
 Query API serves public reads), sign-in, the server's version against the CLI's, the schema (pending steps, retired
 fields, and whether a loopback host runs the manifest here), each event consumer's lag (`system.status`: a warning at
 1,000 events or an event older than five minutes), whether the host runs the worker role, the skill (current, stale or
-edited), and the preview URL in aronia.json. Since M10-B the `restored` finding reads `system.status`: `ok` when the
+edited), and where each site is previewed (`sites.list`'s `preview`; `info` for a site without one). Since M10-B the `restored` finding reads `system.status`: `ok` when the
 database is this environment's, a `warning` with the fix `aronia env adopt` when it was restored from another (`info`
 when the host checks no identity). A stored token the host answers `invalidToken` to is named for what it usually is,
 a token from an earlier project on the same URL (tokens are kept per URL, and every project starts on
@@ -795,7 +796,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
   copy's users sign in again. Rows are only marked revoked, never removed, so stored work that names them still
   resolves, and approvals given with a revoked token are voided. `keepCredentials` (`--keep-credentials`) keeps them all.
   That needs the confirm token from a dry run, which shows the counts (`quieted`: `webhooks`, `deliveries`,
-  `jobRuns`, `recoveryRequests` (M10-B2), `tokens`, `connections`, `sessions`, `clientSecrets`, `links` and `keptToken`). A
+  `jobRuns`, `recoveryRequests` (M10-B2, including queued invitation and administrator recovery emails), `tokens`, `connections`, `sessions`, `clientSecrets`, `links` and `keptToken`). A
   production host only stamps the database again (no token; `quieted` all zeros): its webhooks, deliveries, jobs and
   credentials are production's own, a restore there being a recovery. Nothing is ever
   adopted silently. `aronia env status`

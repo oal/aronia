@@ -18,7 +18,7 @@ every statement. Hence this decision.
 - **Its key** is (changeset, side, site, schema hash): the documents are projected with one model for one site. A name-based UUID
   of the four (version 8, `VersionOverlayBuilder.LayerId`) is its **layer id**, so every host derives the same one, and a preview
   token names it in its details (`versions: { changeset, side, overlay, schemaHash }`).
-- **Its tables** are in the system schema of both providers (Postgres migration 0015, SQLite 0004): `version_overlays` (the key,
+- **Its tables** are in the system schema of both providers (Postgres migration 0017, SQLite 0006): `version_overlays` (the key,
   `built_at`, `last_used_at`; removed with its changeset), `overlay_documents` shaped as `draft_documents` are, with a tree page's
   `sort_key`, and `overlay_routes` (full paths; a null path covers its key). Their indexes lead with the layer id, as a layer's do.
 - **Reads join it through those indexes.** The source is a `StackSource` with no layers and `Versions` set; the engine puts the
@@ -31,7 +31,8 @@ every statement. Hence this decision.
   .NET, and the file is in the process. `Aronia:Query:OverlayLimit` doesn't apply.
 - **Only `preview.createToken` builds it** (`versions: { changeset, side }`, for a published changeset only; anything else is
   `conflict`/`changesetNotPublished`), in the operation's transaction, after taking the changeset's lock shared (ADR 0022's order:
-  before the first write). Its row is written first (`INSERT … ON CONFLICT DO UPDATE`), so a second build of the same overlay waits
+  before the token lock every token creation takes, and before the first write). The token it builds for is made as any preview
+  token is (its creator recorded as `parent`, so revoking the creator revokes it), and the overlay is for the token's site. Its row is written first (`INSERT … ON CONFLICT DO UPDATE`), so a second build of the same overlay waits
   for the first and then replaces its rows; readers see one set or the other. **Reads never build one**, so a site-only host never
   writes.
 - **Each side is replayed from the event log.** What of an entry was live just before the changeset published, and right after,

@@ -200,4 +200,10 @@ describe("a worker, its sandbox and the cms fixture", () => {
     const worker = await new AroniaSession({ baseUrl: "https://cms.example.com", token: "aru_test", site: "main", fetch: host.fetch }).openWorker("worker 1");
     await expect(new Cms<Schema>(worker, undefined).create("landingPage", { slug: "x" }, { published: true })).rejects.toThrow(/sandbox option/);
   });
+
+  it("binds the worker's query client to the tests' site, so a schema of several sites reads", async () => {
+    const host = fakeHost();
+    const worker = await new AroniaSession({ baseUrl: "https://cms.example.com", token: "aru_test", site: "docs", fetch: host.fetch }).openWorker("worker 2");
+    expect(worker.query<Schema>().siteId).toBe("docs");
+  });
 });

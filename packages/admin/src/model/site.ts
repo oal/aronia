@@ -17,7 +17,50 @@ export function originOf(site: { readonly origin: string | null; readonly origin
   return (locale !== null ? site.origins?.[locale] : undefined) ?? site.origin;
 }
 
-/** The name the admin gives a site: its origin's host (the default locale's, with a host per locale), else its id. */
-export function siteLabel(site: { readonly id: string; readonly origin: string | null }): string {
+/** A site as sites.list gives it, as far as naming it goes. */
+export interface NamedSite {
+  readonly id: string;
+  readonly origin: string | null;
+  readonly label?: string | null;
+  readonly labels?: { readonly [language: string]: string };
+}
+
+/**
+ * The name the admin gives a site: its label in the UI language (the model's `[Display]` and its translations), else its
+ * label, else its origin's host (the default locale's, with a host per locale), else its id.
+ */
+export function siteLabel(site: NamedSite, lang: string | null = null): string {
+  const translated = lang !== null ? site.labels?.[lang] : undefined;
+  if (translated) return translated;
+  if (site.label) return site.label;
   return site.origin !== null ? hostOf(site.origin) : site.id;
+}
+
+/** A site's name by its id among the sites (the id itself for one the host doesn't serve). */
+export function siteLabelOf(sites: readonly NamedSite[], id: string, lang: string | null = null): string {
+  const site = sites.find((s) => s.id === id);
+  return site ? siteLabel(site, lang) : id;
+}
+
+/**
+ * Where a site (a locale of it, with a host per locale) is previewed, as sites.list gives it: a URL with `{token}` where the
+ * preview token goes, or null when the site has no preview here. With a host per locale a locale's own (`previews`; one left
+ * out has none), else the site's (`preview`). A template that is a path alone is the standard route of a site the host
+ * renders on the CMS's own address: it opens where the admin is.
+ */
+export function previewTemplateOf(
+  site: { readonly urlStrategy?: string; readonly preview?: string | null; readonly previews?: { readonly [locale: string]: string } } | undefined,
+  locale: string | null,
+  here: string = globalThis.location?.origin ?? "",
+): string | null {
+  if (site === undefined) return null;
+  const perLocale = site.urlStrategy === "hostPerLocale" && locale !== null && site.previews !== undefined;
+  const template = perLocale ? (site.previews?.[locale] ?? null) : (site.preview ?? null);
+  if (template === null || !template.includes("{token}")) return null;
+  return template.startsWith("/") ? here + template : template;
+}
+
+/** Whether a site has a preview address here at all (any of its locales, with a host per locale). */
+export function previewsAnywhere(site: Parameters<typeof previewTemplateOf>[0]): boolean {
+  return previewTemplateOf(site, null) !== null || Object.values(site?.previews ?? {}).some((t) => t.includes("{token}"));
 }

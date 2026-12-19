@@ -714,8 +714,9 @@ metadata.
   `find_entries`, `get_entry` (`full`, `select`), `where_used`, `create_entry`, `update_entry`, `add_locale`,
   `move_entry`, `delete_entry`, `list_changesets`, `get_changeset` (`diff`, `diffCursor`), `create_changeset`, `validate_changeset`,
   `publish_changeset`, since the v0 gap phase `get_history`, `get_version` and `restore_version`, and modules' own) with the name, title, description and annotations the catalog declares, plus
-  the composite tools `whoami`, `describe_schema` and `preview_link` (a preview token, and the front end's URL from
-  `Aronia:Mcp:PreviewUrl`, which the Aspire `WithAronia` sets). `aronia mcp` builds the same tools from
+  the composite tools `whoami`, `describe_schema` and `preview_link` (a preview token, and the link `preview.createToken`
+  builds from the site's preview address, `Aronia:Sites:{site}:PreviewUrl` or its origin, which the Aspire `WithAronia`
+  and `aronia dev` set to the front end's; [03](03-content-model.md#sites)). `aronia mcp` builds the same tools from
   `GET /operations`, so there is one definition; its developer tools (`schema_status`, `schema_plan`, `codegen`) and
   `upload_asset` (a file from the project folder) stay in the CLI. Calls run through the executor as the token's actor.
   A publishing or destructive call without a confirm token runs its dry run, then asks the user through form

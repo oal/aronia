@@ -3,7 +3,9 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { Link } from "@tanstack/react-router";
-import { mayRun, useAccess, useApp, useSessionInfo } from "../app.js";
+import { mayRun, useAccess, useAnyPreview, useApp, useHasPreview, useSessionInfo, useSite } from "../app.js";
+import { ChangesetSites } from "../components/ChangesetSites.js";
+import { siteLabelOf } from "../model/site.js";
 import { describeProblem, errorText, explainReserved } from "../api.js";
 import { useReferenceTitles } from "../components/useTitles.js";
 import { Icon } from "../components/icons.js";
@@ -30,7 +32,10 @@ export { DIFF_PAGE_SIZE, INTENT_LIFETIME_MS, saveIntent, stepUpWithResume, takeI
 export function ChangesetReview({ id, resume }: { id: string; resume: string | null }) {
   const i18n = useI18n();
   const { t } = i18n;
-  const { api, config } = useApp();
+  const { api } = useApp();
+  const anyPreview = useAnyPreview();
+  const hasPreview = useHasPreview();
+  const { sites } = useSite();
   const access = useAccess();
   const kindLabel = useKindLabel();
   const client = useQueryClient();
@@ -75,7 +80,8 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
   // Validation says whether it would publish: nothing to say of one that has (M24-C).
   const validation = useQuery({ queryKey: ["changeset", id, "validate"], enabled: changeset.data !== undefined && !published, queryFn: () => api.call("changesets.validate", { changeset: id }) });
   // Compare on pages (M24): an open changeset's, beside its preview, and a published one's (M24-B2, which has no preview).
-  const previews = Boolean(config.previewUrl) && mayRun(access.data, "preview.createToken");
+  // Some site has a preview address here (each site's own, sites.list's `preview`); whether one this changeset touches does is `previewable`, below.
+  const previews = anyPreview && mayRun(access.data, "preview.createToken");
   const compares = previews && (comparable(changeset.data?.state) || published);
   // A published changeset's entries; for an open one, only the pages that show its entries without a page of their own.
   const comparison = useChangesetComparison(id, published || compares);
@@ -96,8 +102,9 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
   // first entry's site; Exit comes back here. The entries are read a few at a time, not one after another.
   const preview = useMutation({
     mutationFn: async () => {
-      if (!config.previewUrl) throw new Error(t("review.preview.nothing"));
-      const page = await changesetPreviewPage(api, id, entriesWithPages(loaded?.entries ?? []));
+      if (!anyPreview) throw new Error(t("review.preview.nothing"));
+      // Its entries on a site with a preview address here (each site's own, sites.list's `preview`).
+      const page = await changesetPreviewPage(api, id, entriesWithPages(loaded?.entries ?? []), hasPreview);
       if (page === "nothing") throw new Error(t("review.preview.nothing"));
       if (page === "noSite") throw new Error(t("review.preview.noSite"));
       return page;
@@ -120,6 +127,9 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
 
   // Shown as the pages arrive; Approve waits until every page is in (a reviewer approves the whole changeset).
   const view = loaded;
+  // Preview needs a site it touches with a preview address here (one of shared entries alone is looked up as it opens).
+  const touched = changeset.data.sites ?? [];
+  const previewable = touched.length === 0 || touched.some(hasPreview);
   const actions = reviewActions(changeset.data.state, changeset.data.review);
   // access.mine hides what would be refused (a convenience: the core decides every call).
   const mayApprove = access.data === undefined || (access.data.approve && mayRun(access.data, "changesets.approve"));
@@ -136,6 +146,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
           <div className="review-badges">
             <StateBadge state={changeset.data.state} testId="state" />
             {changeset.data.kind !== "named" ? <span className="chip">{kindLabel(changeset.data.kind)}</span> : null}
+            <ChangesetSites sites={changeset.data.sites} />
             {/* An approved changeset's state badge says it already (and a done notice may too): this one is for a
                 changeset approved in another state (scheduled, say). */}
             {changeset.data.review.approved && changeset.data.state !== "approved" ? (
@@ -155,19 +166,25 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
           <HashDetails hash={view.contentHash} testId="content-hash" />
         </div>
         {previews && (published ? publishedEntries.length > 0 : view.entries.length > 0) ? (
-          <div className="page-actions">
-            {compares ? (
-              <Link to="/changesets/$id/compare" params={{ id }} search={{}} className="button button-secondary" data-testid="changeset-compare">
-                <Icon name="swap" />
-                {t("compare.open")}
-              </Link>
-            ) : null}
-            {published ? null : (
-              <Button icon="fullScreen" onPress={() => preview.mutate()} isDisabled={preview.isPending} data-testid="changeset-preview">
-                {preview.isPending ? t("review.preview.opening") : t("review.preview.open")}
-              </Button>
-            )}
-          </div>
+          previewable ? (
+            <div className="page-actions">
+              {compares ? (
+                <Link to="/changesets/$id/compare" params={{ id }} search={{}} className="button button-secondary" data-testid="changeset-compare">
+                  <Icon name="swap" />
+                  {t("compare.open")}
+                </Link>
+              ) : null}
+              {published ? null : (
+                <Button icon="fullScreen" onPress={() => preview.mutate()} isDisabled={preview.isPending} data-testid="changeset-preview">
+                  {preview.isPending ? t("review.preview.opening") : t("review.preview.open")}
+                </Button>
+              )}
+            </div>
+          ) : (
+            <p className="page-actions review-no-preview muted" data-testid="changeset-no-preview">
+              {t("review.preview.unavailable", { sites: i18n.list(touched.map((site) => siteLabelOf(sites, site, i18n.lang))) })}
+            </p>
+          )
         ) : null}
       </header>
 

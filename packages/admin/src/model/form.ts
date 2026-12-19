@@ -78,6 +78,10 @@ export interface TypeDef {
   leaf: boolean;
   /** The type's minimum visibility (`[Visibility]` on the type, M20-A): `signedIn` or group keys; null for public. */
   visibility?: readonly string[] | null;
+  /** The sites its entries may be in (`[AllowedIn]`, the manifest's `allowedSites`); null for every site. */
+  sites?: readonly string[] | null;
+  /** The built-in redirect type (the manifest's `redirects`): its entries belong to a site. */
+  redirects?: boolean;
   fields: readonly FieldDef[];
 }
 
@@ -215,6 +219,8 @@ export function readForm(manifest: JsonValue | undefined, language: string): For
       childTypes: Array.isArray(t["childTypes"]) ? strings(t["childTypes"]) : null,
       leaf: t["leaf"] === true,
       visibility: Array.isArray(t["visibility"]) && t["visibility"].length > 0 ? strings(t["visibility"]) : null,
+      sites: Array.isArray(t["allowedSites"]) ? strings(t["allowedSites"]) : null,
+      redirects: t["redirects"] === true,
       fields: [...fields, ...computed],
     });
   }
@@ -375,6 +381,14 @@ export function shapeOf(model: FormModel, type: string): Shape {
  * The page types a page of `child` may go under, as the manifest's tree rules say (the parent's child types and leaf
  * mark, the child's parent types): what the core checks when the page is created (docs/spec/13-admin.md#content).
  */
+/**
+ * Whether a type's entries may be in a site (`[AllowedIn]`), to offer it there; true for a type allowed everywhere, and
+ * where no site is chosen. The core refuses the rest.
+ */
+export function allowedIn(type: TypeDef, site: string | null): boolean {
+  return site === null || !type.sites || type.sites.includes(site);
+}
+
 export function parentTypesFor(model: FormModel, child: TypeDef): string[] {
   if (!child.tree) return [];
   return [...model.types.values()]

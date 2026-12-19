@@ -487,6 +487,11 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             throw Fail.Usage(UsageReason.UnknownType, $"'{typeKey}' isn't a singleton type.",
                 $"Singleton types: {string.Join(", ", scope.Schema.Types.Where(t => t.IsSingleton).Select(t => t.Key))}.", [new ProblemError("/type", "unknownType", typeKey)]);
         }
+        if (type.AllowedSites is { } allowed && !allowed.Contains(site.Id))
+        {
+            // As a listing of the type in the site answers: the site can never have one.
+            throw Fail.Usage(UsageReason.UnknownType, $"'{typeKey}' isn't allowed in the site '{site.Id}'.", null, [new ProblemError("/type", "unknownType", typeKey)]);
+        }
         NoNul(key, "key", UsageReason.BadInput);
         if (type.SingletonKey is not null && key is null)
         {

@@ -1,0 +1,99 @@
+// One Astro app serving two sites (docs/spec/07-frontend.md#which-site-and-locale): the middleware binds each request's
+// client to its site (the request's host name, or the preview token's site in preview), and resolvePage reads it.
+import { describe, expect, it } from "vitest";
+import type { APIContext } from "astro";
+import { createClient, createTagCache, type Entry } from "@aronia-cms/client";
+import { aroniaMiddleware, resolvePage, type AroniaLocals } from "../src/index.js";
+
+type Page = Entry<"landingPage", { heading: string }>;
+interface Schema {
+  types: { landingPage: Page };
+  pageTypes: "landingPage";
+  sites: { main: { locales: "en" }; docs: { locales: "en" } };
+}
+const schema = { hash: "sha256:abc", sites: { main: { locales: ["en"], defaultLocale: "en" }, docs: { locales: ["en"], defaultLocale: "en" } } } as const;
+
+const token = "arp_abcdefghijklmnop";
+const origins: Record<string, string> = { main: "https://www.example.com", docs: "https://docs.example.org" };
+
+/** A CMS with two sites: resolve answers per site, the preview token is for `docs`. */
+const cms: typeof fetch = async (input, init) => {
+  const request = new Request(input, init);
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/^\/api\/query\/v1/, "");
+  const preview = request.headers.get("authorization") === `Bearer ${token}`;
+  if (path === "/preview") {
+    return preview
+      ? Response.json({ kind: "preview", site: "docs", changesets: [], shared: true, expiresAt: null })
+      : Response.json({ code: "unauthenticated", reason: "invalidToken", title: "No", status: 401 }, { status: 401 });
+  }
+  const site = (id: string) => ({ id, locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin: origins[id], origins: { en: origins[id] }, indexable: true });
+  if (path === "/sites") return Response.json({ items: [site("main"), site("docs")], meta: { cacheTags: [] } });
+  const one = /^\/sites\/(\w+)$/.exec(path);
+  if (one) return Response.json({ ...site(one[1]!), meta: { cacheTags: [] } });
+  if (path === "/resolve") return Response.json({ code: "not_found", reason: "host", title: "Not found", status: 404 }, { status: 404 });
+  const resolve = /^\/sites\/(\w+)\/resolve$/.exec(path);
+  if (resolve) {
+    const id = resolve[1]!;
+    const heading = `${id === "docs" ? "Docs" : "Main"}${preview ? " draft" : ""}`;
+    return Response.json(
+      { kind: "entry", entry: { id: `0195-${id}`, type: "landingPage", locale: "en", sys: { site: id, url: "/" }, fields: { heading } }, route: { site: id, locale: "en", path: "/" }, breadcrumbs: [], meta: { cacheTags: [`e:0195-${id}`] } },
+      { headers: { "Cache-Tag": `e:0195-${id}` } },
+    );
+  }
+  return Response.json({ code: "not_found", reason: "route", title: "Not found", status: 404 }, { status: 404 });
+};
+
+const client = createClient<Schema>({ baseUrl: "https://cms.example.com", schema, fetch: cms });
+
+function contextFor(request: Request): APIContext & { locals: { aronia?: AroniaLocals<Schema> } } {
+  return { request, url: new URL(request.url), locals: {}, isPrerendered: false } as unknown as APIContext & { locals: { aronia?: AroniaLocals<Schema> } };
+}
+
+async function page(context: ReturnType<typeof contextFor>): Promise<Response> {
+  const result = await resolvePage(context);
+  if (result.kind !== "page") return result.response;
+  return new Response(`<h1>${result.page.entry.fields.heading} (${result.site?.id})</h1>`, { headers: { "content-type": "text/html" } });
+}
+
+describe("an Astro app serving two sites", () => {
+  const options = { baseUrl: "https://cms.example.com", fetch: cms, revalidateSecret: "" };
+
+  it("serves each host its own site, varying on Host so the page cache keeps both", async () => {
+    const middleware = aroniaMiddleware(client, { ...options, cache: createTagCache() });
+    const get = async (url: string, init?: RequestInit) => {
+      const context = contextFor(new Request(url, init));
+      return (await middleware(context, () => page(context))) as Response;
+    };
+    const docs = await get("https://docs.example.org/");
+    expect(await docs.text()).toBe("<h1>Docs (docs)</h1>");
+    expect(docs.headers.get("Vary")).toBe("Host");
+    expect(docs.headers.get("Aronia-Origin")).toBe("https://docs.example.org");
+    expect(await (await get("https://www.example.com/")).text()).toBe("<h1>Main (main)</h1>");
+    // Both kept: each host gets its own page from the cache.
+    const again = await get("https://docs.example.org/");
+    expect(again.headers.get("X-Aronia-Cache")).toBe("hit");
+    expect(await again.text()).toBe("<h1>Docs (docs)</h1>");
+    expect(await (await get("https://www.example.com/")).text()).toBe("<h1>Main (main)</h1>");
+  });
+
+  it("reads the preview token's site, whatever the host", async () => {
+    const middleware = aroniaMiddleware(client, options);
+    const context = contextFor(new Request("https://www.example.com/", { headers: { cookie: `aronia_preview=${token}` } }));
+    const response = (await middleware(context, () => page(context))) as Response;
+    expect(await response.text()).toBe("<h1>Docs draft (docs)</h1>");
+    expect(context.locals.aronia?.client.siteId).toBe("docs");
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+  });
+
+  it("takes the site option over the host, and answers a host that is no site's with a 404", async () => {
+    const pinned = aroniaMiddleware(client, { ...options, site: "main" });
+    const context = contextFor(new Request("https://docs.example.org/"));
+    expect(await ((await pinned(context, () => page(context))) as Response).text()).toBe("<h1>Main (main)</h1>");
+    const middleware = aroniaMiddleware(client, options);
+    const unknown = contextFor(new Request("https://web.internal/"));
+    const response = (await middleware(unknown, () => page(unknown))) as Response;
+    expect(response.status).toBe(404);
+    expect(unknown.locals.aronia?.unknownHost?.reason).toBe("host");
+  });
+});

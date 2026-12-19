@@ -33,11 +33,15 @@ internal static class ChangesetViews
                 [.. changes.Where(c => c.EntryId == id && c.Kind != ChangeKinds.Create).Select(c => new ChangesetChange(c.Kind, c.Locale))]));
         }
         var done = row.State is ChangesetStates.Published or ChangesetStates.Abandoned;
-        var hash = done && row.ContentHash is { } stored ? stored : await ChangesetRules.ContentHashAsync(ctx, row.Id, ct).ConfigureAwait(false);
+        var hash = done && row.ContentHash is { } stored
+            ? stored
+            : await ChangesetRules.ContentHashAsync(ctx, row.Id, drafts, changes, inputs, ct).ConfigureAwait(false);
         var review = await ChangesetReviews.ViewAsync(ctx, row.Id, hash, ct).ConfigureAwait(false);
         var names = await ActorNames.LoadAsync(ctx, [row.Owner.Id], ct).ConfigureAwait(false);
+        var sites = await ctx.Content.GetChangesetSitesAsync([row.Id], ct).ConfigureAwait(false);
         return new ChangesetView
         {
+            Sites = [.. sites.Select(s => s.Site)],
             Id = row.Id,
             Title = row.Title,
             Description = row.Description,
@@ -143,10 +147,16 @@ internal sealed class ListChangesetsHandler(IOperationPolicy policy, OperationCa
         }
         string? Who(string? value) => value is null ? null : value.Trim() == "me" ? ctx.Actor.Id : value.Trim();
         var byPublishAt = op.Sort == "publishAt";
+        if (op.Site is { } site && ctx.Schema.FindSite(site.Trim()) is null)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"There is no site '{site}'.", $"The sites are: {string.Join(", ", ctx.Schema.Sites.Select(s => s.Id))}.",
+                [new ProblemError("/site", "badInput", $"There is no site '{site}'")]);
+        }
         var filter = new ChangesetListFilter(Who(op.Owner), Who(op.Author), awaiting ? ctx.Actor.ToRef() : null)
         {
             ByPublishAt = byPublishAt,
             AuthorClient = op.AuthorClient?.Trim(),
+            Site = op.Site?.Trim(),
         };
         DateTimeOffset Key(ChangesetRow row) => byPublishAt ? row.PublishAt!.Value : row.UpdatedAt;
         // The state shown is the one get, diff and the publish gate agree on: an approved changeset whose approval doesn't
@@ -184,11 +194,13 @@ internal sealed class ListChangesetsHandler(IOperationPolicy policy, OperationCa
         var ids = rows.Select(r => r.Id).ToList();
         var authors = (await ctx.Content.GetAuthorsAsync(ids, ct).ConfigureAwait(false)).ToLookup(a => a.ChangesetId);
         var requests = await ctx.Content.GetLastReviewRequestsAsync(ids, ct).ConfigureAwait(false);
+        var sites = (await ctx.Content.GetChangesetSitesAsync(ids, ct).ConfigureAwait(false)).ToLookup(s => s.Changeset, s => s.Site);
         var names = await ActorNames.LoadAsync(ctx, rows.Select(r => r.Owner.Id).Concat(authors.SelectMany(a => a).Select(a => a.Id)), ct).ConfigureAwait(false);
         return new ChangesetList([.. rows.Select(r => ChangesetViews.Summary(r, names) with
         {
             ReviewRequestedAt = requests.TryGetValue(r.Id, out var at) ? at : null,
             Authors = [.. authors[r.Id].Select(a => ChangesetAuthorView.From(a, names))],
+            Sites = [.. sites[r.Id]],
         })], rows.Count == limit ? ListPosition.Format(Key(rows[^1]), rows[^1].Id) : null);
     }
 }

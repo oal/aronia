@@ -42,7 +42,7 @@ public sealed class CliTests : IDisposable
         Assert.Equal(Path.Combine(_cli.Directory, "web", "src", "aronia.gen.ts"), (string?)envelope["data"]!["output"]);
         Assert.True((bool)envelope["data"]!["changed"]!);
         Assert.Equal("file", (string?)envelope["data"]!["manifest"]!["kind"]);
-        Assert.Equal(new JsonArray("article", "author", "factBox", "hero", "image", "landingPage", "menu", "menuItem", "newsPage", "quote", "redirect", "siteSettings", "tag").ToJsonString(), envelope["data"]!["types"]!.ToJsonString());
+        Assert.Equal(new JsonArray("article", "author", "docPage", "factBox", "hero", "image", "landingPage", "menu", "menuItem", "newsPage", "quote", "redirect", "siteSettings", "tag").ToJsonString(), envelope["data"]!["types"]!.ToJsonString());
         Assert.StartsWith("sha256:", (string?)envelope["data"]!["hash"], StringComparison.Ordinal);
         var meta = envelope["meta"]!.AsObject();
         Assert.Equal(["environment", "actor", "version", "next", "warnings", "changeset"], meta.Select(p => p.Key));
@@ -61,7 +61,7 @@ public sealed class CliTests : IDisposable
         Assert.Single(piped.Out.TrimEnd('\n').Split('\n'));
 
         var terminal = await _cli.RunAsync(terminal: true, "codegen");
-        Assert.StartsWith("Unchanged: web/src/aronia.gen.ts (13 types, manifest sha256:", terminal.Out, StringComparison.Ordinal);
+        Assert.StartsWith("Unchanged: web/src/aronia.gen.ts (14 types, manifest sha256:", terminal.Out, StringComparison.Ordinal);
 
         var forced = await _cli.RunAsync(terminal: true, "codegen", "--json");
         Assert.True((bool)forced.Json["ok"]!);

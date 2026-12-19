@@ -7,11 +7,16 @@ using Aronia.Storage;
 
 namespace Aronia.Postgres;
 
-internal sealed class PostgresOperationStore(NpgsqlConnection connection, NpgsqlTransaction transaction, PendingWrites writes)
+internal sealed class PostgresOperationStore(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, PendingWrites writes)
     : PostgresStoreBase(connection, transaction, writes), IOperationStore
 {
     private const string TokenColumns =
         "id, kind, token_hash, display, name, user_id, client, agent, scopes, roles, site_id, details::text, created_at, created_by::text, expires_at, last_used_at, revoked_at";
+
+    internal static long TokensLockKey(string schema) => Migrator.LockKey("aronia:" + schema + ":tokens");
+
+    public async ValueTask LockTokensAsync(CancellationToken ct) =>
+        await ExecuteAsync($"SELECT pg_advisory_xact_lock({TokensLockKey(schema)})", ct).ConfigureAwait(false);
 
     private static NpgsqlParameter Bytes(byte[] value) => new() { Value = value, NpgsqlDbType = NpgsqlDbType.Bytea };
 
@@ -33,13 +38,63 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
     public ValueTask<TokenRow?> GetTokenAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {TokenColumns} FROM api_tokens WHERE id = $1", MapToken, ct, Sql.Uuid(id));
 
+    public ValueTask<TokenRow?> LockTokenAsync(Guid id, CancellationToken ct) =>
+        SingleAsync($"SELECT {TokenColumns} FROM api_tokens WHERE id = $1 FOR SHARE", MapToken, ct, Sql.Uuid(id));
+
     public async ValueTask<IReadOnlyList<TokenRow>> ListTokensAsync(string? userId, int limit, CancellationToken ct) =>
         await ListAsync($"SELECT {TokenColumns} FROM api_tokens WHERE ($1::text IS NULL OR user_id = $1) ORDER BY created_at DESC, id DESC LIMIT $2",
             MapToken, ct, Sql.Text(userId), Sql.Int(limit)).ConfigureAwait(false);
 
-    public async ValueTask<IReadOnlyList<byte[]>> RevokeTokenAsync(Guid id, DateTimeOffset at, CancellationToken ct) =>
-        await ListAsync("UPDATE api_tokens SET revoked_at = $2 WHERE (id = $1 OR details ->> 'parent' = $1::text) AND revoked_at IS NULL RETURNING token_hash",
-            r => (byte[])r.GetValue(0), ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
+    /// <summary>
+    /// A token and every token made with it (<c>details.parent</c>, recursively; a token made by another token before the
+    /// parent was recorded is found through its <c>created_by</c> service actor id). The lookups are index-backed
+    /// (<c>api_tokens_parent</c>, <c>api_tokens_creator</c>).
+    /// </summary>
+    internal const string RevokeTokenSql = """
+        WITH RECURSIVE lineage(id) AS (
+            SELECT id FROM api_tokens WHERE id = $1
+            UNION
+            SELECT c.id FROM lineage l
+            JOIN LATERAL (
+                SELECT t.id FROM api_tokens t WHERE t.details ? 'parent' AND t.details ->> 'parent' = l.id::text
+                UNION
+                SELECT t.id FROM api_tokens t WHERE t.details ->> 'parent' IS NULL AND t.created_by ->> 'kind' = 'service'
+                    AND t.created_by ->> 'id' = 'service:' || l.id::text
+            ) c ON true
+        )
+        UPDATE api_tokens SET revoked_at = $2
+        WHERE revoked_at IS NULL AND id IN (SELECT id FROM lineage)
+        RETURNING token_hash
+        """;
+
+    public async ValueTask<IReadOnlyList<byte[]>> RevokeTokenAsync(Guid id, DateTimeOffset at, CancellationToken ct)
+    {
+        await LockTokensAsync(ct).ConfigureAwait(false);
+        return await ListAsync(RevokeTokenSql, r => (byte[])r.GetValue(0), ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
+    }
+
+    internal const string RevokeSiteTokensSql = $"""
+        WITH RECURSIVE lineage(id) AS (
+            SELECT id FROM api_tokens WHERE site_id = $1
+            UNION
+            SELECT c.id FROM lineage l
+            JOIN LATERAL (
+                SELECT t.id FROM api_tokens t WHERE t.details ? 'parent' AND t.details ->> 'parent' = l.id::text
+                UNION
+                SELECT t.id FROM api_tokens t WHERE t.details ->> 'parent' IS NULL AND t.created_by ->> 'kind' = 'service'
+                    AND t.created_by ->> 'id' = 'service:' || l.id::text
+            ) c ON true
+        )
+        UPDATE api_tokens SET revoked_at = $2
+        WHERE id IN (SELECT id FROM lineage) AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)
+        RETURNING {TokenColumns}
+        """;
+
+    public async ValueTask<IReadOnlyList<TokenRow>> RevokeSiteTokensAsync(string site, DateTimeOffset at, CancellationToken ct)
+    {
+        await LockTokensAsync(ct).ConfigureAwait(false);
+        return await ListAsync(RevokeSiteTokensSql, MapToken, ct, Sql.Text(site), Sql.Time(at)).ConfigureAwait(false);
+    }
 
     public async ValueTask TouchTokenAsync(Guid id, DateTimeOffset at, CancellationToken ct) =>
         await ExecuteAsync("UPDATE api_tokens SET last_used_at = $2 WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < $2)", ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);

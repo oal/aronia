@@ -214,10 +214,17 @@ public interface IPlatformStore
     ValueTask AddRemovedFileAsync(string sha256, string storageKey, DateTimeOffset at, CancellationToken ct);
 
     /// <summary>
-    /// Files waiting to be deleted from the blob store, by storage key after <paramref name="after"/>. One that a blob or a
-    /// transform has now is forgotten instead: only a host from before storage keys were unique takes a key again.
+    /// Records the key of a file an upload is about to put before its transaction writes its row: pending until the row
+    /// commits (or the upload's grace passes), so the collector leaves a file an upload is finishing alone.
     /// </summary>
-    ValueTask<IReadOnlyList<string>> ListRemovedFilesAsync(string after, int limit, CancellationToken ct);
+    ValueTask AddPendingRemovedFileAsync(string sha256, string storageKey, DateTimeOffset at, CancellationToken ct);
+
+    /// <summary>
+    /// Files waiting to be deleted from the blob store, by storage key after <paramref name="after"/>. One that a blob or a
+    /// transform has now is forgotten instead: only a host from before storage keys were unique takes a key again. A pending
+    /// upload file is only listed once it was recorded before <paramref name="pendingBefore"/> (its grace passed).
+    /// </summary>
+    ValueTask<IReadOnlyList<string>> ListRemovedFilesAsync(string after, int limit, DateTimeOffset pendingBefore, CancellationToken ct);
 
     /// <summary>Forgets removed files that are gone from the blob store.</summary>
     ValueTask ForgetRemovedFilesAsync(IReadOnlyCollection<string> storageKeys, CancellationToken ct);
@@ -238,6 +245,13 @@ public interface IPlatformStore
     /// it, or null when its blob is gone (nothing is recorded).
     /// </summary>
     ValueTask<string?> InsertTransformAsync(TransformRow transform, CancellationToken ct);
+
+    /// <summary>
+    /// Points a blob's row at the file an upload put under <paramref name="storageKey"/> (repairing one whose file was
+    /// missing or replacing another upload's while keeping the old key to be removed); false when the row isn't there with
+    /// <paramref name="oldStorageKey"/> any more.
+    /// </summary>
+    ValueTask<bool> ReplaceBlobFileAsync(string sha256, string oldStorageKey, string storageKey, DateTimeOffset at, CancellationToken ct);
 
     /// <summary>Gives a cached transform whose file is missing another file; false when it isn't there with <paramref name="missing"/> any more.</summary>
     ValueTask<bool> ReplaceTransformFileAsync(string sha256, string paramsHash, string missing, string storageKey, CancellationToken ct);

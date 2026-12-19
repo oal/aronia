@@ -98,22 +98,45 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    the first write, so a holder of the draft-routes lock never waits for it. A transaction that writes drafts and then
    needs it, or needs it exclusive after holding it shared (a plan's steps; `changesets.addEntry` with a discard), can deadlock with
    another one, and is retried.
-3. Row locks of identity rows, in the order users → connections (`authorizations`) and their grants (`oauth_grants`)
-   → tokens. Between the user's row and the connections sits the role managers' lock (advisory, exclusive,
+3. Row locks of identity rows, in the order users → (the role managers' lock) → the token lock (advisory, per schema)
+   → connections (`authorizations`) and their grants (`oauth_grants`) → sessions and tokens. Between the user's row and the connections sits the role managers' lock (advisory, exclusive,
    `roleManagers`, M15-B2): `users.setRoles`, `users.disable` and `users.delete` take it after the target user's row
    lock, only when the change takes `roles.manage` from a user who counts as able to give roles back, and then count
    who else can. `users.delete` first locks the rows of the users the target invited (`invited_by`, which the deletion
    rewrites; M15-B3), in id order, so nothing waits for a user's row or access lock while holding the role managers'
    lock. What a holder of it writes after it (the target's grants, connections, tokens and sessions; a deletion's
    rewrites of rows elsewhere that name the target) is never held by a transaction waiting for it: the three take it
-   before their first write to such rows, and other writers of them don't take it. So it can't close a cycle. The authorization server locks the user's row (`FOR KEY SHARE`) before it claims a code, refresh token or
+   before their first write to such rows, and other writers of them don't take it. So it can't close a cycle. The authorization server takes the user's shared access lock (`LockUserAccessAsync(false)`) and locks the user's row (`FOR KEY SHARE`) before it claims a code, refresh token or
    device code or answers a consent page (it learns the user from the connection first, with a plain read), as
-   `users.delete` and `users.disable` lock it (`FOR UPDATE`) before revoking the user's connections and grants.
+   `users.delete` and `users.disable` lock the access lock exclusively and the row (`FOR UPDATE`) before revoking the user's connections and grants.
+   (The access lock keeps a stream of token requests from starving a deletion's row lock: new requests queue behind the
+   exclusive one, while the token lock below still serializes what is actually issued or revoked.)
+   Token creation and every token revocation (`tokens.revoke`, a connection's or client's revoke, sign-out, disabling
+   or deleting a user, site removal, adopting a copy) take a single transaction-scoped exclusive advisory lock per
+   schema (`aronia:{schema}:tokens`, `IOperationStore.LockTokensAsync`; SQLite's single writer is the same lock) after
+   the user's row lock (and any publish/entry locks, and the changeset lock `preview.createToken` takes shared for a version
+   overlay's changeset) and before any connection, grant, session or token row lock. The
+   lock is taken in a statement of its own before the statement that reads the creator or snapshots the revocation: a
+   revoke that comes second starts its update on a snapshot that includes the new token and revokes it, while a
+   creation that comes second re-reads its creator and refuses it when revoked or expired. Creation then locks the
+   creator token row `FOR SHARE`. The token endpoint's issue paths (session token, code/refresh/device exchange,
+   client credentials) take the same lock before claiming a grant, rotating/locking a client or inserting a token;
+   `clients.rotateSecret` and `clients.delete` take it before changing the client row; schema actions that write
+   tokens (renaming a visibility group, removing a site) take it after the publish and entry locks before their writes.
+
+   Queued account emails (`recovery_requests`) follow the user's row: `users.recovery` reads the oldest without locking it,
+   locks its user's row, then claims the row by id, and user operations lock the user's row before deleting their queued
+   emails (`users.invite`, `users.recover`, `users.disable`, `users.revokeInvitation`, `users.delete`).
 4. Changeset rows, last, in id order: a side effect that drops an approval (`ChangesetReviews.FlushWritesAsync`, after a
-   rebase or a schema rewrite) and a revoke that leaves an approved changeset without an approval
-   (`ChangesetReviews.VoidRevokedAsync`) read the row `FOR NO KEY UPDATE` after every lock above
+   publish, a rebase, a schema action or a shared-state write) and a revoke that leaves an approved changeset without an
+   approval (`ChangesetReviews.VoidRevokedAsync`) read the row `FOR NO KEY UPDATE` after every lock above
    (not `FOR UPDATE`, which waits for the key share a draft written into the changeset holds on it, whose writer may be waiting for
-   the draft-routes lock). A transaction that holds a
+   the draft-routes lock). FlushWrites checks only approved changesets holding an affected entry or its tree descendant,
+   so it takes no lock on unrelated changesets, and the affected-changeset lookup is skipped when no changeset is
+   approved. Any operation that changes shared publishing state (including a create, duplicate or re-key of a tree page
+   in the shared draft) takes the publish lock before its entry and placement locks, so it waits behind an in-progress
+   publish as a move does, and a publish holding a changeset row and waiting for an entry can't deadlock with that
+   writer waiting for the changeset row. A transaction that holds a
    user's access lock exclusively (`users.delete`, `users.disable`) never takes one: it voids the approvals (a column of
    `changeset_reviews`) and leaves the changeset's state to the next sweep, since a publish holding the changeset may be
    waiting for that user's lock to count their approval.

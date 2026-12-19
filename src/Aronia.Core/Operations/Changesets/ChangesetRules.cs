@@ -1,10 +1,13 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Events;
 using Aronia.Json;
+using Aronia.Operations.Entries;
 using Aronia.Problems;
+using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Changesets;
@@ -160,17 +163,342 @@ internal static class ChangesetRules
 
     /// <summary>
     /// The hash of exactly what publishing the changeset would apply: each draft's changed fields with their values,
-    /// and each structural change. Titles, descriptions, conflicts and unchanged fields don't count.
+    /// each structural change, and the shared state publishing reads for each entry in its layer: its lifecycle and base
+    /// published versions, own/effective visibility, placement or drafted/created place, its published routes and the
+    /// site's route anchors, and its parent's published placement, routes and visibility facts. Titles, descriptions,
+    /// conflicts and unchanged fields don't count; shared state publishing reads does, so a direct write to it after
+    /// approval changes the hash and makes the approval stale.
     /// </summary>
-    public static async ValueTask<string> ContentHashAsync(OperationContext ctx, Guid changesetId, CancellationToken ct)
+    public static ValueTask<string> ContentHashAsync(OperationContext ctx, Guid changesetId, CancellationToken ct) =>
+        ContentHashAsync(ctx, changesetId, null, null, null, ct);
+
+    /// <inheritdoc cref="ContentHashAsync(OperationContext, Guid, CancellationToken)"/>
+    public static async ValueTask<string> ContentHashAsync(OperationContext ctx, Guid changesetId, IReadOnlyList<DraftRow>? drafts,
+        IReadOnlyList<ChangeRow>? changes, IReadOnlyDictionary<Guid, EntryInputs>? inputs, CancellationToken ct)
     {
-        var drafts = await ctx.Content.GetChangesetDraftsAsync(changesetId, ct).ConfigureAwait(false);
-        var changes = await ctx.Content.GetChangesAsync(changesetId, ct).ConfigureAwait(false);
-        return ContentHash(drafts, changes);
+        drafts ??= await ctx.Content.GetChangesetDraftsAsync(changesetId, ct).ConfigureAwait(false);
+        changes ??= await ctx.Content.GetChangesAsync(changesetId, ct).ConfigureAwait(false);
+        var ids = draftIds(drafts, changes);
+        inputs = await InputsAsync(ctx, ids, inputs, ct).ConfigureAwait(false);
+        var parents = ParentIds(changesetId, drafts, changes, inputs);
+        var snapshot = await SnapshotAsync(ctx, ids, parents, inputs, ct).ConfigureAwait(false);
+        var states = EntryStates(changesetId, drafts, changes, snapshot);
+        return ContentHash(drafts, changes, states);
     }
 
-    /// <summary>The content hash of one changeset's drafts and structural changes (<see cref="ContentHashAsync"/>).</summary>
-    public static string ContentHash(IEnumerable<DraftRow> drafts, IEnumerable<ChangeRow> changes)
+    /// <summary>One entry's shared state that publishing applies in a changeset's layer, written into the content hash.</summary>
+    internal sealed record ContentState(Guid EntryId, string Text);
+
+    /// <summary>The shared reads publishing makes for the entries a content hash covers.</summary>
+    internal sealed record HashSnapshot(
+        IReadOnlyDictionary<Guid, EntryInputs> Inputs,
+        ILookup<Guid, RouteRow> Routes,
+        IReadOnlyDictionary<string, IReadOnlyList<RouteRow>> Anchors,
+        ContentSchema Schema);
+
+    private static List<Guid> draftIds(IEnumerable<DraftRow> drafts, IEnumerable<ChangeRow> changes) =>
+        [.. drafts.Select(d => d.EntryId).Concat(changes.Select(c => c.EntryId)).Distinct().Order()];
+
+    private static async ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> InputsAsync(OperationContext ctx, IEnumerable<Guid> ids,
+        IReadOnlyDictionary<Guid, EntryInputs>? known, CancellationToken ct)
+    {
+        var result = known is null
+            ? new Dictionary<Guid, EntryInputs>()
+            : known.ToDictionary(p => p.Key, p => p.Value);
+        var missing = ids.Where(id => !result.ContainsKey(id)).Distinct().ToList();
+        if (missing.Count > 0)
+        {
+            foreach (var (id, input) in await ctx.Content.GetEntryInputsAsync(missing, ct).ConfigureAwait(false))
+            {
+                result[id] = input;
+            }
+        }
+        return result;
+    }
+
+    /// <summary>The ids of entries whose published state a changeset's draft/change reads, after computing its layer state.</summary>
+    internal static List<Guid> ParentIds(Guid changesetId, IEnumerable<DraftRow> drafts, IEnumerable<ChangeRow> changes,
+        IReadOnlyDictionary<Guid, EntryInputs> inputs)
+    {
+        var parents = new SortedSet<Guid>();
+        foreach (var id in draftIds(drafts, changes))
+        {
+            if (inputs.TryGetValue(id, out var input) && PlaceOf(changesetId, input).Parent is { } parent)
+            {
+                parents.Add(parent);
+            }
+        }
+        return [.. parents];
+    }
+
+    /// <summary>Loads the shared reads the content hash needs: entries (and parents), entry routes, and route anchors for sites using them.</summary>
+    internal static async ValueTask<HashSnapshot> SnapshotAsync(OperationContext ctx, IReadOnlyCollection<Guid> entryIds,
+        IReadOnlyCollection<Guid> parentIds, IReadOnlyDictionary<Guid, EntryInputs>? known, CancellationToken ct)
+    {
+        var inputs = await InputsAsync(ctx, entryIds.Concat(parentIds), known, ct).ConfigureAwait(false);
+        var routeIds = entryIds.Concat(parentIds).Distinct().Where(inputs.ContainsKey).Order().ToList();
+        var routes = routeIds.Count == 0
+            ? Array.Empty<RouteRow>().ToLookup(r => r.EntryId)
+            : await ctx.Content.GetEntryRoutesAsync(routeIds, ct).ConfigureAwait(false);
+        var anchorSites = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var id in entryIds)
+        {
+            if (!inputs.TryGetValue(id, out var input) || !UsesAnchors(ctx.Schema, input.Entry.Type))
+            {
+                continue;
+            }
+            if (input.Entry.SiteId is { } site)
+            {
+                anchorSites.Add(site);
+            }
+            else
+            {
+                foreach (var declared in ctx.Schema.Sites)
+                {
+                    anchorSites.Add(declared.Id);
+                }
+            }
+        }
+        var anchors = new Dictionary<string, IReadOnlyList<RouteRow>>(StringComparer.Ordinal);
+        foreach (var site in anchorSites)
+        {
+            anchors[site] = await ctx.Content.GetAnchorsAsync(site, ct).ConfigureAwait(false);
+        }
+        return new HashSnapshot(inputs, routes, anchors, ctx.Schema);
+    }
+
+    private static bool UsesAnchors(ContentSchema schema, string entryType)
+    {
+        var type = schema.FindType(entryType);
+        // An unknown type (a host on an older schema) stays conservative and binds every anchor of its sites.
+        return type is null || type.Route is { AnchorKey: not null };
+    }
+
+    private static JsonArray? AnchorsFor(Guid changesetId, EntryInputs input, HashSnapshot snapshot)
+    {
+        var type = snapshot.Schema.FindType(input.Entry.Type);
+        IEnumerable<RouteRow> anchors = input.Entry.SiteId is { } site
+            ? snapshot.Anchors.GetValueOrDefault(site) ?? []
+            : snapshot.Anchors.Values.SelectMany(a => a);
+        if (type is null)
+        {
+            return AnchorsJson(anchors);
+        }
+        if (type.Route is not { AnchorKey: { } key } route)
+        {
+            return null;
+        }
+        anchors = anchors.Where(a => a.AnchorKey == key);
+        if (route.Reference is { Field: { } field })
+        {
+            var targets = ReferenceTargets(changesetId, input, type, field);
+            if (targets.Count > 0)
+            {
+                anchors = anchors.Where(a => a.AnchorEntryId is { } target && targets.Contains(target));
+            }
+        }
+        return AnchorsJson(anchors);
+    }
+
+    /// <summary>The referenced entries a reference-prefix route's field names in this layer, when it can be read.</summary>
+    private static HashSet<Guid> ReferenceTargets(Guid changesetId, EntryInputs input, ContentTypeSchema type, string field)
+    {
+        var targets = new HashSet<Guid>();
+        foreach (var part in input.Parts)
+        {
+            var draft = input.Drafts.FirstOrDefault(d => d.ChangesetId == changesetId && d.Locale == part.Locale);
+            var value = draft is not null && draft.ChangedFields.Contains(field)
+                ? draft.Data[field]
+                : (part.PublishedVersionId is { } published
+                    ? input.Versions.FirstOrDefault(v => v.Id == published)?.Data[field]
+                    : part.FirstPublishedAt is not null
+                        ? input.LastVersions.FirstOrDefault(v => v.Locale == part.Locale)?.Data[field]
+                        : null);
+            if (value is JsonObject reference && Guid.TryParse((string?)reference["id"], out var target))
+            {
+                targets.Add(target);
+            }
+        }
+        return targets;
+    }
+
+    internal static IReadOnlyList<ContentState> EntryStates(Guid changesetId, IEnumerable<DraftRow> drafts, IEnumerable<ChangeRow> changes,
+        HashSnapshot snapshot)
+    {
+        var states = new List<ContentState>();
+        foreach (var id in draftIds(drafts, changes))
+        {
+            if (snapshot.Inputs.TryGetValue(id, out var input))
+            {
+                states.Add(StateOf(changesetId, input, snapshot));
+            }
+        }
+        return states;
+    }
+
+    private sealed record PlaceInfo(PlacementRow? Placement, DraftPlaceRow? SharedPlace, CreatedPlace? Created, Guid? Parent);
+
+    /// <summary>
+    /// Where publishing would place the entry as <see cref="EntryLoader"/> reads it in the changeset's layer: a recorded
+    /// move over the stored placement, the shared drafted place when unplaced, a create or drafted place's key, and the
+    /// current parent.
+    /// </summary>
+    private static PlaceInfo PlaceOf(Guid changesetId, EntryInputs input)
+    {
+        var entry = input.Entry;
+        var changes = input.Changes.Where(c => c.ChangesetId == changesetId).ToList();
+        var move = changes.FirstOrDefault(c => c.Kind == ChangeKinds.Move);
+        var moved = move is not null;
+        var placement = moved
+            ? new PlacementRow(entry.Id, Guid.TryParse((string?)move!.Payload["parent"], out var movedParent) ? movedParent : null,
+                (string?)move.Payload["sortKey"] ?? "", entry.SiteId ?? "")
+            : input.Placement;
+        var sharedPlace = placement is null ? input.Place : null;
+        CreatedPlace? created = null;
+        if (!moved && changes.FirstOrDefault(c => c.Kind == ChangeKinds.Create) is { } create &&
+            ((string?)create.Payload["sortKey"] ?? (string?)create.Payload["order"]) is not null)
+        {
+            created = new CreatedPlace(Guid.TryParse((string?)create.Payload["parent"], out var createdParent) ? createdParent : null,
+                (string?)create.Payload["sortKey"], (string?)create.Payload["order"]);
+        }
+        if (created is null && !moved && sharedPlace is { SortKey.Length: > 0 } draftPlace)
+        {
+            created = new CreatedPlace(draftPlace.ParentId, draftPlace.SortKey, null);
+        }
+        var invariantDraft = input.Drafts.FirstOrDefault(d => d.ChangesetId == changesetId && d.Locale == PartRow.Invariant);
+        var sharedDraft = input.Drafts.FirstOrDefault(d => d.ChangesetId is null && d.Locale == PartRow.Invariant);
+        var invariantPart = input.Parts.FirstOrDefault(p => p.Locale == PartRow.Invariant);
+        var baseVersion = invariantPart?.PublishedVersionId is { } published
+            ? input.Versions.FirstOrDefault(v => v.Id == published)
+            : invariantPart is { FirstPublishedAt: not null }
+                ? input.LastVersions.FirstOrDefault(v => v.Locale == PartRow.Invariant)
+                : null;
+        var parent = placement?.ParentId ?? sharedPlace?.ParentId ?? invariantDraft?.ParentId ?? sharedDraft?.ParentId ?? baseVersion?.ParentId;
+        return new PlaceInfo(placement, sharedPlace, created, parent);
+    }
+
+    private static ContentState StateOf(Guid changesetId, EntryInputs input, HashSnapshot snapshot)
+    {
+        var entry = input.Entry;
+        var place = PlaceOf(changesetId, input);
+        var visibility = input.Changes.FirstOrDefault(c => c.ChangesetId == changesetId && c.Kind == ChangeKinds.Visibility) is { } visibilityChange
+            ? (string?)visibilityChange.Payload["visibility"] ?? VisibilityRule.PublicName
+            : entry.Visibility;
+        var parts = new JsonArray();
+        foreach (var part in input.Parts.OrderBy(p => p.Locale, StringComparer.Ordinal))
+        {
+            // Only parts that have a published (or last published) version are shared publishing state; a part added
+            // to a shared draft for a locale never published doesn't change what this changeset would publish.
+            if (part.PublishedVersionId is null && part.FirstPublishedAt is null)
+            {
+                continue;
+            }
+            var published = part.PublishedVersionId is { } publishedId ? input.Versions.FirstOrDefault(v => v.Id == publishedId) : null;
+            var last = part.PublishedVersionId is null && part.FirstPublishedAt is not null
+                ? input.LastVersions.FirstOrDefault(v => v.Locale == part.Locale)
+                : null;
+            parts.Add((JsonNode)new JsonObject
+            {
+                ["locale"] = part.Locale,
+                ["publishedVersion"] = part.PublishedVersionId,
+                ["lastPublishedVersion"] = last?.Id,
+                ["baseVersion"] = published?.Id ?? last?.Id,
+                ["firstPublishedAt"] = Time(part.FirstPublishedAt),
+                ["publishedAt"] = Time(part.PublishedAt),
+            });
+        }
+        JsonObject? parentState = null;
+        if (place.Parent is { } parentId && snapshot.Inputs.TryGetValue(parentId, out var parentInput))
+        {
+            parentState = new JsonObject
+            {
+                ["entry"] = EntryJson(parentInput.Entry),
+                ["placement"] = PlacementJson(parentInput.Placement),
+                ["place"] = PlaceJson(parentInput.Place),
+                ["routes"] = RoutesJson(snapshot.Routes[parentId]),
+            };
+        }
+        var anchors = AnchorsFor(changesetId, input, snapshot);
+        var state = new JsonObject
+        {
+            ["entry"] = EntryJson(entry),
+            ["visibility"] = visibility,
+            ["effective"] = entry.EffectiveVisibility,
+            ["parts"] = parts,
+            ["placement"] = PlacementJson(place.Placement),
+            ["place"] = PlaceJson(place.SharedPlace),
+            ["created"] = place.Created is null ? null : new JsonObject
+            {
+                ["parent"] = place.Created.Parent,
+                ["sortKey"] = place.Created.SortKey,
+                ["order"] = place.Created.Order,
+            },
+            ["parent"] = place.Parent,
+            ["parentState"] = parentState,
+            ["routes"] = RoutesJson(snapshot.Routes[entry.Id]),
+            ["anchors"] = anchors,
+        };
+        return new ContentState(entry.Id, state.ToJsonString());
+    }
+
+    private static JsonObject EntryJson(EntryRow entry) => new()
+    {
+        ["type"] = entry.Type,
+        ["site"] = entry.SiteId,
+        ["lifecycle"] = entry.Lifecycle,
+        ["createdIn"] = entry.CreatedIn,
+        ["singletonKey"] = entry.SingletonKey,
+        ["visibility"] = entry.Visibility,
+        ["effective"] = entry.EffectiveVisibility,
+        ["originalPublishedAt"] = Time(entry.OriginalPublishedAt),
+    };
+
+    private static string? Time(DateTimeOffset? value) => value?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+
+    private static JsonObject? PlacementJson(PlacementRow? placement) => placement is null ? null : new JsonObject
+    {
+        ["parent"] = placement.ParentId,
+        ["sortKey"] = placement.SortKey,
+        ["site"] = placement.SiteId,
+        ["treePath"] = placement.TreePath,
+    };
+
+    private static JsonObject? PlaceJson(DraftPlaceRow? place) => place is null ? null : new JsonObject
+    {
+        ["parent"] = place.ParentId,
+        ["sortKey"] = place.SortKey,
+    };
+
+    private static JsonArray RoutesJson(IEnumerable<RouteRow>? routes) =>
+        new([.. (routes ?? []).OrderBy(r => r.Kind, StringComparer.Ordinal).ThenBy(r => r.SiteId, StringComparer.Ordinal)
+            .ThenBy(r => r.Locale, StringComparer.Ordinal).ThenBy(r => r.Path, StringComparer.Ordinal).Select(r => (JsonNode)new JsonObject
+            {
+                ["kind"] = r.Kind,
+                ["site"] = r.SiteId,
+                ["locale"] = r.Locale,
+                ["path"] = r.Path,
+                ["anchorKey"] = r.AnchorKey,
+                ["anchorEntry"] = r.AnchorEntryId,
+                ["anchorPath"] = r.AnchorPath,
+            })]);
+
+    private static JsonArray AnchorsJson(IEnumerable<RouteRow>? anchors) =>
+        new([.. (anchors ?? []).OrderBy(a => a.SiteId, StringComparer.Ordinal).ThenBy(a => a.Locale, StringComparer.Ordinal)
+            .ThenBy(a => a.Kind, StringComparer.Ordinal).ThenBy(a => a.AnchorKey, StringComparer.Ordinal)
+            .ThenBy(a => a.AnchorEntryId).ThenBy(a => a.EntryId).ThenBy(a => a.Path, StringComparer.Ordinal)
+            .Select(a => (JsonNode)new JsonObject
+            {
+                ["kind"] = a.Kind,
+                ["site"] = a.SiteId,
+                ["locale"] = a.Locale,
+                ["key"] = a.AnchorKey,
+                ["entry"] = a.AnchorEntryId,
+                ["page"] = a.EntryId,
+                ["path"] = a.Path,
+            })]);
+
+    /// <summary>The content hash of one changeset's drafts, structural changes and entry states (<see cref="ContentHashAsync"/>).</summary>
+    public static string ContentHash(IEnumerable<DraftRow> drafts, IEnumerable<ChangeRow> changes, IEnumerable<ContentState> states)
     {
         var text = new StringBuilder();
         foreach (var draft in drafts.OrderBy(d => d.EntryId).ThenBy(d => d.Locale, StringComparer.Ordinal))
@@ -185,6 +513,10 @@ internal static class ChangesetRules
         {
             text.Append("change ").Append(change.EntryId).Append(' ').Append(change.Kind).Append(' ').Append(change.Locale).Append(' ')
                 .Append(change.Payload.ToJsonString()).Append('\n');
+        }
+        foreach (var state in states.OrderBy(s => s.EntryId))
+        {
+            text.Append("state ").Append(state.EntryId).Append(' ').Append(state.Text).Append('\n');
         }
         return "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())));
     }

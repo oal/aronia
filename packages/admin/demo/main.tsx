@@ -17,12 +17,13 @@ import { ids, ingrid } from "./content.js";
 import { DemoSwitch, editorPath } from "./DemoSwitch.js";
 import { demoHost } from "./host.js";
 import { servePreview } from "./preview.js";
-import { libraryWorld, sceneOf } from "./scenes.js";
+import { libraryWorld, sceneOf, assistantWorld, assistantWorldConfig } from "./scenes.js";
 import "../src/styles.css";
 import "./demo.css";
 
 const scene = sceneOf(window.location.search);
-const library = scene?.world === "library";
+const library = scene?.world === "library" || scene?.world === "assistant";
+const withAssistant = scene?.world === "assistant";
 
 // Every load starts the same: working in Spring issue on the journal (in the shared draft in the library), without
 // translation mode.
@@ -36,7 +37,7 @@ try {
 }
 
 const { handler, store } = demoHost();
-const host = fakeHost(library ? libraryWorld() : handler);
+const host = fakeHost(withAssistant ? assistantWorld() : library ? libraryWorld() : handler);
 const user = library ? { id: people.ola.id, name: people.ola.name } : { id: ingrid.id, name: ingrid.name };
 
 /**
@@ -66,7 +67,7 @@ const demo: FakeHost = { ...host, fetch: sessionFetch, env: { ...host.env, fetch
 // demo). The preview page draws the journal's article: the library has none.
 const channelId = crypto.randomUUID();
 const previewUrl = library ? null : new URL(`preview/index.html#channel=${channelId}&token={token}`, window.location.href).toString();
-const services = servicesFor(demo, { previewUrl, languages: ["en"], browserLanguages: ["en"] });
+const services = servicesFor(demo, { previewUrl, languages: ["en"], browserLanguages: ["en"], assistant: withAssistant ? assistantWorldConfig : null });
 const queries = new QueryClient({ defaultOptions: { queries: { staleTime: 0, retry: false, refetchOnWindowFocus: false } } });
 const router = createAdminRouter(createMemoryHistory({ initialEntries: [`/admin${scene?.path ?? editorPath}`] }));
 

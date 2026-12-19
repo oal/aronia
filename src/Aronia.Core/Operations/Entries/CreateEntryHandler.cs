@@ -30,13 +30,21 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
                 "Create an entry of the type that replaces it.");
         }
         var siteId = ResolveSite(ctx, op, type.SiteScoped);
-        if (type.AllowedSites is { } allowedSites && (siteId is null || !allowedSites.Contains(siteId)))
+        if (siteId is null ? !type.MayBelongToNoSite : !type.AllowedIn(siteId))
         {
+            // Pages, singletons and redirects have a site by now (ResolveSite), so this is the type's [AllowedIn].
+            var allowedSites = type.AllowedSites ?? [];
             throw Fail.Usage(UsageReason.BadInput,
                 $"'{type.Key}' entries belong to {(allowedSites.Count == 1 ? "the site" : "one of the sites")} {string.Join(", ", allowedSites.Select(s => $"'{s}'"))}" +
                     (siteId is null ? ", so they can't be shared." : $", not '{siteId}'."),
                 $"Create it with site set to {string.Join(" or ", allowedSites.Select(s => $"'{s}'"))}.",
                 [new ProblemError("/site", "badInput", "The type isn't allowed in this site")]);
+        }
+        // A shared-draft tree page can re-key unplaced siblings (draft_places), which changesets publishing read: take
+        // the publish lock before any entry, changeset or placement lock (ADR 0022).
+        if (type.IsTreePage && !ChangeRecording.Recorded(ctx, op.Changeset, op.Target))
+        {
+            await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
         }
         var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct).ConfigureAwait(false);
         Guid? parentId = null;

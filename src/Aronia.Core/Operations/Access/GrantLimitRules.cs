@@ -21,9 +21,9 @@ public static class GrantLimitRules
         var refused = new List<(EntryPlace Place, string Permission)>();
         foreach (var place in places)
         {
-            if (permissions.FirstOrDefault(p => !actor.MayAt(p, place)) is { } missing)
+            if (permissions.FirstOrDefault(p => !actor.MayAt(p, place)) is { } denied)
             {
-                refused.Add((place, missing));
+                refused.Add((place, denied));
             }
         }
         if (refused.Count == 0)
@@ -31,11 +31,35 @@ public static class GrantLimitRules
             return null;
         }
         var who = actor.Name ?? actor.Id;
-        var detail = refused.Count == 1
-            ? $"'{operation.Name}' needs the permission '{refused[0].Permission}' for the entry '{refused[0].Place.Entry}' where it is, and none of {who}'s grants gives it there (their limits leave it out)."
-            : $"'{operation.Name}' needs permissions for {refused.Count} entries where they are that none of {who}'s grants gives there (their limits leave them out).";
-        return Fail.Refused(RefusedReason.MissingPermission, detail,
-            "Change only entries your grants cover (their site, subtree, types, locales or your own entries), or ask for a grant that covers these. Don't try to reach the same result through another operation.",
-            [.. refused.Take(MaxNamed).Select(r => new ProblemError($"/entries/{r.Place.Entry}", "missingPermission", $"needs '{r.Permission}' here") { Entry = r.Place.Entry })]).Problem;
+        var withToken = actor.TokenId is null ? "" : " with this token";
+        // A permission none of the actor's grants gives anywhere is a plain missing permission, not a grant limit.
+        var missing = refused.Where(r => !actor.HasPermission(r.Permission)).ToList();
+        var limited = refused.Where(r => actor.HasPermission(r.Permission)).ToList();
+        string detail;
+        string hint;
+        if (limited.Count == 0)
+        {
+            var lacks = missing.Select(r => r.Permission).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            detail = refused.Count == 1
+                ? $"'{operation.Name}' needs the permission '{missing[0].Permission}' for the entry '{missing[0].Place.Entry}', which {who} doesn't have{withToken}."
+                : $"'{operation.Name}' needs the permission{(lacks.Count == 1 ? $" '{lacks[0]}'" : "s " + string.Join(", ", lacks.Select(p => $"'{p}'")))} for {refused.Count} entries, which {who} doesn't have{withToken}.";
+            hint = "Ask for a role (or a token) that has it. Don't try to reach the same result through another operation.";
+        }
+        else if (missing.Count == 0)
+        {
+            detail = refused.Count == 1
+                ? $"'{operation.Name}' needs the permission '{refused[0].Permission}' for the entry '{refused[0].Place.Entry}' where it is, and none of {who}'s grants gives it there (their limits leave it out)."
+                : $"'{operation.Name}' needs permissions for {refused.Count} entries where they are that none of {who}'s grants gives there (their limits leave them out).";
+            hint = "Change only entries your grants cover (their site, subtree, types, locales or your own entries), or ask for a grant that covers these. Don't try to reach the same result through another operation.";
+        }
+        else
+        {
+            var lacks = missing.Select(r => r.Permission).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            detail = $"'{operation.Name}' needs permissions for {refused.Count} entries: {who} doesn't have {string.Join(", ", lacks.Select(p => $"'{p}'"))}{withToken}, and the limits on {who}'s grants leave {limited.Count} out.";
+            hint = "Ask for a role (or a token) that has the permissions, and change only entries your grants cover (their site, subtree, types, locales or your own entries). Don't try to reach the same result through another operation.";
+        }
+        return Fail.Refused(RefusedReason.MissingPermission, detail, hint,
+            [.. refused.Take(MaxNamed).Select(r => new ProblemError($"/entries/{r.Place.Entry}", "missingPermission",
+                actor.HasPermission(r.Permission) ? $"needs '{r.Permission}' here" : $"needs '{r.Permission}'") { Entry = r.Place.Entry })]).Problem;
     }
 }

@@ -148,7 +148,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
         if (!hasErrors)
         {
             var labelDiagnostics = new List<Diagnostic>();
-            labels = LabelFiles.Build(labelFiles.Items, types, resolved.Objects, resolved.Enums, labelDiagnostics, groups.Groups.Items);
+            labels = LabelFiles.Build(labelFiles.Items, types, resolved.Objects, resolved.Enums, labelDiagnostics, groups.Groups.Items, sites.Items);
             foreach (var diagnostic in labelDiagnostics)
             {
                 context.ReportDiagnostic(diagnostic);
@@ -197,8 +197,13 @@ public sealed class ModelGenerator : IIncrementalGenerator
             }
             root.Add("sites", new JArray(sites.Select(s =>
             {
-                var site = new JObject()
-                    .Add("id", s.Id)
+                var site = new JObject().Add("id", s.Id);
+                // Only a labelled site has the member, so a model without labels keeps its manifest.
+                if (s.Label is not null)
+                {
+                    site.Add("label", s.Label);
+                }
+                site
                     .Add("locales", new JArray(s.Locales.Select(l => (JNode)new JString(l))))
                     .Add("defaultLocale", s.Locales.Count > 0 ? s.Locales[0] : null)
                     .Add("urlStrategy", s.UrlStrategy);

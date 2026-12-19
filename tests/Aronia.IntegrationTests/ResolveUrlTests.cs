@@ -157,6 +157,13 @@ public sealed class ResolveUrlTests
         {
             (await host.Query.GetJson(Url("https://www.example.com/"))).Problem(HttpStatusCode.NotFound, "not_found", "host");
         }
+        // An empty origin is none (a deploy's template that leaves one site out), as an empty PreviewUrl is.
+        await using (var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Sites:main:Origin"] = "https://www.example.com", ["Aronia:Sites:docs:Origin"] = "" }))
+        {
+            var sites = (await host.Query.GetJson("sites")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+            Assert.Null(sites.Single(s => (string?)s!["id"] == "docs")!["origin"]);
+            Assert.Equal("https://www.example.com", (string?)sites.Single(s => (string?)s!["id"] == "main")!["origin"]);
+        }
         async Task FailsAsync(Dictionary<string, string?> configuration, string message)
         {
             var error = await Assert.ThrowsAnyAsync<Exception>(() => Hosts.StartAsync(configuration));

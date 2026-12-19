@@ -88,27 +88,51 @@ internal sealed partial class SqliteIdentityStore
             ORDER BY id LIMIT $2
             """, MapUser, ct, Sql.Text(after), Sql.Int(limit), Sql.Text(pattern), Sql.Text(state)).ConfigureAwait(false);
 
+    /// <summary>
+    /// Deletes the user's token rows: their own tokens, the tokens that belong to their connections, the tokens they made,
+    /// and every token made with any of those (<c>details.parent</c>, recursively). <c>created_by</c> and
+    /// <c>details.parent</c> are read before the deletion's pseudonymization rewrites the creator. Lookups are indexes
+    /// (<c>api_tokens_user</c>, <c>api_tokens_authorization</c>, <c>api_tokens_creator</c>, <c>api_tokens_parent</c>).
+    /// </summary>
+    internal const string DeleteUserTokensSql = """
+        WITH RECURSIVE roots(id) AS (
+            SELECT id FROM api_tokens WHERE user_id = $1
+            UNION
+            SELECT t.id FROM authorizations a CROSS JOIN api_tokens t ON t.details ->> 'authorization' = +a.id WHERE a.user_id = $1
+            UNION
+            SELECT id FROM api_tokens WHERE created_by ->> 'kind' = 'user' AND created_by ->> 'id' = $1
+        ),
+        lineage(id) AS (
+            SELECT id FROM roots
+            UNION
+            SELECT t.id FROM lineage l CROSS JOIN api_tokens t ON t.details ->> 'parent' = +l.id
+            UNION
+            SELECT t.id FROM lineage l CROSS JOIN api_tokens t ON t.created_by ->> 'id' = 'service:' || +l.id
+                AND t.created_by ->> 'kind' = 'service' AND t.details ->> 'parent' IS NULL
+        )
+        DELETE FROM api_tokens WHERE id IN (SELECT id FROM lineage)
+        """;
+
     public async ValueTask DeleteUserAsync(string id, string pseudonym, CancellationToken ct)
     {
+        await LockTokensAsync(ct).ConfigureAwait(false);
         SqliteParameter[] names = [Sql.Text(id), Sql.Text(pseudonym)];
         // The audit trail stays, under a pseudonymous id, without the person's name or email (docs/spec/09-security.md#audit).
         foreach (var rewrite in PseudonymizeEventsSql())
         {
             await WriteAsync(rewrite, ct, names).ConfigureAwait(false);
         }
-        await WriteAsync("""
-            DELETE FROM api_tokens WHERE id IN (
-                SELECT id FROM api_tokens WHERE user_id = $1
-                UNION ALL SELECT t.id FROM authorizations a CROSS JOIN api_tokens t ON t.details ->> 'authorization' = +a.id WHERE a.user_id = $1)
-            """, ct, Sql.Text(id)).ConfigureAwait(false);
+        await WriteAsync(DeleteUserTokensSql, ct, Sql.Text(id)).ConfigureAwait(false);
         // Identity rows that name them as who did something (invited a user, made a link or a token) name the pseudonym.
-        foreach (var (table, column) in new[] { ("users", "invited_by"), ("user_links", "created_by"), ("api_tokens", "created_by"), ("grants", "granted_by") })
+        foreach (var (table, column) in new[] { ("users", "invited_by"), ("user_links", "created_by"), ("api_tokens", "created_by"), ("grants", "granted_by"),
+                     ("recovery_requests", "created_by") })
         {
             await WriteAsync($"UPDATE {table} SET {column} = {Pseudonymized(column, "$.")} WHERE {column} ->> 'id' = $1", ct, names).ConfigureAwait(false);
         }
+        await WriteAsync("UPDATE recovery_requests SET actor_name = $2 WHERE actor_name = $1", ct, Sql.Text(id), Sql.Text(pseudonym)).ConfigureAwait(false);
         // Throttles and queued recovery requests keyed by their address go.
         await WriteAsync("DELETE FROM throttle_hits WHERE key IN ('invite:' || $1, 'recover:' || $1)", ct, Sql.Text(id)).ConfigureAwait(false);
-        await WriteAsync("DELETE FROM recovery_requests WHERE email = $1", ct, Sql.Text(id)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM recovery_requests WHERE email = $1 OR user_id = $1", ct, Sql.Text(id)).ConfigureAwait(false);
         // Grants, logins, passkeys, secrets, links, sessions, requests and connections (with their codes and refresh tokens) cascade.
         await WriteAsync("DELETE FROM users WHERE id = $1", ct, Sql.Text(id)).ConfigureAwait(false);
     }
@@ -203,21 +227,35 @@ internal sealed partial class SqliteIdentityStore
         WriteAsync("DELETE FROM user_links WHERE user_id = $1 AND kind = $2 AND used_at IS NULL", ct, Sql.Text(userId), Sql.Text(kind));
 
     public ValueTask InsertRecoveryRequestAsync(RecoveryRequestRow row, CancellationToken ct) =>
-        WriteAsync("INSERT INTO recovery_requests (id, email, base_url, requested_at) VALUES ($1, $2, $3, $4)", ct, Sql.Uuid(row.Id), Sql.Text(row.Email),
-            Sql.Text(row.BaseUrl), Sql.Time(row.RequestedAt));
+        WriteAsync("""
+            INSERT INTO recovery_requests (id, email, base_url, requested_at, kind, user_id, name, language, expires_at, actor_name, created_by, local_developer)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            """, ct, Sql.Uuid(row.Id), Sql.Text(row.Email), Sql.Text(row.BaseUrl), Sql.Time(row.RequestedAt), Sql.Text(row.Kind), Sql.Text(row.UserId),
+            Sql.Text(row.Name), Sql.Text(row.Language), Sql.Time(row.ExpiresAt), Sql.Text(row.ActorName),
+            row.CreatedBy is { } by ? Sql.Actor(by) : Sql.NullableJsonb(null), Sql.Bool(row.LocalDeveloper));
 
-    public async ValueTask<RecoveryRequestRow?> TakeRecoveryRequestAsync(CancellationToken ct)
+    private const string RequestColumns = "id, email, base_url, requested_at, kind, user_id, name, language, expires_at, actor_name, created_by, local_developer";
+
+    private static RecoveryRequestRow MapRequest(SqliteDataReader r) => new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetTime(3))
     {
-        // The job asks every few seconds: an empty queue is seen without taking the right to write.
-        if ((await ListAsync("SELECT EXISTS (SELECT 1 FROM recovery_requests)", r => r.GetBoolean(0), ct).ConfigureAwait(false)) is [false])
-        {
-            return null;
-        }
-        return (await WriteListAsync("""
-            DELETE FROM recovery_requests WHERE id = (SELECT id FROM recovery_requests ORDER BY requested_at, id LIMIT 1)
-            RETURNING id, email, base_url, requested_at
-            """, r => new RecoveryRequestRow(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetTime(3)), ct).ConfigureAwait(false)).FirstOrDefault();
-    }
+        Kind = r.GetString(4),
+        UserId = r.IsDBNull(5) ? null : r.GetString(5),
+        Name = r.IsDBNull(6) ? null : r.GetString(6),
+        Language = r.IsDBNull(7) ? null : r.GetString(7),
+        ExpiresAt = r.IsDBNull(8) ? null : r.GetTime(8),
+        ActorName = r.IsDBNull(9) ? null : r.GetString(9),
+        CreatedBy = r.IsDBNull(10) ? null : r.GetActor(10),
+        LocalDeveloper = r.GetBoolean(11),
+    };
+
+    public ValueTask<RecoveryRequestRow?> PeekRecoveryRequestAsync(CancellationToken ct) =>
+        SingleAsync($"SELECT {RequestColumns} FROM recovery_requests ORDER BY requested_at, id LIMIT 1", MapRequest, ct);
+
+    public async ValueTask<RecoveryRequestRow?> ClaimRecoveryRequestAsync(Guid id, CancellationToken ct) =>
+        (await WriteListAsync($"DELETE FROM recovery_requests WHERE id = $1 RETURNING {RequestColumns}", MapRequest, ct, Sql.Uuid(id)).ConfigureAwait(false)).FirstOrDefault();
+
+    public ValueTask DeletePendingEmailsAsync(string userId, IReadOnlyCollection<string> kinds, CancellationToken ct) =>
+        WriteAsync("DELETE FROM recovery_requests WHERE user_id = $1 AND kind IN (SELECT value FROM json_each($2))", ct, Sql.Text(userId), Sql.TextArray(kinds));
 
     public ValueTask InsertFlowAsync(UserFlowRow row, CancellationToken ct) =>
         WriteAsync("INSERT INTO user_flows (id, kind, binding_hash, link_hash, csrf, ceremony, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", ct,
@@ -279,21 +317,34 @@ internal sealed partial class SqliteIdentityStore
 
     public async ValueTask<IReadOnlyList<byte[]>> EndSessionAsync(Guid id, DateTimeOffset at, CancellationToken ct)
     {
+        await LockTokensAsync(ct).ConfigureAwait(false);
         await WriteAsync("UPDATE user_sessions SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL", ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
         return await WriteListAsync(EndSessionTokensSql, r => r.GetBytes(0), ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
     }
 
-    /// <summary>Ends the tokens made in a session and those made with them; like the revocations, through indexes only.</summary>
+    /// <summary>
+    /// Ends the tokens made in a session and every token made with those (<c>details.parent</c>, recursively; tokens made
+    /// by another token before the parent was recorded are found through its <c>created_by</c> service actor id); like the
+    /// revocations, through indexes only.
+    /// </summary>
     internal const string EndSessionTokensSql = """
-        WITH bound AS (SELECT id FROM api_tokens WHERE kind = 'oauth' AND details ->> 'session' = $1)
+        WITH RECURSIVE bound AS (SELECT id FROM api_tokens WHERE kind = 'oauth' AND details ->> 'session' = $1),
+        lineage(id) AS (
+            SELECT id FROM bound
+            UNION
+            SELECT t.id FROM lineage l CROSS JOIN api_tokens t ON t.details ->> 'parent' = +l.id
+            UNION
+            SELECT t.id FROM lineage l CROSS JOIN api_tokens t ON t.created_by ->> 'id' = 'service:' || +l.id
+                AND t.created_by ->> 'kind' = 'service' AND t.details ->> 'parent' IS NULL
+        )
         UPDATE api_tokens SET expires_at = $2
-        WHERE id IN (SELECT id FROM bound UNION ALL SELECT t.id FROM bound o CROSS JOIN api_tokens t ON t.details ->> 'parent' = +o.id)
-          AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)
+        WHERE id IN (SELECT id FROM lineage) AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)
         RETURNING token_hash
         """;
 
     public async ValueTask<RevokedAccess> RevokeUserAccessAsync(string userId, DateTimeOffset at, Guid? keepSession, CancellationToken ct)
     {
+        await LockTokensAsync(ct).ConfigureAwait(false);
         var authorizations = await WriteListAsync($"UPDATE authorizations SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL RETURNING {AuthorizationColumns}",
             MapAuthorization, ct, Sql.Text(userId), Sql.Time(at)).ConfigureAwait(false);
         await WriteAsync("UPDATE oauth_grants SET used_at = coalesce(used_at, $2) WHERE authorization_id IN (SELECT id FROM authorizations WHERE user_id = $1)",
@@ -305,17 +356,28 @@ internal sealed partial class SqliteIdentityStore
     }
 
     /// <summary>
-    /// The user's own tokens (personal access, OAuth access), the tokens made with them (<c>details.parent</c>), and every
-    /// token that belongs to one of the user's connections (<c>details.authorization</c>: the CLI sign-in's agent token,
-    /// preview tokens).
+    /// The user's own tokens (personal access, OAuth access), the tokens they made (including service and read tokens),
+    /// every token that belongs to one of their connections (<c>details.authorization</c>: the CLI sign-in's agent token,
+    /// preview tokens), and every token made with any of those (<c>details.parent</c>, recursively).
     /// </summary>
     internal const string RevokeUserTokensSql = """
-        WITH own AS (SELECT id FROM api_tokens WHERE user_id = $1)
+        WITH RECURSIVE roots(id) AS (
+            SELECT id FROM api_tokens WHERE user_id = $1
+            UNION
+            SELECT t.id FROM authorizations a CROSS JOIN api_tokens t ON t.details ->> 'authorization' = +a.id WHERE a.user_id = $1
+            UNION
+            SELECT id FROM api_tokens WHERE created_by ->> 'kind' = 'user' AND created_by ->> 'id' = $1
+        ),
+        lineage(id) AS (
+            SELECT id FROM roots
+            UNION
+            SELECT t.id FROM lineage l CROSS JOIN api_tokens t ON t.details ->> 'parent' = +l.id
+            UNION
+            SELECT t.id FROM lineage l CROSS JOIN api_tokens t ON t.created_by ->> 'id' = 'service:' || +l.id
+                AND t.created_by ->> 'kind' = 'service' AND t.details ->> 'parent' IS NULL
+        )
         UPDATE api_tokens SET revoked_at = $2
-        WHERE id IN (SELECT id FROM own
-                     UNION ALL SELECT t.id FROM authorizations a CROSS JOIN api_tokens t ON t.details ->> 'authorization' = +a.id WHERE a.user_id = $1
-                     UNION ALL SELECT t.id FROM own o CROSS JOIN api_tokens t ON t.details ->> 'parent' = +o.id)
-          AND revoked_at IS NULL
+        WHERE id IN (SELECT id FROM lineage) AND revoked_at IS NULL
         RETURNING token_hash
         """;
 }

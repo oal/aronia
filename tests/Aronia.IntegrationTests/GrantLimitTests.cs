@@ -340,6 +340,34 @@ public sealed class GrantLimitTests
     }
 
     [Fact]
+    public async Task Entries_get_says_a_grant_limited_to_a_site_changes_no_shared_entry_and_a_grant_without_a_site_does()
+    {
+        // docs/plans/multi-site.md: shared entries are their own place; the admin opens one read-only from sys.rights.
+        await using var host = await StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        (await host.Authoring.PostJson("users", new JsonObject
+        {
+            ["email"] = Blogger,
+            ["grants"] = new JsonArray(Grant("editor", site: "main")),
+        })).Expect(HttpStatusCode.Created);
+        using var blogger = host.CreateAuthoringClient(await TokenForAsync(host, Blogger));
+
+        var rights = (await blogger.GetJson($"entries/{author}")).Expect(HttpStatusCode.OK).Json["sys"]!["rights"]!;
+        Assert.Empty(JsonAssert.Strings(rights["variant"]));
+        Assert.Empty(JsonAssert.Strings(rights["invariant"]));
+
+        (await host.Authoring.PutJson($"users/{Blogger}/roles", new JsonObject
+        {
+            ["roles"] = new JsonArray(),
+            ["grants"] = new JsonArray(Grant("editor", site: "main"), Grant("editor", types: ["author"])),
+        })).Expect(HttpStatusCode.OK);
+        using var widened = host.CreateAuthoringClient(await TokenForAsync(host, Blogger));
+        var after = (await widened.GetJson($"entries/{author}")).Expect(HttpStatusCode.OK).Json["sys"]!["rights"]!;
+        Assert.Contains("content.write", JsonAssert.Strings(after["variant"]));
+        Assert.Contains("content.write", JsonAssert.Strings(after["invariant"]));
+    }
+
+    [Fact]
     public async Task Content_visibility_from_a_limited_grant_holds_only_under_its_subtree()
     {
         // M20 × M21: content.visibility is a content permission, so a grant's limits narrow it as they narrow writing

@@ -618,6 +618,97 @@ export async function resolveOfRequest<R extends { kind: string; route?: { site?
   return { result: await resolvers.byPath(site.defaultLocale), locale: site.defaultLocale, offOrigin: false };
 }
 
+/** What `siteOfRequest` reads of a client (an `AroniaClient`): its own site, the served sites and `resolve?url=`. */
+export interface SiteSource {
+  /** The site the client is bound to (`createClient`'s `site`, or the schema's only one), or null. */
+  readonly siteId: string | null;
+  /** The served sites the client may read (`GET /sites`, kept a minute by the client). */
+  sites(): Promise<{ items: readonly (SiteOrigin & { readonly id: string; readonly indexable?: boolean })[] }>;
+  /** What is published at a full URL, its site picked by the host's host names (aliases included). */
+  resolveUrl(url: string): Promise<{ kind: string; location?: string; route?: { site?: string } }>;
+}
+
+/** The site a request is for (`siteOfRequest`), and whether the app serves several (a page then varies on `Host`). */
+export interface RequestSiteChoice {
+  site: string;
+  /** True when the site was picked for this request (the preview token's, or the host name's) among several. */
+  perRequest: boolean;
+}
+
+/** Hosts the CMS was asked about (`resolve?url=`): the site whose alias each is, or null for none, until when. */
+const hostSites = new Map<string, { site: string | null; until: number }>();
+const HOST_SITE_MS = 60_000;
+const MAX_HOST_SITES = 256;
+
+/** Whether a URL is on one of a site's origins (its port too, where the origin names one; the scheme doesn't matter). */
+function onSite(url: URL, site: SiteOrigin): boolean {
+  const origins = { ...(site.origins ?? {}), ...(site.origin !== null ? { "": site.origin } : {}) };
+  return localeFromHost(url, { origins }) !== null;
+}
+
+/**
+ * The site a request is for (docs/spec/07-frontend.md#which-site-and-locale), in `Aronia.Razor`'s order: the explicit
+ * `site` (the adapter's option, else the client's own: `createClient`'s `site` or the schema's only site), else the
+ * host's only served site, else the preview token's site (in preview), else the site whose origin (any locale's) the
+ * request's host is, else the site the CMS says the host is an alias of (`resolve?url=`, kept a minute per host). A host
+ * no site has is the first site's on a probe host (`localhost`, an IP address) or where the first site isn't indexable
+ * (development, staging), and a 404 (`not_found`, reason `host`) otherwise, so a proxy that rewrites `Host` shows up.
+ * Only the first two cost nothing per request; the served sites are kept a minute by the client.
+ */
+export async function siteOfRequest(
+  client: SiteSource,
+  request: { url: string },
+  options: { site?: string | null; preview?: Pick<PreviewSession, "site"> | null } = {},
+): Promise<RequestSiteChoice> {
+  const explicit = options.site ?? client.siteId;
+  if (explicit !== null && explicit !== undefined) return { site: explicit, perRequest: false };
+  const sites = (await client.sites()).items;
+  if (sites.length === 1) return { site: sites[0]!.id, perRequest: false };
+  if (options.preview) return { site: options.preview.site, perRequest: true };
+  const url = new URL(request.url);
+  const matched = sites.find((site) => onSite(url, site));
+  if (matched !== undefined) return { site: matched.id, perRequest: true };
+  if (!isProbeHost(url.hostname)) {
+    const aliased = await aliasSite(client, url, sites);
+    if (aliased !== null) return { site: aliased, perRequest: true };
+  }
+  const first = sites[0];
+  if (first !== undefined && (isProbeHost(url.hostname) || first.indexable === false)) return { site: first.id, perRequest: true };
+  throw new AroniaError({
+    type: "urn:aronia:problem:not_found",
+    title: "Not found",
+    status: 404,
+    code: "not_found",
+    reason: "host",
+    detail: `${url.host} is no origin of a site: keep the original Host through the proxy, or name the site (the adapter's \`site\` option).`,
+    hint: null,
+    fix: null,
+    errors: [],
+  });
+}
+
+/** The site a host is an alias of, by what `resolve?url=` answers for its root (a redirect to a site's origin), or null. */
+async function aliasSite(client: SiteSource, url: URL, sites: readonly (SiteOrigin & { readonly id: string })[]): Promise<string | null> {
+  const host = url.host.toLowerCase();
+  const now = Date.now();
+  const kept = hostSites.get(host);
+  if (kept !== undefined && kept.until > now) return kept.site;
+  let site: string | null = null;
+  try {
+    const result = await client.resolveUrl(new URL("/", url).href);
+    if (result.route?.site !== undefined) site = result.route.site;
+    else if (result.kind === "redirect" && typeof result.location === "string" && /^https?:\/\//i.test(result.location)) {
+      const target = new URL(result.location);
+      site = sites.find((s) => onSite(target, s))?.id ?? null;
+    }
+  } catch (error) {
+    if (!isAroniaError(error, "not_found")) throw error;
+  }
+  if (hostSites.size >= MAX_HOST_SITES) hostSites.clear();
+  hostSites.set(host, { site, until: now + HOST_SITE_MS });
+  return site;
+}
+
 /** Hosts that turned out to be no alias of a site (`host\nsite`), until when, so such a host costs a round trip a minute. */
 const notAliases = new Map<string, number>();
 const NOT_ALIAS_MS = 60_000;

@@ -9,7 +9,8 @@ import { RichText } from "@aronia-cms/react";
 import { fromMarkdown, MarkdownTooLargeError, type RichText as RichTextValue } from "@aronia-cms/richtext";
 import type { JsonValue } from "@aronia-cms/client";
 import { describeProblem } from "../api.js";
-import { mayRun, useAccess, useApp } from "../app.js";
+import { mayRun, useAccess, useAnyPreview, useApp, useHasPreview, useSite } from "../app.js";
+import { siteLabelOf } from "../model/site.js";
 import { reviewMarks } from "../components/FieldDiff.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { Icon, type IconName } from "../components/icons.js";
@@ -371,14 +372,18 @@ function ValueList({ title, lines }: { title: string; lines: readonly string[] }
 export function ChangesetCard({ id, title, onNavigate }: { id: string; title: string; onNavigate?: () => void }) {
   const i18n = useI18n();
   const { t } = i18n;
-  const { api, config } = useApp();
+  const { api } = useApp();
+  const anyPreview = useAnyPreview();
+  const hasPreview = useHasPreview();
+  const { sites } = useSite();
   const access = useAccess();
   const navigate = useNavigate();
   const read = useQuery({ queryKey: ["changeset", id, "get"], queryFn: () => api.call("changesets.get", { changeset: id }), staleTime: 10_000 });
   const count = read.data?.entries.length ?? 0;
   const preview = useMutation({
     mutationFn: async () => {
-      const page = await changesetPreviewPage(api, id, entriesWithPages((read.data?.entries ?? []).map((e) => ({ entry: e.id, changes: e.changes }))));
+      // On a site the changeset touches that has a preview address here (each site's own).
+      const page = await changesetPreviewPage(api, id, entriesWithPages((read.data?.entries ?? []).map((e) => ({ entry: e.id, changes: e.changes }))), hasPreview);
       if (page === "nothing") throw new Error(t("review.preview.nothing"));
       if (page === "noSite") throw new Error(t("review.preview.noSite"));
       return page;
@@ -388,7 +393,11 @@ export function ChangesetCard({ id, title, onNavigate }: { id: string; title: st
       void navigate({ to: "/preview", search: fullScreenSearch({ site: page.site, changeset: id, path: page.path, locale: page.locale, from: `/changesets/${id}` }) });
     },
   });
-  const canPreview = config.previewUrl !== null && count > 0 && mayRun(access.data, "preview.createToken");
+  const touched = read.data?.sites ?? [];
+  const mayPreview = anyPreview && count > 0 && mayRun(access.data, "preview.createToken");
+  const canPreview = mayPreview && (touched.length === 0 || touched.some(hasPreview));
+  // Its sites have no preview address here: said in Preview's place.
+  const noPreview = mayPreview && !canPreview;
   return (
     <section className="assistant-changeset" aria-label={t("assistant.changeset.label")} data-testid="assistant-changeset">
       <div className="assistant-changeset-head">
@@ -408,6 +417,11 @@ export function ChangesetCard({ id, title, onNavigate }: { id: string; title: st
           </Button>
         ) : null}
       </div>
+      {noPreview ? (
+        <p className="assistant-changeset-problem" data-testid="assistant-changeset-no-preview">
+          {t("review.preview.unavailable", { sites: i18n.list(touched.map((site) => siteLabelOf(sites, site, i18n.lang))) })}
+        </p>
+      ) : null}
       {preview.isError ? <p className="assistant-changeset-problem">{describeProblem(preview.error, i18n).message}</p> : null}
     </section>
   );

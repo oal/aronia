@@ -205,8 +205,8 @@ internal static class DevCommand
 
     /// <summary>
     /// The environment the host runs in under <c>dotnet watch</c>: development, the container's database (none with SQLite storage, whose file the host's own configuration names), the development
-    /// token, and (with a front end) the revalidate webhook, the preview URL and, for a model with one site, the site's
-    /// origin (the front end's URL, so GET /sites gives front ends their absolute URLs), wired as Aspire does.
+    /// token, and (with a front end) the revalidate webhook and, for a model with one site, the site's origin and preview address
+    /// (the front end's URL, so GET /sites gives front ends their absolute URLs and previews open there), wired as Aspire does.
     /// </summary>
     internal static Dictionary<string, string> HostEnvironment(int? pgPort, string token, string baseUrl, string? webUrl, string secret, string? site = null, string? locale = null)
     {
@@ -229,11 +229,13 @@ internal static class DevCommand
             environment["Aronia__Webhooks__Endpoints__web__Url"] = $"{webUrl}/__aronia/revalidate";
             environment["Aronia__Webhooks__Endpoints__web__Secret"] = secret;
             environment["Aronia__Webhooks__Endpoints__web__Kind"] = "revalidate";
-            // The admin's preview pane and the remote MCP server's preview_link open the front end's preview route.
-            environment["Aronia__Mcp__PreviewUrl"] = $"{webUrl}/__aronia/preview?path=/#token={{token}}";
             if (site is not null)
             {
-                environment[locale is null ? $"Aronia__Sites__{site}__Origin" : $"Aronia__Sites__{site}__Locales__{locale}__Origin"] = webUrl;
+                // The site is public at the front end, and previewed there: the admin's preview pane, preview links (MCP's
+                // preview_link, aronia cs preview) and the assistant open its standard preview route.
+                var prefix = locale is null ? $"Aronia__Sites__{site}__" : $"Aronia__Sites__{site}__Locales__{locale}__";
+                environment[prefix + "Origin"] = webUrl;
+                environment[prefix + "PreviewUrl"] = webUrl;
             }
         }
         return environment;

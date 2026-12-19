@@ -235,6 +235,8 @@ export class WorkerSpace {
     return createClient<S>({
       baseUrl: session.baseUrl,
       token: this.previewToken,
+      // Bound to the tests' site: with a schema of several sites a client without one can't read.
+      site: session.site as keyof S["sites"] & string,
       ...(session.options.schema ? { schema: session.options.schema } : {}),
       ...(session.options.fetch ? { fetch: session.options.fetch } : {}),
     });

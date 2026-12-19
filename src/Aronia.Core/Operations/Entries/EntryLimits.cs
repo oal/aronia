@@ -20,11 +20,14 @@ internal static class EntryLimits
     /// <summary>How far up a chain is followed (pages above pages, anchors above anchors); deeper is cut off, and a cycle stops it.</summary>
     public const int MaxDepth = 256;
 
-    /// <summary>Whether nothing needs checking: no permission limits narrow, or the actor holds each without limits.</summary>
+    /// <summary>
+    /// Whether nothing needs checking: no permission limits narrow, or the actor holds each everywhere without limit (a
+    /// grant with no limits, or every grant for an actor without limited grants; a missing permission is never skipped).
+    /// </summary>
     public static bool Unlimited(OperationContext ctx, IReadOnlyList<string>? permissions = null)
     {
         var needed = permissions ?? ctx.LimitPermissions;
-        return needed.Count == 0 || !ctx.Actor.Limited || needed.All(ctx.Actor.HasPermissionEverywhere);
+        return needed.Count == 0 || needed.All(ctx.Actor.HasPermissionEverywhere);
     }
 
     /// <summary>

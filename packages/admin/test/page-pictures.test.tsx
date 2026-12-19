@@ -110,6 +110,27 @@ describe("the pictures", () => {
     expect(container.querySelector('[data-testid="page-pictures"]')).toBeNull();
   });
 
+  it("pictures each page at its own site's preview address, and none on a site without one here", async () => {
+    const EVENTS = "https://events.example.org/__aronia/preview?path=/#token={token}";
+    PREVIEW_SUPPORT.set(supportKey(EVENTS, "events"), "compares");
+    const site = (id: string, preview: string | null) => ({ id, locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, preview });
+    const host = fakeHost((call) => (call.path === "/api/authoring/v1/sites" ? { status: 200, body: { items: [site("main", PREVIEW), site("events", EVENTS), site("docs", null)] } } : tokens(call)));
+    const { container } = render(
+      <FakeAdmin services={servicesFor(host)} queries={testQueryClient()}>
+        <StoryRouter>
+          <PictureBudgetProvider>
+            <PagePictures changeset={CHANGESET} entry="a" title="Agenda" published place={{ site: "events", locale: "en", before: "/agenda", after: "/agenda" }} />
+            <PagePictures changeset={CHANGESET} entry="d" title="Start" published place={{ site: "docs", locale: "en", before: "/start", after: "/start" }} />
+          </PictureBudgetProvider>
+        </StoryRouter>
+      </FakeAdmin>,
+    );
+    await waitFor(() => expect(container.querySelectorAll("iframe.page-picture-frame")).toHaveLength(2));
+    for (const frame of container.querySelectorAll<HTMLIFrameElement>("iframe.page-picture-frame")) expect(new URL(frame.src).origin).toBe("https://events.example.org");
+    expect(container.querySelectorAll('[data-testid="page-pictures"]')).toHaveLength(1);
+    expect(host.calls.filter((c) => c.path.startsWith("/api/authoring/v1/preview-tokens")).every((c) => (c.body as { site: string }).site === "events")).toBe(true);
+  });
+
   it("pictures the page that shows an entry without one of its own, labelled with its title", async () => {
     const host = fakeHost(tokens);
     const { container } = render(

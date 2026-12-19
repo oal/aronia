@@ -1,0 +1,32 @@
+@* A guide in the help centre (the docs site). Its author and tags are shared entries, the same the journal's articles name: their reference's title is all a byline and a tag list need. *@
+@inherits PageTemplate<DocPage>
+
+<PageHead Description="@Entry.Summary" />
+<article class="text-page">
+    <header class="page-header">
+        <Breadcrumbs />
+        <h1 @attributes="Edit(p => p.Heading)">@Entry.Heading</h1>
+        @if (Entry.Summary is not null)
+        {
+            <p class="summary" @attributes="Edit(p => p.Summary)">@Entry.Summary</p>
+        }
+        @if (Entry.Author is not null)
+        {
+            <p class="byline"><span class="author">@Request.Words().By @Entry.Author.Title</span></p>
+        }
+    </header>
+    <div class="body prose" @attributes="Edit(p => p.Body)">
+        <RichTextView Value="Entry.Body" Field="@nameof(DocPage.Body)" />
+    </div>
+    @if (Entry.Tags.Count > 0)
+    {
+        <footer class="article-footer">
+            <ul class="tags" aria-label="@Request.Words().Tags">
+                @foreach (var tag in Entry.Tags)
+                {
+                    <li>@tag.Title</li>
+                }
+            </ul>
+        </footer>
+    }
+</article>

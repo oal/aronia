@@ -182,13 +182,14 @@ What publishing a changeset would change, per field and component (changesets.di
 
 ## `aronia cs ls`
 
-List the changesets still under way (changesets.list with finished=false): not published or abandoned, most recently updated first. --all lists every one, --state one state.
+List the changesets still under way (changesets.list with finished=false): not published or abandoned, most recently updated first. --all lists every one, --state one state, --site those touching one site.
 
 | Option | Description |
 |---|---|
 | `--state` `<state>` | Only changesets in this state (open, in_review, approved, scheduled, publishing, published, failed, abandoned). |
 | `--all` | Every changeset, published and abandoned ones too. |
 | `--limit` `<n>` | How many. |
+| `--site` `<site>` | Only changesets that touch an entry of this site (shared entries belong to none). |
 
 ## `aronia cs new <title>`
 
@@ -204,7 +205,7 @@ Create a changeset (changesets.create).
 
 ## `aronia cs preview [changeset…]`
 
-A preview link for changesets (preview.createToken): a preview token, and the front end's preview URL when aronia.json has preview.url.
+A preview link for changesets (preview.createToken): a preview token, and the link to open when the site has a preview address on the host (Aronia:Sites:{site}:PreviewUrl, else its origin).
 
 | Option | Description |
 |---|---|

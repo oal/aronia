@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, userEvent, within } from "storybook/test";
 import { Frame } from "../components/Shell.js";
-import { assetHost, assetIds, changesets, editorHost, ids } from "../../testing/fixtures.js";
+import { assetHost, assetIds, changesets, editorHost, ids, sharedAuthorHost, sharedAuthorId } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { EntryEditorPage } from "./EntryEditor.js";
 
@@ -69,6 +69,12 @@ export const WithAConflict: Story = { parameters: { fakeHost: editorHost({ confl
 export const AgentsLease: Story = { parameters: { fakeHost: editorHost({ agentLease: true }) } };
 
 /** Outside the reader's grant limits (M21-B): the form read-only, saying why, with no Publish, Delete or lease. */
+/** A shared author, for someone whose grant is limited to one site: read-only, shared across sites (from sys.rights). */
+export const SharedAcrossSites: Story = { args: { entry: sharedAuthorId }, parameters: { fakeHost: sharedAuthorHost() } };
+
+/** A page of the events site, which has no preview address here: the form says so, and the preview isn't offered. */
+export const SiteWithoutPreview: Story = { parameters: { fakeHost: editorHost({ site: "events" }) } };
+
 export const OutsideLimits: Story = { parameters: { fakeHost: editorHost({ rights: { variant: [], invariant: [] } }) } };
 
 /** A translator limited to Norwegian on the English page's shared fields: they are read-only, the variant's fields not. */

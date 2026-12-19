@@ -11,9 +11,10 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type Keyboard
 import { Button as AriaButton, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { describeProblem } from "../api.js";
 import { mayRun, useAccess, useApp, useSessionInfo, useSite, useWorkingIn } from "../app.js";
+import { siteLabelOf } from "../model/site.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
-import { typeLabel, type FormModel, type TypeDef } from "../model/form.js";
+import { allowedIn, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { readRecent } from "../model/recent.js";
 import { useContentModel, useSiteLocale } from "../pages/content/ContentLayout.js";
 import { useAssistantIfAny } from "../assistant/AssistantProvider.js";
@@ -54,9 +55,12 @@ interface Option {
 }
 
 /** The types the palette offers to create: entries made on their own (not pages that need a parent, assets, singletons). */
-function quickTypes(model: FormModel | null): TypeDef[] {
+/** The types New … offers: entries and top-level pages, in the site the palette creates in (`[AllowedIn]`). */
+function quickTypes(model: FormModel | null, site: string | null): TypeDef[] {
   if (!model) return [];
-  return [...model.types.values()].filter((type) => type.kind !== "component" && !type.singleton && type.assetKind === null && (!type.tree || type.parentTypes === null));
+  return [...model.types.values()].filter(
+    (type) => type.kind !== "component" && !type.singleton && type.assetKind === null && (!type.tree || type.parentTypes === null) && allowedIn(type, site),
+  );
 }
 
 function useDebounced(value: string, ms: number): string {
@@ -73,7 +77,7 @@ export function GlobalSearch({ initialOpen = false, initialText = "" }: { initia
   const { t } = useI18n();
   const [open, setOpen] = useState(initialOpen);
   const [creating, setCreating] = useState<TypeDef | null>(null);
-  const { site } = useSite();
+  const { site, scope } = useSite();
   const { changeset } = useWorkingIn();
   const opener = useRef<HTMLButtonElement>(null);
   const mac = isMac();
@@ -106,6 +110,7 @@ export function GlobalSearch({ initialOpen = false, initialText = "" }: { initia
               <PaletteBody
                 initialText={initialText}
                 site={site}
+                scope={scope}
                 changeset={changeset}
                 onClose={close}
                 onCreate={(type) => {
@@ -134,6 +139,7 @@ function QuickCreate({ type, site, changeset, onClose }: { type: TypeDef; site: 
 function PaletteBody({
   initialText,
   site,
+  scope,
   changeset,
   onClose,
   onCreate,
@@ -141,6 +147,8 @@ function PaletteBody({
   /** What is typed when it opens (a story's; empty otherwise). */
   initialText: string;
   site: string | null;
+  /** The site the search follows (the switcher's; null: All sites). */
+  scope: string | null;
   changeset: string | null;
   onClose: () => void;
   onCreate: (type: TypeDef) => void;
@@ -174,11 +182,16 @@ function PaletteBody({
     setFailure(null);
   }, [trimmed]);
 
+  // With a site chosen, its entries and the shared ones (entries.search's `site`); under All sites, every site's.
+  const { sites, ready } = useSite();
   const search = useQuery({
-    queryKey: ["palette", q, changeset],
-    enabled: q.length > 0,
-    queryFn: () => api.call("entries.search", { q, ...(changeset ? { changeset } : {}), limit: 8 }),
+    queryKey: ["palette", q, changeset, scope],
+    enabled: q.length > 0 && ready,
+    queryFn: () => api.call("entries.search", { q, ...(changeset ? { changeset } : {}), ...(scope ? { site: scope } : {}), limit: 8 }),
   });
+  // Where a hit is, with more than one site: "Shared" for an entry of no site, and under All sites each one's site.
+  const whereOf = (entrySite: string | null): string | null =>
+    sites.length <= 1 ? null : entrySite === null ? t("site.shared") : scope === null ? siteLabelOf(sites, entrySite, i18n.lang) : null;
 
   // An entry opens in the tab's layer, or a recent one in the layer it was opened in (the tab follows it there).
   const openEntry = useCallback(
@@ -213,15 +226,22 @@ function PaletteBody({
     for (const hit of search.data?.items ?? []) {
       const entry = hit.entry;
       const type = model ? typeLabel(model, entry.type) : entry.type;
+      const where = whereOf(entry.site);
       options.push({
         id: `e:${entry.id}`,
         group: "results",
         label: entry.title ?? t("entry.untitled"),
         icon: "content",
-        description: [type, t(`status.${entry.status}` as PlainKey), entry.url].filter(Boolean).join(", "),
+        description: [type, where, t(`status.${entry.status}` as PlainKey), entry.url].filter(Boolean).join(", "),
         detail: (
           <>
             <span className="chip">{type}</span>
+            {where ? (
+              <span className="chip chip-site" data-testid="palette-site">
+                {entry.site !== null ? <Icon name="site" /> : null}
+                {where}
+              </span>
+            ) : null}
             <EntryStatusBadge status={entry.status} />
             {entry.url ? <span className="mono muted palette-path">{entry.url}</span> : null}
           </>
@@ -266,7 +286,7 @@ function PaletteBody({
       });
   }
   if (!address && mayRun(access.data, "entries.create")) {
-    for (const type of quickTypes(model)) {
+    for (const type of quickTypes(model, site)) {
       const label = t("palette.new", { type: asNoun(typeLabel(model!, type.key)) });
       if (matches(label)) options.push({ id: `n:${type.key}`, group: "actions", label, icon: "plus", run: () => onCreate(type) });
     }

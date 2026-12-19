@@ -44,8 +44,9 @@ below). The principles below hold in both.
     take it exclusively first, so they wait for the user's writes in flight and then remove or revoke what they made; a
     write that gets the lock after they committed finds the token it came with gone or revoked and is refused
     (`unauthenticated`/`tokenRevoked`). Both cancel the user's runs that haven't ended (queued ones at once, running
-    ones at their next chunk, which also checks its actor again). The authorization server locks the user's row
-    (`FOR KEY SHARE`) before it claims a code, refresh token or device code or answers a consent page, in the lock order
+    ones at their next chunk, which also checks its actor again). The authorization server takes the user's shared
+    access lock and locks the user's row (`FOR KEY SHARE`) before it claims a code, refresh token or device code or
+    answers a consent page, in the lock order
     of [ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#lock-order-as-built-m8-b2-changeset-rows-m9-b1-placement-locks-m14-a3) (user, then the
     connection and its grants, then tokens), so a request racing the deletion either issues first (and is revoked with
     the rest) or finds nobody to issue for; a deadlock or serialization failure there is retried once and then answered
@@ -89,8 +90,8 @@ below). The principles below hold in both.
     HMAC-SHA512), at least 12 characters, a lockout after 5 failures for 15 minutes, 20 attempts per IP in 15 minutes,
     and an unknown address costs the same hashing work. TOTP stays after v1.
   - **Invitations** (`users.invite`, `users.manage`; granting roles with it needs `roles.manage`) create the user and
-    email a link (`/auth/invitation?token=`, 32 random bytes, only the SHA-256 stored, 7 days, single use, replaced by
-    a new invitation); the page registers a passkey (or sets a password where allowed) and signs the person in. At most
+    queue a link emailed by the `users.recovery` job (`/auth/invitation?token=`, 32 random bytes, only the SHA-256
+    stored, 7 days, single use, replaced by a new invitation); the page registers a passkey (or sets a password where allowed) and signs the person in. At most
     5 invitations to an address an hour (`rateLimited`/`tooManyEmails`). An OIDC-only installation
     (`Aronia:Identity:BuiltInUsers: false`) emails no link: the invitee signs in through the provider, and their
     verified email finds the invited user (with `Provisioning: false` too).
@@ -133,7 +134,9 @@ below). The principles below hold in both.
     `users.recovery` job, the same work for every address; the job (the worker's scheduler, M8-A2) looks the address up,
     makes the link and sends the email after committing it, outside any request or transaction, so neither the answer,
     its timing nor a mail server's failure says whether the address is a user (a failed send fails the job's run, is
-    logged, and the person asks again). A link (1 hour, single use) goes to an enabled user's address, at most 3
+    logged, and the person asks again). Invitations and administrator recovery links are queued in the same table by
+    their operations, after their writes, and sent by the same job after commit; the link is made by the job, never
+    stored before it is made, and a send that fails is logged (the administrator tries again). A link (1 hour, single use) goes to an enabled user's address, at most 3
     requests an hour per address (more are dropped silently) and 10 requests an hour per IP (refused). **Users linked
     to an identity provider don't recover by email** by default: their provider decides who they are (its multi-factor
     and conditional access rules, its offboarding), so a mailbox alone must not give them a passkey here. No link goes
@@ -143,7 +146,7 @@ below). The principles below hold in both.
     does it remove the other passkeys and the password and revoke their tokens, connections and sessions. Either way a
     notice goes to the address, and `user.recovered` records which. An address with a role in `Aronia:Access:Grants`
     but no user yet gets a link too, which creates the user: that is how an installation's first administrator sets up
-    their passkey. With jobs off (`Aronia:Jobs:Enabled: false`, a restored copy) no recovery email goes out.
+    their passkey. With jobs off (`Aronia:Jobs:Enabled: false`) no queued account email goes out, and `users.invite`/`users.recover` by email answer `unavailable`/`emailUnavailable` (handed links still work).
   - **Language** (M11-D, [13](13-admin.md#choosing-the-language)): the host's pages (sign-in, consent, the device
     sign-in, invitation, recovery, step-up, the done and error pages) and its emails are in English or Norwegian
     Bokmål, from .NET resources (`HostText`). A page is in the person's preference when it knows the person (a
@@ -298,10 +301,26 @@ below). The principles below hold in both.
     prefix, scopes, expiry and last use (updated at most once a minute). `tokens.list` and `tokens.revoke` work on your
     own tokens, or everyone's with `tokens.manage`. A token can't carry a scope the token creating it lacks. A token
     can't mint tokens unless it has `tokens.manage` (a person signs in for that: the local identity, OIDC from M7), so
-    a token can't renew itself; a personal token created with a token never outlives it (the default expiry is capped
-    at the creator's, a later one refused); an agent's tokens are always agents' tokens; and a service token's roles
-    may grant only permissions its creator effectively has, so `tokens.manage` can't become `admin` through them.
-    A preview token created with a token records it (`details.parent`); revoking that token revokes its preview tokens.
+    a token can't renew itself; a personal token created with a token never outlives the token that made it (the
+    default expiry is capped at the creator's, a later one refused), except the first-party CLI's agent token, which
+    is capped at its sign-in connection's end rather than the hour-long access token that minted it, so it lives as
+    long as that connection; an agent's tokens are always agents' tokens; and a service token's roles may grant only
+    permissions its creator effectively has, so `tokens.manage` can't become `admin` through them. Every token created
+    with a token, whatever its kind, records the token that made it (`details.parent`); revoking a token
+    (`tokens.revoke`, or the OAuth revocation endpoint) revokes every token made with it, recursively. A session's
+    tokens and every token made with them expire when the session ends (sign-out). Disabling or deleting a user, and a
+    recovery's "remove my other passkeys and sign out everywhere else", revoke every token made with any of their tokens
+    (personal, OAuth, session-bound, service and read). Personal and preview tokens never outlive the token creating
+    them (their expiry is capped at its), except the CLI's agent token above; service and read tokens are long-lived by
+    design (no default expiry) and can outlive a creator that merely expires, but are revoked when the creator is revoked
+    or its connection, session or user ends. Token creation and every token revocation take one transaction-scoped token
+    lock (per schema; SQLite's single writer is the same lock) before reading the creator or snapshotting the revoke:
+    a revoke that comes second waits for a creation in flight and then sees and revokes the new token; a creation
+    that comes second sees the creator revoked or expired and is refused. Tokens made by a person's token before
+    `details.parent` was recorded (and tokens made with a service token before then) are found through `created_by`
+    (`api_tokens_creator`) when the person's access is revoked (disable, delete, recovery) and for service-token
+    chains; per-token revoke, sign-out, site removal and client revocation find only recorded
+    parent/authorization/session lineage for those legacy rows.
   - Personal access and service tokens authenticate on the Authoring API, validated in the domain core with a
     10-second in-process cache (revoking drops it at once on the replica that revoked). Read and preview tokens are
     refused there; the Query API enforces them from M4. Preview tokens are opaque stored tokens, not signed ones.
@@ -556,7 +575,15 @@ As built (M21-A):
   discards, forks into a changeset, removing an entry from a changeset and abandoning one (every entry in it). Plans,
   runs, sync, migrations, MCP and the CLI call the same handlers, and each step asks what its own operation asks (a
   plan's `delete` step `content.delete`, its `move` step `content.publish` at both ends, as `entries.delete` and
-  `entries.move` do; `OperationContext.StepAsync`), not what the outer operation declared. Actors without a limited grant read nothing for this.
+  `entries.move` do; `OperationContext.StepAsync`), not what the outer operation declared. A step is also authorized as a
+  call of its operation is: its scope and its declared and input-implied permissions are checked through
+  `IOperationPolicy.AuthorizeAsync` before its handler runs, for every actor. An actor that holds every permission a
+  grant-limit check asks for without limits reads nothing for it; an actor without limited grants that lacks a
+  dynamically checked permission (publishing a recorded delete needs `content.delete`, say) has the entries' places read
+  to check it and is refused (`missingPermission` for the permission it lacks, not a grant limit; a missing scope is
+  `missingScope` at the policy check before the step runs). A refusal for a permission no grant gives anywhere says the
+  actor doesn't have it and to ask for a role or token that does; one a grant's limits leave out names the entry's place
+  and the limits. No missing permission is skipped because the actor has no limited grants.
 - **The place** is an `EntryPlace`: the entry's site, type, creator, the locales the operation touches (null for the
   invariant part) and its chain in the layer (the entry, then what its route hangs under: a tree page's parent as the
   layer has it, a mounted entry's mount page as the layer's settings name it, a reference anchor's entry, and so up,
@@ -570,6 +597,11 @@ As built (M21-A):
   `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. A site
   limit doesn't narrow the feeds (`sync.changes`, the change feed, the event log), nor the Query API (read and preview
   tokens are their own grants).
+- **Shared entries are their own place.** An entry of no site (an author, a term, a shared component) belongs to no
+  site, so a grant limited to a site never changes it, whichever site uses it: only a grant without a site limit does (a
+  types grant on `author`, say, or no limit at all). Reading stays open to every grant (above). This is the rule, not a
+  gap: a shared entry shows in every site that refers to it, so a person who may change one site's entries mustn't change
+  what the others show.
 - **Field permissions** a limited grant gives (`[RequiresPermission]`) hold only at its places: the patch notes them and
   the entry's draft write (or a create's place) asks for them where the entry is.
 - **No escalation.** `users.setRoles` and `users.invite` need, for every grant added or removed, a grant of the caller's
@@ -581,8 +613,8 @@ As built (M21-A):
   every entry of the type there, and `limited` lists each narrower grant (`{ permissions, subtree, locales, ownOnly }`).
 
 Deviations: the media library has no folders yet, so a subtree names a page only, and a types limit covers assets. A
-locale limit never covers the invariant part (shared fields, an entry's place, deleting or moving it). An entry of no
-site isn't in a site limit's reach for changes (a types grant without a site covers it). Changing the settings entry
+locale limit never covers the invariant part (shared fields, an entry's place, deleting or moving it). Shared entries are
+outside every site limit's reach for changes (above). Changing the settings entry
 that mounts a collection is checked as an edit of that entry, not as a move of every entry mounted there.
 
 As built (M21-B):
@@ -628,7 +660,8 @@ Review fixes (M21-B), each with a test in `M21BReviewFixTests` that failed befor
   can't publish someone else's move of `/about` under `/blog`.
 - **Plan steps** (and sync's and migrations' steps) asked for the outer operation's permissions (`plans.apply`'s
   `content.write`), so a limited author could delete, or move a page out of their subtree, as a plan step. Each step
-  now asks what its own operation asks where the entry is.
+  now asks what its own operation asks where the entry is, and is authorized for its scope and permissions as a call of
+  its own operation is (`OperationContext.StepAsync`).
 - **Publishing a recorded delete** asked only `content.publish`; it now needs `content.delete` where the entry is too.
 - **`entries.whereUsed`** showed referring entries of sites a site limit leaves out; they are left out of the page.
 - **Counting an approval** asked only `changesets.approve` of the approver; it now asks what approving asks
@@ -713,7 +746,9 @@ so production can't be mistaken for anything else.
 
 ## Approvals
 
-- An approval binds to a changeset's **content hash**. Any edit after approval drops it (`approvalStale`).
+- An approval binds to a changeset's **content hash** (what publishing would apply: its drafts and structural changes,
+  and each entry's lifecycle, published base versions, own/effective visibility, placement or drafted place, routes, and
+  its parent's published placement/routes/visibility). Any edit after approval drops it (`approvalStale`).
 - **Approving needs a person:**
   - a first-party interactive session with recent passkey (or OIDC MFA) step-up;
   - tokens with API scopes alone can't approve.
@@ -773,7 +808,10 @@ so production can't be mistaken for anything else.
     (`changeset_reviews.voided_at`, shown as a `voided` step in the review history), and moves an approved changeset left
     without an approval back to `in_review` (`changeset.approvalDropped`); `retention.expired` sweeps again before it
     removes token rows. So a voided approval never counts again, not when the token's row is purged a day after it
-    expires, nor when a disabled approver is enabled again. A revoked token's row also stays while a queued or running
+    expires, nor when a disabled approver is enabled again. The token-lineage system migrations that revoke legacy tokens
+    (of already-deleted or already-disabled users) void approvals given with them in the migration's transaction; the
+    next `retention.expired` sweep moves an approved changeset left without an approval back to `in_review` and records
+    `changeset.approvalDropped`, as after `users.disable` or `users.delete`. A revoked token's row also stays while a queued or running
     run, a scheduled changeset or a schema approval names it, so they fail (`tokenRevoked`) rather than act once it is
     gone: a missing token row only ever means one that expired. A schema approval goes once another schema is applied
     (its plan can't run any more; M9-B2), and with it what kept such a row. `users.disable` and `users.delete` hold the user's
@@ -785,11 +823,18 @@ so production can't be mistaken for anything else.
     `in_review` for a changeset stored as `approved` whose approvals stopped counting (an approver demoted, disabled
     meanwhile, or no longer holding `changesets.approve` by configuration; promoted again, their approval counts).
   - **Content changes drop approvals however they happen:** an edit into the changeset, and also another publish that
-    rebases its drafts (fields the publish set to the draft's value leave it, others get conflict markers) and a schema
-    plan that rewrites its drafts (nested prunes, type renames, a type's first localized field). The approved changeset
-    goes back to `in_review` with `changeset.approvalDropped`; a side effect makes nobody its author (M8-C). Approvals
-    are always counted against the current content hash, so a page showing a changeset must read it again rather than
-    trust an `approved` it saw earlier.
+    rebases its drafts (fields the publish set to the draft's value leave it, others get conflict markers), a schema
+    plan that rewrites its drafts (nested prunes, type renames, a type's first localized field), and a direct write to
+    shared state publishing applies for an entry in it (its lifecycle, published base versions, visibility, drafted
+    place / placement, or a parent's published routes/placement, including cascades to descendants). The approved
+    changeset goes back to `in_review` with `changeset.approvalDropped`; a side effect makes nobody its author (M8-C).
+    Approvals are always counted against the current content hash, so a page showing a changeset must read it again
+    rather than trust an `approved` it saw earlier. Approvals stored before these shared inputs joined the content
+    hash don't count; a changeset scheduled under one fails when due and must be unscheduled and approved again. Two
+    scheduled changesets changing the same entry overlap the same way: the first publish changes the entry's published
+    base version, so the second fails when due with `approvalStale`; unschedule it, approve it as it now is and publish
+    it again. Only approved changesets holding an affected entry or its tree descendants are checked and locked when
+    shared state changes.
   - **Four-eyes** (`Aronia:Approvals:FourEyes`, default off) refuses an author (`refused`/`authorCannotApprove`):
     everyone who wrote to the changeset's drafts or structural changes, an agent's writes counting for its user. It is
     global, not per site, type or client kind: the policy's other settings are a flat set of reasons an approval is
@@ -1175,7 +1220,7 @@ lists files finds it: make the asset restricted too).
   diff page after page and offers Approve only once every page is shown, all with one content hash, reading it again
   from the start when the hash changed between pages), its validation, its review state and history (requests,
   approvals with how the approver stepped up, rejections, drops) and authors, a preview link when
-  `Aronia:Admin:PreviewUrl` (or `Aronia:Mcp:PreviewUrl`) is set, and Approve (sending the content hash the person
+  a site has a preview address (`sites.list`'s `preview`: `Aronia:Sites:{site}:PreviewUrl`, else its origin), and Approve (sending the content hash the person
   opened, never a newer one: when a refetch brings other content the page says so and Approve waits until they confirm
   they reviewed it as it is now) and Reject (with a comment). Refused for want of a step-up, the page keeps what the
   person asked to approve (the changeset, the hash, the comment and a random nonce) in the tab's `sessionStorage` and
@@ -1212,13 +1257,16 @@ lists files finds it: make the asset restricted too).
 - The review UI (`/admin`, M8-C) has the auth pages' hardening: `Content-Security-Policy: default-src 'none';
   script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self';
   form-action 'self'; frame-ancestors 'none'; base-uri 'none'` (no inline script or style: the host's settings reach the
-  page in a meta tag; no images from elsewhere (M9-A): the diff shows an image's reference, never loads it from another
-  origin), `X-Frame-Options: DENY`, `nosniff`, no referrer,
+  page in a meta tag; the diff shows an image's reference, never loads it from another origin (M9-A)), `X-Frame-Options: DENY`, `nosniff`, no referrer,
   `Cross-Origin-Opener-Policy: same-origin`; its index page is `no-store`, its hashed files (`/admin/static/…`, since M14-B;
-  `/admin/assets` is the media library) are cached for a year as immutable, and a missing file is a 404, never the index page. Since M13-B, when a preview URL is configured
-  (`Aronia:Admin:PreviewUrl`, else `Aronia:Mcp:PreviewUrl`), the policy adds `frame-src <that URL's origin>` and
-  nothing else, so the editor's preview pane can frame the site and no other origin; the admin itself still can't be
-  framed. The pane's frame sends no referrer, and the messages between the two are bound to both origins and a protocol
+  `/admin/assets` is the media library) are cached for a year as immutable, and a missing file is a 404, never the index page. Since M13-B, when a site has a preview address
+  (`Aronia:Sites:{site}:PreviewUrl`, a locale's own with a host per locale, else its origin;
+  [03](03-content-model.md#sites)), the policy adds `frame-src` with every site's preview origin and nothing else, so the
+  editor's preview pane can frame the sites and no other origin; the admin itself still can't be
+  framed. `img-src` also lists every served site's origin (with a host per locale, each locale's; origins only, never a
+  path or a wildcard), from which the admin loads each site's favicon as its mark
+  ([13](13-admin.md#the-admin-follows-the-chosen-site)); nothing else loads images from there. The pane's frame sends
+  no referrer, and the messages between the two are bound to both origins and a protocol
   version ([07](07-frontend.md#the-admin-preview-pane)). The site's overlay trusts the admin origin only as the host
   confirms it (`GET /api/query/v1/preview`'s `adminOrigin`, from `Aronia:Admin:Origin` or the issuer), never as the
   link alone or the referrer claims it. *M14-A*: the frame is sandboxed (`allow-scripts allow-same-origin allow-forms
@@ -1227,9 +1275,10 @@ lists files finds it: make the asset restricted too).
   *M14-A2*: the focus message also needs the frame to have the admin's focus (`document.activeElement` is the iframe:
   a click or key press in it puts it there, a gesture elsewhere in the admin takes it away), so an activation from the
   admin's own controls doesn't count. The preview site belongs on another origin than the admin: on the same origin the
-  sandbox's `allow-same-origin` gives the site's scripts the admin's storage and DOM, so the host warns at startup
-  when the preview URL's origin is the admin's (`AdminPreviewOriginCheck`, comparing `Aronia:Admin:PreviewUrl` or
-  `Aronia:Mcp:PreviewUrl` with `Aronia:Admin:Origin`, else the issuer).
+  sandbox's `allow-same-origin` gives the site's scripts the admin's storage and DOM, so the host warns at startup,
+  per site, when a site's preview origin is the admin's (`AdminPreviewOriginCheck`, comparing every site's and locale's
+  preview address, those derived from an origin included, with `Aronia:Admin:Origin`, else the issuer; a site the host
+  renders itself may share the admin's address on purpose, and isn't checked).
 - Rate limits per actor, client and IP, with bounded keys ([06 API](06-api.md#rate-limits)). As built (M10-A): per API
   policy, counted per replica, an IPv6 /64 as one network, `429` with `Retry-After` and the IETF `RateLimit` headers.
   M10-B: a token counts against its actor and client only on an API that accepts it (anything else counts against

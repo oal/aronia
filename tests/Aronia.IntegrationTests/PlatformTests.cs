@@ -246,6 +246,43 @@ public sealed class PlatformTests
         Assert.Equal(0, (int)enabled["failures"]!);
     }
 
+
+    [Fact]
+    public async Task A_webhook_test_sends_before_its_transaction_so_other_writes_continue_while_the_receiver_answers()
+    {
+        await using var receiver = await FakeReceiver.StartAsync();
+        await using var host = await StartAsync();
+        var webhook = (string)(await host.Authoring.PostJson("webhooks", new JsonObject
+        {
+            ["name"] = "front-end", ["url"] = receiver.Url(), ["events"] = new JsonArray("entry.*"),
+        })).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
+        var arrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        receiver.Respond = async context =>
+        {
+            arrived.TrySetResult();
+            await release.Task;
+            context.Response.StatusCode = 204;
+        };
+        var test = host.Authoring.PostJson($"webhooks/{webhook}/test");
+        try
+        {
+            await arrived.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            Assert.False(test.IsCompleted);
+            // The receiver still hasn't answered: another write commits (on SQLite the one writer is free).
+            await Entries.CreateAndPublishAsync(host, Entries.Author("Concurrent")).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+            Assert.False(test.IsCompleted);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        var result = (await test.WaitAsync(TimeSpan.FromSeconds(30), Ct)).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("webhook.test", (string?)result["type"]);
+        Assert.Equal("succeeded", (string?)result["state"]);
+        Assert.Equal(204, (int)result["lastStatus"]!);
+    }
+
     [Fact]
     public async Task A_webhook_is_disabled_only_when_its_failures_in_a_row_also_span_the_failure_period()
     {

@@ -3,11 +3,12 @@ using Aronia.Storage;
 namespace Aronia.Operations;
 
 /// <summary>
-/// Work an operation does before its transaction opens: slow work that writes nothing to storage (HTTP, files), done once per
+/// Work an operation does before its transaction opens: slow work such as HTTP calls or the blob store's put, done once per
 /// call after the executor has authorized and validated it, and handed to the handler as <see cref="OperationContext.Prepared"/>.
 /// The handler's transaction then only writes what came of it, so no connection, lock or SQLite writer is held while a remote
-/// answers. Not for anything that needs the transaction's view: what it reads may have changed by the time the handler runs,
-/// and the handler checks again what it writes.
+/// or a store answers. It writes no content: an upload records its pending file key and touch a blob row in short transactions
+/// of its own. Not for anything that needs the transaction's view: what it reads may have changed by the time the handler
+/// runs, and the handler checks again what it writes.
 /// </summary>
 internal interface IOperationPreparer
 {

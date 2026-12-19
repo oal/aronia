@@ -14,11 +14,11 @@ function Index({ path }: { path: string }) {
 
 function IndexOf() {
   const { model } = useContentModel();
-  const { site } = useSite();
+  const { site, allSites } = useSite();
   if (!model || site === null) return null;
   return (
     <div className="story-index">
-      <IndexNav model={model} site={site} />
+      <IndexNav model={model} site={allSites ? null : site} />
     </div>
   );
 }
@@ -42,3 +42,6 @@ export const PageTree: Story = {};
 
 /** On a type's list. */
 export const OnAList: Story = { args: { path: "/content/types/article" } };
+
+/** Under All sites: Sites (the overview) and the types whose entries may be shared; where the site's own items went. */
+export const AllSites: Story = { parameters: { fakeHost: libraryHost({ twoSites: true }) } };

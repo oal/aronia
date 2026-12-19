@@ -2,7 +2,7 @@
 // site's tree, how a drop in the tree becomes an entries.move input, and how the Content index groups the types. These
 // are hints that keep refused moves out of the way; the core checks every move and creation again, and its refusals show.
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
-import type { FormModel, TypeDef } from "../../model/form.js";
+import { allowedIn, type FormModel, type TypeDef } from "../../model/form.js";
 
 /** Whether a page of `child` may go under a page of `parent` (null: the site's top level), as the manifest's tree rules say. */
 export function canPlace(model: FormModel, child: string, parent: string | null): boolean {
@@ -14,9 +14,9 @@ export function canPlace(model: FormModel, child: string, parent: string | null)
   return (p.childTypes === null || p.childTypes.includes(child)) && (c.parentTypes === null || c.parentTypes.includes(parent));
 }
 
-/** The page types a new page under `parent` (null: the top level) may have. */
-export function childTypesFor(model: FormModel, parent: string | null): TypeDef[] {
-  return [...model.types.values()].filter((t) => canPlace(model, t.key, parent));
+/** The page types a new page under `parent` (null: the top level) may have, in the site when one is named (`[AllowedIn]`). */
+export function childTypesFor(model: FormModel, parent: string | null, site: string | null = null): TypeDef[] {
+  return [...model.types.values()].filter((t) => canPlace(model, t.key, parent) && allowedIn(t, site));
 }
 
 /** A page as the tree holds it: enough to place it. */
@@ -65,10 +65,11 @@ export interface ContentGroups {
   keyed: TypeDef[];
 }
 
-export function contentGroups(model: FormModel, label: (key: string) => string): ContentGroups {
+/** The types the Content index lists, grouped; with a site, only those its entries may be in (`[AllowedIn]`). */
+export function contentGroups(model: FormModel, label: (key: string) => string, site: string | null = null): ContentGroups {
   const groups: ContentGroups = { pages: [], entries: [], assets: [], singletons: [], keyed: [] };
   for (const type of model.types.values()) {
-    if (type.kind === "component") continue;
+    if (type.kind === "component" || !allowedIn(type, site)) continue;
     if (type.singleton) (type.singletonKey ? groups.keyed : groups.singletons).push(type);
     else if (type.kind === "asset" || type.assetKind !== null) groups.assets.push(type);
     else if (type.kind === "page" || type.hasRoute) groups.pages.push(type);
@@ -77,6 +78,17 @@ export function contentGroups(model: FormModel, label: (key: string) => string):
   const byLabel = (a: TypeDef, b: TypeDef) => label(a.key).localeCompare(label(b.key));
   for (const list of Object.values(groups)) list.sort(byLabel);
   return groups;
+}
+
+/**
+ * The index's groups under All sites: only the entry and asset types whose entries may be shared (belong to no site), as
+ * the core lists them (access.mine's `unsited`, the types entries.create takes without a site). The admin holds no rule
+ * of its own for it (13, The admin follows the chosen site).
+ */
+export function sharedGroups(model: FormModel, label: (key: string) => string, shared: ReadonlySet<string>): ContentGroups {
+  const all = contentGroups(model, label);
+  const keep = (type: TypeDef) => shared.has(type.key);
+  return { pages: [], entries: all.entries.filter(keep), assets: all.assets.filter(keep), singletons: [], keyed: [] };
 }
 
 /** Whether the site has a tree at all (some type's pages sit in it). */

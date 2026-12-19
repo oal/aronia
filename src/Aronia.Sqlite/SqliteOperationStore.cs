@@ -33,6 +33,14 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
     public ValueTask<TokenRow?> GetTokenAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {TokenColumns} FROM api_tokens WHERE id = $1", MapToken, ct, Sql.Uuid(id));
 
+    public ValueTask LockTokensAsync(CancellationToken ct) => Session.BecomeWriterAsync(ct);
+
+    public async ValueTask<TokenRow?> LockTokenAsync(Guid id, CancellationToken ct)
+    {
+        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        return await GetTokenAsync(id, ct).ConfigureAwait(false);
+    }
+
     public async ValueTask TouchTokenAsync(Guid id, DateTimeOffset at, CancellationToken ct) =>
         await ExecuteIfFreeAsync("UPDATE api_tokens SET last_used_at = $2 WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < $2)", ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
 
@@ -103,9 +111,50 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
         return inserted == 1;
     }
 
-    public async ValueTask<IReadOnlyList<byte[]>> RevokeTokenAsync(Guid id, DateTimeOffset at, CancellationToken ct) =>
-        await WriteListAsync("UPDATE api_tokens SET revoked_at = $2 WHERE (id = $1 OR details ->> 'parent' = $1) AND revoked_at IS NULL RETURNING token_hash",
-            r => r.GetBytes(0), ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
+    /// <summary>
+    /// A token and every token made with it (<c>details.parent</c>, recursively; a token made by another token before the
+    /// parent was recorded is found through its <c>created_by</c> service actor id). The lookups are index-backed
+    /// (<c>api_tokens_parent</c>, <c>api_tokens_creator</c>).
+    /// </summary>
+    internal const string RevokeTokenSql = """
+        WITH RECURSIVE lineage(id) AS (
+            SELECT id FROM api_tokens WHERE id = $1
+            UNION
+            SELECT t.id FROM lineage l CROSS JOIN api_tokens t ON t.details ->> 'parent' = +l.id
+            UNION
+            SELECT t.id FROM lineage l CROSS JOIN api_tokens t ON t.created_by ->> 'id' = 'service:' || +l.id
+                AND t.created_by ->> 'kind' = 'service' AND t.details ->> 'parent' IS NULL
+        )
+        UPDATE api_tokens SET revoked_at = $2
+        WHERE revoked_at IS NULL AND id IN (SELECT id FROM lineage)
+        RETURNING token_hash
+        """;
+
+    public async ValueTask<IReadOnlyList<byte[]>> RevokeTokenAsync(Guid id, DateTimeOffset at, CancellationToken ct)
+    {
+        await LockTokensAsync(ct).ConfigureAwait(false);
+        return await WriteListAsync(RevokeTokenSql, r => r.GetBytes(0), ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
+    }
+
+    internal const string RevokeSiteTokensSql = $"""
+        WITH RECURSIVE lineage(id) AS (
+            SELECT id FROM api_tokens WHERE site_id = $1
+            UNION
+            SELECT t.id FROM lineage l CROSS JOIN api_tokens t ON t.details ->> 'parent' = +l.id
+            UNION
+            SELECT t.id FROM lineage l CROSS JOIN api_tokens t ON t.created_by ->> 'id' = 'service:' || +l.id
+                AND t.created_by ->> 'kind' = 'service' AND t.details ->> 'parent' IS NULL
+        )
+        UPDATE api_tokens SET revoked_at = $2
+        WHERE id IN (SELECT id FROM lineage) AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)
+        RETURNING {TokenColumns}
+        """;
+
+    public async ValueTask<IReadOnlyList<TokenRow>> RevokeSiteTokensAsync(string site, DateTimeOffset at, CancellationToken ct)
+    {
+        await LockTokensAsync(ct).ConfigureAwait(false);
+        return await WriteListAsync(RevokeSiteTokensSql, MapToken, ct, Sql.Text(site), Sql.Time(at)).ConfigureAwait(false);
+    }
 
     public async ValueTask<IReadOnlyList<TokenRow>> ListTokensAsync(string? userId, int limit, CancellationToken ct) =>
         await ListAsync($"SELECT {TokenColumns} FROM api_tokens WHERE ($1 IS NULL OR user_id = $1) ORDER BY created_at DESC, id DESC LIMIT $2",

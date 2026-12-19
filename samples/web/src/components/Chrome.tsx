@@ -1,5 +1,5 @@
 import { createContext } from "react";
-import { schema } from "../aronia.gen";
+import { schema, type SiteId } from "../aronia.gen";
 import { homeOf, wordsOf, type Locale } from "../i18n";
 import { isCurrent, type NavLink } from "../navigation";
 import type { SiteChrome } from "../server/site";
@@ -12,15 +12,15 @@ function linked(links: readonly NavLink[]): (NavLink & { href: string })[] {
   return links.filter((link): link is NavLink & { href: string } => link.href !== null);
 }
 
-/** The wordmark: the company's name, linking to the front page in the locale. */
-function Wordmark({ locale }: { locale: Locale }) {
+/** The wordmark: the company's name (on the help centre, "Halvard Help"), linking to the site's front page in the locale. */
+function Wordmark({ locale, site }: { locale: Locale; site: SiteId }) {
   return (
     <a className="wordmark" href={homeOf(locale)}>
       <svg className="wordmark-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
         <path d="M2 26 L12 10 L17 17 L21 12 L30 26 Z" />
       </svg>
       <span className="wordmark-name">Halvard</span>{" "}
-      <span className="wordmark-sub">Outdoor</span>
+      <span className="wordmark-sub">{site === "docs" ? wordsOf(locale).helpName : "Outdoor"}</span>
     </a>
   );
 }
@@ -46,7 +46,7 @@ export function SiteHeader({ chrome, locale, path, alternates }: { chrome: SiteC
   return (
     <header className="site-header">
       <div className="wrap header-inner">
-        <Wordmark locale={locale} />
+        <Wordmark locale={locale} site={chrome?.site ?? "main"} />
         {items.length > 0 && (
           <nav className="main-nav" aria-label={words.mainMenu}>
             <ul>
@@ -79,7 +79,7 @@ export function SiteHeader({ chrome, locale, path, alternates }: { chrome: SiteC
         )}
         <nav className="language" aria-label={words.language}>
           <ul>
-            {(schema.sites.main.locales as readonly Locale[]).map((other) => {
+            {(schema.sites[chrome?.site ?? "main"].locales as readonly Locale[]).map((other) => {
               const name = wordsOf(other).languageName;
               return (
                 <li key={other}>
@@ -105,7 +105,7 @@ export function SiteHeader({ chrome, locale, path, alternates }: { chrome: SiteC
 }
 
 /**
- * The page's footer: what the company is, and the `footer` menu: an item with items of its own is a column with its
+ * The page's footer: what the company (or its help centre) is, and the `footer` menu: an item with items of its own is a column with its
  * label as the heading; the items without any share a column of their own.
  */
 export function SiteFooter({ chrome, locale }: { chrome: SiteChrome | null; locale: Locale }) {
@@ -117,8 +117,8 @@ export function SiteFooter({ chrome, locale }: { chrome: SiteChrome | null; loca
     <footer className="site-footer">
       <div className="wrap footer-inner">
         <div className="footer-brand">
-          <Wordmark locale={locale} />
-          <p>{words.footerAbout}</p>
+          <Wordmark locale={locale} site={chrome?.site ?? "main"} />
+          <p>{chrome?.site === "docs" ? words.helpAbout : words.footerAbout}</p>
         </div>
         {items.length > 0 && (
           <nav className="footer-nav" aria-label={words.footerNav}>

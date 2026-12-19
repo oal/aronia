@@ -28,6 +28,20 @@ public sealed record ManifestDocument
 
     /// <summary>The visibility groups the model declares (<c>[assembly: VisibilityGroup]</c>), by key. Absent when it declares none.</summary>
     public IReadOnlyList<ManifestVisibilityGroup>? VisibilityGroups { get; init; }
+
+    /// <summary>
+    /// The model's label translations (<c>Labels.{language}.resx</c>), by language and key (<c>article</c>, <c>site:main</c>).
+    /// Absent without translations.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? Labels { get; init; }
+
+    /// <summary>The key a site's label is translated under (<c>site:main</c>).</summary>
+    public static string SiteLabelKey(string site) => "site:" + site;
+
+    /// <summary>A site's label in each language that translates it.</summary>
+    public IReadOnlyDictionary<string, string> SiteLabels(string site) =>
+        (Labels ?? new Dictionary<string, IReadOnlyDictionary<string, string>>()).Where(l => l.Value.ContainsKey(SiteLabelKey(site)))
+            .ToDictionary(l => l.Key, l => l.Value[SiteLabelKey(site)], StringComparer.Ordinal);
 }
 
 /// <summary>A visibility group: its key, its label and description when declared, and its earlier keys.</summary>
@@ -92,6 +106,9 @@ public sealed record ManifestSite
 
     /// <summary>Field fallback for empty optional localized fields (applied when reading, M4).</summary>
     public bool FieldFallback { get; init; }
+
+    /// <summary>The site's name for people (<c>[Display]</c> on its class), when declared; its translations are in the manifest's labels.</summary>
+    public string? Label { get; init; }
 }
 
 public sealed record ManifestType

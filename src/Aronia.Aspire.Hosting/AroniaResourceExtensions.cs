@@ -59,8 +59,8 @@ public sealed class AroniaResources
     public string ProjectRoot { get; }
 
     /// <summary>
-    /// The front end's port: <c>dev.webPort</c> in aronia.json (default 5181), the port <c>aronia dev</c> uses and
-    /// <c>preview.url</c> points at. Give it to the front end's endpoint, so the ports live in aronia.json only.
+    /// The front end's port: <c>dev.webPort</c> in aronia.json (default 5181), the port <c>aronia dev</c> uses. Give it to the
+    /// front end's endpoint, so the ports live in aronia.json only.
     /// </summary>
     public int WebPort { get; }
 
@@ -190,9 +190,10 @@ public static class AroniaResourceExtensions
     /// (<c>Aronia:Webhooks:Endpoints:{name}</c> with <c>Kind=revalidate</c>, posting to <c>/__aronia/revalidate</c>,
     /// signed with the secret the front end gets as <c>ARONIA_REVALIDATE_SECRET</c>). It starts once the host is ready, with
     /// <c>ASTRO_TELEMETRY_DISABLED=1</c> (Astro's anonymous telemetry off).
-    /// With <paramref name="site"/>, the front end serves that site: its origin (<c>Aronia:Sites:{site}:Origin</c>) is the
-    /// front end's endpoint, so <c>GET /sites</c> gives the front end its absolute URLs. For a site with a host per locale,
-    /// name the <paramref name="locale"/> the endpoint serves too (<c>Aronia:Sites:{site}:Locales:{locale}:Origin</c>).
+    /// With <paramref name="site"/>, the front end serves that site: its origin and preview address (<c>Aronia:Sites:{site}:Origin</c>
+    /// and <c>:PreviewUrl</c>) are the front end's endpoint, so <c>GET /sites</c> gives the front end its absolute URLs and
+    /// previews open there. For a site with a host per locale, name the <paramref name="locale"/> the endpoint serves too
+    /// (<c>Aronia:Sites:{site}:Locales:{locale}:Origin</c> and <c>:PreviewUrl</c>). Without a site, nothing previews at this front end.
     /// </summary>
     public static IResourceBuilder<T> WithAronia<T>(this IResourceBuilder<T> frontEnd, AroniaResources aronia, string endpointName = "http",
         IResourceBuilder<ParameterResource>? readToken = null, string revalidatePath = "/__aronia/revalidate", string? site = null, string? locale = null)
@@ -205,12 +206,14 @@ public static class AroniaResourceExtensions
         aronia.Host
             .WithEnvironment($"Aronia__Webhooks__Endpoints__{key}__Url", ReferenceExpression.Create($"{endpoint}{revalidatePath}"))
             .WithEnvironment($"Aronia__Webhooks__Endpoints__{key}__Secret", aronia.RevalidateSecretValue)
-            .WithEnvironment($"Aronia__Webhooks__Endpoints__{key}__Kind", "revalidate")
-            // The remote MCP server's preview_link points at this front end's preview route.
-            .WithEnvironment("Aronia__Mcp__PreviewUrl", ReferenceExpression.Create($"{endpoint}/__aronia/preview?path=/#token={{token}}"));
+            .WithEnvironment($"Aronia__Webhooks__Endpoints__{key}__Kind", "revalidate");
         if (site is not null)
         {
-            aronia.Host.WithEnvironment(locale is null ? $"Aronia__Sites__{site}__Origin" : $"Aronia__Sites__{site}__Locales__{locale}__Origin", ReferenceExpression.Create($"{endpoint}"));
+            // The site is public at this front end, and previewed there (the admin's preview pane, preview links, the assistant).
+            var prefix = locale is null ? $"Aronia__Sites__{site}__" : $"Aronia__Sites__{site}__Locales__{locale}__";
+            aronia.Host
+                .WithEnvironment(prefix + "Origin", ReferenceExpression.Create($"{endpoint}"))
+                .WithEnvironment(prefix + "PreviewUrl", ReferenceExpression.Create($"{endpoint}"));
         }
         frontEnd
             .WithEnvironment("ARONIA_URL", aronia.Endpoint)

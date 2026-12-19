@@ -99,19 +99,27 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
     }
 
     public async ValueTask AddRemovedFileAsync(string sha256, string storageKey, DateTimeOffset at, CancellationToken ct) =>
-        await ExecuteAsync("INSERT INTO removed_files (storage_key, blob_sha256, removed_at) VALUES ($1, $2, $3) ON CONFLICT (storage_key) DO NOTHING",
+        await ExecuteAsync("INSERT INTO removed_files (storage_key, blob_sha256, removed_at, pending) VALUES ($1, $2, $3, false) ON CONFLICT (storage_key) DO NOTHING",
             ct, Sql.Text(storageKey), Sql.Text(sha256), Sql.Time(at)).ConfigureAwait(false);
 
-    public async ValueTask<IReadOnlyList<string>> ListRemovedFilesAsync(string after, int limit, CancellationToken ct)
+    public async ValueTask AddPendingRemovedFileAsync(string sha256, string storageKey, DateTimeOffset at, CancellationToken ct) =>
+        await ExecuteAsync("INSERT INTO removed_files (storage_key, blob_sha256, removed_at, pending) VALUES ($1, $2, $3, true) ON CONFLICT (storage_key) DO NOTHING",
+            ct, Sql.Text(storageKey), Sql.Text(sha256), Sql.Time(at)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<string>> ListRemovedFilesAsync(string after, int limit, DateTimeOffset pendingBefore, CancellationToken ct)
     {
         await ExecuteAsync("""
             DELETE FROM removed_files f
             WHERE EXISTS (SELECT 1 FROM blobs b WHERE b.sha256 = f.blob_sha256 AND b.storage_key = f.storage_key)
                OR EXISTS (SELECT 1 FROM transform_cache t WHERE t.blob_sha256 = f.blob_sha256 AND t.storage_key = f.storage_key)
             """, ct).ConfigureAwait(false);
-        return await ListAsync("SELECT storage_key FROM removed_files WHERE storage_key > $1 ORDER BY storage_key LIMIT $2", r => r.GetString(0), ct,
-            Sql.Text(after), Sql.Int(limit)).ConfigureAwait(false);
+        return await ListAsync("SELECT storage_key FROM removed_files WHERE storage_key > $1 AND (NOT pending OR removed_at < $3) ORDER BY storage_key LIMIT $2",
+            r => r.GetString(0), ct, Sql.Text(after), Sql.Int(limit), Sql.Time(pendingBefore)).ConfigureAwait(false);
     }
+
+    public async ValueTask<bool> ReplaceBlobFileAsync(string sha256, string oldStorageKey, string storageKey, DateTimeOffset at, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE blobs SET storage_key = $3, last_uploaded_at = $4 WHERE sha256 = $1 AND storage_key = $2", ct,
+            Sql.Text(sha256), Sql.Text(oldStorageKey), Sql.Text(storageKey), Sql.Time(at)).ConfigureAwait(false) == 1;
 
     public async ValueTask ForgetRemovedFilesAsync(IReadOnlyCollection<string> storageKeys, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM removed_files WHERE storage_key = ANY($1)", ct, Sql.TextArray(storageKeys)).ConfigureAwait(false);

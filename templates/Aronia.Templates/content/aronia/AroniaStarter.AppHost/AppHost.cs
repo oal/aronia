@@ -18,9 +18,9 @@ var aronia = builder.AddAronia<Projects.AroniaStarterIdentifier_Cms>("cms");
 // provider instead: aronia.WithOidc("https://login.example.com", "aronia", builder.AddParameter("oidc-secret", secret: true));
 
 // The front end gets ARONIA_URL, and the host posts a signed revalidate webhook to it on every publish. It serves the
-// site "main", whose origin (Aronia:Sites:main:Origin, for absolute URLs in the head) is the front end's address.
-// It listens on aronia.json's dev.webPort, so preview links (preview.url there) stay the same; the host's port is
-// aronia.json's local environment. aronia dev uses the same two.
+// site "main", whose origin and preview address (Aronia:Sites:main:Origin and :PreviewUrl) are the front end's address.
+// It listens on aronia.json's dev.webPort, so preview links stay the same; the host's port is aronia.json's local
+// environment. aronia dev uses the same two.
 builder.AddViteApp("web", "../web")
     .WithNpm(install: true)
     .WithEndpoint("http", endpoint => endpoint.Port = aronia.WebPort)
@@ -31,9 +31,9 @@ var aronia = builder.AddAronia<Projects.AroniaStarterIdentifier_Cms>("cms");
 // provider instead: aronia.WithOidc("https://login.example.com", "aronia", builder.AddParameter("oidc-secret", secret: true));
 
 // The front end (astro dev, its port in PORT) gets ARONIA_URL, and the host posts a signed revalidate webhook to it on
-// every publish. It serves the site "main", whose origin (Aronia:Sites:main:Origin) is the front end's address. It
-// listens on aronia.json's dev.webPort, so preview links (preview.url there) stay the same; the host's port is
-// aronia.json's local environment. aronia dev uses the same two.
+// every publish. It serves the site "main", whose origin and preview address (Aronia:Sites:main:Origin and :PreviewUrl)
+// are the front end's address. It listens on aronia.json's dev.webPort, so preview links stay the same; the host's port
+// is aronia.json's local environment. aronia dev uses the same two.
 builder.AddJavaScriptApp("web", "../web")
     .WithNpm(install: true)
     .WithHttpEndpoint(port: aronia.WebPort, env: "PORT")

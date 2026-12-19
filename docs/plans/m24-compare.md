@@ -216,6 +216,12 @@ Each ends with a verifier whose findings go into the next.
   decision needs anyway. *After review*: the changeset page's Entries card and its changes are one list (a card per entry with its
   actions, conflicts, the Reviewed tick, pictures and field changes), and an entry without a page of its own is pictured on the
   page `changesets.compare`'s `shownOn` names (the first published page that references it, read for a page of entries at once).
+- **After multi-site (#230) was merged in.** Each page is compared on its own site's preview address (`sites.list`'s `preview`,
+  as the editor's pane): the compare route and the pictures take the template from the page's site, a site without one says so in
+  place of the frames (and has no pictures), the changeset page offers Compare when it touches a site with one, and Home's Recently
+  published follows the chosen site. `preview.createToken` with `versions` takes the changeset's lock before the token lock
+  (ADR 0022) and records its creator as every token does (#235). The overlay migrations were renumbered after main's (Postgres
+  0017, SQLite 0006); removing a site removes its overlays (their foreign key).
 
 ## End to end
 

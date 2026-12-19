@@ -25,20 +25,13 @@ public sealed class AroniaAdminOptions
     public const string Section = "Aronia:Admin";
 
     /// <summary>
-    /// The front end's preview route, with <c>{token}</c> where a preview token goes (the review page's preview link);
-    /// without it, <c>Aronia:Mcp:PreviewUrl</c>, else the preview route of the site this host renders (<c>AddRazorSite</c>);
-    /// without any, the page offers no preview link.
-    /// </summary>
-    public string? PreviewUrl { get; set; }
-
-    /// <summary>
     /// The origin people open the admin at (<c>https://cms.example.com</c>), which the preview check names so a front
     /// end's overlay talks to the admin's preview pane there only; without it, the origin of <c>Aronia:Identity:Issuer</c>
     /// (the request's own in development, where the issuer may be left out).
     /// </summary>
     public string? Origin { get; set; }
 
-    /// <summary>The preview route's origin (<c>https://www.example.com</c>), the one origin the admin's page may frame; null without a preview URL.</summary>
+    /// <summary>A preview template's origin (<c>https://www.example.com</c>), which the admin's page may frame; null when it isn't an absolute URL with <c>{token}</c>.</summary>
     internal static string? FrameOriginOf(string? previewUrl) =>
         previewUrl is { Length: > 0 } && previewUrl.Contains("{token}", StringComparison.Ordinal) &&
         Uri.TryCreate(previewUrl.Replace("{token}", "t", StringComparison.Ordinal), UriKind.Absolute, out var uri)
@@ -155,10 +148,11 @@ internal sealed class AdminBundle
 internal sealed record AdminAsset(byte[] Content, string ContentType, string ETag);
 
 /// <summary>
-/// What the page reads from its config meta tag: the preview route, the shipped UI languages (<see cref="UiLanguages.All"/>)
-/// and, when <c>AddAssistant()</c> was called and the assistant is on, its models and whether a budget applies.
+/// What the page reads from its config meta tag: the shipped UI languages (<see cref="UiLanguages.All"/>) and, when
+/// <c>AddAssistant()</c> was called and the assistant is on, its models and whether a budget applies. Each site's preview
+/// address comes from <c>sites.list</c>.
 /// </summary>
-internal sealed record AdminPageConfig(string? PreviewUrl, IReadOnlyList<string> Languages)
+internal sealed record AdminPageConfig(IReadOnlyList<string> Languages)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AdminAssistantConfig? Assistant { get; init; }
@@ -171,19 +165,26 @@ internal sealed partial class AdminJsonContext : JsonSerializerContext;
 /// <summary>
 /// <c>/admin</c>: hashed files under <c>/admin/static/</c> (cached for a year, immutable), and the index page for every
 /// other path under <c>/admin/</c> (the router's pages; never cached), with the auth pages' hardening: a CSP allowing only
-/// this origin's scripts, styles and connections (no inline script: the host's settings go in a meta tag), frames from
-/// the preview route's origin only (the preview pane; none without a preview URL), <c>frame-ancestors 'none'</c>,
-/// <c>nosniff</c> and no referrer.
+/// this origin's scripts, styles and connections (no inline script: the host's settings go in a meta tag), images from
+/// the sites' origins besides its own (each site's favicon, its mark), frames from the sites' preview origins only (the
+/// preview pane; none when no site has a preview), <c>frame-ancestors 'none'</c>, <c>nosniff</c> and no referrer.
 /// </summary>
 internal sealed class AdminEndpoints : IAroniaEndpoints
 {
-    /// <summary>The page's Content-Security-Policy (docs/spec/09-security.md#web-hardening), without a preview frame.</summary>
-    public const string ContentSecurityPolicy =
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; " +
-        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+    private const string PolicyToImages = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:";
 
-    /// <summary>The policy with <c>frame-src</c> for the preview route's origin, when there is one.</summary>
-    public static string ContentSecurityPolicyFor(string? frameOrigin) => frameOrigin is null ? ContentSecurityPolicy : $"{ContentSecurityPolicy}; frame-src {frameOrigin}";
+    private const string PolicyAfterImages = "; connect-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+    /// <summary>The page's Content-Security-Policy (docs/spec/09-security.md#web-hardening), without sites' origins.</summary>
+    public const string ContentSecurityPolicy = PolicyToImages + PolicyAfterImages;
+
+    /// <summary>
+    /// The policy with the sites' origins in <c>img-src</c> (their favicons), and <c>frame-src</c> for the sites' preview
+    /// origins when there are any.
+    /// </summary>
+    public static string ContentSecurityPolicyFor(IReadOnlyList<string> imageOrigins, IReadOnlyList<string> frameOrigins) =>
+        PolicyToImages + string.Concat(imageOrigins.Select(o => " " + o)) + PolicyAfterImages +
+        (frameOrigins.Count == 0 ? "" : $"; frame-src {string.Join(' ', frameOrigins)}");
 
     private const string ConfigPlaceholder = "<meta name=\"aronia-config\" content=\"{}\" />";
 
@@ -193,18 +194,41 @@ internal sealed class AdminEndpoints : IAroniaEndpoints
         endpoints.MapMethods("/admin/{**path}", ["GET", "HEAD"], PageAsync).ExcludeFromDescription();
     }
 
-    private static string? PreviewUrlOf(HttpContext context)
+    /// <summary>
+    /// Every served site's preview origins (each locale's, with a host per locale): a site the host renders on the CMS's
+    /// own address previews on the request's origin.
+    /// </summary>
+    private static List<string> PreviewOriginsOf(HttpContext context)
     {
-        var admin = context.RequestServices.GetRequiredService<IOptions<AroniaAdminOptions>>().Value;
-        var preview = admin.PreviewUrl ?? context.RequestServices.GetRequiredService<IConfiguration>()["Aronia:Mcp:PreviewUrl"]
-            ?? context.RequestServices.GetRequiredService<HostNames>().PreviewUrl($"{context.Request.Scheme}://{context.Request.Host}");
-        return preview is { Length: > 0 } && preview.Contains("{token}", StringComparison.Ordinal) ? preview : null;
+        var sites = context.RequestServices.GetRequiredService<SiteOrigins>();
+        var here = $"{context.Request.Scheme}://{context.Request.Host}";
+        return [.. context.RequestServices.GetRequiredService<Aronia.Schema.SchemaRegistry>().ServedSites
+            .SelectMany(s => sites.AddressOf(s.Id).Previews(s.Locales).Values)
+            .Select(t => AroniaAdminOptions.FrameOriginOf(t.StartsWith('/') ? here + t : t))
+            .OfType<string>().Distinct(StringComparer.Ordinal)];
+    }
+
+    /// <summary>
+    /// Every served site's origins, where the admin loads its favicon from: the site's and, with a host per locale, each
+    /// locale's; as origins (scheme, punycode host and port), never a path or a wildcard.
+    /// </summary>
+    private static List<string> SiteOriginsOf(HttpContext context)
+    {
+        var sites = context.RequestServices.GetRequiredService<SiteOrigins>();
+        return [.. context.RequestServices.GetRequiredService<Aronia.Schema.SchemaRegistry>().ServedSites
+            .SelectMany(s =>
+            {
+                var address = sites.AddressOf(s.Id);
+                return address.Origins(s.Locales).Values.Prepend(address.Origin);
+            })
+            .Select(o => Uri.TryCreate(o, UriKind.Absolute, out var uri) ? AroniaAdminOptions.OriginOf(uri) : null)
+            .OfType<string>().Distinct(StringComparer.Ordinal)];
     }
 
     private static void Harden(HttpContext context)
     {
         var response = context.Response;
-        response.Headers.ContentSecurityPolicy = ContentSecurityPolicyFor(AroniaAdminOptions.FrameOriginOf(PreviewUrlOf(context)));
+        response.Headers.ContentSecurityPolicy = ContentSecurityPolicyFor(SiteOriginsOf(context), PreviewOriginsOf(context));
         response.Headers.XFrameOptions = "DENY";
         response.Headers.XContentTypeOptions = "nosniff";
         response.Headers["Referrer-Policy"] = "no-referrer";
@@ -248,7 +272,7 @@ internal sealed class AdminEndpoints : IAroniaEndpoints
         }
         var bundle = context.RequestServices.GetRequiredService<AdminBundle>();
         var assistant = context.RequestServices.GetService<IAdminAssistantInfo>()?.ForAdmin();
-        var config = JsonSerializer.Serialize(new AdminPageConfig(PreviewUrlOf(context), UiLanguages.All) { Assistant = assistant }, AdminJsonContext.Default.AdminPageConfig);
+        var config = JsonSerializer.Serialize(new AdminPageConfig(UiLanguages.All) { Assistant = assistant }, AdminJsonContext.Default.AdminPageConfig);
         var html = bundle.Index.Replace(ConfigPlaceholder, $"<meta name=\"aronia-config\" content=\"{WebUtility.HtmlEncode(config)}\" />", StringComparison.Ordinal);
         Harden(context);
         context.Response.Headers.CacheControl = "no-store";

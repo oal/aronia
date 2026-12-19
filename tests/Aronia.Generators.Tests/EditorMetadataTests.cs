@@ -172,13 +172,42 @@ public sealed class EditorMetadataTests
     }
 
     [Fact]
-    public void A_site_takes_no_display()
+    public void A_sites_display_is_its_label_translated_as_site_id()
+    {
+        const string Site = """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Site("main", "en"), Display("Main site")] public sealed partial class MainSite : ISite;
+            [Site("docs", "en")] public sealed partial class DocsSite : ISite;
+            """;
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [("/model/Labels.nb.resx", """
+            <root><data name="site:main" xml:space="preserve"><value>Hovednettsted</value></data></root>
+            """)], Site);
+        Assert.Empty(run.GeneratorDiagnostics);
+        var manifest = run.Source("aronia.schema.g.cs");
+        Assert.Contains("\"id\": \"main\",\n      \"label\": \"Main site\",", manifest, StringComparison.Ordinal);
+        Assert.Contains("\"site:main\": \"Hovednettsted\"", manifest, StringComparison.Ordinal);
+        // A site without [Display] has no label: its id is its name.
+        Assert.Contains("\"id\": \"docs\",\n      \"locales\"", manifest, StringComparison.Ordinal);
+
+        // A language that leaves the label out is warned about; a key for a site the model doesn't have fails.
+        var missing = GeneratorHarness.RunGenerator(new ModelGenerator(), [("/model/Labels.nb.resx", "<root/>")], Site);
+        Assert.Contains(missing.GeneratorDiagnostics, d => d.Id == "ARN0032" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("site:main", StringComparison.Ordinal));
+        var unknown = GeneratorHarness.RunGenerator(new ModelGenerator(), [("/model/Labels.nb.resx", """
+            <root><data name="site:main" xml:space="preserve"><value>Hoved</value></data><data name="site:nope" xml:space="preserve"><value>x</value></data></root>
+            """)], Site);
+        Assert.Contains(unknown.GeneratorDiagnostics, d => d.Id == "ARN0031" && d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void A_site_takes_a_name_only()
     {
         var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
             using Aronia;
             namespace Sample.Model;
             public sealed partial class SampleModel : IContentModel;
-            [Site("main", "en"), Display("Main")] public sealed partial class MainSite : ISite;
+            [Site("main", "en"), Display("Main", Description = "The main site")] public sealed partial class MainSite : ISite;
             """);
         Assert.Contains(run.GeneratorDiagnostics, d => d.Id == "ARN0030");
     }

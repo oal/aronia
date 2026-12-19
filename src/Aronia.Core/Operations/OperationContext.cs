@@ -11,6 +11,7 @@ public sealed class OperationContext
 {
     private readonly List<EventRecord> _events = [];
     private readonly List<Action> _onCommitted = [];
+    private readonly List<Func<CancellationToken, Task>> _onCommittedAsync = [];
 
     /// <param name="services">The host's services: what it configures goes onto every context here (<see cref="TakeHostServices"/>).</param>
     internal OperationContext(OperationDescriptor operation, Actor actor, bool dryRun, TimeProvider clock, IStorageSession session, SchemaRegistry schema, IChangesetPolicy changesetPolicy,
@@ -49,19 +50,25 @@ public sealed class OperationContext
     private static readonly Lazy<Dictionary<Type, OperationDescriptor>> CoreByInput = new(() => CoreOperations.Descriptors.ToDictionary(d => d.InputType));
 
     /// <summary>
-    /// Runs another operation's handler as a step of this one (a plan's delete, a sync's restore): while it runs, grant limits
-    /// ask what that operation asks where each entry is (<see cref="LimitPermissionsOf"/> of its descriptor and input),
-    /// not what the outer operation declared (docs/spec/09-security.md#grant-limits-m21). The step's result names the entry
-    /// it wrote and says what happened to it; its view of the entry is empty (<see cref="InStep"/>).
+    /// Runs another operation's handler as a step of this one (a plan's delete, a sync's restore, a migration's set): while
+    /// it runs, it asks the policy what that operation asks (its scope, its declared permissions and its input's, as a call
+    /// does), and grant limits ask what that operation asks where each entry is (<see cref="LimitPermissionsOf"/> of its
+    /// descriptor and input), not what the outer operation declared (docs/spec/09-security.md#grant-limits-m21). The step's
+    /// result names the entry it wrote and says what happened to it; its view of the entry is empty (<see cref="InStep"/>).
     /// </summary>
     internal async ValueTask<TResult> StepAsync<TInput, TResult>(IOperationHandler<TInput, TResult> handler, TInput input, CancellationToken ct)
         where TInput : IOperation<TResult>
     {
         ArgumentNullException.ThrowIfNull(handler);
+        var operation = CoreByInput.Value[typeof(TInput)];
+        if (await Policy.AuthorizeAsync(Actor, operation, input, ct).ConfigureAwait(false) is { } refusal)
+        {
+            throw new Problems.ProblemException(refusal);
+        }
         var outer = LimitPermissions;
         var inStep = InStep;
         InStep = true;
-        LimitPermissions = LimitPermissionsOf(CoreByInput.Value[typeof(TInput)], input);
+        LimitPermissions = LimitPermissionsOf(operation, input);
         var done = false;
         try
         {
@@ -266,6 +273,20 @@ public sealed class OperationContext
     internal IReadOnlyCollection<Guid> ChangedChangesets => _changedChangesets;
 
     /// <summary>
+    /// The entries whose shared publishing state this operation changed (lifecycle, published base versions, visibility,
+    /// placement/drafted place, routes, or a parent's routes/visibility): when the operation ends,
+    /// <see cref="ChangesetReviews.FlushWritesAsync"/> checks only the approved changesets holding one of them or a tree
+    /// descendant and drops approvals whose content hash no longer matches.
+    /// </summary>
+    internal IReadOnlyCollection<Guid> SharedStateEntries => _sharedStateEntries;
+
+    private readonly HashSet<Guid> _sharedStateEntries = [];
+
+    internal void RecordSharedStateChange(Guid entryId) => _sharedStateEntries.Add(entryId);
+
+    internal void RecordSharedStateChange(IEnumerable<Guid> entryIds) => _sharedStateEntries.UnionWith(entryIds);
+
+    /// <summary>
     /// Notes that a changeset's content changed as a side effect, not as a write into it: another publish rebased its
     /// drafts, or a schema plan rewrote them. Nobody becomes its author, but an approval of the content it had is dropped
     /// when the operation ends (<see cref="Changesets.ChangesetReviews.FlushWritesAsync"/>).
@@ -297,6 +318,8 @@ public sealed class OperationContext
 
     internal IReadOnlyList<Action> CommittedCallbacks => _onCommitted;
 
+    internal IReadOnlyList<Func<CancellationToken, Task>> CommittedAsyncCallbacks => _onCommittedAsync;
+
     /// <summary>A new UUIDv7 from the operation's clock.</summary>
     public Guid NewId() => Guid.CreateVersion7(Clock.GetUtcNow());
 
@@ -314,6 +337,12 @@ public sealed class OperationContext
 
     /// <summary>Runs after a real (not dry-run) commit, for in-memory state that must follow the database.</summary>
     public void OnCommitted(Action callback) => _onCommitted.Add(callback);
+
+    /// <summary>
+    /// Runs after a real (not dry-run) commit, outside its transaction: clean-up that may wait for a blob store or another
+    /// external service. The executor awaits it after the commit; a failure is logged and doesn't fail the operation.
+    /// </summary>
+    public void OnCommitted(Func<CancellationToken, Task> callback) => _onCommittedAsync.Add(callback);
 
     private readonly SortedDictionary<string, string> _observed = new(StringComparer.Ordinal);
 

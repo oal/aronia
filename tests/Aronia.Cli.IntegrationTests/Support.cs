@@ -49,11 +49,11 @@ internal static class SampleHost
         return folder;
     }
 
-    /// <summary>A host for the sample model and site, with the sample module's operation.</summary>
+    /// <summary>A host for the sample model and both its sites, as the sample host serves them, with the sample module's operation.</summary>
     public static Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null, bool listen = false, bool module = true) =>
         AroniaTestHost.StartAsync<ExampleModel>(cms =>
         {
-            cms.AddSite<MainSite>().UseFileSystemBlobs(Blobs).UseNetVips();
+            cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(Blobs).UseNetVips();
             if (module)
             {
                 cms.AddOperations(SampleModuleOperations.Descriptors, SampleModuleOperations.AddHandlers, SampleModuleJsonContext.Default);

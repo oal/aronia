@@ -47,6 +47,10 @@ internal static class DoctorCommand
             else
             {
                 Add("config", "ok", $"{context.Display(config.Path)} names {config.Environments.Count} environment(s).");
+                foreach (var warning in config.Warnings)
+                {
+                    Add("config", "warning", warning, null);
+                }
                 CheckFiles(context, config, Add);
             }
 
@@ -376,6 +380,14 @@ internal static class DoctorCommand
                     ((string?)s!["urlStrategy"] == "hostPerLocale" && s["origins"] is JsonObject origins
                         ? $"{(string?)s["id"]} {string.Join(" ", origins.Select(o => $"{o.Key} {(string?)o.Value}"))}"
                         : $"{(string?)s["id"]} {(string?)s["origin"]}") + ((bool?)s["indexable"] == true ? "" : " (not indexable)");
+
+                // Where each site is previewed is the host's too (Aronia:Sites:{site}:PreviewUrl, else its origin).
+                var unpreviewed = sites.Where(s => s?["preview"] is null).Select(s => (string?)s?["id"]).OfType<string>().ToList();
+                add("preview", unpreviewed.Count > 0 ? "info" : "ok",
+                    unpreviewed.Count > 0
+                        ? $"No preview address for {string.Join(", ", unpreviewed.Select(s => $"'{s}'"))}: the admin's preview and {Invocation.Prefix} cs preview give a token only."
+                        : $"Previews: {string.Join(", ", sites.Select(s => $"{(string?)s?["id"]} {(string?)s?["preview"]}"))}.",
+                    unpreviewed.Count > 0 ? $"set Aronia:Sites:{unpreviewed[0]}:PreviewUrl (the front end's origin) or Aronia:Sites:{unpreviewed[0]}:Origin in the host's configuration" : null, name);
             }
             catch (CliProblemException e)
             {
@@ -383,9 +395,6 @@ internal static class DoctorCommand
             }
 
             add("cors", "info", "Aronia sets no CORS policy: the Query API is read server-side by the front end, or through the host's own CORS configuration.", null, name);
-            add("preview", config?.PreviewUrl is null ? "info" : "ok",
-                config?.PreviewUrl is null ? $"No preview URL for the front end (preview.url in aronia.json): {Invocation.Prefix} cs preview gives a token only." : $"Preview links go to {config.PreviewUrl}.",
-                config?.PreviewUrl is null ? "add \"preview\": { \"url\": \"https://…/preview?token={token}\" } to aronia.json" : null, name);
 
             var inProject = SkillCommands.ProjectFolder(connection) is { } own && own != SkillCommands.UserFolder(context) && File.Exists(Path.Combine(own, "SKILL.md"));
             foreach (var user in new[] { false, true })

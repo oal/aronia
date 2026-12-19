@@ -221,6 +221,20 @@ describe("the manifest's tree rules", () => {
     expect(groups.singletons.map((t) => t.key)).toEqual(["settings"]);
     expect(groups.keyed.map((t) => t.key)).toEqual(["menu"]);
   });
+
+  it("offer a type only in the sites its entries may be in ([AllowedIn])", () => {
+    const limited = readForm(
+      { ...manifest, types: (manifest["types"] as Json[]).map((t) => ((t as { key: string }).key === "news" ? { ...(t as object), allowedSites: ["main"] } : t)) },
+      "en",
+    );
+    expect(childTypesFor(limited, null, "main").map((t) => t.key)).toEqual(["section", "news"]);
+    expect(childTypesFor(limited, null, "docs").map((t) => t.key)).toEqual(["section"]);
+    expect(childTypesFor(limited, "section", "docs").map((t) => t.key)).toEqual(["section"]);
+    expect(contentGroups(limited, (k) => k, "docs").pages.map((t) => t.key)).toEqual(["section", "story"]);
+    expect(contentGroups(limited, (k) => k, "main").pages.map((t) => t.key)).toEqual(["news", "section", "story"]);
+    // With no site chosen, everything (the core decides).
+    expect(childTypesFor(limited, null).map((t) => t.key)).toEqual(["section", "news"]);
+  });
 });
 
 describe("the page tree", () => {

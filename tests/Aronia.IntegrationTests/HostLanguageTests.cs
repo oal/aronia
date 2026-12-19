@@ -141,6 +141,7 @@ public sealed partial class RemoteMcpTests
         {
             ["email"] = "ola@example.com", ["name"] = "Ola Nordmann", ["roles"] = new JsonArray("editor"), ["language"] = "nb",
         })).Expect(HttpStatusCode.Created);
+        await host.Services.GetRequiredService<Jobs.JobScheduler>().RunPendingAsync(Ct);
         var invitation = LastTo(setup, "ola@example.com");
         Assert.Equal("nb", invitation.Language);
         Assert.StartsWith("Du er invitert til ", invitation.Subject, StringComparison.Ordinal);

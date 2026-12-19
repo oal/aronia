@@ -370,3 +370,42 @@ describe("the ways in", () => {
     expect(compareHref("c1", { entry: "e1", path: "/a b", device: "phone" })).toBe("/admin/changesets/c1/compare?entry=e1&path=%2Fa+b&device=phone");
   });
 });
+
+describe("with several sites", () => {
+  // The library with its preview address, the events site with one of its own, and the docs site without one here.
+  const EVENTS = "https://events.example.org/__aronia/preview?path=/#token={token}";
+  const site = (id: string, preview: string | null): Json => ({ id, locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, preview });
+  function openSites(path: string) {
+    const review = compareHost(CS);
+    const fake = fakeHost((call) =>
+      pathOf(call) === "/api/authoring/v1/sites" ? { status: 200, body: { items: [site("main", PREVIEW), site("events", EVENTS), site("docs", null)] } } : review(call),
+    );
+    render(
+      <FakeAdmin services={servicesFor(fake)} queries={testQueryClient()}>
+        <RouterProvider router={memoryRouter(path)} />
+      </FakeAdmin>,
+    );
+    return fake;
+  }
+
+  it("compares a page on its own site's preview address, with tokens for that site", async () => {
+    PREVIEW_SUPPORT.set(supportKey(EVENTS, "events"), "compares");
+    const fake = openSites(at("?path=/agenda&site=events"));
+    const before = await frameOf("before");
+    const after = await frameOf("after");
+    expect(new URL(before.src).origin).toBe("https://events.example.org");
+    expect(new URL(after.src).origin).toBe("https://events.example.org");
+    expect(new URL(after.src).searchParams.get("path")).toBe("/agenda");
+    const tokens = fake.calls.filter((c) => pathOf(c) === "/api/authoring/v1/preview-tokens").map((c) => c.body);
+    expect(tokens).toContainEqual({ site: "events", published: true });
+    expect(tokens).toContainEqual({ site: "events", changesets: [CS] });
+    expect(tokens).not.toContainEqual({ site: "main", published: true });
+  });
+
+  it("says a page's site has no preview address here, in place of the frames", async () => {
+    openSites(at("?path=/start&site=docs"));
+    const notice = await screen.findByTestId("compare-no-preview");
+    expect(notice.textContent).toContain("Aronia:Sites:docs:PreviewUrl");
+    expect(screen.queryByTestId("compare-frame-before")).toBeNull();
+  });
+});

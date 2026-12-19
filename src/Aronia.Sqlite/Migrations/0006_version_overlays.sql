@@ -1,4 +1,4 @@
--- Version overlays (Postgres' migration 0015, ADR 0037).
+-- Version overlays (Postgres' migration 0017, ADR 0037).
 CREATE TABLE version_overlays (
     layer_id TEXT NOT NULL,
     changeset_id TEXT NOT NULL,

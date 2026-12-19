@@ -54,8 +54,38 @@ public sealed record UserLinkRow(
     public bool LocalDeveloper { get; init; }
 }
 
-/// <summary>Someone asked for a recovery link for this address (queued; the <c>users.recovery</c> job sends it), at the sign-in pages at <paramref name="BaseUrl"/>.</summary>
-public sealed record RecoveryRequestRow(Guid Id, string Email, string BaseUrl, DateTimeOffset RequestedAt);
+/// <summary>
+/// A queued account email (the <c>users.recovery</c> job handles it outside the request or operation): a recovery link
+/// someone asked for at the sign-in pages at <paramref name="BaseUrl"/>, or an invitation or administrator recovery link
+/// (<see cref="Kind"/>, <see cref="UserId"/>, ...) an operation queued so its email goes out after commit, never for a write
+/// that rolled back. A link is made by the job from these details, so no secret is kept here.
+/// </summary>
+public sealed record RecoveryRequestRow(Guid Id, string Email, string BaseUrl, DateTimeOffset RequestedAt)
+{
+    /// <summary><c>recovery</c> (asked for on the recovery page), <c>invitation</c>, <c>invitationProvider</c> or <c>adminRecovery</c>.</summary>
+    public string Kind { get; init; } = "recovery";
+
+    /// <summary>The user the link (or OIDC-only invitation) is for; null for a recovery page request (found by its address).</summary>
+    public string? UserId { get; init; }
+
+    /// <summary>The person's name as the email greets them (when known).</summary>
+    public string? Name { get; init; }
+
+    /// <summary>The language the email goes out in (the invitation's, the person's preference).</summary>
+    public string? Language { get; init; }
+
+    /// <summary>When the link expires (null for an OIDC-only invitation, which carries no link).</summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
+
+    /// <summary>The administrator the email names as having invited or made the link for the person.</summary>
+    public string? ActorName { get; init; }
+
+    /// <summary>Who made the link (kept on <c>user_links.created_by</c>).</summary>
+    public Operations.ActorRef? CreatedBy { get; init; }
+
+    /// <summary>The local developer (or a credential made through it) queued it: the link works on a development host only.</summary>
+    public bool LocalDeveloper { get; init; }
+}
 
 /// <summary>A browser on an invitation or recovery page: its binding, CSRF value and passkey ceremony state.</summary>
 public sealed record UserFlowRow(Guid Id, string Kind, byte[] BindingHash, byte[] LinkHash, string Csrf, string? Ceremony, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt);
@@ -337,6 +367,12 @@ public interface IIdentityStore
     ValueTask<IReadOnlyList<UserGrantRow>> GetGrantsAsync(string userId, CancellationToken ct);
 
     /// <summary>
+    /// Removes the stored grants limited to a site, or to a subtree under one of its pages (a site being removed); returns
+    /// the grants removed.
+    /// </summary>
+    ValueTask<IReadOnlyList<UserGrantRow>> DeleteSiteGrantsAsync(string site, CancellationToken ct);
+
+    /// <summary>
     /// Replaces a user's grants from one source with these roles, as granted by <paramref name="grantedBy"/> (through the
     /// local developer's credentials when <paramref name="localDeveloper"/>). A role kept keeps its granter, except that
     /// one the local developer granted becomes this granter's when it isn't the local developer's.
@@ -386,11 +422,17 @@ public interface IIdentityStore
     /// <summary>Removes a user's unused links of a kind (a new invitation replaces the old ones).</summary>
     ValueTask DeleteUnusedLinksAsync(string userId, string kind, CancellationToken ct);
 
-    /// <summary>Queues a recovery request (the <c>users.recovery</c> job handles it outside the request).</summary>
+    /// <summary>Queues an account email (the <c>users.recovery</c> job handles it outside the request or operation).</summary>
     ValueTask InsertRecoveryRequestAsync(RecoveryRequestRow row, CancellationToken ct);
 
-    /// <summary>Takes the oldest queued recovery request (removed; <c>SKIP LOCKED</c>, so workers never take the same one), or null.</summary>
-    ValueTask<RecoveryRequestRow?> TakeRecoveryRequestAsync(CancellationToken ct);
+    /// <summary>The oldest queued account email, read without locking it (null when the queue is empty).</summary>
+    ValueTask<RecoveryRequestRow?> PeekRecoveryRequestAsync(CancellationToken ct);
+
+    /// <summary>Claims (removes) a peeked queued account email by its id; null when another worker claimed it meanwhile.</summary>
+    ValueTask<RecoveryRequestRow?> ClaimRecoveryRequestAsync(Guid id, CancellationToken ct);
+
+    /// <summary>Removes a user's queued emails of these kinds (a new invitation or recovery link replaces the old one).</summary>
+    ValueTask DeletePendingEmailsAsync(string userId, IReadOnlyCollection<string> kinds, CancellationToken ct);
 
     ValueTask InsertFlowAsync(UserFlowRow row, CancellationToken ct);
 

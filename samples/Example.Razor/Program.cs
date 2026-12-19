@@ -26,7 +26,9 @@ var database = builder.Configuration.GetConnectionString("aronia") ?? throw new 
 
 builder.AddAronia(cms => (database.StartsWith(sqlite, StringComparison.OrdinalIgnoreCase) ? cms.UseSqlite(database[sqlite.Length..]) : cms.UsePostgres(database))
     .AddContentModel<ExampleModel>()
+    // Both sites, each answered at its own host name (Aronia:Sites:{site}:Origin).
     .AddSite<MainSite>()
+    .AddSite<DocsSite>()
     .UseNetVips()
     // The uploads of samples/Example.Cms, which has the same database.
     .UseFileSystemBlobs(builder.Configuration["Blobs:Root"] ?? Path.Combine(builder.Environment.ContentRootPath, "..", "Example.Cms", "data", "blobs"))

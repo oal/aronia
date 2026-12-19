@@ -9,8 +9,8 @@
 // Holds no rule: the addresses and what each token reads are the core's.
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { useApp, useSite } from "../../app.js";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useApp, usePreviewTemplates, useSite } from "../../app.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { entryPlaces } from "../../editor/preview/changesetPage.js";
 import { usePreviewToken, type PreviewTokenKind } from "../../editor/preview/frame.js";
@@ -110,10 +110,11 @@ export function PicturesNote() {
 }
 
 /** Whether this pair may load: it is on screen and among the first of those that are. */
-function useLive(id: string, element: React.RefObject<Element | null>): boolean {
+function useLive(id: string, element: Element | null): boolean {
   const budget = useContext(Budget);
+  // The element as it is mounted (a callback ref's): a pair drawn only once the sites are read is observed then.
   useEffect(() => {
-    const at = element.current;
+    const at = element;
     if (budget === null || at === null || typeof IntersectionObserver !== "function") return;
     const observer = new IntersectionObserver((seen) => {
       for (const entry of seen) budget.set(id, entry.isIntersecting ? at : null);
@@ -183,8 +184,10 @@ export interface ShownOn {
  */
 export function PagePictures({ changeset, entry, title, published, place, created = false, takenDown = false, shownOn = null }: PagePicturesProps) {
   const { t } = useI18n();
-  const { api, config } = useApp();
-  const box = useRef<HTMLDivElement>(null);
+  const { api } = useApp();
+  const { sites } = useSite();
+  const templateOf = usePreviewTemplates();
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
   const live = useLive(entry, box);
   const read = useQuery({
     queryKey: ["compare-places", changeset, entry, null, takenDown],
@@ -198,11 +201,14 @@ export function PagePictures({ changeset, entry, title, published, place, create
   const pageless = (place !== undefined || read.isSuccess) && (own === null || (own.before === null && own.after === null));
   const shown = pageless && shownOn !== null ? shownOn : null;
   const at: PicturePlace | null = shown !== null ? { site: shown.site, locale: shown.locale, before: shown.path, after: shown.path } : own;
-  const key = at !== null && config.previewUrl ? supportKey(config.previewUrl, at.site) : null;
+  // The page's site's preview address (sites.list; a host per locale: the locale's): a site without one here has no pictures.
+  const template = at === null ? null : templateOf(at.site, sites.find((s) => s.id === at.site)?.urlStrategy === "hostPerLocale" ? at.locale : null);
+  const key = at !== null && template !== null ? supportKey(template, at.site) : null;
   const support = usePreviewSupport(key);
   const probe = useProbe(entry, key);
   // Known to have no page on either side: nothing at all. A site whose overlay is older: the note says why there are none.
   if (pageless && shown === null) return null;
+  if (at !== null && template === null) return null;
   if (support === "older") return null;
   // Until the site's overlay said it keeps frames apart, only the probe's first side with a page loads.
   const probing = support === undefined;
@@ -210,7 +216,7 @@ export function PagePictures({ changeset, entry, title, published, place, create
   const loads = (side: "before" | "after") => live && (!probing || (probe && side === firstSide));
   const sides = published ? { before: t("compare.published.before"), after: t("compare.published.after") } : { before: t("compare.before"), after: t("compare.after") };
   return (
-    <div className="page-pictures" ref={box} data-testid="page-pictures" data-live={live ? "true" : undefined}>
+    <div className="page-pictures" ref={setBox} data-testid="page-pictures" data-live={live ? "true" : undefined}>
       {shown !== null ? (
         <p className="page-pictures-shown muted" data-testid="pictures-shown-on">
           {t("pictures.shownOn", { title: shown.title ?? t("entry.untitled") })}
@@ -249,13 +255,13 @@ function Picture({ side, label, live, place, changeset, kind, empty }: { side: "
  */
 function PictureFrame({ site, locale, path, changeset, kind, side, label }: { site: string; locale: string | null; path: string; changeset: string; kind: PreviewTokenKind; side: "before" | "after"; label: string }) {
   const { t } = useI18n();
-  const { config } = useApp();
   const { sites } = useSite();
+  const templateOf = usePreviewTemplates();
   const token = usePreviewToken(site, changeset, kind);
   const tabSlot = useSyncExternalStore(TAB_SLOT.subscribe, () => TAB_SLOT.settled);
   const linkLocale = sites.find((s) => s.id === site)?.urlStrategy === "hostPerLocale" ? locale : null;
   const secret = token.data?.secret ?? null;
-  const template = config.previewUrl ?? null;
+  const template = templateOf(site, linkLocale);
   const src = template && secret && tabSlot !== null ? previewLink(template, secret, path, window.location.origin, `${tabSlot}${side === "before" ? "b" : "a"}`, linkLocale, { static: true }) : null;
   const frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => {

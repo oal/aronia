@@ -70,7 +70,7 @@ export function TypeList({ model, type, search }: { model: FormModel; type: Type
   const { api } = useApp();
   const access = useAccess();
   const navigate = useNavigate();
-  const { site, sites } = useSite();
+  const { site, sites, allSites } = useSite();
   const { changeset, checking } = useWorkingIn();
   const label = typeLabel(model, type.key);
   useDocumentTitle(label);
@@ -87,7 +87,8 @@ export function TypeList({ model, type, search }: { model: FormModel; type: Type
   const [creating, setCreating] = useState(false);
   const [restoring, setRestoring] = useState<{ id: string; title: string } | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const siteLocales = sites.find((s) => s.id === site)?.locales ?? [];
+  // Under All sites (a type whose entries may be shared), every site's locales.
+  const siteLocales = allSites ? [...new Set(sites.flatMap((s) => s.locales))] : (sites.find((s) => s.id === site)?.locales ?? []);
   const items = query.data?.pages.flatMap((p) => p.items) ?? [];
   const sort = search.sort ?? "-updatedAt";
   const active = [search.status, search.locale, search.mine, search.deleted].filter((f) => f !== undefined).length;

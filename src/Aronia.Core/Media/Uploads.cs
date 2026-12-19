@@ -123,7 +123,7 @@ public interface IUploadInput
 /// the blob store, once per SHA-256.
 /// </summary>
 public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store = null, IImageProcessor? images = null, ImageGate? gate = null,
-    ILogger<BlobUploads>? logger = null)
+    ILogger<BlobUploads>? logger = null, IStorage? storage = null)
 {
     private readonly ImageGate _gate = gate ?? new ImageGate(options);
 
@@ -253,9 +253,80 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
     }
 
     /// <summary>
+    /// Prepares an upload before the operation's transaction opens: when its bytes are new (or its row's file is missing),
+    /// records a pending key in <c>removed_files</c> and puts the file under it outside any transaction; when its row's file
+    /// is there already, touches the row in a short transaction so the collector leaves it until this call commits. Returns
+    /// null on a dry run (which puts nothing) or without a staged upload or store.
+    /// </summary>
+    internal async Task<PreparedUpload?> PrepareAsync(CreateUpload operation, IStorage storage, TimeProvider clock, bool dryRun, CancellationToken cancellationToken)
+    {
+        if (dryRun || store is null || operation.Upload is not { } staged)
+        {
+            return null;
+        }
+        var now = clock.GetUtcNow();
+        while (true)
+        {
+            BlobRow? existing;
+            await using (var read = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                existing = await read.Platform.GetBlobAsync(staged.Sha256, cancellationToken).ConfigureAwait(false);
+            }
+            if (existing is not null)
+            {
+                var exists = await InStoreAsync(existing.StorageKey, () => store.ExistsAsync(existing.StorageKey, cancellationToken), cancellationToken).ConfigureAwait(false);
+                if (exists)
+                {
+                    // A file is there already: keep the row from the collector while this operation runs, then touch it again
+                    // in the operation's transaction. No blob store call is made while that transaction is open.
+                    var touched = false;
+                    await using (var touch = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        touched = await touch.Platform.TouchBlobAsync(staged.Sha256, existing.StorageKey, now, cancellationToken).ConfigureAwait(false);
+                        if (touched)
+                        {
+                            await touch.CommitAsync(cancellationToken).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await touch.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                        }
+                    }
+                    if (touched)
+                    {
+                        return new PreparedUpload(null, null);
+                    }
+                    continue;
+                }
+                return await PutPreparedAsync(staged, storage, now, existing.StorageKey, cancellationToken).ConfigureAwait(false);
+            }
+            return await PutPreparedAsync(staged, storage, now, null, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<PreparedUpload> PutPreparedAsync(StagedUpload staged, IStorage storage, DateTimeOffset now, string? expectedExistingKey, CancellationToken cancellationToken)
+    {
+        var key = staged.StorageKey;
+        // Recorded and committed first: a put that fails (even after the store took the file) or a host that stops leaves
+        // this pending key for the collector, which takes it once its grace passes.
+        await using (var reserve = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+        {
+            await reserve.Platform.AddPendingRemovedFileAsync(staged.Sha256, key, now, cancellationToken).ConfigureAwait(false);
+            await reserve.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        await InStoreAsync(key, async () =>
+        {
+            await using var file = File.OpenRead(staged.Path);
+            await store!.PutAsync(key, file, cancellationToken).ConfigureAwait(false);
+            return true;
+        }, cancellationToken).ConfigureAwait(false);
+        return new PreparedUpload(key, expectedExistingKey);
+    }
+
+    /// <summary>
     /// Records the staged blob (when new) and puts its bytes in the blob store (not on a dry run). Returns the blob and whether
-    /// it was new. A blob that is there already counts as uploaded now, so the collector leaves it alone for the grace period,
-    /// and a file that has gone missing is put again.
+    /// it was new. On a real call the file was put before the transaction opened (<see cref="PrepareAsync"/>): this writes
+    /// the row that names it, or uses the row already there, with no blob store call while the transaction is open.
     /// </summary>
     public async Task<(BlobRow Blob, bool Created)> CommitAsync(OperationContext ctx, StagedUpload staged, CancellationToken cancellationToken)
     {
@@ -263,57 +334,109 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
         {
             throw NoStore();
         }
-        while (true)
+        if (ctx.DryRun)
         {
-            if (await ctx.Platform.GetBlobAsync(staged.Sha256, cancellationToken).ConfigureAwait(false) is { } existing)
+            while (true)
             {
-                if (ctx.DryRun)
+                if (await ctx.Platform.GetBlobAsync(staged.Sha256, cancellationToken).ConfigureAwait(false) is { } existing)
                 {
                     return (existing, false);
                 }
-                // Asked before the row is written, so nothing waits for the store's answer. It still holds afterwards: a file
-                // is only deleted once no row names it, and this row does until the commit.
-                var stored = await InStoreAsync(existing.StorageKey, () => store.ExistsAsync(existing.StorageKey, cancellationToken), cancellationToken).ConfigureAwait(false);
-                if (!await ctx.Platform.TouchBlobAsync(existing.Sha256, existing.StorageKey, ctx.Now, cancellationToken).ConfigureAwait(false))
+                var row = NewRow(ctx, staged, staged.StorageKey);
+                if (!await ctx.Platform.InsertBlobAsync(row, cancellationToken).ConfigureAwait(false))
                 {
-                    // The collector removed it meanwhile: it is new again.
                     continue;
                 }
-                if (!stored)
+                return (row, true);
+            }
+        }
+        if (ctx.Prepared is not PreparedUpload prepared)
+        {
+            throw new InvalidOperationException("uploads.create ran without its upload preparation step (BlobUploads.PrepareAsync), which puts the file before the transaction opens.");
+        }
+        while (true)
+        {
+            var existing = await ctx.Platform.GetBlobAsync(staged.Sha256, cancellationToken).ConfigureAwait(false);
+            if (existing is null)
+            {
+                if (prepared.PutKey is not { } put)
                 {
-                    await PutAsync(existing.StorageKey, staged, cancellationToken).ConfigureAwait(false);
+                    // The row whose file was there when the preparation touched it is gone: the collector took it despite the
+                    // touch (a key another writer changed). Nothing was put for it, so ask for the upload again.
+                    throw StoreUnavailable();
+                }
+                var row = NewRow(ctx, staged, put);
+                if (!await ctx.Platform.InsertBlobAsync(row, cancellationToken).ConfigureAwait(false))
+                {
+                    continue;
+                }
+                await ctx.Platform.ForgetRemovedFilesAsync([put], cancellationToken).ConfigureAwait(false);
+                return (row, true);
+            }
+            if (prepared.PutKey is { } key && prepared.ExpectedExistingKey == existing.StorageKey)
+            {
+                // The row whose file was missing (or absent when prepared): name the file put for it, and record the old key
+                // for removal when it is another one.
+                if (!await ctx.Platform.ReplaceBlobFileAsync(staged.Sha256, existing.StorageKey, key, ctx.Now, cancellationToken).ConfigureAwait(false))
+                {
+                    continue;
+                }
+                await ctx.Platform.ForgetRemovedFilesAsync([key], cancellationToken).ConfigureAwait(false);
+                if (existing.StorageKey != key)
+                {
+                    await ctx.Platform.AddRemovedFileAsync(staged.Sha256, existing.StorageKey, ctx.Now, cancellationToken).ConfigureAwait(false);
+                }
+                return (existing with { StorageKey = key }, false);
+            }
+            if (await ctx.Platform.TouchBlobAsync(staged.Sha256, existing.StorageKey, ctx.Now, cancellationToken).ConfigureAwait(false))
+            {
+                if (prepared.PutKey is { } unused)
+                {
+                    // Another upload stored the same new bytes while this one was preparing its own file: keep the row that
+                    // won, and remove this one's unused file after commit (the pending marker covers a failed removal).
+                    ctx.OnCommitted(ct => CleanUpAsync(unused, ct));
                 }
                 return (existing, false);
             }
-            var metadata = new JsonObject { ["name"] = staged.FileName };
-            if (staged.LocationStripped)
-            {
-                metadata["locationStripped"] = true;
-            }
-            if (staged.SourceSha256 is { } source)
-            {
-                metadata["sourceSha256"] = source;
-            }
-            var row = new BlobRow(staged.Sha256, staged.Size, staged.MediaType, staged.StorageKey, staged.Width, staged.Height, null, metadata, ctx.Now, ctx.Actor.ToRef());
-            if (!await ctx.Platform.InsertBlobAsync(row, cancellationToken).ConfigureAwait(false))
-            {
-                // Another upload of the same bytes committed first: its file is the blob's.
-                continue;
-            }
-            if (!ctx.DryRun)
-            {
-                await PutAsync(row.StorageKey, staged, cancellationToken).ConfigureAwait(false);
-            }
-            return (row, true);
         }
     }
 
-    private Task<bool> PutAsync(string key, StagedUpload staged, CancellationToken cancellationToken) => InStoreAsync(key, async () =>
+    private static BlobRow NewRow(OperationContext ctx, StagedUpload staged, string key)
     {
-        await using var file = File.OpenRead(staged.Path);
-        await store!.PutAsync(key, file, cancellationToken).ConfigureAwait(false);
-        return true;
-    }, cancellationToken);
+        var metadata = new JsonObject { ["name"] = staged.FileName };
+        if (staged.LocationStripped)
+        {
+            metadata["locationStripped"] = true;
+        }
+        if (staged.SourceSha256 is { } source)
+        {
+            metadata["sourceSha256"] = source;
+        }
+        return new BlobRow(staged.Sha256, staged.Size, staged.MediaType, key, staged.Width, staged.Height, null, metadata, ctx.Now, ctx.Actor.ToRef());
+    }
+
+    private async Task CleanUpAsync(string key, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await store!.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
+            if (storage is null)
+            {
+                return;
+            }
+            await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+            await session.Platform.ForgetRemovedFilesAsync([key], cancellationToken).ConfigureAwait(false);
+            await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // The pending marker stays: the collector deletes it once its grace passes.
+            if (logger is not null)
+            {
+                LogCleanupFailed(logger, ex, key);
+            }
+        }
+    }
 
     /// <summary>
     /// Whether a recorded blob's file has gone missing, so that uploading it again puts it back. Not one a sync will fetch, and
@@ -366,6 +489,27 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
 
     internal static ProblemException NoStore() => Fail.Usage(UsageReason.NotSupported, "This host has no blob store, so it takes no uploads.",
         "Configure one in the host: cms.UseFileSystemBlobs(\"./data/blobs\").");
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Couldn't remove the unused upload file {Key} after commit; the collector will")]
+    private static partial void LogCleanupFailed(ILogger logger, Exception exception, string key);
+}
+
+/// <summary>
+/// What an upload's preparation put or found: the key its file was put under (null when the row's file was there already),
+/// and the row key it was preparing to repair (null when no row was there).
+/// </summary>
+internal sealed record PreparedUpload(string? PutKey, string? ExpectedExistingKey);
+
+/// <summary>
+/// Prepares <c>uploads.create</c> before its transaction opens (<see cref="IOperationPreparer"/>): the file put, and its
+/// pending key recorded, with no connection or lock held while the blob store takes the bytes.
+/// </summary>
+internal sealed class UploadPreparer(BlobUploads uploads) : IOperationPreparer
+{
+    public string Operation => "uploads.create";
+
+    public async ValueTask<object?> PrepareAsync(object input, PreparationContext context, CancellationToken cancellationToken) =>
+        await uploads.PrepareAsync((CreateUpload)input, context.Storage, context.Clock, context.DryRun, cancellationToken).ConfigureAwait(false);
 }
 
 [Operation("uploads.create", Effect = Effect.Write, Scope = Scopes.ContentWrite, Permissions = [Permissions.AssetsUpload],

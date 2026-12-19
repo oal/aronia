@@ -40,3 +40,14 @@ host names. Configuration belongs to the environment, so each one names its own 
   too), and `GET /sites` answers with `origins` per locale as it already did, so the shape a front end reads didn't
   change. A site with a host per locale refuses the site-level `Origin` and `Aliases`, and other sites refuse
   `Locales`, so a setting can't be ignored silently.
+- **Preview addresses follow the same rule** (amended with the multi-site plan, docs/plans/multi-site.md). Where a site
+  is previewed is per site and per environment, so it is `Aronia:Sites:{site}:PreviewUrl` (and
+  `Aronia:Sites:{site}:Locales:{locale}:PreviewUrl` on a site with a host per locale, refused on other strategies as
+  `Locales` is), never stored. The value is an origin, to which the standard route `/__aronia/preview?path=/#token={token}`
+  is added, or a URL with `{token}`; anything else stops startup. Without it a site previews at its origin with the
+  standard route (a site the host renders itself without an origin, on the CMS's address), and without an origin it
+  has no preview. This replaces the one preview URL for every site (`Aronia:Admin:PreviewUrl`, `Aronia:Mcp:PreviewUrl`
+  and `aronia.json`'s `preview.url`), which couldn't serve several sites: the old keys stop startup with a message
+  naming the new one. The host builds every preview link (`sites.list`'s `preview` and `previews`,
+  `preview.createToken`'s `url`), so the admin, MCP, the CLI and the assistant never put one together themselves; the
+  admin's CSP frames every site's preview origin, and the same-origin warning is checked per site.

@@ -272,7 +272,6 @@ public sealed partial class AuthorizationServer
     {
         var deviceCode = parameter("device_code") ?? throw new OAuthException("invalid_request", "Send the device_code.");
         var clientId = parameter("client_id") ?? throw new OAuthException("invalid_client", "Send the client_id.", 401);
-        var now = Clock.GetUtcNow();
         await using var session = await Storage.BeginAsync(cancellationToken).ConfigureAwait(false);
         // An approved code belongs to a connection: its user's row is locked before the grant (the lock order of
         // users.delete and users.disable, which lock the user and then revoke the connection's grants).
@@ -282,7 +281,11 @@ public sealed partial class AuthorizationServer
             await ShareConnectionUserAsync(session, connection, cancellationToken).ConfigureAwait(false);
             sharedUser = true;
         }
+        await session.Operations.LockTokensAsync(cancellationToken).ConfigureAwait(false);
         var grant = await session.Identity.LockGrantAsync(Hash(deviceCode), cancellationToken).ConfigureAwait(false);
+        // Read the clock after the waits: sign-out or a revocation that won the token lock may have expired the grant
+        // or its connection meanwhile.
+        var now = Clock.GetUtcNow();
         if (grant is null || grant.Kind != "device" || (string?)grant.Details["clientId"] != clientId || (string?)grant.Details["issuer"] != issuer)
         {
             throw new OAuthException("invalid_grant", "The device code isn't valid.");
@@ -319,7 +322,7 @@ public sealed partial class AuthorizationServer
                 {
                     throw new OAuthException("invalid_grant", "The connection was revoked.");
                 }
-                var response = await IssueAsync(session, authorization, now, cancellationToken).ConfigureAwait(false);
+                var response = await IssueAsync(session, authorization, cancellationToken).ConfigureAwait(false);
                 await session.CommitAsync(cancellationToken).ConfigureAwait(false);
                 return response;
             default:
@@ -375,8 +378,12 @@ public sealed partial class AuthorizationServer
         {
             throw new OAuthException("invalid_target", $"A service client's tokens are for the Authoring API only ({issuer}{AuthoringPath}).");
         }
-        var now = Clock.GetUtcNow();
         await using var session = await Storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+        // Serializes with client rotation/deletion and token revocation before reading the secret's client.
+        await session.Operations.LockTokensAsync(cancellationToken).ConfigureAwait(false);
+        // Read the clock after the wait: a client rotated or deleted meanwhile is read fresh below, and an expiry or
+        // timestamp never predates the lock acquisition.
+        var now = Clock.GetUtcNow();
         var client = clientId.Length <= 64 ? await session.Identity.GetClientAsync(clientId, cancellationToken).ConfigureAwait(false) : null;
         if (client is null || !OAuthClients.SecretMatches(client, secret))
         {

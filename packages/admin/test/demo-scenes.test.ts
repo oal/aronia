@@ -1,8 +1,9 @@
 // The demonstration's library world (demo/scenes.ts): the website's docs frame it live, so what a scene shows first works.
 import { describe, expect, it } from "vitest";
 import { demoHost } from "../demo/host.js";
-import { libraryWorld, sceneOf } from "../demo/scenes.js";
+import { assistantWorld, libraryWorld, sceneOf } from "../demo/scenes.js";
 import { ids as journal } from "../demo/content.js";
+import { assistantChangeset } from "../testing/assistantFixtures.js";
 import type { Handler, Json } from "../testing/fakeHost.js";
 import { assetIds, changesetRecords, changesets, ids } from "../testing/fixtures.js";
 
@@ -139,5 +140,21 @@ describe("the demonstration's scenes", () => {
     expect(made?.status).toBe(201);
     const assets = await ask(host, "GET", "/entries?type=image&type=document");
     expect((assets["items"] as Body[]).some((a) => (a["asset"] as Body | undefined)?.["name"] === "harbour.png")).toBe(true);
+  });
+});
+
+describe("the assistant world", () => {
+  it("has the assistant on, grants its use, and answers a turn with a changeset", async () => {
+    const host = assistantWorld();
+    const state = await ask(host, "GET", "/assistant");
+    expect(state["on"]).toBe(true);
+    expect(state["models"]).toEqual(["default"]);
+    const access = await ask(host, "GET", "/access");
+    expect((access["permissions"] as string[]).includes("assistant.use")).toBe(true);
+    const turn = await host({ method: "POST", path: `${BASE}/assistant/turns`, body: { model: "default", message: "Make the intro of the spring hours story shorter", messages: [] }, authorization: null, idempotencyKey: null, file: null, confirmToken: null });
+    expect(turn?.status).toBe(200);
+    expect(turn && "events" in turn && turn.events.length).toBeGreaterThan(0);
+    const view = await ask(host, "GET", `/changesets/${assistantChangeset}`);
+    expect(view["id"]).toBe(assistantChangeset);
   });
 });

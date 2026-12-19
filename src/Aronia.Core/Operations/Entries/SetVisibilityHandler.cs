@@ -48,6 +48,7 @@ internal sealed class SetVisibilityHandler : IOperationHandler<SetEntryVisibilit
                 new EntryVisibilityChangedPayload(loaded.Entry.Type, loaded.Entry.SiteId, rule.ToNames(), VisibilityRule.Parse(loaded.Entry.EffectiveVisibility).Requirements),
                 AroniaJson.Context.EntryVisibilityChangedPayload);
             await DraftProjection.RefreshAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false);
+            ctx.RecordSharedStateChange(loaded.Entry.Id);
         }
         Confirm(ctx, info, live);
         var after = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct).ConfigureAwait(false);

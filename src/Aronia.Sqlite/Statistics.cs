@@ -10,6 +10,7 @@ internal static class Statistics
 {
     private static readonly Dictionary<string, (string Table, string Numbers)> System = new(StringComparer.Ordinal)
     {
+        ["api_tokens_creator"] = ("api_tokens", "1000 100"),
         ["changes_entry"] = ("changes", "2000 2"),
         ["changes_key"] = ("changes", "2000 50 2 1 1"),
         ["draft_documents_entry"] = ("draft_documents", "1000 2"),
@@ -64,6 +65,7 @@ internal static class Statistics
         ["overlay_routes_path"] = ("overlay_routes", "2000 200 200 100 1"),
         ["sqlite_autoindex_version_overlays_1"] = ("version_overlays", "100 1"),
         ["version_overlays_changeset"] = ("version_overlays", "100 2"),
+        ["recovery_requests_user_kind"] = ("recovery_requests", "100 10 1"),
         ["routes_anchor"] = ("routes", "100 50 25 5 1"),
         ["routes_anchor_entry"] = ("routes", "100 2"),
         ["routes_anchor_lookup"] = ("routes", "100 50 25 1"),

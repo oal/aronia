@@ -259,6 +259,23 @@ Done: a second storage provider for small sites in one process ([ADR 0036](../ad
 `dotnet new aronia --storage sqlite`, and every suite on both storages. It is new: no production site runs on it. Left for when someone needs it: the EF Core
 bridge on SQLite, titles in a language's order, stop words outside English, and an index for filters on list fields.
 
+## Multi-site
+
+Under way ([docs/plans/multi-site.md](../plans/multi-site.md)): one organisation's related sites in one install
+([ADR 0012](../adr/0012-multi-site-single-tenant.md)). Done so far: a site added with a locale no other site had gives
+shared entries without variants their documents there; a site removed from the code goes through the schema plan,
+refused while anything of it is live or scheduled or referred to from outside, then destructive
+([04](04-schema.md#removing-a-site)); `changesets.list` filters by site and names each changeset's sites; and the
+shared-entries rule is stated ([09](09-security.md#grant-limits-m21)). Removing a locale from a site comes later, the same
+way.
+
+Open decisions, deferred until a site needs them:
+
+- **A media host per site.** Today `Aronia:Media:BaseUrl` puts every site's asset URLs on one origin, and the media
+  library is shared ([03](03-content-model.md#sites)).
+- **Approval rules per site.** Four-eyes (`Aronia:Approvals:FourEyes`) and who may approve hold for every site alike; one
+  site with stricter rules than another isn't possible yet ([09](09-security.md#approvals)).
+
 ## After v1
 
 | After v1 | v1 instead |

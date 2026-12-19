@@ -35,6 +35,12 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
 
+/** Two sites under All sites: each changeset with the sites it touches. */
+export const AllSites: Story = { parameters: { fakeHost: libraryHost({ twoSites: true }) } };
+
+/** Two sites, the library's chosen: changesets that touch it (changesets.list's `site`). */
+export const OneSiteChosen: Story = { parameters: { fakeHost: libraryHost({ twoSites: true }), site: "main" } };
+
 /** Waiting for my review: the state filter follows (in review only). */
 export const WaitingForMyReview: Story = { args: { filters: { show: "review" } } };
 

@@ -338,13 +338,20 @@ public sealed partial class AuthorizationServer(
     public async Task<(string Token, DateTimeOffset ExpiresAt)> IssueSessionTokenAsync(SessionInfo signedIn, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(signedIn);
-        var now = clock.GetUtcNow();
         return await RetryOnceAsync(async () =>
         {
             await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
-            // The lock order of the token endpoint: the user's row first, then the session read again under it.
-            if (!await session.Identity.ShareUserAsync(signedIn.User.Id, cancellationToken).ConfigureAwait(false) ||
-                await session.Identity.GetSessionAsync(signedIn.Session.Id, cancellationToken).ConfigureAwait(false) is not { RevokedAt: null } live || live.ExpiresAt <= now)
+            // The lock order of the token endpoint: the user's access lock shared, then their row, then the token lineage
+            // lock, then the session and tokens. Sign-out takes the token lock before revoking the session, so one of
+            // them always sees the other; deletion's exclusive access lock queues behind in-flight token requests.
+            await session.Identity.LockUserAccessAsync(signedIn.User.Id, exclusive: false, cancellationToken).ConfigureAwait(false);
+            if (!await session.Identity.ShareUserAsync(signedIn.User.Id, cancellationToken).ConfigureAwait(false))
+            {
+                throw new OAuthException("invalid_grant", "The session has ended. Sign in again.", 401);
+            }
+            await session.Operations.LockTokensAsync(cancellationToken).ConfigureAwait(false);
+            var now = clock.GetUtcNow();
+            if (await session.Identity.GetSessionAsync(signedIn.Session.Id, cancellationToken).ConfigureAwait(false) is not { RevokedAt: null } live || live.ExpiresAt <= now)
             {
                 throw new OAuthException("invalid_grant", "The session has ended. Sign in again.", 401);
             }
@@ -529,12 +536,14 @@ public sealed partial class AuthorizationServer(
     }
 
     /// <summary>
-    /// Locks the signed-in user's row (<c>FOR KEY SHARE</c>) before a consent or device decision deletes its request or
-    /// writes a connection (the lock order of <see cref="ShareConnectionUserAsync"/>): a deletion racing it either waits
-    /// for it (and then revokes the new connection) or went first, and then there is nobody to approve for.
+    /// Locks the signed-in user's access (shared) and row (<c>FOR KEY SHARE</c>) before a consent or device decision
+    /// deletes its request or writes a connection (the lock order of <see cref="ShareConnectionUserAsync"/>): a deletion
+    /// racing it either waits for the decision (and then revokes the new connection) or went first, and then there is
+    /// nobody to approve for.
     /// </summary>
     private static async Task ShareRequestUserAsync(IStorageSession session, PendingConsent pending, CancellationToken cancellationToken)
     {
+        await session.Identity.LockUserAccessAsync(pending.User.Id, exclusive: false, cancellationToken).ConfigureAwait(false);
         if (!await session.Identity.ShareUserAsync(pending.User.Id, cancellationToken).ConfigureAwait(false))
         {
             throw new OAuthClientException("access_denied", new HostMessage("OAuth.UserGone"));
@@ -604,15 +613,17 @@ public sealed partial class AuthorizationServer(
     internal static OAuthClientException Busy() => new("temporarily_unavailable", "Something changed at the same time (your user or this request). Start again from the app.");
 
     /// <summary>
-    /// Locks the user a connection belongs to (<c>FOR KEY SHARE</c>) before anything of the connection is claimed or
-    /// written. One lock order everywhere (docs/adr/0022): the user's row, then the connection and its grants, then
-    /// tokens; <c>users.delete</c> and <c>users.disable</c> take the row <c>FOR UPDATE</c> first too, so a token request
-    /// racing them either issues first (and they revoke what it issued) or waits and finds nothing to issue for.
+    /// Locks the user a connection belongs to (the shared access lock, then the row <c>FOR KEY SHARE</c>) before
+    /// anything of the connection is claimed or written. One lock order everywhere (docs/adr/0022): the user, then the
+    /// token lock, then the connection and its grants, then tokens; <c>users.delete</c> and <c>users.disable</c> take
+    /// the access lock exclusively and the row <c>FOR UPDATE</c> first too, so a token request racing them either issues
+    /// first (and they revoke what it issued) or waits behind the deletion and finds nothing to issue for.
     /// </summary>
     private static async Task<AuthorizationRow> ShareConnectionUserAsync(IStorageSession session, Guid authorizationId, CancellationToken cancellationToken)
     {
         var authorization = await session.Identity.GetAuthorizationAsync(authorizationId, cancellationToken).ConfigureAwait(false)
             ?? throw new OAuthException("invalid_grant", "The connection was revoked or its user deleted. Sign in again.");
+        await session.Identity.LockUserAccessAsync(authorization.UserId, exclusive: false, cancellationToken).ConfigureAwait(false);
         if (!await session.Identity.ShareUserAsync(authorization.UserId, cancellationToken).ConfigureAwait(false))
         {
             throw new OAuthException("invalid_grant", "The connection's user no longer exists.");
@@ -625,7 +636,6 @@ public sealed partial class AuthorizationServer(
         var code = parameter("code") ?? throw new OAuthException("invalid_request", "Send the authorization code.");
         var verifier = parameter("code_verifier") ?? throw new OAuthException("invalid_request", "Send the PKCE code_verifier.");
         var clientId = parameter("client_id") ?? throw new OAuthException("invalid_client", "Send the client_id.", 401);
-        var now = clock.GetUtcNow();
         await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
         var grant = await session.Identity.FindGrantAsync(Hash(code), cancellationToken).ConfigureAwait(false);
         if (grant is null || grant.Kind != "code")
@@ -633,6 +643,10 @@ public sealed partial class AuthorizationServer(
             throw new OAuthException("invalid_grant", "The authorization code isn't valid.");
         }
         await ShareConnectionUserAsync(session, grant.AuthorizationId!.Value, cancellationToken).ConfigureAwait(false);
+        await session.Operations.LockTokensAsync(cancellationToken).ConfigureAwait(false);
+        // Read the clock after the wait: a sign-out or revocation that won the token lock may have set the creator's
+        // expiry or left the grant/connection expired meanwhile (docs/spec/09-security.md#identity).
+        var now = clock.GetUtcNow();
         if (!await session.Identity.ClaimGrantAsync(grant.TokenHash, now, cancellationToken).ConfigureAwait(false))
         {
             // A code presented twice: someone else may hold it, so the connection it made is revoked (RFC 9700 4.4).
@@ -673,7 +687,7 @@ public sealed partial class AuthorizationServer(
         {
             throw new OAuthException("invalid_grant", "The connection was revoked.");
         }
-        var response = await IssueAsync(session, WithScopes(authorization, grant), now, cancellationToken).ConfigureAwait(false);
+        var response = await IssueAsync(session, WithScopes(authorization, grant), cancellationToken).ConfigureAwait(false);
         await session.CommitAsync(cancellationToken).ConfigureAwait(false);
         return response;
     }
@@ -682,7 +696,6 @@ public sealed partial class AuthorizationServer(
     {
         var refresh = parameter("refresh_token") ?? throw new OAuthException("invalid_request", "Send the refresh_token.");
         var clientId = parameter("client_id") ?? throw new OAuthException("invalid_client", "Send the client_id.", 401);
-        var now = clock.GetUtcNow();
         await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
         var grant = await session.Identity.FindGrantAsync(Hash(refresh), cancellationToken).ConfigureAwait(false);
         if (grant is null || grant.Kind != "refresh" || (string?)grant.Details["clientId"] != clientId)
@@ -690,6 +703,9 @@ public sealed partial class AuthorizationServer(
             throw new OAuthException("invalid_grant", "The refresh token isn't valid.");
         }
         await ShareConnectionUserAsync(session, grant.AuthorizationId!.Value, cancellationToken).ConfigureAwait(false);
+        await session.Operations.LockTokensAsync(cancellationToken).ConfigureAwait(false);
+        // Read the clock after the wait: a revocation that won the token lock may have expired the connection meanwhile.
+        var now = clock.GetUtcNow();
         if (!await session.Identity.ClaimGrantAsync(grant.TokenHash, now, cancellationToken).ConfigureAwait(false))
         {
             // A revoke marks every grant of the connection used: that refresh token wasn't just used by a retry.
@@ -739,23 +755,36 @@ public sealed partial class AuthorizationServer(
             }
             authorization = authorization with { Scopes = [.. asked.Distinct()] };
         }
-        var response = await IssueAsync(session, authorization, now, cancellationToken).ConfigureAwait(false);
+        var response = await IssueAsync(session, authorization, cancellationToken).ConfigureAwait(false);
         await session.CommitAsync(cancellationToken).ConfigureAwait(false);
         return response;
     }
 
-    private async Task<TokenResponse> IssueAsync(IStorageSession session, AuthorizationRow authorization, DateTimeOffset now, CancellationToken cancellationToken)
+    private async Task<TokenResponse> IssueAsync(IStorageSession session, AuthorizationRow authorization, CancellationToken cancellationToken)
     {
         // The first-party CLI's tokens are the person's: their writes go where the person's would (the shared draft), and
         // they may mint the agent token (tokens.create with agent: true), which lives as long as the connection. Whether a
         // connection is the CLI's was decided once, at authorize time, and is never computed from a token request.
         var firstParty = authorization.FirstParty;
-        // The user's row is locked FOR KEY SHARE until this commits: a deletion (FOR UPDATE) waits for it and then removes
-        // the token, or went first, and then there is nobody to issue a token to.
+        // The user's access lock is held shared and their row FOR KEY SHARE until this commits: a deletion takes the
+        // access lock exclusively first, so it waits for token requests in flight, issues no new ones meanwhile, and
+        // then removes (or revokes) the token; a token request that got the lock after the deletion finds it gone. The
+        // token lock serializes with every revocation: one that waits sees this token; one that won leaves the
+        // connection revoked or expired in the fresh read below.
+        await session.Identity.LockUserAccessAsync(authorization.UserId, exclusive: false, cancellationToken).ConfigureAwait(false);
         if (!await session.Identity.ShareUserAsync(authorization.UserId, cancellationToken).ConfigureAwait(false))
         {
             throw new OAuthException("invalid_grant", "The connection's user no longer exists.");
         }
+        await session.Operations.LockTokensAsync(cancellationToken).ConfigureAwait(false);
+        // Read the clock after the waits: sign-out or a revocation that won the token lock may have expired the connection.
+        var now = clock.GetUtcNow();
+        var live = await session.Identity.GetAuthorizationAsync(authorization.Id, cancellationToken).ConfigureAwait(false);
+        if (live is null || live.RevokedAt is not null || live.ExpiresAt <= now)
+        {
+            throw new OAuthException("invalid_grant", "The connection was revoked or expired. Sign in again.");
+        }
+        authorization = live with { Scopes = authorization.Scopes };
         var user = await session.Identity.GetUserAsync(authorization.UserId, cancellationToken).ConfigureAwait(false);
         var accessToken = TokenKinds.PrefixOf(TokenKinds.OAuth) + Secret();
         var accessExpires = Min(now + Options.AccessTokenLifetime, authorization.ExpiresAt);

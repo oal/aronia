@@ -46,6 +46,7 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
             await CheckAsync(ctx, moved, ct).ConfigureAwait(false);
             await ApplyReKeysAsync(ctx, null, reKeys, ct).ConfigureAwait(false);
             await ctx.Content.SetDraftPlaceAsync(loaded.Entry.Id, parent, sortKey, ct).ConfigureAwait(false);
+            ctx.RecordSharedStateChange(loaded.Entry.Id);
             var after = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct).ConfigureAwait(false);
             await DraftProjection.RefreshAsync(ctx, after.Entry.Id, ct).ConfigureAwait(false);
             ctx.Emit(EventTypes.EntryMoved, after.Entry.Id, new EntryMovedPayload(after.Entry.Type, after.Entry.SiteId, parent, [], []), AroniaJson.Context.EntryMovedPayload);
@@ -295,6 +296,7 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
     /// <summary>Writes <see cref="NeighboursAsync"/>' new keys: an unplaced page's draft key, or a changeset change's recorded key.</summary>
     internal static async ValueTask ApplyReKeysAsync(OperationContext ctx, Guid? changeset, IReadOnlyList<ReKey> reKeys, CancellationToken ct)
     {
+        var shared = new List<Guid>();
         foreach (var reKey in reKeys)
         {
             if (reKey.Change is { } change)
@@ -307,7 +309,12 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
             else if (changeset is null)
             {
                 await ctx.Content.SetDraftPlaceAsync(reKey.Entry, reKey.Parent, reKey.Key, ct).ConfigureAwait(false);
+                shared.Add(reKey.Entry);
             }
+        }
+        if (shared.Count > 0)
+        {
+            ctx.RecordSharedStateChange(shared);
         }
     }
 

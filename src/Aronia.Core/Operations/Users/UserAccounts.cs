@@ -202,6 +202,18 @@ public sealed partial class UserAccounts(
     public const string InvitationKind = "invitation";
     public const string RecoveryKind = "recovery";
 
+    /// <summary>Queued email kinds (beside a recovery page request, <see cref="RecoveryRequestKind"/>).</summary>
+    public const string RecoveryRequestKind = "recovery";
+    public const string InvitationEmailKind = "invitation";
+    public const string InvitationProviderEmailKind = "invitationProvider";
+    public const string AdminRecoveryEmailKind = "adminRecovery";
+
+    /// <summary>The queued emails an invitation or recovery link replaces.</summary>
+    public static readonly IReadOnlyCollection<string> InvitationEmailKinds = [InvitationEmailKind, InvitationProviderEmailKind];
+
+    /// <summary>Every queued account email about a user (the recovery page requests aren't keyed by a user).</summary>
+    public static readonly IReadOnlyCollection<string> PendingEmailKinds = [InvitationEmailKind, InvitationProviderEmailKind, AdminRecoveryEmailKind];
+
     private static readonly TimeSpan FlowLifetime = TimeSpan.FromMinutes(30);
 
     /// <summary>
@@ -281,68 +293,82 @@ public sealed partial class UserAccounts(
     }
 
     /// <summary>
-    /// Makes an invitation's link (built-in users) and sends its email (not on a dry run), or, <paramref name="handed"/>,
-    /// returns the link instead (null on a dry run: it is shown once, by the real call); returns until when the link works.
+    /// Makes an invitation's link (built-in users) and queues its email after this operation commits, or,
+    /// <paramref name="handed"/>, makes the link and returns it instead (null on a dry run: it is shown once, by the real
+    /// call); returns until when the link works.
     /// </summary>
     internal async ValueTask<(DateTimeOffset? Expires, string? Link)> SendInvitationAsync(OperationContext ctx, UserRow user, bool handed, CancellationToken ct)
     {
         if (handed)
         {
+            await ctx.Session.Identity.DeletePendingEmailsAsync(user.Id, InvitationEmailKinds, ct).ConfigureAwait(false);
             var url = await InsertLinkAsync(ctx, user, InvitationKind, options.HandedLinkLifetime, ct).ConfigureAwait(false);
             return (ctx.Now + options.HandedLinkLifetime, ctx.DryRun ? null : url);
         }
         var baseUrl = links!.BaseUrl!.TrimEnd('/');
-        var host = HostOf(baseUrl);
-        var inviter = ctx.Actor.Name ?? ctx.Actor.Id;
-        // In the language it was sent in: the invited person's preference, which users.invite set (or English).
         var language = user.Language;
-        EmailMessage message;
-        DateTimeOffset? expires = null;
-        if (options.BuiltInUsers)
+        DateTimeOffset? expires = options.BuiltInUsers ? ctx.Now + options.InvitationLifetime : null;
+        // A new invitation replaces the old link and any queued invitation email, so an old email can't make another link.
+        await ctx.Session.Identity.DeleteUnusedLinksAsync(user.Id, InvitationKind, ct).ConfigureAwait(false);
+        await ctx.Session.Identity.DeletePendingEmailsAsync(user.Id, InvitationEmailKinds, ct).ConfigureAwait(false);
+        await QueueEmailAsync(ctx, new RecoveryRequestRow(Guid.CreateVersion7(ctx.Now), user.Email ?? user.Id, baseUrl, ctx.Now)
         {
-            var url = await InsertLinkAsync(ctx, user, InvitationKind, options.InvitationLifetime, ct).ConfigureAwait(false);
-            expires = ctx.Now + options.InvitationLifetime;
-            message = Email(user, HostText.Format("Email.Invitation.Subject", language, host),
-                HostText.Format("Email.Invitation.Body", language, inviter, host, url, HostText.DateTime(expires.Value, language)), language);
-        }
-        else
-        {
-            var providers = options.Providers.Count == 0 ? HostText.Get("Email.InvitationProvider.Default", language) : HostText.Or(options.Providers, language);
-            message = Email(user, HostText.Format("Email.Invitation.Subject", language, host),
-                HostText.Format("Email.InvitationProvider.Body", language, inviter, host, baseUrl, providers, user.Email ?? user.Id), language);
-        }
-        if (!ctx.DryRun)
-        {
-            await SendAsync(message, ct).ConfigureAwait(false);
-        }
+            Kind = options.BuiltInUsers ? InvitationEmailKind : InvitationProviderEmailKind,
+            UserId = user.Id,
+            Name = user.Name,
+            Language = language,
+            ExpiresAt = expires,
+            ActorName = ctx.Actor.Name ?? ctx.Actor.Id,
+            CreatedBy = ctx.Actor.ToRef(),
+            LocalDeveloper = await LocalDeveloperCredentials.ActsAsAsync(ctx, ct).ConfigureAwait(false),
+        }, ct).ConfigureAwait(false);
         return (expires, null);
     }
 
     /// <summary>
-    /// <c>users.recover</c>: a recovery link an administrator made, emailed to the user (valid for
-    /// <see cref="UserOptions.RecoveryLifetime"/>, not on a dry run) or, <paramref name="handed"/>, returned (valid for
-    /// <see cref="UserOptions.HandedLinkLifetime"/>; null on a dry run). Replaces the user's unused recovery links.
+    /// <c>users.recover</c>: makes a recovery link an administrator made and queues its email after this operation
+    /// commits (valid for <see cref="UserOptions.RecoveryLifetime"/>), or, <paramref name="handed"/>, makes the link and
+    /// returns it (valid for <see cref="UserOptions.HandedLinkLifetime"/>; null on a dry run). Replaces the user's unused
+    /// recovery links and any pending invitation.
     /// </summary>
     internal async ValueTask<(DateTimeOffset Expires, string? Link)> SendRecoveryAsync(OperationContext ctx, UserRow user, bool handed, CancellationToken ct)
     {
         var lifetime = handed ? options.HandedLinkLifetime : options.RecoveryLifetime;
-        // An invited user's pending invitation goes: the recovery link replaces it.
+        // An invited user's pending invitation goes: the recovery link replaces it, and an earlier queued recovery email too.
         await ctx.Session.Identity.DeleteUnusedLinksAsync(user.Id, InvitationKind, ct).ConfigureAwait(false);
-        var url = await InsertLinkAsync(ctx, user, RecoveryKind, lifetime, ct).ConfigureAwait(false);
+        await ctx.Session.Identity.DeletePendingEmailsAsync(user.Id, [.. InvitationEmailKinds, AdminRecoveryEmailKind], ct).ConfigureAwait(false);
         var expires = ctx.Now + lifetime;
         if (handed)
         {
+            var url = await InsertLinkAsync(ctx, user, RecoveryKind, lifetime, ct).ConfigureAwait(false);
             return (expires, ctx.DryRun ? null : url);
         }
-        var host = HostOf(links!.BaseUrl!);
-        var language = user.Language;
-        var message = Email(user, HostText.Format("Email.Recovery.Subject", language, host),
-            HostText.Format("Email.RecoveryByAdmin.Body", language, ctx.Actor.Name ?? ctx.Actor.Id, host, user.Email ?? user.Id, url, HostText.DateTime(expires, language)), language);
-        if (!ctx.DryRun)
+        await ctx.Session.Identity.DeleteUnusedLinksAsync(user.Id, RecoveryKind, ct).ConfigureAwait(false);
+        await QueueEmailAsync(ctx, new RecoveryRequestRow(Guid.CreateVersion7(ctx.Now), user.Email ?? user.Id, links!.BaseUrl!.TrimEnd('/'), ctx.Now)
         {
-            await SendAsync(message, ct).ConfigureAwait(false);
-        }
+            Kind = AdminRecoveryEmailKind,
+            UserId = user.Id,
+            Name = user.Name,
+            Language = user.Language,
+            ExpiresAt = expires,
+            ActorName = ctx.Actor.Name ?? ctx.Actor.Id,
+            CreatedBy = ctx.Actor.ToRef(),
+            LocalDeveloper = await LocalDeveloperCredentials.ActsAsAsync(ctx, ct).ConfigureAwait(false),
+        }, ct).ConfigureAwait(false);
         return (expires, null);
+    }
+
+    /// <summary>Records a queued account email in the operation's transaction and asks the worker to send it after commit.</summary>
+    private async ValueTask QueueEmailAsync(OperationContext ctx, RecoveryRequestRow row, CancellationToken ct)
+    {
+        if (jobs is null || jobs.Find(RecoveryEmailJob.Name) is null || !jobs.Options.Enabled)
+        {
+            throw Fail.Unavailable(UnavailableReason.EmailUnavailable, "This host doesn't run jobs, so it can't send email outside a transaction.",
+                "Run the host with the worker role and jobs enabled (Aronia:Jobs:Enabled).");
+        }
+        await ctx.Session.Identity.InsertRecoveryRequestAsync(row, ct).ConfigureAwait(false);
+        await jobs.QueueForRequestAsync(ctx.Session, RecoveryEmailJob.Name, ct).ConfigureAwait(false);
+        ctx.OnCommitted(jobs.Wake);
     }
 
     /// <summary>Whether a user may get a recovery link (no identity provider linked to them, unless allowed).</summary>
@@ -358,18 +384,6 @@ public sealed partial class UserAccounts(
             LocalDeveloper = await LocalDeveloperCredentials.ActsAsAsync(ctx, ct).ConfigureAwait(false),
         }, ct).ConfigureAwait(false);
         return $"{links!.BaseUrl!.TrimEnd('/')}/auth/{(kind == RecoveryKind ? "recovery" : "invitation")}?token={secret}";
-    }
-
-    private async ValueTask SendAsync(EmailMessage message, CancellationToken ct)
-    {
-        try
-        {
-            await sender!.SendAsync(message, ct).ConfigureAwait(false);
-        }
-        catch (Exception e) when (e is not OperationCanceledException)
-        {
-            throw Fail.Unavailable(UnavailableReason.EmailUnavailable, $"The email to {message.To} couldn't be sent ({e.Message}).", "Check Aronia:Email, then try again.");
-        }
     }
 
     /// <summary>
@@ -403,49 +417,134 @@ public sealed partial class UserAccounts(
     }
 
     /// <summary>
-    /// Handles the queued recovery requests (the <see cref="RecoveryEmailJob"/>): for each, a link when the address is an
-    /// enabled user's that may recover (<see cref="UserOptions.RecoveryAllowsLinkedUsers"/>), or has a role in
-    /// <c>Aronia:Access:Grants</c> and no user yet (the first administrator of an installation sets up their passkey this
-    /// way; the user is created then); nothing otherwise. Each link is committed first and its email sent after, outside
-    /// any transaction; a send that fails is logged (the person can ask again) and counted.
+    /// Handles the queued account emails (the <see cref="RecoveryEmailJob"/>): recovery requests from <c>/auth/recover</c>,
+    /// invitations and administrator recovery links. Each email's link is made (if it has one) and committed in a short
+    /// transaction first, then the email is sent outside any transaction; a send that fails is logged and counted.
     /// </summary>
-    public async Task<(int Sent, int Skipped, int Failed)> SendRecoveryEmailsAsync(CancellationToken ct)
+    public async Task<(int Sent, int Skipped, int Failed)> SendQueuedEmailsAsync(CancellationToken ct)
     {
         int sent = 0, skipped = 0, failed = 0;
         while (!ct.IsCancellationRequested)
         {
             var now = clock.GetUtcNow();
             EmailMessage? message = null;
-            string? userId = null;
+            string? recipient = null;
             await using (var session = await storage.BeginAsync(ct).ConfigureAwait(false))
             {
                 var store = session.Identity;
-                if (await store.TakeRecoveryRequestAsync(ct).ConfigureAwait(false) is not { } request)
+                if (await store.PeekRecoveryRequestAsync(ct).ConfigureAwait(false) is not { } candidate)
                 {
                     break;
                 }
-                var address = request.Email;
-                var user = request.RequestedAt + options.RecoveryLifetime <= now ? null : await store.LockUserAsync(address, ct).ConfigureAwait(false);
-                if (user is null && request.RequestedAt + options.RecoveryLifetime > now && access.RolesOf(address).Count > 0)
+                var skip = (candidate.LocalDeveloper && !access.LocalDeveloperAllowed) || (candidate.ExpiresAt is { } due && due <= now);
+                UserRow? user = null;
+                if (!skip)
                 {
-                    user = new UserRow(address, address, null, now, null) { InvitedAt = now };
-                    await store.InsertUserAsync(user, ct).ConfigureAwait(false);
-                }
-                if (user is { DisabledAt: null } && sender is not null && await MayRecoverAsync(store, user.Id, ct).ConfigureAwait(false))
-                {
-                    var baseUrl = request.BaseUrl;
-                    await store.DeleteUnusedLinksAsync(user.Id, RecoveryKind, ct).ConfigureAwait(false);
-                    var secret = Secret();
-                    var expires = now + options.RecoveryLifetime;
-                    await store.InsertLinkAsync(new UserLinkRow(Hash(secret), RecoveryKind, user.Id, address, now, expires, null, null), ct).ConfigureAwait(false);
-                    userId = user.Id;
-                    // In the person's language (their preference, else English): the request doesn't say who asked.
-                    message = new EmailMessage(address, HostText.Format("Email.Recovery.Subject", user.Language, HostOf(baseUrl)),
-                        HostText.Format("Email.Recovery.Body", user.Language, HostOf(baseUrl), address, $"{baseUrl}/auth/recovery?token={secret}", HostText.DateTime(expires, user.Language)))
+                    // Lock the user's row first: an operation that changes a user locks their row before deleting the user's
+                    // queued emails, so claiming the queued row before locking the user would invert that order (ADR 0022).
+                    switch (candidate.Kind)
                     {
-                        ToName = user.Name,
-                        Language = HostText.Culture(user.Language).Name,
-                    };
+                        case InvitationEmailKind or InvitationProviderEmailKind or AdminRecoveryEmailKind:
+                            user = candidate.UserId is { } id ? await store.LockUserAsync(id, ct).ConfigureAwait(false) : null;
+                            break;
+                        default:
+                            var address = candidate.Email;
+                            user = candidate.RequestedAt + options.RecoveryLifetime <= now ? null : await store.LockUserAsync(address, ct).ConfigureAwait(false);
+                            if (user is null && candidate.RequestedAt + options.RecoveryLifetime > now && access.RolesOf(address).Count > 0)
+                            {
+                                user = new UserRow(address, address, null, now, null) { InvitedAt = now };
+                                await store.InsertUserAsync(user, ct).ConfigureAwait(false);
+                            }
+                            break;
+                    }
+                }
+                var request = await store.ClaimRecoveryRequestAsync(candidate.Id, ct).ConfigureAwait(false);
+                if (request is null)
+                {
+                    // Another worker claimed it between the peek and the claim.
+                    await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                    continue;
+                }
+                if (skip)
+                {
+                    await session.CommitAsync(ct).ConfigureAwait(false);
+                    skipped++;
+                    continue;
+                }
+                var baseUrl = request.BaseUrl.TrimEnd('/');
+                var host = HostOf(baseUrl);
+                switch (request.Kind)
+                {
+                    case InvitationEmailKind or InvitationProviderEmailKind:
+                    {
+                        if (user is null || user.DisabledAt is not null || user.LastSignInAt is not null)
+                        {
+                            break;
+                        }
+                        var language = request.Language ?? user.Language;
+                        var inviter = request.ActorName ?? request.CreatedBy?.Id ?? "";
+                        if (request.Kind == InvitationEmailKind)
+                        {
+                            if (request.ExpiresAt is not { } expires)
+                            {
+                                break;
+                            }
+                            await store.DeleteUnusedLinksAsync(user.Id, InvitationKind, ct).ConfigureAwait(false);
+                            var secret = Secret();
+                            await store.InsertLinkAsync(new UserLinkRow(Hash(secret), InvitationKind, user.Id, request.Email, now, expires, null, request.CreatedBy)
+                            {
+                                LocalDeveloper = request.LocalDeveloper,
+                            }, ct).ConfigureAwait(false);
+                            message = EmailTo(request.Email, request.Name ?? user.Name, HostText.Format("Email.Invitation.Subject", language, host),
+                                HostText.Format("Email.Invitation.Body", language, inviter, host, $"{baseUrl}/auth/invitation?token={secret}", HostText.DateTime(expires, language)), language);
+                        }
+                        else
+                        {
+                            var providers = options.Providers.Count == 0 ? HostText.Get("Email.InvitationProvider.Default", language) : HostText.Or(options.Providers, language);
+                            message = EmailTo(request.Email, request.Name ?? user.Name, HostText.Format("Email.Invitation.Subject", language, host),
+                                HostText.Format("Email.InvitationProvider.Body", language, inviter, host, baseUrl, providers, user.Email ?? user.Id), language);
+                        }
+                        recipient = user.Id;
+                        break;
+                    }
+                    case AdminRecoveryEmailKind:
+                    {
+                        if (user is null || user.DisabledAt is not null || request.ExpiresAt is not { } expires || !await MayRecoverAsync(store, user.Id, ct).ConfigureAwait(false))
+                        {
+                            break;
+                        }
+                        await store.DeleteUnusedLinksAsync(user.Id, RecoveryKind, ct).ConfigureAwait(false);
+                        var secret = Secret();
+                        await store.InsertLinkAsync(new UserLinkRow(Hash(secret), RecoveryKind, user.Id, request.Email, now, expires, null, request.CreatedBy)
+                        {
+                            LocalDeveloper = request.LocalDeveloper,
+                        }, ct).ConfigureAwait(false);
+                        var language = request.Language ?? user.Language;
+                        var admin = request.ActorName ?? request.CreatedBy?.Id ?? "";
+                        message = EmailTo(request.Email, request.Name ?? user.Name, HostText.Format("Email.Recovery.Subject", language, host),
+                            HostText.Format("Email.RecoveryByAdmin.Body", language, admin, host, user.Email ?? user.Id, $"{baseUrl}/auth/recovery?token={secret}", HostText.DateTime(expires, language)), language);
+                        recipient = user.Id;
+                        break;
+                    }
+                    default:
+                    {
+                        if (user is { DisabledAt: null } && sender is not null && await MayRecoverAsync(store, user.Id, ct).ConfigureAwait(false))
+                        {
+                            await store.DeleteUnusedLinksAsync(user.Id, RecoveryKind, ct).ConfigureAwait(false);
+                            var secret = Secret();
+                            var expires = now + options.RecoveryLifetime;
+                            await store.InsertLinkAsync(new UserLinkRow(Hash(secret), RecoveryKind, user.Id, request.Email, now, expires, null, null), ct).ConfigureAwait(false);
+                            recipient = user.Id;
+                            // In the person's language (their preference, else English): the request doesn't say who asked.
+                            message = new EmailMessage(request.Email, HostText.Format("Email.Recovery.Subject", user.Language, HostOf(baseUrl)),
+                                HostText.Format("Email.Recovery.Body", user.Language, HostOf(baseUrl), request.Email, $"{baseUrl}/auth/recovery?token={secret}", HostText.DateTime(expires, user.Language)))
+                            {
+                                ToName = user.Name,
+                                Language = HostText.Culture(user.Language).Name,
+                            };
+                        }
+                        break;
+                    }
                 }
                 await session.CommitAsync(ct).ConfigureAwait(false);
             }
@@ -462,7 +561,7 @@ public sealed partial class UserAccounts(
             catch (Exception e) when (e is not OperationCanceledException)
             {
                 failed++;
-                Log.RecoveryFailed(logger, userId!, e);
+                Log.EmailFailed(logger, recipient ?? message.To, e);
             }
         }
         return (sent, skipped, failed);
@@ -1021,11 +1120,11 @@ public sealed partial class UserAccounts(
 
     private static string HostOf(string baseUrl) => Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) ? uri.Authority : baseUrl;
 
-    /// <summary>An email to a user that greets them by name (when known) in a language.</summary>
-    private static EmailMessage Email(UserRow user, string subject, string body, string? language) =>
-        new(user.Email ?? user.Id, subject, HostText.Format("Email.Greeting", language, user.Name is { } name ? " " + name : "") + "\n\n" + body)
+    /// <summary>An email that greets the person by name (when known) in a language.</summary>
+    private static EmailMessage EmailTo(string address, string? name, string subject, string body, string? language) =>
+        new(address, subject, HostText.Format("Email.Greeting", language, name is { } who ? " " + who : "") + "\n\n" + body)
         {
-            ToName = user.Name,
+            ToName = name,
             Language = HostText.Culture(language).Name,
         };
 
@@ -1040,15 +1139,16 @@ public sealed partial class UserAccounts(
         [LoggerMessage(Level = LogLevel.Warning, Message = "The notice about {User}'s recovery couldn't be sent.")]
         public static partial void NoticeFailed(ILogger logger, string user, Exception exception);
 
-        [LoggerMessage(Level = LogLevel.Warning, Message = "The recovery link for {User} couldn't be sent; they can ask again.")]
-        public static partial void RecoveryFailed(ILogger logger, string user, Exception exception);
+        [LoggerMessage(Level = LogLevel.Warning, Message = "The queued account email for {User} couldn't be sent.")]
+        public static partial void EmailFailed(ILogger logger, string user, Exception exception);
     }
 }
 
 /// <summary>
-/// Sends the recovery links people asked for on <c>/auth/recover</c> (docs/spec/09-security.md#identity): queued by
-/// each request (and every 5 minutes, for requests a lost run left), run by the worker's scheduler, so the email goes out
-/// outside the request and any transaction. Added by <c>AddIdentity()</c>; off with the jobs (<c>Aronia:Jobs:Enabled</c>).
+/// Sends queued account emails (docs/spec/09-security.md#identity): recovery links people asked for on <c>/auth/recover</c>,
+/// invitations and administrator recovery links queued by an operation. Run by the worker's scheduler, so every email goes
+/// out after the transaction that queued it commits and outside any request or transaction, and a failed write never sends
+/// one. Added by <c>AddIdentity()</c>; off with the jobs (<c>Aronia:Jobs:Enabled</c>).
 /// </summary>
 public sealed class RecoveryEmailJob(UserAccounts accounts) : Jobs.IJob
 {
@@ -1058,15 +1158,15 @@ public sealed class RecoveryEmailJob(UserAccounts accounts) : Jobs.IJob
     {
         MaxAttempts = 1,
         Timeout = TimeSpan.FromMinutes(5),
-        Description = "Sends the recovery links people asked for (queued by the recovery page).",
+        Description = "Sends queued account emails: recovery links people asked for, invitations and administrator recovery links.",
     };
 
     public async Task<System.Text.Json.Nodes.JsonNode?> RunAsync(Jobs.JobContext context, CancellationToken cancellationToken)
     {
-        var (sent, skipped, failed) = await accounts.SendRecoveryEmailsAsync(cancellationToken).ConfigureAwait(false);
+        var (sent, skipped, failed) = await accounts.SendQueuedEmailsAsync(cancellationToken).ConfigureAwait(false);
         if (failed > 0)
         {
-            throw new InvalidOperationException($"{failed} recovery email(s) couldn't be sent ({sent} sent); see the log. The people can ask again.");
+            throw new InvalidOperationException($"{failed} email(s) couldn't be sent ({sent} sent); see the log.");
         }
         return new System.Text.Json.Nodes.JsonObject { ["sent"] = sent, ["skipped"] = skipped };
     }

@@ -31,6 +31,22 @@ colors:
   agent-soft: "#f8e7ef"
   agent-ink: "#7c1c4a"
   person-caret: "#1f6aa6"
+  site-1: "#e3edf9"
+  site-1-ink: "#1d4f86"
+  site-2: "#e6f0dc"
+  site-2-ink: "#3d5a1e"
+  site-3: "#f6eccb"
+  site-3-ink: "#6b5200"
+  site-4: "#e4e7ee"
+  site-4-ink: "#364156"
+  site-5: "#f8e6dc"
+  site-5-ink: "#8a3b17"
+  site-6: "#f1e4f5"
+  site-6-ink: "#6a2c80"
+  site-7: "#fbe3e6"
+  site-7-ink: "#8f2436"
+  site-8: "#f1e7dd"
+  site-8-ink: "#69401f"
   attention: "#8f5200"
   attention-soft: "#fdf0d9"
   attention-line: "#e9c27e"
@@ -200,6 +216,12 @@ The "Berry" palette (the product is named Aronia, after the chokeberry): neutral
 - **Agent Magenta** (`--agent` #9a2a60, toward the site's wine #8a1a4e; dark #ee8fbd, `--agent-soft`, `--agent-ink`): only the spark mark beside an agent's name.
 - **Caret Blue** (`--person`, #1f6aa6): other people's carets and presence.
 
+### Sites
+- **Site Tints** (`--site-1-…` to `--site-8-…`: blue, green, ochre, slate, orange, purple, rose, brown; each a `-soft`
+  tile, an `-ink` for its letters at 4.5:1 or more, and a brighter `-rail` tile under `--rail` letters for the sidebar;
+  dark values for `-soft` and `-ink`): a site's letter tile when its favicon doesn't load (`components/SiteMark.tsx`),
+  picked from the site's id. Never teal or magenta. `test/tokens.test.ts` holds each pair at AA in both themes.
+
 ### State
 - **Attention Amber** (`--attn` #8f5200, `--attn-soft`, `--attn-line`; `--warning*` name the same): a conflict to
   decide, problems before review, a changeset that no longer takes edits.
@@ -222,6 +244,9 @@ is neutral (`--cs-shared*`). Teal means "edits go to a changeset" and nothing el
 
 **The Named Agent Rule.** An agent is always shown by its name with the spark beside it (on a neutral disc as an
 avatar). It never gets a colour, a tinted box or a badge tone of its own.
+
+**The Site Mark Rule.** A site is shown by its name with its mark before it: its favicon, else its letters on its
+tint. The tint marks the site and nothing else: never a site's panels, rows or badges, and never a state.
 
 **The Words First Rule.** Colour never carries a state alone: the switch says "Edits go to …", tokens carry text, a
 closed changeset adds an alert with words.
@@ -325,9 +350,24 @@ by the text, `spark` among them.
 - **A role's limits** (M21-B, `.role-limits`): after the role in a People chip (`.role-chip[data-limited]`), in
   `--text-2`; the roles dialog lists limited grants as `.grant-item` rows (role, limits, Remove) above `.grant-form`, a
   fieldset with the role, site and page selects in one wrapping row and the type and language checkboxes in columns.
+- **A site's mark** (`.site-mark`, `SiteMark.tsx`): the site's favicon on a `--surface-2` tile with a hairline, else its
+  letters (one, or two for a name of two words; bold) on its tint, in the same box, so nothing moves when the favicon
+  loads; decorative (the name is beside it). 44 px on a site card (`-lg`, 6 px radius), 28 px in the switcher (`-sm`,
+  4 px), 15 px in a chip (`-chip`, 19 px wide with two letters). On the sidebar the tile is the tint's `-rail` under
+  `--rail` letters; All sites has a neutral tile with the `site` icon (an outline on the sidebar).
+- **A site** (multi-site, `.chip-site` in `.changeset-sites`): the plain chip with the site's mark before the site's name,
+  one per site a changeset touches (4 px apart; in a row's meta line it is as quiet as the type); "Shared" for an entry
+  of no site, without a mark. Only with more than one site. A changeset whose sites have no preview address says so
+  in Preview's place as small muted text (`.review-no-preview`).
 
 ### Panels
 - White, 1 px `--border`, 10 px, `--shadow`; a header row with a 28 px icon tile and a hairline under it.
+- **A site card** (Content under All sites, `.site-card` in `.site-cards`, a grid of cards at least 320 px wide): a
+  panel with 20 px padding; the site's 44 px mark before the name (18 px bold) and host
+  (`--text-2`), the locales as `.locale-status` tokens on the right; the root page in a `--surface-2` well with a 30 px
+  icon tile; a badge for what waits for review (accent with the review icon, else neutral); the primary Open in a footer
+  under a hairline, pinned to the card's foot so cards in a row line up. The index's hint where the site's items were is
+  `.content-index-hint` (small, `--text-2`).
 
 ### Inputs / Fields
 - **Style:** 40 px, 6 px, 1 px `--control-border`, white, 16 px text; label 15 px/600 above, description in `--text-2`,
@@ -481,7 +521,7 @@ outlines the site's overlay draws, so the pair reads the same in the frame and a
   in English/light and Norwegian/dark.
 
 ### Don't:
-- **Don't** give a changeset, an agent or a person a colour of their own.
+- **Don't** give a changeset, an agent or a person a colour of their own (a site's tint is only its mark's).
 - **Don't** write a `style` attribute or inline `<style>` (the CSP blocks them; TipTap is made with `injectCSS: false`).
 - **Don't** put a card inside a card, or set labels in capitals.
 - **Don't** use the berry anywhere but the mark, or teal for anything but where edits go.

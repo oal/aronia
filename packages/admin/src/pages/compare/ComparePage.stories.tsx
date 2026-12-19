@@ -72,3 +72,12 @@ export const OlderPackage: Story = { parameters: { previewSupport: "older" } };
 
 /** A host without a preview site: nothing to compare. */
 export const NoPreview: Story = { parameters: { previewSite: false } };
+
+/**
+ * Two sites, a page on the events site, which has no preview address here: the frames' place says so, with the key to set,
+ * and the field changes stay below. (Each page is compared on its own site's preview address.)
+ */
+export const SiteWithoutPreview: Story = {
+  args: { search: { site: "events", path: "/" } },
+  parameters: { fakeHost: compareHost(changesets.newsletter, { twoSites: true }) },
+};

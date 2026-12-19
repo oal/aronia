@@ -13,6 +13,9 @@
 #      documents register (aronia graphql register) and run by id over GET with ETag/304, cache tags and a preview
 #      token's no-store; a production host runs only registered documents, and the built front end renders the article
 #      page's GraphQL part against it.
+#   (multi-site) The sample's second site, the help centre (docs, https://docs.example.com): resolve?url= by its host, the
+#      front end picking it by the request's host name (its pages, sitemap and robots.txt, the shared author in a guide's
+#      byline, Vary: Host), a token of its site previewing its draft there, and neither site answering the other's pages.
 #   5. Add a field to a copy of the C# Article type, build it, regenerate the TS types from its manifest into a copy
 #      of the front end, and check the new field is typed and the copy still typechecks. No tracked file changes.
 #
@@ -145,6 +148,7 @@ step "Starting the sample host at $CMS"
   Aronia__Plans__DryRunStepLimit=3 Aronia__Plans__ChunkSize=2 Aronia__Worker__RunInterval=00:00:00.500 \
   Blobs__Root="$WORK/blobs" Aronia__Media__StagingDirectory="$WORK/staging" \
   Aronia__Sites__main__Origin="https://www.example.com" Aronia__Sites__main__Aliases__0="example.com" \
+  Aronia__Sites__docs__Origin="https://docs.example.com" \
   exec dotnet bin/Debug/net10.0/Example.Cms.dll --urls "$CMS"
 ) >"$WORK/cms.log" 2>&1 &
 CMS_PID=$!
@@ -211,7 +215,7 @@ DOC_ID="$(json '$.data.items[0].id' <"$WORK/register.json")"
 aronia graphql register --env "$CMS" --json >"$WORK/reregister.json"
 [[ "$(json '$.data.created' <"$WORK/reregister.json")" == "0" ]] || fail "registering again stored something"
 ok "aronia graphql register sent samples/web/src/aronia.documents.json (ArticleDetails, $DOC_ID); again, nothing new"
-VARS="$(node -e 'console.log(encodeURIComponent(JSON.stringify({id:process.argv[1],locale:"en"})))' "$CHILD_ID")"
+VARS="$(node -e 'console.log(encodeURIComponent(JSON.stringify({id:process.argv[1],site:"main",locale:"en"})))' "$CHILD_ID")"
 curl -fsS -D "$WORK/gql.headers" -H 'Accept: application/graphql-response+json' "$CMS/api/query/v1/graphql?id=$DOC_ID&variables=$VARS" >"$WORK/gql.json"
 [[ "$(json '$.data.entry.author.name' <"$WORK/gql.json")" == "Ingrid Haugland" ]] || { cat "$WORK/gql.json" >&2; fail "the trusted document doesn't return the expanded author"; }
 grep -qi '^cache-control: public' "$WORK/gql.headers" || fail "a GET of a trusted document isn't public"
@@ -355,6 +359,56 @@ grep -qi '^x-robots-tag: noindex' "$WORK/sitemap.headers" || fail "the sitemap o
 grep -qi '^cache-tag: .*r:main:en' "$WORK/sitemap.headers" || fail "the sitemap doesn't carry the routes listing's cache tag"
 ok "the sitemap is X-Robots-Tag: noindex on a site that isn't indexable, and tagged so a publish purges it"
 
+step "The second site: the help centre (docs), on a host name of its own"
+DOCS_HOST="docs.example.com"
+WASH_ID="$(uuid5 wash-shells)"
+PITCH_ID="$(uuid5 pitch-tent)"
+curl -fsS "$CMS/api/query/v1/resolve?url=https%3A%2F%2F$DOCS_HOST%2Fcare%2Fwashing-shells" >"$WORK/docs-resolve.json"
+[[ "$(json '$.entry.id' <"$WORK/docs-resolve.json")" == "$WASH_ID" && "$(json '$.route.site' <"$WORK/docs-resolve.json")" == "docs" ]] || fail "resolve?url= on the help centre's host doesn't find its guide"
+[[ "$(json '$.entry.fields.author.sys.title' <"$WORK/docs-resolve.json")" == "Ingrid Haugland" ]] || fail "the guide doesn't name the shared author"
+[[ "$(curl -sS -o /dev/null -w '%{http_code}' "$CMS/api/query/v1/resolve?url=https%3A%2F%2Fwww.example.com%2Fcare%2Fwashing-shells")" == "404" ]] || fail "the main site's host resolves the help centre's guide"
+[[ "$(json '$.items.map(s => s.id + " " + s.origin).join(",")' <"$WORK/sites.json")" == "main https://www.example.com,docs https://docs.example.com" ]] || fail "GET /sites doesn't list both sites with their origins"
+[[ "$(curl -sS -o "$WORK/docs-article.json" -w '%{http_code}' "$CMS/api/query/v1/entries?site=docs&type=article")" == "400" ]] || fail "the help centre lists articles, which only the main site may have"
+ok "resolve?url= picks the help centre by its host; GET /sites lists both; articles belong to the main site only"
+# The one front end, asked by each site's host name: 127.0.0.1 is the main site's (the first, on a probe host).
+docs() { curl -sS -H "Host: $DOCS_HOST" "$@"; }
+status="$(docs -D "$WORK/docs-guide.headers" -o "$WORK/docs-guide.html" -w '%{http_code}' "$WEB/care/washing-shells")"
+[[ "$status" == "200" ]] || { tail -40 "$WORK/web.log" >&2; fail "the help centre's guide answered HTTP $status"; }
+expect_contains "$WORK/docs-guide.html" '<h1>Washing and reproofing shell jackets</h1>' "the front end renders the help centre's guide on its host name"
+expect_contains "$WORK/docs-guide.html" '<span class="wordmark-sub">Help</span>' "in the help centre's frame"
+expect_contains "$WORK/docs-guide.html" '<span class="author">by Ingrid Haugland</span>' "with the shared author the journal's articles name"
+expect_contains "$WORK/docs-guide.html" '<link rel="canonical" href="https://docs.example.com/care/washing-shells"/>' "its canonical link is on the help centre's origin"
+expect_contains "$WORK/docs-guide.html" '<a href="/care" aria-current="page">Care</a>' "its header shows the help centre's own main menu"
+grep -qi '^vary: .*host' "$WORK/docs-guide.headers" || fail "a page of an app serving two sites doesn't vary on Host"
+grep -qi "^cache-tag: .*e:$WASH_ID" "$WORK/docs-guide.headers" || fail "the guide's page doesn't carry its cache tag"
+docs -o "$WORK/docs-home.html" "$WEB/nb"
+expect_contains "$WORK/docs-home.html" '<h1 class="front-name">Halvard Hjelp</h1>' "the help centre's front page in Norwegian"
+expect_missing "$WORK/docs-home.html" 'Layering for autumn hikes' "without the journal's articles"
+[[ "$(docs -o /dev/null -w '%{http_code}' "$WEB/journal")" == "404" ]] || fail "the main site's journal answers on the help centre's host name"
+[[ "$(curl -sS -o /dev/null -w '%{http_code}' "$WEB/care/washing-shells")" == "404" ]] || fail "the help centre's guide answers on the main site's"
+status="$(docs -o /dev/null -D "$WORK/docs-old.headers" -w '%{http_code}' "$WEB/vask")"
+[[ "$status" == "301" ]] && grep -qi '^location: .*/care/washing-shells' "$WORK/docs-old.headers" || fail "the help centre's old address answered $status"
+docs -o "$WORK/docs-sitemap.xml" "$WEB/sitemap.xml"
+expect_contains "$WORK/docs-sitemap.xml" '<loc>https://docs.example.com/care/washing-shells</loc>' "the help centre's sitemap lists its guides on its origin"
+expect_missing "$WORK/docs-sitemap.xml" 'journal' "and none of the main site's pages"
+docs -o "$WORK/docs-robots.txt" "$WEB/robots.txt"
+[[ "$(cat "$WORK/docs-robots.txt")" == $'User-agent: *\nDisallow: /' ]] || fail "the help centre's robots.txt isn't the development one"
+ok "one front end serves both sites by the request's host name; neither answers the other's pages"
+# A token of the help centre's site shows its draft through the front end's preview route, whatever the host name.
+api PATCH "/entries/$PITCH_ID" '{"locale":"en","set":{"heading":"Pitching the Skjold 2, drafted"}}' >/dev/null
+DOCS_TOKEN="$(api POST /preview-tokens '{"site":"docs","shared":true}')"
+[[ "$(json '$.url' <<<"$DOCS_TOKEN")" == "https://docs.example.com/__aronia/preview?path=/#token=$(json '$.secret' <<<"$DOCS_TOKEN")" ]] || fail "the help centre's preview address isn't on its origin: $(json '$.url' <<<"$DOCS_TOKEN")"
+curl -sS -o /dev/null -D "$WORK/docs-enter.headers" -H "Origin: $WEB" --data-urlencode "token=$(json '$.secret' <<<"$DOCS_TOKEN")" --data-urlencode "path=/pitching-skjold-2" "$WEB/__aronia/preview"
+COOKIE="$(sed -n 's/^[Ss]et-[Cc]ookie: *\([^;]*\).*/\1/p' "$WORK/docs-enter.headers" | head -1)"
+[[ -n "$COOKIE" ]] || { cat "$WORK/docs-enter.headers" >&2; fail "entering the help centre's preview set no cookie"; }
+curl -fsS -D "$WORK/docs-preview.headers" -o "$WORK/docs-preview.html" -H "Cookie: $COOKIE" "$WEB/pitching-skjold-2"
+expect_contains "$WORK/docs-preview.html" '>Pitching the Skjold 2, drafted</h1>' "a token of the help centre's site previews its draft (the token picks the site, on any host name)"
+grep -qi '^cache-control: private, no-store' "$WORK/docs-preview.headers" || fail "the help centre's preview is cacheable"
+docs -o "$WORK/docs-live.html" "$WEB/pitching-skjold-2"
+expect_contains "$WORK/docs-live.html" '<h1>Pitching the Skjold 2</h1>' "visitors see the published guide"
+api PATCH "/entries/$PITCH_ID" '{"locale":"en","set":{"heading":"Pitching the Skjold 2"}}' >/dev/null
+ok "the help centre's preview is private, no-store; the guide's draft is put back"
+
 step "References, components and a second locale (M2)"
 ok "the seed gave the article an author, a tag and two sections, and Norwegian variants of the pages"
 
@@ -364,7 +418,8 @@ curl -fsS "$CMS/api/query/v1/sites/main/resolve?path=/nb/journalen/2026/lag-pa-l
 [[ "$(json '$.entry.fields.author.sys.title' <"$WORK/resolve-nb.json")" == "Ingrid Haugland" ]] || fail "the author stub doesn't fall back to en"
 ok "resolve returns the nb variant, its alternate and the author stub through the nb → en fallback"
 api GET "/entries/$AUTHOR_ID/references" >"$WORK/where-used.json"
-[[ "$(json '$.items[0].from.id' <"$WORK/where-used.json")" == "$CHILD_ID" ]] || fail "where-used doesn't list the article"
+# The author writes for the help centre too (a guide of the docs site), so the article is one of the items.
+grep -q "\"id\":\"$CHILD_ID\"" "$WORK/where-used.json" || fail "where-used doesn't list the article"
 ok "where-used lists the article that references the author"
 
 page="$WORK/layering-m2.html"
@@ -411,15 +466,15 @@ expect_contains "$page" "<h1>Layering for autumn hikes</h1>" "the article render
 expect_contains "$page" '<a href="/field-notes">Journal</a>' "its breadcrumb links to the renamed journal"
 
 step "Listings through the query engine, and the journal's latest articles (M4-A)"
-SECOND_ID="$(api POST /entries '{"type":"article","fields":{"slug":"second","heading":"A second article","publishedOn":"2027-03-05"}}' | json '$.entry.id')"
+SECOND_ID="$(api POST /entries '{"type":"article","site":"main","fields":{"slug":"second","heading":"A second article","publishedOn":"2027-03-05"}}' | json '$.entry.id')"
 api POST "/entries/$SECOND_ID/publish" >/dev/null
-curl -fsS -D "$WORK/listing.headers" -o "$WORK/listing.json" "$CMS/api/query/v1/entries?type=article&sort=-publishedOn&limit=10&select=heading,author%7Bname%7D"
+curl -fsS -D "$WORK/listing.headers" -o "$WORK/listing.json" "$CMS/api/query/v1/entries?site=main&type=article&sort=-publishedOn&limit=10&select=heading,author%7Bname%7D"
 [[ "$(json '$.items.slice(0, 2).map(i => i.id).join(",")' <"$WORK/listing.json")" == "$SECOND_ID,$CHILD_ID" ]] || fail "the listing isn't newest first"
 [[ "$(json '$.items[1].fields.author.fields.name' <"$WORK/listing.json")" == "Ingrid Haugland" ]] || fail "the selected author isn't expanded"
 [[ "$(json 'Object.keys($.items[1].fields).join(",")' <"$WORK/listing.json")" == "heading,author" ]] || fail "select didn't project the fields"
 grep -qi '^cache-tag: .*l:main:article:en' "$WORK/listing.headers" || fail "the listing has no listing cache tag"
 ETAG="$(grep -i '^etag:' "$WORK/listing.headers" | cut -d' ' -f2 | tr -d '\r')"
-status="$(curl -sS -o /dev/null -w '%{http_code}' -H "If-None-Match: $ETAG" "$CMS/api/query/v1/entries?type=article&sort=-publishedOn&limit=10&select=heading,author%7Bname%7D")"
+status="$(curl -sS -o /dev/null -w '%{http_code}' -H "If-None-Match: $ETAG" "$CMS/api/query/v1/entries?site=main&type=article&sort=-publishedOn&limit=10&select=heading,author%7Bname%7D")"
 [[ "$status" == "304" ]] || fail "If-None-Match with the listing's ETag returned HTTP $status, expected 304"
 ok "GET /entries lists articles newest first, with select, the listing's cache tag and an ETag answered with 304"
 page="$WORK/journal.html"
@@ -445,7 +500,7 @@ CONFIRM="$(grep -i '^aronia-confirm-token:' "$out.headers" | cut -d' ' -f2 | tr 
 [[ "$status" == "200" && -n "$CONFIRM" ]] || fail "the dry run returned no confirm token (HTTP $status)"
 read -r status out <<<"$(call "$AGENT" POST "/changesets/$AGENT_CS/publish" "" "Aronia-Confirm-Token: $CONFIRM")"
 [[ "$status" == "200" ]] || fail "the confirmed publish failed (HTTP $status)"
-curl -fsS "$CMS/api/query/v1/entries/$SECOND_ID" >"$WORK/agent-published.json"
+curl -fsS "$CMS/api/query/v1/entries/$SECOND_ID?site=main" >"$WORK/agent-published.json"
 [[ "$(json '$.fields.heading' <"$WORK/agent-published.json")" == "A second article, edited by an agent" ]] || fail "the agent's change isn't published"
 ok "an agent's changeset publishes only with the confirm token from its dry run"
 PLAN='{"plan":{"version":1,"namespace":"5b0c1a7e-0d2c-4e5a-9b1f-3c2d1e0f9a8b","changeset":{"title":"Imported authors"},"publish":true,"steps":[
@@ -461,14 +516,14 @@ for _ in $(seq 1 60); do
   sleep 0.5
 done
 [[ "$(json '$.state' <"$out")" == "succeeded" ]] || { cat "$out" >&2; fail "the run didn't succeed"; }
-curl -fsS "$CMS/api/query/v1/entries?type=author&count=exact" >"$WORK/authors.json"
+curl -fsS "$CMS/api/query/v1/entries?site=main&type=author&count=exact" >"$WORK/authors.json"
 [[ "$(json '$.total' <"$WORK/authors.json")" == "8" ]] || fail "the run's authors aren't published (beside the seed's three)"
 ok "a plan over the dry-run limit applied in chunks as a run and published as one step"
 
 step "Preview, batch and search (M4-B)"
 api PATCH "/entries/$SECOND_ID" '{"set":{"heading":"A second article, drafted"}}' >/dev/null
 PREVIEW="$(api POST /preview-tokens '{"site":"main","shared":true}' | json '$.secret')"
-curl -fsS "$CMS/api/query/v1/entries/$SECOND_ID" >"$WORK/unpreviewed.json"
+curl -fsS "$CMS/api/query/v1/entries/$SECOND_ID?site=main" >"$WORK/unpreviewed.json"
 [[ "$(json '$.fields.heading' <"$WORK/unpreviewed.json")" == "A second article, edited by an agent" ]] || fail "the draft leaked into a published read"
 curl -fsS -D "$WORK/preview.headers" -H "Authorization: Bearer $PREVIEW" "$CMS/api/query/v1/sites/main/resolve?path=/field-notes/2027/second" >"$WORK/preview.json"
 [[ "$(json '$.entry.fields.heading' <"$WORK/preview.json")" == "A second article, drafted" ]] || fail "the preview token doesn't show the draft"
@@ -480,7 +535,7 @@ curl -fsS -G --data-urlencode "q=$BATCH" -D "$WORK/batch.headers" "$CMS/api/quer
 grep -qi "^cache-tag: .*e:$SECOND_ID" "$WORK/batch.headers" || fail "the batch has no merged cache tags"
 ok "GET /batch answers a resolve and a listing in one round trip with their merged cache tags"
 for _ in $(seq 1 40); do
-  curl -fsS "$CMS/api/query/v1/search?q=second" >"$WORK/search.json"
+  curl -fsS "$CMS/api/query/v1/search?site=main&q=second" >"$WORK/search.json"
   [[ "$(json '$.items.length' <"$WORK/search.json")" != "0" ]] && break
   sleep 0.5
 done
@@ -489,7 +544,7 @@ ok "GET /search finds the article once the worker's indexer has read the publish
 
 step "Media and revalidation (M6-A): the seed's hero image, a preset rendered as WebP, a signed revalidation webhook"
 # The seed's $asset uploaded samples/seed/files/autumn-fjord.jpg through the CLI; the article's stub carries its URL and presets.
-curl -fsS "$CMS/api/query/v1/entries/$CHILD_ID?select=heading,hero:card" >"$WORK/hero.json"
+curl -fsS "$CMS/api/query/v1/entries/$CHILD_ID?site=main&select=heading,hero:card" >"$WORK/hero.json"
 HERO_URL="$(json '$.fields.hero.url' <"$WORK/hero.json")"
 CARD_URL="$(json '$.fields.hero.presets.card' <"$WORK/hero.json")"
 [[ "$HERO_URL" == /api/query/v1/assets/*/autumn-fjord.jpg\?v=* ]] || { cat "$WORK/hero.json" >&2; fail "the article's hero has no asset URL"; }

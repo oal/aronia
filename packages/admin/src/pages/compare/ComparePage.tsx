@@ -10,7 +10,7 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { mayRun, useAccess, useApp, useSessionInfo, useSite } from "../../app.js";
+import { mayRun, useAccess, useAnyPreview, useApp, usePreviewTemplates, useSessionInfo, useSite } from "../../app.js";
 import { EmptyState, Notice, StateBadge, useKindLabel, type Tone } from "../../components/ui.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { useReferenceTitles } from "../../components/useTitles.js";
@@ -18,6 +18,7 @@ import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
 import { changeKey } from "../../model/diff.js";
 import { readForm, typeLabel } from "../../model/form.js";
+import { siteLabelOf } from "../../model/site.js";
 import { actorName, changesetTitle, reviewActions } from "../../model/review.js";
 import { usesByEntry } from "../../model/uses.js";
 import { useMediaQuery } from "../../editor/preview/layout.js";
@@ -121,13 +122,12 @@ interface CompareRow {
 
 export function ComparePage({ id, search }: { id: string; search: CompareSearch }) {
   const { t } = useI18n();
-  const { config } = useApp();
   const access = useAccess();
+  // Some site has a preview address here; each page is compared on its own site's (sites.list), chosen below.
+  const anyPreview = useAnyPreview();
   const changeset = useChangesetQuery(id);
   // A published changeset's entries (M24-B2): changesets.get builds from drafts, which publishing removed.
   const comparison = useChangesetComparison(id, changeset.data?.state === "published");
-  const template = config.previewUrl;
-  const origin = template ? previewOrigin(template) : null;
   useDocumentTitle(changeset.data ? t("compare.documentTitle", { title: changesetTitle(changeset.data, { t }) }) : t("compare.short"));
   const missing = (title: string, text: string) => (
     <main className="compare-missing" id="main">
@@ -142,7 +142,7 @@ export function ComparePage({ id, search }: { id: string; search: CompareSearch 
       </EmptyState>
     </main>
   );
-  if (!template || origin === null || (access.data !== undefined && !mayRun(access.data, "preview.createToken"))) return missing(t("compare.noPreview.title"), t("compare.noPreview.text"));
+  if (!anyPreview || (access.data !== undefined && !mayRun(access.data, "preview.createToken"))) return missing(t("compare.noPreview.title"), t("compare.noPreview.text"));
   if (changeset.isPending) return <Loading label={t("review.loading")} />;
   if (changeset.isError) {
     return (
@@ -163,14 +163,14 @@ export function ComparePage({ id, search }: { id: string; search: CompareSearch 
     }
     if (comparison.isPending || !comparison.data?.complete) return <Loading label={t("review.loading")} />;
     if (comparison.data.entries.length === 0) return missing(t("compare.empty.title"), t("compare.published.listEmpty"));
-    return <Compare id={id} search={search} template={template} origin={origin} changeset={changeset.data} published={comparison.data} />;
+    return <Compare id={id} search={search} changeset={changeset.data} published={comparison.data} />;
   }
   if (!comparable(changeset.data.state)) return missing(t("compare.closed.title"), t("compare.closed.text"));
   if (changeset.data.entries.length === 0) return missing(t("compare.empty.title"), t("compare.empty.text"));
-  return <Compare id={id} search={search} template={template} origin={origin} changeset={changeset.data} published={null} />;
+  return <Compare id={id} search={search} changeset={changeset.data} published={null} />;
 }
 
-function Compare({ id, search, template, origin, changeset, published }: { id: string; search: CompareSearch; template: string; origin: string; changeset: Changeset; published: PublishedComparison | null }) {
+function Compare({ id, search, changeset, published }: { id: string; search: CompareSearch; changeset: Changeset; published: PublishedComparison | null }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -179,8 +179,11 @@ function Compare({ id, search, template, origin, changeset, published }: { id: s
   const { sites } = useSite();
   const navigate = useNavigate();
   const user = useSessionInfo()?.user.id ?? null;
-  const before = useMemo(() => new PreviewChannel(origin), [origin]);
-  const after = useMemo(() => new PreviewChannel(origin), [origin]);
+  // One channel per side for the route's life: each frame gives it the origin of its page's site (a changeset touching
+  // two sites compares each page on its own site's preview address).
+  const before = useMemo(() => new PreviewChannel(), []);
+  const after = useMemo(() => new PreviewChannel(), []);
+  const templateOf = usePreviewTemplates();
 
   const searchRef = useRef(search);
   searchRef.current = search;
@@ -305,6 +308,9 @@ function Compare({ id, search, template, origin, changeset, published }: { id: s
   const site = chosen?.site ?? search.site ?? own?.site ?? sites[0]?.id ?? null;
   const locale = chosen?.locale ?? search.locale ?? placeLocale;
   const linkLocale = sites.find((s) => s.id === site)?.urlStrategy === "hostPerLocale" ? locale : null;
+  // The page's site's preview address (a host per locale: the locale's), or null when that site has none here.
+  const template = site === null ? null : templateOf(site, linkLocale);
+  const origin = template ? previewOrigin(template) : null;
 
   const onPage = (page: RailPage) => {
     const at = railPages?.find((p) => p.key === page.key);
@@ -320,7 +326,7 @@ function Compare({ id, search, template, origin, changeset, published }: { id: s
   // Whether the site's overlay keeps two frames apart (07, "Two sessions in one tab"): an older one keeps one slot state
   // per tab, so its two frames would read one slot. Until a frame said so, only one loads; for an older one, flip mode with
   // the side shown loaded alone.
-  const support = usePreviewSupport(site === null ? null : supportKey(template, site));
+  const support = usePreviewSupport(site === null || template === null ? null : supportKey(template, site));
   const older = support === "older";
   const flip = narrow || flipChosen || older;
   const [side, setSide] = useState<CompareSide>("after");
@@ -469,6 +475,15 @@ function Compare({ id, search, template, origin, changeset, published }: { id: s
     );
   } else if (chosen === null) {
     frames = <Loading label={t("compare.pages.loading")} />;
+  } else if (template === null || origin === null) {
+    const label = siteLabelOf(sites, site, i18n.lang);
+    frames = (
+      <div className="compare-frames compare-frames-empty">
+        <EmptyState icon="preview" title={t("compare.noPreviewOn.title", { site: label })}>
+          <p data-testid="compare-no-preview">{t("compare.noPreviewOn.text", { site: label, key: `Aronia:Sites:${site}:PreviewUrl` })}</p>
+        </EmptyState>
+      </div>
+    );
   } else {
     const common = { template, site, changeset: id, linkLocale, device, fallback: selectedId, reveal, onScroll, onShowing, onFocus, onStatus, versions: published !== null };
     frames = (

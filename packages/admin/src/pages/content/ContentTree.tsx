@@ -9,7 +9,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover, Separator, Tree, TreeItem, TreeItemContent, useDragAndDrop, type Key } from "react-aria-components";
-import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
+import { mayRun, useAccess, useApp, usePreviewTemplate, useWorkingIn } from "../../app.js";
 import { Icon } from "../../components/icons.js";
 import { SharedOnlyChip, sharedOnly, useAddToChangeset } from "../../components/sharedDraft.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
@@ -46,6 +46,7 @@ export function ContentTree({
   locale,
   search,
   initialExpanded,
+  focusHeading = false,
 }: {
   model: FormModel;
   site: string;
@@ -53,9 +54,22 @@ export function ContentTree({
   search: ContentSearch;
   /** Pages open from the start (a story's; the tree otherwise starts folded). */
   initialExpanded?: readonly string[] | undefined;
+  /**
+   * Focus the page's heading once it shows: reached by Open on the sites to choose from, where the path stays /content
+   * (the shell's focus on a new page's heading follows paths only).
+   */
+  focusHeading?: boolean;
 }) {
   const { t } = useI18n();
   const navigate = useNavigate();
+  const page = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focusHeading) return;
+    const heading = page.current?.querySelector<HTMLElement>("h1");
+    if (!heading) return;
+    if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+    heading.focus();
+  }, [focusHeading]);
   const { changeset, checking } = useWorkingIn();
   useDocumentTitle(t("content.tree.title"));
   useBreadcrumbs([{ label: t("nav.content"), to: "/content" }, { label: t("content.tree.title") }]);
@@ -63,10 +77,10 @@ export function ContentTree({
   const scope: CreateScope = { model, site, changeset, locale };
   const [creating, setCreating] = useState(false);
   // The top level is outside every subtree: only types the actor changes anywhere (grant limits leave the rest out).
-  const topTypes = childTypesFor(model, null).filter((ty) => writesShared(rightsFor(access.data, site, ty.key, null)));
+  const topTypes = childTypesFor(model, null, site).filter((ty) => writesShared(rightsFor(access.data, site, ty.key, null)));
   const deleted = search.deleted === true;
   return (
-    <div className="content-tree-page">
+    <div className="content-tree-page" ref={page}>
       <PageHeader
         title={t("content.tree.title")}
         lede={changeset ? t("content.tree.ledeChangeset") : t("content.tree.lede")}
@@ -169,9 +183,9 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
   const open = (node: TreeNode) =>
     void navigate({ to: "/entries/$id", params: { id: node.id }, search: { ...(node.locale ? { locale: node.locale } : {}), ...(scope.changeset ? { changeset: scope.changeset } : {}) } });
   // Preview (M22-A): the page full screen, in this view's layer and locale; Exit comes back to the tree.
-  const { config } = useApp();
+  const template = usePreviewTemplate(scope.site, scope.locale);
   const here = useRouterState({ select: (s) => hereInAdmin(s.location.href) });
-  const canPreview = config.previewUrl !== null && mayRun(access.data, "preview.createToken");
+  const canPreview = template !== null && mayRun(access.data, "preview.createToken");
   const previewPage = (node: TreeNode) => {
     if (!node.url) return;
     void navigate({ to: "/preview", search: fullScreenSearch({ site: scope.site, changeset: scope.changeset, path: sitePath(node.url), locale: node.locale ?? scope.locale, from: here }) });
@@ -429,7 +443,7 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
                 isOpen={menuFor === node.id}
                 onOpenChange={(isOpen) => setMenuFor(isOpen ? node.id : null)}
                 onAction={(key) => runMenu(node, key)}
-                canChild={mayCreate && childTypesFor(model, node.type).some((ty) => writesShared(rights) || writesShared(rightsFor(access.data, scope.site, ty.key, null)))}
+                canChild={mayCreate && childTypesFor(model, node.type, scope.site).some((ty) => writesShared(rights) || writesShared(rightsFor(access.data, scope.site, ty.key, null)))}
                 canMove={canMove}
                 rights={rights}
                 canAdd={sharedOnly(node, scope.changeset) && mayRun(access.data, "changesets.addEntry")}
@@ -560,7 +574,7 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
       <NewEntryDialog
         isOpen={pending?.kind === "child"}
         onClose={() => setPending(null)}
-        types={pending?.kind === "child" ? childTypesFor(model, pending.node.type).filter((ty) => canPlace(model, ty.key, pending.node.type)) : []}
+        types={pending?.kind === "child" ? childTypesFor(model, pending.node.type, scope.site).filter((ty) => canPlace(model, ty.key, pending.node.type)) : []}
         scope={{ model, site: scope.site, changeset: scope.changeset, locale: scope.locale }}
         parent={childParent}
         heading={t("content.tree.newChild")}

@@ -152,8 +152,14 @@ public sealed class SiteRequest
     /// <summary>What the page shows: a component with its parameters.</summary>
     internal (Type Component, IReadOnlyDictionary<string, object?> Parameters) Body { get; set; }
 
-    /// <summary>Whether each locale has a host of its own, so what is at a path depends on the host.</summary>
-    internal bool VariesByHost => !Site.Scope.Site.PathsNameLocale;
+    /// <summary>
+    /// Whether what is at a path depends on the host: the site was picked by the request (a host serving several sites), or each
+    /// locale has a host of its own.
+    /// </summary>
+    internal bool VariesByHost => SitePerRequest || !Site.Scope.Site.PathsNameLocale;
+
+    /// <summary>Whether the site was picked by the request (its host name or preview token) rather than by configuration.</summary>
+    internal bool SitePerRequest { get; private set; }
 
     /// <summary>Whether the request came to a host name that isn't the site's, so nothing may keep what it gets.</summary>
     internal bool OffOrigin { get; set; }
@@ -172,9 +178,10 @@ public sealed class SiteRequest
     /// <summary>The locale the request named (its host's, or a preview's), which its reader reads in whatever the path says.</summary>
     internal string? RequestedLocale { get; set; }
 
-    internal void Open(HttpContext context, SiteReader site, SiteAddress address, PreviewSession? preview, bool offOrigin)
+    internal void Open(HttpContext context, SiteReader site, SiteAddress address, PreviewSession? preview, bool offOrigin, bool sitePerRequest = false)
     {
         _context = context;
+        SitePerRequest = sitePerRequest;
         _site = site;
         _address = address;
         Preview = preview;
@@ -185,7 +192,7 @@ public sealed class SiteRequest
     /// <summary>The same request for another render, in services of its own.</summary>
     internal void Continue(SiteRequest earlier)
     {
-        Open(earlier.HttpContext, earlier.Site, earlier.Address, earlier.Preview, earlier.OffOrigin);
+        Open(earlier.HttpContext, earlier.Site, earlier.Address, earlier.Preview, earlier.OffOrigin, earlier.SitePerRequest);
         CacheControl = earlier.CacheControl;
     }
 
