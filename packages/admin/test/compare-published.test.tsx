@@ -1,0 +1,166 @@
+// Comparing a published changeset on its pages (M24-B2, docs/spec/13-admin.md#comparing-on-the-pages-m24) on the fake host:
+// each side on a version-overlay token (before, after), the sides named for a published changeset, when and by whom in the bar
+// instead of a decision, its entries from changesets.compare with their notes (changed again since, before missing, moved) and
+// placeholders (created, unpublished), the drawer's field changes from entries.diff between the versions, Looked at ticks bound
+// to the versions it published, a token the Query API calls outdated made again unasked (and said only if that fails too), and
+// the changeset's page listing its entries with Compare.
+import { RouterProvider } from "@tanstack/react-router";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { fakeHost, servicesFor, type Call } from "./harness.js";
+import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
+import { memoryRouter } from "../src/router.js";
+import { changesets, ids, publishedComparison, publishedCompareHost, type PublishedCompareOptions } from "../testing/fixtures.js";
+import { publishedFingerprint, publishedPlace, type ComparedEntry } from "../src/pages/compare/published.js";
+import { OUTDATED_PROBE_MS } from "../src/editor/preview/frame.js";
+
+const PREVIEW = "https://www.example.com/__aronia/preview?path=/#token={token}";
+const CS = changesets.published;
+const at = (extra = "") => `/admin/changesets/${CS}/compare${extra}`;
+const pathOf = (call: Call) => new URL(call.path, "https://cms.example.com").pathname;
+
+function viewport(width: number, height = 900) {
+  (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height });
+}
+
+beforeEach(() => viewport(1440));
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+  localStorage.clear();
+});
+
+function open(path: string, options: PublishedCompareOptions = {}) {
+  const fake = fakeHost(publishedCompareHost(options));
+  render(
+    <FakeAdmin services={servicesFor(fake, { previewUrl: PREVIEW })} queries={testQueryClient()}>
+      <RouterProvider router={memoryRouter(path)} />
+    </FakeAdmin>,
+  );
+  return { fake };
+}
+
+async function iframeOf(side: "before" | "after"): Promise<HTMLIFrameElement> {
+  const box = await screen.findByTestId(`compare-frame-${side}`);
+  return within(box).findByTestId<HTMLIFrameElement>("preview-frame");
+}
+const tokenCalls = (fake: { calls: Call[] }) => fake.calls.filter((c) => pathOf(c) === "/api/authoring/v1/preview-tokens").map((c) => c.body);
+const entryOf = (id: string) => (publishedComparison()["entries"] as unknown as ComparedEntry[]).find((e) => e.entry === id)!;
+
+describe("comparing a published changeset", () => {
+  it("reads each side through a version overlay, names the sides for a published changeset and says when and by whom it published", async () => {
+    const { fake } = open(at());
+    const before = await iframeOf("before");
+    const after = await iframeOf("after");
+    expect(tokenCalls(fake)).toContainEqual({ site: "main", versions: { changeset: CS, side: "before" } });
+    expect(tokenCalls(fake)).toContainEqual({ site: "main", versions: { changeset: CS, side: "after" } });
+    expect(tokenCalls(fake).some((b) => (b as { published?: unknown }).published === true)).toBe(false);
+    expect(new URL(before.src).searchParams.get("path")).toBe("/garden-talk-in-april");
+    expect(new URL(after.src).searchParams.get("path")).toBe("/garden-talk-in-april");
+    expect(within(screen.getByTestId("compare-frame-before")).getByText("Before this changeset")).toBeTruthy();
+    expect(within(screen.getByTestId("compare-frame-after")).getByText("As it published it")).toBeTruthy();
+    expect(screen.getByTestId("compare-published").textContent).toMatch(/^Published .+ by Kari Nilsen$/);
+    expect(screen.queryByTestId("compare-approve")).toBeNull();
+    expect(screen.queryByTestId("compare-reject")).toBeNull();
+    // Garden talk was published again since: said above the frames, and in the rail.
+    expect((await screen.findByTestId("compare-note-again")).textContent).toContain("Ola Nordmann");
+    expect(within(screen.getByTestId("compare-rail")).getByText("Changed again since")).toBeTruthy();
+    expect(changesetsGetEntries(fake)).toBe(true);
+  });
+
+  it("shows placeholders for a page it created (before) and one it took down (after, at its last address)", async () => {
+    open(at(`?entry=${ids.springHours}`));
+    expect((await screen.findByTestId("compare-placeholder-before")).textContent).toContain("Not on the site before");
+    await iframeOf("after");
+    cleanup();
+    open(at(`?entry=${ids.readingRoom}`));
+    const placeholder = await screen.findByTestId("compare-placeholder-after");
+    expect(placeholder.textContent).toContain("Not on the site after it");
+    expect(placeholder.textContent).toContain("/news/new-reading-room-opens");
+    expect(new URL((await iframeOf("before")).src).searchParams.get("path")).toBe("/news/new-reading-room-opens");
+  });
+
+  it("opens a moved page at today's address on both sides and names the old one; says when the replaced version is missing", async () => {
+    open(at(`?entry=${ids.board}`));
+    expect(new URL((await iframeOf("before")).src).searchParams.get("path")).toBe("/about-us/board-members");
+    expect(new URL((await iframeOf("after")).src).searchParams.get("path")).toBe("/about-us/board-members");
+    expect((await screen.findByTestId("compare-note-moved")).textContent).toContain("/board-members to /about-us/board-members");
+    cleanup();
+    open(at(`?entry=${ids.contact}`));
+    expect((await screen.findByTestId("compare-note-missing")).textContent).toContain("isn't in this database");
+  });
+
+  it("shows the field changes between the versions it replaced and published, from nothing for a part it created", async () => {
+    const { fake } = open(at());
+    const drawer = await screen.findByTestId("compare-drawer");
+    await waitFor(() => expect(within(drawer).getAllByText(/with coffee/).length).toBeGreaterThan(0));
+    const garden = entryOf(ids.gardenTalk).parts[0]!;
+    const diffs = () => fake.calls.filter((c) => pathOf(c).endsWith("/diff")).map((c) => new URL(c.path, "https://cms.example.com"));
+    expect(diffs().some((u) => u.pathname.includes(ids.gardenTalk) && u.searchParams.get("from") === garden.before && u.searchParams.get("to") === garden.after)).toBe(true);
+    // The rail's pick: Spring opening hours, created, compares from nothing.
+    const rail = screen.getByTestId("compare-rail");
+    fireEvent.click(within(rail).getByText("Spring opening hours"));
+    await waitFor(() => expect(diffs().some((u) => u.pathname.includes(ids.springHours) && u.searchParams.get("from") === "none")).toBe(true));
+    // An open changeset's diff (changesets.diff) says nothing of a published one: it isn't what the drawer shows.
+    expect(within(screen.getByTestId("compare-drawer")).queryByText("No field changes")).toBeNull();
+  });
+
+  it("ticks Looked at, bound to the versions it published", async () => {
+    open(at());
+    const rail = await screen.findByTestId("compare-rail");
+    await waitFor(() => expect(within(rail).getAllByTestId("compare-entry")).toHaveLength(5));
+    expect(screen.getByTestId("compare-progress").textContent).toBe("Looked at 0 of 5");
+    fireEvent.click(within(rail).getAllByRole("checkbox")[0]!);
+    await waitFor(() => expect(screen.getByTestId("compare-progress").textContent).toBe("Looked at 1 of 5"));
+    expect(within(screen.getByTestId("compare-drawer")).getByText("Looked at")).toBeTruthy();
+    const kept = JSON.parse(localStorage.getItem(`aronia:reviewed:ola@example.com:${CS}`) ?? "{}") as Record<string, string>;
+    expect(kept[ids.gardenTalk]).toBe(publishedFingerprint(entryOf(ids.gardenTalk)));
+    expect(publishedFingerprint(entryOf(ids.gardenTalk))).toContain(entryOf(ids.gardenTalk).parts[0]!.after!);
+  });
+
+  it(
+    "makes an outdated token again unasked, and says so only when the new one is outdated too",
+    async () => {
+      const { fake } = open(at(), { outdated: "once" });
+      await iframeOf("after");
+      await waitFor(() => expect(tokenCalls(fake)).toHaveLength(4), { timeout: OUTDATED_PROBE_MS + 3_000 });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(screen.queryByTestId("compare-outdated-after")).toBeNull();
+      expect(screen.queryByTestId("compare-outdated-before")).toBeNull();
+      cleanup();
+      open(at(), { outdated: "always" });
+      expect(await screen.findByTestId("compare-outdated-after", {}, { timeout: OUTDATED_PROBE_MS + 3_000 })).toBeTruthy();
+    },
+    OUTDATED_PROBE_MS * 2 + 10_000,
+  );
+
+  it("works out each entry's own page from changesets.compare", () => {
+    expect(publishedPlace(entryOf(ids.springHours))).toMatchObject({ before: null, after: "/news/spring-opening-hours" });
+    expect(publishedPlace(entryOf(ids.readingRoom))).toMatchObject({ before: "/news/new-reading-room-opens", after: null, previous: null });
+    expect(publishedPlace(entryOf(ids.board))).toMatchObject({ before: "/about-us/board-members", after: "/about-us/board-members", previous: "/board-members" });
+  });
+});
+
+describe("a published changeset's page", () => {
+  it("lists what it published from changesets.compare, with Compare on pages and Compare per entry", async () => {
+    const fake = fakeHost(publishedCompareHost());
+    render(
+      <FakeAdmin services={servicesFor(fake, { previewUrl: PREVIEW })} queries={testQueryClient()}>
+        <RouterProvider router={memoryRouter(`/admin/changesets/${CS}`)} />
+      </FakeAdmin>,
+    );
+    const list = await screen.findByTestId("published-entries");
+    expect(within(list).getAllByTestId("published-entry")).toHaveLength(5);
+    expect(within(list).getByText("Changed again since")).toBeTruthy();
+    expect(within(list).getByText("Unpublished")).toBeTruthy();
+    expect(screen.queryByText("It changes nothing.")).toBeNull();
+    expect((await screen.findByTestId("changeset-compare")).getAttribute("href")).toBe(`/admin/changesets/${CS}/compare`);
+    expect(within(list).getAllByTestId("entry-compare")[0]!.getAttribute("href")).toBe(`/admin/changesets/${CS}/compare?entry=${ids.gardenTalk}`);
+    expect(screen.queryByTestId("changeset-preview")).toBeNull();
+  });
+});
+
+/** The route read the published changeset's entries from changesets.compare. */
+function changesetsGetEntries(fake: { calls: Call[] }): boolean {
+  return fake.calls.some((c) => pathOf(c) === `/api/authoring/v1/changesets/${CS}/compare`);
+}

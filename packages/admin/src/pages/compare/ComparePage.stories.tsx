@@ -1,6 +1,6 @@
 // Covers: CompareBar.tsx, CompareToolbar.tsx, CompareFrame.tsx (the page's parts, in its states here)
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { changesets, compareHost, ids } from "../../../testing/fixtures.js";
+import { changesets, compareHost, ids, publishedCompareHost } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { ComparePage } from "./ComparePage.js";
 import type { CompareSearch } from "./search.js";
@@ -49,8 +49,23 @@ export const Flipped: Story = { globals: { viewport: { value: "tablet", isRotate
 /** An open changeset Ola may not approve: no decision in the bar. */
 export const OpenNotInReview: Story = { args: { id: changesets.april }, parameters: { fakeHost: compareHost(changesets.april) } };
 
-/** A published changeset: compared in a later version, said so with the way back. */
-export const Published: Story = { args: { id: changesets.published }, parameters: { fakeHost: compareHost(changesets.published) } };
+/**
+ * A published changeset (M24-B2): Before this changeset and As it published it, when and by whom in the bar, Looked at ticks,
+ * at an entry published again since (the note says After still shows this changeset's version).
+ */
+export const Published: Story = { args: { id: changesets.published }, parameters: { fakeHost: publishedCompareHost() } };
+
+/** A page a published changeset created: Before this changeset has a placeholder. */
+export const PublishedCreated: Story = { args: { id: changesets.published, search: { entry: ids.springHours } }, parameters: { fakeHost: publishedCompareHost() } };
+
+/** A page a published changeset unpublished: As it published it has a placeholder naming its last address. */
+export const PublishedUnpublished: Story = { args: { id: changesets.published, search: { entry: ids.readingRoom } }, parameters: { fakeHost: publishedCompareHost() } };
+
+/** A page a published changeset moved: both sides at today's address, the note naming the old one. */
+export const PublishedMoved: Story = { args: { id: changesets.published, search: { entry: ids.board } }, parameters: { fakeHost: publishedCompareHost() } };
+
+/** An entry whose replaced version isn't in this database: Before shows it as published now, with a note. */
+export const PublishedBeforeMissing: Story = { args: { id: changesets.published, search: { entry: ids.contact } }, parameters: { fakeHost: publishedCompareHost() } };
 
 /** A host without a preview site: nothing to compare. */
 export const NoPreview: Story = { parameters: { previewSite: false } };

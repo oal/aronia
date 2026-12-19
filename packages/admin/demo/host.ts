@@ -447,14 +447,18 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     warnings: [],
   });
 
+  /** What a published changeset replaced and published, per locale (version ids): its compare's sides (M24-B2). */
+  const comparedParts = new Map<string, { locale: string; before: string | null; after: string }[]>();
   const publishLayer = (layer: Layer, locales: readonly string[]) => {
     for (const l of locales) {
       const fields = drafts.get(`${layer}|${l}`);
       if (!fields) continue;
+      const replaced = versions.find((v) => v.locale === l && v.kind === "published" && v.current)?.id ?? null;
       published[l] = copy(fields);
       publishedAt[l] = now();
       drafts.delete(`${layer}|${l}`);
-      addVersion({ locale: l, kind: "published", reason: null, note: null, changeset: layer === SHARED ? null : layer, actor: ingrid, createdAt: now(), current: true, fields: copy(fields) });
+      const version = addVersion({ locale: l, kind: "published", reason: null, note: null, changeset: layer === SHARED ? null : layer, actor: ingrid, createdAt: now(), current: true, fields: copy(fields) });
+      if (layer !== SHARED) comparedParts.set(layer, [...(comparedParts.get(layer) ?? []), { locale: l, before: replaced, after: version.id }]);
       addEvent({ type: "entry.published", changeset: layer === SHARED ? null : layer, actor: ingrid, at: now(), payload: { locale: l } });
     }
     notify();
@@ -641,8 +645,17 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     if (path === "/schema") return ok({ hash: "demo", applied: true, appliedHash: "demo", manifest });
     if (path === `/sites/${SITE}/tree`) return ok({ site: SITE, changeset: q.get("changeset"), items: [], next: null });
     if (path === "/preview-tokens") {
-      // A published-only token (the compare route's Before, M24) reads what is published: its secret names `published`.
-      const layer = body["published"] === true ? PUBLISHED_ONLY : Array.isArray(body["changesets"]) && typeof body["changesets"][0] === "string" ? body["changesets"][0] : SHARED;
+      // A published-only token (the compare route's Before, M24) reads what is published: its secret names `published`. A
+      // published changeset's side (M24-B2) names the side and the changeset: `before:<id>`, `after:<id>`.
+      const versionsOf = body["versions"] as { changeset?: Json; side?: Json } | null | undefined;
+      const layer =
+        versionsOf && typeof versionsOf.changeset === "string" && (versionsOf.side === "before" || versionsOf.side === "after")
+          ? `${versionsOf.side}:${versionsOf.changeset}`
+          : body["published"] === true
+            ? PUBLISHED_ONLY
+            : Array.isArray(body["changesets"]) && typeof body["changesets"][0] === "string"
+              ? body["changesets"][0]
+              : SHARED;
       return created({
         token: { id: `pt-${layer}`, kind: "preview", name: "Preview", display: "arp_demo…", user: null, client: null, agent: false, scopes: [], roles: [], site: SITE, createdAt: now(), expiresAt: new Date(Date.now() + 3_600_000).toISOString(), lastUsedAt: null, revokedAt: null },
         secret: `demo-${layer}`,
@@ -789,6 +802,24 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     const confirmed = (token: string) => (dryRun ? { "aronia-confirm-token": token } : undefined);
     if (action === "" && call.method === "GET") return ok(changesetView(cs));
     if (action === "diff") return ok(changesetDiff(cs));
+    if (action === "compare" && cs.state === "published") {
+      // The demonstration's own changeset, once published (M24-B2): the article at the versions it replaced and published.
+      const parts = comparedParts.get(cs.id) ?? [];
+      const current = (l: string) => versions.find((v) => v.locale === l && v.kind === "published" && v.current)?.id ?? null;
+      const entries = parts.length === 0 ? [] : [
+        {
+          entry: ids.article,
+          type: "article",
+          title: (published["en"]?.["title"] as string | undefined) ?? "A weekend in Bergen",
+          kind: "changed",
+          parts: parts.map((p) => ({ locale: p.locale, before: p.before, after: p.after, current: current(p.locale) })),
+          pages: parts.map((p) => ({ site: SITE, locale: p.locale, path: entryView(SHARED, p.locale)?.sys.url ?? null, key: null, previousPath: null })),
+          changedAgain: null,
+          beforeMissing: false,
+        },
+      ];
+      return ok({ changeset: cs.id, state: cs.state, entries, total: entries.length, next: null, publishedAt: cs.publishedAt, publishedBy: { kind: ingrid.kind, id: ingrid.id, client: null, name: ingrid.name }, visibility: "current" });
+    }
     if (action === "validate") return ok({ valid: true, problem: null, contentHash: contentHash(cs.id) });
     if (action === "request-review") {
       if (!dryRun) {
@@ -825,7 +856,17 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
   return {
     handler: (call) => changesetHandler(call) ?? handler(call),
     store: {
-      preview: (layer, locale) => (layer === PUBLISHED_ONLY ? (published[locale] ?? null) : fieldsIn(layer, locale)),
+      preview: (layer, locale) => {
+        if (layer === PUBLISHED_ONLY) return published[locale] ?? null;
+        // A published changeset's side (M24-B2): the version it replaced or published.
+        const side = /^(before|after):(.+)$/.exec(layer);
+        if (side) {
+          const part = comparedParts.get(side[2]!)?.find((p) => p.locale === locale);
+          const id = side[1] === "before" ? part?.before : part?.after;
+          return id ? (versions.find((v) => v.id === id)?.fields ?? null) : (published[locale] ?? null);
+        }
+        return fieldsIn(layer, locale);
+      },
       subscribe: (listener) => {
         listeners.add(listener);
         return () => void listeners.delete(listener);

@@ -261,17 +261,6 @@ describe("the compare route", () => {
     const call = fake.calls.find((c) => pathOf(c) === `/api/authoring/v1/changesets/${CS}/approve`)!;
     expect(call.body).toEqual({ contentHash: "c0ffee", comment: "Checked on the pages" });
   });
-
-  it("says a published changeset is compared later", async () => {
-    const fake = fakeHost(compareHost(changesets.published));
-    render(
-      <FakeAdmin services={servicesFor(fake, { previewUrl: PREVIEW })} queries={testQueryClient()}>
-        <RouterProvider router={memoryRouter(`/admin/changesets/${changesets.published}/compare`)} />
-      </FakeAdmin>,
-    );
-    expect((await screen.findAllByText("Comparing a published changeset comes later")).length).toBeGreaterThan(0);
-    expect(screen.queryByTestId("preview-frame")).toBeNull();
-  });
 });
 
 describe("the Reviewed ticks", () => {

@@ -856,6 +856,8 @@ export function changesetHost(id: string, options: ChangesetOptions & LibraryOpt
     if (path === `${BASE}/changesets/${id}` && call.method === "GET") return options.missing ? problemOf(404, "not_found", "changesetNotFound", "No changeset has that id.", "Check the link.") : ok(changesetView(id, options));
     if (path === `${BASE}/changesets/${id}/diff`) return options.loading ? new Promise<Answer>(() => undefined) : ok(changesetDiff(id, options));
     if (path === `${BASE}/changesets/${id}/validate`) return ok(validationOf(options));
+    // What a published changeset published (M24-B2): its page lists it.
+    if (path === `${BASE}/changesets/${id}/compare` && id === changesets.published) return ok(publishedComparison());
     if (path === `${BASE}/changesets/${id}/publish`) {
       if (options.needsApproval) return problemOf(409, "refused", "approvalRequired", "This changeset needs a person's approval before it is published.", "Request a review.");
       if (options.invalid) return { status: 422, body: (validationOf(options) as { problem: Json }).problem };
@@ -941,6 +943,100 @@ export function compareHost(id: string = changesets.newsletter, options: Compare
         summary: summary(rowId, type, title, at),
       });
       return ok({ items: [row(ids.home, "landingPage", "Welcome to the library", "/"), row(ids.mainMenu, "menu", "Main menu", null)], next: null });
+    }
+    if (path.startsWith(`${BASE}/entries/`) && path.endsWith("/references")) return ok({ items: [], next: null });
+    return review(call);
+  };
+}
+
+// Comparing a published changeset (M24-B2): Holiday closing, published, as changesets.compare answers it. Garden talk changed
+// (and published again since, by Ola), Spring opening hours created, Board members moved from /board-members, Reading room
+// unpublished, Contact changed with the version it replaced missing; each part's versions, the field changes between them
+// (entries.diff), and version-overlay tokens, one secret each so a new one is a new link.
+
+export interface PublishedCompareOptions extends LibraryOptions {
+  /** The Query API calls the tokens outdated: the first only (`once`: the one made again reads), or every one (`always`). */
+  outdated?: "once" | "always";
+  /** changesets.compare answers no entries. */
+  empty?: boolean;
+}
+
+/** A version id for a part of an entry, by a letter (b: before, a: after, c: current). */
+const versionOf = (entry: string, side: string): string => `0195f3b0-0000-7000-8000-0000000${side}${entry.slice(-4)}`.slice(0, 36);
+
+/** The published changeset's entries as changesets.compare lists them. */
+export function publishedComparison(): { [key: string]: Json } {
+  const part = (entry: string, before: boolean, after: boolean, again = false): Json => ({
+    locale: "en",
+    before: before ? versionOf(entry, "b") : null,
+    after: after ? versionOf(entry, "a") : null,
+    current: again ? versionOf(entry, "c") : after ? versionOf(entry, "a") : null,
+  });
+  const pageOf = (path: string | null, previousPath: string | null = null): Json => ({ site: "main", locale: "en", path, key: "a0", previousPath });
+  return {
+    changeset: changesets.published,
+    state: "published",
+    publishedAt: ago(20),
+    publishedBy: { ...people.kari },
+    visibility: "current",
+    total: 5,
+    next: null,
+    entries: [
+      { entry: ids.gardenTalk, type: "eventPage", title: "Garden talk in April", kind: "changed", parts: [part(ids.gardenTalk, true, true, true)], pages: [pageOf("/garden-talk-in-april")], changedAgain: { by: { ...people.ola }, at: ago(5) }, beforeMissing: false },
+      { entry: ids.springHours, type: "newsStory", title: "Spring opening hours", kind: "created", parts: [part(ids.springHours, false, true)], pages: [pageOf("/news/spring-opening-hours")], changedAgain: null, beforeMissing: false },
+      { entry: ids.readingRoom, type: "newsStory", title: "New reading room opens", kind: "unpublished", parts: [part(ids.readingRoom, true, false)], pages: [pageOf(null, "/news/new-reading-room-opens")], changedAgain: null, beforeMissing: false },
+      { entry: ids.board, type: "landingPage", title: "Board members", kind: "moved", parts: [part(ids.board, true, true)], pages: [pageOf("/about-us/board-members", "/board-members")], changedAgain: null, beforeMissing: false },
+      { entry: ids.contact, type: "landingPage", title: "Contact", kind: "changed", parts: [{ locale: "en", before: null, after: versionOf(ids.contact, "a"), current: versionOf(ids.contact, "a") }], pages: [pageOf("/contact")], changedAgain: null, beforeMissing: true },
+    ],
+  };
+}
+
+/** The changeset's host for a published changeset's compare route and page: changesets.compare, entries.diff between versions, tokens. */
+export function publishedCompareHost(options: PublishedCompareOptions = {}): Handler {
+  const id = changesets.published;
+  const review = changesetHost(id, options);
+  let tokens = 0;
+  const outdatedSecrets = new Set<string>();
+  return (call: Call) => {
+    const url = new URL(call.path, "https://cms.example.com");
+    const path = url.pathname;
+    if (path === `${BASE}/access`) return ok(accessOf({ operations: [...changesetOperations, "entries.get", "entries.whereUsed", "entries.diff", "sites.tree"], approve: true }));
+    if (path === `${BASE}/changesets/${id}/compare`) {
+      const all = publishedComparison();
+      return ok(options.empty ? { ...all, entries: [], total: 0 } : all);
+    }
+    if (path === `${BASE}/preview-tokens`) {
+      tokens += 1;
+      const secret = `arp_publishedcompare${tokens}`;
+      if (options.outdated === "always" || (options.outdated === "once" && tokens <= 2)) outdatedSecrets.add(secret);
+      const body = previewToken() as { [key: string]: Json };
+      return { status: 201, body: { ...body, secret } };
+    }
+    if (path === "/api/query/v1/sites/main/resolve") {
+      const bearer = (call.authorization ?? "").replace(/^Bearer /, "");
+      if (outdatedSecrets.has(bearer)) return problemOf(409, "conflict", "previewOutdated", "The preview token reads a version overlay built for a model that is no longer applied.", "Make a new preview token with the same versions.");
+      return ok({ kind: "entry", entry: { id: ids.home, locale: "en" }, route: { locale: "en" } });
+    }
+    const diff = /^\/api\/authoring\/v1\/entries\/([^/]+)\/diff$/.exec(path);
+    if (diff) {
+      const entry = diff[1]!;
+      const from = url.searchParams.get("from") ?? "published";
+      const to = url.searchParams.get("to") ?? "draft";
+      const changes: Json[] =
+        entry === ids.gardenTalk
+          ? [
+              { path: "summary", before: "A talk on growing in small spaces.", after: "A talk on growing in small spaces, with coffee." },
+              { path: "starts", before: "2027-04-14T16:00:00Z", after: "2027-04-21T16:00:00Z" },
+            ]
+          : entry === ids.springHours
+            ? [
+                { path: "title", before: null, after: "Spring opening hours" },
+                { path: "summary", before: null, after: "Longer evenings from April." },
+              ]
+            : entry === ids.board
+              ? [{ path: "slug", before: "board-members", after: "board-members" }]
+              : [{ path: "title", before: "Contact", after: "Contact us" }];
+      return ok({ entry, type: "landingPage", from, to, parts: [{ locale: "en", before: from !== "none", after: true, changes }] });
     }
     if (path.startsWith(`${BASE}/entries/`) && path.endsWith("/references")) return ok({ items: [], next: null });
     return review(call);

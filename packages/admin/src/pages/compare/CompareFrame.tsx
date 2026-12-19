@@ -1,12 +1,13 @@
 // One of the compare route's two frames (M24, docs/spec/13-admin.md#comparing-on-the-pages-m24): Before (what is published
-// now, a published-only token) or After (the changeset's stack), each on a slot of its own (the tab's slot and a letter),
+// now, a published-only token) or After (the changeset's stack), or for a published changeset either side of its version
+// overlay (a token with versions, made again once, unasked, when the Query API calls it outdated; M24-B2), each on a slot of its own (the tab's slot and a letter),
 // drawn at the chosen width and scaled to fit, with the page's address above it. The frame's overlay outlines the
 // changeset's changed regions (`aronia:outline`: after solid, before dashed) and says where the person scrolled it; an
 // overlay that doesn't compare (an older package) highlights the selected entry instead. A side where the page doesn't
 // exist shows a placeholder saying why. Holds no rule.
 import { useEffect, useRef } from "react";
 import { useI18n } from "../../i18n/i18n.js";
-import { EmptyState } from "../../components/ui.js";
+import { EmptyState, Notice } from "../../components/ui.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { PreviewStage } from "../../editor/preview/PreviewPane.js";
 import { DEVICE_PIXELS, samePath, type FocusRequest, type OutlineSet, type PreviewChannel, type ScrollPosition } from "../../editor/preview/link.js";
@@ -39,6 +40,10 @@ export interface FrameStatus {
 
 export interface CompareFrameProps {
   side: CompareSide;
+  /** What the side is called (Live now, Before this changeset, …). */
+  label: string;
+  /** The changeset is published: each side reads its version overlay. */
+  versions: boolean;
   channel: PreviewChannel;
   template: string;
   site: string;
@@ -64,8 +69,7 @@ export interface CompareFrameProps {
 
 export function CompareFrame(props: CompareFrameProps) {
   const { t } = useI18n();
-  const { side, path, placeholder, hidden, onStatus } = props;
-  const label = side === "before" ? t("compare.before") : t("compare.after");
+  const { side, label, path, placeholder, hidden, onStatus } = props;
   // A side with no page says nothing of scrolling.
   useEffect(() => {
     if (path === null) onStatus(side, null);
@@ -88,13 +92,13 @@ export function CompareFrame(props: CompareFrameProps) {
           </EmptyState>
         </div>
       ) : (
-        <LiveFrame {...props} path={path} label={label} />
+        <LiveFrame {...props} path={path} />
       )}
     </section>
   );
 }
 
-function LiveFrame({ side, channel, template, site, changeset, linkLocale, path, device, outline, fallback, reveal, onScroll, onShowing, onFocus, onStatus, label }: CompareFrameProps & { path: string; label: string }) {
+function LiveFrame({ side, label, versions, channel, template, site, changeset, linkLocale, path, device, outline, fallback, reveal, onScroll, onShowing, onFocus, onStatus }: CompareFrameProps & { path: string }) {
   const { t } = useI18n();
   const frame = usePreviewFrame({
     channel,
@@ -103,7 +107,8 @@ function LiveFrame({ side, channel, template, site, changeset, linkLocale, path,
     changeset,
     linkLocale,
     start: path,
-    published: side === "before",
+    published: !versions && side === "before",
+    versions: versions ? side : null,
     slotSuffix: side === "before" ? "b" : "a",
     onFocus,
     onShowing: (shown, own) => onShowing(side, shown, own),
@@ -133,6 +138,15 @@ function LiveFrame({ side, channel, template, site, changeset, linkLocale, path,
     channel.highlight({ entry: fallback });
   }, [channel, frame.ready, compares, fallback]);
 
+  if (frame.outdated) {
+    return (
+      <div className="preview-state compare-state" data-testid={`compare-outdated-${side}`}>
+        <Notice tone="warning" role="alert">
+          <p>{t("compare.outdated")}</p>
+        </Notice>
+      </div>
+    );
+  }
   if (frame.token.isError) {
     return (
       <div className="preview-state compare-state">

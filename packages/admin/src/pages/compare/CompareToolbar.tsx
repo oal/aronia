@@ -24,6 +24,8 @@ export interface CompareToolbarProps {
   onTogether: (together: boolean) => void;
   /** A frame's overlay doesn't compare (an older package): its scrolling isn't synced. */
   unsynced: boolean;
+  /** What each side is called (an open changeset's, or a published one's). */
+  labels?: { before: string; after: string };
 }
 
 function only<T extends string>(keys: Set<Key> | "all", fallback: T): T {
@@ -32,8 +34,9 @@ function only<T extends string>(keys: Set<Key> | "all", fallback: T): T {
   return (first as T | undefined) ?? fallback;
 }
 
-export function CompareToolbar({ flip, canSideBySide, onFlip, side, onSide, device, onDevice, outline, onOutline, together, onTogether, unsynced }: CompareToolbarProps) {
+export function CompareToolbar({ flip, canSideBySide, onFlip, side, onSide, device, onDevice, outline, onOutline, together, onTogether, unsynced, labels }: CompareToolbarProps) {
   const { t } = useI18n();
+  const named = labels ?? { before: t("compare.before"), after: t("compare.after") };
   return (
     <div className="compare-toolbar" role="group" aria-label={t("compare.controls")} data-testid="compare-toolbar">
       {canSideBySide ? (
@@ -49,10 +52,10 @@ export function CompareToolbar({ flip, canSideBySide, onFlip, side, onSide, devi
       {flip ? (
         <ToggleButtonGroup className="preview-devices" aria-label={t("compare.side")} selectionMode="single" disallowEmptySelection selectedKeys={[side]} onSelectionChange={(keys) => onSide(only<CompareSide>(keys, "after"))}>
           <ToggleButton id="before" className="preview-device" data-testid="compare-side-before">
-            {t("compare.before")}
+            {named.before}
           </ToggleButton>
           <ToggleButton id="after" className="preview-device" data-testid="compare-side-after">
-            {t("compare.after")}
+            {named.after}
           </ToggleButton>
         </ToggleButtonGroup>
       ) : null}

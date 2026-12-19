@@ -21,6 +21,7 @@ import { useChangesetDecision, useChangesetDiff, type EntryDiff } from "./change
 import { ChangesetEntries } from "./changeset/ChangesetEntries.js";
 import { fullScreenSearch } from "../editor/preview/fullScreen.js";
 import { changesetPreviewPage, entriesWithPages } from "../editor/preview/changesetPage.js";
+import { isTakenDown, useChangesetComparison, type ComparedEntry } from "./compare/published.js";
 
 /** How often the page reads the changeset again. */
 const REFRESH_MS = 30_000;
@@ -71,6 +72,9 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
     void client.invalidateQueries({ queryKey: ["changeset", id, "validate"] });
   }, [currentHash, loaded?.contentHash, client, id]);
   const validation = useQuery({ queryKey: ["changeset", id, "validate"], queryFn: () => api.call("changesets.validate", { changeset: id }) });
+  // A published changeset's entries (M24-B2): its diff is empty once its drafts are gone, so its changes are listed from changesets.compare.
+  const published = changeset.data?.state === "published";
+  const comparison = useChangesetComparison(id, published);
   const schema = useQuery({ queryKey: ["schema"], queryFn: () => api.call("schema.get"), staleTime: 5 * 60_000 });
   const model = useMemo(() => readForm(schema.data?.manifest, i18n.lang), [schema.data, i18n.lang]);
 
@@ -116,8 +120,10 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
   const offers = changesetOffers(changeset.data.state, (op) => mayRun(access.data, op));
   const changedSince = decision.changedSince;
   const busy = approve.isPending || reject.isPending || diff.isFetching || !view.complete;
-  // Compare on pages (M24): an open changeset's, beside its preview. A published changeset's comes with M24-B.
-  const compares = Boolean(config.previewUrl) && mayRun(access.data, "preview.createToken") && comparable(changeset.data.state);
+  // Compare on pages (M24): an open changeset's, beside its preview, and a published one's (M24-B2, which has no preview).
+  const previews = Boolean(config.previewUrl) && mayRun(access.data, "preview.createToken");
+  const compares = previews && (comparable(changeset.data.state) || published);
+  const publishedEntries = comparison.data?.entries ?? [];
   return (
     <article className="review" aria-busy={busy}>
       <header className="page-header review-header">
@@ -143,7 +149,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
           {changeset.data.description ? <p className="page-lede">{changeset.data.description}</p> : null}
           <HashDetails hash={view.contentHash} testId="content-hash" />
         </div>
-        {config.previewUrl && view.entries.length > 0 && mayRun(access.data, "preview.createToken") ? (
+        {previews && (published ? publishedEntries.length > 0 : view.entries.length > 0) ? (
           <div className="page-actions">
             {compares ? (
               <Link to="/changesets/$id/compare" params={{ id }} search={{}} className="button button-secondary" data-testid="changeset-compare">
@@ -151,9 +157,11 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
                 {t("compare.open")}
               </Link>
             ) : null}
-            <Button icon="fullScreen" onPress={() => preview.mutate()} isDisabled={preview.isPending} data-testid="changeset-preview">
-              {preview.isPending ? t("review.preview.opening") : t("review.preview.open")}
-            </Button>
+            {published ? null : (
+              <Button icon="fullScreen" onPress={() => preview.mutate()} isDisabled={preview.isPending} data-testid="changeset-preview">
+                {preview.isPending ? t("review.preview.opening") : t("review.preview.open")}
+              </Button>
+            )}
           </div>
         ) : null}
       </header>
@@ -238,18 +246,38 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
               <h2 id="changes" className="section-title">
                 {t("review.changes")}
               </h2>
-              {view.complete && view.total > 0 ? (
+              {published ? (
+                comparison.data?.complete && comparison.data.total > 0 ? (
+                  <p className="section-count" data-testid="diff-count">
+                    {t("review.count", { count: comparison.data.total })}
+                  </p>
+                ) : null
+              ) : view.complete && view.total > 0 ? (
                 <p className="section-count" data-testid="diff-count">
                   {t("review.count", { count: view.total })}
                 </p>
               ) : null}
             </div>
-            {!view.complete ? (
+            {published ? (
+              comparison.error ? (
+                <ProblemNotice error={comparison.error} />
+              ) : !comparison.data?.complete ? (
+                <Loading label={t("compare.published.listLoading")} />
+              ) : publishedEntries.length === 0 ? (
+                <p className="section-text">{t("compare.published.listEmpty")}</p>
+              ) : (
+                <ul className="published-entries" aria-label={t("compare.published.list")} data-testid="published-entries">
+                  {publishedEntries.map((entry) => (
+                    <PublishedEntry key={entry.entry} entry={entry} changeset={id} model={model} compare={compares} />
+                  ))}
+                </ul>
+              )
+            ) : !view.complete ? (
               <Notice tone="info" role="status" testId="diff-progress">
                 <p>{t("review.progress", { loaded: view.entries.length, total: view.total })}</p>
               </Notice>
             ) : null}
-            {view.entries.length === 0 && view.complete ? (
+            {published ? null : view.entries.length === 0 && view.complete ? (
               <p className="section-text">{t("review.nothing")}</p>
             ) : (
               view.entries.map((entry) => <EntryChanges key={entry.entry} entry={entry} changeset={id} model={model} titles={titles} compare={compares} />)
@@ -302,6 +330,59 @@ function Validation({ result, error, pending }: { result: AuthoringResult<"chang
 /** The locale an entry's first changed variant is in (the editor opens there). */
 function firstLocale(entry: EntryDiff): string | null {
   return entry.parts.find((p) => p.locale !== null)?.locale ?? null;
+}
+
+/** What a published changeset did to an entry, in words (changesets.compare's kind). */
+const PUBLISHED_KINDS = {
+  changed: "compare.kind.changed",
+  created: "compare.kind.created",
+  deleted: "compare.kind.deleted",
+  unpublished: "compare.kind.unpublished",
+  moved: "compare.kind.moved",
+} as const;
+
+/**
+ * An entry a published changeset published (M24-B2), as changesets.compare names it: its title (a link to it), its type,
+ * what the changeset did to it, whether it was published again since, and Compare on its pages. Its field changes are the
+ * compare route's (entries.diff between the versions).
+ */
+function PublishedEntry({ entry, changeset, model, compare }: { entry: ComparedEntry; changeset: string; model: FormModel; compare: boolean }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const title = entry.title ?? t("entry.untitled");
+  const kind = entry.kind in PUBLISHED_KINDS ? PUBLISHED_KINDS[entry.kind as keyof typeof PUBLISHED_KINDS] : PUBLISHED_KINDS.changed;
+  const page = entry.pages.find((p) => p.path !== null) ?? entry.pages[0];
+  return (
+    <li className="published-entry" data-testid="published-entry">
+      <div className="published-entry-head">
+        {entry.kind === "deleted" ? (
+          <span className="published-entry-title">{title}</span>
+        ) : (
+          <Link to="/entries/$id" params={{ id: entry.entry }} search={{}} className="published-entry-title">
+            {title}
+          </Link>
+        )}
+        <span className="chip">{typeLabel(model, entry.type)}</span>
+        <Badge tone={entry.kind === "created" ? "success" : isTakenDown(entry) ? "danger" : "neutral"}>{t(kind)}</Badge>
+        {entry.changedAgain ? <Badge tone="warning">{t("compare.badge.again")}</Badge> : null}
+        {compare ? (
+          <Link to="/changesets/$id/compare" params={{ id: changeset }} search={{ entry: entry.entry }} className="entry-compare" aria-label={t("compare.entry", { title })} data-testid="entry-compare">
+            <Icon name="swap" />
+            {t("compare.short")}
+          </Link>
+        ) : null}
+      </div>
+      {page ? (
+        <p className="published-entry-path muted">
+          {page.path ?? page.previousPath}
+          {page.path !== null && page.previousPath ? ` ← ${page.previousPath}` : null}
+        </p>
+      ) : null}
+      {entry.changedAgain ? (
+        <p className="published-entry-note muted">{t("compare.note.againShort", { who: actorName(entry.changedAgain.by, i18n), when: i18n.dateTime(entry.changedAgain.at) })}</p>
+      ) : null}
+    </li>
+  );
 }
 
 /** Whether a changeset in this state is compared on its pages as an open one (M24-A): open until it is published or abandoned. */

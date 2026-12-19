@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { authoringFor, previewResolverFor, uploaderFor } from "./api.js";
+import { authoringFor, previewCheckerFor, previewResolverFor, uploaderFor } from "./api.js";
 import { AppProvider, AppRoot, type AppServices } from "./app.js";
 import { assistantClientFor } from "./assistant/wire.js";
 import { readConfig } from "./config.js";
@@ -20,6 +20,7 @@ const services: AppServices = {
   browserLanguages: navigator.languages.length > 0 ? navigator.languages : [navigator.language],
   upload: uploaderFor(session),
   resolvePreview: previewResolverFor(),
+  checkPreview: previewCheckerFor(),
   assistant: assistantClientFor(session),
 };
 const queries = new QueryClient({

@@ -3,7 +3,7 @@
 // app (src/main.tsx), so it stays out of the production bundle.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { authoringFor, previewResolverFor, uploaderFor } from "../src/api.js";
+import { authoringFor, previewCheckerFor, previewResolverFor, uploaderFor } from "../src/api.js";
 import { AppProvider, AppRoot, type AppServices } from "../src/app.js";
 import { assistantClientFor, type AssistantConfig } from "../src/assistant/wire.js";
 import type { UiLanguage } from "../src/i18n/i18n.js";
@@ -178,6 +178,7 @@ export function servicesFor(host: FakeHost, options: RenderOptions = {}): AppSer
     browserLanguages: options.browserLanguages ?? ["en-US"],
     upload: uploaderFor(session, host.fetch),
     resolvePreview: previewResolverFor(host.fetch),
+    checkPreview: previewCheckerFor(host.fetch),
     assistant: assistantClientFor(session, host.fetch),
   };
 }

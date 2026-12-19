@@ -22,9 +22,11 @@ export interface CompareBarProps {
   canReject: boolean;
   /** Approve waits while the diff is read or a decision is under way. */
   busy: boolean;
+  /** A line in place of the decision (a published changeset's when and by whom, M24-B2). */
+  meta?: string | null;
 }
 
-export function CompareBar({ id, title, badges, decision, canApprove, canReject, busy }: CompareBarProps) {
+export function CompareBar({ id, title, badges, decision, canApprove, canReject, busy, meta = null }: CompareBarProps) {
   const { t } = useI18n();
   const [dialog, setDialog] = useState<"approve" | "reject" | null>(null);
   const close = () => setDialog(null);
@@ -42,6 +44,11 @@ export function CompareBar({ id, title, badges, decision, canApprove, canReject,
         </div>
       </div>
       <div className="compare-decide">
+        {meta ? (
+          <p className="compare-meta" data-testid="compare-published">
+            {meta}
+          </p>
+        ) : null}
         {canReject ? (
           <Button onPress={() => setDialog("reject")} isDisabled={busy} data-testid="compare-reject">
             {t("review.rejectToggle")}

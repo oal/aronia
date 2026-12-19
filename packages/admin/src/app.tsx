@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
-import type { PreviewResolver, Uploader } from "./api.js";
+import type { PreviewChecker, PreviewResolver, Uploader } from "./api.js";
 import type { AssistantClient } from "./assistant/wire.js";
 import { AssistantProvider } from "./assistant/AssistantProvider.js";
 import type { AdminConfig } from "./config.js";
@@ -23,6 +23,8 @@ export interface AppServices {
   upload: Uploader;
   /** Resolves a path the preview shows to its entry (the Query API with the pane's preview token); a test passes a fake. */
   resolvePreview: PreviewResolver;
+  /** Whether a version overlay's preview token still reads (the compare route's, M24-B2); a test passes a fake. */
+  checkPreview: PreviewChecker;
   /** The assistant's endpoints (M22); a test passes the fake host's. */
   assistant: AssistantClient;
 }

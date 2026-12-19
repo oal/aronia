@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { CheckboxField } from "../../components/ui.js";
 import { Icon } from "../../components/icons.js";
 import { useI18n } from "../../i18n/i18n.js";
+import type { TickWording } from "./CompareRail.js";
 
 export interface CompareDrawerProps {
   title: string;
@@ -13,11 +14,13 @@ export interface CompareDrawerProps {
   open: boolean;
   onOpen: (open: boolean) => void;
   reviewed: boolean;
+  /** Reviewed (the default) or Looked at, for a published changeset. */
+  wording?: TickWording;
   onReviewed: (reviewed: boolean) => void;
   children: ReactNode;
 }
 
-export function CompareDrawer({ title, type, open, onOpen, reviewed, onReviewed, children }: CompareDrawerProps) {
+export function CompareDrawer({ title, type, open, onOpen, reviewed, wording = "reviewed", onReviewed, children }: CompareDrawerProps) {
   const { t } = useI18n();
   return (
     <section className="compare-drawer" data-open={open ? "true" : undefined} aria-labelledby="compare-drawer-heading" data-testid="compare-drawer">
@@ -31,7 +34,7 @@ export function CompareDrawer({ title, type, open, onOpen, reviewed, onReviewed,
         <span className="chip">{type}</span>
         <span className="compare-drawer-tick">
           <CheckboxField isSelected={reviewed} onChange={onReviewed}>
-            {t("compare.reviewed")}
+            {t(wording === "looked" ? "compare.looked" : "compare.reviewed")}
           </CheckboxField>
         </span>
       </header>
