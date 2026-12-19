@@ -392,6 +392,9 @@ internal sealed class RevokeTokenHandler(AccessOptions access, TokenAuthenticato
 
 internal sealed class CreatePreviewTokenHandler : IOperationHandler<CreatePreviewToken, CreatedToken>
 {
+    /// <summary>The longest a preview token lives (its <c>expiresAt</c> at most this far away).</summary>
+    public static readonly TimeSpan MaxLifetime = TimeSpan.FromHours(24);
+
     public async ValueTask<CreatedToken> Handle(CreatePreviewToken op, OperationContext ctx, CancellationToken ct)
     {
         // A site a grant's site limit leaves out isn't there for the actor (docs/spec/09-security.md#grant-limits-m21).
@@ -476,7 +479,7 @@ internal sealed class CreatePreviewTokenHandler : IOperationHandler<CreatePrevie
     private static async ValueTask<CreatedToken> IssueAsync(CreatePreviewToken op, OperationContext ctx, JsonObject details, CancellationToken ct)
     {
         var expires = op.ExpiresAt ?? ctx.Now.AddHours(1);
-        if (expires <= ctx.Now || expires > ctx.Now.AddHours(24))
+        if (expires <= ctx.Now || expires > ctx.Now + MaxLifetime)
         {
             throw Fail.Usage(UsageReason.BadInput, "A preview token's expiresAt must be in the future and at most 24 hours away.", "Leave it out for one hour.");
         }

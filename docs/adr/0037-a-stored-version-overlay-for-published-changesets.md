@@ -48,7 +48,9 @@ every statement. Hence this decision.
   `conflict`/`previewOutdated`; the admin makes a new token, which builds it again for the applied model.
 - **Removal.** `previews.pruneOverlays` runs daily and removes an overlay built for a schema hash other than the applied one that no
   live preview token names, and any for which no token was made in `Aronia:Preview:OverlayRetention` (7 days, more than a token
-  lives). Removing a changeset removes its overlays (a foreign key). **The job isn't destructive** (`JobDefinition.Destructive` is
+  lives; a value below the 24 hours a token lives counts as 24 hours, or the guarantee below wouldn't hold). It locks the rows it
+  removes first, skipping any a `preview.createToken` is building, and removes them in a statement of its own, so a token committed
+  with a build is always seen (one DELETE would re-check a row it waited for against a snapshot from before the token). Removing a changeset removes its overlays (a foreign key). **The job isn't destructive** (`JobDefinition.Destructive` is
   false): it removes nothing a reader can still see — a live token is at most 24 hours old, so its overlay is never older than the
   retention, and one built for an older model is refused on its reads already — and whatever it removes, the next token builds
   again from versions, which it never touches.

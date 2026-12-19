@@ -132,7 +132,8 @@ of a page the changeset unpublished, and its entries count as overridden in the 
 out the overlay's keys as well as the layers' (Postgres' `NOT EXISTS`, SQLite's `PreviewStack.Untouched`), or each overlaid entry
 would read twice, and `RouteSql.Effective`'s route branches likewise. A stored overlay is derived, so removing it loses nothing: the
 daily `previews.pruneOverlays` job (not destructive) removes one built for a schema hash no longer applied once no live preview
-token names it, and one no token has asked for in `Aronia:Preview:OverlayRetention` (7 days); a token whose overlay was built for a
+token names it, and one no token has asked for in `Aronia:Preview:OverlayRetention` (7 days; never less than the 24 hours a
+preview token lives); a token whose overlay was built for a
 schema hash no longer applied is refused with `conflict`/`previewOutdated`, and a new token builds it again.
 
 *As built (M24-B1)*: the tables are `version_overlays` (the key, `built_at`, `last_used_at`; removed with its changeset),
