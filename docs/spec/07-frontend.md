@@ -1620,19 +1620,36 @@ M23's `open`, it is a feature of protocol version 2, not a new version: an overl
 `aronia:ready`'s `features`, and without it each side sends exactly what it sends today.
 
 - **The admin outlines** with `{ type: "aronia:outline", version, entries: [{ entry, paths? }], style, labels }`: the regions of
-  each entry (at those paths, or the whole entry) are outlined, `solid` or `dashed`, each with its entry's label, and stay
-  outlined as the page renders again. An empty `entries` clears it. It is accepted only from the admin origin, as a highlight is.
-- **The page says where it is** with `{ type: "aronia:scroll", version, anchor, ratio }` after the person scrolls it, at most
-  once per animation frame: `anchor` is `{ entry, path, offset }`, the outlined region nearest the top of the viewport and how
-  far into it the viewport's top is (a fraction of its height), or null when none shows; `ratio` is how far down the page is.
-- **The admin moves the other frame** with `{ type: "aronia:scrollTo", version, anchor, ratio }`: the overlay scrolls the anchor's
-  region to the same place, else to the ratio, and sends no `aronia:scroll` for a scroll it made itself.
+  each entry at those paths (the admin names the changed paths only) are outlined, `solid` or `dashed`, with one label per entry. The
+  overlay finds them from `data-aronia` and stega marks, so an entry is outlined where it renders on another entry's page too (an
+  author card on an article, article cards on a listing), and leaves out a region inside one it already outlines. The outlines are a
+  set of their own, apart from the highlight, and are drawn again after each render. An empty `entries` clears them. It is accepted
+  only from the admin origin, as a highlight is. A reference shown only through a stub's title (a byline) has no mark and isn't
+  outlined.
+- **The page says where it is** with `{ type: "aronia:scroll", version, anchors, ratio }`, at most once per animation frame and only
+  within about 600 ms of the person's own wheel, touch, key or pointer gesture in that frame, so two frames never echo each other.
+  `anchors` are `[{ entry, path, occurrence, text, offset }]`: the marked regions at and nearest a reference line about 30 % down the
+  viewport (clear of sticky headers), the `occurrence`th of that address on the page, and how far the line is into each (`offset`, a
+  fraction of its height from 0 to 1). A whole rich-text field is one region, and every block's mark has its path, so a block also
+  carries `text`, a short fingerprint of its text, to be told apart; a region holding others carries none. `ratio` is how far down
+  the page is.
+- **The admin moves the other frame** with `{ type: "aronia:scrollTo", version, anchors, ratio }`: the overlay scrolls to the first
+  anchor it finds (the same address and text, then the same address and occurrence), else to the ratio, at once rather than smoothly,
+  applies it again while the body resizes for about a second (images that load late), and sends no `aronia:scroll` for a scroll it
+  made itself.
 - **Without `compare`** the admin posts `aronia:highlight` of the selected entry to that frame and doesn't sync its scrolling.
 - **Two sessions in one tab.** Each frame has a slot of its own, the tab's slot with `-a` or `-b` after it, so the two frames'
-  cookies never overwrite each other ([The admin preview pane](#the-admin-preview-pane)).
+  cookies never overwrite each other ([The admin preview pane](#the-admin-preview-pane)). Two frames of one site in one tab also
+  share the site's `sessionStorage`, so the bootstrap writes its slot state to the frame's `window.name` too (prefixed; it is per
+  frame and kept across navigation), and reading the slot state looks there first. The selector cookie stays last writer wins, for
+  loads that name no slot.
+- **Pictures of pages.** The changeset page's small before and after pictures (M24-C) are frames loaded with a flag that tells the
+  bridge to open no stream and no overlay, loaded lazily, at most about three pairs live: each live frame holds the preview stream
+  open, and over HTTP/1.1 a browser allows six connections a host, shared by every admin tab, so a seventh frame's requests stall.
 - **What the frames read.** An open changeset's before frame previews what is published only, with a token made with `published:
   true`; its after frame previews the changeset as the pane does. A published changeset's frames each read a version overlay
-  (`versions: { changeset, side }`, [06](06-api.md#comparing-a-changeset-m24)). The handshake's check answers `published` and
+  (`versions: { changeset, side }`, [06](06-api.md#comparing-a-changeset-m24)); both read as previews do, so members-only content
+  shows, and the visibility is today's on both sides. The handshake's check answers `published` and
   `versions` beside `changesets` and `shared`, and `PreviewSession` carries them; an adapter that doesn't know them previews the
   same pages, since the Query API reads by the token, not by what the adapter understood.
 

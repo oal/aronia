@@ -254,11 +254,13 @@ protocol of its own, and nothing stops a host from mapping its own endpoints bes
 Planned, not built ([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), [13](13-admin.md#comparing-on-the-pages-m24),
 [plan](../plans/m24-compare.md)). The admin compares a changeset on its pages, before and after, in two preview frames.
 
-- **`preview.createToken`'s other forms** (M24-A and M24-B). `published: true` makes a token whose stack is empty: it reads what is
-  published now, as a preview (`private, no-store`, stega marks, the overlay's features), and is the before side of an open
-  changeset. `versions: { changeset, side }` (`side` is `before` or `after`) makes a token that reads a
+- **`preview.createToken`'s other forms** (M24-A and M24-B). `published: true` makes a token that reads what is published now, as
+  a preview (`private, no-store`, stega marks, a reader admitted to every visibility, the overlay's features): it reads the published
+  source with a preview's behaviour, not a stack with no layers, and is the before side of an open changeset. `versions: { changeset, side }` (`side` is `before` or `after`) makes a token that reads a
   [version overlay](03-content-model.md#preview) of a published changeset: everything as published now, except the changeset's
-  entries, at the versions it published (`after`) or at the versions those replaced (`before`). Each form excludes the others and
+  entries, at the versions it published (`after`) or at the versions those replaced (`before`). Making the token builds and stores the
+  overlay when it isn't stored for the applied schema hash; a token whose overlay was built for a schema hash no longer applied is
+  refused on its reads with a typed problem, and a new one builds it again. Each form excludes the others and
   `changesets`/`shared` (`usage`/`badInput`); `versions` names a published changeset only, anything else is
   `conflict`/`changesetNotPublished`. Both need what a stack needs (`content.read`, the site, the changeset readable to the actor)
   and keep its expiry rules. `GET /api/query/v1/preview` answers `published` and `versions` beside `changesets` and `shared`; an
@@ -267,7 +269,9 @@ Planned, not built ([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), 
   `next`, `total`; a cursor bound to the changeset). Per entry: its `kind` (`changed`, `created`, `deleted`, `unpublished`,
   `moved`), its parts (`locale`, with the `before`, `after` and `current` version ids of a published changeset, or the revision of
   an open one's draft), `changedAgain` (`by`, `at`: a part published again since), `beforeMissing` (the replaced version isn't in
-  this database), and its own page (`path` today, `previousPath` when the changeset renamed or moved it). An open changeset answers
+  this database), and its own page (`path` today and its tree `key`, `previousPath` when the changeset renamed or moved it, and for a
+  page it took down its last path). The answer says once that the visibility both sides show is today's (`visibility: "current"`).
+  An open changeset answers
   from its drafts, as `changesets.get` does, so the admin reads one shape; an abandoned one is `conflict`/`changesetNotOpen`. A
   published changeset's field changes are `entries.diff` from a part's `before` version to its `after` one.
 

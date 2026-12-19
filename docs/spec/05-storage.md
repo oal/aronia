@@ -120,13 +120,24 @@ other route of its (site, locale, entry). Without overlap the statements are unc
 `sys.updatedAt` is when the drafts and parts it reads last changed (as a layer's own draft document has it), never the
 request's time, so preview reads of an unchanged stack agree and sort by `updatedAt` on when each entry last changed.
 
-Planned (M24-B, [03](03-content-model.md#preview), [plan](../plans/m24-compare.md)): a **version overlay** is a stack with no layers
-and a version pin (a published changeset and a side, before or after). The domain core builds its documents from stored versions
-(the changeset's published versions, or the `published` parents they replaced) with no drafts, pins each `sys.url` to today's
-route and makes no routes; they enter the statement as a stack's merged documents do, cached per changeset, side, site and schema
-hash, since versions never change and the request's overlay limit would cut a large changeset. Both providers' published branch then
-leaves out the overlay's keys as well as the layers' (Postgres' `NOT EXISTS`, SQLite's `PreviewStack.Untouched`), or each overlaid
-entry would read twice; `RouteSql.Effective` reads published routes as they are.
+Planned (M24-B, [03](03-content-model.md#preview), [plan](../plans/m24-compare.md), ADR 0037 when written): a **version overlay** is
+stored, not built per request (built per request it grew linearly with its entries, to over 100 ms a read at 500 on Postgres). The
+domain core writes it once per (changeset, side, site, schema hash), when a preview token first asks for it, into tables of its own
+shaped like `draft_documents` and `draft_routes`, with tree places, under a layer id derived from that key; a read joins it through
+their indexes as it joins a layer, and the request's overlay limit doesn't apply. Its documents come from stored versions (the
+changeset's published versions, or the `published` parents they replaced) projected as publishing projects them; its routes are
+today's path for every overlaid page, the last path in the route history for a page the changeset took down, and none for an entry it
+created; its tree rows take their published sort keys, or the drafted place of a page the changeset unpublished, and its entries
+count as overridden in the tree's walk. Both providers' published branch leaves out the overlay's keys as well as the layers'
+(Postgres' `NOT EXISTS`, SQLite's `PreviewStack.Untouched`), or each overlaid entry would read twice, and `RouteSql.Effective`'s
+route branches likewise. The tables are a system-schema change in both providers (a migration each; a row in SQLite's
+`Statistics.cs` for each index). A stored overlay is derived, so removing it loses nothing: a daily job removes one built for a
+schema hash no longer applied once no live preview token names it, and one no token has asked for in
+`Aronia:Preview:OverlayRetention` (7 days); a token whose overlay was built for a schema hash no longer applied is refused with a
+typed problem, and a new token builds it again (proposed; ADR 0037 decides).
+
+A published-only preview reads the published source, not a stack with no layers: the stack's statement keeps Postgres from using the
+sorted index, which made listings about 20 times slower in the M24 spike.
 
 ### Assets
 

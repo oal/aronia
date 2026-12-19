@@ -321,7 +321,8 @@ _Avoid_: Perspective, release stack
 **Version overlay**:
 What is published now, except a published changeset's entries, read at the versions that changeset published (its after side)
 or at the versions those replaced (its before side). Preview reads one to compare a published changeset on its pages. It holds
-no drafts and is not a layer; routes stay today's. *M24, planned*.
+no drafts and nobody writes it: it is stored once per changeset, side, site and schema hash and read as a layer is. Addresses
+stay today's (a page the changeset took down keeps its last one). *M24, planned*.
 _Avoid_: Snapshot, time travel, as-of preview (that is every changeset scheduled before a time)
 
 **Stega mark**:

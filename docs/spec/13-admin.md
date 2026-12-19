@@ -1461,8 +1461,9 @@ change, as they were and as they will be. The author checking their own work bef
 
 - **The compare route**, `/admin/changesets/{id}/compare`, full screen: two preview frames side by side, **Before** and
   **After**, at the same width (Desktop or Phone, a switch in the bar). They scroll together, anchored on the changed regions
-  rather than on pixels, since the two pages differ in length. The changed entries' regions are outlined in both, solid and in
-  the changeset colour after, dashed and amber before, each outline labelled with its entry.
+  rather than on pixels, since the two pages differ in length: the frame the person scrolls leads, the other follows at once. The
+  changed fields' regions are outlined in both, solid and in the changeset colour after, dashed and amber before, with one label per
+  entry, wherever the entry renders on the page (an author card on an article too).
 - **Flip mode**: below about 1100 px there is room for one frame, with a Before/After toggle (the F key toggles it too).
 - **The rail**, on the left: the changeset's entries, each with a **Reviewed** tick, and a bar showing how many are ticked. For
   the selected entry, the pages it shows on: its own address, and the pages that use it one step out (`entries.whereUsed`; an
@@ -1473,7 +1474,7 @@ change, as they were and as they will be. The author checking their own work bef
 - **Approve** and **Reject** in the top bar for a changeset in review, with the changeset page's flow (a comment, step-up), as
   `access.mine` allows.
 - **Ways in**: **Compare on pages** on a changeset's page and in each entry's diff. M24-C adds small before and after pictures per
-  entry on the changeset page, and **Recently published** on Home (the latest published changesets, each with Compare).
+  entry on the changeset page (still pictures of the page, a few loaded at once), and **Recently published** on Home (the latest published changesets, each with Compare).
 - **What before and after are.** For an open changeset, before is what is published now (a published-only preview token) and
   after is the changeset's preview stack. For a published changeset both sides are a
   [version overlay](03-content-model.md#preview) on today's site: the changeset's entries at the versions it published, or at the
@@ -1482,6 +1483,8 @@ change, as they were and as they will be. The author checking their own work bef
   created shows a placeholder before, one it unpublished or deleted a placeholder after; an entry whose replaced version this
   database doesn't have shows as published before, with a note. An abandoned changeset, and a direct publish outside a
   changeset, have no compare.
+- **What the bar says it doesn't show.** Visibility is today's on both sides, so a visibility change isn't undone before; the frames
+  read as any preview does, so members-only content shows; a reference shown only through its title (a byline) isn't outlined.
 - **Reviewed ticks are kept in the browser** (`localStorage`, per person and changeset, `aronia:reviewed:{user}:{changeset}`),
   each bound to the entry's fingerprint (its parts' revisions in an open changeset, its after versions in a published one), so an
   edit clears that entry's tick and no other. They are the reviewer's own notes on where they are, not a decision: an approval stays

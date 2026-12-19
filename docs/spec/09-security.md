@@ -293,7 +293,8 @@ below). The principles below hold in both.
     `preview.createToken` issues preview tokens (`arp_`: a stack of changesets, optionally the shared drafts, one
     site, at most 24 hours; planned for M24, a token for what is published only, and one for a published changeset's
     [version overlay](06-api.md#comparing-a-changeset-m24), each under the same rules and reading no more than a reader of
-    the changeset's versions already may). Secrets are 24 random bytes, shown once; `api_tokens` keeps their SHA-256, a display
+    the changeset's versions already may; like every preview they read as a reader admitted to every visibility, with today's
+    visibility on both sides of a compare). Secrets are 24 random bytes, shown once; `api_tokens` keeps their SHA-256, a display
     prefix, scopes, expiry and last use (updated at most once a minute). `tokens.list` and `tokens.revoke` work on your
     own tokens, or everyone's with `tokens.manage`. A token can't carry a scope the token creating it lacks. A token
     can't mint tokens unless it has `tokens.manage` (a person signs in for that: the local identity, OIDC from M7), so
