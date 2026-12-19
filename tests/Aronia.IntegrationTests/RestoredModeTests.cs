@@ -68,6 +68,12 @@ public sealed class RestoredModeTests
             Assert.Equal(0, await host.Services.GetRequiredService<WebhookSender>().RunAsync(Ct));
             Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.webhook_deliveries"));
             Assert.Empty(receiver.Requests);
+            // A test webhook is outbound too: refused while restored, dry run or real, and nothing reaches the receiver.
+            (await host.Authoring.PostJson($"webhooks/{webhook["id"]}/test?dryRun=true"))
+                .Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "restoredDatabase");
+            (await host.Authoring.PostJson($"webhooks/{webhook["id"]}/test"))
+                .Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "restoredDatabase");
+            Assert.Empty(receiver.Requests);
             var invite = (await host.Authoring.PostJson("users", new JsonObject { ["email"] = "kari@example.com" }));
             invite.Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "restoredDatabase");
 

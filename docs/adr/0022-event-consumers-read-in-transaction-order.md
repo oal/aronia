@@ -122,6 +122,10 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    client credentials) take the same lock before claiming a grant, rotating/locking a client or inserting a token;
    `clients.rotateSecret` and `clients.delete` take it before changing the client row; schema actions that write
    tokens (renaming a visibility group, removing a site) take it after the publish and entry locks before their writes.
+
+   Queued account emails (`recovery_requests`) follow the user's row: `users.recovery` reads the oldest without locking it,
+   locks its user's row, then claims the row by id, and user operations lock the user's row before deleting their queued
+   emails (`users.invite`, `users.recover`, `users.disable`, `users.revokeInvitation`, `users.delete`).
 4. Changeset rows, last, in id order: a side effect that drops an approval (`ChangesetReviews.FlushWritesAsync`, after a
    publish, a rebase, a schema action or a shared-state write) and a revoke that leaves an approved changeset without an
    approval (`ChangesetReviews.VoidRevokedAsync`) read the row `FOR NO KEY UPDATE` after every lock above

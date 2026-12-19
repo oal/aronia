@@ -206,7 +206,7 @@ public sealed class AroniaBuilder
         Services.TryAddSingleton<Media.IAssetUrls, Media.AssetUrls>();
         Services.TryAddSingleton(sp => new Media.ImageGate(sp.GetRequiredService<Media.MediaOptions>()));
         Services.TryAddSingleton(sp => new Media.BlobUploads(sp.GetRequiredService<Media.MediaOptions>(), sp.GetService<Media.IBlobStore>(), sp.GetService<Media.IImageProcessor>(),
-            sp.GetRequiredService<Media.ImageGate>(), sp.GetService<Microsoft.Extensions.Logging.ILogger<Media.BlobUploads>>()));
+            sp.GetRequiredService<Media.ImageGate>(), sp.GetService<Microsoft.Extensions.Logging.ILogger<Media.BlobUploads>>(), sp.GetRequiredService<IStorage>()));
         Services.TryAddSingleton(sp => new Media.AvifBudget(sp.GetRequiredService<Media.MediaOptions>()));
         Services.TryAddSingleton(sp => new Media.AssetServer(sp.GetRequiredService<IStorage>(), sp.GetRequiredService<SchemaRegistry>(), sp.GetRequiredService<Media.MediaOptions>(),
             sp.GetRequiredService<TimeProvider>(), sp.GetService<Media.IBlobStore>(), sp.GetService<Media.IImageProcessor>(), sp.GetRequiredService<Media.ImageGate>(),
@@ -223,6 +223,8 @@ public sealed class AroniaBuilder
         Services.TryAddEnumerable(ServiceDescriptor.Singleton<Operations.IOperationPreparer, Sync.FetchSyncFilesPreparer>(sp => sp.GetRequiredService<Sync.FetchSyncFilesPreparer>()));
         Services.TryAddSingleton<Webhooks.WebhookDispatcher>();
         Services.TryAddSingleton<Webhooks.WebhookSender>();
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton<Operations.IOperationPreparer, Media.UploadPreparer>(sp => new Media.UploadPreparer(sp.GetRequiredService<Media.BlobUploads>())));
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton<Operations.IOperationPreparer, Webhooks.TestWebhookPreparer>(sp => new Webhooks.TestWebhookPreparer(sp.GetRequiredService<Webhooks.WebhookSender>(), sp.GetService<EnvironmentState>())));
         // The database's environment identity first: a restored database is recognised before anything else starts.
         Services.TryAddSingleton<EnvironmentState>();
         Services.AddSingleton<Webhooks.IAroniaStartupTask>(sp => sp.GetRequiredService<EnvironmentState>());

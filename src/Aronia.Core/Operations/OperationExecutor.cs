@@ -142,6 +142,7 @@ public sealed partial class OperationExecutor(
                 {
                     callback();
                 }
+                await RunCommittedAsync(operation.Name, context, cancellationToken).ConfigureAwait(false);
                 return;
             }
             catch (Exception ex) when (attempt < MaxAttempts && ex is not ProblemException && storage.IsTransient(ex))
@@ -499,6 +500,7 @@ public sealed partial class OperationExecutor(
             {
                 callback();
             }
+            await RunCommittedAsync(operation.Name, context, cancellationToken).ConfigureAwait(false);
             LogExecuted(logger, operation.Name, options.Actor.Id, false);
             return new OperationOutcome(result, false);
         }
@@ -558,6 +560,25 @@ public sealed partial class OperationExecutor(
         await using var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false);
         return await session.Operations.GetConfirmTokenAsync(hash, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>Runs callbacks that must follow the commit, outside its transaction; one that fails is logged and the operation stays committed.</summary>
+    private async Task RunCommittedAsync(string operation, OperationContext context, CancellationToken cancellationToken)
+    {
+        foreach (var callback in context.CommittedAsyncCallbacks)
+        {
+            try
+            {
+                await callback(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                LogCommittedFailed(logger, ex, operation);
+            }
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation} committed, but a callback that follows its commit failed")]
+    private static partial void LogCommittedFailed(ILogger logger, Exception exception, string operation);
 
     private async Task<(string Token, DateTimeOffset Expires)> IssueConfirmTokenAsync(Call call, string stateHash, CancellationToken cancellationToken)
     {

@@ -124,13 +124,15 @@ internal sealed partial class SqliteIdentityStore
         }
         await WriteAsync(DeleteUserTokensSql, ct, Sql.Text(id)).ConfigureAwait(false);
         // Identity rows that name them as who did something (invited a user, made a link or a token) name the pseudonym.
-        foreach (var (table, column) in new[] { ("users", "invited_by"), ("user_links", "created_by"), ("api_tokens", "created_by"), ("grants", "granted_by") })
+        foreach (var (table, column) in new[] { ("users", "invited_by"), ("user_links", "created_by"), ("api_tokens", "created_by"), ("grants", "granted_by"),
+                     ("recovery_requests", "created_by") })
         {
             await WriteAsync($"UPDATE {table} SET {column} = {Pseudonymized(column, "$.")} WHERE {column} ->> 'id' = $1", ct, names).ConfigureAwait(false);
         }
+        await WriteAsync("UPDATE recovery_requests SET actor_name = $2 WHERE actor_name = $1", ct, Sql.Text(id), Sql.Text(pseudonym)).ConfigureAwait(false);
         // Throttles and queued recovery requests keyed by their address go.
         await WriteAsync("DELETE FROM throttle_hits WHERE key IN ('invite:' || $1, 'recover:' || $1)", ct, Sql.Text(id)).ConfigureAwait(false);
-        await WriteAsync("DELETE FROM recovery_requests WHERE email = $1", ct, Sql.Text(id)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM recovery_requests WHERE email = $1 OR user_id = $1", ct, Sql.Text(id)).ConfigureAwait(false);
         // Grants, logins, passkeys, secrets, links, sessions, requests and connections (with their codes and refresh tokens) cascade.
         await WriteAsync("DELETE FROM users WHERE id = $1", ct, Sql.Text(id)).ConfigureAwait(false);
     }
@@ -225,21 +227,35 @@ internal sealed partial class SqliteIdentityStore
         WriteAsync("DELETE FROM user_links WHERE user_id = $1 AND kind = $2 AND used_at IS NULL", ct, Sql.Text(userId), Sql.Text(kind));
 
     public ValueTask InsertRecoveryRequestAsync(RecoveryRequestRow row, CancellationToken ct) =>
-        WriteAsync("INSERT INTO recovery_requests (id, email, base_url, requested_at) VALUES ($1, $2, $3, $4)", ct, Sql.Uuid(row.Id), Sql.Text(row.Email),
-            Sql.Text(row.BaseUrl), Sql.Time(row.RequestedAt));
+        WriteAsync("""
+            INSERT INTO recovery_requests (id, email, base_url, requested_at, kind, user_id, name, language, expires_at, actor_name, created_by, local_developer)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            """, ct, Sql.Uuid(row.Id), Sql.Text(row.Email), Sql.Text(row.BaseUrl), Sql.Time(row.RequestedAt), Sql.Text(row.Kind), Sql.Text(row.UserId),
+            Sql.Text(row.Name), Sql.Text(row.Language), Sql.Time(row.ExpiresAt), Sql.Text(row.ActorName),
+            row.CreatedBy is { } by ? Sql.Actor(by) : Sql.NullableJsonb(null), Sql.Bool(row.LocalDeveloper));
 
-    public async ValueTask<RecoveryRequestRow?> TakeRecoveryRequestAsync(CancellationToken ct)
+    private const string RequestColumns = "id, email, base_url, requested_at, kind, user_id, name, language, expires_at, actor_name, created_by, local_developer";
+
+    private static RecoveryRequestRow MapRequest(SqliteDataReader r) => new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetTime(3))
     {
-        // The job asks every few seconds: an empty queue is seen without taking the right to write.
-        if ((await ListAsync("SELECT EXISTS (SELECT 1 FROM recovery_requests)", r => r.GetBoolean(0), ct).ConfigureAwait(false)) is [false])
-        {
-            return null;
-        }
-        return (await WriteListAsync("""
-            DELETE FROM recovery_requests WHERE id = (SELECT id FROM recovery_requests ORDER BY requested_at, id LIMIT 1)
-            RETURNING id, email, base_url, requested_at
-            """, r => new RecoveryRequestRow(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetTime(3)), ct).ConfigureAwait(false)).FirstOrDefault();
-    }
+        Kind = r.GetString(4),
+        UserId = r.IsDBNull(5) ? null : r.GetString(5),
+        Name = r.IsDBNull(6) ? null : r.GetString(6),
+        Language = r.IsDBNull(7) ? null : r.GetString(7),
+        ExpiresAt = r.IsDBNull(8) ? null : r.GetTime(8),
+        ActorName = r.IsDBNull(9) ? null : r.GetString(9),
+        CreatedBy = r.IsDBNull(10) ? null : r.GetActor(10),
+        LocalDeveloper = r.GetBoolean(11),
+    };
+
+    public ValueTask<RecoveryRequestRow?> PeekRecoveryRequestAsync(CancellationToken ct) =>
+        SingleAsync($"SELECT {RequestColumns} FROM recovery_requests ORDER BY requested_at, id LIMIT 1", MapRequest, ct);
+
+    public async ValueTask<RecoveryRequestRow?> ClaimRecoveryRequestAsync(Guid id, CancellationToken ct) =>
+        (await WriteListAsync($"DELETE FROM recovery_requests WHERE id = $1 RETURNING {RequestColumns}", MapRequest, ct, Sql.Uuid(id)).ConfigureAwait(false)).FirstOrDefault();
+
+    public ValueTask DeletePendingEmailsAsync(string userId, IReadOnlyCollection<string> kinds, CancellationToken ct) =>
+        WriteAsync("DELETE FROM recovery_requests WHERE user_id = $1 AND kind IN (SELECT value FROM json_each($2))", ct, Sql.Text(userId), Sql.TextArray(kinds));
 
     public ValueTask InsertFlowAsync(UserFlowRow row, CancellationToken ct) =>
         WriteAsync("INSERT INTO user_flows (id, kind, binding_hash, link_hash, csrf, ceremony, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", ct,

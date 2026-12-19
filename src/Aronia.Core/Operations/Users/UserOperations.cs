@@ -974,6 +974,7 @@ internal sealed class DisableUserHandler(AccessOptions access, UserOptions users
             return new UserDisabled(await UserViews.LoadAsync(store, access, users, user, ct).ConfigureAwait(false), 0, 0, 0);
         }
         await store.SetUserDisabledAsync(user.Id, ctx.Now, ct).ConfigureAwait(false);
+        await store.DeletePendingEmailsAsync(user.Id, UserAccounts.PendingEmailKinds, ct).ConfigureAwait(false);
         user = user with { DisabledAt = ctx.Now };
         var revoked = await store.RevokeUserAccessAsync(user.Id, ctx.Now, keepSession: null, ct).ConfigureAwait(false);
         await Changesets.ChangesetReviews.VoidRevokedAsync(ctx, ct, moveState: false).ConfigureAwait(false);
@@ -1034,6 +1035,7 @@ internal sealed class RevokeInvitationHandler(AccessOptions access, UserOptions 
             await store.DeleteUnusedLinksAsync(user.Id, UserAccounts.InvitationKind, ct).ConfigureAwait(false);
             ctx.Emit(EventTypes.UserInvitationRevoked, null, new UserPayload(user.Id), AroniaJson.Context.UserPayload);
         }
+        await store.DeletePendingEmailsAsync(user.Id, UserAccounts.InvitationEmailKinds, ct).ConfigureAwait(false);
         return await UserViews.LoadAsync(store, access, users, user, ct).ConfigureAwait(false);
     }
 }

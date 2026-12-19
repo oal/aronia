@@ -177,7 +177,7 @@ Then the loop is:
   ([08](08-agents.md#install-and-connect)). As built (M8-A), an
   MCP host's sign-in in development without an identity provider shows the sign-in page with "Continue as the local
   developer" beside the passkey button (straight through when `Aronia:Identity:BuiltInUsers` is false), and
-  invitation and recovery emails go to the host's log (the development sender).
+  invitation and recovery emails go to the host's log when the worker's job sends them (the development sender).
 - **Two projects at once.** Each project's `aronia dev` names its Postgres container after its directory; give the
   second one another `--pg-port`, and its host and front end other ports (`aronia.json`'s local URL and `dev.webPort`). Browsers keep cookies per host
   name, not per port, so in development the host puts its port in its sign-in cookies' names (`aronia_session_5280`,
@@ -796,7 +796,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
   copy's users sign in again. Rows are only marked revoked, never removed, so stored work that names them still
   resolves, and approvals given with a revoked token are voided. `keepCredentials` (`--keep-credentials`) keeps them all.
   That needs the confirm token from a dry run, which shows the counts (`quieted`: `webhooks`, `deliveries`,
-  `jobRuns`, `recoveryRequests` (M10-B2), `tokens`, `connections`, `sessions`, `clientSecrets`, `links` and `keptToken`). A
+  `jobRuns`, `recoveryRequests` (M10-B2, including queued invitation and administrator recovery emails), `tokens`, `connections`, `sessions`, `clientSecrets`, `links` and `keptToken`). A
   production host only stamps the database again (no token; `quieted` all zeros): its webhooks, deliveries, jobs and
   credentials are production's own, a restore there being a recovery. Nothing is ever
   adopted silently. `aronia env status`

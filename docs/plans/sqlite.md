@@ -35,9 +35,8 @@ and Query API reads hold a snapshot (WAL) and never wait.
   a run or a job reads the clock for its lease once it has the right to write; what is due is decided as of when it asked, since a heartbeat may wait behind it.
   A job that ends writes its outcome before its waiting heartbeat is cancelled, so that a claim behind the heartbeat finds the run leased or ended.
 
-An operation that does slow work after its first write holds up every other writer meanwhile, where on Postgres it holds its own rows. Known ones: `uploads.create` stores the
-file after it recorded the blob (quick on a disk, not in a bucket), `users.invite` and `users.recover` send their email before they commit, and a password is hashed after
-its attempt is counted.
+An operation that does slow work after its first write holds up every other writer meanwhile, where on Postgres it holds its own rows. Known one: a password is hashed after
+its attempt is counted. Uploads put their file before the transaction and account emails go out from the worker's job after commit (#115).
 
 ## One process
 
