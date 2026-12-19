@@ -21,7 +21,8 @@ import { useChangesetDecision, useChangesetDiff, type EntryDiff } from "./change
 import { ChangesetEntries } from "./changeset/ChangesetEntries.js";
 import { fullScreenSearch } from "../editor/preview/fullScreen.js";
 import { changesetPreviewPage, entriesWithPages } from "../editor/preview/changesetPage.js";
-import { isTakenDown, useChangesetComparison, type ComparedEntry } from "./compare/published.js";
+import { isTakenDown, publishedPlace, useChangesetComparison, type ComparedEntry } from "./compare/published.js";
+import { PagePictures, PictureBudgetProvider } from "./changeset/PagePictures.js";
 
 /** How often the page reads the changeset again. */
 const REFRESH_MS = 30_000;
@@ -71,9 +72,10 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
     void client.invalidateQueries({ queryKey: ["changeset", id, "diff"] });
     void client.invalidateQueries({ queryKey: ["changeset", id, "validate"] });
   }, [currentHash, loaded?.contentHash, client, id]);
-  const validation = useQuery({ queryKey: ["changeset", id, "validate"], queryFn: () => api.call("changesets.validate", { changeset: id }) });
   // A published changeset's entries (M24-B2): its diff is empty once its drafts are gone, so its changes are listed from changesets.compare.
   const published = changeset.data?.state === "published";
+  // Validation says whether it would publish: nothing to say of one that has (M24-C).
+  const validation = useQuery({ queryKey: ["changeset", id, "validate"], enabled: changeset.data !== undefined && !published, queryFn: () => api.call("changesets.validate", { changeset: id }) });
   const comparison = useChangesetComparison(id, published);
   const schema = useQuery({ queryKey: ["schema"], queryFn: () => api.call("schema.get"), staleTime: 5 * 60_000 });
   const model = useMemo(() => readForm(schema.data?.manifest, i18n.lang), [schema.data, i18n.lang]);
@@ -236,53 +238,55 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
               </form>
             ) : null}
           </section>
-          <Validation result={validation.data} error={validation.error} pending={validation.isPending} />
+          {published ? null : <Validation result={validation.data} error={validation.error} pending={validation.isPending} />}
         </div>
 
         <div className="review-main">
           {published ? null : <ChangesetEntries view={changeset.data} canAdd={offers.addEntry} canRemove={offers.removeEntry} />}
-          <section className="changes" aria-labelledby="changes">
-            <div className="section-head-row">
-              <h2 id="changes" className="section-title">
-                {t(published ? "compare.published.list" : "review.changes")}
-              </h2>
-              {published ? (
-                comparison.data?.complete && comparison.data.total > 0 ? (
+          <PictureBudgetProvider>
+            <section className="changes" aria-labelledby="changes">
+              <div className="section-head-row">
+                <h2 id="changes" className="section-title">
+                  {t(published ? "compare.published.list" : "review.changes")}
+                </h2>
+                {published ? (
+                  comparison.data?.complete && comparison.data.total > 0 ? (
+                    <p className="section-count" data-testid="diff-count">
+                      {t("review.count", { count: comparison.data.total })}
+                    </p>
+                  ) : null
+                ) : view.complete && view.total > 0 ? (
                   <p className="section-count" data-testid="diff-count">
-                    {t("review.count", { count: comparison.data.total })}
+                    {t("review.count", { count: view.total })}
                   </p>
-                ) : null
-              ) : view.complete && view.total > 0 ? (
-                <p className="section-count" data-testid="diff-count">
-                  {t("review.count", { count: view.total })}
-                </p>
+                ) : null}
+              </div>
+              {published ? (
+                comparison.error ? (
+                  <ProblemNotice error={comparison.error} />
+                ) : !comparison.data?.complete ? (
+                  <Loading label={t("compare.published.listLoading")} />
+                ) : publishedEntries.length === 0 ? (
+                  <p className="section-text">{t("compare.published.listEmpty")}</p>
+                ) : (
+                  <ul className="published-entries" aria-labelledby="changes" data-testid="published-entries">
+                    {publishedEntries.map((entry) => (
+                      <PublishedEntry key={entry.entry} entry={entry} changeset={id} model={model} compare={compares} />
+                    ))}
+                  </ul>
+                )
+              ) : !view.complete ? (
+                <Notice tone="info" role="status" testId="diff-progress">
+                  <p>{t("review.progress", { loaded: view.entries.length, total: view.total })}</p>
+                </Notice>
               ) : null}
-            </div>
-            {published ? (
-              comparison.error ? (
-                <ProblemNotice error={comparison.error} />
-              ) : !comparison.data?.complete ? (
-                <Loading label={t("compare.published.listLoading")} />
-              ) : publishedEntries.length === 0 ? (
-                <p className="section-text">{t("compare.published.listEmpty")}</p>
+              {published ? null : view.entries.length === 0 && view.complete ? (
+                <p className="section-text">{t("review.nothing")}</p>
               ) : (
-                <ul className="published-entries" aria-labelledby="changes" data-testid="published-entries">
-                  {publishedEntries.map((entry) => (
-                    <PublishedEntry key={entry.entry} entry={entry} changeset={id} model={model} compare={compares} />
-                  ))}
-                </ul>
-              )
-            ) : !view.complete ? (
-              <Notice tone="info" role="status" testId="diff-progress">
-                <p>{t("review.progress", { loaded: view.entries.length, total: view.total })}</p>
-              </Notice>
-            ) : null}
-            {published ? null : view.entries.length === 0 && view.complete ? (
-              <p className="section-text">{t("review.nothing")}</p>
-            ) : (
-              view.entries.map((entry) => <EntryChanges key={entry.entry} entry={entry} changeset={id} model={model} titles={titles} compare={compares} />)
-            )}
-          </section>
+                view.entries.map((entry) => <EntryChanges key={entry.entry} entry={entry} changeset={id} model={model} titles={titles} compare={compares} />)
+              )}
+            </section>
+          </PictureBudgetProvider>
           {view.review ? <History review={view.review} /> : null}
         </div>
       </div>
@@ -381,6 +385,7 @@ function PublishedEntry({ entry, changeset, model, compare }: { entry: ComparedE
       {entry.changedAgain ? (
         <p className="published-entry-note muted">{t("compare.note.againShort", { who: actorName(entry.changedAgain.by, i18n), when: i18n.dateTime(entry.changedAgain.at) })}</p>
       ) : null}
+      {compare ? <PagePictures changeset={changeset} entry={entry.entry} title={title} published place={publishedPlace(entry)} /> : null}
     </li>
   );
 }
@@ -430,6 +435,16 @@ export function EntryChanges({ entry, changeset, model, titles, compare = false,
           </Link>
         ) : null}
       </header>
+      {compare && heading ? (
+        <PagePictures
+          changeset={changeset}
+          entry={entry.entry}
+          title={title}
+          published={false}
+          created={entry.created}
+          takenDown={entry.changes.some((c) => c.kind === "delete" || c.kind === "unpublish")}
+        />
+      ) : null}
       {structural.length > 0 ? (
         <ul className="structural">
           {structural.map((c, i) => {

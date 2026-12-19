@@ -5,8 +5,8 @@
 // to the versions it published, a token the Query API calls outdated made again unasked (and said only if that fails too), and
 // the changeset's page listing its entries with Compare.
 import { RouterProvider } from "@tanstack/react-router";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeHost, servicesFor, type Call } from "./harness.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { memoryRouter } from "../src/router.js";
@@ -66,6 +66,18 @@ describe("comparing a published changeset", () => {
     expect((await screen.findByTestId("compare-note-again")).textContent).toContain("Ola Nordmann");
     expect(within(screen.getByTestId("compare-rail")).getByText("Changed again since")).toBeTruthy();
     expect(changesetsGetEntries(fake)).toBe(true);
+  });
+
+  it("labels each side's outline with the title the entry had there: Before with the version it replaced (id@version)", async () => {
+    open(at());
+    const before = await iframeOf("before");
+    const site = { postMessage: vi.fn() };
+    Object.defineProperty(before, "contentWindow", { configurable: true, get: () => site });
+    act(() => void window.dispatchEvent(new MessageEvent("message", { data: { type: "aronia:ready", version: 2, path: "/garden-talk-in-april", features: ["compare"] }, origin: "https://www.example.com", source: site as unknown as Window })));
+    const outlined = () => site.postMessage.mock.calls.map((c) => c[0] as { type: string; labels?: Record<string, string> }).filter((m) => m.type === "aronia:outline").at(-1);
+    await waitFor(() => expect(outlined()?.labels?.[ids.gardenTalk]).toMatch(/^.+: Garden talk in March$/));
+    // A page it created has no title before it.
+    expect(outlined()?.labels?.[ids.springHours]).not.toContain("Spring opening hours");
   });
 
   it("shows placeholders for a page it created (before) and one it took down (after, at its last address)", async () => {

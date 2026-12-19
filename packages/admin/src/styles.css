@@ -8661,3 +8661,97 @@ table.list tbody tr:hover th {
   flex: 1;
   min-width: 0;
 }
+
+/* Pictures of an entry's first page before and after (M24-C): static frames drawn at the compare route's desktop width
+   (1024 px) and scaled to the picture's width; the pair is one link to the compare route. */
+.page-pictures {
+  margin: var(--space-2) 0 var(--space-3);
+}
+.page-pictures-link {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  border-radius: var(--radius);
+  color: var(--text-3);
+  text-decoration: none;
+}
+.page-pictures-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.page-picture {
+  --picture-width: 240px;
+  --picture-height: 150px;
+  --picture-scale: 0.234375;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--picture-width);
+  height: var(--picture-height);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--canvas);
+  cursor: zoom-in;
+}
+.page-pictures-link:hover .page-picture {
+  border-color: var(--accent);
+}
+.page-picture-label {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 1;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+.page-picture-before .page-picture-label {
+  border: 1px dashed var(--attn);
+  background: var(--attn-soft);
+  color: var(--attn);
+}
+.page-picture-after .page-picture-label {
+  background: var(--cs);
+  color: var(--on-cs);
+}
+.page-picture-window {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.page-picture-frame {
+  display: block;
+  width: 1024px;
+  height: calc(var(--picture-height) / var(--picture-scale));
+  border: 0;
+  transform: scale(var(--picture-scale));
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.page-picture-empty {
+  padding: var(--space-2);
+  color: var(--text-3);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+.page-picture-wait {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(180deg, var(--surface-2) 0 14px, var(--surface-3) 14px 18px);
+  opacity: 0.6;
+}
+@media (max-width: 759px) {
+  .page-picture {
+    --picture-width: 136px;
+    --picture-height: 96px;
+    --picture-scale: 0.1328125;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .page-picture {
+    transition: border-color 120ms ease;
+  }
+}

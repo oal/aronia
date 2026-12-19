@@ -1017,6 +1017,14 @@ export function publishedCompareHost(options: PublishedCompareOptions = {}): Han
       if (outdatedSecrets.has(bearer)) return problemOf(409, "conflict", "previewOutdated", "The preview token reads a version overlay built for a model that is no longer applied.", "Make a new preview token with the same versions.");
       return ok({ kind: "entry", entry: { id: ids.home, locale: "en" }, route: { locale: "en" } });
     }
+    // An entry as the version it replaced (`id@version`): Garden talk had another title before.
+    if (decodeURIComponent(path) === `${BASE}/entries/${ids.gardenTalk}@${versionOf(ids.gardenTalk, "b")}`) return ok({
+        id: ids.gardenTalk,
+        type: "eventPage",
+        locale: "en",
+        sys: { site: "main", version: versionOf(ids.gardenTalk, "b"), revision: 2, status: "changed", title: "Garden talk in March", url: "/garden-talk-in-april", locales: ["en"], createdAt: ago(9000), updatedAt: ago(9000), publishedAt: ago(9000), firstPublishedAt: ago(9000), parent: null, leases: [] },
+        fields: { title: "Garden talk in March" },
+      });
     const diff = /^\/api\/authoring\/v1\/entries\/([^/]+)\/diff$/.exec(path);
     if (diff) {
       const entry = diff[1]!;

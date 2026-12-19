@@ -373,14 +373,24 @@ function Compare({ id, search, template, origin, changeset, published }: { id: s
 
   // Each side labels an entry with its own title: After with the changeset's, Before with the one it has outside the
   // changeset (read as the review page reads references; an entry the changeset creates isn't on Before, so isn't read). A
-  // published changeset's entries are labelled with their title on both sides.
-  const outsideIds = useMemo(() => (published ? [] : changeset.entries.filter((e) => !e.created).map((e) => e.id)), [published, changeset.entries]);
+  // published changeset's Before reads each entry at the version it replaced (`id@version`, M24-C), its After keeps the title
+  // changesets.compare gives.
+  const outsideRefs = useMemo(
+    (): { entry: string; ref: string }[] =>
+      published
+        ? published.entries.flatMap((e) => {
+            const replaced = e.kind === "created" ? null : (e.parts.find((p) => p.before !== null)?.before ?? null);
+            return replaced === null ? [] : [{ entry: e.entry, ref: `${e.entry}@${replaced}` }];
+          })
+        : changeset.entries.filter((e) => !e.created).map((e) => ({ entry: e.id, ref: e.id })),
+    [published, changeset.entries],
+  );
   const outside = useQueries({
-    queries: outsideIds.map((entry) => ({
-      queryKey: ["entry", entry],
+    queries: outsideRefs.map(({ ref }) => ({
+      queryKey: ["entry", ref],
       queryFn: async () => {
         try {
-          const read = await api.call("entries.get", { entry });
+          const read = await api.call("entries.get", { entry: ref });
           return { title: read.sys.title, type: read.type };
         } catch {
           return null;
@@ -389,7 +399,7 @@ function Compare({ id, search, template, origin, changeset, published }: { id: s
       staleTime: 60_000,
     })),
   });
-  const beforeTitles = useMemo(() => new Map(outsideIds.map((entry, i) => [entry, outside[i]?.data?.title ?? null])), [outsideIds, outside]);
+  const beforeTitles = useMemo(() => new Map(outsideRefs.map(({ entry }, i) => [entry, outside[i]?.data?.title ?? null])), [outsideRefs, outside]);
 
   // A published changeset's selected entry: its field changes between the versions of each part (entries.diff).
   const publishedDiff = usePublishedDiff(published ? (selected?.compared ?? null) : null);
@@ -404,7 +414,7 @@ function Compare({ id, search, template, origin, changeset, published }: { id: s
     const list = rows.map((e) => {
       const type = typeLabel(model, e.type);
       after[e.id] = `${type}: ${e.title ?? t("entry.untitled")}`;
-      const was = published ? e.title : beforeTitles.get(e.id);
+      const was = beforeTitles.get(e.id);
       before[e.id] = was ? `${type}: ${was}` : type;
       const paths = changedPathsOf(published ? (e.id === selectedId ? selectedDiff : undefined) : diffOf.get(e.id));
       return paths ? { entry: e.id, paths } : { entry: e.id };
