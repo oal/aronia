@@ -9,7 +9,10 @@ prototypes (direction A of the three). The [spikes](#spikes) have run, and what 
 **Status.** M24-A is built. M24-A1: published-only preview tokens (item 1), the slot state per frame in `window.name` (item 7),
 the `compare` feature in the overlay and in the admin's channel (item 8), and the static flag for pictures of pages (`static=1`,
 item 9). M24-A2: the compare route for open changesets in the admin (`packages/admin/src/pages/compare`; as built in
-[13](../spec/13-admin.md#comparing-on-the-pages-m24)), with `E2E_ONLY=m24`. Next are M24-B and M24-C.
+[13](../spec/13-admin.md#comparing-on-the-pages-m24)), with `E2E_ONLY=m24`. M24-B1, the core of M24-B, is built: the stored version
+overlay on both providers ([ADR 0037](../adr/0037-a-stored-version-overlay-for-published-changesets.md)), `preview.createToken`'s
+`versions`, `changesets.compare`, `previews.pruneOverlays`, and `PreviewSession.versions`; see *As built (M24-B1)* below. Next are the
+admin's published compare (the rest of M24-B) and M24-C.
 
 ## What it is
 
@@ -100,7 +103,8 @@ The author checking their own work before publishing uses the same page.
    listings, references one and two steps out, the tree, routes, full-text search) on both providers.
 4. **The stored overlay's removal (proposed; ADR 0037 decides).** `preview.createToken` with `versions` builds the overlay when it
    isn't stored for the applied schema hash (a write, on the CMS's host; a read never builds one, so a site-only host never writes),
-   and stamps it with the token's creation; later tokens for the same key reuse it. It is derived and can always be built again, so
+   and stamps it with the token's creation; later tokens for the same key reuse it. *Decided otherwise in ADR 0037*: every token builds
+   it again (no rule for when something it depends on changed; a build is about 0.1 ms an entry), and the job isn't destructive. It is derived and can always be built again, so
    removing it destroys nothing (proposed: not a destructive job). A daily job (`previews.pruneOverlays`) removes a stored overlay when the schema hash it was built
    for is no longer the applied one and no live token names it (tokens live at most 24 hours), or when no token was made for it in
    `Aronia:Preview:OverlayRetention` (7 days); removing a changeset removes its overlays. A token whose overlay was built for a schema
@@ -182,6 +186,13 @@ Each ends with a verifier whose findings go into the next.
   equals a read taken before the publish, and after equals the published read while nothing else has published; `changesets.compare`
   (its tests, the OpenAPI document and the typed client regenerated); the published compare with its
   notes (changed again since, moved, before missing, today's visibility) and placeholders (created, deleted, unpublished).
+  *As built (M24-B1)*: everything above but the admin's published compare. Decided while building it, beyond ADR 0037: each side's
+  versions are replayed from the entries' publication events in log order (`PublicationHistory`), because a version's parents and
+  times missed a part taken down before the changeset published it again, an entry deleted before it restored it, and two publishes
+  at the same instant (the property in `QueryProperties` found all three); `changesets.compare` lists entries in id order and, for an
+  open changeset, the parts its drafts touch; a stale token is `conflict`/`previewOutdated`. Tests: `VersionOverlayTests` (the 15
+  snapshot reads, a moved page, changed again, a missing version, refusals, outdated tokens, the job), the overlay sides in
+  `QueryProperties`' stack property, `SiteOnlyDatabaseTests`, and `VersionOverlayBenchmark` ([docs/perf/m24-overlay.md](../perf/m24-overlay.md)).
 - **M24-C, ways in and better diffs.** Rich text diffed inline (by word, within paired blocks); images as thumbnails in diffs; small
   before and after pictures per entry on the changeset page (static frames with no stream and no overlay, lazy, at most about 3
   pairs live); Home's **Recently published** with Compare; a scene in the admin demonstration (`demo/scenes.ts`) and its

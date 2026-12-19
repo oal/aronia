@@ -137,7 +137,7 @@ The catalog today:
 | `changesets.addEntry` | Write | `POST /changesets/{changeset}/entries` |
 | `changesets.removeEntry` | Write | `POST /changesets/{changeset}/entries/{entry}/remove` |
 | `changesets.diff` | Read | `GET /changesets/{changeset}/diff` |
-| `changesets.compare` | Read | `GET /changesets/{changeset}/compare` (planned, M24-B: what the admin's compare route reads, for an open or a published changeset, [below](#comparing-a-changeset-m24)) |
+| `changesets.compare` | Read | `GET /changesets/{changeset}/compare` (M24-B1: what the admin's compare route reads, for an open or a published changeset, [below](#comparing-a-changeset-m24)) |
 | `changesets.validate` | Read | `POST /changesets/{changeset}/validate` |
 | `changesets.publish` | Publish | `POST /changesets/{changeset}/publish` |
 | `changesets.schedule` | Publish | `POST /changesets/{changeset}/schedule` |
@@ -180,7 +180,7 @@ M14-A2); a singleton is `usage`/`notSupported`. *M11-C2*: `[Unique]` values othe
 | `tokens.create` | Write | `POST /tokens` (201) |
 | `tokens.list` | Read | `GET /tokens` (`all`, `limit`) |
 | `tokens.revoke` | Write | `POST /tokens/{token}/revoke` |
-| `preview.createToken` | Write | `POST /preview-tokens` (201; `published` since M24-A1, `versions` planned for M24-B, [below](#comparing-a-changeset-m24)) |
+| `preview.createToken` | Write | `POST /preview-tokens` (201; `published` since M24-A1, `versions` since M24-B1, [below](#comparing-a-changeset-m24)) |
 | `runs.get` | Read | `GET /runs/{run}` |
 | `runs.list` | Read | `GET /runs` |
 | `runs.cancel` | Write | `POST /runs/{run}/cancel` |
@@ -253,24 +253,25 @@ protocol of its own, and nothing stops a host from mapping its own endpoints bes
 
 ([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), [13](13-admin.md#comparing-on-the-pages-m24),
 [plan](../plans/m24-compare.md)). The admin compares a changeset on its pages, before and after, in two preview frames.
-Published-only tokens are built (M24-A1); version overlays and `changesets.compare` are planned (M24-B).
+Published-only tokens are built (M24-A1), and version overlays and `changesets.compare` (M24-B1).
 
 - **`preview.createToken`'s other forms** (M24-A and M24-B). `published: true` makes a token that reads what is published now, as
   a preview (`private, no-store`, stega marks, a reader admitted to every visibility, the overlay's features): it reads the published
   source with a preview's behaviour, not a stack with no layers, and is the before side of an open changeset. *As built (M24-A1)*:
   the token keeps `published` in its details; `ReadScopes.AccessOf` makes it the published source with `Preview` set on the access
   and so on the scope (`ReadScope.Preview` is the scope's own flag, no longer `Source is StackSource`); `published` beside
-  `changesets` or `shared: true` is `usage`/`badInput`; like any preview it has no feed. `versions: { changeset, side }` (planned,
-  M24-B; `side` is `before` or `after`) makes a token that reads a
+  `changesets` or `shared: true` is `usage`/`badInput`; like any preview it has no feed. `versions: { changeset, side }` (M24-B1;
+  `side` is `before` or `after`) makes a token that reads a
   [version overlay](03-content-model.md#preview) of a published changeset: everything as published now, except the changeset's
   entries, at the versions it published (`after`) or at the versions those replaced (`before`). Making the token builds and stores the
-  overlay when it isn't stored for the applied schema hash; a token whose overlay was built for a schema hash no longer applied is
-  refused on its reads with a typed problem, and a new one builds it again. Each form excludes the others and
+  overlay for the applied schema hash (every new token builds it again, so it is as fresh as the newest token); a token whose
+  overlay was built for a schema hash no longer applied is refused on its reads with `conflict`/`previewOutdated`, and a new one
+  builds it again. Each form excludes the others and
   `changesets`/`shared` (`usage`/`badInput`); `versions` names a published changeset only, anything else is
   `conflict`/`changesetNotPublished`. Both need what a stack needs (`content.read`, the site, the changeset readable to the actor)
-  and keep its expiry rules. `GET /api/query/v1/preview` answers `published` (since M24-A1, always) and, with M24-B, `versions`
-  beside `changesets` and `shared`; an adapter that doesn't know them previews as before.
-- **`changesets.compare`** (M24-B): `GET /changesets/{changeset}/compare`, paged as `changesets.diff` is (`limit`, `cursor`,
+  and keep its expiry rules. `GET /api/query/v1/preview` answers `published` (since M24-A1, always) and `versions` (since M24-B1:
+  `{ changeset, side }`, or null) beside `changesets` and `shared`; an adapter that doesn't know them previews as before.
+- **`changesets.compare`** (M24-B1): `GET /changesets/{changeset}/compare`, paged as `changesets.diff` is (`limit`, `cursor`,
   `next`, `total`; a cursor bound to the changeset). Per entry: its `kind` (`changed`, `created`, `deleted`, `unpublished`,
   `moved`), its parts (`locale`, with the `before`, `after` and `current` version ids of a published changeset, or the revision of
   an open one's draft), `changedAgain` (`by`, `at`: a part published again since), `beforeMissing` (the replaced version isn't in
@@ -279,6 +280,16 @@ Published-only tokens are built (M24-A1); version overlays and `changesets.compa
   An open changeset answers
   from its drafts, as `changesets.get` does, so the admin reads one shape; an abandoned one is `conflict`/`changesetNotOpen`. A
   published changeset's field changes are `entries.diff` from a part's `before` version to its `after` one.
+
+  *As built (M24-B1)*: entries come in entry id order. Of a published changeset, a part is listed when the changeset published a
+  version of it or took it down; its `before` and `after` are the part's live versions just before and right after the publish,
+  replayed from the entry's publication events in log order (the versions by time where the log has none), `before` is null for a
+  part the changeset created or that wasn't live (an entry it restored), and `beforeMissing` is set, with `before` null, when the
+  replaced version isn't in the database. `changedAgain` is the newest publish of a part since. `previousPath` is the redirect the
+  publish left (or a page's newest when it has no path today). `kind` takes the strongest of the entry's changes: `deleted`, then
+  `unpublished` (the whole entry), `created`, `moved`, `changed`. Of an open changeset, `publishedAt` is null and a part is listed
+  when the changeset drafts it, with `before` and `current` the published version and `revision` its draft's. An entry of a site the
+  reader's grants leave out is named only (id and type), as in `changesets.diff`. It needs `content:read`.
 
 ## Conventions (both APIs)
 

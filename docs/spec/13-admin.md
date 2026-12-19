@@ -1455,7 +1455,8 @@ and `schemaHost`.
 
 ### Comparing on the pages (M24)
 
-The route for an open changeset is built (M24-A2); a published changeset's comes with M24-B, and the pictures and Home's panel
+The route for an open changeset is built (M24-A2); a published changeset's comes with M24-B (what it reads, the version overlay and `changesets.compare`, is built in
+M24-B1), and the pictures and Home's panel
 with M24-C ([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), [plan](../plans/m24-compare.md)). A changeset's
 page shows its changes field by field; a reviewer of someone else's work, often an agent's, also wants to see the pages they
 change, as they were and as they will be. The author checking their own work before publishing uses the same page.

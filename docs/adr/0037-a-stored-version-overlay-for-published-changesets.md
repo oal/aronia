@@ -34,6 +34,13 @@ every statement. Hence this decision.
   before the first write). Its row is written first (`INSERT … ON CONFLICT DO UPDATE`), so a second build of the same overlay waits
   for the first and then replaces its rows; readers see one set or the other. **Reads never build one**, so a site-only host never
   writes.
+- **Each side is replayed from the event log.** What of an entry was live just before the changeset published, and right after,
+  is each part's version as its publication events (`entry.published`, `entry.unpublished`, `entry.deleted`, `entry.restored`;
+  audit retention) leave it, in log order up to the changeset's own (`PublicationHistory`). A version's parents and its time say
+  less: two publishes at the same instant tie, and neither records a part taken down before the changeset published it again,
+  or an entry deleted before it restored it. Only for an entry the log has none of the changeset's events for (pruned, or brought
+  by a sync without them) are the sides taken from the versions (the published version's published parent, else the newest as of
+  just before). `changesets.compare` reads its parts' before and after the same way.
 - **Every token builds it again**, rather than reusing one stored for its key. An overlay keeps the routes and places its pages had
   when it was built, and a build costs once per token (about once an hour per frame in the admin), never per read. So the overlay is
   as fresh as the newest token for it, with no rule for when something it depends on changed.

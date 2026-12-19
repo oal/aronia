@@ -1656,13 +1656,13 @@ this names `compare` in `aronia:ready`'s `features`, and without it each side se
   frame is live.
 - **What the frames read.** An open changeset's before frame previews what is published only, with a token made with `published:
   true`; its after frame previews the changeset as the pane does. A published changeset's frames each read a version overlay
-  (`versions: { changeset, side }`, [06](06-api.md#comparing-a-changeset-m24), M24-B); both read as previews do, so members-only
-  content shows, and the visibility is today's on both sides. The handshake's check answers `published` (and with M24-B
+  (`versions: { changeset, side }`, [06](06-api.md#comparing-a-changeset-m24), since M24-B1); both read as previews do, so members-only
+  content shows, and the visibility is today's on both sides. The handshake's check answers `published` (and since M24-B1
   `versions`) beside `changesets` and `shared`, and `PreviewSession` carries it as an optional field; an adapter that doesn't know
   it previews the same pages, since the Query API reads by the token, not by what the adapter understood.
 
-*As built (M24-A1)*: the protocol, the per-frame slot state, the static flag and published-only tokens; version overlays come with
-M24-B and the route with M24-A2. The messages are `compare.ts` (`readOutline`, `readScrollTo`, `fingerprint`) and `bridge.ts` in
+*As built (M24-A1)*: the protocol, the per-frame slot state, the static flag and published-only tokens; version overlays came with
+M24-B1 (`PreviewSession.versions` in `@aronia-cms/preview`'s `server.ts`, `{ changeset, side }` or absent) and the route with M24-A2. The messages are `compare.ts` (`readOutline`, `readScrollTo`, `fingerprint`) and `bridge.ts` in
 `@aronia-cms/preview`, and the admin's `editor/preview/link.ts` (`PreviewChannel.outline` and `scrollTo`, `readPreviewMessage`'s
 `scroll`, `previewLink`'s `static`), which change together with this page. The bootstrap's script is written twice, in
 `server.ts` and `Aronia.Razor`'s `PreviewRules`, and pinned by `tests/fixtures/preview/cases.json`. The tests are
