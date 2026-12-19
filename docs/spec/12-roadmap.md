@@ -236,6 +236,21 @@ own editors on the page's session ([13](13-admin.md#editing-fields-in-full-scree
 |---|---|---|---|
 | M23 | **Fields over the page** (done) | The protocol's `open` feature (version 2 stays; older overlays and admins keep what they had); a popover beside the region, a dialog without room, a drawer on a phone with the on-screen keyboard under it; a list item widened to its list; Undo changes and Escape's question; read-only with why; a link selected by the first tap; stories, en and nb, axe | An editor changes an image, formatted text and a list item over the page, and the same on an emulated phone, in the `m23` flow |
 
+## Comparing a changeset on its pages (M24)
+
+A reviewer, often of an agent's work, sees a changeset on the site's pages, before and after, side by side, instead of only field by
+field ([13](13-admin.md#comparing-on-the-pages-m24), [07](07-frontend.md#comparing-two-frames-m24),
+[06](06-api.md#comparing-a-changeset-m24), [plan](../plans/m24-compare.md)). Decided after a review of prototypes. An open
+changeset is compared with what is published now; a published one as a version overlay on today's site. M24 is planned: nothing
+is built yet. Spikes come first (the overlay's anti-join on both storages, a page's documents from stored versions, two preview
+slots side by side, live page pictures); each phase ends with a verifier whose findings go into the next.
+
+| # | Phase | Contents | Done when |
+|---|---|---|---|
+| M24-A | **Comparing an open changeset** (planned) | Published-only preview tokens; the protocol's `compare` feature (version 2 stays; a frame without it gets a highlight and unsynced scrolling); `/admin/changesets/{id}/compare` with two frames scrolling together on the changed regions, outlined and labelled, flip mode below 1100 px, the width switch; the rail with the entries, their pages and where they are used; reviewed ticks kept in the browser; the field changes below; Approve and Reject in the top bar; **Compare on pages** from the changeset page and each entry's diff; stories, en and nb, axe | A reviewer opens an agent's changeset in review, walks its entries' pages before and after, ticks each reviewed, and approves it from the compare route, in the `m24` flow |
+| M24-B | **Comparing a published changeset** (planned) | The version overlay as a read source on both storages (ADR 0037, written with it), with a property test (before reads as a read taken before the publish; after as the published read while nothing else has published); `preview.createToken`'s `versions`; `changesets.compare`; the published compare with its notes (changed again since, moved, the replaced version missing) and placeholders (created, taken down) | A seeded site's published changeset is compared on its pages, an entry edited since is flagged, and a page it created shows a placeholder before, in the `m24` flow |
+| M24-C | **Ways in and better diffs** (planned) | Rich text diffed inline by word; images as thumbnails in diffs; small before and after pictures per entry on the changeset page (or a **Show page** button, if live pictures cost too much); Home's **Recently published** with Compare; a scene in the admin demonstration; the docs | An editor finds yesterday's publish on Home, compares it, and reads a paragraph's change inline |
+
 ## SQLite storage
 
 Done: a second storage provider for small sites in one process ([ADR 0036](../adr/0036-sqlite-as-a-second-storage-provider.md), [02](02-architecture.md#sqlite-storage)),

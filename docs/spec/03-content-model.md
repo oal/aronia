@@ -400,6 +400,15 @@ comes due.
   paging and draft-only routes therefore go through the same query engine code as published reads.
 - Preview responses are never cached publicly. Previewing "as of time T" (every changeset scheduled before T) is
   planned, and is a stack of the scheduled changesets in `publishAt` order.
+- **Two more read sources** (planned, M24, [12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24)), for comparing a
+  changeset on its pages ([13](13-admin.md#comparing-on-the-pages-m24)):
+  - **published only**: a stack with no layers, read as a preview (what is live now, with stega marks), the before side of an open
+    changeset;
+  - a **version overlay**: what is published now, except a published changeset's entries, read at the versions that changeset
+    published (its after side) or at the versions those replaced (its before side). It holds no drafts and is no layer. It overlays
+    content only: routes are today's, so a page the changeset moved shows at today's address on both sides; a part the changeset
+    created has no before, and one it took down no after. A part published again since still reads at the changeset's version.
+    Versions never change, so an overlay is exact for a recent publish and drifts only as the rest of the site changes.
 - As built (M4-B, overlay M5-A, M5-A2): the stack is the shared drafts (when the token names them) under the token's
   changesets, in the token's order. An entry drafted in one layer reads as that layer has it (its draft over what is
   published now). An entry drafted in several layers reads merged: each field as the highest layer that changed it has

@@ -137,6 +137,7 @@ The catalog today:
 | `changesets.addEntry` | Write | `POST /changesets/{changeset}/entries` |
 | `changesets.removeEntry` | Write | `POST /changesets/{changeset}/entries/{entry}/remove` |
 | `changesets.diff` | Read | `GET /changesets/{changeset}/diff` |
+| `changesets.compare` | Read | `GET /changesets/{changeset}/compare` (planned, M24-B: what the admin's compare route reads, for an open or a published changeset, [below](#comparing-a-changeset-m24)) |
 | `changesets.validate` | Read | `POST /changesets/{changeset}/validate` |
 | `changesets.publish` | Publish | `POST /changesets/{changeset}/publish` |
 | `changesets.schedule` | Publish | `POST /changesets/{changeset}/schedule` |
@@ -179,7 +180,7 @@ M14-A2); a singleton is `usage`/`notSupported`. *M11-C2*: `[Unique]` values othe
 | `tokens.create` | Write | `POST /tokens` (201) |
 | `tokens.list` | Read | `GET /tokens` (`all`, `limit`) |
 | `tokens.revoke` | Write | `POST /tokens/{token}/revoke` |
-| `preview.createToken` | Write | `POST /preview-tokens` (201) |
+| `preview.createToken` | Write | `POST /preview-tokens` (201; planned, M24: `published` and `versions`, [below](#comparing-a-changeset-m24)) |
 | `runs.get` | Read | `GET /runs/{run}` |
 | `runs.list` | Read | `GET /runs` |
 | `runs.cancel` | Write | `POST /runs/{run}/cancel` |
@@ -247,6 +248,28 @@ whose input implements `IUploadInput` (`uploads.create`) keeps its generated end
 streams the `file` part through the domain core's upload pipeline into a staging file and hands the staged upload to
 the executor with the bound input; permissions, dry runs, idempotency and events apply as for any operation. There is no RPC
 protocol of its own, and nothing stops a host from mapping its own endpoints beside the CMS.
+
+### Comparing a changeset (M24)
+
+Planned, not built ([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), [13](13-admin.md#comparing-on-the-pages-m24),
+[plan](../plans/m24-compare.md)). The admin compares a changeset on its pages, before and after, in two preview frames.
+
+- **`preview.createToken`'s other forms** (M24-A and M24-B). `published: true` makes a token whose stack is empty: it reads what is
+  published now, as a preview (`private, no-store`, stega marks, the overlay's features), and is the before side of an open
+  changeset. `versions: { changeset, side }` (`side` is `before` or `after`) makes a token that reads a
+  [version overlay](03-content-model.md#preview) of a published changeset: everything as published now, except the changeset's
+  entries, at the versions it published (`after`) or at the versions those replaced (`before`). Each form excludes the others and
+  `changesets`/`shared` (`usage`/`badInput`); `versions` names a published changeset only, anything else is
+  `conflict`/`changesetNotPublished`. Both need what a stack needs (`content.read`, the site, the changeset readable to the actor)
+  and keep its expiry rules. `GET /api/query/v1/preview` answers `published` and `versions` beside `changesets` and `shared`; an
+  adapter that doesn't know them previews as before.
+- **`changesets.compare`** (M24-B): `GET /changesets/{changeset}/compare`, paged as `changesets.diff` is (`limit`, `cursor`,
+  `next`, `total`; a cursor bound to the changeset). Per entry: its `kind` (`changed`, `created`, `deleted`, `unpublished`,
+  `moved`), its parts (`locale`, with the `before`, `after` and `current` version ids of a published changeset, or the revision of
+  an open one's draft), `changedAgain` (`by`, `at`: a part published again since), `beforeMissing` (the replaced version isn't in
+  this database), and its own page (`path` today, `previousPath` when the changeset renamed or moved it). An open changeset answers
+  from its drafts, as `changesets.get` does, so the admin reads one shape; an abandoned one is `conflict`/`changesetNotOpen`. A
+  published changeset's field changes are `entries.diff` from a part's `before` version to its `after` one.
 
 ## Conventions (both APIs)
 

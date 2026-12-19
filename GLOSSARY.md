@@ -318,6 +318,12 @@ _Avoid_: Overlay (for the stored unit), workspace, perspective
 An ordered set of layers read over published content. A preview token names one.
 _Avoid_: Perspective, release stack
 
+**Version overlay**:
+What is published now, except a published changeset's entries, read at the versions that changeset published (its after side)
+or at the versions those replaced (its before side). Preview reads one to compare a published changeset on its pages. It holds
+no drafts and is not a layer; routes stay today's. *M24, planned*.
+_Avoid_: Snapshot, time travel, as-of preview (that is every changeset scheduled before a time)
+
 **Stega mark**:
 A field's address (`entryId:locale:path`) written in invisible characters at the end of a value in the admin's
 preview, so the page's text maps back to its field without `editable()` attributes. *M17*.

@@ -1612,6 +1612,33 @@ a focus, and the admin offers the editor.
 the hover rules say (its outline was transparent before), and with `open: "tap"` only the highlight is outlined
 (`data-aronia-taps` on `<html>`), as a touch leaves what it last touched hovered.
 
+### Comparing two frames (M24)
+
+*Planned, M24* ([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), [plan](../plans/m24-compare.md)). The admin's compare
+route shows a changeset's page before and after in two frames side by side ([13](13-admin.md#comparing-on-the-pages-m24)). Like
+M23's `open`, it is a feature of protocol version 2, not a new version: an overlay that does this names `compare` in
+`aronia:ready`'s `features`, and without it each side sends exactly what it sends today.
+
+- **The admin outlines** with `{ type: "aronia:outline", version, entries: [{ entry, paths? }], style, labels }`: the regions of
+  each entry (at those paths, or the whole entry) are outlined, `solid` or `dashed`, each with its entry's label, and stay
+  outlined as the page renders again. An empty `entries` clears it. It is accepted only from the admin origin, as a highlight is.
+- **The page says where it is** with `{ type: "aronia:scroll", version, anchor, ratio }` after the person scrolls it, at most
+  once per animation frame: `anchor` is `{ entry, path, offset }`, the outlined region nearest the top of the viewport and how
+  far into it the viewport's top is (a fraction of its height), or null when none shows; `ratio` is how far down the page is.
+- **The admin moves the other frame** with `{ type: "aronia:scrollTo", version, anchor, ratio }`: the overlay scrolls the anchor's
+  region to the same place, else to the ratio, and sends no `aronia:scroll` for a scroll it made itself.
+- **Without `compare`** the admin posts `aronia:highlight` of the selected entry to that frame and doesn't sync its scrolling.
+- **Two sessions in one tab.** Each frame has a slot of its own, the tab's slot with `-a` or `-b` after it, so the two frames'
+  cookies never overwrite each other ([The admin preview pane](#the-admin-preview-pane)).
+- **What the frames read.** An open changeset's before frame previews what is published only, with a token made with `published:
+  true`; its after frame previews the changeset as the pane does. A published changeset's frames each read a version overlay
+  (`versions: { changeset, side }`, [06](06-api.md#comparing-a-changeset-m24)). The handshake's check answers `published` and
+  `versions` beside `changesets` and `shared`, and `PreviewSession` carries them; an adapter that doesn't know them previews the
+  same pages, since the Query API reads by the token, not by what the adapter understood.
+
+`bridge.ts`, the admin's `editor/preview/link.ts` and this page change together. The Razor overlay has it once `packages/razor` is
+built again, and the React and Astro adapters re-export the overlay.
+
 ## Rich text
 
 The review UI (M8-C) renders a changeset's rich-text changes with `@aronia-cms/react`'s `RichText`, one top-level block at

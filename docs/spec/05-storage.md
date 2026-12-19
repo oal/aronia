@@ -120,6 +120,14 @@ other route of its (site, locale, entry). Without overlap the statements are unc
 `sys.updatedAt` is when the drafts and parts it reads last changed (as a layer's own draft document has it), never the
 request's time, so preview reads of an unchanged stack agree and sort by `updatedAt` on when each entry last changed.
 
+Planned (M24-B, [03](03-content-model.md#preview), [plan](../plans/m24-compare.md)): a **version overlay** is a stack with no layers
+and a version pin (a published changeset and a side, before or after). The domain core builds its documents from stored versions
+(the changeset's published versions, or the `published` parents they replaced) with no drafts, pins each `sys.url` to today's
+route and makes no routes; they enter the statement as a stack's merged documents do, cached per changeset, side, site and schema
+hash, since versions never change and the request's overlay limit would cut a large changeset. Both providers' published branch then
+leaves out the overlay's keys as well as the layers' (Postgres' `NOT EXISTS`, SQLite's `PreviewStack.Untouched`), or each overlaid
+entry would read twice; `RouteSql.Effective` reads published routes as they are.
+
 ### Assets
 
 | Table | Key columns | Notes |

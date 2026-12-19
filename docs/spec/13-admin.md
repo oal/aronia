@@ -33,7 +33,7 @@ The header holds the **site switcher** (the sites the actor can see), the **work
 
 | Section | What it holds |
 |---|---|
-| **Home** | Changesets waiting for my review, my changesets, scheduled publishes, entries I edited recently, agents' open changesets |
+| **Home** | Changesets waiting for my review, my changesets, scheduled publishes, entries I edited recently, agents' open changesets; recently published changesets (planned, M24-C) |
 | **Content** | The site's page tree, a list per entry type, singletons and menus ([Content](#content)) |
 | **Assets** | The media library ([Assets](#assets)) |
 | **Changesets** | Every changeset the actor can see; creating, working in, scheduling, publishing; the review pages ([Changesets](#changesets)) |
@@ -1452,6 +1452,43 @@ conflict, approved, changed after approval, rejected, an agent's, scheduled, pub
 loading, not found, a phone), the panel and its Schedule, Abandon, Edit and Request review dialogs
 (`changeset/ChangesetActions.stories.tsx`), Publish and its problems, the list and the schema plan, on `changesetHost`
 and `schemaHost`.
+
+### Comparing on the pages (M24)
+
+Planned, not built ([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), [plan](../plans/m24-compare.md)). A changeset's
+page shows its changes field by field; a reviewer of someone else's work, often an agent's, also wants to see the pages they
+change, as they were and as they will be. The author checking their own work before publishing uses the same page.
+
+- **The compare route**, `/admin/changesets/{id}/compare`, full screen: two preview frames side by side, **Before** and
+  **After**, at the same width (Desktop or Phone, a switch in the bar). They scroll together, anchored on the changed regions
+  rather than on pixels, since the two pages differ in length. The changed entries' regions are outlined in both, solid and in
+  the changeset colour after, dashed and amber before, each outline labelled with its entry.
+- **Flip mode**: below about 1100 px there is room for one frame, with a Before/After toggle (the F key toggles it too).
+- **The rail**, on the left: the changeset's entries, each with a **Reviewed** tick, and a bar showing how many are ticked. For
+  the selected entry, the pages it shows on: its own address, and the pages that use it one step out (`entries.whereUsed`; an
+  author shows on the articles that name them), with "used by N entries without a page" for the rest. Picking a page loads it in
+  both frames.
+- **The field changes** of the selected entry in a drawer below the frames, as the changeset page shows them (M24-C diffs rich
+  text inline by word and shows images as thumbnails).
+- **Approve** and **Reject** in the top bar for a changeset in review, with the changeset page's flow (a comment, step-up), as
+  `access.mine` allows.
+- **Ways in**: **Compare on pages** on a changeset's page and in each entry's diff. M24-C adds small before and after pictures per
+  entry on the changeset page, and **Recently published** on Home (the latest published changesets, each with Compare).
+- **What before and after are.** For an open changeset, before is what is published now (a published-only preview token) and
+  after is the changeset's preview stack. For a published changeset both sides are a
+  [version overlay](03-content-model.md#preview) on today's site: the changeset's entries at the versions it published, or at the
+  versions those replaced. An entry published again since says so ("changed again since, by …, at …") and still shows the
+  changeset's version; a page it moved opens at today's address on both sides with a note naming the old address; a page it
+  created shows a placeholder before, one it unpublished or deleted a placeholder after; an entry whose replaced version this
+  database doesn't have shows as published before, with a note. An abandoned changeset, and a direct publish outside a
+  changeset, have no compare.
+- **Reviewed ticks are kept in the browser** (`localStorage`, per person and changeset, `aronia:reviewed:{user}:{changeset}`),
+  each bound to the entry's fingerprint (its parts' revisions in an open changeset, its after versions in a published one), so an
+  edit clears that entry's tick and no other. They are the reviewer's own notes on where they are, not a decision: an approval stays
+  the only decision the host stores, and storing ticks would make a second, weaker one that others could mistake for review.
+  Signing out forgets them, as it does the recent entries.
+- **Older sites.** The frames need the preview overlay's `compare` feature ([07](07-frontend.md#comparing-two-frames-m24)). A
+  site on an older package is still shown, with the selected entry highlighted, and the bar says its scrolling isn't synced.
 
 ## People
 
