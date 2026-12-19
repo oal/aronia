@@ -310,6 +310,13 @@ export interface LibraryOptions {
 
 const everyRight = ["content.write", "content.publish", "content.delete"];
 
+/**
+ * access.mine's `unsited` for the library's model, as the core lists it: the types whose entries may belong to no site
+ * (not a page, singleton or redirect, and without `[AllowedIn]`).
+ */
+export const unsitedTypes = ["article", "author", "tag", "image"];
+const unsited: Json = unsitedTypes.map((type) => ({ type, permissions: ["content.read", ...everyRight], publishDirectly: true, publishApproval: null, readOnlyFields: [] }));
+
 /** access.mine for an author limited to a page's subtree: content.read everywhere, the rest only under the page. */
 function limitedAccess(subtree: string): { [key: string]: Json } {
   const pageTypes = (manifest as { types: { key: string; kind: string }[] }).types.filter((t) => t.kind === "page").map((t) => t.key);
@@ -370,7 +377,7 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
       return ok(
         options.limitedTo
           ? limitedAccess(options.limitedTo)
-          : accessOf({ operations, approve: options.approve ?? true, ...(readsBoth ? { sites: [{ site: "main", types: [] }, { site: "events", types: [] }] } : {}) }),
+          : accessOf({ operations, approve: options.approve ?? true, unsited, ...(readsBoth ? { sites: [{ site: "main", types: [] }, { site: "events", types: [] }] } : {}) }),
       );
     if (path === `${BASE}/sites`)
       return ok({
@@ -625,7 +632,8 @@ export function editorHost(options: EditorOptions = {}): Handler {
     const url = new URL(call.path, "https://cms.example.com");
     const path = url.pathname;
     const locale = url.searchParams.get("locale") === "nb" ? "nb" : "en";
-    if (path === `${BASE}/access`) return ok(accessOf({ operations: editorOperations }));
+    if (path === `${BASE}/access`)
+      return ok(accessOf({ operations: editorOperations, unsited, ...(options.site === "events" ? { sites: [{ site: "main", types: [] }, { site: "events", types: [] }] } : {}) }));
     if (path === `${BASE}/entries/${ids.gardenTalk}` && call.method === "GET") return ok(gardenTalk(locale, options));
     if (path === `${BASE}/entries/${ids.gardenTalk}/leases`) {
       if (options.agentLease && locale === "en") return ok({ entry: ids.gardenTalk, locale, changeset: null, held: false, lease: agentLeaseOf(), takenOver: false, renewAfter: 30 });

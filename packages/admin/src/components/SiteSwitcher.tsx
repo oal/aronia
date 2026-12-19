@@ -1,6 +1,6 @@
-// The site pages work in (docs/spec/13-admin.md#structure), in the sidebar under the mark: "All sites" and the sites the
-// host serves, named by their label in the UI language (else their origin's host, else their id), the choice kept per
-// tab. Hidden when the host serves one site.
+// The site pages work in (docs/spec/13-admin.md#structure), in the sidebar under the mark: "All sites" (for someone who
+// reads more than one site) and the sites the host serves, named by their label in the UI language (else their origin's
+// host, else their id), the choice kept per tab. Hidden when the host serves one site.
 import { Button as AriaButton, Label, ListBox, ListBoxItem, Popover, Select, SelectValue } from "react-aria-components";
 import { useSite } from "../app.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -12,9 +12,9 @@ const ALL = "*";
 
 export function SiteSwitcher({ className }: { className?: string | undefined }) {
   const { t, lang } = useI18n();
-  const { sites, site, allSites, setSite } = useSite();
+  const { sites, site, allSites, mayChooseAll, setSite } = useSite();
   if (sites.length <= 1 || site === null) return null;
-  const options = [{ id: ALL, label: t("shell.allSites") }, ...sites.map((s) => ({ id: s.id, label: siteLabel(s, lang) }))];
+  const options = [...(mayChooseAll ? [{ id: ALL, label: t("shell.allSites") }] : []), ...sites.map((s) => ({ id: s.id, label: siteLabel(s, lang) }))];
   return (
     <Select
       className={`site-switcher${className ? ` ${className}` : ""}`}

@@ -4796,7 +4796,7 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   ok("Exit lands back on the changeset's page");
   await a.context.close();
 
-  // 7. Norwegian and dark at phone width: no device widths, the bar above the bottom edge, Exit last.
+  // 6. Norwegian and dark at phone width: no device widths, the bar above the bottom edge, Exit last.
   const b = await open({ theme: "dark", lang: "nb", viewport: "phone" });
   await b.page.goto(`${host}/admin/preview?site=${encodeURIComponent(address.searchParams.get("site"))}&layer=${cs}&path=${encodeURIComponent(articlePath)}&locale=en`);
   await b.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the full-screen preview didn't load at phone width"));
@@ -5712,6 +5712,7 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   // 2. Open on a card chooses the site for the whole admin; the switcher lists All sites, Example and Docs; choosing one changes the page tree.
   await mainCard.getByRole("button", { name: "Open Example" }).click();
   await switcher.locator(".site-switcher-value").filter({ hasText: "Example" }).waitFor({ timeout: 15_000 }).catch(() => fail("Open Example didn't choose Example in the switcher"));
+  await a.page.waitForFunction(() => document.activeElement?.tagName === "H1" && document.activeElement.textContent === "Page tree", null, { timeout: 15_000 }).catch(() => fail("after Open focus isn't on the page tree's heading"));
   const tree = a.page.getByRole("treegrid");
   const row = (title) => tree.getByRole("row", { name: title, exact: true });
   await row(mainHome.title).waitFor({ timeout: 15_000 }).catch(() => fail(`Example's tree doesn't show ${mainHome.title}`));

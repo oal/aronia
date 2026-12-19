@@ -875,6 +875,7 @@ export const en = {
   "content.sites.noRoot": "No root page yet",
   "content.sites.review": { one: "{count} changeset waiting for review", other: "{count} changesets waiting for review" },
   "content.sites.reviewMore": { one: "{count}+ changesets waiting for review", other: "{count}+ changesets waiting for review" },
+  "content.sites.none": "None of the sites here is open to you. Ask someone who gives roles for access to a site.",
   "content.sites.noReview": "Nothing waiting for review",
   "content.sites.open": "Open {site}",
   "content.sites.openHint": "Open sets the site switcher to that site, for the whole admin. Choose All sites again to come back here.",

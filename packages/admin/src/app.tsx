@@ -144,19 +144,25 @@ export interface SiteChoice {
    * sites" (and with one site, whose lists need no filter).
    */
   scope: string | null;
-  /** Whether "All sites" is chosen (only with more than one site). */
+  /** Whether "All sites" is chosen (only for someone who reads more than one site). */
   allSites: boolean;
+  /** Whether "All sites" may be chosen: the person reads more than one site (access.mine's `sites`). */
+  mayChooseAll: boolean;
   /** Chooses a site, or null for "All sites". */
   setSite: (site: string | null) => void;
-  /** Whether the choice is known (the sites read, and the person's access when the tab hasn't chosen): lists wait for it. */
+  /**
+   * Whether the choice is known (the sites read, and the person's access unless the tab chose one site): lists wait for
+   * it, and so does Content, which shows a site's tree or the sites to choose from.
+   */
   ready: boolean;
 }
 
-const SiteContext = createContext<SiteChoice>({ sites: [], site: null, scope: null, allSites: false, setSite: () => {}, ready: true });
+const SiteContext = createContext<SiteChoice>({ sites: [], site: null, scope: null, allSites: false, mayChooseAll: false, setSite: () => {}, ready: true });
 
 /**
  * The site switcher's choice, remembered per tab (sessionStorage). Until the tab chooses, "All sites" for a person whose
- * access reaches more than one site (access.mine's `sites`), else the first site they read.
+ * access reaches more than one site (access.mine's `sites`), else the first site they read. "All sites" is only ever
+ * chosen for such a person: a tab that kept it for someone who now reads one site shows that site.
  */
 function SiteProvider({ children }: { children: ReactNode }) {
   const { api } = useApp();
@@ -173,13 +179,15 @@ function SiteProvider({ children }: { children: ReactNode }) {
   const items = useMemo(() => sites.data?.items ?? [], [sites.data]);
   const readable = useMemo(() => (access.data?.sites ?? []).map((s) => s.site).filter((id) => items.some((s) => s.id === id)), [access.data, items]);
   const several = items.length > 1;
-  // Not chosen yet: All sites when the person's access reaches several sites (decided once access.mine is in).
-  const allSites = several && (stored === ALL_SITES || (stored === null && readable.length > 1));
+  // All sites only for someone whose access reaches several sites (decided once access.mine is in): the default when the
+  // tab hasn't chosen, and kept when it chose it.
+  const mayChooseAll = several && readable.length > 1;
+  const allSites = mayChooseAll && (stored === ALL_SITES || stored === null);
   const chosen = stored !== ALL_SITES ? stored : last;
   const site = items.find((s) => s.id === chosen)?.id ?? readable[0] ?? items[0]?.id ?? null;
   const scope = allSites || !several ? null : site;
-  const ready = sites.isFetched && (stored !== null || !several || access.isFetched);
-  const value = useMemo(() => ({ sites: items, site, scope, allSites, setSite, ready }), [items, site, scope, allSites, setSite, ready]);
+  const ready = sites.isFetched && (!several || access.isFetched || (stored !== null && stored !== ALL_SITES));
+  const value = useMemo(() => ({ sites: items, site, scope, allSites, mayChooseAll, setSite, ready }), [items, site, scope, allSites, mayChooseAll, setSite, ready]);
   return <SiteContext.Provider value={value}>{children}</SiteContext.Provider>;
 }
 

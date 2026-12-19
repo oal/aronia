@@ -81,18 +81,14 @@ export function contentGroups(model: FormModel, label: (key: string) => string, 
 }
 
 /**
- * Whether a type's entries may be shared (belong to no site), as the core decides at create: not a page, a singleton or
- * a redirect (the core's `SiteScoped`), and not limited to some sites (`[AllowedIn]`, which can't be shared either).
- * Under All sites these are what Content lists (13, The admin follows the chosen site).
+ * The index's groups under All sites: only the entry and asset types whose entries may be shared (belong to no site), as
+ * the core lists them (access.mine's `unsited`, the types entries.create takes without a site). The admin holds no rule
+ * of its own for it (13, The admin follows the chosen site).
  */
-export function mayBeShared(type: TypeDef): boolean {
-  return type.kind !== "component" && type.kind !== "page" && !type.singleton && type.redirects !== true && !type.sites;
-}
-
-/** The index's groups under All sites: only the entry and asset types whose entries may be shared. */
-export function sharedGroups(model: FormModel, label: (key: string) => string): ContentGroups {
+export function sharedGroups(model: FormModel, label: (key: string) => string, shared: ReadonlySet<string>): ContentGroups {
   const all = contentGroups(model, label);
-  return { pages: [], entries: all.entries.filter(mayBeShared), assets: all.assets.filter(mayBeShared), singletons: [], keyed: [] };
+  const keep = (type: TypeDef) => shared.has(type.key);
+  return { pages: [], entries: all.entries.filter(keep), assets: all.assets.filter(keep), singletons: [], keyed: [] };
 }
 
 /** Whether the site has a tree at all (some type's pages sit in it). */

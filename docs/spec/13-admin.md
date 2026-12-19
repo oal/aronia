@@ -117,16 +117,19 @@ site they read.
   `site`, said in the lede) and the palette's search (`entries.search`'s `site`: the site's entries and the shared ones).
 - **Across every site:** the media library, People, System and a changeset's page.
 - **One site always:** Content's page tree, a site's own types (pages, types with `[AllowedIn]`), its settings and its
-  menus. Under All sites, Content shows no tree: its landing page is **Choose a site** (`pages/content/SitesOverview.tsx`,
-  `sites-overview`), a card per site the person reads in `sites.list`'s order with its name and host, its locales, its
-  root page (`sites.tree` with `depth: 0, limit: 1`, else *No root page yet*) and how many changesets touching it wait
-  for review (`changesets.list` with `site` and `state: in_review`, up to 20, then "20+"); no counts of pages or
-  entries. **Open** on a card chooses the site in the switcher for the whole admin, and its page tree takes the card's
-  place. The index keeps **Sites** (the overview) and only the types whose entries may be shared, the core's rule: not
-  a page, a singleton or a redirect, and without `[AllowedIn]` (`mayBeShared` in `pages/content/rules.ts`), entries and
-  assets; where the rest was it says *Pages, menus and site settings show once you open a site*. Their lists show every
-  site's entries and the shared ones. A link to another type's list under All sites goes to the overview (replacing
-  the URL with `/admin/content`); an entry's editor opens as always, from the entry's own site.
+  menus. Under All sites, Content shows no tree: its landing page is **Choose a site**
+  (`pages/content/SitesOverview.tsx`, `sites-overview`), a card per site the person reads in `sites.list`'s order with
+  its name and host, its locales, its root page (`sites.tree` with `depth: 0, limit: 1`, else *No root page yet*) and
+  how many changesets touching it wait for review (`changesets.list` with `site`, `state: in_review` and `limit: 21`, so
+  20 or fewer as counted, then "20+"); no counts of pages or entries. **Open** on a card chooses the site in the
+  switcher for the whole admin, and its page tree takes the card's place, with focus on its heading. The index keeps
+  **Sites** (the overview) and only the types whose entries may be shared, as the core says: those in `access.mine`'s
+  `unsited` (not a page, a singleton or a redirect, and without `[AllowedIn]`, `ContentTypeSchema.MayBelongToNoSite`),
+  entries and assets; where the rest was it says *Pages, menus and site settings show once you open a site*. Their lists
+  show every site's entries and the shared ones. A link to another type's list under All sites goes to the overview
+  (replacing the URL with `/admin/content`); an entry's editor opens as always, from the entry's own site. Content waits
+  for the choice to be known (the site switcher's, else access.mine's sites) before it reads a site's tree or a list,
+  and the switcher offers All sites only to someone who reads more than one site.
 - **Where things are:** with more than one site, the Changesets list, Home's changeset rows and a changeset's page name
   the sites it touches (`changesets.list`'s and `changesets.get`'s `sites`, `components/ChangesetSites.tsx`: a chip per
   site, "Touches …" for screen readers). The palette marks a shared entry *Shared*, and under All sites names each
@@ -1724,8 +1727,9 @@ fit in when they come (they did in M21-A, above). The top level has the same `pu
 `approve` (a person, a user and not an agent, whom the policy lets run `changesets.approve`; approving one also needs a
 stepped-up session and, with four-eyes, not being its author), the actor (`kind`, `id`, `name`, `client`, `agent`), its
 `scopes`, and its `preferences` (null for an actor without a stored user). *M15-B*: `unsited` lists the same rows for the types whose
-entries can stand outside any site (an author, a tag: types that can be entries but aren't pages), with the approval
-policy asked for no site, so the editor names Publish… right for them.
+entries can stand outside any site (an author, a tag: the types `entries.create` takes without a site, so not pages,
+singletons, redirects or types limited to some sites with `[AllowedIn]`), with the approval policy asked for no site, so
+the editor names Publish… right for them, and Content under All sites lists them.
 
 ## Languages
 

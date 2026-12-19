@@ -8,8 +8,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { useAccess, useApp, useSite, useWorkingIn } from "../../app.js";
 import { useBreadcrumbs } from "../../components/frame.js";
 import { Icon } from "../../components/icons.js";
-import { ProblemNotice } from "../../components/Problem.js";
-import { Badge, Button, PageHeader } from "../../components/ui.js";
+import { Loading, ProblemNotice } from "../../components/Problem.js";
+import { Badge, Button, EmptyState, PageHeader } from "../../components/ui.js";
 import { useMediaQuery } from "../../editor/preview/layout.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import { hostOf, siteLabel } from "../../model/site.js";
@@ -19,17 +19,22 @@ type Site = ReturnType<typeof useSite>["sites"][number];
 /** The most changesets a card counts (more shows as "20+"). */
 const REVIEW_LIMIT = 20;
 
-/** The sites the person reads (access.mine's `sites`, as the switcher decides All sites), in sites.list's order. */
-function useReadableSites(): readonly Site[] {
+/**
+ * The sites the person reads, in sites.list's order: access.mine's `sites`, which lists every served site the actor reads
+ * (all of them without a site limit), so an empty list means none. Null while access.mine is unknown.
+ */
+function useReadableSites(): readonly Site[] | null {
   const { sites } = useSite();
   const access = useAccess();
   const readable = access.data?.sites;
-  if (!readable || readable.length === 0) return sites;
+  if (!readable) return null;
   return sites.filter((s) => readable.some((r) => r.site === s.id));
 }
 
-export function SitesOverview() {
+/** `onOpen`: told when Open chose a site (the tree that takes this page's place focuses its heading). */
+export function SitesOverview({ onOpen }: { onOpen?: () => void }) {
   const { t } = useI18n();
+  const access = useAccess();
   const sites = useReadableSites();
   // On a phone the index is the Content menu above the page, not beside it.
   const phone = useMediaQuery("(max-width: 760px)");
@@ -38,19 +43,31 @@ export function SitesOverview() {
   return (
     <div className="sites-overview" data-testid="sites-overview">
       <PageHeader title={t("content.sites.title")} lede={phone ? t("content.sites.ledePhone") : t("content.sites.lede")} />
-      <ul className="site-cards">
-        {sites.map((site) => (
-          <li key={site.id}>
-            <SiteCard site={site} />
-          </li>
-        ))}
-      </ul>
-      <p className="content-hint muted">{t("content.sites.openHint")}</p>
+      {access.isError ? (
+        <ProblemNotice error={access.error} />
+      ) : sites === null ? (
+        <Loading label={t("common.loading")} />
+      ) : sites.length === 0 ? (
+        <div className="card">
+          <EmptyState icon="site" title={t("content.sites.none")} />
+        </div>
+      ) : (
+        <>
+          <ul className="site-cards">
+            {sites.map((site) => (
+              <li key={site.id}>
+                <SiteCard site={site} {...(onOpen ? { onOpen } : {})} />
+              </li>
+            ))}
+          </ul>
+          <p className="content-hint muted">{t("content.sites.openHint")}</p>
+        </>
+      )}
     </div>
   );
 }
 
-function SiteCard({ site }: { site: Site }) {
+function SiteCard({ site, onOpen }: { site: Site; onOpen?: () => void }) {
   const i18n = useI18n();
   const { t, lang } = i18n;
   const { api } = useApp();
@@ -68,15 +85,17 @@ function SiteCard({ site }: { site: Site }) {
   // Waiting for review: the changesets in review that touch the site (as Home's and the Changesets list's `site`).
   const review = useQuery({
     queryKey: ["changesets", "sites-overview", site.id],
-    queryFn: () => api.call("changesets.list", { state: "in_review", site: site.id, limit: REVIEW_LIMIT }),
+    // One more than it counts: the core gives a cursor whenever a page is full, so only a 21st says there are more.
+    queryFn: () => api.call("changesets.list", { state: "in_review", site: site.id, limit: REVIEW_LIMIT + 1 }),
   });
   const page = root.data?.items[0];
-  const waiting = review.data?.items.length ?? 0;
-  const more = (review.data?.next ?? null) !== null;
+  const found = review.data?.items.length ?? 0;
+  const more = found > REVIEW_LIMIT;
+  const waiting = Math.min(found, REVIEW_LIMIT);
   const open = () => {
     setSite(site.id);
+    onOpen?.();
     void navigate({ to: "/content", search: {} });
-    focusNewHeading();
   };
   return (
     <section className="panel site-card" aria-labelledby={heading} data-testid={`site-card-${site.id}`}>
@@ -135,24 +154,4 @@ function SiteCard({ site }: { site: Site }) {
       </footer>
     </section>
   );
-}
-
-/**
- * After Open the path stays /content and the page tree takes the overview's place: the shell's focus on a new page's
- * heading follows paths only, so move focus to the tree's heading here, once it shows.
- */
-function focusNewHeading() {
-  const before = document.querySelector("main h1");
-  let tries = 0;
-  const step = () => {
-    const heading = document.querySelector<HTMLElement>("main h1");
-    if ((!heading || heading === before) && tries++ < 40) {
-      setTimeout(step, 25);
-      return;
-    }
-    if (!heading || heading === before) return;
-    if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
-    heading.focus();
-  };
-  setTimeout(step, 0);
 }

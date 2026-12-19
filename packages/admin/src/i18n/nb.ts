@@ -863,6 +863,7 @@ export const nb: Catalog = {
   "content.sites.noRoot": "Ingen rotside ennå",
   "content.sites.review": { one: "{count} endringssett venter på gjennomgang", other: "{count} endringssett venter på gjennomgang" },
   "content.sites.reviewMore": { one: "{count}+ endringssett venter på gjennomgang", other: "{count}+ endringssett venter på gjennomgang" },
+  "content.sites.none": "Ingen av nettstedene her er åpne for deg. Be noen som gir roller, om tilgang til et nettsted.",
   "content.sites.noReview": "Ingenting venter på gjennomgang",
   "content.sites.open": "Åpne {site}",
   "content.sites.openHint": "Åpne setter nettstedsvelgeren til det nettstedet, for hele administrasjonen. Velg Alle nettsteder igjen for å komme tilbake hit.",

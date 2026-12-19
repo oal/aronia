@@ -34,13 +34,23 @@ export function useSiteLocale(): string | null {
   return sites.find((s) => s.id === site)?.defaultLocale ?? null;
 }
 
+/**
+ * The types whose entries may be shared (belong to no site), as the core lists them: access.mine's `unsited`. Under All
+ * sites these are the only types Content lists.
+ */
+export function useSharedTypes(): ReadonlySet<string> {
+  const access = useAccess();
+  return useMemo(() => new Set((access.data?.unsited ?? []).map((t) => t.type)), [access.data]);
+}
+
 /** The section's frame; `children` stand in for the route's page (a story's). */
 export function ContentLayout({ children }: { children?: ReactNode }) {
   const { t } = useI18n();
   const { model, error } = useContentModel();
-  const { site, allSites } = useSite();
+  const { site, allSites, ready } = useSite();
   if (error) return <ProblemNotice error={error} />;
-  if (!model || site === null) return <Loading label={t("common.loading")} />;
+  // Until the site choice is known (a fresh tab waits for access.mine), neither a site's tree nor the sites to choose from.
+  if (!model || site === null || !ready) return <Loading label={t("common.loading")} />;
   return (
     <div className="content-layout">
       {/* Under All sites, no site's pages: the index keeps what belongs to no site (null). */}
@@ -103,7 +113,8 @@ function PhoneIndex({ model, site }: { model: FormModel; site: string | null }) 
 export function IndexNav({ model, site }: { model: FormModel; site: string | null }): ReactNode {
   const { t } = useI18n();
   const label = (key: string) => typeLabel(model, key);
-  const groups = site === null ? sharedGroups(model, label) : contentGroups(model, label, site);
+  const shared = useSharedTypes();
+  const groups = site === null ? sharedGroups(model, label, shared) : contentGroups(model, label, site);
   const lists: { title: string; icon: IconName; types: TypeDef[] }[] = [
     { title: t("content.index.pages"), icon: "content", types: groups.pages },
     { title: t("content.index.entries"), icon: "changesets", types: groups.entries },
@@ -146,13 +157,13 @@ export function IndexNav({ model, site }: { model: FormModel; site: string | nul
             </ul>
           </section>
         ))}
-      {groups.singletons.length > 0 ? (
+      {site !== null && groups.singletons.length > 0 ? (
         <section className="content-index-group">
           <h2 className="content-index-heading">{t("content.index.settings")}</h2>
           <ul className="content-index-list">
             {groups.singletons.map((type) => (
               <li key={type.key}>
-                {site !== null ? <SingletonLink model={model} type={type} site={site} /> : null}
+                <SingletonLink model={model} type={type} site={site} />
               </li>
             ))}
           </ul>

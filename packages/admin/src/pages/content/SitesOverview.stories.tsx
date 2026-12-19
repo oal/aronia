@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { accessOf, type Handler } from "../../../testing/fakeHost.js";
 import { libraryHost } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { SitesOverview } from "./SitesOverview.js";
@@ -32,3 +33,10 @@ export const WaitingForReview: Story = { parameters: { fakeHost: libraryHost({ t
 
 /** The events site has no pages yet: no root page. */
 export const WithoutRootPage: Story = { parameters: { fakeHost: libraryHost({ twoSites: true, eventsWithoutRoot: true }) } };
+
+/** access.mine lists no site the person reads: no cards, and why. */
+export const NoSiteToRead: Story = {
+  parameters: {
+    fakeHost: ((call) => (new URL(call.path, "https://cms.example.com").pathname === "/api/authoring/v1/access" ? { status: 200, body: accessOf({ sites: [] }) } : libraryHost({ twoSites: true })(call))) satisfies Handler,
+  },
+};

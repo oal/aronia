@@ -8,11 +8,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it } from "vitest";
 import { PreviewChannel } from "../src/editor/preview/link.js";
 import { previewTemplateOf, siteLabel } from "../src/model/site.js";
-import { readForm } from "../src/model/form.js";
-import { mayBeShared } from "../src/pages/content/rules.js";
+import { SitesOverview } from "../src/pages/content/SitesOverview.js";
 import { memoryRouter } from "../src/router.js";
-import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
-import { changesetHost, changesets, editorHost, ids, libraryHost, manifest, sharedAuthorHost, sharedAuthorId } from "../testing/fixtures.js";
+import { accessOf, FakeAdmin, testQueryClient, type Handler } from "../testing/fakeHost.js";
+import { changesetHost, changesets, editorHost, ids, libraryHost, sharedAuthorHost, sharedAuthorId } from "../testing/fixtures.js";
+import { StoryRouter } from "../testing/StoryRouter.js";
 import { axeViolations, fakeHost, renderAt, servicesFor, type Call } from "./harness.js";
 
 afterEach(() => {
@@ -81,9 +81,29 @@ describe("the site switcher and what follows it", () => {
 
   it("keeps All sites chosen in the tab", async () => {
     sessionStorage.setItem("aronia:site", "*");
-    const fake = fakeHost(libraryHost({ twoSites: true, oneSiteAccess: true }));
+    const fake = fakeHost(libraryHost({ twoSites: true }));
     renderAt("/admin/changesets", fake);
     expect(((await screen.findAllByTestId("site-switcher"))[0])?.textContent).toContain("All sites");
+  });
+
+  it("offers All sites only to someone who reads more than one site, even with it kept in the tab", async () => {
+    sessionStorage.setItem("aronia:site", "*");
+    const fake = fakeHost(libraryHost({ twoSites: true, oneSiteAccess: true }));
+    renderAt("/admin/changesets", fake);
+    await screen.findByText(/Changesets that touch Library/);
+    const switcher = (await screen.findAllByTestId("site-switcher"))[0]!;
+    expect(switcher.textContent).toContain("Library");
+    fireEvent.click(within(switcher).getByRole("button"));
+    expect(await screen.findByRole("option", { name: "Events" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "All sites" })).toBeNull();
+    expect(listCalls(fake.calls).every((c) => url(c).searchParams.get("site") === "main")).toBe(true);
+  });
+
+  it("offers All sites to someone who reads both", async () => {
+    sessionStorage.setItem("aronia:site", "events");
+    renderAt("/admin/changesets", fakeHost(libraryHost({ twoSites: true })));
+    fireEvent.click(within((await screen.findAllByTestId("site-switcher"))[0]!).getByRole("button"));
+    expect(await screen.findByRole("option", { name: "All sites" })).toBeTruthy();
   });
 
   it("searches the chosen site's entries and the shared ones from the palette, marking the shared", async () => {
@@ -208,6 +228,7 @@ describe("Content under All sites", () => {
     expect(screen.getAllByTestId(/^site-card-(main|events)$/).map((c) => c.dataset["testid"])).toEqual(["site-card-main", "site-card-events"]);
     const root = treeCalls(fake.calls, "main")[0]!;
     expect(url(root).searchParams.get("limit")).toBe("1");
+    expect(url(root).searchParams.get("depth")).toBe("0");
     const reviews = listCalls(fake.calls).filter((c) => url(c).searchParams.get("state") === "in_review").map((c) => url(c).searchParams.get("site"));
     expect(reviews).toEqual(expect.arrayContaining(["main", "events"]));
     expect(screen.queryByTestId("content-tree")).toBeNull();
@@ -224,11 +245,12 @@ describe("Content under All sites", () => {
     expect(within(events).getByRole("button", { name: "Åpne Arrangementer" })).toBeTruthy();
   });
 
-  it("opens a site for the whole admin: the switcher follows and the site's page tree shows", async () => {
+  it("opens a site for the whole admin: the switcher follows, the site's page tree shows and its heading takes focus", async () => {
     const fake = fakeHost(libraryHost({ twoSites: true }));
     renderAt("/admin/content", fake);
     fireEvent.click(await screen.findByRole("button", { name: "Open Events" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Page tree" })).toBeTruthy();
+    const heading = await screen.findByRole("heading", { level: 1, name: "Page tree" });
+    expect(document.activeElement).toBe(heading);
     expect(sessionStorage.getItem("aronia:site")).toBe("events");
     expect((await screen.findAllByTestId("site-switcher"))[0]?.textContent).toContain("Events");
     await waitFor(() => expect(treeCalls(fake.calls, "events").some((c) => url(c).searchParams.get("limit") !== "1")).toBe(true));
@@ -249,12 +271,24 @@ describe("Content under All sites", () => {
     expect(within(index).getByRole("link", { name: "Sites" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("decides what may be shared as the core does: not a page, singleton or redirect, and not limited to sites", () => {
-    const model = readForm(manifest, "en");
-    const shared = [...model.types.values()].filter(mayBeShared).map((t) => t.key).sort();
-    expect(shared).toEqual(["article", "author", "image", "tag"]);
-    const redirect = readForm({ types: [{ key: "redirect", kind: "entry", redirects: true, fields: [] }, { key: "guide", kind: "entry", allowedSites: ["docs"], fields: [] }] }, "en");
-    expect([...redirect.types.values()].filter(mayBeShared)).toEqual([]);
+  it("lists the types the core says may be shared (access.mine's unsited), and sends a link to another to the overview", async () => {
+    const library = libraryHost({ twoSites: true });
+    const onlyAuthors: Handler = (call) =>
+      url(call).pathname === "/api/authoring/v1/access"
+        ? { status: 200, body: accessOf({ sites: [{ site: "main", types: [] }, { site: "events", types: [] }], unsited: [{ type: "author", permissions: ["content.read"], publishDirectly: true, publishApproval: null, readOnlyFields: [] }] }) }
+        : library(call);
+    sessionStorage.setItem("aronia:site", "*");
+    const router = memoryRouter("/admin/content/types/tag");
+    render(
+      <FakeAdmin services={servicesFor(fakeHost(onlyAuthors))} queries={testQueryClient()}>
+        <RouterProvider router={router} />
+      </FakeAdmin>,
+    );
+    const index = await screen.findByRole("navigation", { name: "Content" });
+    await within(index).findByRole("link", { name: "Author" });
+    expect(within(index).getAllByRole("link").map((l) => l.textContent)).toEqual(["Sites", "Author"]);
+    expect(await screen.findByRole("heading", { level: 1, name: "Choose a site" })).toBeTruthy();
+    await waitFor(() => expect(router.state.location.pathname).toBe("/content"));
   });
 
   it("sends a link to a site's own type to the sites to choose from, and lists a shared type with every site's entries", async () => {
@@ -300,5 +334,102 @@ describe("Content under All sites", () => {
     renderAt("/admin/content", fakeHost(libraryHost()));
     expect(await screen.findByRole("heading", { level: 1, name: "Page tree" })).toBeTruthy();
     expect(screen.queryByTestId("sites-overview")).toBeNull();
+  });
+
+  /** The library's host with `count` changesets in review touching the library, paged as the core pages them. */
+  const inReview = (count: number): Handler => {
+    const library = libraryHost({ twoSites: true, nothingInReview: true });
+    return (call) => {
+      const u = url(call);
+      if (u.pathname !== "/api/authoring/v1/changesets" || u.searchParams.get("state") !== "in_review" || u.searchParams.get("site") !== "main") return library(call);
+      const limit = Number(u.searchParams.get("limit") ?? "50");
+      const items = Array.from({ length: Math.min(count, limit) }, (_, i) => ({ ...(changesetRecord(i) as object) }));
+      // changesets.list gives a cursor whenever a page is full.
+      return { status: 200, body: { items, next: items.length === limit ? "cursor" : null } };
+    };
+  };
+  const changesetRecord = (i: number) => ({ id: `0195f3b0-0000-7000-8000-${String(i).padStart(12, "0")}`, title: `Changeset ${i}`, state: "in_review", sites: ["main"] });
+
+  it("counts exactly 20 changesets in review as 20", async () => {
+    renderAt("/admin/content", fakeHost(inReview(20)));
+    const library = await screen.findByTestId("site-card-main");
+    expect(await within(library).findByText("20 changesets waiting for review")).toBeTruthy();
+  });
+
+  it("counts 21 changesets in review as 20+", async () => {
+    const fake = fakeHost(inReview(21));
+    renderAt("/admin/content", fake);
+    const library = await screen.findByTestId("site-card-main");
+    expect(await within(library).findByText("20+ changesets waiting for review")).toBeTruthy();
+    const asked = listCalls(fake.calls).find((c) => url(c).searchParams.get("state") === "in_review" && url(c).searchParams.get("site") === "main")!;
+    expect(url(asked).searchParams.get("limit")).toBe("21");
+  });
+
+  /** The library's host (two sites, Ola reads both) holding access.mine back until `release` is called. */
+  const heldAccess = () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const library = libraryHost({ twoSites: true });
+    const handler: Handler = async (call) => {
+      if (url(call).pathname === "/api/authoring/v1/access") await held;
+      return library(call);
+    };
+    return { handler, release: () => release() };
+  };
+  const siteReads = (calls: readonly Call[]) => calls.filter((c) => /\/sites\/[^/]+\/tree$/.test(url(c).pathname) || url(c).pathname === "/api/authoring/v1/entries");
+
+  it("in a fresh tab, waits for access.mine before showing a site's tree: nothing is read before the overview", async () => {
+    const { handler, release } = heldAccess();
+    const fake = fakeHost(handler);
+    renderAt("/admin/content", fake);
+    await waitFor(() => expect(fake.calls.some((c) => url(c).pathname === "/api/authoring/v1/sites")).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(screen.queryByRole("heading", { level: 1, name: "Page tree" })).toBeNull();
+    expect(siteReads(fake.calls)).toEqual([]);
+    release();
+    expect(await screen.findByRole("heading", { level: 1, name: "Choose a site" })).toBeTruthy();
+    // Only the cards' root reads: no site's tree, no list.
+    await waitFor(() => expect(treeCalls(fake.calls, "events").length).toBeGreaterThan(0));
+    expect(siteReads(fake.calls).every((c) => url(c).searchParams.get("limit") === "1" && url(c).searchParams.get("depth") === "0")).toBe(true);
+  });
+
+  it("in a fresh tab, waits for access.mine before listing a site's own type from a deep link", async () => {
+    const { handler, release } = heldAccess();
+    const fake = fakeHost(handler);
+    const router = memoryRouter("/admin/content/types/landingPage");
+    render(
+      <FakeAdmin services={servicesFor(fake)} queries={testQueryClient()}>
+        <RouterProvider router={router} />
+      </FakeAdmin>,
+    );
+    await waitFor(() => expect(fake.calls.some((c) => url(c).pathname === "/api/authoring/v1/sites")).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(siteReads(fake.calls)).toEqual([]);
+    release();
+    expect(await screen.findByRole("heading", { level: 1, name: "Choose a site" })).toBeTruthy();
+    await waitFor(() => expect(router.state.location.pathname).toBe("/content"));
+    expect(fake.calls.some((c) => url(c).pathname === "/api/authoring/v1/entries")).toBe(false);
+  });
+
+  it("shows cards only for the sites a person's grants reach", async () => {
+    // Three sites served; Ola reads the library and the events site, not the journal.
+    renderAt("/admin/content", fakeHost(libraryHost({ twoSites: true, hostPerLocale: true })));
+    expect(await screen.findByRole("heading", { level: 1, name: "Choose a site" })).toBeTruthy();
+    expect(screen.getAllByTestId(/^site-card-(main|events|journal)$/).map((c) => c.dataset["testid"])).toEqual(["site-card-main", "site-card-events"]);
+    expect(screen.queryByTestId("site-card-journal")).toBeNull();
+  });
+
+  it("shows no cards, and says why, when access.mine lists no site the person reads", async () => {
+    const library = libraryHost({ twoSites: true });
+    const none: Handler = (call) => (url(call).pathname === "/api/authoring/v1/access" ? { status: 200, body: accessOf({ sites: [] }) } : library(call));
+    render(
+      <FakeAdmin services={servicesFor(fakeHost(none))} queries={testQueryClient()}>
+        <StoryRouter path="/content">
+          <SitesOverview />
+        </StoryRouter>
+      </FakeAdmin>,
+    );
+    expect(await screen.findByText("None of the sites here is open to you. Ask someone who gives roles for access to a site.")).toBeTruthy();
+    expect(screen.queryByTestId(/^site-card-/)).toBeNull();
   });
 });

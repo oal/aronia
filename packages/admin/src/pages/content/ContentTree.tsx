@@ -46,6 +46,7 @@ export function ContentTree({
   locale,
   search,
   initialExpanded,
+  focusHeading = false,
 }: {
   model: FormModel;
   site: string;
@@ -53,9 +54,22 @@ export function ContentTree({
   search: ContentSearch;
   /** Pages open from the start (a story's; the tree otherwise starts folded). */
   initialExpanded?: readonly string[] | undefined;
+  /**
+   * Focus the page's heading once it shows: reached by Open on the sites to choose from, where the path stays /content
+   * (the shell's focus on a new page's heading follows paths only).
+   */
+  focusHeading?: boolean;
 }) {
   const { t } = useI18n();
   const navigate = useNavigate();
+  const page = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focusHeading) return;
+    const heading = page.current?.querySelector<HTMLElement>("h1");
+    if (!heading) return;
+    if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+    heading.focus();
+  }, [focusHeading]);
   const { changeset, checking } = useWorkingIn();
   useDocumentTitle(t("content.tree.title"));
   useBreadcrumbs([{ label: t("nav.content"), to: "/content" }, { label: t("content.tree.title") }]);
@@ -66,7 +80,7 @@ export function ContentTree({
   const topTypes = childTypesFor(model, null, site).filter((ty) => writesShared(rightsFor(access.data, site, ty.key, null)));
   const deleted = search.deleted === true;
   return (
-    <div className="content-tree-page">
+    <div className="content-tree-page" ref={page}>
       <PageHeader
         title={t("content.tree.title")}
         lede={changeset ? t("content.tree.ledeChangeset") : t("content.tree.lede")}
