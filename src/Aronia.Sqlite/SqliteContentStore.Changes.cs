@@ -334,7 +334,8 @@ internal sealed partial class SqliteContentStore
 
     private static readonly string[] ContentTables =
     [
-        "draft_leases", "reference_index", "search_documents", "draft_search_documents", "draft_routes", "draft_documents", "changeset_reviews", "changeset_authors", "changes",
+        "draft_leases", "reference_index", "search_documents", "draft_search_documents", "draft_routes", "draft_documents", "overlay_documents", "overlay_routes", "version_overlays",
+        "changeset_reviews", "changeset_authors", "changes",
         "published_documents", "routes", "placements", "draft_places", "drafts", "versions", "parts", "entry_find_keys", "entries", "changesets", "events", "runs",
         "content_migrations", "idempotency_keys", "consumers", "handler_failures", "deferred_checks",
     ];

@@ -276,6 +276,18 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     private async ValueTask<ReadScope> PrepareAsync(ReadScope scope, CancellationToken ct)
     {
         scope = Pin(scope);
+        if (scope.Source is StackSource { Overlay: null, Versions: { } pin } versioned)
+        {
+            // A version overlay is stored, never built by a read (ADR 0037): one built for another model than the one read by is
+            // refused, and a new token builds it again.
+            if (pin.SchemaHash != scope.Schema.Hash)
+            {
+                throw Fail.Conflict(ConflictReason.PreviewOutdated,
+                    "The preview token reads a version overlay built for a model that is no longer applied.",
+                    "Make a new preview token with the same versions: it builds the overlay again.");
+            }
+            return scope with { Source = versioned with { Overlay = StackOverlay.StoredAt(pin.Layer) } };
+        }
         if (overlays is null || scope.Source is not StackSource { Overlay: null, Layers.Count: > 1 } stack)
         {
             return scope;

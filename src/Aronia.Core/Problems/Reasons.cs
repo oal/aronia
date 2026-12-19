@@ -277,6 +277,12 @@ public enum ConflictReason
 
     /// <summary>The person already has a running turn of the admin assistant, in any tab, session or replica (M22).</summary>
     TurnRunning,
+
+    /// <summary>The changeset isn't published, so it has no versions to read as a version overlay (M24-B).</summary>
+    ChangesetNotPublished,
+
+    /// <summary>A preview token's version overlay was built for a model that is no longer applied (M24-B): a new token builds it again.</summary>
+    PreviewOutdated,
 }
 
 public enum NeedsConfirmationReason

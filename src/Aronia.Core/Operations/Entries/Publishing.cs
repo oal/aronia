@@ -333,7 +333,27 @@ internal static class Publishing
         var live = entry.Lifecycle == "active" && entry.CreatedIn is null ? LiveKeys(ctx.Schema, after) : [];
         var routes = canonicalRoutes ?? (type.IsPage ? await ctx.Content.GetCanonicalRoutesAsync(entry.Id, ct).ConfigureAwait(false) : []);
         var stubs = new List<DocumentStub>();
+        foreach (var (row, stub) in BuildDocuments(ctx, after, live, routes, updatedAtPublish: false))
+        {
+            await ctx.Content.UpsertPublishedDocumentAsync(row, ct).ConfigureAwait(false);
+            stubs.Add(stub);
+        }
+        await ctx.Content.DeletePublishedDocumentsAsync(entry.Id, live, ct).ConfigureAwait(false);
+        return stubs;
+    }
 
+    /// <summary>
+    /// An entry's published documents as <paramref name="after"/> has them, in <paramref name="live"/>'s keys, without writing them:
+    /// what <see cref="ProjectAsync"/> writes, and what a version overlay (ADR 0037) stores of a stored version. A document's
+    /// <c>sys.updatedAt</c> is the time of the projection, or with <paramref name="updatedAtPublish"/> its parts' publish time
+    /// (what it was when those versions were published).
+    /// </summary>
+    public static List<(PublishedDocumentRow Row, DocumentStub Stub)> BuildDocuments(OperationContext ctx, LoadedEntry after, IReadOnlyList<DocumentKey> live,
+        IReadOnlyList<RouteRow> routes, bool updatedAtPublish)
+    {
+        var entry = after.Entry;
+        var type = after.Type;
+        var result = new List<(PublishedDocumentRow, DocumentStub)>();
         foreach (var key in live)
         {
             var raw = PublishedValues(after, key.Locale);
@@ -361,7 +381,7 @@ internal static class Publishing
                     Url = url,
                     Alternates = alternates,
                     CreatedAt = entry.CreatedAt,
-                    UpdatedAt = ctx.Now,
+                    UpdatedAt = updatedAtPublish ? publishedAt : ctx.Now,
                     PublishedAt = publishedAt,
                     FirstPublishedAt = main.Part.FirstPublishedAt ?? publishedAt,
                     Parent = type.IsPage ? after.CurrentParent : null,
@@ -373,14 +393,13 @@ internal static class Publishing
             // The row's publish time (what listings sort and filter on as publishedAt) is the document's sys.publishedAt,
             // not the projection's time: a document projected again without its parts publishing (another locale's
             // publish, a schema action) keeps its place.
-            await ctx.Content.UpsertPublishedDocumentAsync(new PublishedDocumentRow(
+            result.Add((new PublishedDocumentRow(
                 key.SiteId, entry.Id, key.Locale, entry.Type,
                 JsonSerializer.Serialize(document, AroniaJson.Context.PublishedEntry),
-                [$"e:{entry.Id}"], carriesUnknown ? ctx.View.AppliedHash : ctx.Schema.Hash, publishedAt) { RefIds = refIds }, ct).ConfigureAwait(false);
-            stubs.Add(new DocumentStub(key.SiteId, key.Locale, document.Sys.Title, url));
+                [$"e:{entry.Id}"], carriesUnknown ? ctx.View.AppliedHash : ctx.Schema.Hash, publishedAt) { RefIds = refIds },
+                new DocumentStub(key.SiteId, key.Locale, document.Sys.Title, url)));
         }
-        await ctx.Content.DeletePublishedDocumentsAsync(entry.Id, live, ct).ConfigureAwait(false);
-        return stubs;
+        return result;
     }
 
     /// <summary>

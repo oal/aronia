@@ -389,6 +389,51 @@ export interface ChangesetsApproveResult {
   })[];
 }
 
+export interface ChangesetsCompareInput {
+  changeset: string;
+  limit?: number | null;
+  cursor?: string | null;
+}
+
+export interface ChangesetsCompareResult {
+  changeset: string;
+  state: string;
+  entries: ({
+    entry: string;
+    type: string;
+    title: string | null;
+    kind: string;
+    parts: ({
+      locale: string | null;
+      before: string | null;
+      after: string | null;
+      current: string | null;
+      revision?: number | null;
+    })[];
+    pages: ({
+      site: string;
+      locale: string;
+      path: string | null;
+      key: string | null;
+      previousPath: string | null;
+    })[];
+    changedAgain?: {
+      by: {
+        kind: "user" | "service" | "system";
+        id: string;
+        client: string | null;
+        origin?: string | null;
+      };
+      at: string;
+    } | null;
+    beforeMissing?: boolean;
+  })[];
+  total: number;
+  next?: string | null;
+  publishedAt?: string | null;
+  visibility?: string;
+}
+
 export interface ChangesetsCreateInput {
   title: string;
   description?: string | null;
@@ -5108,6 +5153,10 @@ export interface PreviewCreateTokenInput {
   changesets?: string[] | null;
   shared?: boolean;
   published?: boolean | null;
+  versions?: {
+    changeset: string;
+    side: string;
+  } | null;
   expiresAt?: string | null;
 }
 
@@ -6446,6 +6495,8 @@ export interface AuthoringOperations {
   "changesets.addEntry": { input: ChangesetsAddEntryInput; result: ChangesetsAddEntryResult };
   /** Approve a changeset as it is (bound to its content hash): only a person, in a first-party session on the host's pages with a recent step-up (a passkey, or the identity provider's multi-factor sign-in); tokens with API scopes alone can't. Any edit afterwards drops the approval. With four-eyes on, nobody who wrote to it can. */
   "changesets.approve": { input: ChangesetsApproveInput; result: ChangesetsApproveResult };
+  /** What a changeset changes on its pages, before and after, a page of entries at a time in entry id order (M24): each entry's kind (changed, created, deleted, unpublished, moved), its parts' before, after and current version ids (a published changeset) or draft revisions (an open one), whether a part was published again since (changedAgain), whether a replaced version is missing (beforeMissing), and its own pages (today's path and tree key, and the path it had before). Both sides show today's visibility (visibility: current). An abandoned changeset has nothing to compare. */
+  "changesets.compare": { input: ChangesetsCompareInput; result: ChangesetsCompareResult };
   /** Create a named changeset: forked drafts and structural changes that are validated as a whole and published atomically, now or at a scheduled time. */
   "changesets.create": { input: ChangesetsCreateInput; result: ChangesetsCreateResult };
   /** What publishing the changeset would change, compared with what is published now, a page of entries at a time in entry id order: each part's changes (before and after; a component list per component by key, and its order), conflicts, and structural changes. contentHash is the whole changeset's on every page. */
@@ -6578,7 +6629,7 @@ export interface AuthoringOperations {
   "passkeys.register": { input: PasskeysRegisterInput; result: PasskeysRegisterResult };
   /** Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. A dry run is the real run, rolled back. */
   "plans.apply": { input: PlansApplyInput; result: PlansApplyResult };
-  /** Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), or what is published only (published: true), for one site, short-lived (default 1 hour, at most 24). */
+  /** Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), what is published only (published: true), or a published changeset's version overlay (versions: { changeset, side }), for one site, short-lived (default 1 hour, at most 24). */
   "preview.createToken": { input: PreviewCreateTokenInput; result: PreviewCreateTokenResult };
   /** List the roles: the built-in ones (admin, editor, author, viewer) and those in Aronia:Access:Roles, with their permissions. Roles are defined in configuration; users.setRoles grants them. */
   "roles.list": { input: RolesListInput; result: RolesListResult };
@@ -6673,6 +6724,7 @@ export const AUTHORING_ROUTES = {
   "changesets.abandon": { method: "POST", path: "changesets/{changeset}/abandon", params: ["changeset"], status: 200, dryRun: true, file: false },
   "changesets.addEntry": { method: "POST", path: "changesets/{changeset}/entries", params: ["changeset"], status: 200, dryRun: true, file: false },
   "changesets.approve": { method: "POST", path: "changesets/{changeset}/approve", params: ["changeset"], status: 200, dryRun: true, file: false },
+  "changesets.compare": { method: "GET", path: "changesets/{changeset}/compare", params: ["changeset"], status: 200, dryRun: false, file: false },
   "changesets.create": { method: "POST", path: "changesets", params: [], status: 201, dryRun: true, file: false },
   "changesets.diff": { method: "GET", path: "changesets/{changeset}/diff", params: ["changeset"], status: 200, dryRun: false, file: false },
   "changesets.get": { method: "GET", path: "changesets/{changeset}", params: ["changeset"], status: 200, dryRun: false, file: false },

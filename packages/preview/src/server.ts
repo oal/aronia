@@ -73,6 +73,12 @@ export interface PreviewSession {
    * pages). Optional: an older CMS doesn't send it, and an adapter that doesn't know it previews the same pages.
    */
   published?: boolean;
+  /**
+   * A published changeset's version overlay the token reads (M24-B): the changeset and the side, `before` (the versions it
+   * replaced) or `after` (the versions it published). Optional: an older CMS doesn't send it, and an adapter that doesn't
+   * know it previews the same pages, since reads go by the token.
+   */
+  versions?: PreviewVersions;
   expiresAt: string | null;
   /**
    * The admin's origin (`https://cms.example.com`): from `checkPreviewToken`, the one the CMS serves its admin at (its
@@ -80,6 +86,12 @@ export interface PreviewSession {
    * does), else null. The overlay talks to this origin only.
    */
   adminOrigin?: string | null;
+}
+
+/** A published changeset and the side of it a version overlay reads (M24-B). */
+export interface PreviewVersions {
+  changeset: string;
+  side: "before" | "after";
 }
 
 export interface PreviewOptions {
@@ -181,9 +193,16 @@ export async function checkPreviewToken(token: string, options: Pick<PreviewOpti
     changesets: session.changesets ?? [],
     shared: session.shared === true,
     ...(session.published === true ? { published: true } : {}),
+    ...(versionsOf(session.versions) ?? {}),
     expiresAt: session.expiresAt ?? null,
     adminOrigin: normalizeOrigin(session.adminOrigin),
   };
+}
+
+function versionsOf(value: unknown): { versions: PreviewVersions } | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { changeset, side } = value as Record<string, unknown>;
+  return typeof changeset === "string" && (side === "before" || side === "after") ? { versions: { changeset, side } } : null;
 }
 
 function cookie(name: string, value: string, expiresAt: string | null, options: Pick<PreviewOptions, "secureCookie">, httpOnly = true): string {

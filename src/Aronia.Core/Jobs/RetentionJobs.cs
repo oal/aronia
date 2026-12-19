@@ -115,3 +115,27 @@ public sealed class RetentionJob(RetentionOptions options) : IJob
         return new JsonObject { ["draftEvents"] = events, ["webhookDeliveries"] = deliveries, ["jobRuns"] = runs, ["redirects"] = redirects };
     }
 }
+
+/// <summary>
+/// <c>previews.pruneOverlays</c>: removes stored version overlays (M24-B, ADR 0037) daily: one built for a model that is no longer
+/// the one read by that no live preview token names, and one no token was made for in <c>Aronia:Preview:OverlayRetention</c> (7 days).
+/// Not destructive: an overlay is derived from versions, which it never touches, and the next token builds it again; and it removes
+/// none a live token reads (a token lives at most a day, and one whose overlay was built for another model is refused already).
+/// </summary>
+public sealed class VersionOverlayPruneJob(IServiceProvider services, Schema.SchemaRegistry registry) : IJob
+{
+    public static JobDefinition Definition => new("previews.pruneOverlays", "45 3 * * *")
+    {
+        Description = "Remove stored version overlays (published changesets compared on their pages) no preview token needs any more.",
+    };
+
+    public async Task<JsonNode?> RunAsync(JobContext context, CancellationToken cancellationToken)
+    {
+        var now = context.Clock.GetUtcNow();
+        var options = (Query.PreviewOptions?)services.GetService(typeof(Query.PreviewOptions)) ?? new Query.PreviewOptions();
+        await using var session = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+        var removed = await session.Content.PruneVersionOverlaysAsync(registry.View.ReadSchema.Hash, now - options.OverlayRetention, now, cancellationToken).ConfigureAwait(false);
+        await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return new JsonObject { ["overlays"] = removed };
+    }
+}

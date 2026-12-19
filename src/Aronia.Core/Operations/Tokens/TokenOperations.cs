@@ -6,6 +6,7 @@ using Aronia.Events;
 using Aronia.Json;
 using Aronia.Operations.Access;
 using Aronia.Problems;
+using Aronia.Query;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Tokens;
@@ -175,11 +176,12 @@ public sealed record RevokeToken : IOperation<TokenView>
 }
 
 [Operation("preview.createToken", Effect = Effect.Write, Scope = Scopes.ContentRead,
-    Summary = "Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), or what is published only (published: true), for one site, short-lived (default 1 hour, at most 24).")]
+    Summary = "Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), what is published only (published: true), or a published changeset's version overlay (versions: { changeset, side }), for one site, short-lived (default 1 hour, at most 24).")]
 [HttpEndpoint("POST", "preview-tokens", SuccessStatus = 201)]
 [OperationExample("Preview a changeset over the shared drafts", """{ "site": "main", "changesets": ["0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"], "shared": true }""")]
 [OperationExample("Preview what is published only (a changeset's before side)", """{ "site": "main", "published": true }""")]
-[OperationReasons(NotFoundReason.Changeset, NotFoundReason.Site, ConflictReason.ChangesetNotOpen, RefusedReason.MissingPermission)]
+[OperationExample("Preview a published changeset as it was before it published", """{ "site": "main", "versions": { "changeset": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "side": "before" } }""")]
+[OperationReasons(NotFoundReason.Changeset, NotFoundReason.Site, ConflictReason.ChangesetNotOpen, ConflictReason.ChangesetNotPublished, RefusedReason.MissingPermission, UsageReason.BadInput)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreatePreviewToken : IOperation<CreatedToken>
 {
@@ -197,7 +199,24 @@ public sealed record CreatePreviewToken : IOperation<CreatedToken>
     /// </summary>
     public bool? Published { get; init; }
 
+    /// <summary>
+    /// Preview a published changeset as a version overlay (M24-B, ADR 0037): what is published now, except the changeset's entries
+    /// at the versions of one side. Making the token builds the overlay and stores it. Excludes <see cref="Published"/>,
+    /// <see cref="Changesets"/> and <see cref="Shared"/>.
+    /// </summary>
+    public PreviewVersions? Versions { get; init; }
+
     public DateTimeOffset? ExpiresAt { get; init; }
+}
+
+/// <summary>A published changeset and the side of it a preview token reads: <c>after</c> (the versions it published) or <c>before</c> (the versions those replaced).</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PreviewVersions
+{
+    public required Guid Changeset { get; init; }
+
+    /// <summary><c>before</c> or <c>after</c>.</summary>
+    public required string Side { get; init; }
 }
 
 internal static class TokenSecrets
@@ -393,6 +412,38 @@ internal sealed class CreatePreviewTokenHandler : IOperationHandler<CreatePrevie
                 "Leave out changesets and shared with published: true.",
                 [new ProblemError(op.Shared ? "/shared" : "/changesets", "badInput", "published excludes a stack")]);
         }
+        if (op.Versions is { } versions)
+        {
+            if (published || op.Shared || (op.Changesets ?? []).Count > 0)
+            {
+                throw Fail.Usage(UsageReason.BadInput, "A preview token reads a version overlay (versions) on its own: not with published, changesets or shared.",
+                    "Leave out published, changesets and shared with versions.",
+                    [new ProblemError(published ? "/published" : op.Shared ? "/shared" : "/changesets", "badInput", "versions excludes the other forms")]);
+            }
+            if (versions.Side is not (VersionPin.Before or VersionPin.After))
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"A version overlay's side is before or after, not '{versions.Side}'.", "Send side: before or side: after.",
+                    [new ProblemError("/versions/side", "badInput", versions.Side)]);
+            }
+            var changeset = await Changesets.ChangesetRules.GetAsync(ctx, versions.Changeset, ct).ConfigureAwait(false);
+            if (changeset.State != Changesets.ChangesetStates.Published)
+            {
+                throw Fail.Conflict(ConflictReason.ChangesetNotPublished, $"The changeset '{versions.Changeset}' is {changeset.State}: only a published changeset has versions to compare.",
+                    "Preview an open changeset with changesets (its after side) and published: true (its before side).");
+            }
+            // Its lock, shared, before anything is written (ADR 0022's order): the overlay's rows go with the changeset.
+            await ctx.Content.LockChangesetAsync(changeset.Id, exclusive: false, ct).ConfigureAwait(false);
+            var overlay = await Entries.VersionOverlayBuilder.BuildAsync(ctx, changeset, versions.Side, ctx.Schema.FindSite(op.Site)!, ct).ConfigureAwait(false);
+            return await IssueAsync(op, ctx, new JsonObject
+            {
+                ["changesets"] = new JsonArray(),
+                ["shared"] = false,
+                ["versions"] = new JsonObject
+                {
+                    ["changeset"] = changeset.Id.ToString(), ["side"] = versions.Side, ["overlay"] = overlay.LayerId.ToString(), ["schemaHash"] = overlay.SchemaHash,
+                },
+            }, ct).ConfigureAwait(false);
+        }
         if (!published && !op.Shared && (op.Changesets ?? []).Count == 0)
         {
             throw Fail.Usage(UsageReason.BadInput, "A preview token names a stack: changesets, the shared drafts (shared: true), or both; or published: true for what is published only.", "Send shared: true to preview the shared drafts.",
@@ -410,6 +461,20 @@ internal sealed class CreatePreviewTokenHandler : IOperationHandler<CreatePrevie
                 throw Fail.Conflict(ConflictReason.ChangesetNotOpen, $"The changeset '{id}' is {changeset.State}: it has nothing left to preview.", "Preview open, in-review, approved or scheduled changesets.");
             }
         }
+        var details = new JsonObject
+        {
+            ["changesets"] = new JsonArray([.. (op.Changesets ?? []).Select(c => (JsonNode)c.ToString())]),
+            ["shared"] = op.Shared,
+        };
+        if (published)
+        {
+            details["published"] = true;
+        }
+        return await IssueAsync(op, ctx, details, ct).ConfigureAwait(false);
+    }
+
+    private static async ValueTask<CreatedToken> IssueAsync(CreatePreviewToken op, OperationContext ctx, JsonObject details, CancellationToken ct)
+    {
         var expires = op.ExpiresAt ?? ctx.Now.AddHours(1);
         if (expires <= ctx.Now || expires > ctx.Now.AddHours(24))
         {
@@ -426,15 +491,6 @@ internal sealed class CreatePreviewTokenHandler : IOperationHandler<CreatePrevie
             expires = expires < cap ? expires : cap;
         }
         var secret = TokenSecrets.New(TokenKinds.Preview);
-        var details = new JsonObject
-        {
-            ["changesets"] = new JsonArray([.. (op.Changesets ?? []).Select(c => (JsonNode)c.ToString())]),
-            ["shared"] = op.Shared,
-        };
-        if (published)
-        {
-            details["published"] = true;
-        }
         if (ctx.Actor.TokenId is { } parent)
         {
             // Revoking the token that created it revokes the preview token too, and so does revoking the connection

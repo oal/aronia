@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Aronia.Media;
 using Aronia.Operations.Tokens;
 using Aronia.Problems;
@@ -145,6 +146,13 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
                 // What is published now, read as a preview (M24): the published source itself, not a stack with no layers,
                 // which reads the same but costs a stack's statement (docs/plans/m24-compare.md).
                 return new QueryAccess(Reader.Preview, ReadSource.Published, Personal: true) { Preview = true, PreviewToken = grant };
+            }
+            if (token.Details["versions"] is JsonObject versions)
+            {
+                // A published changeset's version overlay (M24-B, ADR 0037): no layers, the stored overlay the token was made with.
+                var pin = new VersionPin(Guid.Parse((string)versions["changeset"]!), (string)versions["side"]!, Guid.Parse((string)versions["overlay"]!),
+                    (string)versions["schemaHash"]!);
+                return new QueryAccess(Reader.Preview, new StackSource([]) { Versions = pin }, Personal: true) { Preview = true, PreviewToken = grant };
             }
             var layers = new List<Guid>();
             if ((bool?)token.Details["shared"] == true)

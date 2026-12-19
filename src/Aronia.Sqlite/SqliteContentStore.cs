@@ -866,6 +866,54 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public async ValueTask<IReadOnlyList<RouteRow>> GetCanonicalRoutesAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync($"{RouteSelect} WHERE r.entry_id = $1 AND r.kind = 'canonical' ORDER BY r.site_id, r.locale", MapRoute, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<RouteRow>> GetRouteHistoryAsync(Guid entryId, CancellationToken ct) =>
+        await ListAsync($"{RouteSelect} WHERE r.entry_id = $1 AND r.kind = 'redirect' ORDER BY r.created_at DESC, r.site_id, r.locale, r.path",
+            MapRoute, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+
+    public async ValueTask SaveVersionOverlayAsync(VersionOverlayRow overlay, IReadOnlyList<StoredOverlayDocument> documents, IReadOnlyList<Aronia.Query.OverlayRoute> routes,
+        CancellationToken ct)
+    {
+        await ExecuteAsync(
+            """
+            INSERT INTO version_overlays (layer_id, changeset_id, side, site_id, schema_hash, built_at, last_used_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+            ON CONFLICT (layer_id) DO UPDATE SET built_at = EXCLUDED.built_at, last_used_at = EXCLUDED.last_used_at
+            """, ct, Sql.Uuid(overlay.LayerId), Sql.Uuid(overlay.ChangesetId), Sql.Text(overlay.Side), Sql.Text(overlay.SiteId), Sql.Text(overlay.SchemaHash),
+            Sql.Time(overlay.BuiltAt), Sql.Time(overlay.LastUsedAt)).ConfigureAwait(false);
+        await ExecuteAsync("DELETE FROM overlay_documents WHERE layer_id = $1", ct, Sql.Uuid(overlay.LayerId)).ConfigureAwait(false);
+        await ExecuteAsync("DELETE FROM overlay_routes WHERE layer_id = $1", ct, Sql.Uuid(overlay.LayerId)).ConfigureAwait(false);
+        foreach (var (d, key) in documents)
+        {
+            await ExecuteAsync(
+                """
+                INSERT INTO overlay_documents (layer_id, site_id, entry_id, locale, tombstone, type, visibility, doc, published_at, sort_key)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                """, ct, Sql.Uuid(overlay.LayerId), Sql.Text(d.SiteId), Sql.Uuid(d.EntryId), Sql.Text(d.Locale), Sql.Bool(d.Tombstone), Sql.Text(d.Type),
+                Sql.Text(d.Visibility), Sql.Jsonb(d.DocumentJson), Sql.Time(d.PublishedAt), Sql.Text(key)).ConfigureAwait(false);
+        }
+        foreach (var r in routes)
+        {
+            await ExecuteAsync(
+                """
+                INSERT INTO overlay_routes (layer_id, site_id, locale, entry_id, path, anchor_key, anchor_entry_id, anchor_path) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                """, ct, Sql.Uuid(overlay.LayerId), Sql.Text(r.SiteId), Sql.Text(r.Locale), Sql.Uuid(r.EntryId), Sql.Text(r.Path), Sql.Text(r.AnchorKey),
+                Sql.Uuid(r.AnchorEntryId), Sql.Text(r.AnchorPath)).ConfigureAwait(false);
+        }
+    }
+
+    public ValueTask<VersionOverlayRow?> GetVersionOverlayAsync(Guid layerId, CancellationToken ct) =>
+        SingleAsync("SELECT layer_id, changeset_id, side, site_id, schema_hash, built_at, last_used_at FROM version_overlays WHERE layer_id = $1",
+            r => new VersionOverlayRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetTime(5), r.GetTime(6)), ct, Sql.Uuid(layerId));
+
+    public ValueTask<int> PruneVersionOverlaysAsync(string appliedHash, DateTimeOffset usedBefore, DateTimeOffset now, CancellationToken ct) =>
+        ExecuteAsync(
+            """
+            DELETE FROM version_overlays AS v
+            WHERE v.last_used_at < $2
+               OR (v.schema_hash <> $1 AND NOT EXISTS (
+                   SELECT 1 FROM api_tokens t WHERE t.kind = 'preview' AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > $3)
+                   AND t.details -> 'versions' ->> 'overlay' = v.layer_id))
+            """, ct, Sql.Text(appliedHash), Sql.Time(usedBefore), Sql.Time(now));
+
     public async ValueTask<IReadOnlyList<RouteRow>> GetEntryRoutesAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync($"{RouteSelect} WHERE r.entry_id = $1 AND r.kind IN ('canonical', 'fallback') ORDER BY r.site_id, r.locale, r.kind",
             MapRoute, ct, Sql.Uuid(entryId)).ConfigureAwait(false);

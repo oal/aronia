@@ -834,7 +834,7 @@
     "/preview": {
       "get": {
         "operationId": "preview",
-        "summary": "The preview handshake's check: send a preview token (Authorization: Bearer arp_…) and get its site, the changesets of its stack, whether shared drafts are under them, when it expires, and the origin the host serves its admin at (null without one); private, no-store.",
+        "summary": "The preview handshake's check: send a preview token (Authorization: Bearer arp_…) and get its site, the changesets of its stack, whether shared drafts are under them, whether it reads what is published only or a published changeset's version overlay (versions: changeset and side), when it expires, and the origin the host serves its admin at (null without one); private, no-store.",
         "parameters": [],
         "responses": {
           "200": {
@@ -2804,6 +2804,32 @@
           "published": {
             "type": "boolean"
           },
+          "versions": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "changeset": {
+                    "type": "string"
+                  },
+                  "side": {
+                    "enum": [
+                      "before",
+                      "after"
+                    ]
+                  }
+                },
+                "required": [
+                  "changeset",
+                  "side"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A published changeset's version overlay the token reads (M24-B), or null."
+          },
           "expiresAt": {
             "type": [
               "string",
@@ -2823,6 +2849,7 @@
           "changesets",
           "shared",
           "published",
+          "versions",
           "expiresAt",
           "adminOrigin"
         ]
@@ -2918,6 +2945,7 @@
               "budgetSpent",
               "changeset",
               "changesetNotOpen",
+              "changesetNotPublished",
               "client",
               "component",
               "concurrentChange",
@@ -2986,6 +3014,7 @@
               "parentNotLive",
               "passkey",
               "personRequired",
+              "previewOutdated",
               "queryTimeout",
               "readOnlyField",
               "redirectLoop",
@@ -3687,6 +3716,18 @@
             "reason": "handlerNotBlocked",
             "description": "The event handler isn't waiting on a failing event, so there is nothing to skip.",
             "hint": "See handlers.list for where it is; parked events are replayed with handlers.replay."
+          },
+          {
+            "code": "conflict",
+            "reason": "changesetNotPublished",
+            "description": "The changeset isn't published, so it has no versions a version overlay could read.",
+            "hint": "Preview an open changeset with changesets (and shared), or name a published one."
+          },
+          {
+            "code": "conflict",
+            "reason": "previewOutdated",
+            "description": "The preview token reads a version overlay built for a model that is no longer applied.",
+            "hint": "Make a new preview token with the same versions: it builds the overlay again for the applied model."
           },
           {
             "code": "conflict",

@@ -104,7 +104,8 @@ internal static class QueryEndpoints
     /// <summary>
     /// The preview handshake's check (docs/spec/07-frontend.md#preview): a framework adapter's preview route sends the
     /// token from the link's fragment here before it sets its cookie, and gets what the token shows (its site, the
-    /// changesets of its stack, whether shared drafts are under them, whether it reads what is published only), when it expires, and the origin the host serves
+    /// changesets of its stack, whether shared drafts are under them, whether it reads what is published only, or a published changeset's
+    /// version overlay), when it expires, and the origin the host serves
     /// its admin at (<see cref="IPreviewAdminOrigin"/>; the adapter keeps a link's admin origin only when it is this one);
     /// an unknown, expired or revoked token, or one that isn't a preview token, is refused like on every Query endpoint.
     /// </summary>
@@ -126,6 +127,10 @@ internal static class QueryEndpoints
         ["shared"] = (bool?)row.Details["shared"] == true,
         // What is published only (M24): an adapter that doesn't know it previews the same pages, since reads go by the token.
         ["published"] = (bool?)row.Details["published"] == true,
+        // A published changeset's version overlay (M24-B): its changeset and side; null for every other token.
+        ["versions"] = row.Details["versions"] is JsonObject versions
+            ? new JsonObject { ["changeset"] = versions["changeset"]?.DeepClone(), ["side"] = versions["side"]?.DeepClone() }
+            : null,
         ["expiresAt"] = row.ExpiresAt is { } expires ? Aronia.Serialization.FieldJson.FormatInstant(expires) : null,
         ["adminOrigin"] = adminOrigin,
     };
@@ -917,7 +922,7 @@ internal static class QueryApi
         },
         new("media.policy", "media/policy", "The transform policy: what an asset URL may ask for without a signature (widths, formats, dpr, presets; never enlarged), and what a signed one may add.", [], "MediaPolicy",
             QueryEndpoints.MediaPolicyAsync),
-        new("preview", "preview", "The preview handshake's check: send a preview token (Authorization: Bearer arp_…) and get its site, the changesets of its stack, whether shared drafts are under them, when it expires, and the origin the host serves its admin at (null without one); private, no-store.",
+        new("preview", "preview", "The preview handshake's check: send a preview token (Authorization: Bearer arp_…) and get its site, the changesets of its stack, whether shared drafts are under them, whether it reads what is published only or a published changeset's version overlay (versions: changeset and side), when it expires, and the origin the host serves its admin at (null without one); private, no-store.",
             [], "PreviewSession", QueryEndpoints.PreviewSessionAsync)
         {
             ResultDescription = "The token's preview session (Cache-Control: private, no-store).",

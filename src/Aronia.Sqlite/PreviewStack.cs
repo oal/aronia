@@ -25,8 +25,12 @@ internal static class PreviewStack
                 WHERE x.entry_id = {row}.entry_id AND x.site_id = {row}.site_id AND x.locale = {row}.locale AND x.kind = 'canonical'{more})
         """;
 
-    /// <summary>That no layer has a row of a published document's key (<c>d</c>), and so neither has the overlay.</summary>
-    public static string Untouched { get; } = "NOT " + AnyLayer("draft_documents", "d");
+    /// <summary>
+    /// That no layer has a row of a published document's key (<c>d</c>), nor the overlay: a merged overlay's keys are drafted
+    /// keys, but a version overlay's (ADR 0037) replace published rows.
+    /// </summary>
+    public static string Untouched { get; } = "NOT " + AnyLayer("draft_documents", "d")
+        + " AND NOT EXISTS (SELECT 1 FROM temp.stack_overlay_documents o WHERE o.entry_id = d.entry_id AND o.locale = d.locale AND o.site_id IS d.site_id)";
 
     /// <summary>That no layer touches a published canonical route (<c>r</c>).</summary>
     public static string UntouchedRoute { get; } = $"""
@@ -106,6 +110,15 @@ internal static class PreviewStack
         {
             // A layer named twice counts where it is highest.
             db.Execute("INSERT OR REPLACE INTO temp.stack_layers (id, n) VALUES ($1, $2)", Sql.Uuid(stack.Layers[i]), Sql.Int(i + 1));
+        }
+        if (stack.Overlay?.Stored is { } stored)
+        {
+            // A stored version overlay (ADR 0037): its rows are copied inside the database, one statement each, so the statements
+            // read it as they read a merged overlay; nothing crosses into .NET.
+            db.Execute($"INSERT INTO temp.stack_overlay_documents ({Columns}, tombstone, priority) SELECT {Columns}, tombstone, 1 FROM main.overlay_documents WHERE layer_id = $1",
+                Sql.Uuid(stored));
+            db.Execute("INSERT INTO temp.stack_overlay_routes SELECT site_id, locale, path, entry_id, anchor_key, anchor_entry_id, anchor_path FROM main.overlay_routes WHERE layer_id = $1",
+                Sql.Uuid(stored));
         }
         foreach (var d in stack.Overlay?.Documents ?? [])
         {
@@ -205,6 +218,21 @@ internal sealed class StackTree
     public StackTree(SqliteDb db, TreeQuery query)
     {
         var types = Sql.TextArray(query.TreeTypes);
+        if (query.Source is StackSource { Overlay.Stored: { } stored })
+        {
+            // A version overlay (ADR 0037): its pages at the places stored with them, under the parent their document names.
+            var keyed = db.List(
+                """
+                SELECT o.entry_id, o.doc -> 'sys' ->> 'parent', o.visibility, o.sort_key FROM main.overlay_documents o
+                WHERE o.layer_id = $1 AND o.site_id = $2 AND o.locale = $3 AND NOT o.tombstone AND o.type IN (SELECT value FROM json_each($4))
+                """, r => new Row(r.GetGuid(0), r.GetUuid(1), r.GetText(3) ?? "~" + r.GetGuid(0), r.GetString(2)),
+                Sql.Uuid(stored), Sql.Text(query.SiteId), Sql.Text(query.Locale), types);
+            _rows = keyed.ToDictionary(r => r.Id);
+            _children = keyed.OrderBy(r => r.Key, StringComparer.Ordinal).ThenBy(r => Sql.Id(r.Id), StringComparer.Ordinal).ToLookup(r => (r.Parent is null, r.Parent ?? Guid.Empty));
+            _overridden = db.List("SELECT DISTINCT o.entry_id FROM main.overlay_documents o WHERE o.layer_id = $1 AND o.site_id = $2 AND o.locale = $3 ORDER BY 1",
+                r => r.GetString(0), Sql.Uuid(stored), Sql.Text(query.SiteId), Sql.Text(query.Locale));
+            return;
+        }
         var pages = LayerPages(db, query);
         var touched = pages.Select(p => p.Entry).ToHashSet();
         var published = new Dictionary<Guid, (Guid? Parent, string Key)>();

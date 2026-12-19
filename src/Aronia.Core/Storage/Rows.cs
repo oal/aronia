@@ -624,3 +624,13 @@ public sealed record LeaseRow(
 
 /// <summary>A lease's holder as a takeover keeps it (<see cref="LeaseRow.TakenOverFrom"/>): the actor, and whether it held the lease as an agent.</summary>
 public sealed record LeaseHolder(Operations.ActorRef Actor, bool Agent);
+
+/// <summary>
+/// A stored version overlay (M24-B, ADR 0037): a published changeset's entries at the versions of one side, for one site and the
+/// schema hash its documents were projected with, under the layer id derived from those four; when it was built and when a
+/// preview token was last made for it.
+/// </summary>
+public sealed record VersionOverlayRow(Guid LayerId, Guid ChangesetId, string Side, string SiteId, string SchemaHash, DateTimeOffset BuiltAt, DateTimeOffset LastUsedAt);
+
+/// <summary>A version overlay's document, and for a tree page the sort key of its place.</summary>
+public sealed record StoredOverlayDocument(Query.OverlayDocument Document, string? SortKey);

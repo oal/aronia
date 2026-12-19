@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:01e490264ade7a9f8313c8c690aeaba0283f06289ea65b0bfdd0a45d2edf6fc4"
+    "x-aronia-catalog-hash": "sha256:4a36c7a560c00f694c59628fddb61040078be3ba4f87a85f7e719d746f1583b2"
   },
   "servers": [
     {
@@ -760,6 +760,104 @@
           "refused/authorCannotApprove",
           "validation/requiredMissing",
           "validation/breaksScheduled"
+        ]
+      }
+    },
+    "/changesets/{changeset}/compare": {
+      "get": {
+        "operationId": "changesets.compare",
+        "summary": "What a changeset changes on its pages, before and after, a page of entries at a time in entry id order (M24): each entry's kind (changed, created, deleted, unpublished, moved), its parts' before, after and current version ids (a published changeset) or draft revisions (an open one), whether a part was published again since (changedAgain), whether a replaced version is missing (beforeMissing), and its own pages (today's path and tree key, and the path it had before). Both sides show today's visibility (visibility: current). An abandoned changeset has nothing to compare.",
+        "tags": [
+          "changesets"
+        ],
+        "parameters": [
+          {
+            "name": "changeset",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 500
+            },
+            "explode": false
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "explode": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangesetsCompareResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "content:read",
+        "x-aronia-permissions": [
+          "content.read"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-reasons": [
+          "not_found/changeset",
+          "conflict/changesetNotOpen",
+          "usage/badCursor"
+        ],
+        "x-aronia-examples": [
+          {
+            "summary": "Compare a changeset on its pages",
+            "value": {
+              "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+            }
+          },
+          {
+            "summary": "The next page",
+            "value": {
+              "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+              "limit": 200,
+              "cursor": "AQGV87AaK3w9jk9aa3yNngEBlfOiWxx9Lo86S1xtfo-QXCF5DA"
+            }
+          }
         ]
       }
     },
@@ -7494,7 +7592,7 @@
     "/preview-tokens": {
       "post": {
         "operationId": "preview.createToken",
-        "summary": "Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), or what is published only (published: true), for one site, short-lived (default 1 hour, at most 24).",
+        "summary": "Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), what is published only (published: true), or a published changeset's version overlay (versions: { changeset, side }), for one site, short-lived (default 1 hour, at most 24).",
         "tags": [
           "preview"
         ],
@@ -7551,6 +7649,16 @@
                     "site": "main",
                     "published": true
                   }
+                },
+                "example3": {
+                  "summary": "Preview a published changeset as it was before it published",
+                  "value": {
+                    "site": "main",
+                    "versions": {
+                      "changeset": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                      "side": "before"
+                    }
+                  }
                 }
               }
             }
@@ -7591,7 +7699,9 @@
           "not_found/changeset",
           "not_found/site",
           "conflict/changesetNotOpen",
-          "refused/missingPermission"
+          "conflict/changesetNotPublished",
+          "refused/missingPermission",
+          "usage/badInput"
         ]
       }
     },
@@ -13400,6 +13510,239 @@
         "additionalProperties": false,
         "required": [
           "contentHash"
+        ]
+      },
+      "ChangesetsCompareInput": {
+        "type": "object",
+        "properties": {
+          "changeset": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 500
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "changeset"
+        ],
+        "additionalProperties": false
+      },
+      "ChangesetsCompareResult": {
+        "type": "object",
+        "properties": {
+          "changeset": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "parts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "locale": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "before": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "uuid"
+                      },
+                      "after": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "uuid"
+                      },
+                      "current": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "locale",
+                      "before",
+                      "after",
+                      "current"
+                    ]
+                  }
+                },
+                "pages": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "site": {
+                        "type": "string"
+                      },
+                      "locale": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "key": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "previousPath": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "site",
+                      "locale",
+                      "path",
+                      "key",
+                      "previousPath"
+                    ]
+                  }
+                },
+                "changedAgain": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "by": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "user",
+                            "service",
+                            "system"
+                          ]
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "client": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "origin": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id",
+                        "client"
+                      ]
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "by",
+                    "at"
+                  ]
+                },
+                "beforeMissing": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "entry",
+                "type",
+                "title",
+                "kind",
+                "parts",
+                "pages"
+              ]
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "changeset",
+          "state",
+          "entries",
+          "total"
         ]
       },
       "ChangesetsCreateInput": {
@@ -37858,6 +38201,26 @@
               "null"
             ]
           },
+          "versions": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "changeset": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "side": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "changeset",
+              "side"
+            ],
+            "additionalProperties": false
+          },
           "expiresAt": {
             "type": [
               "string",
@@ -44708,6 +45071,7 @@
               "budgetSpent",
               "changeset",
               "changesetNotOpen",
+              "changesetNotPublished",
               "client",
               "component",
               "concurrentChange",
@@ -44776,6 +45140,7 @@
               "parentNotLive",
               "passkey",
               "personRequired",
+              "previewOutdated",
               "queryTimeout",
               "readOnlyField",
               "redirectLoop",
@@ -45477,6 +45842,18 @@
             "reason": "handlerNotBlocked",
             "description": "The event handler isn't waiting on a failing event, so there is nothing to skip.",
             "hint": "See handlers.list for where it is; parked events are replayed with handlers.replay."
+          },
+          {
+            "code": "conflict",
+            "reason": "changesetNotPublished",
+            "description": "The changeset isn't published, so it has no versions a version overlay could read.",
+            "hint": "Preview an open changeset with changesets (and shared), or name a published one."
+          },
+          {
+            "code": "conflict",
+            "reason": "previewOutdated",
+            "description": "The preview token reads a version overlay built for a model that is no longer applied.",
+            "hint": "Make a new preview token with the same versions: it builds the overlay again for the applied model."
           },
           {
             "code": "conflict",

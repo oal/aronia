@@ -79,7 +79,8 @@ internal sealed partial class PostgresContentStore
         await using var count = await CommandAsync(ct, "SELECT count(*) FROM entries");
         var entries = (long)(await count.ExecuteScalarAsync(ct).ConfigureAwait(false) ?? 0L);
         await WriteAsync("""
-            TRUNCATE draft_leases, reference_index, search_documents, draft_search_documents, draft_routes, draft_documents, changeset_reviews, changeset_authors, changes, published_documents, routes, placements, draft_places,
+            TRUNCATE draft_leases, reference_index, search_documents, draft_search_documents, draft_routes, draft_documents, overlay_documents, overlay_routes, version_overlays,
+                changeset_reviews, changeset_authors, changes, published_documents, routes, placements, draft_places,
                 drafts, versions, parts, entries, entry_find_keys, changesets, events, runs, content_migrations, idempotency_keys, consumers, handler_failures
             """, ct).ConfigureAwait(false);
         _findKeysTouched.Clear();
@@ -663,6 +664,66 @@ internal sealed partial class PostgresContentStore
     public async ValueTask<IReadOnlyList<RouteRow>> GetEntryRoutesAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync($"{RouteSelect} WHERE r.entry_id = $1 AND r.kind IN ('canonical', 'fallback') ORDER BY r.site_id, r.locale, r.kind",
             MapRoute, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<RouteRow>> GetRouteHistoryAsync(Guid entryId, CancellationToken ct) =>
+        await ListAsync($"{RouteSelect} WHERE r.entry_id = $1 AND r.kind = 'redirect' ORDER BY r.created_at DESC, r.site_id, r.locale, r.path",
+            MapRoute, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+
+    public async ValueTask SaveVersionOverlayAsync(VersionOverlayRow overlay, IReadOnlyList<StoredOverlayDocument> documents, IReadOnlyList<Aronia.Query.OverlayRoute> routes,
+        CancellationToken ct)
+    {
+        // The row first: a second build of the same overlay waits on it until the first commits, then replaces its rows.
+        await ExecuteAsync(
+            """
+            INSERT INTO version_overlays (layer_id, changeset_id, side, site_id, schema_hash, built_at, last_used_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+            ON CONFLICT (layer_id) DO UPDATE SET built_at = EXCLUDED.built_at, last_used_at = EXCLUDED.last_used_at
+            """, ct, Sql.Uuid(overlay.LayerId), Sql.Uuid(overlay.ChangesetId), Sql.Text(overlay.Side), Sql.Text(overlay.SiteId), Sql.Text(overlay.SchemaHash),
+            Sql.Time(overlay.BuiltAt), Sql.Time(overlay.LastUsedAt)).ConfigureAwait(false);
+        await ExecuteAsync("DELETE FROM overlay_documents WHERE layer_id = $1", ct, Sql.Uuid(overlay.LayerId)).ConfigureAwait(false);
+        await ExecuteAsync("DELETE FROM overlay_routes WHERE layer_id = $1", ct, Sql.Uuid(overlay.LayerId)).ConfigureAwait(false);
+        if (documents.Count > 0)
+        {
+            await ExecuteAsync(
+                """
+                INSERT INTO overlay_documents (layer_id, site_id, entry_id, locale, tombstone, type, visibility, doc, published_at, sort_key)
+                SELECT $1, d.site_id, d.entry_id, d.locale, d.tombstone, d.type, d.visibility, d.doc::jsonb, d.published_at::timestamptz, d.sort_key
+                FROM unnest($2::text[], $3::uuid[], $4::text[], $5::boolean[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[])
+                     AS d(site_id, entry_id, locale, tombstone, type, visibility, doc, published_at, sort_key)
+                """, ct, Sql.Uuid(overlay.LayerId),
+                Sql.NullableTextArray(documents.Select(d => d.Document.SiteId)), Sql.UuidArray(documents.Select(d => d.Document.EntryId)),
+                Sql.TextArray(documents.Select(d => d.Document.Locale)), Sql.BoolArray(documents.Select(d => d.Document.Tombstone)),
+                Sql.TextArray(documents.Select(d => d.Document.Type)), Sql.TextArray(documents.Select(d => d.Document.Visibility)),
+                Sql.TextArray(documents.Select(d => d.Document.DocumentJson)),
+                Sql.NullableTextArray(documents.Select(d => d.Document.PublishedAt?.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture))),
+                Sql.NullableTextArray(documents.Select(d => d.SortKey))).ConfigureAwait(false);
+        }
+        if (routes.Count > 0)
+        {
+            await ExecuteAsync(
+                """
+                INSERT INTO overlay_routes (layer_id, site_id, locale, entry_id, path, anchor_key, anchor_entry_id, anchor_path)
+                SELECT $1, r.* FROM unnest($2::text[], $3::text[], $4::uuid[], $5::text[], $6::text[], $7::uuid[], $8::text[])
+                     AS r(site_id, locale, entry_id, path, anchor_key, anchor_entry_id, anchor_path)
+                """, ct, Sql.Uuid(overlay.LayerId),
+                Sql.TextArray(routes.Select(r => r.SiteId)), Sql.TextArray(routes.Select(r => r.Locale)), Sql.UuidArray(routes.Select(r => r.EntryId)),
+                Sql.NullableTextArray(routes.Select(r => r.Path)), Sql.NullableTextArray(routes.Select(r => r.AnchorKey)),
+                Sql.NullableUuidArray(routes.Select(r => r.AnchorEntryId)), Sql.NullableTextArray(routes.Select(r => r.AnchorPath))).ConfigureAwait(false);
+        }
+    }
+
+    public ValueTask<VersionOverlayRow?> GetVersionOverlayAsync(Guid layerId, CancellationToken ct) =>
+        SingleAsync("SELECT layer_id, changeset_id, side, site_id, schema_hash, built_at, last_used_at FROM version_overlays WHERE layer_id = $1",
+            r => new VersionOverlayRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetTime(5), r.GetTime(6)), ct, Sql.Uuid(layerId));
+
+    public ValueTask<int> PruneVersionOverlaysAsync(string appliedHash, DateTimeOffset usedBefore, DateTimeOffset now, CancellationToken ct) =>
+        ExecuteAsync(
+            """
+            DELETE FROM version_overlays v
+            WHERE v.last_used_at < $2
+               OR (v.schema_hash <> $1 AND NOT EXISTS (
+                   SELECT 1 FROM api_tokens t WHERE t.kind = 'preview' AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > $3)
+                   AND t.details -> 'versions' ->> 'overlay' = v.layer_id::text))
+            """, ct, Sql.Text(appliedHash), Sql.Time(usedBefore), Sql.Time(now));
 
     public ValueTask<RouteRow?> GetCanonicalRouteAsync(string siteId, string locale, Guid entryId, CancellationToken ct) =>
         SingleAsync($"{RouteSelect} WHERE r.site_id = $1 AND r.locale = $2 AND r.entry_id = $3 AND r.kind = 'canonical'",

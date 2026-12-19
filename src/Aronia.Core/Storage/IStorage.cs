@@ -525,6 +525,25 @@ public interface IContentStore
     /// <summary>An entry's canonical and fallback routes.</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetEntryRoutesAsync(Guid entryId, CancellationToken cancellationToken);
 
+    /// <summary>An entry's route history: the redirects its old paths left (full paths), newest first.</summary>
+    ValueTask<IReadOnlyList<RouteRow>> GetRouteHistoryAsync(Guid entryId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Writes a version overlay (M24-B, ADR 0037): its row, then its documents and routes in place of any it had. Its row is written
+    /// first, so a second build of the same overlay waits for the first to commit and then replaces what it wrote.
+    /// </summary>
+    ValueTask SaveVersionOverlayAsync(VersionOverlayRow overlay, IReadOnlyList<StoredOverlayDocument> documents, IReadOnlyList<Query.OverlayRoute> routes,
+        CancellationToken cancellationToken);
+
+    /// <summary>A version overlay's row, if it is stored.</summary>
+    ValueTask<VersionOverlayRow?> GetVersionOverlayAsync(Guid layerId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Removes the version overlays no preview token needs (ADR 0037): one built for a schema hash other than <paramref name="appliedHash"/>
+    /// that no live preview token names, and one no token was made for since <paramref name="usedBefore"/>. Returns how many it removed.
+    /// </summary>
+    ValueTask<int> PruneVersionOverlaysAsync(string appliedHash, DateTimeOffset usedBefore, DateTimeOffset now, CancellationToken cancellationToken);
+
     /// <summary>The canonical routes at a full path: a full-path route, or one below an anchor whose path prefixes it.</summary>
     ValueTask<IReadOnlyList<RouteRow>> FindRouteHoldersAsync(string siteId, string locale, string path, CancellationToken cancellationToken);
 

@@ -44,7 +44,7 @@ internal sealed class QuerySql
             (SELECT pd.site_id, pd.entry_id, pd.locale, pd.type, pd.visibility, pd.doc, pd.published_at, 0::bigint AS priority
              FROM published_documents pd
              WHERE NOT EXISTS (SELECT 1 FROM draft_documents x WHERE x.layer_id = ANY({Layers(stack)}) AND x.entry_id = pd.entry_id AND x.locale = pd.locale
-                               AND x.site_id IS NOT DISTINCT FROM pd.site_id)
+                               AND x.site_id IS NOT DISTINCT FROM pd.site_id){StoredAnti(stack)}
              UNION ALL
              SELECT top.site_id, top.entry_id, top.locale, top.type, top.visibility, top.doc, top.published_at, top.priority FROM (
                  SELECT DISTINCT ON (dd.site_id, dd.entry_id, dd.locale, dd.type) dd.site_id, dd.entry_id, dd.locale, dd.type, dd.visibility, dd.doc, dd.published_at,
@@ -57,12 +57,27 @@ internal sealed class QuerySql
     };
 
     /// <summary>
+    /// A stored version overlay (ADR 0037) replaces published rows, not drafted ones: the published branch leaves its keys out too
+    /// (through <c>overlay_documents_key</c>, as a layer's are left out through <c>draft_documents_key</c>).
+    /// </summary>
+    private static string StoredAnti(StackSource stack) => stack.Overlay?.Stored is { } layer
+        ? $"""
+
+                   AND NOT EXISTS (SELECT 1 FROM overlay_documents v WHERE v.layer_id = {Layer(layer)} AND v.entry_id = pd.entry_id AND v.locale = pd.locale
+                                   AND v.site_id IS NOT DISTINCT FROM pd.site_id)
+            """
+        : "";
+
+    /// <summary>A layer id as a literal.</summary>
+    public static string Layer(Guid layer) => "'" + layer.ToString("D", CultureInfo.InvariantCulture) + "'::uuid";
+
+    /// <summary>
     /// A stack's overlay documents (ADR 0013): they replace the layers' rows of their keys (keys every layer branch
     /// already excludes from the published branch, since the overlay only merges drafted keys).
     /// </summary>
     private static string OverlaidDocuments(StackSource stack)
     {
-        if (stack.Overlay is not { Documents.Count: > 0 } overlay)
+        if (stack.Overlay is not { HasDocuments: true } overlay)
         {
             return "";
         }
@@ -79,8 +94,9 @@ internal sealed class QuerySql
     /// The overlay's documents as a relation <c>o</c>. They travel inside the statement as base64 JSON (no quotes, no
     /// <c>$n</c>), so the relation can sit in any statement whatever its parameters, and content can't break out of it.
     /// </summary>
-    public static string OverlayDocuments(StackOverlay overlay) =>
-        $"jsonb_to_recordset({Json(overlay.Documents, (w, d) =>
+    public static string OverlayDocuments(StackOverlay overlay) => overlay.Stored is { } stored
+        ? $"(SELECT s.site_id, s.entry_id, s.locale, s.type, s.visibility, s.tombstone, s.doc, s.published_at, 1::bigint AS priority FROM overlay_documents s WHERE s.layer_id = {Layer(stored)}) AS o"
+        : $"jsonb_to_recordset({Json(overlay.Documents, (w, d) =>
         {
             w.WriteString("site_id", d.SiteId);
             w.WriteString("entry_id", d.EntryId);
@@ -98,8 +114,9 @@ internal sealed class QuerySql
         })}) AS o(site_id text, entry_id uuid, locale text, type text, visibility text, tombstone boolean, doc jsonb, published_at timestamptz, priority bigint)";
 
     /// <summary>The overlay's routes as a relation <c>o</c> (see <see cref="OverlayDocuments"/>).</summary>
-    public static string OverlayRoutes(StackOverlay overlay) =>
-        $"jsonb_to_recordset({Json(overlay.Routes, (w, r) =>
+    public static string OverlayRoutes(StackOverlay overlay) => overlay.Stored is { } stored
+        ? $"(SELECT s.site_id, s.locale, s.entry_id, s.path, s.anchor_key, s.anchor_entry_id, s.anchor_path FROM overlay_routes s WHERE s.layer_id = {Layer(stored)}) AS o"
+        : $"jsonb_to_recordset({Json(overlay.Routes, (w, r) =>
         {
             w.WriteString("site_id", r.SiteId);
             w.WriteString("locale", r.Locale);
