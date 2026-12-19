@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:899428160eaa4edabedbde055ebc703293b05c38cc66a131c72a9f3f0f56efef"
+    "x-aronia-catalog-hash": "sha256:01e490264ade7a9f8313c8c690aeaba0283f06289ea65b0bfdd0a45d2edf6fc4"
   },
   "servers": [
     {
@@ -7494,7 +7494,7 @@
     "/preview-tokens": {
       "post": {
         "operationId": "preview.createToken",
-        "summary": "Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), for one site, short-lived (default 1 hour, at most 24).",
+        "summary": "Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), or what is published only (published: true), for one site, short-lived (default 1 hour, at most 24).",
         "tags": [
           "preview"
         ],
@@ -7543,6 +7543,13 @@
                       "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"
                     ],
                     "shared": true
+                  }
+                },
+                "example2": {
+                  "summary": "Preview what is published only (a changeset's before side)",
+                  "value": {
+                    "site": "main",
+                    "published": true
                   }
                 }
               }
@@ -37844,6 +37851,12 @@
           },
           "shared": {
             "type": "boolean"
+          },
+          "published": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "expiresAt": {
             "type": [

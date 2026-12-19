@@ -175,9 +175,10 @@ public sealed record RevokeToken : IOperation<TokenView>
 }
 
 [Operation("preview.createToken", Effect = Effect.Write, Scope = Scopes.ContentRead,
-    Summary = "Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), for one site, short-lived (default 1 hour, at most 24).")]
+    Summary = "Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), or what is published only (published: true), for one site, short-lived (default 1 hour, at most 24).")]
 [HttpEndpoint("POST", "preview-tokens", SuccessStatus = 201)]
 [OperationExample("Preview a changeset over the shared drafts", """{ "site": "main", "changesets": ["0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"], "shared": true }""")]
+[OperationExample("Preview what is published only (a changeset's before side)", """{ "site": "main", "published": true }""")]
 [OperationReasons(NotFoundReason.Changeset, NotFoundReason.Site, ConflictReason.ChangesetNotOpen, RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreatePreviewToken : IOperation<CreatedToken>
@@ -189,6 +190,12 @@ public sealed record CreatePreviewToken : IOperation<CreatedToken>
 
     /// <summary>Include the shared drafts under the changesets.</summary>
     public bool Shared { get; init; }
+
+    /// <summary>
+    /// Preview what is published now, with no drafts (the before side of an open changeset, M24): read as a preview
+    /// (<c>private, no-store</c>, stega marks, every visibility). Excludes <see cref="Changesets"/> and <see cref="Shared"/>.
+    /// </summary>
+    public bool? Published { get; init; }
 
     public DateTimeOffset? ExpiresAt { get; init; }
 }
@@ -379,9 +386,16 @@ internal sealed class CreatePreviewTokenHandler : IOperationHandler<CreatePrevie
         {
             throw Fail.Refused(RefusedReason.MissingPermission, $"Previewing '{op.Site}' needs the permission 'content.read'.", "Ask for a role that reads content.");
         }
-        if (!op.Shared && (op.Changesets ?? []).Count == 0)
+        var published = op.Published == true;
+        if (published && (op.Shared || (op.Changesets ?? []).Count > 0))
         {
-            throw Fail.Usage(UsageReason.BadInput, "A preview token names a stack: changesets, the shared drafts (shared: true), or both.", "Send shared: true to preview the shared drafts.",
+            throw Fail.Usage(UsageReason.BadInput, "A preview token reads either what is published only (published: true) or a stack (changesets, shared), not both.",
+                "Leave out changesets and shared with published: true.",
+                [new ProblemError(op.Shared ? "/shared" : "/changesets", "badInput", "published excludes a stack")]);
+        }
+        if (!published && !op.Shared && (op.Changesets ?? []).Count == 0)
+        {
+            throw Fail.Usage(UsageReason.BadInput, "A preview token names a stack: changesets, the shared drafts (shared: true), or both; or published: true for what is published only.", "Send shared: true to preview the shared drafts.",
                 [new ProblemError("/changesets", "badInput", "empty stack")]);
         }
         if ((op.Changesets ?? []).Count > 10 || (op.Changesets ?? []).Distinct().Count() != (op.Changesets ?? []).Count)
@@ -417,6 +431,10 @@ internal sealed class CreatePreviewTokenHandler : IOperationHandler<CreatePrevie
             ["changesets"] = new JsonArray([.. (op.Changesets ?? []).Select(c => (JsonNode)c.ToString())]),
             ["shared"] = op.Shared,
         };
+        if (published)
+        {
+            details["published"] = true;
+        }
         if (ctx.Actor.TokenId is { } parent)
         {
             // Revoking the token that created it revokes the preview token too, and so does revoking the connection

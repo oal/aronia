@@ -149,7 +149,7 @@ Run any of them with `aronia op <name> --input '{…}'`; `aronia ops <name>` sho
 - `passkeys.list` (read): List your own passkeys (name, when added and last used, whether backed up), and how else you sign in (a password, identity providers).
 - `passkeys.register` (write): Finish registering a passkey for yourself: the browser's answer to passkeys.beginRegistration's options (used once), checked by WebAuthn, with an optional name. Needs: credential.
 - `plans.apply` (write): Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. A dry run is the real run, rolled back. Needs: plan.
-- `preview.createToken` (write): Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), for one site, short-lived (default 1 hour, at most 24). Needs: site.
+- `preview.createToken` (write): Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), or what is published only (published: true), for one site, short-lived (default 1 hour, at most 24). Needs: site.
 - `roles.list` (read): List the roles: the built-in ones (admin, editor, author, viewer) and those in Aronia:Access:Roles, with their permissions. Roles are defined in configuration; users.setRoles grants them.
 - `runs.cancel` (write): Ask a run to stop: it stops after the chunk it is applying, keeping what it wrote (a plan's changeset stays unpublished). Applying the plan again resumes it. Needs: run.
 - `runs.get` (read): Read a run: its state (queued, running, succeeded, failed, cancelled), progress, and result or problem. Poll it until it finishes. Needs: run.

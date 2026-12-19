@@ -5107,6 +5107,7 @@ export interface PreviewCreateTokenInput {
   site: string;
   changesets?: string[] | null;
   shared?: boolean;
+  published?: boolean | null;
   expiresAt?: string | null;
 }
 
@@ -6577,7 +6578,7 @@ export interface AuthoringOperations {
   "passkeys.register": { input: PasskeysRegisterInput; result: PasskeysRegisterResult };
   /** Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. A dry run is the real run, rolled back. */
   "plans.apply": { input: PlansApplyInput; result: PlansApplyResult };
-  /** Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), for one site, short-lived (default 1 hour, at most 24). */
+  /** Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), or what is published only (published: true), for one site, short-lived (default 1 hour, at most 24). */
   "preview.createToken": { input: PreviewCreateTokenInput; result: PreviewCreateTokenResult };
   /** List the roles: the built-in ones (admin, editor, author, viewer) and those in Aronia:Access:Roles, with their permissions. Roles are defined in configuration; users.setRoles grants them. */
   "roles.list": { input: RolesListInput; result: RolesListResult };

@@ -295,7 +295,7 @@ public static class QueryOpenApi
                 },
             },
             ["PreviewSession"] = Object(("kind", new JsonObject { ["const"] = "preview" }), ("site", Type("string")), ("changesets", Array(Type("string"))), ("shared", Type("boolean")),
-                ("expiresAt", Type("string", true)), ("adminOrigin", Type("string", true))),
+                ("published", Type("boolean")), ("expiresAt", Type("string", true)), ("adminOrigin", Type("string", true))),
             ["Manifest"] = new JsonObject { ["type"] = "object", ["description"] = "The schema manifest (aronia.schema.json): types, fields, sites, presets, hash.", ["additionalProperties"] = true },
             ["Health"] = Object(("status", new JsonObject { ["enum"] = new JsonArray("ready", "schemaPending") }), ("schema", Type("string")), ("readSchema", Type("string"))),
             ["Problem"] = OpenApiDocument.ProblemSchema(),

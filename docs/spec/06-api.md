@@ -180,7 +180,7 @@ M14-A2); a singleton is `usage`/`notSupported`. *M11-C2*: `[Unique]` values othe
 | `tokens.create` | Write | `POST /tokens` (201) |
 | `tokens.list` | Read | `GET /tokens` (`all`, `limit`) |
 | `tokens.revoke` | Write | `POST /tokens/{token}/revoke` |
-| `preview.createToken` | Write | `POST /preview-tokens` (201; planned, M24: `published` and `versions`, [below](#comparing-a-changeset-m24)) |
+| `preview.createToken` | Write | `POST /preview-tokens` (201; `published` since M24-A1, `versions` planned for M24-B, [below](#comparing-a-changeset-m24)) |
 | `runs.get` | Read | `GET /runs/{run}` |
 | `runs.list` | Read | `GET /runs` |
 | `runs.cancel` | Write | `POST /runs/{run}/cancel` |
@@ -251,20 +251,25 @@ protocol of its own, and nothing stops a host from mapping its own endpoints bes
 
 ### Comparing a changeset (M24)
 
-Planned, not built ([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), [13](13-admin.md#comparing-on-the-pages-m24),
+([12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24), [13](13-admin.md#comparing-on-the-pages-m24),
 [plan](../plans/m24-compare.md)). The admin compares a changeset on its pages, before and after, in two preview frames.
+Published-only tokens are built (M24-A1); version overlays and `changesets.compare` are planned (M24-B).
 
 - **`preview.createToken`'s other forms** (M24-A and M24-B). `published: true` makes a token that reads what is published now, as
   a preview (`private, no-store`, stega marks, a reader admitted to every visibility, the overlay's features): it reads the published
-  source with a preview's behaviour, not a stack with no layers, and is the before side of an open changeset. `versions: { changeset, side }` (`side` is `before` or `after`) makes a token that reads a
+  source with a preview's behaviour, not a stack with no layers, and is the before side of an open changeset. *As built (M24-A1)*:
+  the token keeps `published` in its details; `ReadScopes.AccessOf` makes it the published source with `Preview` set on the access
+  and so on the scope (`ReadScope.Preview` is the scope's own flag, no longer `Source is StackSource`); `published` beside
+  `changesets` or `shared: true` is `usage`/`badInput`; like any preview it has no feed. `versions: { changeset, side }` (planned,
+  M24-B; `side` is `before` or `after`) makes a token that reads a
   [version overlay](03-content-model.md#preview) of a published changeset: everything as published now, except the changeset's
   entries, at the versions it published (`after`) or at the versions those replaced (`before`). Making the token builds and stores the
   overlay when it isn't stored for the applied schema hash; a token whose overlay was built for a schema hash no longer applied is
   refused on its reads with a typed problem, and a new one builds it again. Each form excludes the others and
   `changesets`/`shared` (`usage`/`badInput`); `versions` names a published changeset only, anything else is
   `conflict`/`changesetNotPublished`. Both need what a stack needs (`content.read`, the site, the changeset readable to the actor)
-  and keep its expiry rules. `GET /api/query/v1/preview` answers `published` and `versions` beside `changesets` and `shared`; an
-  adapter that doesn't know them previews as before.
+  and keep its expiry rules. `GET /api/query/v1/preview` answers `published` (since M24-A1, always) and, with M24-B, `versions`
+  beside `changesets` and `shared`; an adapter that doesn't know them previews as before.
 - **`changesets.compare`** (M24-B): `GET /changesets/{changeset}/compare`, paged as `changesets.diff` is (`limit`, `cursor`,
   `next`, `total`; a cursor bound to the changeset). Per entry: its `kind` (`changed`, `created`, `deleted`, `unpublished`,
   `moved`), its parts (`locale`, with the `before`, `after` and `current` version ids of a published changeset, or the revision of

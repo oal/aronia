@@ -53,8 +53,12 @@ public sealed record Reader(IReadOnlySet<string> Visibility)
 /// </summary>
 public sealed record ReadScope(ReadSource Source, SiteDefinition Site, Reader Reader)
 {
-    /// <summary>Whether the request reads a preview stack (responses are <c>private, no-store</c>).</summary>
-    public bool Preview => Source is StackSource;
+    /// <summary>
+    /// Whether the request reads as a preview (responses are <c>private, no-store</c>, and may carry stega marks): through a
+    /// preview token, of a stack or of what is published only (M24). The scope says so itself: a published-only preview reads
+    /// the published source.
+    /// </summary>
+    public bool Preview { get; init; }
 
     /// <summary>Whether the response depends on who asks (a token, or a site that needs one): never stored by shared caches.</summary>
     public bool Personal { get; init; }
@@ -100,7 +104,7 @@ public sealed record ReadScope(ReadSource Source, SiteDefinition Site, Reader Re
 
     /// <summary>
     /// Whether the values a person reads carry stega marks (docs/spec/07-frontend.md#stega): asked for by the admin's
-    /// preview pane, and only ever for a preview stack (set on a published read, it stays off).
+    /// preview pane, and only ever for a preview (set on a read that isn't one, it stays off).
     /// </summary>
     public bool Stega
     {
@@ -112,6 +116,9 @@ public sealed record ReadScope(ReadSource Source, SiteDefinition Site, Reader Re
 /// <summary>What a request may read: who reads, from which source, and whether the response is personal (never in shared caches).</summary>
 public sealed record QueryAccess(Reader Reader, ReadSource Source, bool Personal)
 {
+    /// <summary>Whether the access reads as a preview (a preview token's: of its stack, or of what is published only).</summary>
+    public bool Preview { get; init; }
+
     /// <summary>The preview token the request reads through (its stack's asset URLs are bound to it), else null.</summary>
     public Media.PreviewTokenGrant? PreviewToken { get; init; }
 }
