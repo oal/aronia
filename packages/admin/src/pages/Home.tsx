@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import type { AuthoringInput, AuthoringResult } from "@aronia-cms/client/authoring";
-import { useAccess, useApp, useSessionInfo, useWorkingIn } from "../app.js";
+import { mayRun, useAccess, useApp, useSessionInfo, useWorkingIn } from "../app.js";
 import { Icon } from "../components/icons.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { EmptyState, EntryStatusBadge, PageHeader, Panel, RelativeTime, StateBadge, useKindLabel } from "../components/ui.js";
@@ -40,7 +40,8 @@ function useChangesets(key: string, inputs: readonly AuthoringInput<"changesets.
 
 /**
  * The landing page: what needs the person now. Changesets waiting for their review, their own changesets in flight,
- * scheduled publishes, the entries they edited last, and the changesets agents have open.
+ * scheduled publishes, the changesets published last (to compare), the entries they edited last, and the changesets agents
+ * have open.
  */
 export function Home() {
   const { t } = useI18n();
@@ -56,6 +57,7 @@ export function Home() {
         {mayApprove ? <ReviewPanel /> : null}
         <MinePanel />
         <ScheduledPanel />
+        <PublishedPanel />
         <RecentPanel />
         <AgentsPanel />
       </div>
@@ -63,7 +65,7 @@ export function Home() {
   );
 }
 
-function ChangesetRows({ items, meta }: { items: readonly Changeset[]; meta: (item: Changeset) => React.ReactNode }) {
+function ChangesetRows({ items, meta, end }: { items: readonly Changeset[]; meta: (item: Changeset) => React.ReactNode; end?: (item: Changeset) => React.ReactNode }) {
   const kind = useKindLabel();
   const i18n = useI18n();
   return (
@@ -79,9 +81,7 @@ function ChangesetRows({ items, meta }: { items: readonly Changeset[]; meta: (it
               {meta(item)}
             </p>
           </div>
-          <div className="row-end">
-            <StateBadge state={item.state} />
-          </div>
+          <div className="row-end">{end ? end(item) : <StateBadge state={item.state} />}</div>
         </li>
       ))}
     </ul>
@@ -178,6 +178,44 @@ function ScheduledPanel() {
                 </span>
               ) : null
             }
+          />
+        )}
+      </PanelBody>
+    </Panel>
+  );
+}
+
+/**
+ * The changesets published last, newest first, each with Compare (M24-C): the way back to what a publish did, such as the
+ * changeset `aronia seed` just made. Only for a person who can compare on pages (a preview route, and preview tokens).
+ */
+function PublishedPanel() {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const { config } = useApp();
+  const access = useAccess();
+  const compares = Boolean(config.previewUrl) && access.data !== undefined && mayRun(access.data, "preview.createToken");
+  const query = useChangesets("published", [{ state: "published" }], compares);
+  const items = useMemo(() => (query.data ? [...query.data.items].sort((a, b) => (b.publishedAt ?? b.updatedAt).localeCompare(a.publishedAt ?? a.updatedAt)) : undefined), [query.data]);
+  if (!compares) return null;
+  const title = t("home.published.title");
+  return (
+    <Panel id="home-published" title={title} icon="swap" count={countOf(items, query.data?.more ?? false)} action={<ViewAll search={{ state: "published" }} label={title} />}>
+      <PanelBody query={{ ...query, data: items ? { items } : undefined }} empty={<EmptyState icon="swap" title={t("home.published.empty")} />}>
+        {(rows) => (
+          <ChangesetRows
+            items={rows}
+            meta={(item) => (
+              <span>
+                {authorsText(item, i18n)} · {t("home.published.when")} <RelativeTime value={item.publishedAt ?? item.updatedAt} />
+              </span>
+            )}
+            end={(item) => (
+              <Link to="/changesets/$id/compare" params={{ id: item.id }} search={{}} className="entry-compare" aria-label={t("home.published.compare", { title: changesetTitle(item, i18n) })} data-testid="home-published-compare">
+                <Icon name="swap" />
+                {t("compare.short")}
+              </Link>
+            )}
           />
         )}
       </PanelBody>

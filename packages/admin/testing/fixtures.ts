@@ -293,6 +293,8 @@ export interface LibraryOptions {
   empty?: boolean;
   /** Ola's grant is limited to this page's subtree (M21-B): the tree says, per page, what he may change there. */
   limitedTo?: string;
+  /** Ola may make preview tokens (Home's Recently published, with a preview site). */
+  previews?: boolean;
 }
 
 const everyRight = ["content.write", "content.publish", "content.delete"];
@@ -352,7 +354,7 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
     const path = url.pathname;
     const q = url.searchParams;
     const layer = q.get("changeset");
-    if (path === `${BASE}/access`) return ok(options.limitedTo ? limitedAccess(options.limitedTo) : accessOf({ operations, approve: options.approve ?? true }));
+    if (path === `${BASE}/access`) return ok(options.limitedTo ? limitedAccess(options.limitedTo) : accessOf({ operations: options.previews ? [...operations, "preview.createToken"] : operations, approve: options.approve ?? true }));
     if (path === `${BASE}/sites`)
       return ok({
         items: [

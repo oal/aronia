@@ -379,6 +379,44 @@ describe("names and agents' changesets", () => {
   });
 });
 
+describe("Home's Recently published (M24-C)", () => {
+  const host = (operations: string[]) =>
+    fakeHost((call) => {
+      if (pathOf(call) === `${BASE}/access`) return { status: 200, body: accessOf({ operations: [...(accessOf()["operations"] as string[]), ...operations] }) };
+      if (pathOf(call) !== `${BASE}/changesets` || queryOf(call)["state"] !== "published") return undefined;
+      return {
+        status: 200,
+        body: {
+          items: [
+            changeset(3, { state: "published", title: "Older", publishedAt: "2026-11-20T09:00:00Z", updatedAt: "2026-11-29T09:00:00Z" }),
+            changeset(4, { state: "published", title: "Plan: spring seed", publishedAt: "2026-11-28T09:00:00Z", updatedAt: "2026-11-28T09:00:00Z" }),
+          ],
+          next: null,
+        },
+      };
+    });
+
+  it("lists the changesets published last, newest first, each with Compare, and links to the published ones", async () => {
+    renderAt("/admin/", host(["preview.createToken"]), { previewUrl: "https://www.example.com/__aronia/preview?path=/#token={token}" });
+    const panel = await screen.findByRole("region", { name: "Recently published" });
+    await within(panel).findByRole("link", { name: "Plan: spring seed" });
+    expect(within(panel).getAllByRole("link").filter((a) => a.textContent === "Older" || a.textContent === "Plan: spring seed").map((a) => a.textContent)).toEqual(["Plan: spring seed", "Older"]);
+    const compare = within(panel).getByRole("link", { name: "Compare Plan: spring seed on its pages" });
+    expect(compare.getAttribute("href")).toMatch(/\/admin\/changesets\/[0-9a-f-]+\/compare$/);
+    expect(within(panel).getByRole("link", { name: /View all/ }).getAttribute("href")).toBe("/admin/changesets?state=published");
+  });
+
+  it("is hidden without a preview site or the right to make preview tokens", async () => {
+    renderAt("/admin/", host([]), { previewUrl: "https://www.example.com/__aronia/preview?path=/#token={token}" });
+    await screen.findByRole("region", { name: "Scheduled publishes" });
+    expect(screen.queryByRole("region", { name: "Recently published" })).toBeNull();
+    cleanup();
+    renderAt("/admin/", host(["preview.createToken"]));
+    await screen.findByRole("region", { name: "Scheduled publishes" });
+    expect(screen.queryByRole("region", { name: "Recently published" })).toBeNull();
+  });
+});
+
 describe("the changeset list's filters at phone width", () => {
   it("fold behind a Filters button that counts the active ones and opens them", async () => {
     renderAt("/admin/changesets?show=mine&kind=agent", fakeHost(() => undefined));
