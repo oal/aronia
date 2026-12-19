@@ -41,6 +41,9 @@ public sealed class VersionOverlayTests
 
     internal static async Task<List<(HttpStatusCode Status, JsonNode? Body)>> SnapshotAsync(AroniaTestHost host, string[] reads, string? token)
     {
+        // The indexer runs once, so it must see every event committed so far: under a parallel run another test's open
+        // transaction holds the publish's events below the horizon, and search would read as it did before the publish.
+        await host.WaitForEventsAsync(TestContext.Current.CancellationToken);
         await host.Services.GetRequiredService<Aronia.Search.SearchIndexer>().RunAsync(TestContext.Current.CancellationToken);
         var result = new List<(HttpStatusCode, JsonNode?)>();
         foreach (var read in reads)
