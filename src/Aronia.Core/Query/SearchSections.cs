@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Aronia.Query;
@@ -37,6 +38,14 @@ public static class SearchSections
     public static JsonObject? Find(JsonObject document, IReadOnlyList<SearchField> fields, JsonObject snippet, IReadOnlyList<string> tags)
     {
         ArgumentNullException.ThrowIfNull(document);
+        using var parsed = JsonDocument.Parse(document.ToJsonString());
+        return Find(parsed.RootElement, fields, snippet, tags);
+    }
+
+    /// <inheritdoc cref="Find(JsonObject, IReadOnlyList{SearchField}, JsonObject, IReadOnlyList{string})"/>
+    /// <remarks>Read from the stored document's text without building it into nodes: a document can be megabytes of rich text.</remarks>
+    public static JsonObject? Find(JsonElement document, IReadOnlyList<SearchField> fields, JsonObject snippet, IReadOnlyList<string> tags)
+    {
         ArgumentNullException.ThrowIfNull(fields);
         ArgumentNullException.ThrowIfNull(snippet);
         ArgumentNullException.ThrowIfNull(tags);
@@ -52,7 +61,8 @@ public static class SearchSections
         {
             return null;
         }
-        var (source, blocks) = Source(document["fields"] as JsonObject, fields);
+        var values = Property(document, "fields") is { ValueKind: JsonValueKind.Object } v ? v : (JsonElement?)null;
+        var (source, blocks) = Source(values, fields);
         if (blocks.Count == 0)
         {
             return null;
@@ -79,30 +89,49 @@ public static class SearchSections
         {
             return null;
         }
-        var content = ((JsonObject)document["fields"]!)[block.Field] is JsonObject doc && doc["content"] is JsonArray top ? top : [];
         var index = -1;
-        JsonObject? heading = null;
-        for (var i = 0; i <= block.Top && i < content.Count; i++)
+        JsonElement? heading = null;
+        if (Property(values!.Value, block.Field) is { ValueKind: JsonValueKind.Object } doc && Property(doc, "content") is { ValueKind: JsonValueKind.Array } content)
         {
-            if (content[i] is JsonObject node && StringOf(node["type"]) == "heading")
+            var i = 0;
+            foreach (var node in content.EnumerateArray())
             {
-                index++;
-                heading = node;
+                if (i++ > block.Top)
+                {
+                    break;
+                }
+                if (node.ValueKind == JsonValueKind.Object && StringOf(Property(node, "type")) == "heading")
+                {
+                    index++;
+                    heading = node;
+                }
             }
         }
-        if (heading is null)
+        if (heading is not { } h)
         {
             return null;
         }
+        var headingText = new StringBuilder();
+        if (Property(h, "content") is { ValueKind: JsonValueKind.Array } inline)
+        {
+            foreach (var n in inline.EnumerateArray())
+            {
+                if (n.ValueKind == JsonValueKind.Object)
+                {
+                    headingText.Append(StringOf(Property(n, "text")));
+                }
+            }
+        }
+        var attrs = Property(h, "attrs") is { ValueKind: JsonValueKind.Object } a ? a : (JsonElement?)null;
         var section = new JsonObject
         {
             ["field"] = block.Field,
             ["index"] = index,
-            ["heading"] = string.Concat((heading["content"] as JsonArray ?? []).OfType<JsonObject>().Select(n => StringOf(n["text"]) ?? "")),
-            ["level"] = heading["attrs"] is JsonObject levelAttrs && levelAttrs["level"] is JsonValue level && level.TryGetValue<int>(out var l) ? l : 1,
+            ["heading"] = headingText.ToString(),
+            ["level"] = attrs is { } la && Property(la, "level") is { ValueKind: JsonValueKind.Number } level && level.TryGetInt32(out var l) ? l : 1,
         };
         // The anchor a heading is given where it names one (renderers use it before one made from the text).
-        if (heading["attrs"] is JsonObject attrs && attrs["id"] is JsonValue id && id.TryGetValue<string>(out var anchor) && anchor.Length > 0)
+        if (attrs is { } ia && Property(ia, "id") is { ValueKind: JsonValueKind.String } id && id.GetString() is { Length: > 0 } anchor)
         {
             section["id"] = anchor;
         }
@@ -117,23 +146,30 @@ public static class SearchSections
     /// sections), and its rich text blocks. Text blocks are the nodes with a text node among their children, in the order
     /// Postgres's <c>$.**</c> visits them (document order, an object's keys as jsonb orders them).
     /// </summary>
-    private static (string Text, List<Block> Blocks) Source(JsonObject? values, IReadOnlyList<SearchField> fields)
+    private static (string Text, List<Block> Blocks) Source(JsonElement? values, IReadOnlyList<SearchField> fields)
     {
         var text = new StringBuilder();
         var blocks = new List<Block>();
+        var found = new List<(int Top, string Text)>();
         foreach (var field in fields)
         {
-            var value = values?[field.Key];
+            if (text.Length >= Enough)
+            {
+                // The rest is past what is excerpted from.
+                break;
+            }
+            var value = values is { } set ? Property(set, field.Key) : null;
             if (!field.RichText)
             {
-                if (value is JsonValue plain && plain.GetValueKind() is not System.Text.Json.JsonValueKind.Null)
+                if (value is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Object or JsonValueKind.Array) } plain)
                 {
-                    Append(text, plain.GetValueKind() == System.Text.Json.JsonValueKind.String ? plain.GetValue<string>() : plain.ToJsonString());
+                    Append(text, plain.ValueKind == JsonValueKind.String ? plain.GetString()! : JsonText(plain));
                 }
                 continue;
             }
-            var found = new List<(int Top, string Text)>();
-            Walk(value, -1, depth: 0, found);
+            found.Clear();
+            var room = Enough - text.Length;
+            Walk(value, -1, depth: 0, found, ref room);
             if (found.Count == 0)
             {
                 continue;
@@ -175,6 +211,12 @@ public static class SearchSections
     }
 
     /// <summary>
+    /// How much of the text is built before the rest is left out: <see cref="SourceLength"/> code points are at most twice as
+    /// many characters, and what is cut at that length is the same with or without what comes after it.
+    /// </summary>
+    private const int Enough = 2 * SourceLength + 2;
+
+    /// <summary>
     /// The text with each tag as a space, and for each of its characters the position it came from. The tags are the
     /// parser's, in order, so each is the next place its text is found.
     /// </summary>
@@ -208,16 +250,37 @@ public static class SearchSections
     }
 
     /// <summary>A JSON value as Postgres's <c>-&gt;&gt;</c> reads it: a string as itself, null as null, anything else as its JSON text.</summary>
-    private static string? StringOf(JsonNode? node) => node switch
+    private static string? StringOf(JsonElement? node) => node switch
     {
         null => null,
-        JsonValue value when value.GetValueKind() == System.Text.Json.JsonValueKind.String => value.GetValue<string>(),
-        JsonValue value when value.GetValueKind() == System.Text.Json.JsonValueKind.Null => null,
-        _ => node.ToJsonString(),
+        { ValueKind: JsonValueKind.String } value => value.GetString(),
+        { ValueKind: JsonValueKind.Null } => null,
+        { } value => JsonText(value),
     };
 
+    /// <summary>A value's JSON text as <see cref="JsonNode.ToJsonString"/> writes it (rare here: a value that should be a string isn't).</summary>
+    private static string JsonText(JsonElement value) => JsonNode.Parse(value.GetRawText())!.ToJsonString();
+
+    /// <summary>A property of an object, as <see cref="JsonObject"/>'s indexer finds it; null when it has none.</summary>
+    private static JsonElement? Property(JsonElement obj, string name) =>
+        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var value) ? value : null;
+
+    /// <summary>Whether a node's children hold a text node.</summary>
+    private static bool HasText(JsonElement children)
+    {
+        foreach (var child in children.EnumerateArray())
+        {
+            if (IsText(child))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// <summary>Whether the node is a text node: <c>type</c> the string <c>"text"</c> (what jsonpath's <c>@.type == "text"</c> matches).</summary>
-    private static bool IsText(JsonNode? node) => node is JsonObject obj && obj["type"] is JsonValue type && type.GetValueKind() == System.Text.Json.JsonValueKind.String && type.GetValue<string>() == "text";
+    private static bool IsText(JsonElement node) =>
+        node.ValueKind == JsonValueKind.Object && node.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.ValueEquals("text");
 
     private static void Append(StringBuilder text, string value)
     {
@@ -237,37 +300,84 @@ public static class SearchSections
     /// <param name="node">A node of the rich text document.</param>
     /// <param name="top">The top-level node (an index into the document's <c>content</c>) the node is in; -1 for the document.</param>
     /// <param name="depth">0 for the document, 1 for its <c>content</c> array, 2 for a top-level node.</param>
-    private static void Walk(JsonNode? node, int top, int depth, List<(int Top, string Text)> found)
+    /// <param name="room">How many more characters are wanted (each block counts one more, for the space after it); the walk stops when none are.</param>
+    private static void Walk(JsonElement? node, int top, int depth, List<(int Top, string Text)> found, ref int room)
     {
-        switch (node)
+        if (room <= 0 || node is not { } element)
         {
-            case JsonObject obj:
-                if (obj["content"] is JsonArray children && children.Any(IsText))
+            return;
+        }
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                if (Property(element, "content") is { ValueKind: JsonValueKind.Array } children && HasText(children))
                 {
                     var block = new StringBuilder();
-                    foreach (var child in children.OfType<JsonObject>())
+                    foreach (var child in children.EnumerateArray())
                     {
-                        block.Append(StringOf(child["type"]) switch
+                        // A type that isn't a string is never "text" or "hardBreak" (its JSON text isn't either).
+                        if (Property(child, "type") is { ValueKind: JsonValueKind.String } type)
                         {
-                            "text" => StringOf(child["text"]),
-                            "hardBreak" => " ",
-                            _ => null,
-                        });
+                            if (type.ValueEquals("text"))
+                            {
+                                block.Append(StringOf(Property(child, "text")));
+                            }
+                            else if (type.ValueEquals("hardBreak"))
+                            {
+                                block.Append(' ');
+                            }
+                        }
                     }
-                    found.Add((top, Clean(block.ToString())));
+                    var cleaned = Clean(block.ToString());
+                    found.Add((top, cleaned));
+                    room -= cleaned.Length + 1;
                 }
-                foreach (var (key, child) in obj.OrderBy(p => Encoding.UTF8.GetByteCount(p.Key)).ThenBy(p => p.Key, StringComparer.Ordinal))
+                foreach (var property in InJsonbOrder(element))
                 {
+                    if (room <= 0)
+                    {
+                        return;
+                    }
                     // Only the document's content array holds the top-level nodes.
-                    Walk(child, top, depth == 0 ? (key == "content" ? 1 : Deep) : depth + 1, found);
+                    Walk(property.Value, top, depth == 0 ? (property.NameEquals("content") ? 1 : Deep) : depth + 1, found, ref room);
                 }
                 break;
-            case JsonArray array:
-                for (var i = 0; i < array.Count; i++)
+            case JsonValueKind.Array:
+                var i = 0;
+                foreach (var item in element.EnumerateArray())
                 {
-                    Walk(array[i], depth == 1 ? i : top, depth + 1, found);
+                    if (room <= 0)
+                    {
+                        return;
+                    }
+                    Walk(item, depth == 1 ? i : top, depth + 1, found, ref room);
+                    i++;
                 }
                 break;
         }
     }
+
+    /// <summary>
+    /// An object's properties in the order jsonb keeps them (shorter keys first, then by their characters), as Postgres's
+    /// <c>$.**</c> visits them. Text from jsonb has them in that order already, so they are sorted only when they aren't.
+    /// </summary>
+    private static IEnumerable<JsonProperty> InJsonbOrder(JsonElement obj)
+    {
+        string? previous = null;
+        var ordered = true;
+        foreach (var property in obj.EnumerateObject())
+        {
+            var name = property.Name;
+            if (previous is not null && JsonbOrder(previous, name) > 0)
+            {
+                ordered = false;
+                break;
+            }
+            previous = name;
+        }
+        return ordered ? obj.EnumerateObject() : obj.EnumerateObject().OrderBy(p => Encoding.UTF8.GetByteCount(p.Name)).ThenBy(p => p.Name, StringComparer.Ordinal);
+    }
+
+    private static int JsonbOrder(string a, string b) =>
+        Encoding.UTF8.GetByteCount(a).CompareTo(Encoding.UTF8.GetByteCount(b)) is var c and not 0 ? c : StringComparer.Ordinal.Compare(a, b);
 }

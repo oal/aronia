@@ -170,4 +170,32 @@ public sealed class SearchAsYouTypeTests
         var section = SearchSections.Find(Body(), Fields, Snippet("a path. Anchored routes A [route] follows"), []);
         Assert.Equal("Anchored routes", (string?)section!["heading"]);
     }
+
+    [Fact]
+    public void Blocks_are_read_in_the_order_jsonb_keeps_keys_whatever_order_the_text_has()
+    {
+        // A node with text in its attrs (a component's) and in its content: jsonb keeps "attrs" before "content".
+        JsonObject Mixed(bool attrsFirst)
+        {
+            var attrs = new JsonObject { ["componentType"] = "callout", ["fields"] = new JsonObject { ["text"] = new JsonObject { ["type"] = "doc", ["content"] = new JsonArray(Paragraph("Shared words here.")) } } };
+            var content = new JsonArray(Text("Shared words here."));
+            return attrsFirst
+                ? new JsonObject { ["type"] = "paragraph", ["attrs"] = attrs, ["content"] = content }
+                : new JsonObject { ["content"] = content, ["type"] = "paragraph", ["attrs"] = attrs };
+        }
+        var sorted = SearchSections.Find(Document(null, Heading(2, "Before"), Mixed(true)), Fields, Snippet("Shared [words] here. Shared words"), []);
+        var unsorted = SearchSections.Find(Document(null, Heading(2, "Before"), Mixed(false)), Fields, Snippet("Shared [words] here. Shared words"), []);
+        Assert.Equal("Before", (string?)sorted!["heading"]);
+        Assert.Equal(sorted.ToJsonString(), unsorted!.ToJsonString());
+    }
+
+    [Fact]
+    public void Only_the_text_snippets_are_excerpted_from_is_placed()
+    {
+        // Far more text than SourceLength: a match inside it is placed, one past it isn't (storage never excerpts from there).
+        var filler = string.Join(' ', Enumerable.Repeat("lorem ipsum dolor", SearchSections.SourceLength / 10));
+        var document = Document(null, Heading(2, "Early"), Paragraph("An early needle."), Paragraph(filler), Heading(2, "Late"), Paragraph("A late haystack."));
+        Assert.Equal("Early", (string?)SearchSections.Find(document, Fields, Snippet("An early [needle]."), [])!["heading"]);
+        Assert.Null(SearchSections.Find(document, Fields, Snippet("A late [haystack]."), []));
+    }
 }

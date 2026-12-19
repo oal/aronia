@@ -337,4 +337,24 @@ public sealed class OlderModelTests
         Assert.Equal(newer.FindType("article")!.TitleFields, followed.FindType("article")!.TitleFields);
         Assert.Equal(SchemaPlanner.Plan(older, newer).Steps.Select(s => s.Description), SchemaPlanner.Plan(followed, newer).Steps.Select(s => s.Description));
     }
+
+    [Theory]
+    [InlineData("""{ "cover": "image", "covers": ["image", "video"], "strap": "S" }""", "cover")]
+    [InlineData("""{ "lead": "video", "cover": "image", "strap": null }""", "")]
+    [InlineData("""{ "lead": "image", "other": 1 }""", "other")]
+    public void Taking_the_stored_values_gives_what_copying_them_does(string stored, string left)
+    {
+        // 'lead' is read from 'cover' where it has no value of its own, so there one value is read by two fields; enum members are renamed.
+        var article = Model("sha256:newer", [Field("lead", Cover, "cover"), Field("cover", Cover), Field("covers", Covers), Field("strap", Text)],
+            Card(Field("strap", Text)), RenamedMembers).FindType("article")!;
+
+        var copied = article.Upgrade(JsonNode.Parse(stored)!.AsObject());
+        var values = JsonNode.Parse(stored)!.AsObject();
+        var taken = article.UpgradeTaking(values);
+
+        Assert.Equal(copied.ToJsonString(), taken.ToJsonString());
+        Assert.DoesNotContain("\"image\"", taken.ToJsonString(), StringComparison.Ordinal);
+        // A value only one field reads is taken; one two fields read, or none, stays.
+        Assert.Equal(left.Length == 0 ? [] : [left], values.Select(p => p.Key));
+    }
 }

@@ -84,8 +84,9 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 node.Fields = stored;
                 continue;
             }
-            // A document projected under an older manifest is served in the shape of the current one.
-            var fields = node.Type.Upgrade(stored);
+            // A document projected under an older manifest is served in the shape of the current one. The stored values were
+            // parsed for this read and are replaced below, so they are taken, not copied.
+            var fields = node.Type.UpgradeTaking(stored);
             ComputedValues.Keep(node.Type, stored, fields);
             if (node.Type.Manifest.AssetKind is not null && fields["blob"] is JsonObject blob && (scope.AssetUrls ?? engine.AssetUrls) is { } assets)
             {

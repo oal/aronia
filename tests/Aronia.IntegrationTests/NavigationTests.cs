@@ -64,6 +64,30 @@ public sealed class NavigationTests
     }
 
     [Fact]
+    public async Task A_tree_item_has_the_fields_its_entry_has_for_any_selection()
+    {
+        // The tree's read sends only the selected fields' values (the others as stand-ins): what it returns is the same.
+        await using var host = await Hosts.StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main", extra: new JsonObject { ["summary"] = "The home page." }));
+        var a = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("a", "Heading a", site: "main", parent: home,
+            extra: new JsonObject { ["summary"] = null, ["readingMinutes"] = 4, ["body"] = new JsonObject { ["$markdown"] = "Some *text* to read." } }));
+        var b = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("b", "Heading b", site: "main", parent: home, extra: new JsonObject { ["summary"] = "B's summary." }));
+        foreach (var select in new[] { "sys", "heading", "summary", "heading,summary", "body", "readingMinutes,tagline", "slug,sys", "*", "...landingPage{summary}" })
+        {
+            var tree = (await host.Query.GetJson($"sites/main/tree?select={Uri.EscapeDataString(select)}")).Expect(HttpStatusCode.OK).Json;
+            var items = tree["items"]!.AsArray().Select(i => i!.AsObject()).ToList();
+            Assert.Equal([home, a, b], Ids(items));
+            foreach (var item in items)
+            {
+                var entry = (await host.Query.GetJson($"entries/{item["id"]}?site=main&select={Uri.EscapeDataString(select)}")).Expect(HttpStatusCode.OK).Json;
+                Assert.Equal(entry["fields"]!.ToJsonString(), item["fields"]!.ToJsonString());
+                Assert.Equal((string?)entry["sys"]!["title"], (string?)item["sys"]!["title"]);
+                Assert.Equal((string?)entry["sys"]!["url"], (string?)item["sys"]!["url"]);
+            }
+        }
+    }
+
+    [Fact]
     public async Task A_tree_comes_in_depth_first_pre_order_with_depth_parent_and_exact_children_flags()
     {
         await using var host = await Hosts.StartAsync();

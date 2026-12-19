@@ -5,7 +5,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { cpus, totalmem } from 'node:os';
 import { basename, join } from 'node:path';
-import { morePlans, png, reseed, sentence, writeProject } from './content.mjs';
+import { longDocuments, morePlans, png, reseed, sentence, writeProject } from './content.mjs';
 import { row, save, table } from './report.mjs';
 
 const env = process.env, work = env.PERF_WORK, cli = env.PERF_CONTAINER_CLI, root = env.PERF_ROOT;
@@ -284,6 +284,16 @@ async function roundOf(m, into, memory, index) {
   await time('site: the front page', 20, () => page('/'));
   await time('api: resolve a page', 60, i => call('GET', `/api/query/v1/sites/main/resolve?path=${encodeURIComponent(at(i).path)}`));
   await time('api: search', 20, i => some(call('GET', `/api/query/v1/search?site=main&limit=20&q=${encodeURIComponent(titles[i % titles.length])}`)));
+  // Documentation: 40 long texts with code full of markup, searched as a visitor types (the last word a prefix), eight hits a time with
+  // snippets, as a site's search box asks. Every word is in every article's text, so each search has more hits than it shows.
+  if (site && (!options.only || 'api: search as you type, with snippets'.includes(options.only))) {
+    for (const plan of longDocuments(40)) await author('POST', '/plans/apply', { plan });
+    for (let i = 0; (await call('GET', '/api/query/v1/search?site=main&limit=50&q=manual')).items.length < 40; i++) { if (i > 240) throw new Error("search didn't catch up"); await sleep(500); }
+    const typed = ['har', 'harbour lan', 'copper si', 'window mark', 'river forest ca', 'summer bicy', 'paper', 'winter garden wi'];
+    const search = (i, more) => call('GET', `/api/query/v1/search?site=main&limit=8&prefix=true${more}&q=${encodeURIComponent(typed[i % typed.length])}`).then(r => { if (!r.items.length) throw new Error(`nothing found for "${typed[i % typed.length]}"`); });
+    await time('api: search as you type', 20, i => search(i, ''));
+    await time('api: search with snippets', 20, i => search(i, '&snippet=true'));
+  }
   await time('site: 1 000 pages, 16 at once', 1, async () => { let n = 0; await Promise.all(Array.from({ length: 16 }, async () => { while (n < 1000) await page(at(n++).path); })); });
 
   const photos = Array.from({ length: 2 }, (_, i) => png(4000, 3000, 10 * index + i + 3)), blobs = [];

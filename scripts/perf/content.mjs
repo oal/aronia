@@ -71,6 +71,28 @@ export function writeProject(dir, url) {
   return { steps: steps.length, change: n => { steps.find(s => s.key === 'article-7').fields.heading = `Article 7, change ${n}`; write(); } };
 }
 
+/** Documentation as a site has it, for search: count articles of 10 000 to 100 000 characters with headings and code full of markup, a published changeset per plan of 10. */
+export function longDocuments(count) {
+  reseed(3);
+  const tag = () => `${word()}-${word()}`;
+  const text = size => {
+    let t = `${sentence(40)}.\n`;
+    while (t.length < size) {
+      t += `\n## ${sentence(4)}\n\n${sentence(60)}, with \`List<${word()}>\` and \`<${tag()}>\`. ${sentence(40)}.\n\n### ${sentence(3)}\n\n${sentence(50)}.\n`;
+      t += `\n\`\`\`html\n<div class="${word()}">\n  <${tag()} open data-${word()}="${word()}">${sentence(6)}</${tag()}>\n  <p>${sentence(8)} &lt; ${word()}</p>\n</div>\n\`\`\`\n`;
+      if (random(2) === 0) t += `\n- ${sentence(9)}\n- \`<${word()}/>\` ${sentence(7)}\n- ${sentence(11)}\n`;
+    }
+    return t;
+  };
+  const plans = [];
+  for (let from = 0; from < count; from += 10) {
+    plans.push({ version: 1, namespace: 'c2b9a4c6-2f0f-4c7e-9f35-8f0a51d3c7e1', changeset: { title: `Manuals from ${from}` }, publish: true, steps: Array.from({ length: Math.min(10, count - from) }, (_, i) => ({
+      create: 'article', key: `manual-${from + i}`, site: 'main', locale: 'en', fields: { slug: `manual-${from + i}`, heading: `Manual ${from + i}, ${sentence(3)}`, summary: sentence(20), publishedOn: `2025-0${1 + i % 9}-11`,
+        body: { $markdown: text(10000 + 90000 * ((from + i) % 10) / 9) } } })) });
+  }
+  return plans;
+}
+
 /** More articles, for the large site: a published changeset per plan of 250. */
 export function morePlans(count) {
   reseed(2);

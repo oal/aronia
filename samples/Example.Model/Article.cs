@@ -21,8 +21,8 @@ public sealed partial record Article : IPage<Article>
     [MaxLength(300), MultiLine, Display("Summary", Description = "A sentence or two for listings and link previews.")]
     public string? Summary { get; init; }
 
-    /// <summary>The text, which may embed pull quotes between its paragraphs.</summary>
-    [Display("Text")]
+    /// <summary>The text, which may embed pull quotes between its paragraphs. Searched, so a hit's snippet shows where in it a word is.</summary>
+    [Searchable(SearchWeight.D), Display("Text")]
     public RichText<Quote> Body { get; init; } = RichText<Quote>.Empty;
 
     [Invariant, Filterable, Sortable, Display("Published on", Group = "Details")]

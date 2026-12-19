@@ -112,15 +112,21 @@ internal static class SearchSql
         var marks = Param(Sql.Text(new string([SearchSnippets.Start, SearchSnippets.Stop])));
         var config = Config(locale);
         // The tags the configuration's parser reads in the text (ts_headline gives each back as a space), for the section
-        // of the snippet (SearchSections); only looked for where the text has a '<'.
+        // of the snippet (SearchSections); only looked for where the text has a '<'. The tag's token type is looked up
+        // once per text, in the FROM list: as a subquery in the WHERE it ran once per token.
         var tags = $"""
-            CASE WHEN strpos(s.src, '<') > 0 THEN (SELECT array_agg(t.token ORDER BY t.n) FROM pg_ts_config c, ts_parse(c.cfgparser, s.src) WITH ORDINALITY AS t(tokid, token, n)
-                WHERE c.oid = {config} AND t.tokid = (SELECT y.tokid FROM ts_token_type(c.cfgparser) y WHERE y.alias = 'tag')) END
+            CASE WHEN strpos(s.src, '<') > 0 THEN (SELECT array_agg(t.token ORDER BY t.n)
+                FROM pg_ts_config c
+                CROSS JOIN LATERAL (SELECT y.tokid FROM ts_token_type(c.cfgparser) y WHERE y.alias = 'tag') tag
+                CROSS JOIN LATERAL ts_parse(c.cfgparser, s.src) WITH ORDINALITY AS t(tokid, token, n)
+                WHERE c.oid = {config} AND t.tokid = tag.tokid) END
             """;
+        // OFFSET 0 keeps the text a row of its own, made once per hit: without it the planner copies its expression into
+        // each of its uses (the headline, the prefix's words, the tags), and walking the document is most of the work.
         var sql = $"""
             SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc::text, d.rank::text, ts_headline({config}, s.src, {ts.Headline}, {options}), {tags}
             FROM (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc, h.rank FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}) d
-            CROSS JOIN LATERAL (SELECT translate(left({SnippetText(query.Fields)}, {SnippetSourceLength}), {marks}, '') AS src) s
+            CROSS JOIN LATERAL (SELECT translate(left({SnippetText(query.Fields)}, {SnippetSourceLength}), {marks}, '') AS src OFFSET 0) s
             ORDER BY d.rank DESC, d.entry_id
             """;
         return (sql, parameters);
