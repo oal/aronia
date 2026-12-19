@@ -33,6 +33,8 @@ public sealed partial class RemoteMcpTests
             ["name"] = name,
             ["roles"] = new JsonArray([.. roles.Select(r => (JsonNode)r)]),
         })).Expect(HttpStatusCode.Created).Json;
+        // The invitation's email (and its link) is made and sent by the queued job after the operation commits.
+        await setup.Host.Services.GetRequiredService<Jobs.JobScheduler>().RunPendingAsync(Ct);
         return invited;
     }
 
@@ -546,10 +548,10 @@ public sealed partial class RemoteMcpTests
 
         // The job sends the links outside the request: the failure is its run's (logged), not the person's answer.
         await host.Services.GetRequiredService<Jobs.JobScheduler>().RunPendingAsync(Ct);
-        var run = Assert.Single((await host.Authoring.GetJson("jobs/users.recovery")).Expect(HttpStatusCode.OK).Json["runs"]!.AsArray())!;
-        Assert.Equal("code", (string?)run["trigger"]);
-        Assert.Equal("failed", (string?)run["state"]);
-        Assert.Contains("1 recovery email", (string?)run["error"], StringComparison.Ordinal);
+        var failedRun = Assert.Single((await host.Authoring.GetJson("jobs/users.recovery")).Expect(HttpStatusCode.OK).Json["runs"]!.AsArray(),
+            r => (string?)r!["state"] == "failed")!;
+        Assert.Equal("code", (string?)failedRun["trigger"]);
+        Assert.Contains("1 email(s)", (string?)failedRun["error"], StringComparison.Ordinal);
 
         // Back up, a new request gets its link.
         flaky.Fail = false;
@@ -557,6 +559,53 @@ public sealed partial class RemoteMcpTests
         Assert.Contains("/auth/recovery?token=", LastTo(setup, "ola@example.com").Text, StringComparison.Ordinal);
         var runs = (await host.Authoring.GetJson("jobs/users.recovery")).Expect(HttpStatusCode.OK).Json["runs"]!.AsArray();
         Assert.Contains(runs, r => (string?)r!["state"] == "succeeded" && (int?)r["result"]?["sent"] == 1);
+    }
+
+
+    [Fact]
+    public async Task Invitations_and_administrator_recovery_emails_are_queued_and_a_mail_failure_is_the_jobs_run()
+    {
+        await using var setup = await StartAsync(configure: cms =>
+        {
+            cms.Services.AddSingleton<IEmailSender>(sp => new FlakyEmailSender(sp.GetRequiredService<DevelopmentEmailSender>()));
+            cms.AddMcp();
+        });
+        var host = setup.Host;
+        var scheduler = host.Services.GetRequiredService<Jobs.JobScheduler>();
+        var flaky = (FlakyEmailSender)host.Services.GetRequiredService<IEmailSender>();
+        flaky.Fail = true;
+        var sent = Mail(setup).Sent.Count;
+
+        // The invitation commits and its link is made by the job; the mail server's failure is the job run's, not the call's.
+        var invited = (await host.Authoring.PostJson("users", new JsonObject { ["email"] = "ola@example.com", ["name"] = "Ola", ["roles"] = new JsonArray("editor") }))
+            .Expect(HttpStatusCode.Created).Json;
+        Assert.NotNull(invited["expiresAt"]);
+        Assert.Equal(sent, Mail(setup).Sent.Count);
+        await scheduler.RunPendingAsync(Ct);
+        Assert.Equal(sent, Mail(setup).Sent.Count);
+        var failed = Assert.Single((await host.Authoring.GetJson("jobs/users.recovery")).Expect(HttpStatusCode.OK).Json["runs"]!.AsArray(),
+            r => (string?)r!["state"] == "failed")!;
+        Assert.Contains("1 email(s)", (string?)failed["error"], StringComparison.Ordinal);
+        Assert.NotNull((await host.Authoring.GetJson("users/ola@example.com")).Expect(HttpStatusCode.OK).Json["invitationExpiresAt"]);
+
+        // With the mail server back, inviting again (replacing the pending link) queues a new email and a new link.
+        flaky.Fail = false;
+        (await host.Authoring.PostJson("users", new JsonObject { ["email"] = "ola@example.com", ["name"] = "Ola", ["roles"] = new JsonArray("editor") }))
+            .Expect(HttpStatusCode.Created);
+        Assert.Equal(sent, Mail(setup).Sent.Count);
+        await scheduler.RunPendingAsync(Ct);
+        var invitation = LastTo(setup, "ola@example.com");
+        Assert.StartsWith("You're invited to ", invitation.Subject, StringComparison.Ordinal);
+        using var browser = new SignInBrowser();
+        await browser.RegisterPasskeyAsync(LinkIn(invitation, "invitation"), cancellationToken: Ct);
+
+        // An administrator's recovery link goes out from the same queue, after the link and operation commit.
+        var before = Mail(setup).Sent.Count;
+        var recovery = (await host.Authoring.PostJson("users/ola@example.com/recover")).Expect(HttpStatusCode.OK).Json;
+        Assert.NotNull(recovery["expiresAt"]);
+        Assert.Equal(before, Mail(setup).Sent.Count);
+        await scheduler.RunPendingAsync(Ct);
+        Assert.Contains("/auth/recovery?token=", LastTo(setup, "ola@example.com").Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -593,6 +642,7 @@ public sealed partial class RemoteMcpTests
         // users.manage invites, but granting roles needs roles.manage too.
         using var hr = await AsAsync("hr@example.com");
         (await hr.PostJson("users", new JsonObject { ["email"] = "new@example.com" })).Expect(HttpStatusCode.Created);
+        await host.Services.GetRequiredService<Jobs.JobScheduler>().RunPendingAsync(Ct);
         var refused = (await hr.PostJson("users", new JsonObject { ["email"] = "other@example.com", ["roles"] = new JsonArray("viewer") })).Expect(HttpStatusCode.Forbidden).Json;
         Assert.Equal("missingPermission", (string?)refused["reason"]);
         // An empty list clears assigned roles, so it needs roles.manage too.

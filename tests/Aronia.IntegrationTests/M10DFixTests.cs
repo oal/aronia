@@ -274,6 +274,7 @@ public sealed class M10DFixTests
         {
             // On a development host the local developer invites Ola as an editor (a grant and an invitation link) ...
             (await host.Authoring.PostJson("users", new JsonObject { ["email"] = "ola@example.com", ["roles"] = new JsonArray("editor") })).Expect(HttpStatusCode.Created);
+            await host.Services.GetRequiredService<Aronia.Jobs.JobScheduler>().RunPendingAsync(Ct);
             var mail = host.Services.GetRequiredService<DevelopmentEmailSender>().Sent.Last(m => m.To == "ola@example.com");
             var link = new Uri(Regex.Match(mail.Text, @"https?://\S+/auth/invitation\?token=\S+").Value);
             // ... and makes a service token, which makes a read token: a chain of its credentials.

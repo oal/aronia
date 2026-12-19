@@ -122,8 +122,12 @@ internal sealed partial class SqliteIdentityStore(SqliteSession session) : Sqlit
             """, r => new UserSignInMethods(r.GetInt32(0), r.GetBoolean(1), r.GetTexts(2)), ct, Sql.Text(userId)).ConfigureAwait(false))!;
 
     public async ValueTask<DateTimeOffset?> GetInvitationExpiryAsync(string userId, CancellationToken ct) =>
-        (await ListAsync("SELECT max(expires_at) FROM user_links WHERE user_id = $1 AND kind = 'invitation' AND used_at IS NULL", r => r.GetTimeOrNull(0), ct,
-            Sql.Text(userId)).ConfigureAwait(false))[0];
+        (await ListAsync("""
+            SELECT max(expires_at) FROM (
+                SELECT expires_at FROM user_links WHERE user_id = $1 AND kind = 'invitation' AND used_at IS NULL
+                UNION ALL SELECT expires_at FROM recovery_requests WHERE user_id = $1 AND kind = 'invitation' AND expires_at IS NOT NULL
+            ) invitation
+            """, r => r.GetTimeOrNull(0), ct, Sql.Text(userId)).ConfigureAwait(false))[0];
 
     private const string LinkColumns = "token_hash, kind, user_id, email, created_at, expires_at, used_at, created_by, local_developer";
 

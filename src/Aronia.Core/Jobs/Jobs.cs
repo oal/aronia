@@ -416,7 +416,7 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
     }
 
     /// <summary>
-    /// Queues a run of a job for work a request left behind (trigger <c>code</c>: the recovery emails), in the caller's
+    /// Queues a run of a job for work a request or operation left behind (trigger <c>code</c>: the queued account emails), in the caller's
     /// transaction, unless a run of it is queued already (that one will do the work). Workers on other replicas are woken
     /// when the transaction commits; call <see cref="Wake"/> after the commit for this one. False when the job isn't declared.
     /// </summary>

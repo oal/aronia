@@ -11,6 +11,7 @@ public sealed class OperationContext
 {
     private readonly List<EventRecord> _events = [];
     private readonly List<Action> _onCommitted = [];
+    private readonly List<Func<CancellationToken, Task>> _onCommittedAsync = [];
 
     /// <param name="services">The host's services: what it configures goes onto every context here (<see cref="TakeHostServices"/>).</param>
     internal OperationContext(OperationDescriptor operation, Actor actor, bool dryRun, TimeProvider clock, IStorageSession session, SchemaRegistry schema, IChangesetPolicy changesetPolicy,
@@ -317,6 +318,8 @@ public sealed class OperationContext
 
     internal IReadOnlyList<Action> CommittedCallbacks => _onCommitted;
 
+    internal IReadOnlyList<Func<CancellationToken, Task>> CommittedAsyncCallbacks => _onCommittedAsync;
+
     /// <summary>A new UUIDv7 from the operation's clock.</summary>
     public Guid NewId() => Guid.CreateVersion7(Clock.GetUtcNow());
 
@@ -334,6 +337,12 @@ public sealed class OperationContext
 
     /// <summary>Runs after a real (not dry-run) commit, for in-memory state that must follow the database.</summary>
     public void OnCommitted(Action callback) => _onCommitted.Add(callback);
+
+    /// <summary>
+    /// Runs after a real (not dry-run) commit, outside its transaction: clean-up that may wait for a blob store or another
+    /// external service. The executor awaits it after the commit; a failure is logged and doesn't fail the operation.
+    /// </summary>
+    public void OnCommitted(Func<CancellationToken, Task> callback) => _onCommittedAsync.Add(callback);
 
     private readonly SortedDictionary<string, string> _observed = new(StringComparer.Ordinal);
 

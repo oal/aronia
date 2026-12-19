@@ -397,8 +397,9 @@ built-in users on ASP.NET Core Identity's passkey handler and password hasher (`
 store of ours; every write goes through the domain core's `UserAccounts`), the sign-in, invitation and recovery
 pages (`/oauth/signin`, `/auth/*`), one OpenID Connect scheme per provider, and `SmtpEmailSender` on MailKit; the core
 owns the user rules, `IEmailSender` and the development sender, and the `users.*` and `roles.list` operations. Since
-M8-A2, `AddIdentity()` also declares the `users.recovery` job (recovery emails go out from the worker's scheduler, not
-the request), since M8-B1 the `oauth.registrations` job (unused dynamic registrations), and its startup checks refuse `Aronia:Access:Grants` entries that grant one user twice (two spellings of an address, say) or grant no roles. Behind
+M8-A2, `AddIdentity()` also declares the `users.recovery` job (queued account emails — recovery links people asked
+for, invitations and administrator recovery links — go out from the worker's scheduler, not the request), since M8-B1
+the `oauth.registrations` job (unused dynamic registrations), and its startup checks refuse `Aronia:Access:Grants` entries that grant one user twice (two spellings of an address, say) or grant no roles. Behind
 a reverse proxy, the per-IP throttles need the proxy named in `Aronia:ForwardedHeaders` (`KnownProxies`,
 `KnownNetworks`), which puts ASP.NET Core's forwarded headers middleware first ([09](09-security.md#identity)).
 

@@ -157,7 +157,8 @@ As built (M6-A):
   `dead` after its attempts, about two hours; `webhooks.redeliver` queues it again). A success ends the run;
   `webhooks.update` with `enabled: true` turns it on again and resets the count. The first 2 KB of
   each response and the error are kept on the delivery for 30 days. `webhooks.test` posts a signed `webhook.test`
-  message at once and returns the receiver's answer; `webhooks.redeliver` queues a delivery again, dead ones too.
+  message before its transaction opens, waits no lock or connection on the receiver, and records the delivery after
+  with the receiver's answer; `webhooks.redeliver` queues a delivery again, dead ones too.
 - **SSRF guards.** `SafeHttp`'s connect callback resolves the host and connects only to an address it checked:
   private, loopback, link-local, CGNAT, multicast, documentation and reserved ranges (IPv4, IPv6, mapped and NAT64)
   are refused, redirects are never followed, no proxy is used, and response reads are capped. A webhook URL must be
@@ -359,9 +360,10 @@ A small scheduler kept in the database, with no external dependency.
   `Aronia:Retention:DraftCheckpoints`, keeping the ones published versions name as parents), `blobs.collect` (04:00,
   destructive: blobs nothing references, after a day's grace, and their cached transforms), `transforms.cleanup`
   (04:15: cached transforms unused for 30 days, except AVIF preset renders the background job made) and `transforms.avif` (M10-A, every 15 minutes and queued with the
-  trigger `request` by an AVIF fallback: AVIF renders in the background, [media](#media)). `AddIdentity()` adds `users.recovery` (M8-A2: the recovery emails;
-  queued by each recovery request as a run with the trigger `request`, unless one is queued already, and every 5 m for
-  requests a lost run left; one attempt) and `oauth.registrations` (M8-B1, hourly: dynamically registered OAuth clients
+  trigger `request` by an AVIF fallback: AVIF renders in the background, [media](#media)). `AddIdentity()` adds `users.recovery` (M8-A2: queued account emails —
+  the recovery links people asked for on `/auth/recover`, invitations and administrator recovery links — queued by each
+  request or operation as a run with the trigger `request`, unless one is queued already, and every 5 m for requests a
+  lost run left; one attempt) and `oauth.registrations` (M8-B1, hourly: dynamically registered OAuth clients
   past their end with no live connection). Scheduled
   publishing, runs and the search indexer stay their own loops: they are state machines over their own tables and
   must run whether or not jobs are enabled.
@@ -660,7 +662,10 @@ decompression-bomb checks):
   no HEVC decoder. The endpoint checks the scope and permission before it reads the file, and probing and stripping
   share the transform concurrency cap. The blob is recorded once per SHA-256 (`created: false` for bytes already
   there, which starts the blob's grace period over, and puts its file again if it has gone missing: one existence check per such upload,
-  a `HEAD` request on S3 and Azure). `uploads.get` answers whether a SHA-256 is uploaded, by the stored hash or the uploaded file's
+  a `HEAD` request on S3 and Azure). The file is put before the operation's transaction opens (its key recorded pending
+  in `removed_files` first, and a row whose file is already there touched in a short transaction so the collector leaves
+  it): no connection or lock is held while a bucket takes the bytes, and the transaction only writes the row or the
+  upload's touch. `uploads.get` answers whether a SHA-256 is uploaded, by the stored hash or the uploaded file's
   (`sourceSha256`), and `not_found` for one whose file has gone missing (the same check; not for a blob a sync fetches when it is needed), so clients upload only what is missing (applying a plan with `$asset` again uploads nothing).
   Stored names keep the upload's name with an extension that matches the sniffed type (`photo.png` holding a JPEG is
   `photo.jpg`). Uploads from a URL and ffprobe metadata are not built in v0.
@@ -674,15 +679,21 @@ decompression-bomb checks):
   and in no transaction, the job deletes the files listed there and then forgets them. **A storage key is never used twice**, so
   nothing that is stored meanwhile, on this host or another, can be what a late delete removes: an upload or a render of the same bytes
   has a key of its own. The jobs hold no lock while the blob store deletes. What follows:
-  - An upload that answered has its file. It either stored one under its own key, or found the blob's row, checked its file and
-    then locked the row by noting the upload (`last_uploaded_at`); the collector, which asks for the age and the references
-    again once it has the row, leaves it for another grace period. If the collector had the row first, the upload starts over as a new one.
+  - An upload that answered has its file. The file is put before its transaction opens under its own key, whose pending row in
+    `removed_files` is written first; the transaction then inserts the blob row (or names that key on the row whose file was
+    missing) and forgets the pending row. A row whose file was there already is touched before and in the transaction
+    (`last_uploaded_at`), so the collector, which asks for the age and the references again once it has the row, leaves it for
+    another grace period. If the collector had the row first, the upload finds no row and writes a new one under its key.
+    An upload that loses a race to another upload of the same bytes touches the winning row and removes its unused file after
+    commit. No connection or lock is held while the blob store takes the bytes or an existence check runs.
+  - A pending key covers a file put by an upload that fails, reports failure after the store took the file, or whose host dies
+    before the row commits: the transaction that named it removes the pending row, and otherwise the collector takes the file
+    once its grace has passed (an hour), checking again for a row naming it. Its own cleanup after commit runs outside the
+    transaction, and a failure there leaves the pending row for the collector.
   - A run that stops part way leaves rows in `removed_files`, and the next run of either job finishes them. A file that can't be
     deleted keeps no other from going, and the run fails with its reason.
   - A render is stored before it is recorded. When its blob was collected meanwhile, or another request recorded the same
     render first, its file is written to `removed_files`; when the recorded one's file is missing, it takes its place.
-  - A host that dies between storing a file and committing its row (or an upload whose transaction rolls back after that)
-    leaves a file no row names. It takes room and nothing else.
   - While a host of a version before this one still runs on the same database, its uploads use keys without an id, and can lose their
     file to a collector as they could before. Uploading the file again repairs it.
 - **Serving.** `GET /api/query/v1/assets/{id}/{name}?v=<sha256[..12]>` serves a published asset's file (an
@@ -762,11 +773,7 @@ through `IEmailSender` (`EmailMessage`: to, name, subject, plain text; templates
 `AddIdentity()` picks SMTP when `Aronia:Email:Smtp:Host` (or `Sender: smtp`) is set, the development sender in a
 development environment, and none otherwise (`Sender: none` forces it); without a sender `users.invite` and recovery are
 `unavailable`/`emailUnavailable` by email, and work with `delivery: link` instead, the link handed to the person who
-asked ([09](09-security.md#identity)), or the host's `recovery-link` command for the first administrator. A send that fails fails the invitation (nothing is kept): an invitation is an
-administrator's operation, sent in its transaction, and the administrator should hear that it didn't go. Recovery
-emails (M8-A2) go out from the `users.recovery` job instead, after the link is committed and outside any request or
-transaction (a failed send fails the job's run and is logged; the person asks again), so a recovery request never
-says, by its answer or its timing, whether the address is a user's. One message per connection: these are rare.
+asked ([09](09-security.md#identity)), or the host's `recovery-link` command for the first administrator. Every account email — an invitation, a recovery link an administrator made, a recovery link someone asked for on `/auth/recover` — is queued in the operation's transaction and sent by the `users.recovery` job after commit, outside any request or transaction: the operation doesn't wait for SMTP and no email goes out for a write that rolled back. The job makes the link for an invitation or administrator recovery link when it sends it (no secret is stored in the queue), and a send that fails fails the job's run and is logged (the administrator invites again or makes a new link, the person asks again); neither `users.invite`'s answer nor a recovery request says, by its answer or its timing, whether an address is a user's. One message per connection: these are rare.
 
 ## Modules
 

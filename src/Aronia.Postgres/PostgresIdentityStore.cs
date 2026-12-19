@@ -390,7 +390,12 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
 
     public async ValueTask<DateTimeOffset?> GetInvitationExpiryAsync(string userId, CancellationToken ct)
     {
-        await using var command = await CommandAsync(ct, "SELECT max(expires_at) FROM user_links WHERE user_id = $1 AND kind = 'invitation' AND used_at IS NULL", Sql.Text(userId));
+        await using var command = await CommandAsync(ct, """
+            SELECT max(expires_at) FROM (
+                SELECT expires_at FROM user_links WHERE user_id = $1 AND kind = 'invitation' AND used_at IS NULL
+                UNION ALL SELECT expires_at FROM recovery_requests WHERE user_id = $1 AND kind = 'invitation' AND expires_at IS NOT NULL
+            ) invitation
+            """, Sql.Text(userId));
         return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is DateTime at ? new DateTimeOffset(DateTime.SpecifyKind(at, DateTimeKind.Utc)) : null;
     }
 
@@ -437,13 +442,15 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
         await PseudonymizePayloadActorsAsync(id, pseudonym, ct).ConfigureAwait(false);
         await ExecuteAsync(DeleteUserTokensSql, ct, Sql.Text(id)).ConfigureAwait(false);
         // Identity rows that name them as who did something (invited a user, made a link or a token) name the pseudonym.
-        foreach (var (table, column) in new[] { ("users", "invited_by"), ("user_links", "created_by"), ("api_tokens", "created_by"), ("grants", "granted_by") })
+        foreach (var (table, column) in new[] { ("users", "invited_by"), ("user_links", "created_by"), ("api_tokens", "created_by"), ("grants", "granted_by"),
+                     ("recovery_requests", "created_by") })
         {
             await ExecuteAsync($"UPDATE {table} SET {column} = {Pseudonymized(column)} WHERE {column} ->> 'id' = $1", ct, Sql.Text(id), Sql.Text(pseudonym)).ConfigureAwait(false);
         }
+        await ExecuteAsync("UPDATE recovery_requests SET actor_name = $2 WHERE actor_name = $1", ct, Sql.Text(id), Sql.Text(pseudonym)).ConfigureAwait(false);
         // Throttles and queued recovery requests keyed by their address go.
         await ExecuteAsync("DELETE FROM throttle_hits WHERE key = ANY (ARRAY['invite:' || $1, 'recover:' || $1])", ct, Sql.Text(id)).ConfigureAwait(false);
-        await ExecuteAsync("DELETE FROM recovery_requests WHERE email = $1", ct, Sql.Text(id)).ConfigureAwait(false);
+        await ExecuteAsync("DELETE FROM recovery_requests WHERE email = $1 OR user_id = $1", ct, Sql.Text(id)).ConfigureAwait(false);
         // Grants, logins, passkeys, secrets, links, sessions, requests and connections (with their codes and refresh tokens) cascade.
         await ExecuteAsync("DELETE FROM users WHERE id = $1", ct, Sql.Text(id)).ConfigureAwait(false);
     }
@@ -617,14 +624,35 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
         await ExecuteAsync("DELETE FROM user_links WHERE user_id = $1 AND kind = $2 AND used_at IS NULL", ct, Sql.Text(userId), Sql.Text(kind)).ConfigureAwait(false);
 
     public async ValueTask InsertRecoveryRequestAsync(RecoveryRequestRow row, CancellationToken ct) =>
-        await ExecuteAsync("INSERT INTO recovery_requests (id, email, base_url, requested_at) VALUES ($1, $2, $3, $4)", ct, Sql.Uuid(row.Id), Sql.Text(row.Email),
-            Sql.Text(row.BaseUrl), Sql.Time(row.RequestedAt)).ConfigureAwait(false);
+        await ExecuteAsync("""
+            INSERT INTO recovery_requests (id, email, base_url, requested_at, kind, user_id, name, language, expires_at, actor_name, created_by, local_developer)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            """, ct, Sql.Uuid(row.Id), Sql.Text(row.Email), Sql.Text(row.BaseUrl), Sql.Time(row.RequestedAt), Sql.Text(row.Kind), Sql.Text(row.UserId),
+            Sql.Text(row.Name), Sql.Text(row.Language), Sql.Time(row.ExpiresAt), Sql.Text(row.ActorName),
+            row.CreatedBy is { } by ? Sql.Actor(by) : Sql.NullableJsonb(null), Sql.Bool(row.LocalDeveloper)).ConfigureAwait(false);
+
+    private const string RequestColumns = "id, email, base_url, requested_at, kind, user_id, name, language, expires_at, actor_name, created_by::text, local_developer";
+
+    private static RecoveryRequestRow MapRequest(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetTime(3))
+    {
+        Kind = r.GetString(4),
+        UserId = r.IsDBNull(5) ? null : r.GetString(5),
+        Name = r.IsDBNull(6) ? null : r.GetString(6),
+        Language = r.IsDBNull(7) ? null : r.GetString(7),
+        ExpiresAt = r.IsDBNull(8) ? null : r.GetTime(8),
+        ActorName = r.IsDBNull(9) ? null : r.GetString(9),
+        CreatedBy = r.IsDBNull(10) ? null : r.GetActor(10),
+        LocalDeveloper = r.GetBoolean(11),
+    };
 
     public ValueTask<RecoveryRequestRow?> TakeRecoveryRequestAsync(CancellationToken ct) =>
-        SingleAsync("""
+        SingleAsync($"""
             DELETE FROM recovery_requests WHERE id = (SELECT id FROM recovery_requests ORDER BY requested_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-            RETURNING id, email, base_url, requested_at
-            """, r => new RecoveryRequestRow(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetTime(3)), ct);
+            RETURNING {RequestColumns}
+            """, MapRequest, ct);
+
+    public async ValueTask DeletePendingEmailsAsync(string userId, IReadOnlyCollection<string> kinds, CancellationToken ct) =>
+        await ExecuteAsync("DELETE FROM recovery_requests WHERE user_id = $1 AND kind = ANY($2)", ct, Sql.Text(userId), Sql.TextArray(kinds)).ConfigureAwait(false);
 
     public async ValueTask InsertFlowAsync(UserFlowRow row, CancellationToken ct) =>
         await ExecuteAsync("INSERT INTO user_flows (id, kind, binding_hash, link_hash, csrf, ceremony, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", ct,

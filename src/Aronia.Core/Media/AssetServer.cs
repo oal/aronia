@@ -646,11 +646,16 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
 /// <summary>
 /// Deletes the files whose rows the jobs below removed (<c>removed_files</c>), after the transaction that removed them and
 /// outside any other. Nothing written since can name one (<see cref="BlobKeys"/>), so it doesn't matter how late a delete
-/// comes or how often; whatever a run leaves, the next one finishes.
+/// comes or how often; whatever a run leaves, the next one finishes. An upload's key is recorded here <see cref="Pending"/>
+/// before its file is put and taken out when its row commits; one left by a failed write or a stopped host goes once it is
+/// older than <see cref="PendingGrace"/>, so a file an upload is still finishing is never taken.
 /// </summary>
 internal static class RemovedFiles
 {
     private const int Page = 100;
+
+    /// <summary>How long an upload's pending key waits for its row to commit before the collector removes its file.</summary>
+    public static readonly TimeSpan PendingGrace = TimeSpan.FromHours(1);
 
     public static async Task DeleteAsync(JobContext context, IBlobStore? store, CancellationToken cancellationToken)
     {
@@ -665,7 +670,7 @@ internal static class RemovedFiles
             IReadOnlyList<string> files;
             await using (var session = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false))
             {
-                files = await session.Platform.ListRemovedFilesAsync(after, Page, cancellationToken).ConfigureAwait(false);
+                files = await session.Platform.ListRemovedFilesAsync(after, Page, context.Clock.GetUtcNow() - PendingGrace, cancellationToken).ConfigureAwait(false);
                 await session.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
             if (files.Count == 0)

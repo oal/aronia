@@ -90,8 +90,8 @@ below). The principles below hold in both.
     HMAC-SHA512), at least 12 characters, a lockout after 5 failures for 15 minutes, 20 attempts per IP in 15 minutes,
     and an unknown address costs the same hashing work. TOTP stays after v1.
   - **Invitations** (`users.invite`, `users.manage`; granting roles with it needs `roles.manage`) create the user and
-    email a link (`/auth/invitation?token=`, 32 random bytes, only the SHA-256 stored, 7 days, single use, replaced by
-    a new invitation); the page registers a passkey (or sets a password where allowed) and signs the person in. At most
+    queue a link emailed by the `users.recovery` job (`/auth/invitation?token=`, 32 random bytes, only the SHA-256
+    stored, 7 days, single use, replaced by a new invitation); the page registers a passkey (or sets a password where allowed) and signs the person in. At most
     5 invitations to an address an hour (`rateLimited`/`tooManyEmails`). An OIDC-only installation
     (`Aronia:Identity:BuiltInUsers: false`) emails no link: the invitee signs in through the provider, and their
     verified email finds the invited user (with `Provisioning: false` too).
@@ -134,7 +134,9 @@ below). The principles below hold in both.
     `users.recovery` job, the same work for every address; the job (the worker's scheduler, M8-A2) looks the address up,
     makes the link and sends the email after committing it, outside any request or transaction, so neither the answer,
     its timing nor a mail server's failure says whether the address is a user (a failed send fails the job's run, is
-    logged, and the person asks again). A link (1 hour, single use) goes to an enabled user's address, at most 3
+    logged, and the person asks again). Invitations and administrator recovery links are queued in the same table by
+    their operations, after their writes, and sent by the same job after commit; the link is made by the job, never
+    stored before it is made, and a send that fails is logged (the administrator tries again). A link (1 hour, single use) goes to an enabled user's address, at most 3
     requests an hour per address (more are dropped silently) and 10 requests an hour per IP (refused). **Users linked
     to an identity provider don't recover by email** by default: their provider decides who they are (its multi-factor
     and conditional access rules, its offboarding), so a mailbox alone must not give them a passkey here. No link goes

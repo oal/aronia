@@ -436,24 +436,69 @@ internal sealed class DeleteWebhookHandler : IOperationHandler<DeleteWebhook, We
     }
 }
 
-internal sealed class TestWebhookHandler(WebhookSender sender) : IOperationHandler<TestWebhook, DeliveryView>
+internal sealed record PreparedWebhookTest(DeliveryRow Delivery, WebhookSender.Attempt Attempt);
+
+/// <summary>
+/// Sends a test webhook's message before its transaction opens (<see cref="IOperationPreparer"/>): the receiver may take
+/// the webhook timeout, and no connection or lock is held while it answers. A dry run sends nothing.
+/// </summary>
+internal sealed class TestWebhookPreparer(WebhookSender sender, Hosting.EnvironmentState? environment = null) : IOperationPreparer
+{
+    public string Operation => "webhooks.test";
+
+    public async ValueTask<object?> PrepareAsync(object input, PreparationContext context, CancellationToken cancellationToken)
+    {
+        var operation = (TestWebhook)input;
+        if (context.DryRun)
+        {
+            return null;
+        }
+        if (environment is not null)
+        {
+            await environment.EnsureOutboundAsync("sending a test webhook", cancellationToken).ConfigureAwait(false);
+        }
+        WebhookRow webhook;
+        await using (var read = await context.Storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            webhook = await read.Platform.GetWebhookAsync(operation.Webhook, cancellationToken).ConfigureAwait(false)
+                ?? throw Fail.NotFound(NotFoundReason.Webhook, $"There is no webhook {operation.Webhook}.", "List the webhooks with webhooks.list.");
+        }
+        var now = context.Clock.GetUtcNow();
+        var at = now.AddTicks(-(now.Ticks % 10));
+        var payload = new JsonObject
+        {
+            ["type"] = WebhookKinds.TestType,
+            ["timestamp"] = Serialization.FieldJson.FormatInstant(at),
+            ["data"] = new JsonObject { ["webhook"] = webhook.Id.ToString(), ["name"] = webhook.Name },
+        };
+        var delivery = WebhookDispatcher.NewDelivery(webhook, $"msg_{Guid.CreateVersion7(at):N}", null, WebhookKinds.TestType, payload, at);
+        var attempt = await sender.SendAsync(webhook, delivery, cancellationToken).ConfigureAwait(false);
+        return new PreparedWebhookTest(delivery, attempt);
+    }
+}
+
+internal sealed class TestWebhookHandler : IOperationHandler<TestWebhook, DeliveryView>
 {
     public async ValueTask<DeliveryView> Handle(TestWebhook op, OperationContext ctx, CancellationToken ct)
     {
         var webhook = await WebhookHandlers.FindAsync(ctx, op.Webhook, ct).ConfigureAwait(false);
-        var payload = new JsonObject
-        {
-            ["type"] = WebhookKinds.TestType,
-            ["timestamp"] = Serialization.FieldJson.FormatInstant(ctx.Now),
-            ["data"] = new JsonObject { ["webhook"] = webhook.Id.ToString(), ["name"] = webhook.Name },
-        };
-        var delivery = WebhookDispatcher.NewDelivery(webhook, $"msg_{ctx.NewId():N}", null, WebhookKinds.TestType, payload, ctx.Now);
         if (ctx.DryRun)
         {
-            return DeliveryView.From(delivery, payload: true);
+            var payload = new JsonObject
+            {
+                ["type"] = WebhookKinds.TestType,
+                ["timestamp"] = Serialization.FieldJson.FormatInstant(ctx.Now),
+                ["data"] = new JsonObject { ["webhook"] = webhook.Id.ToString(), ["name"] = webhook.Name },
+            };
+            var dry = WebhookDispatcher.NewDelivery(webhook, $"msg_{ctx.NewId():N}", null, WebhookKinds.TestType, payload, ctx.Now);
+            return DeliveryView.From(dry, payload: true);
         }
-        var attempt = await sender.SendAsync(webhook, delivery, ct).ConfigureAwait(false);
-        var recorded = delivery with
+        if (ctx.Prepared is not PreparedWebhookTest prepared)
+        {
+            throw new InvalidOperationException("webhooks.test ran without its preparation step (TestWebhookPreparer), which sends before the transaction opens.");
+        }
+        var attempt = prepared.Attempt;
+        var recorded = prepared.Delivery with
         {
             State = attempt.Success ? DeliveryStates.Succeeded : DeliveryStates.Dead,
             Attempts = 1,

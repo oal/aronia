@@ -168,7 +168,7 @@ public sealed class BlobCollectTests : IDisposable
     }
 
     [Fact]
-    public async Task The_collector_waits_for_an_upload_that_is_putting_a_missing_file_again()
+    public async Task An_upload_putting_a_missing_file_while_the_collector_removes_the_blob_starts_again_under_its_own_key()
     {
         await using var host = await StartAsync();
         var jpeg = MediaTests.Jpeg(300, 200);
@@ -176,16 +176,18 @@ public sealed class BlobCollectTests : IDisposable
         host.Clock.Advance(TimeSpan.FromDays(2));
         File.Delete(Assert.Single(Files("blobs")));
 
-        Task? collecting = null;
+        // The collector takes the row and its file while the upload is putting the missing file: the upload has its own
+        // key already, and inserts a new row for it once the collector committed.
         _store.BeforePut = async _ =>
         {
-            collecting = CollectAsync(host);
-            await Task.Delay(300, Ct);
-            Assert.False(collecting.IsCompleted);
+            _store.BeforePut = null;
+            await CollectAsync(host);
+            Assert.Null(await KeyAsync(host, sha));
         };
-        Assert.Equal((sha, false), await UploadAsync(host, jpeg));
-        await collecting!.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        Assert.Equal((sha, true), await UploadAsync(host, jpeg));
         await AssertWholeAsync(host, sha);
+        Assert.Single(Files("blobs"));
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.removed_files"));
     }
 
     [Fact]
@@ -201,7 +203,6 @@ public sealed class BlobCollectTests : IDisposable
                 _store.BeforePut = null;
                 second = UploadAsync(host, jpeg);
                 await Task.Delay(300, Ct);
-                Assert.False(second.IsCompleted);
                 if (fails)
                 {
                     throw new IOException("No room.");
@@ -210,10 +211,42 @@ public sealed class BlobCollectTests : IDisposable
             var first = await MediaTests.UploadAsync(host, jpeg, "lake.jpg");
             Assert.Equal(fails ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.Created, first.Status);
             var (sha, created) = await second!.WaitAsync(TimeSpan.FromSeconds(30), Ct);
-            Assert.Equal(fails, created);
+            if (fails)
+            {
+                Assert.True(created);
+            }
+            else
+            {
+                Assert.NotEqual((bool)first.Json["created"]!, created);
+            }
             await AssertWholeAsync(host, sha);
             Assert.Single(Files("blobs"), f => f.Contains(sha, StringComparison.Ordinal));
+            // A put that failed may still have taken the file, so its pending key stays for the collector's grace.
+            Assert.Equal(fails ? 1 : 0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.removed_files"));
         }
+    }
+
+    [Fact]
+    public async Task A_put_that_fails_or_reports_failure_after_the_store_took_the_file_is_collected_after_the_pending_grace()
+    {
+        await using var host = await StartAsync();
+        var jpeg = MediaTests.Jpeg(300, 200);
+        // The store takes the file, then reports an error: no row names the file, and its pending marker keeps the
+        // collector from taking it while an upload could still be about to commit its row.
+        _store.BeforePut = _ => Task.CompletedTask;
+        _store.AfterPut = _ => throw new IOException("The connection dropped after the file went up.");
+        (await MediaTests.UploadAsync(host, jpeg, "lake.jpg")).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "blobStoreUnavailable");
+        _store.AfterPut = null;
+        _store.BeforePut = null;
+        Assert.Single(Files("blobs"));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.removed_files WHERE pending"));
+        await CollectAsync(host);
+        Assert.Single(Files("blobs"));
+
+        host.Clock.Advance(TimeSpan.FromHours(1) + TimeSpan.FromMinutes(1));
+        await CollectAsync(host);
+        Assert.Empty(Files("blobs"));
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.removed_files"));
     }
 
     [Fact]
@@ -360,6 +393,36 @@ public sealed class BlobCollectTests : IDisposable
         await RenderAsync(host, sha);
         await AssertOneRenderAsync(host);
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.removed_files"));
+    }
+
+    [Fact]
+    public async Task An_upload_puts_its_file_before_its_transaction_so_other_writes_continue_while_the_store_takes_it()
+    {
+        await using var host = await StartAsync();
+        var arrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _store.BeforePut = async _ =>
+        {
+            arrived.TrySetResult();
+            await release.Task;
+        };
+        var upload = MediaTests.UploadAsync(host, MediaTests.Jpeg(300, 200), "slow.jpg");
+        try
+        {
+            await arrived.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            // While the store still has the file, another write commits: the upload holds no transaction or lock.
+            Assert.False(upload.IsCompleted);
+            await Entries.CreateAndPublishAsync(host, Entries.Author("Concurrent")).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+            Assert.False(upload.IsCompleted);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        var answer = await upload.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        Assert.Equal(HttpStatusCode.Created, answer.Status);
+        var sha = (string)answer.Json["blob"]!["sha256"]!;
+        await AssertWholeAsync(host, sha);
     }
 }
 
