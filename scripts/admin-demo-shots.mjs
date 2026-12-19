@@ -57,8 +57,8 @@ const shots = {
   },
   review: {
     scene: "review",
-    alt: "A changeset in review: its entries, what publishing it changes field by field, and the reviewer's approve and reject.",
-    pins: { entries: "section:has(h2:text-is('Entries'))", diff: "h2:text-is('What publishing it changes')", decision: "h2:text-is('Your decision')", publish: "button:has-text('Publish…')" },
+    alt: "A changeset in review: its entries, each with what publishing it changes field by field, and the reviewer's approve and reject.",
+    pins: { entries: "[data-testid='changeset-entries'] > .section-head-row", diff: "[data-testid='changeset-entries'] li.cs-entry >> nth=0 >> .entry-changes", decision: "h2:text-is('Your decision')", publish: "button:has-text('Publish…')" },
   },
   media: {
     scene: "media",

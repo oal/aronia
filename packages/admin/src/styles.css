@@ -1859,24 +1859,25 @@ table.list tbody tr:hover td {
   margin-right: var(--space-1);
 }
 /* An entry's name in ink (underlined when pointed at), its type a quiet label beside it, as the tree has them. */
-.entry-title a,
-.cs-entry-title {
+.entry-title a {
   color: var(--text);
   font-weight: var(--weight-semibold);
   text-decoration: none;
 }
-.entry-title a:hover,
-.cs-entry-title:hover {
+.entry-title a:hover {
   color: var(--accent);
   text-decoration: underline;
 }
-.entry-header > .chip,
-.cs-entry-head > .chip {
+.entry-header > .chip {
   padding: 0;
   background: none;
   color: var(--text-3);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
+}
+.entry-changes {
+  display: grid;
+  gap: var(--space-4);
 }
 .entry + .entry {
   margin-top: 0;
@@ -5585,9 +5586,6 @@ a.button:hover {
 .compare-drawer-body {
   padding: var(--space-3) var(--space-4) var(--space-4);
 }
-.entry-bare > .entry-header[hidden] {
-  display: none;
-}
 /* A published changeset's entries on its page (M24-B2): a line each, with what it did and Compare. */
 .published-entries {
   display: grid;
@@ -7574,47 +7572,39 @@ a.asset-card:focus-visible {
   /* The quiet buttons' text lines up with the card's. */
   margin-inline-start: calc(-1 * var(--space-4));
 }
-.changeset-entries {
-  display: grid;
-  gap: var(--space-2);
-}
+/* A changeset's entries (its page, open): one card each, with what publishing it changes. */
 .changeset-entries .section-head-row {
   align-items: center;
-  margin-bottom: 0;
 }
 .changeset-entries .section-head-row .section-title {
   margin-right: auto;
 }
 .cs-entry-list {
   display: grid;
+  gap: var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.cs-entry {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) 0;
-  border-top: 1px solid var(--border);
-}
-.cs-entry:first-child {
-  border-top: none;
-}
-.cs-entry-head {
-  display: flex;
+/* Compare, the Reviewed tick and Remove, at the end of the card's heading row. */
+.entry-actions {
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-}
-.cs-entry-title {
-  font-weight: var(--weight-semibold);
-  color: var(--text);
-}
-.cs-entry-remove {
   margin-left: auto;
 }
+.entry-actions > .entry-compare {
+  margin-left: 0;
+}
+.entry-tick {
+  font-size: var(--text-sm);
+}
+.published-entry-head > .entry-tick {
+  margin-left: var(--space-2);
+}
 .cs-entry-summary {
-  margin: var(--space-1) 0 0;
+  margin: calc(-1 * var(--space-2)) 0 0;
   color: var(--text-2);
   font-size: var(--text-sm);
 }
@@ -8670,6 +8660,10 @@ table.list tbody tr:hover th {
    (1024 px) and scaled to the picture's width; the pair is one link to the compare route. */
 .page-pictures {
   margin: var(--space-2) 0 var(--space-3);
+}
+.page-pictures-shown {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-sm);
 }
 .page-pictures-link {
   display: inline-flex;

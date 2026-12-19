@@ -24,7 +24,8 @@ import { useMediaQuery } from "../../editor/preview/layout.js";
 import { entryPlaces } from "../../editor/preview/changesetPage.js";
 import { supportKey, usePreviewSupport } from "../../editor/preview/support.js";
 import { PreviewChannel, previewOrigin, samePath, sitePath, type FocusRequest, type OutlineSet, type ScrollPosition } from "../../editor/preview/link.js";
-import { EntryChanges, comparable } from "../ChangesetReview.js";
+import { comparable } from "../ChangesetReview.js";
+import { EntryChanges } from "../changeset/EntryChanges.js";
 import { useChangesetDecision, useChangesetDiff } from "../changeset/decision.js";
 import { CompareBar, ReviewBadges } from "./CompareBar.js";
 import { CompareDrawer } from "./CompareDrawer.js";
@@ -557,7 +558,7 @@ function Compare({ id, search, template, origin, changeset, published }: { id: s
               onReviewed={(value) => setTick(selectedRail.id, selectedRail.fingerprint, value)}
             >
               {selectedDiff ? (
-                <EntryChanges entry={selectedDiff} changeset={id} model={model} titles={titles} heading={false} />
+                <EntryChanges entry={selectedDiff} changeset={id} model={model} titles={titles} />
               ) : (published ? publishedDiff.pending : loaded === undefined) ? (
                 <Loading label={t("review.loading")} />
               ) : (

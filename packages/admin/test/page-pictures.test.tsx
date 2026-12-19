@@ -110,6 +110,39 @@ describe("the pictures", () => {
     expect(container.querySelector('[data-testid="page-pictures"]')).toBeNull();
   });
 
+  it("pictures the page that shows an entry without one of its own, labelled with its title", async () => {
+    const host = fakeHost(tokens);
+    const { container } = render(
+      <FakeAdmin services={servicesFor(host, { previewUrl: PREVIEW })} queries={testQueryClient()}>
+        <StoryRouter>
+          <PictureBudgetProvider>
+            <PagePictures changeset={CHANGESET} entry="author" title="Ada" published place={null} shownOn={{ entry: "home", title: "Home", site: "main", locale: "en", path: "/en" }} />
+          </PictureBudgetProvider>
+        </StoryRouter>
+      </FakeAdmin>,
+    );
+    expect((await screen.findByTestId("pictures-shown-on")).textContent).toBe("Shown on: Home");
+    await waitFor(() => expect(container.querySelectorAll("iframe.page-picture-frame")).toHaveLength(2));
+    for (const frame of container.querySelectorAll<HTMLIFrameElement>("iframe.page-picture-frame")) expect(new URL(frame.src).searchParams.get("path")).toBe("/en");
+    // An open changeset's entry whose own place reads as none: the same page, before as published and after in the changeset.
+    cleanup();
+    const open = fakeHost((call) => (call.path.startsWith("/api/authoring/v1/entries/author") ? { status: 200, body: { id: "author", locale: null, sys: { site: "main", url: null, status: "published" } } } : tokens(call)));
+    const { container: second } = render(
+      <FakeAdmin services={servicesFor(open, { previewUrl: PREVIEW })} queries={testQueryClient()}>
+        <StoryRouter>
+          <PictureBudgetProvider>
+            <PagePictures changeset={CHANGESET} entry="author" title="Ada" published={false} shownOn={{ entry: "home", title: null, site: "main", locale: "en", path: "/en" }} />
+          </PictureBudgetProvider>
+        </StoryRouter>
+      </FakeAdmin>,
+    );
+    expect((await screen.findByTestId("pictures-shown-on")).textContent).toBe("Shown on: Untitled");
+    await waitFor(() => expect(second.querySelectorAll("iframe.page-picture-frame")).toHaveLength(2));
+    const kinds = open.calls.filter((c) => c.path.startsWith("/api/authoring/v1/preview-tokens")).map((c) => c.body as { published?: boolean; changesets?: string[] });
+    expect(kinds.some((k) => k.published === true)).toBe(true);
+    expect(kinds.some((k) => k.changesets?.includes(CHANGESET))).toBe(true);
+  });
+
   describe("the probe", () => {
     beforeEach(() => PREVIEW_SUPPORT.clear());
     const frames = (container: HTMLElement) => [...container.querySelectorAll<HTMLIFrameElement>("iframe.page-picture-frame")];

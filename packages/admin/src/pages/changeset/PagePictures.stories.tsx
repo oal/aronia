@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { Handler } from "../../../testing/fakeHost.js";
 import { ago, changesets, inHours } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
-import { PagePictures, PictureBudgetProvider, PicturesNote, type PicturePlace } from "./PagePictures.js";
+import { PagePictures, PictureBudgetProvider, PicturesNote, type PicturePlace, type ShownOn } from "./PagePictures.js";
 
 const ENTRY = "0195f3b0-0000-7000-8000-00000000e001";
 
@@ -18,13 +18,13 @@ const tokens: Handler = (call) =>
       }
     : undefined;
 
-function Pictures({ place, published = true, created = false, count = 1 }: { place: PicturePlace | null; published?: boolean; created?: boolean; count?: number }) {
+function Pictures({ place, published = true, created = false, count = 1, shownOn = null }: { place: PicturePlace | null; published?: boolean; created?: boolean; count?: number; shownOn?: ShownOn | null }) {
   return (
     <StoryRouter path={`/changesets/${changesets.april}`}>
       <PictureBudgetProvider>
         <PicturesNote />
         {Array.from({ length: count }, (_, i) => (
-          <PagePictures key={i} changeset={changesets.april} entry={`${ENTRY.slice(0, -1)}${i}`} title="Garden talk in April" published={published} place={place} created={created} />
+          <PagePictures key={i} changeset={changesets.april} entry={`${ENTRY.slice(0, -1)}${i}`} title="Garden talk in April" published={published} place={place} created={created} shownOn={shownOn} />
         ))}
       </PictureBudgetProvider>
     </StoryRouter>
@@ -53,3 +53,7 @@ export const NewPage: Story = { args: { place: { site: "main", locale: "en", bef
 export const ManyEntries: Story = { args: { count: 6 } };
 /** A site on an older preview package: a note in place of the pictures (two frames of it in one tab would read one slot). */
 export const OlderPackage: Story = { args: { count: 2 }, parameters: { previewSupport: "older" } };
+/** An entry without a page of its own (an author): the first published page that shows it, labelled with that page's title. */
+export const ShownOnAPage: Story = {
+  args: { place: null, shownOn: { entry: "0195f3b0-0000-7000-8000-00000000e0ff", title: "Garden talk in April", site: "main", locale: "en", path: "/garden-talk-in-april" } },
+};

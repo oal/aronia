@@ -213,7 +213,9 @@ Each ends with a verifier whose findings go into the next.
   cells of the comparison table after the common start and end (`DIFF_LIMITS`). The pictures share the compare route's tokens and
   use the compare route's slots, the tab's with `b`/`a` (after review; they were `pb`/`pa`). In a published compare the entries not selected are still outlined whole (their changed
   paths would take an `entries.diff` per part), and the open compare stays on `changesets.get`/`changesets.diff`, which its
-  decision needs anyway.
+  decision needs anyway. *After review*: the changeset page's Entries card and its changes are one list (a card per entry with its
+  actions, conflicts, the Reviewed tick, pictures and field changes), and an entry without a page of its own is pictured on the
+  page `changesets.compare`'s `shownOn` names (the first published page that references it, read for a page of entries at once).
 
 ## End to end
 

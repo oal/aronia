@@ -820,6 +820,12 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       ];
       return ok({ changeset: cs.id, state: cs.state, entries, total: entries.length, next: null, publishedAt: cs.publishedAt, publishedBy: { kind: ingrid.kind, id: ingrid.id, client: null, name: ingrid.name }, visibility: "current" });
     }
+    if (action === "compare") {
+      // An open changeset (its page reads it for the pages that show its entries without a page of their own): every
+      // entry of the demonstration has a page, so none names one.
+      const entries = changesetView(cs).entries.map((e) => ({ entry: e.id, type: e.type, title: e.title, kind: e.created ? "created" : "changed", parts: [], pages: [], changedAgain: null, beforeMissing: false, shownOn: null }));
+      return ok({ changeset: cs.id, state: cs.state, entries, total: entries.length, next: null, publishedAt: null, publishedBy: null, visibility: "current" });
+    }
     if (action === "validate") return ok({ valid: true, problem: null, contentHash: contentHash(cs.id) });
     if (action === "request-review") {
       if (!dryRun) {

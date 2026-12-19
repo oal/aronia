@@ -160,13 +160,28 @@ export interface PagePicturesProps {
   /** An open changeset's entry: read its place once the pair is on screen (`entryPlaces`). */
   created?: boolean;
   takenDown?: boolean;
+  /**
+   * For an entry without a page of its own (an author, an image): a published page that shows it (changesets.compare's
+   * `shownOn`), pictured at the same address on both sides, labelled with that page's title.
+   */
+  shownOn?: ShownOn | null;
+}
+
+/** A published page that shows an entry without one of its own, as changesets.compare names it. */
+export interface ShownOn {
+  entry: string;
+  title: string | null;
+  site: string;
+  locale: string;
+  path: string;
 }
 
 /**
  * The pair: Before and After pictures of the entry's first page, a link to the compare route at the entry. Nothing when the
- * site has no preview route or the person can't make preview tokens (the caller checks), or the entry has no page.
+ * site has no preview route or the person can't make preview tokens (the caller checks), or the entry has no page and
+ * nothing names one that shows it.
  */
-export function PagePictures({ changeset, entry, title, published, place, created = false, takenDown = false }: PagePicturesProps) {
+export function PagePictures({ changeset, entry, title, published, place, created = false, takenDown = false, shownOn = null }: PagePicturesProps) {
   const { t } = useI18n();
   const { api, config } = useApp();
   const box = useRef<HTMLDivElement>(null);
@@ -178,12 +193,16 @@ export function PagePictures({ changeset, entry, title, published, place, create
     staleTime: 60_000,
     queryFn: () => entryPlaces(api, changeset, entry, null, takenDown, created),
   });
-  const at = place !== undefined ? place : (read.data ?? null);
+  const own = place !== undefined ? place : (read.data ?? null);
+  // Known to have no page of its own on either side: the page that shows it, if there is one.
+  const pageless = (place !== undefined || read.isSuccess) && (own === null || (own.before === null && own.after === null));
+  const shown = pageless && shownOn !== null ? shownOn : null;
+  const at: PicturePlace | null = shown !== null ? { site: shown.site, locale: shown.locale, before: shown.path, after: shown.path } : own;
   const key = at !== null && config.previewUrl ? supportKey(config.previewUrl, at.site) : null;
   const support = usePreviewSupport(key);
   const probe = useProbe(entry, key);
   // Known to have no page on either side: nothing at all. A site whose overlay is older: the note says why there are none.
-  if ((place !== undefined || read.isSuccess) && (at === null || (at.before === null && at.after === null))) return null;
+  if (pageless && shown === null) return null;
   if (support === "older") return null;
   // Until the site's overlay said it keeps frames apart, only the probe's first side with a page loads.
   const probing = support === undefined;
@@ -192,6 +211,11 @@ export function PagePictures({ changeset, entry, title, published, place, create
   const sides = published ? { before: t("compare.published.before"), after: t("compare.published.after") } : { before: t("compare.before"), after: t("compare.after") };
   return (
     <div className="page-pictures" ref={box} data-testid="page-pictures" data-live={live ? "true" : undefined}>
+      {shown !== null ? (
+        <p className="page-pictures-shown muted" data-testid="pictures-shown-on">
+          {t("pictures.shownOn", { title: shown.title ?? t("entry.untitled") })}
+        </p>
+      ) : null}
       <Link to="/changesets/$id/compare" params={{ id: changeset }} search={{ entry }} className="page-pictures-link">
         <span className="visually-hidden">{t("pictures.open", { title, path: at?.after ?? at?.before ?? "/" })}</span>
         <Picture side="before" label={sides.before} live={loads("before")} place={at} changeset={changeset} kind={published ? "before" : "published"} empty={created ? t("pictures.new") : t("pictures.none")} />

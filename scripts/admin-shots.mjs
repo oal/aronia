@@ -3371,7 +3371,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await shoot(a.page, "add-entry-picker-en-light-desktop");
   await add.getByTestId("add-entry-confirm").click();
   await until("the walk isn't in the changeset", async () => (await changesetOf(spring)).entries.some((e) => e.id === walk));
-  await a.page.getByTestId("changeset-entries").getByText("A walk through the orchard").waitFor({ timeout: 15_000 });
+  await a.page.getByTestId("changeset-entries").getByText("A walk through the orchard", { exact: true }).first().waitFor({ timeout: 15_000 });
   // The changed page, from its shared draft (the picker's second step offers all three ways).
   await a.page.getByTestId("add-entry").click();
   await add.getByTestId("add-entry-search").fill("spring opening hours");
@@ -3433,7 +3433,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await b.page.getByRole("heading", { level: 1, name: /Copy assistant/ }).waitFor({ timeout: 15_000 });
   await b.page.getByTestId("manage-work-in").click();
   await framed(b.page, agentCs).waitFor({ timeout: 15_000 });
-  await b.page.getByTestId("changeset-entries").getByRole("link", { name: "Visiting the nursery" }).click();
+  await b.page.getByTestId("changeset-entries").getByRole("link", { name: "Visiting the nursery", exact: true }).click();
   await b.page.waitForURL(new RegExp(`/admin/entries/${visit}\\?.*changeset=${agentCs}`), { timeout: 15_000 });
   const summary = b.page.getByRole("textbox", { name: "Summary" });
   await summary.fill("Directions, parking and the bus from town (line 31).");
@@ -3518,14 +3518,14 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   // 8. The changeset's page in Norwegian (dark) and at phone width.
   const nb = await open({ lang: "nb", theme: "dark" });
   await nb.page.goto(`${host}/admin/changesets/${picks}`);
-  await nb.page.getByTestId("changeset-entries").getByText("Garden tours").waitFor({ timeout: 15_000 });
+  await nb.page.getByTestId("changeset-entries").getByText("Garden tours", { exact: true }).first().waitFor({ timeout: 15_000 });
   await nb.page.getByText("Planlegg …").waitFor({ timeout: 15_000 });
   await check(nb.page, nb.errors, "changeset page (nb, dark, desktop)");
   await shoot(nb.page, "changeset-page-nb-dark-desktop", { fullPage: true });
   await nb.context.close();
   const phone = await open({ device: "phone" });
   await phone.page.goto(`${host}/admin/changesets/${picks}`);
-  await phone.page.getByTestId("changeset-entries").getByText("Garden tours").waitFor({ timeout: 15_000 });
+  await phone.page.getByTestId("changeset-entries").getByText("Garden tours", { exact: true }).first().waitFor({ timeout: 15_000 });
   await check(phone.page, phone.errors, "changeset page (en, light, phone)");
   await shoot(phone.page, "changeset-page-en-light-phone", { fullPage: true });
   const overflow = await phone.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -3878,7 +3878,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   writeFileSync(join(work, "nora-passkeys.json"), JSON.stringify(noraPasskeys));
   ok("Nora, in Norwegian: invitation, a changeset, a page made in the tree and edited beside the preview, an upload whose diff shows the file's details, review requested");
 
-  // 8. Ola reviews in English: the page after the clean-ups (one line per entry, the fingerprint in words), approves
+  // 8. Ola reviews in English: the page after the clean-ups (one card per entry, the fingerprint in words), approves
   // with a step-up and publishes.
   const o = await open({ storageState, passkeys });
   await o.page.goto(`${host}/admin/changesets/${talk}`);

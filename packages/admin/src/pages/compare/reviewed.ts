@@ -27,6 +27,9 @@ export function entryFingerprint(entry: FingerprintSource): string {
   return [...parts, ...changes].join(",");
 }
 
+/** A person's ticks on a changeset: entry id to the fingerprint it was ticked at. */
+export type Ticks = Readonly<Record<string, string>>;
+
 /** The ticks kept for a person and changeset: entry id to the fingerprint it was ticked at (none without storage). */
 export function readReviewed(user: string | null, changeset: string): Record<string, string> {
   if (user === null) return {};

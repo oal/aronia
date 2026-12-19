@@ -1,23 +1,31 @@
-// A changeset's entries on its page (docs/spec/13-admin.md#changesets): each entry it holds with its type, whether it
-// is new or changes structure, the fields it changes per locale, and its conflicts (linked to the editor, where they
-// are resolved); Add an entry (a picker over the shared view, then changesets.addEntry from the shared draft, or a
-// move, or from what is published) and Remove one (changesets.removeEntry, after a dry run). The core decides: when it
-// refuses because pages created in the changeset sit under the entry (draftedChildren), the dialog names them and offers
-// to remove one of them first.
+// A changeset's entries on its page (docs/spec/13-admin.md#changesets), one card each with what publishing it changes: its
+// title (to the editor in the changeset), type, whether it is new or changes structure, the fields it changes per locale in a
+// line and its conflicts (linked to the editor, where they are resolved), Compare and its pictures of pages (M24), the
+// Reviewed tick the compare route keeps in this browser, Remove, and its field changes in full (changesets.diff, as its pages
+// arrive). Add an entry (a picker over the shared view, then changesets.addEntry from the shared draft, or a move, or from
+// what is published) and Remove one (changesets.removeEntry, after a dry run). The core decides: when it refuses because
+// pages created in the changeset sit under the entry (draftedChildren), the dialog names them and offers to remove one of
+// them first.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup, Text } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp } from "../../app.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
+import type { Titles } from "../../components/FieldDiff.js";
+import { Icon } from "../../components/icons.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
-import { Badge, Button, EmptyState, EntryStatusBadge } from "../../components/ui.js";
+import { Badge, Button, CheckboxField, EmptyState, EntryStatusBadge, Notice } from "../../components/ui.js";
 import { useI18n, type I18n } from "../../i18n/i18n.js";
 import { changeKey } from "../../model/diff.js";
 import { fieldLabel, typeLabel, type FormModel } from "../../model/form.js";
+import { entryFingerprint, isReviewed, type Ticks } from "../compare/reviewed.js";
+import type { EntryDiff, LoadedDiff } from "./decision.js";
+import { EntryChanges } from "./EntryChanges.js";
+import { PagePictures, PicturesNote, type ShownOn } from "./PagePictures.js";
 import { useFormModel } from "./PublishProblems.js";
 
 type View = AuthoringResult<"changesets.get">;
@@ -48,87 +56,207 @@ function summaryOf(entry: Held, model: FormModel, builtIn: (key: string) => stri
   return languages.length > 0 ? i18n.t("csEntries.summary", { fields: fieldText, languages: i18n.list(languages) }) : fieldText;
 }
 
-export function ChangesetEntries({ view, canAdd, canRemove }: { view: View; canAdd: boolean; canRemove: boolean }) {
-  const i18n = useI18n();
-  const { t } = i18n;
-  const model = useFormModel();
-  const builtIn = builtInLabel(t);
+export interface ChangesetEntriesProps {
+  /** The changeset as changesets.get reads it: its entries, in its order. */
+  view: View;
+  /** Its diff, as far as its pages have arrived (null before the first). */
+  diff: LoadedDiff | null;
+  model: FormModel;
+  titles: Titles;
+  /** Compare on pages and the pictures (the site previews and the person may make preview tokens). */
+  compare: boolean;
+  /** For entries without a page of their own: a published page that shows each (changesets.compare's `shownOn`). */
+  shownOn?: ReadonlyMap<string, ShownOn>;
+  ticks: Ticks;
+  onTick: (entry: string, fingerprint: string, ticked: boolean) => void;
+  canAdd: boolean;
+  canRemove: boolean;
+}
+
+export function ChangesetEntries({ view, diff, model, titles, compare, shownOn, ticks, onTick, canAdd, canRemove }: ChangesetEntriesProps) {
+  const { t } = useI18n();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Held | null>(null);
+  const diffOf = useMemo(() => new Map((diff?.entries ?? []).map((e) => [e.entry, e])), [diff]);
+  // An entry the diff lists that changesets.get didn't yet (it was read a moment apart): shown too, from the diff alone.
+  const unlisted = useMemo(() => {
+    const listed = new Set(view.entries.map((e) => e.id));
+    return (diff?.entries ?? []).filter((e) => !listed.has(e.entry));
+  }, [view.entries, diff]);
+  const count = view.entries.length + unlisted.length;
   return (
-    <section className="card changeset-entries" aria-labelledby="cs-entries" data-testid="changeset-entries">
+    <section className="changes changeset-entries" aria-labelledby="cs-entries" data-testid="changeset-entries">
       <div className="section-head-row">
         <h2 id="cs-entries" className="section-title">
           {t("csEntries.title")}
         </h2>
-        <p className="section-count">{t("csEntries.count", { count: view.entries.length })}</p>
+        {count > 0 ? (
+          <p className="section-count" data-testid="diff-count">
+            {t("review.count", { count })}
+          </p>
+        ) : null}
         {canAdd ? (
           <Button size="sm" icon="plus" onPress={() => setAdding(true)} data-testid="add-entry">
             {t("csEntries.add")}
           </Button>
         ) : null}
       </div>
-      {view.entries.length === 0 ? (
+      <PicturesNote />
+      {diff !== null && !diff.complete ? (
+        <Notice tone="info" role="status" testId="diff-progress">
+          <p>{t("review.progress", { loaded: diff.entries.length, total: diff.total })}</p>
+        </Notice>
+      ) : null}
+      {count === 0 ? (
         <EmptyState icon="content" title={t("csEntries.empty")}>
           {canAdd ? t("csEntries.emptyText") : null}
         </EmptyState>
       ) : (
-        <ul className="cs-entry-list">
-          {view.entries.map((entry) => {
-            const title = entry.title ?? t("entry.untitled");
-            const locale = openLocale(entry);
-            const conflicts = entry.parts.reduce((n, p) => n + p.conflicts.length, 0);
-            const conflictLocale = conflicts > 0 ? (entry.parts.find((p) => p.conflicts.length > 0)?.locale ?? null) : undefined;
-            return (
-              <li key={entry.id} className="cs-entry" data-entry={entry.id}>
-                <div className="cs-entry-head">
-                  <Link to="/entries/$id" params={{ id: entry.id }} search={{ changeset: view.id, ...(locale ? { locale } : {}) }} className="cs-entry-title">
-                    {title}
-                  </Link>
-                  <span className="chip">{typeLabel(model, entry.type)}</span>
-                  {entry.created ? <Badge tone="success">{t("review.newEntry")}</Badge> : null}
-                  {entry.changes
-                    .filter((c) => !(entry.created && c.kind === "create"))
-                    .map((c, i) => {
-                      const key = changeKey(c.kind);
-                      return (
-                        <span key={i} className={`badge badge-${c.kind}`}>
-                          {key ? t(key) : c.kind}
-                          {c.locale ? ` (${i18n.languageName(c.locale)})` : ""}
-                        </span>
-                      );
-                    })}
-                  {canRemove ? (
-                    <Button size="sm" variant="quiet" className="cs-entry-remove" onPress={() => setRemoving(entry)} aria-label={t("csEntries.removeNamed", { title })}>
-                      {t("csEntries.remove")}
-                    </Button>
-                  ) : null}
-                </div>
-                <p className="cs-entry-summary">
-                  {summaryOf(entry, model, builtIn, i18n)}
-                  {conflictLocale !== undefined ? (
-                    <>
-                      {" · "}
-                      <Link
-                        to="/entries/$id"
-                        params={{ id: entry.id }}
-                        search={{ changeset: view.id, ...(conflictLocale ? { locale: conflictLocale } : {}) }}
-                        className="text-link cs-entry-conflict"
-                        data-testid="entry-conflict"
-                      >
-                        {t("csEntries.conflicts", { count: conflicts })}
-                      </Link>
-                    </>
-                  ) : null}
-                </p>
-              </li>
-            );
-          })}
+        <ul className="cs-entry-list" aria-labelledby="cs-entries">
+          {view.entries.map((entry) => (
+            <HeldEntry
+              key={entry.id}
+              held={entry}
+              diff={diffOf.get(entry.id) ?? null}
+              changeset={view.id}
+              model={model}
+              titles={titles}
+              compare={compare}
+              shownOn={shownOn?.get(entry.id) ?? null}
+              complete={diff?.complete ?? false}
+              ticks={ticks}
+              onTick={onTick}
+              onRemove={canRemove ? () => setRemoving(entry) : null}
+            />
+          ))}
+          {unlisted.map((entry) => (
+            <HeldEntry key={entry.entry} held={null} diff={entry} changeset={view.id} model={model} titles={titles} compare={compare} shownOn={shownOn?.get(entry.entry) ?? null} complete ticks={ticks} onTick={onTick} onRemove={null} />
+          ))}
         </ul>
       )}
       <AddEntryDialog view={view} isOpen={adding} onClose={() => setAdding(false)} />
       <RemoveEntryDialog view={view} entry={removing} onClose={() => setRemoving(null)} onRemoveInstead={setRemoving} />
     </section>
+  );
+}
+
+/**
+ * One entry's card: what changesets.get says of it (`held`) and its changes as changesets.diff reads them (`diff`, null
+ * while its page of the diff is on its way). Either may be missing for a moment, never both.
+ */
+function HeldEntry({
+  held,
+  diff,
+  changeset,
+  model,
+  titles,
+  compare,
+  shownOn,
+  complete,
+  ticks,
+  onTick,
+  onRemove,
+}: {
+  held: Held | null;
+  diff: EntryDiff | null;
+  changeset: string;
+  model: FormModel;
+  titles: Titles;
+  compare: boolean;
+  shownOn: ShownOn | null;
+  /** Every page of the diff is in: an entry it doesn't list changes no field. */
+  complete: boolean;
+  ticks: Ticks;
+  onTick: (entry: string, fingerprint: string, ticked: boolean) => void;
+  onRemove: (() => void) | null;
+}) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const builtIn = builtInLabel(t);
+  const heading = useId();
+  const id = held?.id ?? diff!.entry;
+  const type = held?.type ?? diff!.type;
+  const created = held?.created ?? diff!.created;
+  const title = held?.title ?? diff?.title ?? t("entry.untitled");
+  const locale = held ? openLocale(held) : (diff?.parts.find((p) => p.locale !== null)?.locale ?? null);
+  const conflicts = held ? held.parts.reduce((n, p) => n + p.conflicts.length, 0) : 0;
+  const conflictLocale = held && conflicts > 0 ? (held.parts.find((p) => p.conflicts.length > 0)?.locale ?? null) : undefined;
+  // A new entry's "Created" says what its New entry badge says already; a visibility change is a row of its own below.
+  const changes = (held?.changes ?? diff?.changes ?? []).filter((c) => !(created && c.kind === "create") && !(diff?.visibility && c.kind === "visibility"));
+  const fingerprint = held ? entryFingerprint(held) : null;
+  return (
+    <li className="cs-entry" data-entry={id}>
+      <section className="card entry" aria-labelledby={heading}>
+        <header className="entry-header">
+          <h3 className="entry-title" id={heading}>
+            <Link to="/entries/$id" params={{ id }} search={{ changeset, ...(locale ? { locale } : {}) }}>
+              {title}
+            </Link>
+          </h3>
+          <span className="chip">{typeLabel(model, type)}</span>
+          {created ? (
+            <Badge tone="success" className="badge-added">
+              {t("review.newEntry")}
+            </Badge>
+          ) : null}
+          {changes.map((c, i) => {
+            const key = changeKey(c.kind);
+            return (
+              <span key={i} className={`badge badge-${c.kind}`}>
+                {key ? t(key) : c.kind}
+                {c.locale ? ` (${i18n.languageName(c.locale)})` : ""}
+              </span>
+            );
+          })}
+          <span className="entry-actions">
+            {compare ? (
+              <Link to="/changesets/$id/compare" params={{ id: changeset }} search={{ entry: id }} className="entry-compare" aria-label={t("compare.entry", { title })} data-testid="entry-compare">
+                <Icon name="swap" />
+                {t("compare.short")}
+              </Link>
+            ) : null}
+            {fingerprint !== null ? (
+              <span className="entry-tick">
+                <CheckboxField isSelected={isReviewed(ticks, id, fingerprint)} onChange={(ticked) => onTick(id, fingerprint, ticked)}>
+                  <span aria-hidden="true">{t("compare.reviewed")}</span>
+                  <span className="visually-hidden">{t("compare.reviewedEntry", { title })}</span>
+                </CheckboxField>
+              </span>
+            ) : null}
+            {onRemove ? (
+              <Button size="sm" variant="quiet" className="cs-entry-remove" onPress={onRemove} aria-label={t("csEntries.removeNamed", { title })}>
+                {t("csEntries.remove")}
+              </Button>
+            ) : null}
+          </span>
+        </header>
+        {held ? (
+          <p className="cs-entry-summary">
+            {summaryOf(held, model, builtIn, i18n)}
+            {conflictLocale !== undefined ? (
+              <>
+                {" · "}
+                <Link to="/entries/$id" params={{ id }} search={{ changeset, ...(conflictLocale ? { locale: conflictLocale } : {}) }} className="text-link cs-entry-conflict" data-testid="entry-conflict">
+                  {t("csEntries.conflicts", { count: conflicts })}
+                </Link>
+              </>
+            ) : null}
+          </p>
+        ) : null}
+        {compare ? (
+          <PagePictures
+            changeset={changeset}
+            entry={id}
+            title={title}
+            published={false}
+            created={created}
+            takenDown={(held?.changes ?? diff?.changes ?? []).some((c) => c.kind === "delete" || c.kind === "unpublish")}
+            shownOn={shownOn}
+          />
+        ) : null}
+        {diff ? <EntryChanges entry={diff} changeset={changeset} model={model} titles={titles} level={4} structural={false} /> : <p className="muted">{t(complete ? "review.noFieldChanges" : "review.entryLoading")}</p>}
+      </section>
+    </li>
   );
 }
 

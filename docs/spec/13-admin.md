@@ -1399,6 +1399,14 @@ page; the working-in switch's **New changeset…** works in it where the person 
   entry created in the changeset goes entirely). When the core refuses because pages created in the changeset are under
   it (`draftedChildren`), the dialog says so and lists them by their titles in the changeset, each linked to the editor
   and with **Remove … first**, which turns the dialog to that page.
+  *Since the M24 review*: the entries and what publishing them changes are one list under **Entries** (they were two, an
+  Entries card above the changes): a card per entry, in the changeset's order, with its title (to the editor in the
+  changeset), type, New or its structural changes, **Compare** (M24), the **Reviewed** tick the compare route keeps in this
+  browser (named for its entry), **Remove**, the line of the fields it changes per language with its conflicts linked to the
+  editor, the pictures of its page, and its field changes in full (`EntryChanges.tsx`, read with `changesets.diff` as its
+  pages arrive; "Reading its changes…" until its page is in, "No field changes." when the diff doesn't list it). An entry the
+  diff lists before `changesets.get` does gets a card from the diff alone. The count, the diff's progress and Add an entry
+  head the list. A published changeset's list (**Entries it published**) has the **Looked at** tick on each entry too.
 - The page reads `changesets.get` every 30 seconds and when the tab comes back into view; its state and review badges
   come from it, and when its content hash changes the diff and validation are read again, so an approval dropped by a
   later edit (an agent's, say) shows without a reload (and the last decision's "Approved" message goes); Home's cards
@@ -1600,7 +1608,10 @@ phone's screen (below 760 px) and at Desktop's elsewhere; choosing either writes
   with `entries.get` in the changeset and the part's locale (`DiffReads`, given by the changeset page), else as published.
   Thumbnails come through `uploads.file` as data URLs (`AssetThumb`), so restricted and unpublished assets show as in the library.
 - **Pictures of pages** (`pages/changeset/PagePictures.tsx`): each entry on a changeset's page that the person can compare gets its
-  first page before and after (an open changeset's from `entryPlaces` once on screen, a published one's from `changesets.compare`),
+  first page before and after (an open changeset's from `entryPlaces` once on screen, a published one's from `changesets.compare`;
+  *since the M24 review*, an entry without a page of its own, an author or an image, gets the page `changesets.compare` names as
+  showing it, `shownOn`, at the same address on both sides and labelled **Shown on:** with its title; the changeset's page reads
+  `changesets.compare` for an open changeset too, for that alone),
   as frames loaded with `static=1` (no stream, no overlay; [07](07-frontend.md#comparing-two-frames-m24)) at the compare route's
   desktop width, scaled to 240 by 150 px (136 by 96 on a phone), on the tab's slot with `b` and `a` (the compare route's; the two
   are never on screen at once in a tab, so a tab uses three slots at most) and the same tokens as the compare route. Their links
