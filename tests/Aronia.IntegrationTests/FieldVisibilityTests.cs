@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Reading;
+using Aronia.Query;
 using Aronia.Search;
 using Aronia.Testing;
 using Aronia.TestModel;
@@ -287,4 +289,49 @@ public sealed class FieldVisibilityTests
 
     private static JsonNode Step(JsonNode plan, string field) =>
         plan["steps"]!.AsArray().Single(s => (string?)s!["kind"] == "alterField" && (string?)s["field"] == field)!;
+
+    [Fact]
+    public async Task Field_fallback_does_not_make_an_answer_private_for_a_restricted_lender_the_selector_left_out()
+    {
+        await using var host = await Hosts.StartWithCanonicalAsync();
+        var article = new JsonObject
+        {
+            ["type"] = "note", ["site"] = "canonical", ["locale"] = "en",
+            ["fields"] = new JsonObject { ["heading"] = "Home", ["summary"] = "English summary" },
+        };
+        var id = await Entries.CreateAndPublishAsync(host, article);
+        (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["fields"] = new JsonObject { ["heading"] = "Hjem" },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{id}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        // The nb document is public and has no summary value of its own; the en document it falls back to is members-only.
+        await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = $1::uuid AND locale = 'en'", id);
+
+        var readers = host.Services.GetRequiredService<SiteReaders>();
+        var scopes = host.Services.GetRequiredService<ReadScopes>();
+        var registry = host.Services.GetRequiredService<Aronia.Schema.SchemaRegistry>();
+        // A member reader whose response would otherwise be publicly cacheable (not a request with visitor groups, which is private anyway).
+        async Task<ReadScope> MemberScopeAsync() => await scopes.CreateAsync(scopes.Site("canonical"),
+            new QueryAccess(Reader.WithGroups(["members"]), ReadSource.Published, Personal: false), false, Ct);
+
+        // Asking for the summary lends from the restricted en document: the answer carries restricted content.
+        var withSummary = readers.Open(await MemberScopeAsync(), "nb");
+        var got = await withSummary.Query<Note>().Where("id", Guid.Parse(id)).Select(p => new { p.Summary }).ToListAsync(Ct);
+        Assert.Equal("English summary", Assert.Single(got).Value.Summary);
+        Assert.True(withSummary.Personal);
+
+        // Asking only for the heading: the restricted lender only has the unselected, empty field, so it isn't read and the answer stays public.
+        var headingOnly = readers.Open(await MemberScopeAsync(), "nb");
+        var heading = await headingOnly.Query<Note>().Where("id", Guid.Parse(id)).Select(p => new { p.Heading }).ToListAsync(Ct);
+        Assert.Equal("Hjem", Assert.Single(heading).Value.Heading);
+        Assert.False(headingOnly.Personal);
+        Assert.False(heading[0].Document["fields"]!.AsObject().ContainsKey("summary"));
+
+        // Without Select the same read still falls back on every field and carries restricted content.
+        var whole = readers.Open(await MemberScopeAsync(), "nb");
+        var all = await whole.Query<Note>().Where("id", Guid.Parse(id)).ToListAsync(Ct);
+        Assert.Equal("English summary", Assert.Single(all).Entry.Summary);
+        Assert.True(whole.Personal);
+    }
 }

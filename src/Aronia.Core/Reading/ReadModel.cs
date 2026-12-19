@@ -62,11 +62,18 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
     /// <summary>The key the engine reads a type's field by, or null when the applied schema doesn't have it yet.</summary>
     public string? ReadKey(ContentTypeSchema type, FieldSchema field) => ReadType(type) is { } read ? ReadField(read, field)?.Key : null;
 
+    /// <summary>The C# type of a code schema type.</summary>
+    private Type ClrTypeOf(IFieldSet set) =>
+        set is ContentTypeSchema type && _byKey.TryGetValue(type.Key, out var info) ? info.ClrType : typeof(object);
+
     private ContentTypeSchema? ReadType(ContentTypeSchema type) =>
         view.IsPending ? view.ReadSchema.FindType(type.Key) ?? type.RenamedFrom.Select(view.ReadSchema.FindType).FirstOrDefault(t => t is not null) : type;
 
     private static FieldSchema? ReadField(IFieldSet read, FieldSchema field) =>
-        read.FindField(field.Key) ?? field.EarlierKeys.Select(read.FindField).FirstOrDefault(f => f is not null);
+        read.FindField(field.Key)
+        ?? field.EarlierKeys.Select(read.FindField).FirstOrDefault(f => f is not null)
+        ?? field.NewerKeys.Select(read.FindField).FirstOrDefault(f => f is not null)
+        ?? read.Fields.FirstOrDefault(f => f.EarlierKeys.Contains(field.Key) || f.NewerKeys.Contains(field.Key));
 
     // ---------------------------------------------------------------------------------------------------------------
     // Includes as selections

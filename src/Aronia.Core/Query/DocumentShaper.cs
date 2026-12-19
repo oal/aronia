@@ -1,3 +1,6 @@
+using System.Buffers;
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Schema;
@@ -59,10 +62,137 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     public async ValueTask<IReadOnlyList<JsonObject>> ShapeAsync(IReadOnlyList<ShapeRequest> requests)
     {
         // A selection per entry type (a listing, tree or search over several types) is picked by each entry's type.
-        var nodes = requests.Select(r => new Node(r.Hit, Schema.FindType(r.Hit.Type), JsonNode.Parse(r.Hit.DocumentJson)!.AsObject(), r.Selection.ForEntryType(r.Hit.Type), r.RequestedLocale)).ToList();
+        var nodes = requests.Select(r =>
+        {
+            var type = Schema.FindType(r.Hit.Type);
+            var selection = r.Selection.ForEntryType(r.Hit.Type);
+            return new Node(r.Hit, type, ParseDocument(r.Hit.DocumentJson, type, selection), selection, r.RequestedLocale);
+        }).ToList();
         await ShapeLevelAsync(nodes, 0).ConfigureAwait(false);
         return [.. nodes.Select(n => n.Document)];
     }
+
+    /// <summary>
+    /// Parses a stored document, dropping unselected fields before they become nodes (docs/spec/06-api.md#select): a
+    /// selection that names fields keeps only their stored keys (<see cref="FieldSchema.ReadKeys"/>) and computed values.
+    /// The document's other keys (<c>sys</c>, <c>id</c>, <c>type</c>, <c>locale</c>) stay whole. Null keys means every field.
+    /// </summary>
+    private JsonObject ParseDocument(string json, ContentTypeSchema? type, Selection selection)
+    {
+        var kept = KeptKeys(type, selection);
+        if (kept is null)
+        {
+            return JsonNode.Parse(json)!.AsObject();
+        }
+        var max = Encoding.UTF8.GetMaxByteCount(json.Length);
+        var buffer = ArrayPool<byte>.Shared.Rent(max);
+        try
+        {
+            var length = Encoding.UTF8.GetBytes(json, buffer);
+            var reader = new Utf8JsonReader(buffer.AsSpan(0, length), default);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            {
+                return JsonNode.Parse(json)!.AsObject();
+            }
+            var document = new JsonObject();
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndObject)
+                {
+                    break;
+                }
+                if (reader.TokenType != JsonTokenType.PropertyName)
+                {
+                    throw new JsonException("The stored document isn't a JSON object.");
+                }
+                var name = reader.GetString()!;
+                if (!reader.Read())
+                {
+                    throw new JsonException("The stored document isn't a JSON object.");
+                }
+                if (name == "fields" && reader.TokenType == JsonTokenType.StartObject)
+                {
+                    document[name] = ParseKeptFields(ref reader, kept);
+                }
+                else
+                {
+                    document[name] = JsonNode.Parse(ref reader);
+                }
+            }
+            return document;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private static JsonObject ParseKeptFields(ref Utf8JsonReader reader, HashSet<string> kept)
+    {
+        var fields = new JsonObject();
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.EndObject)
+            {
+                break;
+            }
+            if (reader.TokenType != JsonTokenType.PropertyName)
+            {
+                throw new JsonException("The stored document's fields aren't a JSON object.");
+            }
+            var key = reader.GetString()!;
+            if (!reader.Read())
+            {
+                throw new JsonException("The stored document's fields aren't a JSON object.");
+            }
+            if (kept.Contains(key))
+            {
+                fields[key] = JsonNode.Parse(ref reader);
+            }
+            else
+            {
+                reader.Skip();
+            }
+        }
+        return fields;
+    }
+
+    /// <summary>
+    /// The stored field keys a selection returns from an entry of <paramref name="type"/>: every selected field's
+    /// <see cref="FieldSchema.ReadKeys"/> (aliases, earlier and newer keys included) and the type's computed values;
+    /// null when it returns every field (or has no known type, which returns no fields). A field whose visibility doesn't
+    /// admit the reader is never read either. Computed fields are kept so <see cref="ComputedValues.Keep"/> and a
+    /// projection can copy them; when one is selected, its inputs (the type's other fields) are what the projection
+    /// asks for too.
+    /// </summary>
+    private HashSet<string>? KeptKeys(ContentTypeSchema? type, Selection selection)
+    {
+        if (selection.IncludesAll)
+        {
+            return null;
+        }
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        if (type is null)
+        {
+            return keys;
+        }
+        foreach (var computed in type.Computed)
+        {
+            keys.Add(computed.Key);
+        }
+        foreach (var name in selection.Fields.Keys)
+        {
+            var field = type.FindField(name) ?? type.Fields.FirstOrDefault(f => f.EarlierKeys.Contains(name) || f.NewerKeys.Contains(name));
+            if (field is not null && (field.Visibility is null || field.Admits(scope.Reader)))
+            {
+                keys.UnionWith(field.ReadKeys);
+            }
+        }
+        return keys;
+    }
+
+    private static bool Selected(Selection selection, FieldSchema field) =>
+        selection.IncludesAll || selection.Fields.Keys.Any(k => k == field.Key || field.ReadKeys.Contains(k));
 
     private async ValueTask ShapeLevelAsync(List<Node> nodes, int depth)
     {
@@ -193,7 +323,8 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 {
                     // An entry of a type only the applied model has stays the stub it is by now.
                     var hit = new DocumentHit(row.Id, row.SiteId, locale, row.Type, row.Visibility, json);
-                    children.Add(new Node(hit, type, JsonNode.Parse(json)!.AsObject(), item.Selection.ForEntryType(row.Type), item.Locale, item.ReadLocale));
+                    var childSelection = item.Selection.ForEntryType(row.Type);
+                    children.Add(new Node(hit, type, ParseDocument(json, type, childSelection), childSelection, item.Locale, item.ReadLocale));
                     slots.Add(item);
                 }
             }
@@ -528,7 +659,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             return;
         }
         var candidates = nodes.Where(n => n.Type is { HasVariants: true } && Site.Fallbacks(n.Locale).Count > 0 &&
-            n.Type.Variant.Fields.Any(f => !f.Required && IsEmpty(n.Fields[f.Key]))).ToList();
+            n.Type.Variant.Fields.Any(f => Selected(n.Selection, f) && !f.Required && IsEmpty(n.Fields[f.Key]))).ToList();
         if (candidates.Count == 0)
         {
             return;
@@ -539,12 +670,14 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         var byKey = docs.Where(d => scope.Reader.Sees(d.Visibility)).ToDictionary(d => (d.EntryId, d.Locale));
         foreach (var node in candidates)
         {
-            // Each lender's document parsed once, in the chain's order.
+            // Each lender's document parsed once, in the chain's order, cut to the selected fields.
             var lenders = Site.Fallbacks(node.Locale)
-                .Select(l => byKey.TryGetValue((node.Hit.EntryId, l), out var doc) ? (Doc: doc, Fields: node.Type!.Upgrade(JsonNode.Parse(doc.DocumentJson)?["fields"] as JsonObject)) : default)
+                .Select(l => byKey.TryGetValue((node.Hit.EntryId, l), out var doc)
+                    ? (Doc: doc, Fields: node.Type!.Upgrade(ParseDocument(doc.DocumentJson, node.Type, node.Selection)["fields"] as JsonObject))
+                    : default)
                 .Where(l => l.Fields is not null)
                 .ToList();
-            foreach (var field in node.Type!.Variant.Fields.Where(f => !f.Required && IsEmpty(node.Fields[f.Key])))
+            foreach (var field in node.Type!.Variant.Fields.Where(f => Selected(node.Selection, f) && !f.Required && IsEmpty(node.Fields[f.Key])))
             {
                 var lender = lenders.FirstOrDefault(l => !IsEmpty(l.Fields[field.Key]));
                 if (lender.Fields is not null)

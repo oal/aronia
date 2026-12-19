@@ -43,6 +43,17 @@ public sealed record EntryPage<T>(IReadOnlyList<EntryRead<T>> Items, string? Nex
     public int? Total { get; init; }
 }
 
+/// <summary>A page of a projected typed query: its values, and where the next page starts (see <see cref="EntryValue{TResult}"/>).</summary>
+/// <param name="Items">The entries, each with the selector's value and the cut document.</param>
+/// <param name="Next">
+/// What a projected query's <c>After</c> takes to read the page that follows with the same query, or null on the last one.
+/// </param>
+public sealed record EntryValuePage<TResult>(IReadOnlyList<EntryValue<TResult>> Items, string? Next)
+{
+    /// <summary>How many entries match the query on every page, with <see cref="SiteQuery{T}.WithTotal"/>; null without it.</summary>
+    public int? Total { get; init; }
+}
+
 /// <summary>How many entries have a value.</summary>
 /// <param name="Value">The value: for a reference, one with the target's <see cref="Ref{T}.Title"/> and <see cref="Ref{T}.Url"/>.</param>
 /// <param name="Count">How many of the query's entries have it.</param>
@@ -172,6 +183,20 @@ public sealed class SiteQuery<T> where T : class
         return this;
     }
 
+    /// <summary>
+    /// Projects each entry to only the members the selector touches: <c>.Select(d =&gt; new { d.Summary, d.Heading })</c>
+    /// returns <see cref="EntryValue{TResult}"/>s whose <see cref="EntryValue{TResult}.Document"/> is the cut document and
+    /// whose <see cref="EntryValue{TResult}.Value"/> is the selector's value. References stay stubs unless the selector
+    /// reads through <c>Entry</c> or <see cref="Include"/> asks for one whole. The selector may not pass the entry on or
+    /// call a method on it; it may call methods of field values (<c>d.Body.ToPlainText()</c>). Filters and sorts still run
+    /// on the whole document, so they needn't be selected.
+    /// </summary>
+    public SiteQuery<T, TResult> Select<TResult>(Expression<Func<T, TResult>> selector)
+    {
+        ArgumentNullException.ThrowIfNull(selector);
+        return new SiteQuery<T, TResult>(this, _reader.Model.Projection<T, TResult>(selector, _types));
+    }
+
     /// <summary>Reads the entries.</summary>
     public async Task<IReadOnlyList<EntryRead<T>>> ToListAsync(CancellationToken cancellationToken = default) =>
         (await ToPageAsync(cancellationToken).ConfigureAwait(false)).Items;
@@ -185,15 +210,7 @@ public sealed class SiteQuery<T> where T : class
             _reader.TrackList(_types);
             return new EntryPage<T>([], null) { Total = _total ? 0 : null };
         }
-        var request = new EntriesRequest
-        {
-            Type = string.Join(",", types),
-            Where = WhereOf(),
-            Sort = _sort.Count == 0 ? null : string.Join(",", _sort.Select(s => (s.Descending ? "-" : "") + Key(s.Key, s.System))),
-            Limit = _limit,
-            Cursor = _cursor,
-            Count = _total,
-        };
+        var request = Request(types);
         try
         {
             return await _reader.ListAsync<T>(request, _types, _include, cancellationToken).ConfigureAwait(false);
@@ -203,6 +220,35 @@ public sealed class SiteQuery<T> where T : class
             _reader.TrackList(_types);
         }
     }
+
+    internal async Task<EntryValuePage<TResult>> ProjectedPageAsync<TResult>(TypedProjection<T, TResult> projection, CancellationToken cancellationToken)
+    {
+        var types = Types();
+        if (types.Count == 0)
+        {
+            _reader.TrackList(_types);
+            return new EntryValuePage<TResult>([], null) { Total = _total ? 0 : null };
+        }
+        var request = Request(types);
+        try
+        {
+            return await _reader.ListProjectedAsync<T, TResult>(request, _types, _include, projection, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _reader.TrackList(_types);
+        }
+    }
+
+    private EntriesRequest Request(List<string> types) => new()
+    {
+        Type = string.Join(",", types),
+        Where = WhereOf(),
+        Sort = _sort.Count == 0 ? null : string.Join(",", _sort.Select(s => (s.Descending ? "-" : "") + Key(s.Key, s.System))),
+        Limit = _limit,
+        Cursor = _cursor,
+        Count = _total,
+    };
 
     /// <summary>
     /// How many of the query's entries have each target of a reference list, the largest counts first:
@@ -324,4 +370,148 @@ public sealed class SiteQuery<T> where T : class
         _sort.Add((key, system, descending));
         return this;
     }
+}
+
+/// <summary>
+/// A typed query projected by a selector (<see cref="SiteQuery{T}.Select{TResult}"/>): the same filters, sorts, includes
+/// and paging as the query it came from, returning <see cref="EntryValue{TResult}"/>s with the cut document and the
+/// selector's value.
+/// </summary>
+public sealed class SiteQuery<T, TResult> where T : class
+{
+    private readonly SiteQuery<T> _query;
+    private readonly TypedProjection<T, TResult> _projection;
+
+    internal SiteQuery(SiteQuery<T> query, TypedProjection<T, TResult> projection)
+    {
+        _query = query;
+        _projection = projection;
+    }
+
+    /// <summary>Entries whose field is the value; null finds those without one.</summary>
+    public SiteQuery<T, TResult> Where<TValue>(Expression<Func<T, TValue>> field, TValue value)
+    {
+        _query.Where(field, value);
+        return this;
+    }
+
+    /// <summary>Entries whose field compares with the value: <c>.Where(a =&gt; a.PublishedOn, Is.AtLeast, from)</c>.</summary>
+    public SiteQuery<T, TResult> Where<TValue>(Expression<Func<T, TValue>> field, Is comparison, TValue value)
+    {
+        _query.Where(field, comparison, value);
+        return this;
+    }
+
+    /// <summary>Entries whose system field is the value: <c>.Where("parent", id)</c>.</summary>
+    public SiteQuery<T, TResult> Where(string systemField, object value)
+    {
+        _query.Where(systemField, value);
+        return this;
+    }
+
+    /// <summary>Entries whose system field compares with the value: <c>.Where("publishedAt", Is.AtLeast, from)</c>.</summary>
+    public SiteQuery<T, TResult> Where(string systemField, Is comparison, object value)
+    {
+        _query.Where(systemField, comparison, value);
+        return this;
+    }
+
+    /// <summary>Entries whose field is one of the values (at most 100).</summary>
+    public SiteQuery<T, TResult> WhereIn<TValue>(Expression<Func<T, TValue>> field, params IEnumerable<TValue> values)
+    {
+        _query.WhereIn(field, values);
+        return this;
+    }
+
+    /// <summary>Entries whose <c>id</c> or <c>parent</c> is one of the ids (at most 100).</summary>
+    public SiteQuery<T, TResult> WhereIn(string systemField, params IEnumerable<Guid> ids)
+    {
+        _query.WhereIn(systemField, ids);
+        return this;
+    }
+
+    /// <summary>Entries whose <c>type</c> or <c>locale</c> is one of the values.</summary>
+    public SiteQuery<T, TResult> WhereIn(string systemField, params IEnumerable<string> values)
+    {
+        _query.WhereIn(systemField, values);
+        return this;
+    }
+
+    /// <summary>Entries whose list holds every one of the values: <c>.WhereContains(a =&gt; a.Tags, tag)</c>.</summary>
+    public SiteQuery<T, TResult> WhereContains<TItem>(Expression<Func<T, IEnumerable<TItem>>> field, params IEnumerable<TItem> values)
+    {
+        _query.WhereContains(field, values);
+        return this;
+    }
+
+    /// <summary>Entries whose field has a value, or with <paramref name="exists"/> false, none.</summary>
+    public SiteQuery<T, TResult> WhereExists<TValue>(Expression<Func<T, TValue>> field, bool exists = true)
+    {
+        _query.WhereExists(field, exists);
+        return this;
+    }
+
+    /// <summary>Sorts by a field; a further call sorts entries with the same value (at most four).</summary>
+    public SiteQuery<T, TResult> OrderBy<TValue>(Expression<Func<T, TValue>> field)
+    {
+        _query.OrderBy(field);
+        return this;
+    }
+
+    /// <summary>Sorts by a field, highest or latest first, as <see cref="OrderBy{TValue}(Expression{Func{T,TValue}})"/>.</summary>
+    public SiteQuery<T, TResult> OrderByDescending<TValue>(Expression<Func<T, TValue>> field)
+    {
+        _query.OrderByDescending(field);
+        return this;
+    }
+
+    /// <summary>Sorts by a system field (<c>publishedAt</c>, <c>updatedAt</c>, <c>createdAt</c>, <c>firstPublishedAt</c>, <c>title</c>).</summary>
+    public SiteQuery<T, TResult> OrderBy(string systemField)
+    {
+        _query.OrderBy(systemField);
+        return this;
+    }
+
+    /// <summary>Sorts by a system field, highest or latest first.</summary>
+    public SiteQuery<T, TResult> OrderByDescending(string systemField)
+    {
+        _query.OrderByDescending(systemField);
+        return this;
+    }
+
+    /// <summary>Reads a reference whole too, even when the selector didn't name it (like <see cref="IncludeAttribute"/>).</summary>
+    public SiteQuery<T, TResult> Include(params string[] path)
+    {
+        _query.Include(path);
+        return this;
+    }
+
+    /// <summary>How many entries to read: 1 to the Query API's largest page (500).</summary>
+    public SiteQuery<T, TResult> Take(int count)
+    {
+        _query.Take(count);
+        return this;
+    }
+
+    /// <summary>Counts every entry the query matches into <see cref="EntryValuePage{TResult}.Total"/>.</summary>
+    public SiteQuery<T, TResult> WithTotal()
+    {
+        _query.WithTotal();
+        return this;
+    }
+
+    /// <summary>Reads from where an earlier page ended: its <see cref="EntryValuePage{TResult}.Next"/>.</summary>
+    public SiteQuery<T, TResult> After(string? cursor)
+    {
+        _query.After(cursor);
+        return this;
+    }
+
+    /// <summary>Reads the projected entries.</summary>
+    public async Task<IReadOnlyList<EntryValue<TResult>>> ToListAsync(CancellationToken cancellationToken = default) =>
+        (await ToPageAsync(cancellationToken).ConfigureAwait(false)).Items;
+
+    /// <summary>Reads the projected entries, and where the next page starts.</summary>
+    public Task<EntryValuePage<TResult>> ToPageAsync(CancellationToken cancellationToken = default) =>
+        _query.ProjectedPageAsync(_projection, cancellationToken);
 }

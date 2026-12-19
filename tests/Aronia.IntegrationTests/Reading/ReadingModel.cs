@@ -53,12 +53,18 @@ public enum EssayKind
 }
 
 [Page("essay"), Localized]
-public sealed partial record Essay : IPage<Essay>
+public sealed partial record Essay : IPage<Essay>, IHeaded
 {
     [Title]
     public required string Heading { get; init; }
 
     public string? Summary { get; init; }
+
+    public RichText Body { get; init; } = RichText.Empty;
+
+    /// <summary>A computed value from two selected-to-be fields: the projection keeps its inputs for the model, then trims its document.</summary>
+    [Computed]
+    public int SummaryLength => Heading.Length + (Summary?.Length ?? 0);
 
     [Invariant, Filterable, Sortable]
     public EssayKind Kind { get; init; } = EssayKind.Story;
@@ -103,7 +109,7 @@ public sealed partial record Essay : IPage<Essay>
 
 /// <summary>A page type with a field the other doesn't have.</summary>
 [Page("gallery"), Localized]
-public sealed partial record Gallery : IPage<Gallery>
+public sealed partial record Gallery : IPage<Gallery>, IHeaded
 {
     [Title]
     public required string Heading { get; init; }
@@ -121,6 +127,12 @@ public sealed record Credits
 }
 
 public interface IPart : IComponent;
+
+/// <summary>Pages with a heading, read through an interface query.</summary>
+public interface IHeaded : IEntry
+{
+    string Heading { get; }
+}
 
 /// <summary>A component with a reference; it can be shared.</summary>
 [Component("byline", Standalone = true)]

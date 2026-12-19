@@ -671,6 +671,24 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   default page of 50, and at most 500. `ToPageAsync` also returns `Next`, the engine's cursor, which `After(cursor)` takes to
   read the page that follows, published or in a preview (M19-B), and with `WithTotal()` the number of entries the query matches
   on every page (`EntryPage<T>.Total`, the Query API's `count=exact`: one more query). The engine refuses what it can't do, with the Query API's own problems.
+- **Projection** (preview): `Select(d => new { d.Summary, d.Heading })` projects a query to only what the selector
+  touches; a bare member expression (`Select(d => d.Summary)`) works too. It returns `EntryValue<TResult>`: `Value` plus
+  the entry's `Id`, `Type`, `Title`, `Url`, `UrlLocale`, `Alternates`, `Locale`, `RequestedLocale`, the times and the cut
+  `Document`, as `EntryRead<T>` has them. `ToPageAsync` returns `EntryValuePage<TResult>` (`Items`, `Next`, `Total`);
+  `Select` can come before or after `Where`, `OrderBy`, `Include`, `Take`, `After` and `WithTotal`, and filters and sorts
+  may name fields the projection doesn't select (they still run in the engine on the whole document). The selector may
+  traverse plain objects, components and references (`d.Author.Entry!.Name` selects `author{name}`,
+  `d.Credits.Publisher!.Entry!.Name`, `d.Parts[0].Value` with a cast), and call methods on field values
+  (`d.Body.ToPlainText()` selects `body`). A reference stays a stub unless the selector reads through `Entry` or the query
+  names it in `Include`; `Include("Author")` adds the reference whole to the selection even when the selector didn't name
+  it, while `Value` still exposes only what the selector returns. Over an interface or several returned types, the same
+  member names become a per-type selection. A computed property evaluates on the model from its inputs, so the projection
+  reads them too and still returns its `Document` cut to the selector. The selector is parsed, checked and compiled once
+  per structural expression shape in a bounded cache (literal constants are part of the key); a captured closure value
+  compiles the projection per call while its selection shape is cached, so each capture sees its own value. An expression
+  that can't say what it reads throws an `ArgumentException` naming the member or path: returning or passing the entry
+  itself (`d => d`, `new { d }`, `Helper(d)`), calling a method on the entry or on a referenced/component model, or
+  passing a referenced model to a helper.
 - **Counts** are `CountByAsync(field, limit)` on a query: `Site.Query<Post>().CountByAsync(p => p.Tags)` is how many of the
   query's entries have each tag, the largest counts first ([06](06-api.md#counts)), as `ValueCounts<T>`: `Items` (`Value` and
   `Count`) and `More`. The field is a `[Filterable]` reference, reference list, list, enum or boolean. The query's filters hold;

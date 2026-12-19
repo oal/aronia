@@ -345,7 +345,9 @@ public static class SelectParser
         var fields = new Dictionary<string, FieldSelection>(StringComparer.Ordinal);
         foreach (var (name, field) in selection.Fields)
         {
-            var schemaField = set.FindField(name) ?? (set as ContentTypeSchema)?.FindByAlias(name)
+            var schemaField = set.FindField(name)
+                ?? (set as ContentTypeSchema)?.FindByAlias(name)
+                ?? (set as ContentTypeSchema)?.Computed.FirstOrDefault(c => c.Key == name)
                 ?? throw Error(path, $"{Describe(path)} has no field '{name}'", set.Fields.Select(f => f.Key));
             fields[name] = CheckField(field, context, schemaField, Join(path, name), depth);
         }

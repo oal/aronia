@@ -1058,6 +1058,14 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   read (`resolve` by path or URL, an entry by id), a field is checked against every type the read may return, as in a
   reference to several types or a listing of several: a field the found entry's type lacks is left out of it, and a
   field no such type has, or a sub-selection none of them accepts, is `badSelect`. A catch-all route can so select `heading,author{name}` whatever page it lands on.
+
+  The shaper cuts fields before parsing and upgrading: when `select` names fields (rather than `*`), only those fields'
+  stored keys (their aliases and earlier or newer keys) and the type's computed values become nodes and are upgraded;
+  unselected fields never become nodes and are left at their defaults. What is returned is unchanged. A computed value's
+  key can be selected too; a typed selector that reads one also reads its inputs for the C# model and returns its
+  `Document` cut to the selection. Field fallback checks only selected fields and reads the lenders' documents cut to
+  them: a restricted lender that only has a value for an unselected field no longer makes the answer restricted, so an
+  answer that would otherwise be publicly cacheable stays so (and one that lends to a selected field still doesn't).
 - **`where`** takes bracket syntax over REST and the same structure as JSON (for batch): a field maps to a value
   (equality) or to operators; `and`/`or` take lists, `not` an object. Content fields must be `[Filterable]` in every
   queried type (a content-field filter needs `type`); values are typed by the field (`usage`/`badInput` otherwise). A text

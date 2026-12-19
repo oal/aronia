@@ -1,6 +1,9 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Aronia.Testing;
+using Aronia.Reading;
+using Aronia.TestModel;
 
 namespace Aronia.IntegrationTests;
 
@@ -189,5 +192,24 @@ public sealed class OlderHostTests
         (await SetAsync(host, page, "summary", "Edited")).Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
         Assert.Equal("Drafted", (string?)(await Routes.ResolveAsync(host, "/")).Json["entry"]!["fields"]!["heading"]);
+    }
+
+    [Fact]
+    public async Task A_typed_projection_reads_a_renamed_field_from_its_newer_key()
+    {
+        await using var host = await Hosts.StartAsync();
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main",
+            extra: new JsonObject { ["summary"] = "Summary", ["status"] = "published" }));
+        await ApplyNewerAsync(host, m => Rename(m, "landingPage", "status", "state"));
+        await RekeyAsync(host, page, "status", "state", "versions", "published_documents");
+        var site = await host.Services.GetRequiredService<SiteReaders>().OpenAsync(new ReadRequest { Site = "main", Locale = "en" }, cancellationToken: TestContext.Current.CancellationToken);
+        var typed = await site.Query<LandingPage>().Where("id", Guid.Parse(page))
+            .Select(p => new { p.Heading, p.Status, p.Summary }).ToListAsync(TestContext.Current.CancellationToken);
+        var rest = (await host.Query.GetJson($"entries/{page}?site=main&select=heading,status,summary")).Expect(HttpStatusCode.OK);
+        var item = Assert.Single(typed);
+        Assert.Equal((PageStatus.Published, "Summary", "Home"), (item.Value.Status, item.Value.Summary, item.Value.Heading));
+        var expected = (JsonObject)rest.Json.DeepClone();
+        expected.Remove("meta");
+        Assert.Equal(expected.ToJsonString(), item.Document.ToJsonString());
     }
 }

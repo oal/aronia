@@ -1,0 +1,1185 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Linq.Expressions;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Query;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Reading;
+
+/// <summary>A projection's selected fields for one level of the model, built by analysing a selector expression.</summary>
+internal sealed class SelectionPlan
+{
+    public Dictionary<string, ProjectionField> Fields { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The selector reads a <c>[Computed]</c> property somewhere here (its model needs the type's inputs).</summary>
+    public bool Computed { get; set; }
+
+    public ProjectionField Field(string key)
+    {
+        if (!Fields.TryGetValue(key, out var field))
+        {
+            field = new ProjectionField();
+            Fields[key] = field;
+        }
+        return field;
+    }
+}
+
+/// <summary>How a selector touches one field: a reference it expands, a value it reads inside, or the field alone (a stub or scalar).</summary>
+internal sealed class ProjectionField
+{
+    /// <summary>The selector read the referenced target whole (<c>.Entry</c> returned, or an include asked).</summary>
+    public bool ExpandWhole { get; set; }
+
+    /// <summary>The selector reached through a reference's <c>Entry</c>.</summary>
+    public bool ExpandReference { get; set; }
+
+    /// <summary>Fields selected inside a reference's target, a plain object, a component, or a list of them.</summary>
+    public SelectionPlan? Inner { get; private set; }
+
+    public SelectionPlan Children() => Inner ??= new SelectionPlan();
+}
+
+/// <summary>A selector expression analysed against the model and a query's types, ready to build selections and values.</summary>
+internal sealed class TypedProjection<T, TResult> where T : class
+{
+    public TypedProjection(string key, SelectionPlan plan, Func<T, TResult> read)
+    {
+        Key = key;
+        Plan = plan;
+        Read = read;
+    }
+
+    /// <summary>The structural key of the selector (and the types it was checked against).</summary>
+    public string Key { get; }
+
+    public SelectionPlan Plan { get; }
+
+    /// <summary>The compiled projection: a captured value compiles it on every call, others share one delegate.</summary>
+    public Func<T, TResult> Read { get; }
+}
+
+internal sealed partial class ReadModel
+{
+    private readonly ConcurrentDictionary<string, SelectionPlan> _plans = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Delegate> _projections = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Selection> _projectedSelections = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Analyses and compiles a typed selector: validates what it reads, works out the fields each queried type keeps,
+    /// and caches the plan by structural expression shape. Captured closure values compile per call (their values
+    /// aren't part of the shape), so a projection never runs with another capture's value.
+    /// </summary>
+    public TypedProjection<T, TResult> Projection<T, TResult>(Expression<Func<T, TResult>> selector, IReadOnlyList<ContentTypeSchema> types) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(selector);
+        var shape = ExpressionShape.Key(selector);
+        var typeKeys = string.Join(",", types.Select(t => t.Key));
+        var key = $"{typeof(T).AssemblyQualifiedName}|{typeof(TResult).AssemblyQualifiedName}|{typeKeys}|{shape}";
+        if (!_plans.TryGetValue(key, out var plan))
+        {
+            plan = new Analyser(this, types, selector.Parameters[0]).Analyse(selector);
+            if (_plans.Count < MaxCompiled)
+            {
+                _plans.TryAdd(key, plan);
+            }
+        }
+        var captured = ExpressionShape.HasCapture(selector);
+        Func<T, TResult> read;
+        if (captured)
+        {
+            read = selector.Compile();
+        }
+        else
+        {
+            if (!_projections.TryGetValue(key, out var compiled))
+            {
+                compiled = selector.Compile();
+                if (_projections.Count < MaxCompiled)
+                {
+                    _projections.TryAdd(key, compiled);
+                }
+            }
+            read = (Func<T, TResult>)compiled;
+        }
+        return new TypedProjection<T, TResult>(key, plan, read);
+    }
+
+    /// <summary>The engine selection a projected query reads with: its selector's fields, plus the read's own includes.</summary>
+    public Selection SelectionForProjection<T, TResult>(SiteDefinition site, Type clr, IReadOnlyList<ContentTypeSchema> types,
+        IReadOnlyList<IReadOnlyList<string>> own, TypedProjection<T, TResult> projection) where T : class
+    {
+        var key = projection.Key + "|" + site.Id + "|" + clr.FullName + "|" + string.Join('|', own.Select(p => string.Join('.', p)));
+        if (_projectedSelections.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+        var selection = BuildProjected(site, clr, types, own, projection.Plan).Reusable();
+        if (_projectedSelections.Count < MaxCompiled)
+        {
+            _projectedSelections.TryAdd(key, selection);
+        }
+        return selection;
+    }
+
+    private Selection BuildProjected(SiteDefinition site, Type clr, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<IReadOnlyList<string>> own, SelectionPlan plan)
+    {
+        foreach (var path in own)
+        {
+            if (types.All(t => !Starts(t, path)))
+            {
+                throw Bad(types[0].Manifest.Name, path, $"{types[0].Manifest.Name} has no property '{(path.Count > 0 ? path[0] : "")}'");
+            }
+        }
+        var fragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
+        foreach (var type in types)
+        {
+            if (ReadType(type) is not { } read)
+            {
+                continue;
+            }
+            var fields = ConvertFields(plan, type, read);
+            foreach (var path in own.Where(p => Starts(type, p)))
+            {
+                if (Follow(type, read, path, 0, 0, type.Manifest.Name) is { } included)
+                {
+                    foreach (var (key, field) in included.Fields)
+                    {
+                        fields[key] = fields.TryGetValue(key, out var existing) ? FieldSelection.Merge(existing, field) : field;
+                    }
+                }
+            }
+            fragments[read.Key] = new Selection(false, false, fields, NoFragments);
+        }
+        return fragments.Count == 0
+            ? new Selection(false, false, NoFields, NoFragments)
+            : new Selection(false, false, NoFields, fragments);
+    }
+
+    private Dictionary<string, FieldSelection> ConvertFields(SelectionPlan plan, IFieldSet code, IFieldSet read)
+    {
+        var fields = new Dictionary<string, FieldSelection>(StringComparer.Ordinal);
+        var computed = new List<string>();
+        foreach (var key in plan.Fields.Keys)
+        {
+            if (code is ContentTypeSchema codeType && codeType.FindField(key) is null && codeType.Computed.Any(c => c.Key == key))
+            {
+                computed.Add(key);
+            }
+        }
+        if (computed.Count > 0 && read is ContentTypeSchema readType)
+        {
+            // A computed property evaluates on the model from its inputs: keep every field the type can hold, and the
+            // stored computed value when the applied schema has it. Explicit selections below overwrite these.
+            foreach (var field in readType.Fields)
+            {
+                fields[field.Key] = new FieldSelection(null, null, []);
+            }
+            foreach (var key in computed)
+            {
+                if (readType.Computed.FirstOrDefault(c => c.Key == key) is { } readComputed)
+                {
+                    fields[readComputed.Key] = new FieldSelection(null, null, []);
+                }
+            }
+        }
+        foreach (var (key, selected) in plan.Fields)
+        {
+            if (computed.Contains(key))
+            {
+                continue;
+            }
+            var codeField = code.FindField(key);
+            if (codeField is null)
+            {
+                continue;
+            }
+            var readField = ReadField(read, codeField);
+            if (readField is null)
+            {
+                continue;
+            }
+            fields[readField.Key] = ConvertField(codeField, readField, selected);
+        }
+        return fields;
+    }
+
+    /// <summary>
+    /// Cuts a shaped document down to what a projection's selector named after its model was built: a computed
+    /// property's inputs are read for the model (so it evaluates) but aren't part of the document the selector returns.
+    /// </summary>
+    public JsonObject TrimProjectedDocument(JsonObject document, IReadOnlyList<ContentTypeSchema> types, SelectionPlan plan)
+    {
+        var typeKey = (string?)document["type"]!;
+        var code = types.FirstOrDefault(t => (ReadType(t)?.Key ?? t.Key) == typeKey);
+        if (code is null || ReadType(code) is not { } read || document["fields"] is not JsonObject fields)
+        {
+            return document;
+        }
+        TrimFields(fields, code, read, plan);
+        return document;
+    }
+
+    private void TrimFields(JsonObject values, IFieldSet code, IFieldSet read, SelectionPlan plan)
+    {
+        var keep = new HashSet<string>(StringComparer.Ordinal);
+        var objects = new Dictionary<string, (IFieldSet Code, IFieldSet Read, SelectionPlan Plan)>(StringComparer.Ordinal);
+        var components = new Dictionary<string, (FieldSchema Code, FieldSchema Read, SelectionPlan Plan)>(StringComparer.Ordinal);
+        var refs = new Dictionary<string, (FieldSchema Code, FieldSchema Read, SelectionPlan Plan)>(StringComparer.Ordinal);
+        foreach (var (key, selected) in plan.Fields)
+        {
+            if (code is ContentTypeSchema codeType && codeType.FindField(key) is null && codeType.Computed.Any(c => c.Key == key))
+            {
+                if (read is ContentTypeSchema readType && readType.Computed.FirstOrDefault(c => c.Key == key) is { } computed)
+                {
+                    keep.Add(computed.Key);
+                }
+                continue;
+            }
+            var codeField = code.FindField(key);
+            if (codeField is null || ReadField(read, codeField) is not { } readField)
+            {
+                continue;
+            }
+            keep.Add(readField.Key);
+            foreach (var alias in readField.RenamedFrom)
+            {
+                if (values.ContainsKey(alias))
+                {
+                    keep.Add(alias);
+                }
+            }
+            if (selected.Inner is not { Fields.Count: > 0 } inner)
+            {
+                continue;
+            }
+            switch (codeField.Kind)
+            {
+                case FieldKind.Object or FieldKind.Objects when codeField.Object is { } codeObject && readField.Object is { } readObject:
+                    objects[readField.Key] = (codeObject, readObject, inner);
+                    break;
+                case FieldKind.Component or FieldKind.Components:
+                    components[readField.Key] = (codeField, readField, inner);
+                    break;
+                case FieldKind.Ref or FieldKind.Refs:
+                    refs[readField.Key] = (codeField, readField, inner);
+                    break;
+            }
+        }
+        var selectedKeys = new HashSet<string>(keep, StringComparer.Ordinal);
+        // The shaper serves every field's declared earlier keys as aliases, were the field selected or not.
+        var aliases = new List<(string Key, string Owner)>();
+        foreach (var field in read.Fields)
+        {
+            foreach (var alias in field.RenamedFrom)
+            {
+                if (values.ContainsKey(alias))
+                {
+                    keep.Add(alias);
+                    aliases.Add((alias, field.Key));
+                }
+            }
+        }
+        foreach (var key in values.Select(p => p.Key).ToList())
+        {
+            if (!keep.Contains(key))
+            {
+                values.Remove(key);
+            }
+        }
+        foreach (var (alias, owner) in aliases)
+        {
+            if (!selectedKeys.Contains(owner) && values.ContainsKey(alias))
+            {
+                values[alias] = null;
+            }
+        }
+        foreach (var (key, value) in values.ToList())
+        {
+            if (value is null)
+            {
+                continue;
+            }
+            if (objects.TryGetValue(key, out var o))
+            {
+                TrimObjects(value, o.Code, o.Read, o.Plan);
+            }
+            else if (components.TryGetValue(key, out var c))
+            {
+                TrimComponents(value, c.Code, c.Plan);
+            }
+            else if (refs.TryGetValue(key, out var r))
+            {
+                TrimReferences(value, r.Code, r.Plan);
+            }
+        }
+    }
+
+    private void TrimObjects(JsonNode value, IFieldSet code, IFieldSet read, SelectionPlan plan)
+    {
+        if (value is JsonObject obj)
+        {
+            TrimFields(obj, code, read, plan);
+        }
+        else if (value is JsonArray items)
+        {
+            foreach (var item in items.OfType<JsonObject>())
+            {
+                if (item["fields"] is JsonObject itemFields)
+                {
+                    TrimFields(itemFields, code, read, plan);
+                }
+            }
+        }
+    }
+
+    private void TrimReferences(JsonNode value, FieldSchema codeField, SelectionPlan plan)
+    {
+        if (value is JsonArray list)
+        {
+            foreach (var item in list.OfType<JsonObject>())
+            {
+                TrimReference(item, codeField, plan);
+            }
+        }
+        else if (value is JsonObject entry)
+        {
+            TrimReference(entry, codeField, plan);
+        }
+    }
+
+    private void TrimReference(JsonObject entry, FieldSchema codeField, SelectionPlan plan)
+    {
+        if (entry["type"] is not JsonValue typeValue || !typeValue.TryGetValue<string>(out var typeKey) || entry["fields"] is not JsonObject fields)
+        {
+            return;
+        }
+        foreach (var key in codeField.Targets)
+        {
+            if (Code.FindType(key) is { } codeTarget && (ReadType(codeTarget)?.Key ?? codeTarget.Key) == typeKey)
+            {
+                TrimFields(fields, codeTarget, ReadType(codeTarget) ?? codeTarget, plan);
+                return;
+            }
+        }
+    }
+
+    private void TrimComponents(JsonNode value, FieldSchema codeField, SelectionPlan plan)
+    {
+        if (value is JsonArray items)
+        {
+            foreach (var item in items.OfType<JsonObject>())
+            {
+                TrimComponent(item, codeField, plan);
+            }
+        }
+        else if (value is JsonObject item)
+        {
+            TrimComponent(item, codeField, plan);
+        }
+    }
+
+    private void TrimComponent(JsonObject component, FieldSchema codeField, SelectionPlan plan)
+    {
+        if (component["type"] is not JsonValue typeValue || !typeValue.TryGetValue<string>(out var typeKey)
+            || component["fields"] is not JsonObject fields)
+        {
+            return;
+        }
+        foreach (var key in codeField.Components)
+        {
+            if (Code.FindType(key) is { } codeComponent && (ReadType(codeComponent)?.Key ?? codeComponent.Key) == typeKey)
+            {
+                TrimFields(fields, codeComponent, ReadType(codeComponent) ?? codeComponent, plan);
+                return;
+            }
+        }
+    }
+
+    private FieldSelection ConvertField(FieldSchema codeField, FieldSchema readField, ProjectionField selected)
+    {
+        var inner = selected.Inner is { Fields.Count: > 0 } nested ? nested : null;
+        switch (codeField.Kind)
+        {
+            case FieldKind.Ref or FieldKind.Refs:
+                if (selected.ExpandWhole || (selected.ExpandReference && inner is null))
+                {
+                    return new FieldSelection(Selection.All, Selection.All, []);
+                }
+                if (inner is not null)
+                {
+                    var fragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
+                    foreach (var key in codeField.Targets)
+                    {
+                        if (Code.FindType(key) is { } codeTarget && ReadType(codeTarget) is { } readTarget)
+                        {
+                            fragments[readTarget.Key] = new Selection(false, false, ConvertFields(inner, codeTarget, readTarget), NoFragments);
+                        }
+                    }
+                    if (fragments.Count > 0)
+                    {
+                        var target = new Selection(false, false, NoFields, fragments);
+                        return new FieldSelection(target, target, []);
+                    }
+                }
+                return new FieldSelection(null, null, []);
+            case FieldKind.Object when inner is not null && codeField.Object is { } codeObject && readField.Object is { } readObject:
+            {
+                var target = new Selection(false, false, ConvertFields(inner, codeObject, readObject), NoFragments);
+                return new FieldSelection(target, target, []);
+            }
+            case FieldKind.Objects when inner is not null && codeField.Object is { } codeObject && readField.Object is { } readObject:
+            {
+                var target = new Selection(false, false, ConvertFields(inner, codeObject, readObject), NoFragments);
+                return new FieldSelection(target, target, []);
+            }
+            case FieldKind.Component or FieldKind.Components when inner is not null:
+            {
+                var fragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
+                foreach (var key in codeField.Components)
+                {
+                    if (Code.FindType(key) is { IsComponent: true } codeComponent && ReadType(codeComponent) is { } readComponent)
+                    {
+                        fragments[readComponent.Key] = new Selection(false, false, ConvertFields(inner, codeComponent, readComponent), NoFragments);
+                    }
+                }
+                if (fragments.Count > 0)
+                {
+                    var target = new Selection(false, false, NoFields, fragments);
+                    return new FieldSelection(target, target, []);
+                }
+                break;
+            }
+        }
+        return new FieldSelection(null, null, []);
+    }
+
+    private static FieldSchema? FindCodeField(IFieldSet set, string key) => set.FindField(key) ?? (set as ContentTypeSchema)?.Computed.FirstOrDefault(c => c.Key == key);
+
+    private static bool IsComputed(IFieldSet set, string key) => set is ContentTypeSchema type && type.FindField(key) is null && type.Computed.Any(c => c.Key == key);
+
+    private static IFieldSet? FindSet(SelectionPlan plan, IReadOnlyList<IFieldSet> sets, string key) =>
+        sets.FirstOrDefault(s => FindCodeField(s, key) is not null);
+
+    /// <summary>Reads an expression tree for the fields it touches and refuses what it can't know.</summary>
+    private sealed class Analyser(ReadModel model, IReadOnlyList<ContentTypeSchema> types, ParameterExpression root)
+    {
+        private readonly Dictionary<ParameterExpression, Info> _bindings = [];
+        private readonly string _rootName = root.Name ?? "d";
+        private readonly SelectionPlan _rootPlan = new();
+
+        public SelectionPlan Analyse(LambdaExpression selector)
+        {
+            var body = Visit(selector.Body);
+            if (selector.Body == root || body is ModelInfo modelInfo && ReferenceEquals(modelInfo.Frame, _rootPlan))
+            {
+                throw Refuse($"The selector returns '{_rootName}' itself, so it doesn't say what it reads.", root, _rootName);
+            }
+            return _rootPlan;
+        }
+
+        private abstract record Info(string Path);
+
+        private sealed record ModelInfo(string Path, IReadOnlyList<IFieldSet> Sets, SelectionPlan Frame) : Info(Path);
+
+        private sealed record FieldInfo(string Path) : Info(Path);
+
+        private sealed record RefInfo(string Path, FieldSchema Field, ProjectionField Plan) : Info(Path);
+
+        private sealed record ComponentInfo(string Path, FieldSchema Field, ProjectionField Plan, IReadOnlyList<ContentTypeSchema> Components) : Info(Path);
+
+        private sealed record CollectionInfo(string Path, Info Element) : Info(Path);
+
+        private Info Visit(Expression node) => node switch
+        {
+            ParameterExpression p => Parameter(p),
+            ConstantExpression => new FieldInfo(_rootName),
+            MemberExpression m => Member(m),
+            MethodCallExpression call => Call(call),
+            UnaryExpression u => Unary(u),
+            BinaryExpression b => Binary(b),
+            ConditionalExpression c => Conditional(c),
+            NewExpression n => New(n),
+            MemberInitExpression init => MemberInit(init),
+            ListInitExpression init => ListInit(init),
+            IndexExpression index => Index(index),
+            NewArrayExpression array => VisitAll(array, array.Expressions, _rootName),
+            TypeBinaryExpression check => Visit(check.Expression),
+            DefaultExpression => new FieldInfo(_rootName),
+            InvocationExpression invoke => Invocation(invoke),
+            SwitchExpression s => Switch(s),
+            LambdaExpression => throw Refuse("The selector contains a nested lambda the selector can't read.", node, _rootName),
+            _ => throw Refuse($"The selector uses {node.NodeType}, which can't say what it reads.", node, _rootName),
+        };
+
+        private Info VisitAll(Expression node, IReadOnlyList<Expression> parts, string path)
+        {
+            foreach (var part in parts)
+            {
+                Visit(part);
+            }
+            return new FieldInfo(path);
+        }
+
+        private Info Parameter(ParameterExpression p)
+        {
+            if (_bindings.TryGetValue(p, out var bound))
+            {
+                return bound;
+            }
+            if (p == root)
+            {
+                return new ModelInfo(_rootName, [.. types], _rootPlan);
+            }
+            return new FieldInfo(p.Name ?? _rootName);
+        }
+
+        private Info Member(MemberExpression m)
+        {
+            var member = m.Member;
+            if (m.Expression is null)
+            {
+                return new FieldInfo(_rootName);
+            }
+            var receiver = Visit(m.Expression);
+            var path = $"{receiver.Path}.{member.Name}";
+            switch (receiver)
+            {
+                case ModelInfo modelInfo:
+                    return ModelMember(modelInfo, member, path);
+                case RefInfo reference when member.Name is "Entry" or "Value":
+                    reference.Plan.ExpandReference = true;
+                    var targets = reference.Field.Targets.Select(model.Code.FindType).OfType<ContentTypeSchema>()
+                        .Where(t => m.Type.IsAssignableFrom(model.ClrTypeOf(t))).Cast<IFieldSet>().ToList();
+                    if (targets.Count == 0)
+                    {
+                        targets = [.. reference.Field.Targets.Select(model.Code.FindType).OfType<ContentTypeSchema>()];
+                    }
+                    return new ModelInfo(path, targets, reference.Plan.Children());
+                case ComponentInfo component when member.Name == "Value":
+                    var components = component.Components.Where(t => m.Type.IsAssignableFrom(model.ClrTypeOf(t))).Cast<IFieldSet>().ToList();
+                    if (components.Count == 0)
+                    {
+                        components = [.. component.Components];
+                    }
+                    return new ModelInfo(path, components, component.Plan.Children());
+                case CollectionInfo:
+                case RefInfo:
+                case ComponentInfo:
+                case FieldInfo:
+                    return new FieldInfo(path);
+                default:
+                    throw Refuse($"The selector reads '{path}', which isn't a field it can read.", m, path);
+            }
+        }
+
+        private Info ModelMember(ModelInfo receiver, MemberInfo member, string path)
+        {
+            var sets = receiver.Sets;
+            var key = ReadModel.FieldKey(member.Name);
+            if (FindSet(receiver.Frame, sets, key) is null)
+            {
+                var named = sets.SelectMany(s => s.Fields.Concat((s as ContentTypeSchema)?.Computed ?? []))
+                    .FirstOrDefault(f => ReadModel.PropertyName(f.Key) == member.Name);
+                if (named is null)
+                {
+                    throw Refuse($"The selector reads '{path}', which isn't a field of {Describe(sets)}.", member, path);
+                }
+                key = named.Key;
+            }
+            var field = sets.Select(s => FindCodeField(s, key)).FirstOrDefault(f => f is not null)
+                ?? throw Refuse($"The selector reads '{path}', which has no field '{key}'.", member, path);
+            var selected = receiver.Frame.Field(key);
+            if (sets.Any(s => IsComputed(s, key)))
+            {
+                receiver.Frame.Computed = true;
+            }
+            if (IsComputed(sets[0], key) && field.Kind is not (FieldKind.Ref or FieldKind.Refs or FieldKind.Object or FieldKind.Objects
+                or FieldKind.Component or FieldKind.Components))
+            {
+                return new FieldInfo(path);
+            }
+            return field.Kind switch
+            {
+                FieldKind.Ref => new RefInfo(path, field, selected),
+                FieldKind.Refs => new CollectionInfo(path, new RefInfo(path + "[]", field, selected)),
+                FieldKind.Component => new ComponentInfo(path, field, selected, Components(field)),
+                FieldKind.Components => new CollectionInfo(path, new ComponentInfo(path + "[]", field, selected, Components(field))),
+                FieldKind.Object when field.Object is { } objectType => new ModelInfo(path, [objectType], selected.Children()),
+                FieldKind.Objects when field.Object is { } objectType => new CollectionInfo(path, new ModelInfo(path + "[]", [objectType], selected.Children())),
+                _ => new FieldInfo(path),
+            };
+        }
+
+        private IReadOnlyList<ContentTypeSchema> Components(FieldSchema field) =>
+            [.. field.Components.Select(model.Code.FindType).OfType<ContentTypeSchema>()];
+
+        private Info Call(MethodCallExpression call)
+        {
+            Info? receiver = null;
+            var arguments = new List<Info>();
+            var lambdaBody = new List<Info>();
+            if (call.Object is not null)
+            {
+                receiver = Visit(call.Object);
+                if (receiver is ModelInfo model)
+                {
+                    throw Refuse($"The selector calls method '{call.Method.Name}' on '{model.Path}', so it doesn't say what it reads.", call, model.Path);
+                }
+            }
+            Info? collection = receiver is CollectionInfo ? receiver : null;
+            var index = 0;
+            if (call.Object is null && call.Method.IsStatic && call.Arguments.Count > 0 && IsCollectionMethod(call.Method))
+            {
+                receiver = Visit(call.Arguments[0]);
+                arguments.Add(receiver);
+                if (receiver is ModelInfo model)
+                {
+                    throw Refuse($"The selector passes '{model.Path}' to '{call.Method.Name}', so it doesn't say what it reads.", call, model.Path);
+                }
+                collection = receiver as CollectionInfo;
+                index = 1;
+            }
+            for (; index < call.Arguments.Count; index++)
+            {
+                var argument = call.Arguments[index];
+                if (argument is LambdaExpression lambda)
+                {
+                    var info = Lambda(lambda, collection);
+                    lambdaBody.Add(info);
+                    arguments.Add(info);
+                    continue;
+                }
+                var value = Visit(argument);
+                if (value is ModelInfo model && !ReferenceEquals(model.Frame, _rootPlan))
+                {
+                    throw Refuse($"The selector passes '{model.Path}' to '{call.Method.Name}', so it doesn't say what it reads.", call, model.Path);
+                }
+                if (value is ModelInfo root)
+                {
+                    throw Refuse($"The selector passes '{root.Path}' itself to '{call.Method.Name}', so it doesn't say what it reads.", call, root.Path);
+                }
+                arguments.Add(value);
+            }
+            if (call.Method.Name is "get_Item" && call.Object is not null && receiver is CollectionInfo indexed)
+            {
+                return indexed.Element;
+            }
+            if (call.Method.IsStatic && receiver is CollectionInfo source)
+            {
+                if (IsElementResult(call.Method))
+                {
+                    return lambdaBody.FirstOrDefault() ?? source.Element;
+                }
+                if (IsCollectionResult(call.Method))
+                {
+                    return new CollectionInfo(call.Method.Name, lambdaBody.FirstOrDefault() ?? source.Element);
+                }
+            }
+            if (call.Object is not null && receiver is CollectionInfo instance && call.Method.Name is "get_Item")
+            {
+                return instance.Element;
+            }
+            return new FieldInfo($"{receiver?.Path ?? _rootName}.{call.Method.Name}()");
+        }
+
+        private Info Lambda(LambdaExpression lambda, Info? collection)
+        {
+            var element = collection is CollectionInfo c ? c.Element : new FieldInfo(lambda.Parameters[0].Name ?? _rootName);
+            if (lambda.Parameters.Count == 1)
+            {
+                _bindings[lambda.Parameters[0]] = element;
+                try
+                {
+                    return Visit(lambda.Body);
+                }
+                finally
+                {
+                    _bindings.Remove(lambda.Parameters[0]);
+                }
+            }
+            foreach (var parameter in lambda.Parameters)
+            {
+                _bindings[parameter] = new FieldInfo(parameter.Name ?? _rootName);
+            }
+            try
+            {
+                return Visit(lambda.Body);
+            }
+            finally
+            {
+                foreach (var parameter in lambda.Parameters)
+                {
+                    _bindings.Remove(parameter);
+                }
+            }
+        }
+
+        private static bool IsCollectionMethod(MethodInfo method) =>
+            method.DeclaringType == typeof(Enumerable) || method.DeclaringType == typeof(Queryable)
+            || (method.IsStatic && method.GetParameters().FirstOrDefault()?.ParameterType is { } first
+                && first != typeof(string) && typeof(System.Collections.IEnumerable).IsAssignableFrom(first));
+
+        private static bool IsCollectionResult(MethodInfo method) =>
+            method.ReturnType != typeof(string) && typeof(System.Collections.IEnumerable).IsAssignableFrom(method.ReturnType);
+
+        private static bool IsElementResult(MethodInfo method) =>
+            method.Name is "First" or "FirstOrDefault" or "Last" or "LastOrDefault" or "Single" or "SingleOrDefault"
+                or "ElementAt" or "ElementAtOrDefault" or "MaxBy" or "MinBy";
+
+        private Info Unary(UnaryExpression node)
+        {
+            var operand = Visit(node.Operand);
+            if (node.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs && operand is ModelInfo converted)
+            {
+                var narrowed = converted.Sets.Where(s => node.Type.IsAssignableFrom(model.ClrTypeOf(s))).Cast<IFieldSet>().ToList();
+                return narrowed.Count == 0 ? converted : converted with { Sets = narrowed };
+            }
+            return node.NodeType == ExpressionType.ArrayLength ? new FieldInfo(operand.Path) : operand is ModelInfo ? operand : new FieldInfo(operand.Path);
+        }
+
+        private Info Binary(BinaryExpression node)
+        {
+            var left = Visit(node.Left);
+            var right = Visit(node.Right);
+            if (node.Conversion is not null)
+            {
+                Visit(node.Conversion.Body);
+            }
+            if (left is ModelInfo l && right is ModelInfo r)
+            {
+                if (ReferenceEquals(l.Frame, r.Frame))
+                {
+                    return new FieldInfo(l.Path);
+                }
+                throw Refuse($"The selector compares '{l.Path}' and '{r.Path}', so it doesn't say what it reads.", node, l.Path);
+            }
+            if (left is ModelInfo ml)
+            {
+                if (node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual && IsNull(node.Right))
+                {
+                    return new FieldInfo(ml.Path);
+                }
+                throw Refuse($"The selector passes '{ml.Path}' on, so it doesn't say what it reads.", node, ml.Path);
+            }
+            if (right is ModelInfo mr)
+            {
+                if (node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual && IsNull(node.Left))
+                {
+                    return new FieldInfo(mr.Path);
+                }
+                throw Refuse($"The selector passes '{mr.Path}' on, so it doesn't say what it reads.", node, mr.Path);
+            }
+            return new FieldInfo(_rootName);
+        }
+
+        private static bool IsNull(Expression e) => e is ConstantExpression { Value: null } or DefaultExpression;
+
+        private Info Conditional(ConditionalExpression node)
+        {
+            Visit(node.Test);
+            var whenTrue = Visit(node.IfTrue);
+            var whenFalse = Visit(node.IfFalse);
+            if (whenTrue is ModelInfo t && whenFalse is ModelInfo f)
+            {
+                if (ReferenceEquals(t.Frame, f.Frame))
+                {
+                    return t;
+                }
+                throw Refuse($"The selector chooses between '{t.Path}' and '{f.Path}', so it doesn't say what it reads.", node, t.Path);
+            }
+            if (whenTrue is ModelInfo m && IsNull(node.IfFalse))
+            {
+                return m;
+            }
+            if (whenFalse is ModelInfo n && IsNull(node.IfTrue))
+            {
+                return n;
+            }
+            if (whenTrue is ModelInfo || whenFalse is ModelInfo)
+            {
+                var value = whenTrue as ModelInfo ?? whenFalse as ModelInfo;
+                throw Refuse($"The selector passes '{value!.Path}' on conditionally, so it doesn't say what it reads.", node, value.Path);
+            }
+            return new FieldInfo(_rootName);
+        }
+
+        private Info New(NewExpression node)
+        {
+            var container = node.Type.Name.Contains("AnonymousType", StringComparison.Ordinal)
+                || node.Type.Name.StartsWith("<>", StringComparison.Ordinal)
+                || (node.Type.IsGenericType && node.Type.GetGenericTypeDefinition().FullName?.StartsWith("System.ValueTuple", StringComparison.Ordinal) == true)
+                || (node.Type.IsGenericType && node.Type.GetGenericTypeDefinition().FullName?.StartsWith("System.Tuple", StringComparison.Ordinal) == true);
+            foreach (var argument in node.Arguments)
+            {
+                var info = Visit(argument);
+                if (info is ModelInfo model)
+                {
+                    if (ReferenceEquals(model.Frame, _rootPlan))
+                    {
+                        throw Refuse($"The selector passes '{model.Path}' itself on, so it doesn't say what it reads.", node, model.Path);
+                    }
+                    if (!container)
+                    {
+                        throw Refuse($"The selector passes '{model.Path}' to a constructor, so it doesn't say what it reads.", node, model.Path);
+                    }
+                }
+            }
+            return new FieldInfo(_rootName);
+        }
+
+        private Info MemberInit(MemberInitExpression node)
+        {
+            Visit(node.NewExpression);
+            foreach (var binding in node.Bindings)
+            {
+                if (binding is MemberAssignment assignment)
+                {
+                    var info = Visit(assignment.Expression);
+                    if (info is ModelInfo model && ReferenceEquals(model.Frame, _rootPlan))
+                    {
+                        throw Refuse($"The selector passes '{model.Path}' itself on, so it doesn't say what it reads.", assignment, model.Path);
+                    }
+                }
+            }
+            return new FieldInfo(_rootName);
+        }
+
+        private Info ListInit(ListInitExpression node)
+        {
+            Visit(node.NewExpression);
+            foreach (var init in node.Initializers)
+            {
+                foreach (var argument in init.Arguments)
+                {
+                    var info = Visit(argument);
+                    if (info is ModelInfo model && ReferenceEquals(model.Frame, _rootPlan))
+                    {
+                        throw Refuse($"The selector passes '{model.Path}' itself on, so it doesn't say what it reads.", init, model.Path);
+                    }
+                }
+            }
+            return new FieldInfo(_rootName);
+        }
+
+        private Info Index(IndexExpression node)
+        {
+            var receiver = Visit(node.Object!);
+            foreach (var argument in node.Arguments)
+            {
+                Visit(argument);
+            }
+            return receiver is CollectionInfo collection ? collection.Element : new FieldInfo($"{receiver.Path}[…]");
+        }
+
+        private Info Invocation(InvocationExpression node)
+        {
+            Visit(node.Expression);
+            foreach (var argument in node.Arguments)
+            {
+                var info = Visit(argument);
+                if (info is ModelInfo model)
+                {
+                    throw Refuse($"The selector passes '{model.Path}' to a function, so it doesn't say what it reads.", node, model.Path);
+                }
+            }
+            return new FieldInfo(_rootName);
+        }
+
+        private Info Switch(SwitchExpression node)
+        {
+            Visit(node.SwitchValue);
+            foreach (var arm in node.Cases)
+            {
+                Visit(arm.Body);
+            }
+            if (node.DefaultBody is not null)
+            {
+                Visit(node.DefaultBody);
+            }
+            return new FieldInfo(_rootName);
+        }
+
+        private static string Describe(IReadOnlyList<IFieldSet> sets) =>
+            string.Join(" or ", sets.Select(s => s switch
+            {
+                ContentTypeSchema type => type.Manifest.Name,
+                ObjectSchema obj => obj.Name,
+                _ => "the type",
+            }).Distinct(StringComparer.Ordinal));
+
+        private static ArgumentException Refuse(string message, object? offending, string path) =>
+            new($"{message} (at '{path}', {offending ?? "selector"}).", "selector");
+    }
+
+    /// <summary>The structural shape of a selector expression: types, members, methods and literal values, not captured closures.</summary>
+    private static class ExpressionShape
+    {
+        public static string Key(LambdaExpression selector)
+        {
+            var parameters = new Dictionary<ParameterExpression, int>();
+            var text = new StringBuilder();
+            Build(selector.Body, text, parameters);
+            return text.ToString();
+        }
+
+        public static bool HasCapture(LambdaExpression selector)
+        {
+            var finder = new CaptureFinder();
+            finder.Visit(selector.Body);
+            return finder.Found;
+        }
+
+        private static void Build(Expression e, StringBuilder sb, Dictionary<ParameterExpression, int> parameters)
+        {
+            switch (e)
+            {
+                case LambdaExpression lambda:
+                    foreach (var parameter in lambda.Parameters)
+                    {
+                        if (!parameters.ContainsKey(parameter))
+                        {
+                            parameters[parameter] = parameters.Count;
+                        }
+                    }
+                    sb.Append("L(").Append(lambda.ReturnType.FullName).Append('|');
+                    foreach (var parameter in lambda.Parameters)
+                    {
+                        sb.Append(parameter.Type.FullName).Append(',');
+                    }
+                    sb.Append('|');
+                    Build(lambda.Body, sb, parameters);
+                    sb.Append(')');
+                    break;
+                case ParameterExpression p:
+                    if (!parameters.TryGetValue(p, out var id))
+                    {
+                        id = parameters.Count;
+                        parameters[p] = id;
+                    }
+                    sb.Append("P(").Append(id).Append(':').Append(p.Type.FullName).Append(')');
+                    break;
+                case ConstantExpression c:
+                    sb.Append("C(").Append(c.Type.FullName).Append(':').Append(IsCaptureConstant(c) ? "capture" : Literal(c.Value)).Append(')');
+                    break;
+                case MemberExpression m:
+                    sb.Append("M(");
+                    if (m.Expression is null)
+                    {
+                        sb.Append("static");
+                    }
+                    else
+                    {
+                        Build(m.Expression, sb, parameters);
+                    }
+                    sb.Append(':').Append(m.Member.DeclaringType?.FullName).Append('.').Append(m.Member.Name).Append(')');
+                    break;
+                case MethodCallExpression call:
+                    sb.Append("Call(").Append(call.Method.DeclaringType?.FullName).Append('.').Append(call.Method.Name).Append('`')
+                        .Append(call.Method.GetGenericArguments().Length).Append(':');
+                    foreach (var argument in call.Method.GetGenericArguments())
+                    {
+                        sb.Append(argument.FullName).Append(',');
+                    }
+                    sb.Append('|');
+                    if (call.Object is not null)
+                    {
+                        Build(call.Object, sb, parameters);
+                    }
+                    else
+                    {
+                        sb.Append("static");
+                    }
+                    foreach (var argument in call.Arguments)
+                    {
+                        sb.Append(';');
+                        Build(argument, sb, parameters);
+                    }
+                    sb.Append(')');
+                    break;
+                case UnaryExpression u:
+                    sb.Append("U(").Append(u.NodeType).Append(':').Append(u.Type.FullName).Append(':');
+                    Build(u.Operand, sb, parameters);
+                    sb.Append(')');
+                    break;
+                case BinaryExpression b:
+                    sb.Append("B(").Append(b.NodeType).Append(':').Append(b.Type.FullName).Append(':').Append(b.IsLifted).Append(':').Append(b.IsLiftedToNull)
+                        .Append(':').Append(b.Method?.DeclaringType?.FullName).Append('.').Append(b.Method?.Name).Append(':');
+                    Build(b.Left, sb, parameters);
+                    sb.Append(';');
+                    Build(b.Right, sb, parameters);
+                    if (b.Conversion is not null)
+                    {
+                        sb.Append(";conv:");
+                        Build(b.Conversion, sb, parameters);
+                    }
+                    sb.Append(')');
+                    break;
+                case ConditionalExpression c:
+                    sb.Append("?(");
+                    Build(c.Test, sb, parameters);
+                    sb.Append(';');
+                    Build(c.IfTrue, sb, parameters);
+                    sb.Append(';');
+                    Build(c.IfFalse, sb, parameters);
+                    sb.Append(')');
+                    break;
+                case NewExpression n:
+                    sb.Append("N(").Append(n.Type.FullName).Append(':');
+                    if (n.Constructor is not null)
+                    {
+                        sb.Append(n.Constructor.DeclaringType?.FullName).Append('(');
+                        foreach (var parameter in n.Constructor.GetParameters())
+                        {
+                            sb.Append(parameter.ParameterType.FullName).Append(',');
+                        }
+                        sb.Append("):");
+                    }
+                    foreach (var argument in n.Arguments)
+                    {
+                        Build(argument, sb, parameters);
+                        sb.Append(';');
+                    }
+                    sb.Append(')');
+                    break;
+                case NewArrayExpression a:
+                    sb.Append("A(").Append(a.NodeType).Append(':').Append(a.Type.FullName).Append(':');
+                    foreach (var expression in a.Expressions)
+                    {
+                        Build(expression, sb, parameters);
+                        sb.Append(';');
+                    }
+                    sb.Append(')');
+                    break;
+                case MemberInitExpression init:
+                    sb.Append("MI(");
+                    Build(init.NewExpression, sb, parameters);
+                    foreach (var binding in init.Bindings)
+                    {
+                        sb.Append(';').Append(binding.BindingType).Append(':').Append(binding.Member.Name).Append('=');
+                        if (binding is MemberAssignment assignment)
+                        {
+                            Build(assignment.Expression, sb, parameters);
+                        }
+                        else
+                        {
+                            sb.Append(binding);
+                        }
+                    }
+                    sb.Append(')');
+                    break;
+                case ListInitExpression init:
+                    sb.Append("LI(");
+                    Build(init.NewExpression, sb, parameters);
+                    foreach (var initializer in init.Initializers)
+                    {
+                        foreach (var argument in initializer.Arguments)
+                        {
+                            sb.Append(';');
+                            Build(argument, sb, parameters);
+                        }
+                    }
+                    sb.Append(')');
+                    break;
+                case IndexExpression index:
+                    sb.Append("I(").Append(index.Type.FullName).Append(':').Append(index.Indexer?.DeclaringType?.FullName).Append('.').Append(index.Indexer?.Name).Append(':');
+                    if (index.Object is not null)
+                    {
+                        Build(index.Object, sb, parameters);
+                    }
+                    else
+                    {
+                        sb.Append("null");
+                    }
+                    foreach (var argument in index.Arguments)
+                    {
+                        sb.Append(';');
+                        Build(argument, sb, parameters);
+                    }
+                    sb.Append(')');
+                    break;
+                case InvocationExpression invoke:
+                    sb.Append("Inv(");
+                    Build(invoke.Expression, sb, parameters);
+                    foreach (var argument in invoke.Arguments)
+                    {
+                        sb.Append(';');
+                        Build(argument, sb, parameters);
+                    }
+                    sb.Append(')');
+                    break;
+                case TypeBinaryExpression check:
+                    sb.Append("TB(").Append(check.NodeType).Append(':').Append(check.TypeOperand.FullName).Append(':');
+                    Build(check.Expression, sb, parameters);
+                    sb.Append(')');
+                    break;
+                case DefaultExpression d:
+                    sb.Append("D(").Append(d.Type.FullName).Append(')');
+                    break;
+                case SwitchExpression s:
+                    sb.Append("S(");
+                    Build(s.SwitchValue, sb, parameters);
+                    foreach (var arm in s.Cases)
+                    {
+                        sb.Append(";test:");
+                        foreach (var value in arm.TestValues)
+                        {
+                            Build(value, sb, parameters);
+                            sb.Append(',');
+                        }
+                        sb.Append("->");
+                        Build(arm.Body, sb, parameters);
+                    }
+                    sb.Append(";default:");
+                    if (s.DefaultBody is not null)
+                    {
+                        Build(s.DefaultBody, sb, parameters);
+                    }
+                    sb.Append(')');
+                    break;
+                default:
+                    sb.Append(e.NodeType).Append(':').Append(e.Type.FullName).Append(':').Append(e.ToString());
+                    break;
+            }
+        }
+
+        private static bool IsCaptureConstant(ConstantExpression c) => IsCaptureValue(c.Value);
+
+        private static bool IsCaptureValue(object? value) => value switch
+        {
+            null => false,
+            string or Type or decimal or DateTime or DateTimeOffset or Guid or DateOnly or TimeOnly => false,
+            _ when value.GetType().IsPrimitive || value.GetType().IsEnum => false,
+            _ => true,
+        };
+
+        private static string Literal(object? value) => value switch
+        {
+            null => "null",
+            string s => JsonEncodedText.Encode(s).ToString(),
+            IFormattable f => f.ToString(null, CultureInfo.InvariantCulture) + "|" + value.GetType().FullName,
+            _ => value.GetType().FullName + ":" + value.ToString(),
+        };
+
+        private sealed class CaptureFinder : ExpressionVisitor
+        {
+            public bool Found { get; private set; }
+
+            protected override Expression VisitConstant(ConstantExpression node)
+            {
+                if (IsCaptureConstant(node))
+                {
+                    Found = true;
+                }
+                return node;
+            }
+        }
+    }
+}
