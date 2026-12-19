@@ -2,8 +2,9 @@
 // preview token's layer and its address's locale over the demo's BroadcastChannel ("aronia-demo:preview:<the fragment's channel>", not part of
 // any protocol), and asks again whenever the admin says a write happened. To the pane that frames it, it speaks the
 // preview protocol as a site's bridge would (version 2, PROTOCOL_VERSION in src/editor/preview/link.ts): aronia:ready after
-// loading, aronia:focus when a region is clicked, and it outlines the region aronia:highlight names. It does none of the
-// overlay's other features, so aronia:ready names none. Demonstration content only.
+// loading, aronia:focus when a region is clicked, and it outlines the region aronia:highlight names. Of the overlay's other
+// features it does only `compare`'s outlines (aronia:outline, M24: the changed fields outlined, solid or dashed), so the
+// compare route shows the article as a real site would; it doesn't scroll along. Demonstration content only.
 (function () {
   "use strict";
   var ENTRY = "0195f3b0-0000-7000-8000-00000000b001";
@@ -100,7 +101,7 @@
 
   // ---- The preview protocol, to the pane ----
   if (framed) {
-    window.parent.postMessage({ type: "aronia:ready", version: VERSION, path: path, features: [] }, adminOrigin);
+    window.parent.postMessage({ type: "aronia:ready", version: VERSION, path: path, features: ["compare"] }, adminOrigin);
     document.addEventListener("click", function (event) {
       var region = event.target instanceof Element ? event.target.closest("[data-aronia]") : null;
       if (!region) return;
@@ -111,6 +112,19 @@
     window.addEventListener("message", function (event) {
       if (event.source !== window.parent || event.origin !== adminOrigin) return;
       var m = event.data || {};
+      if (m.type === "aronia:outline" && m.version === VERSION) {
+        document.querySelectorAll(".is-outlined").forEach(function (el) { el.classList.remove("is-outlined", "is-dashed"); });
+        (Array.isArray(m.entries) ? m.entries : []).forEach(function (o) {
+          if (!o || o.entry !== ENTRY) return;
+          var fields = Array.isArray(o.paths) ? o.paths.map(function (p) { return String(p).split(/[.[#]/)[0]; }) : null;
+          document.querySelectorAll("[data-aronia]").forEach(function (el) {
+            if (fields !== null && fields.indexOf(el.getAttribute("data-field")) < 0) return;
+            el.classList.add("is-outlined");
+            if (m.style === "dashed") el.classList.add("is-dashed");
+          });
+        });
+        return;
+      }
       if (m.type !== "aronia:highlight" || m.version !== VERSION) return;
       document.querySelectorAll(".is-highlighted").forEach(function (el) { el.classList.remove("is-highlighted"); });
       if (m.entry !== ENTRY || typeof m.path !== "string") return;

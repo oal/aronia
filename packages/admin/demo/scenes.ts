@@ -33,7 +33,7 @@ import {
 import { createPeopleHost } from "./people.js";
 import { createSettingsHost, type SettingsState } from "./settings.js";
 import { createSystemHost } from "./system.js";
-import { editorPath } from "./DemoSwitch.js";
+import { comparePath, editorPath } from "./DemoSwitch.js";
 
 const BASE = "/api/authoring/v1";
 
@@ -50,6 +50,7 @@ export const scenes = {
   home: library("/"),
   tree: library("/content"),
   editor: { world: "journal", path: editorPath },
+  compare: { world: "journal", path: comparePath },
   changesets: library("/changesets"),
   review: library(`/changesets/${changesets.newsletter}`),
   media: library("/assets"),
