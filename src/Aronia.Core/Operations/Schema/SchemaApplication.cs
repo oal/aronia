@@ -484,6 +484,9 @@ internal static class SchemaApplication
             var locks = await EntriesToLockAsync(ctx, actions, ct).ConfigureAwait(false);
             await ctx.Content.LockEntriesAsync([.. locks], ct).ConfigureAwait(false);
             ctx.EntriesLocked = true;
+            // Schema actions rewrite shared publishing state of the entries they lock (types, visibilities, drafts,
+            // routes, anchors): approved changesets holding them or their tree descendants can go stale.
+            ctx.RecordSharedStateChange(locks);
         }
         try
         {

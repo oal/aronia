@@ -724,7 +724,9 @@ so production can't be mistaken for anything else.
 
 ## Approvals
 
-- An approval binds to a changeset's **content hash**. Any edit after approval drops it (`approvalStale`).
+- An approval binds to a changeset's **content hash** (what publishing would apply: its drafts and structural changes,
+  and each entry's lifecycle, published base versions, own/effective visibility, placement or drafted place, routes, and
+  its parent's published placement/routes/visibility). Any edit after approval drops it (`approvalStale`).
 - **Approving needs a person:**
   - a first-party interactive session with recent passkey (or OIDC MFA) step-up;
   - tokens with API scopes alone can't approve.
@@ -796,11 +798,18 @@ so production can't be mistaken for anything else.
     `in_review` for a changeset stored as `approved` whose approvals stopped counting (an approver demoted, disabled
     meanwhile, or no longer holding `changesets.approve` by configuration; promoted again, their approval counts).
   - **Content changes drop approvals however they happen:** an edit into the changeset, and also another publish that
-    rebases its drafts (fields the publish set to the draft's value leave it, others get conflict markers) and a schema
-    plan that rewrites its drafts (nested prunes, type renames, a type's first localized field). The approved changeset
-    goes back to `in_review` with `changeset.approvalDropped`; a side effect makes nobody its author (M8-C). Approvals
-    are always counted against the current content hash, so a page showing a changeset must read it again rather than
-    trust an `approved` it saw earlier.
+    rebases its drafts (fields the publish set to the draft's value leave it, others get conflict markers), a schema
+    plan that rewrites its drafts (nested prunes, type renames, a type's first localized field), and a direct write to
+    shared state publishing applies for an entry in it (its lifecycle, published base versions, visibility, drafted
+    place / placement, or a parent's published routes/placement, including cascades to descendants). The approved
+    changeset goes back to `in_review` with `changeset.approvalDropped`; a side effect makes nobody its author (M8-C).
+    Approvals are always counted against the current content hash, so a page showing a changeset must read it again
+    rather than trust an `approved` it saw earlier. Approvals stored before these shared inputs joined the content
+    hash don't count; a changeset scheduled under one fails when due and must be unscheduled and approved again. Two
+    scheduled changesets changing the same entry overlap the same way: the first publish changes the entry's published
+    base version, so the second fails when due with `approvalStale`; unschedule it, approve it as it now is and publish
+    it again. Only approved changesets holding an affected entry or its tree descendants are checked and locked when
+    shared state changes.
   - **Four-eyes** (`Aronia:Approvals:FourEyes`, default off) refuses an author (`refused`/`authorCannotApprove`):
     everyone who wrote to the changeset's drafts or structural changes, an agent's writes counting for its user. It is
     global, not per site, type or client kind: the policy's other settings are a flat set of reasons an approval is

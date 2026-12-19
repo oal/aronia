@@ -308,7 +308,10 @@ operation ends, if the content hash no longer matches an approval, the changeset
 step is recorded and `changeset.approvalDropped` is emitted; publishing it then answers `conflict`/`approvalStale` until
 someone approves it again. A change to its content that isn't a write into it drops an approval the same way (M8-C):
 another publish rebasing its drafts (a field the publish set to the draft's value leaves the draft) and a schema plan
-rewriting them; nobody becomes an author by it. A checkpoint (`drafts.checkpoint`) writes no content and drops nothing. An approval counts
+rewriting them; nobody becomes an author by it. Direct writes to the shared state publishing applies for an entry in
+an approved changeset (its lifecycle, published base versions, own or effective visibility, placement/drafted place, or
+a parent's route and visibility) drop the approval the same way, including descendants reached by a cascade. A
+checkpoint (`drafts.checkpoint`) writes no content and drops nothing. An approval counts
 for its changeset's current content hash only, after the last rejection or drop, and only while its approver can still
 approve: when a publish counts it, the stored approver is checked again (the same user row, enabled, still holding
 `changesets.approve`, and not an author with four-eyes on), so an approver deleted, disabled or demoted since gives no
@@ -373,7 +376,14 @@ comes due. So scheduled changesets count as part of the **future published state
   publishing; their rights are read from their grants now, narrowed by the scopes they scheduled with.
 - Some failures can't be prevented this way: a schema change, the scheduling actor losing their rights, or a
   database constraint. Then the changeset moves to `failed` with the problem recorded, emits `changeset.failed`
-  (which webhooks can deliver), and keeps its drafts, so it can be fixed and scheduled again.
+  (which webhooks can deliver), and keeps its drafts, so it can be fixed and scheduled again. **Overlapping scheduled
+  changesets on the same entry** also fail the second this way: an approval binds to the entry's published base version
+  as well as its draft, so the earlier publish makes the later changeset's approval stale (`approvalStale`); unschedule
+  the failed changeset, approve it as it stands now and publish (or schedule) it again.
+- **Approvals drop however shared state changes:** a publish (direct, changeset, scheduled, plan or sync), a schema
+  action (reroute, visibility or group rewrite) or a direct draft/shared-state write marks the affected entries, and
+  after the operation each approved changeset holding one or a tree descendant is checked under its row lock; stale
+  approvals move back to `in_review` with `changeset.approvalDropped`.
 
 Content operations therefore can't break a scheduled changeset. Only the failures above can make one fail when it
 comes due.
@@ -499,10 +509,21 @@ comes due.
   so a stale patch into a changeset is checked against publishes too. A publish that changes the view under any draft
   bumps that view's revisions.
 - **Content hash:** SHA-256 over each draft's changed fields with their values (by entry and locale, with the drafted
-  parent) and each structural change. Titles, descriptions and conflict markers don't count. It is computed when read
-  and stored at schedule and publish; `changesets.publish` and `changesets.schedule` take `contentHash` to refuse a
-  changed changeset (`conflict`/`contentChanged`). The row `version` changes with every change to the changeset row
-  (title, state, schedule); operations that take `version` refuse a stale one (`revisionMismatch`).
+  parent), each structural change, and the shared state publishing applies for each entry in its layer: its lifecycle,
+  published base versions (the content of fields the draft doesn't change), own and effective visibility, placement or
+  drafted/created place, its published routes, the route anchors its type actually uses (its own mount or reference
+  anchor key, and for a reference prefix the referenced entry's anchor; a type the running schema doesn't know binds
+  every anchor of its sites conservatively), and its parent's published placement, routes and visibility facts. Titles,
+  descriptions and conflict markers don't count. A direct write, schema action or another publish that changes any of
+  that shared state changes the hash of an entry drafted in an approved changeset and drops its approval. It is computed
+  when read and stored at schedule and publish; `changesets.publish` and `changesets.schedule` take `contentHash` to
+  refuse a changed changeset (`conflict`/`contentChanged`). An approval stored with an older hash that didn't bind that
+  shared state doesn't count: the changeset shows `in_review` and is stale until approved again, and a changeset
+  scheduled under an old approval fails when due and must be unscheduled and approved again. The row `version` changes
+  with every change to the changeset row (title, state, schedule); operations that take `version` refuse a stale one
+  (`revisionMismatch`). When two scheduled changesets change the same entry, the first to publish changes that entry's
+  published base version, so the second fails when due with `approvalStale` instead of publishing under its old
+  approval; unschedule it, approve it as it now is and publish it (or schedule it again).
 - **Draft documents** are written by every draft write (preview stacks read them since M4-B): every draft write projects the entry in its layer, a
   publish reprojects every layer with a draft of the entry, and unpublish or delete changes write tombstones. The shared
   drafts' layer id is the nil UUID. A draft document has the published document's shape, with `sys.status` of the

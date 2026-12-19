@@ -726,6 +726,19 @@ public interface IContentStore
     ValueTask<IReadOnlyList<(Guid Changeset, string Site)>> GetChangesetSitesAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Compared with the recursive affected-changeset query: whether any changeset is in the approved state at all.
+    /// A cheap pre-check before <see cref="GetApprovedChangesetIdsAffectedByEntriesAsync"/>.
+    /// </summary>
+    ValueTask<bool> AnyApprovedChangesetAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The approved changesets that change one of these entries or a tree descendant of one (through published
+    /// placements, drafted places, or an approved changeset's draft, create or move parent), in id order. What a change to
+    /// shared publishing state can stale, without reading every approved changeset.
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid>> GetApprovedChangesetIdsAffectedByEntriesAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Serialises the first writes of one agent (by owner key) for the rest of the transaction, before anything is
     /// written, so two of them never create its per-client changeset twice or lock in opposite orders.
     /// </summary>

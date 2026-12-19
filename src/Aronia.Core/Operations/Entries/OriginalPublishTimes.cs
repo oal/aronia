@@ -74,6 +74,7 @@ internal static class OriginalPublishTimes
         // Grant limits: content.backdate where the entry is, as its create asked.
         await EntryLimits.RequireAsync(ctx, id, changeset, [null], ct, [Access.Permissions.ContentBackdate]).ConfigureAwait(false);
         await ctx.Content.SetOriginalPublishedAtAsync(id, at, ct).ConfigureAwait(false);
+        ctx.RecordSharedStateChange(id);
         return true;
     }
 }

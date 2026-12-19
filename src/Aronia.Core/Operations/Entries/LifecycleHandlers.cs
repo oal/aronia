@@ -231,6 +231,7 @@ internal sealed class RestoreEntryHandler : IOperationHandler<RestoreEntry, Entr
         {
             await ctx.Content.SetDraftPlaceAsync(loaded.Entry.Id, loaded.CurrentParent, movedKey, ct).ConfigureAwait(false);
         }
+        ctx.RecordSharedStateChange(loaded.Entry.Id);
         await Publisher.RestoreKeyAsync(ctx, loaded, ct).ConfigureAwait(false);
         ctx.Emit(EventTypes.EntryRestored, loaded.Entry.Id, new EntryLifecyclePayload(loaded.Entry.Type, loaded.Entry.SiteId), AroniaJson.Context.EntryLifecyclePayload);
         var after = loaded with { Entry = loaded.Entry with { Lifecycle = "active" } };

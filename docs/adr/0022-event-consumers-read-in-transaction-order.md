@@ -110,10 +110,15 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    device code or answers a consent page (it learns the user from the connection first, with a plain read), as
    `users.delete` and `users.disable` lock it (`FOR UPDATE`) before revoking the user's connections and grants.
 4. Changeset rows, last, in id order: a side effect that drops an approval (`ChangesetReviews.FlushWritesAsync`, after a
-   rebase or a schema rewrite) and a revoke that leaves an approved changeset without an approval
-   (`ChangesetReviews.VoidRevokedAsync`) read the row `FOR NO KEY UPDATE` after every lock above
+   publish, a rebase, a schema action or a shared-state write) and a revoke that leaves an approved changeset without an
+   approval (`ChangesetReviews.VoidRevokedAsync`) read the row `FOR NO KEY UPDATE` after every lock above
    (not `FOR UPDATE`, which waits for the key share a draft written into the changeset holds on it, whose writer may be waiting for
-   the draft-routes lock). A transaction that holds a
+   the draft-routes lock). FlushWrites checks only approved changesets holding an affected entry or its tree descendant,
+   so it takes no lock on unrelated changesets, and the affected-changeset lookup is skipped when no changeset is
+   approved. Any operation that changes shared publishing state (including a create, duplicate or re-key of a tree page
+   in the shared draft) takes the publish lock before its entry and placement locks, so it waits behind an in-progress
+   publish as a move does, and a publish holding a changeset row and waiting for an entry can't deadlock with that
+   writer waiting for the changeset row. A transaction that holds a
    user's access lock exclusively (`users.delete`, `users.disable`) never takes one: it voids the approvals (a column of
    `changeset_reviews`) and leaves the changeset's state to the next sweep, since a publish holding the changeset may be
    waiting for that user's lock to count their approval.

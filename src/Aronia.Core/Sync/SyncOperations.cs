@@ -1109,7 +1109,7 @@ internal static class SyncApplier
         var entries = drafts.Select(d => d.EntryId).Concat(changes.Select(c => c.EntryId))
             .Concat(changeset.State == ChangesetStates.Published ? await ctx.Content.GetChangesetPublishedEntriesAsync(id, ct).ConfigureAwait(false) : [])
             .Distinct().ToList();
-        var hash = ChangesetRules.ContentHash(drafts, changes);
+        var hash = await ChangesetRules.ContentHashAsync(ctx, id, drafts, changes, null, ct).ConfigureAwait(false);
         string step;
         switch (changeset.State)
         {
