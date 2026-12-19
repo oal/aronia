@@ -553,7 +553,11 @@ As built (M21-A):
   discards, forks into a changeset, removing an entry from a changeset and abandoning one (every entry in it). Plans,
   runs, sync, migrations, MCP and the CLI call the same handlers, and each step asks what its own operation asks (a
   plan's `delete` step `content.delete`, its `move` step `content.publish` at both ends, as `entries.delete` and
-  `entries.move` do; `OperationContext.StepAsync`), not what the outer operation declared. Actors without a limited grant read nothing for this.
+  `entries.move` do; `OperationContext.StepAsync`), not what the outer operation declared. A step is also authorized as a
+  call of its operation is: its scope and its declared and input-implied permissions are checked through
+  `IOperationPolicy.AuthorizeAsync` before its handler runs, for every actor. An actor without a limited grant reads
+  nothing for the grant-limit checks; a permission it lacks is still refused (`missingPermission` or `missingScope`), never
+  skipped because it has no limited grants.
 - **The place** is an `EntryPlace`: the entry's site, type, creator, the locales the operation touches (null for the
   invariant part) and its chain in the layer (the entry, then what its route hangs under: a tree page's parent as the
   layer has it, a mounted entry's mount page as the layer's settings name it, a reference anchor's entry, and so up,
@@ -630,7 +634,8 @@ Review fixes (M21-B), each with a test in `M21BReviewFixTests` that failed befor
   can't publish someone else's move of `/about` under `/blog`.
 - **Plan steps** (and sync's and migrations' steps) asked for the outer operation's permissions (`plans.apply`'s
   `content.write`), so a limited author could delete, or move a page out of their subtree, as a plan step. Each step
-  now asks what its own operation asks where the entry is.
+  now asks what its own operation asks where the entry is, and is authorized for its scope and permissions as a call of
+  its own operation is (`OperationContext.StepAsync`).
 - **Publishing a recorded delete** asked only `content.publish`; it now needs `content.delete` where the entry is too.
 - **`entries.whereUsed`** showed referring entries of sites a site limit leaves out; they are left out of the page.
 - **Counting an approval** asked only `changesets.approve` of the approver; it now asks what approving asks
