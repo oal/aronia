@@ -49,19 +49,25 @@ public sealed class OperationContext
     private static readonly Lazy<Dictionary<Type, OperationDescriptor>> CoreByInput = new(() => CoreOperations.Descriptors.ToDictionary(d => d.InputType));
 
     /// <summary>
-    /// Runs another operation's handler as a step of this one (a plan's delete, a sync's restore): while it runs, grant limits
-    /// ask what that operation asks where each entry is (<see cref="LimitPermissionsOf"/> of its descriptor and input),
-    /// not what the outer operation declared (docs/spec/09-security.md#grant-limits-m21). The step's result names the entry
-    /// it wrote and says what happened to it; its view of the entry is empty (<see cref="InStep"/>).
+    /// Runs another operation's handler as a step of this one (a plan's delete, a sync's restore, a migration's set): while
+    /// it runs, it asks the policy what that operation asks (its scope, its declared permissions and its input's, as a call
+    /// does), and grant limits ask what that operation asks where each entry is (<see cref="LimitPermissionsOf"/> of its
+    /// descriptor and input), not what the outer operation declared (docs/spec/09-security.md#grant-limits-m21). The step's
+    /// result names the entry it wrote and says what happened to it; its view of the entry is empty (<see cref="InStep"/>).
     /// </summary>
     internal async ValueTask<TResult> StepAsync<TInput, TResult>(IOperationHandler<TInput, TResult> handler, TInput input, CancellationToken ct)
         where TInput : IOperation<TResult>
     {
         ArgumentNullException.ThrowIfNull(handler);
+        var operation = CoreByInput.Value[typeof(TInput)];
+        if (await Policy.AuthorizeAsync(Actor, operation, input, ct).ConfigureAwait(false) is { } refusal)
+        {
+            throw new Problems.ProblemException(refusal);
+        }
         var outer = LimitPermissions;
         var inStep = InStep;
         InStep = true;
-        LimitPermissions = LimitPermissionsOf(CoreByInput.Value[typeof(TInput)], input);
+        LimitPermissions = LimitPermissionsOf(operation, input);
         var done = false;
         try
         {
