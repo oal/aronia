@@ -1009,9 +1009,11 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
           });
     // One region per element that no other outlined region of the entry holds, in the page's order.
     const chosen = new Set(matched.map((r) => r.element));
+    // A set, not `matched.includes`: this runs on every mutation frame and scroll, over every region of the page.
+    const outlined = new Set(matched);
     const seen = new Set<Element | MarkRegion>();
     return regions.filter((r) => {
-      if (!matched.includes(r) || seen.has(r.region)) return false;
+      if (!outlined.has(r) || seen.has(r.region)) return false;
       seen.add(r.region);
       for (let up = r.element.parentElement; up !== null; up = up.parentElement) if (chosen.has(up)) return false;
       return true;
