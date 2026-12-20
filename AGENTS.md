@@ -211,7 +211,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   changeset, with a preview page in `demo/public/preview` fed over a BroadcastChannel, and an agent's changeset to
   review and approve); the other sections answer from their own in-memory hosts beside it (`extra-entries.ts`,
   `people.ts`, `settings.ts`, `system.ts`), and the library scenes' fixtures answer the rest (`demo/scenes.ts`), so
-  every section is reachable and its actions work for the life of the page. `pnpm --filter @aronia-cms/admin build:demo` writes static files with relative URLs to
+  every section is reachable and its actions work for the life of the page. `demo/offline.ts` wraps the demo's host so
+  a call none of them answers, or a `Not found` they return, says the feature isn't available in the offline
+  demonstration instead of showing the real admin's `Not found`; the shared fake host keeps its `404` for tests and
+  stories. `pnpm --filter @aronia-cms/admin build:demo` writes static files with relative URLs to
   `artifacts/admin-demo` (its own Vite config; `dist/` is untouched). `src/Aronia.Admin.Demo` packs that build as static
   web assets under `/admin-demo/` (`MapStaticAssets` serves them), for the site to take at Aronia's version. The site's
   docs open it at one part of the admin with `?scene=<name>` (`demo/scenes.ts`; the library scenes run on the stories'

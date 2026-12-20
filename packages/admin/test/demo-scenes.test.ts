@@ -1,10 +1,11 @@
 // The demonstration's library world (demo/scenes.ts): the website's docs frame it live, so what a scene shows first works.
 import { describe, expect, it } from "vitest";
 import { demoHost } from "../demo/host.js";
+import { DEMO_OFFLINE, offlineDemo } from "../demo/offline.js";
 import { assistantWorld, libraryWorld, sceneOf } from "../demo/scenes.js";
 import { ids as journal } from "../demo/content.js";
 import { assistantChangeset } from "../testing/assistantFixtures.js";
-import type { Handler, Json } from "../testing/fakeHost.js";
+import { fakeHost, type Handler, type Json } from "../testing/fakeHost.js";
 import { assetIds, changesetRecords, changesets, ids } from "../testing/fixtures.js";
 
 type Body = { [key: string]: Json };
@@ -140,6 +141,46 @@ describe("the demonstration's scenes", () => {
     expect(made?.status).toBe(201);
     const assets = await ask(host, "GET", "/entries?type=image&type=document");
     expect((assets["items"] as Body[]).some((a) => (a["asset"] as Body | undefined)?.["name"] === "harbour.png")).toBe(true);
+  });
+});
+
+describe("the demonstration's unsupported features", () => {
+  it("says a feature isn't available in the demo, not Not found", async () => {
+    const host = offlineDemo(libraryWorld());
+    const answer = await host({
+      method: "POST",
+      path: `${BASE}/changesets/${changesets.newsletter}/entries/${ids.gardenTalk}/remove`,
+      body: {},
+      authorization: null,
+      idempotencyKey: null,
+      file: null,
+      confirmToken: null,
+    });
+    expect(answer?.status).toBe(501);
+    expect(answer?.body).toEqual(DEMO_OFFLINE);
+    expect((answer?.body as Body)["detail"]).toContain("running offline for demonstration purposes");
+  });
+
+  it("explains the demonstration's own Not found answers more clearly", async () => {
+    const host = offlineDemo(demoHost().handler);
+    const answer = await host({
+      method: "GET",
+      path: "/api/query/v1/sites/journal/resolve?path=/",
+      body: null,
+      authorization: null,
+      idempotencyKey: null,
+      file: null,
+      confirmToken: null,
+    });
+    expect(answer?.status).toBe(501);
+    expect(answer?.body).toEqual(DEMO_OFFLINE);
+  });
+
+  it("keeps the shared fake host's Not found for tests and stories", async () => {
+    const host = fakeHost(() => undefined);
+    const response = await host.fetch(`${BASE}/not-a-real-operation`, { headers: { accept: "application/json" } });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ code: "not_found", title: "Not found", reason: "operation" });
   });
 });
 
