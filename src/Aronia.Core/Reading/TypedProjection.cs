@@ -224,7 +224,7 @@ internal sealed partial class ReadModel
 
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "The model's generated types keep their public properties.")]
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "The model's computed properties are read by name.")]
-    private static void AttachComputedValues(object instance, ContentTypeSchema type, Type clr, JsonObject stored, JsonObject fields, Reader? reader)
+    private static void AttachComputedValues(object instance, ContentTypeSchema type, Type clr, JsonObject stored, JsonObject fields)
     {
         if (type.Computed.Count == 0)
         {
@@ -236,13 +236,6 @@ internal sealed partial class ReadModel
             var property = PropertyOf(clr, field.Key);
             if (property is null)
             {
-                continue;
-            }
-            if (reader is not null && field.Visibility is not null && !field.Admits(reader))
-            {
-                // A computed value has its own visibility; a reader it doesn't admit gets no value, and the getter
-                // isn't allowed to derive one from the fields the model still has.
-                values[field.Key] = ReadStored(null, property.PropertyType);
                 continue;
             }
             // Only a key the stored document actually has (including an explicit null) shadows the getter. A computed
@@ -373,17 +366,19 @@ internal sealed partial class ReadModel
 
     /// <summary>The engine selection a projected query reads with: its selector's fields, plus the query's and the reader's declared includes.</summary>
     public Selection SelectionForProjection<T, TResult>(SiteDefinition site, Type clr, IReadOnlyList<ContentTypeSchema> types,
-        IReadOnlyList<IReadOnlyList<string>> own, ReadIncludes includes, TypedProjection<T, TResult> projection) where T : class
+        IReadOnlyList<IReadOnlyList<string>> own, ReadIncludes includes, TypedProjection<T, TResult> projection, Reader reader) where T : class
     {
         var includeKey = includes.Declared.Count == 0
             ? ""
             : string.Join(';', includes.Declared.Select(d => (d.Model.AssemblyQualifiedName ?? d.Model.FullName) + ":" + string.Join('.', d.Path)));
-        var key = projection.Key + "|" + site.Id + "|" + clr.FullName + "|" + includeKey + "|" + string.Join('|', own.Select(p => string.Join('.', p)));
+        var readerKey = string.Join(",", reader.Visibility.Order(StringComparer.Ordinal))
+            + (reader.SeesEverything ? "|*" : "") + (reader.SeesAuthoringFields ? "|a" : "");
+        var key = projection.Key + "|" + site.Id + "|" + clr.FullName + "|" + includeKey + "|" + readerKey + "|" + string.Join('|', own.Select(p => string.Join('.', p)));
         if (_projectedSelections.TryGetValue(key, out var cached))
         {
             return cached;
         }
-        var selection = BuildProjected(site, clr, types, own, includes, projection.Plan).Reusable();
+        var selection = BuildProjected(site, clr, types, own, includes, projection.Plan, reader).Reusable();
         if (_projectedSelections.Count < MaxCompiled)
         {
             _projectedSelections.TryAdd(key, selection);
@@ -392,7 +387,7 @@ internal sealed partial class ReadModel
     }
 
     private Selection BuildProjected(SiteDefinition site, Type clr, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<IReadOnlyList<string>> own,
-        ReadIncludes includes, SelectionPlan plan)
+        ReadIncludes includes, SelectionPlan plan, Reader reader)
     {
         foreach (var path in own)
         {
@@ -418,7 +413,7 @@ internal sealed partial class ReadModel
             {
                 continue;
             }
-            var fields = ConvertFields(plan, type, read);
+            var fields = ConvertFields(plan, type, read, reader);
             foreach (var path in own.Where(p => Starts(type, p)))
             {
                 if (Follow(type, read, path, 0, 0, type.Manifest.Name) is { } included)
@@ -487,7 +482,7 @@ internal sealed partial class ReadModel
         };
     }
 
-    private Dictionary<string, FieldSelection> ConvertFields(SelectionPlan plan, IFieldSet code, IFieldSet read)
+    private Dictionary<string, FieldSelection> ConvertFields(SelectionPlan plan, IFieldSet code, IFieldSet read, Reader reader)
     {
         var fields = new Dictionary<string, FieldSelection>(StringComparer.Ordinal);
         var computed = new List<string>();
@@ -509,6 +504,11 @@ internal sealed partial class ReadModel
             {
                 foreach (var field in readType.Fields)
                 {
+                    // Never name a field this reader isn't admitted to, even as a computed input.
+                    if (field.Visibility is not null && !field.Admits(reader))
+                    {
+                        continue;
+                    }
                     fields[field.Key] = new FieldSelection(null, null, []) { ComputedInput = true };
                 }
             }
@@ -536,7 +536,7 @@ internal sealed partial class ReadModel
             {
                 continue;
             }
-            fields[readField.Key] = ConvertField(codeField, readField, selected);
+            fields[readField.Key] = ConvertField(codeField, readField, selected, reader);
         }
         return fields;
     }
@@ -735,7 +735,7 @@ internal sealed partial class ReadModel
         }
     }
 
-    private FieldSelection ConvertField(FieldSchema codeField, FieldSchema readField, ProjectionField selected)
+    private FieldSelection ConvertField(FieldSchema codeField, FieldSchema readField, ProjectionField selected, Reader reader)
     {
         var inner = selected.Inner is { Fields.Count: > 0 } nested ? nested : null;
         switch (codeField.Kind)
@@ -743,7 +743,7 @@ internal sealed partial class ReadModel
             case FieldKind.Ref or FieldKind.Refs:
                 if (selected.ExpandWhole)
                 {
-                    var targets = TargetSelection(codeField, inner, whole: true);
+                    var targets = TargetSelection(codeField, inner, whole: true, reader);
                     return new FieldSelection(targets, targets, []);
                 }
                 if (selected.ExpandReference && inner is null)
@@ -752,19 +752,19 @@ internal sealed partial class ReadModel
                 }
                 if (inner is not null)
                 {
-                    var targets = TargetSelection(codeField, inner, whole: false);
+                    var targets = TargetSelection(codeField, inner, whole: false, reader);
                     return new FieldSelection(targets, targets, []);
                 }
                 return new FieldSelection(null, null, []);
             case FieldKind.Object when inner is not null && codeField.Object is { } codeObject && readField.Object is { } readObject:
             {
-                var fields = ConvertFields(inner, codeObject, readObject);
+                var fields = ConvertFields(inner, codeObject, readObject, reader);
                 var target = new Selection(selected.ExpandWhole, false, fields, NoFragments);
                 return new FieldSelection(target, target, []);
             }
             case FieldKind.Objects when inner is not null && codeField.Object is { } codeObject && readField.Object is { } readObject:
             {
-                var fields = ConvertFields(inner, codeObject, readObject);
+                var fields = ConvertFields(inner, codeObject, readObject, reader);
                 var target = new Selection(selected.ExpandWhole, false, fields, NoFragments);
                 return new FieldSelection(target, target, []);
             }
@@ -775,7 +775,7 @@ internal sealed partial class ReadModel
                 {
                     if (Code.FindType(key) is { IsComponent: true } codeComponent && ReadType(codeComponent) is { } readComponent)
                     {
-                        var fields = inner is null ? NoFields : ConvertFields(inner, codeComponent, readComponent);
+                        var fields = inner is null ? NoFields : ConvertFields(inner, codeComponent, readComponent, reader);
                         fragments[readComponent.Key] = new Selection(selected.ExpandWhole, false, fields, NoFragments);
                     }
                 }
@@ -790,14 +790,14 @@ internal sealed partial class ReadModel
         return new FieldSelection(null, null, []);
     }
 
-    private Selection TargetSelection(FieldSchema codeField, SelectionPlan? inner, bool whole)
+    private Selection TargetSelection(FieldSchema codeField, SelectionPlan? inner, bool whole, Reader reader)
     {
         var fragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
         foreach (var key in codeField.Targets)
         {
             if (Code.FindType(key) is { } codeTarget && ReadType(codeTarget) is { } readTarget)
             {
-                var fields = inner is null ? NoFields : ConvertFields(inner, codeTarget, readTarget);
+                var fields = inner is null ? NoFields : ConvertFields(inner, codeTarget, readTarget, reader);
                 fragments[readTarget.Key] = new Selection(whole, false, fields, NoFragments);
             }
         }

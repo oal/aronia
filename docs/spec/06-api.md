@@ -1066,15 +1066,14 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   unselected fields only receive default nodes internally for the upgrade and are dropped before the response (so the
   response omits them, exactly as before). What is returned is unchanged. A computed value's
   key can be selected in REST and in GraphQL (it is an output field of its type) too, and returns its stored value;
-  its inputs are never read or returned for that selection, so a hidden input doesn't make the answer restricted or
-  private. A computed value has its own visibility: **a derived value is public even when computed from a hidden
-  field**; put `[Visibility]` on the computed property to govern who reads it (hidden then like any field, and private
-  when returned to a reader it admits). A typed selector that reads a computed property takes that same stored value
-  (or, when a pending plan hasn't added the computed key yet, evaluates its getter from visible fields); only the
-  selected fields and computed values are kept, visible inputs only for that pending fallback (trimmed from the
-  returned `Document`, and visible fields an `Include` returns whole stay returned; a hidden field is never read as an
-  input or put in the model), and a typed query also applies the reader's declared component-view includes to its
-  components. Field fallback checks only selected
+  it is a public stored field like any other, not automatically restricted by the visibility of the fields it derives
+  from (derive computed values only from fields the intended readers may see, or narrow the entry's visibility), so a
+  hidden input doesn't make the answer restricted or private. Its inputs are never read or returned for that
+  selection. A typed selector that reads a computed property takes that same stored value; only the computed field
+  and the other selected fields are read, with visible fields kept as **computed inputs** only when a pending plan
+  has not stored the new computed key yet (their getter fallback uses them, they are trimmed from the returned
+  `Document`, and hidden fields are never named or read as inputs; visible fields an `Include` returns whole stay
+  returned). A typed query also applies the reader's declared component-view includes to its components. Field fallback checks only selected
   fields and reads the lenders' documents cut to
   them: a restricted lender that only has a value for an unselected field no longer makes the answer restricted, so an
   answer that would otherwise be publicly cacheable stays so (while one that takes a selected field's value from a

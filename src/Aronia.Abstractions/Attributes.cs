@@ -325,9 +325,9 @@ public sealed class AllowedInAttribute<T1, T2, T3> : Attribute where T1 : ISite 
 /// <summary>
 /// A get-only property computed from the entry's fields when it is published, and returned (and typed) with them:
 /// <c>[Computed] public int ReadingMinutes => Body.WordCount() / 220;</c>. It is read-only on every surface. A computed
-/// value is a stored field of its own for visibility: <see cref="VisibilityAttribute"/> on the computed property governs
-/// who reads it, whatever fields it derives from. Without one it is public even when computed from a hidden field; put
-/// <c>[Visibility]</c> on it when the derived value needs the same audience (docs/spec/09-security.md#visibility-m20).
+/// value is stored and returned like an ordinary field, public by default and not restricted by the visibility of the
+/// fields it derives from: derive it only from fields the intended readers may see, or narrow the entry's visibility.
+/// <see cref="VisibilityAttribute"/> isn't supported on a computed property (the generator refuses it).
 /// </summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class ComputedAttribute : Attribute;
@@ -566,11 +566,12 @@ public sealed class VisibilityGroupAttribute(string name) : Attribute
 
 /// <summary>
 /// On an entry type: the least restricted visibility its entries can have (<c>[Visibility("members")]</c>; an entry
-/// narrows it, never widens it). On an entry type's own field (M20-B) or computed value: who reads it on the Query API;
-/// a reader it doesn't admit gets the entry without the field (left out, never null), and a field is never indexed for
-/// search. <see cref="Visibility.Nobody"/> keeps a field for authoring only. A computed value's visibility is its own,
-/// independent of the fields it is computed from. Names are <see cref="Visibility.SignedIn"/> or declared visibility
-/// groups, any of which admits a reader (docs/spec/09-security.md#visibility).
+/// narrows it, never widens it). On an entry type's own field (M20-B): who reads the field on the Query API; a reader it
+/// doesn't admit gets the entry without the field (left out, never null), and the field is never indexed for search.
+/// <see cref="Visibility.Nobody"/> keeps a field for authoring only. Names are <see cref="Visibility.SignedIn"/> or
+/// declared visibility groups, any of which admits a reader (docs/spec/09-security.md#visibility). Not supported on a
+/// <see cref="ComputedAttribute"/> property: computed values are public stored fields, so narrow the fields they derive
+/// from or the entry instead.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Property, Inherited = false)]
 public sealed class VisibilityAttribute(params string[] names) : Attribute

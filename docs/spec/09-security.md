@@ -909,10 +909,10 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   `where` or `sort` on it is refused (`usage`/`fieldHidden`; the schema is public anyway, and matching nothing would
   hide a front end's bug). Fields with a visibility are never indexed for search (full text or vector), so a search
   can't find a public entry by a hidden value. The strictest form, no reader on the Query API, is
-  `[Visibility(Visibility.Nobody)]`: the field exists for authoring only. A **computed value** is a stored field of
-  its own and takes its own `[Visibility]` on the computed property: the visibility of the fields it derives from is
-  not inferred, so a computed value from a members-only field is public unless the computed property itself says
-  otherwise.
+  `[Visibility(Visibility.Nobody)]`: the field exists for authoring only. A computed value is a stored field of its
+  own, public by default and not automatically restricted by the visibility of fields it derives from: `[Visibility]`
+  is refused on a computed property (derive it only from fields the intended readers may see, or narrow the entry's
+  visibility).
 - **A required reference's target must be readable by everyone who can read the referrer.** Publishing refuses a
   required reference from an entry to one with a narrower effective visibility (`validation`/`referenceRestricted`), as it
   refuses one to an entry that isn't live ([03](03-content-model.md#references)). A type's new minimum in a schema plan
@@ -1009,13 +1009,12 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
 *As built (M20-B)*, field visibility, with these differences from the design above:
 
 - **Where it goes.** `[Visibility]` on an entry type's own field (`signedIn`, declared groups, or `Visibility.Nobody`
-  alone) or on a `[Computed]` property, recorded as `fields[].visibility` or `computed[].visibility` in the manifest
-  (names sorted). The generator refuses it (ARN0036) on a component's or plain object's field, the `[Title]` field, a
-  field the type's route pattern names (its own segments; a `ref:` segment's target field on another type isn't
-  checked), `public`, an undeclared group, and `nobody` or `signedIn` combined with other names. Its property must be
-  nullable (`string?`, `required string?` for a value publishing requires) or a list: a reader it doesn't admit gets
-  the entry without it, and a typed read has it `null` (a list empty). A computed value's visibility is its own,
-  regardless of its inputs' visibility.
+  alone), recorded as `fields[].visibility` in the manifest (names sorted). The generator refuses it (ARN0036) on a
+  component's or plain object's field, a computed value, the `[Title]` field, a field the type's route pattern names
+  (its own segments; a `ref:` segment's target field on another type isn't checked), `public`, an undeclared group,
+  and `nobody` or `signedIn` combined with other names. Its property must be nullable (`string?`, `required string?`
+  for a value publishing requires) or a list: a reader it doesn't admit gets the entry without it, and a typed read has
+  it `null` (a list empty).
 - **Who reads it.** Its rule is admitted as an entry's is (`VisibilityRule`). A preview reads every group's fields but
   never a `nobody` field (it shows what a member would see); the Authoring API, and a webhook's documents unless it
   has `visibility: public`, read every field. A response that carries a field with a visibility is `private`, as a

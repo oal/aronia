@@ -59,13 +59,15 @@ An entry of a taxonomy type, such as a tag or a category, used to classify other
 _Avoid_: Taxonomy term table, keyword, label (for the entry)
 
 **Computed value**:
-A read-only value of an entry, computed from its fields by a `[Computed]` property when it is published, and returned
-with its fields.
+A read-only stored field of an entry, computed from its fields by a `[Computed]` property when it is published, and
+returned with its fields. It is public by default and not restricted by the visibility of the fields it derives from;
+derive it only from fields the intended readers may see, or narrow the entry's visibility.
 _Avoid_: Derived field, virtual field, formula
 
 **Computed input**:
-A visible field a typed read keeps in its model because a computed property may read it; it is trimmed from the
-returned document, and a field the reader isn't admitted to is never read as an input.
+A visible field a typed read keeps in its model only when a pending plan has not stored a new computed value yet (its
+getter falls back to the model); it is trimmed from the returned document, and a field the reader isn't admitted to is
+never named or read as an input.
 _Avoid_: Model-only field
 
 **Menu**:

@@ -162,8 +162,8 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     /// <see cref="FieldSchema.ReadKeys"/> (aliases, earlier and newer keys included) and the type's computed values;
     /// null when it returns every field (or has no known type, which returns no fields). A field whose visibility doesn't
     /// admit the reader is never read either. Computed fields are kept so <see cref="ComputedValues.Keep"/> and a
-    /// projection can copy them; when one is selected, its inputs (the type's other fields) are what the projection
-    /// asks for too.
+    /// projection can copy them; a new computed property added by code before a schema plan applies may ask for the
+    /// type's visible fields as computed inputs until its stored value exists.
     /// </summary>
     private HashSet<string>? KeptKeys(ContentTypeSchema? type, Selection selection)
     {
@@ -186,7 +186,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             var field = type.FindField(name) ?? type.Fields.FirstOrDefault(f => f.EarlierKeys.Contains(name) || f.NewerKeys.Contains(name));
             if (field is not null && (field.Visibility is null || field.Admits(scope.Reader)))
             {
-                // A hidden field is never read, even as a computed value's input; computed values come from storage.
+                // A hidden field is never read, even as a pending computed property's fallback input.
                 keys.UnionWith(field.ReadKeys);
             }
         }

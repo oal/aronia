@@ -430,10 +430,6 @@ public sealed class ModelGenerator : IIncrementalGenerator
             .Add("format", field.Format)
             .Add("nullable", field.Nullable);
         AddValueShape(node, field, enums);
-        if (field.Visibility.Count > 0)
-        {
-            node.Add("visibility", new JArray(field.Visibility.Select(v => (JNode)new JString(v))));
-        }
         return node;
     }
 
