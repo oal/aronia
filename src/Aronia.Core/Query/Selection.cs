@@ -134,6 +134,89 @@ public sealed class Selection
     /// <summary>This selection, remembering what checking it came to.</summary>
     internal Selection Reusable() => Checked is not null ? this : new(IncludesAll, Sys, Fields, Fragments) { Checked = new() };
 
+    private sealed record KeptFieldKeys(IReadOnlySet<string> Keys);
+
+    /// <summary>Most entries each field-key cache keeps before it is cleared and the entry just made is kept.</summary>
+    private const int MaxFieldCache = 64;
+
+    private ConcurrentDictionary<(ContentSchema Schema, string Type, string Reader), KeptFieldKeys>? _keptKeys;
+
+    private ConcurrentDictionary<(ContentSchema Schema, string Types, string Reader), DocumentFieldCut>? _fieldCuts;
+
+    /// <summary>
+    /// A bounded cache: the entry just made is kept when the cache grows past <see cref="MaxFieldCache"/>, clearing the
+    /// rest. Ordinary request selections keep a handful of entries (one per type and reader); reusable selections read
+    /// by many visitor groups cannot grow without bound.
+    /// </summary>
+    private static TValue Cached<TKey, TValue>(ref ConcurrentDictionary<TKey, TValue>? cache, TKey key, Func<TKey, TValue> make) where TKey : notnull
+    {
+        var map = LazyInitializer.EnsureInitialized(ref cache, static () => new());
+        var value = map.GetOrAdd(key, make);
+        if (map.Count > MaxFieldCache)
+        {
+            map.Clear();
+            map.TryAdd(key, value);
+        }
+        return value;
+    }
+
+    /// <summary>
+    /// The stored field keys a document of <paramref name="type"/> keeps whole for this selection (matched to the
+    /// shaper's <see cref="DocumentShaper.KeptKeys"/>): each selected field's <see cref="FieldSchema.ReadKeys"/> whose
+    /// visibility admits <paramref name="reader"/>, and the type's computed values; null when every field is kept
+    /// (<c>*</c>). A type this schema doesn't know keeps none. Cached per schema, type and reader.
+    /// </summary>
+    internal IReadOnlySet<string>? KeptKeys(ContentSchema schema, ContentTypeSchema? type, Reader reader)
+    {
+        var own = type is null ? this : ForEntryType(type.Key);
+        if (own.IncludesAll)
+        {
+            return null;
+        }
+        return Cached(ref _keptKeys, (schema, type?.Key ?? "", reader.Key), _ => ComputeKept(own, type, reader)).Keys;
+    }
+
+    /// <summary>How to cut documents of <paramref name="types"/> for this selection: per type, its kept field keys (null for every field of a type that includes all). Cached per schema, types and reader.</summary>
+    internal DocumentFieldCut CutFields(ContentSchema schema, IReadOnlyList<ContentTypeSchema> types, Reader reader)
+    {
+        var ordered = types.OrderBy(t => t.Key, StringComparer.Ordinal).ToList();
+        var typesKey = string.Join("\u001f", ordered.Select(t => t.Key));
+        return Cached(ref _fieldCuts, (schema, typesKey, reader.Key), _ =>
+        {
+            var map = new Dictionary<string, IReadOnlyList<string>?>(StringComparer.Ordinal);
+            foreach (var type in ordered)
+            {
+                var keys = KeptKeys(schema, type, reader);
+                map[type.Key] = keys is null ? null : [.. keys.Order(StringComparer.Ordinal)];
+            }
+            return new DocumentFieldCut(map);
+        });
+    }
+
+    private static KeptFieldKeys ComputeKept(Selection own, ContentTypeSchema? type, Reader reader)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        if (type is null)
+        {
+            // A type only the applied model has: shaping leaves out every field, so none is read.
+            return new KeptFieldKeys(keys);
+        }
+        foreach (var computed in type.Computed)
+        {
+            keys.Add(computed.Key);
+        }
+        foreach (var name in own.Fields.Keys)
+        {
+            var field = type.FindField(name) ?? type.Fields.FirstOrDefault(f => f.EarlierKeys.Contains(name) || f.NewerKeys.Contains(name));
+            if (field is not null && (field.Visibility is null || field.Admits(reader)))
+            {
+                // A hidden field is never read, even as a pending computed property's fallback input.
+                keys.UnionWith(field.ReadKeys);
+            }
+        }
+        return new KeptFieldKeys(keys);
+    }
+
     /// <summary>The canonical text of the selection: equal selections print equally (sorted), for cache keys and cursors.</summary>
     public override string ToString()
     {

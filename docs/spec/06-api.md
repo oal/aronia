@@ -1113,10 +1113,25 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   reference to several types or a listing of several: a field the found entry's type lacks is left out of it, and a
   field no such type has, or a sub-selection none of them accepts, is `badSelect`. A catch-all route can so select `heading,author{name}` whatever page it lands on.
 
-  The shaper cuts fields before parsing and upgrading: when `select` names fields (rather than `*`), only those fields'
-  stored keys (their aliases and earlier or newer keys) and the type's computed values are parsed from storage;
-  unselected fields only receive default nodes internally for the upgrade and are dropped before the response (so the
-  response omits them, exactly as before). What is returned is unchanged. A computed value's
+  When `select` names fields (rather than `*` or no selection), storage cuts the returned documents to the selection
+  before they reach the shaper: a `DocumentFieldCut` per entry type holds the selected fields' stored read keys (their
+  aliases and earlier or newer keys) and the type's computed values, omitting fields whose visibility doesn't admit the
+  reader; every other top-level key (`id`, `type`, `locale`, `sys`) stays whole, and unselected field values are neither
+  sent to the host nor parsed by the shaper (storage still reads and rewrites the stored JSON server-side to filter it).
+  Listings, single entries, singletons, resolve, trees, search hits, preview stacks and
+  overlays, webhook delivery documents and field-fallback lenders all use it; `where`, `sort`, keyset paging and counts
+  still run on the whole stored document. The shaper still parses and upgrades only the selected keys (so older and
+  pending models are served the same), and unselected fields receive default nodes internally only for the upgrade and
+  are dropped before the response, exactly as before; what is returned is unchanged. A search snippet is excerpted
+  from the whole stored document on Postgres; on SQLite, where the excerpt is computed in the process, it is excerpted
+  from an internal document cut to the type's searchable fields whenever the returned selection omits any of them
+  (Postgres computes the excerpt in SQL before cutting and does not need that extra document for the excerpt). When
+  the returned document is cut past searchable fields of a type with rich-text searchable fields, the hit carries an
+  internal snippet-section document cut to those searchable fields for locating the section (on Postgres a separate
+  field cut only for that purpose; on SQLite the same searchable-fields document used for the excerpt when it is
+  needed), never returned in its `fields`; when the selection already carries every searchable field, no
+  snippet-section document is read, and a type with no rich-text searchable field needs none. Reference stubs are cut
+  to what they show; selected/expanded whole reference documents are still read whole. A computed value's
   key can be selected in REST and in GraphQL (it is an output field of its type) too, and returns its stored value;
   it is a public stored field like any other, not automatically restricted by the visibility of the fields it derives
   from (derive computed values only from fields the intended readers may see, or narrow the entry's visibility), so a
@@ -1125,11 +1140,13 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   and the other selected fields are read, with visible fields kept as **computed inputs** only when a pending plan
   has not stored the new computed key yet (their getter fallback uses them, they are trimmed from the returned
   `Document`, and hidden fields are never named or read as inputs; visible fields an `Include` returns whole stay
-  returned). A typed query also applies the reader's declared component-view includes to its components. Field fallback checks only selected
-  fields and reads the lenders' documents cut to
-  them: a restricted lender that only has a value for an unselected field no longer makes the answer restricted, so an
-  answer that would otherwise be publicly cacheable stays so (while one that takes a selected field's value from a
-  restricted lender is still private).
+  returned). A typed query also applies the reader's declared component-view includes to its components. Field fallback
+  checks only selected fields and reads the lenders' documents cut to the union of every candidate's selected keys for
+  the type in storage too (whole for the type if any candidate includes every field): a restricted lender that only
+  has a value for a field no candidate selects isn't sent to the host or read by the shaper (storage still reads and
+  rewrites its stored JSON server-side), and it no longer makes the answer restricted, so an answer that would
+  otherwise be publicly cacheable stays so (while one that takes a selected field's value from a restricted lender is
+  still private).
 - **`where`** takes bracket syntax over REST and the same structure as JSON (for batch): a field maps to a value
   (equality) or to operators; `and`/`or` take lists, `not` an object. Content fields must be `[Filterable]` in every
   queried type (a content-field filter needs `type`); values are typed by the field (`usage`/`badInput` otherwise). A text

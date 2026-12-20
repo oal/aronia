@@ -1253,6 +1253,47 @@ public sealed class TypedReadTests : IDisposable
     }
 
     [Fact]
+    public async Task Field_fallback_lenders_cover_both_selections_when_one_localized_type_is_referenced_twice()
+    {
+        await using var host = await StartAsync();
+        // A localized person with fallback values in en and empty nb values; both are required for the lender documents.
+        var person = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "person", ["locale"] = "en",
+            ["fields"] = new JsonObject { ["name"] = "Fallback person", ["bio"] = "English bio", ["motto"] = "English motto" },
+        });
+        (await host.Authoring.PostJson($"entries/{person}/locales", new JsonObject { ["locale"] = "nb", ["fields"] = new JsonObject() })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{person}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        // One essay references the same person as author and editor, selected differently (bio vs motto, and editor whole).
+        var essay = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "essay", ["site"] = "main", ["locale"] = "nb",
+            ["fields"] = new JsonObject
+            {
+                ["slug"] = "fallback-lenders", ["heading"] = "Fallback essay", ["kind"] = "guide",
+                ["author"] = person, ["editor"] = person,
+            },
+        });
+        var engine = host.Services.GetRequiredService<QueryEngine>();
+        var site = engine.Schema.FindSite("main")! with { FieldFallback = true };
+        var scope = new ReadScope(ReadSource.Published, site, Reader.Anonymous) { View = engine.View };
+
+        var selected = await engine.EntryAsync(scope, Guid.Parse(essay), "nb", SelectParser.Parse("author{bio},editor{motto}"), Ct);
+        var fields = selected.Body!["fields"]!.AsObject();
+        Assert.Equal("English bio", (string?)fields["author"]!["fields"]!["bio"]);
+        Assert.Equal("English motto", (string?)fields["editor"]!["fields"]!["motto"]);
+        Assert.False(fields["author"]!["fields"]!.AsObject().ContainsKey("motto"));
+        Assert.False(fields["editor"]!["fields"]!.AsObject().ContainsKey("bio"));
+
+        // IncludesAll for the second reference: the lender document for the type stays whole, so both fallback fields arrive.
+        var all = await engine.EntryAsync(scope, Guid.Parse(essay), "nb", SelectParser.Parse("author{bio},editor{*}"), Ct);
+        var allFields = all.Body!["fields"]!.AsObject();
+        Assert.Equal("English bio", (string?)allFields["author"]!["fields"]!["bio"]);
+        var editor = allFields["editor"]!["fields"]!.AsObject();
+        Assert.Equal(("English bio", "English motto"), ((string?)editor["bio"], (string?)editor["motto"]));
+    }
+
+    [Fact]
     public async Task Computed_projection_inputs_do_not_make_the_answer_personal()
     {
         await using var host = await StartAsync();

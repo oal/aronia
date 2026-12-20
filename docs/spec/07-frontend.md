@@ -686,7 +686,10 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   a typed projection returns too. A computed property is read from its stored published value, the same value REST and
   GraphQL return; only the computed field and what the selector touches are selected (visible fields are kept as
   **computed inputs** only when a pending plan hasn't stored the new computed key yet, so its getter can fall back,
-  and are trimmed from the returned `Document`; visible fields an `Include` returns whole stay in it). A field the
+  and are trimmed from the returned `Document`; visible fields an `Include` returns whole stay in it). The selection
+  also goes to storage as a per-type cut (`DocumentFieldCut`, docs/spec/05-storage.md), so a typed listing, entry,
+  resolve, tree or search read sends only the selected stored keys and computed values; a reference expanded whole
+  stays whole there and is cut by the shaper. A field the
   reader isn't shown is never named or read as an input, put in the model or written to the document; those inputs
   don't make the answer restricted, only returned fields (and `where`/`sort`/counts on a field with a visibility) do,
   so a projected computed value is as cacheable as REST's `select` of the same key. Computed values are public stored

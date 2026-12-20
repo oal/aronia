@@ -296,8 +296,11 @@ public sealed record DocumentStub(string? SiteId, string Locale, string? Title, 
 public sealed record ReferencedRow(Guid Id, string Type, string? Locale, string? DocumentJson)
 {
     /// <summary>
-    /// Whether <see cref="DocumentJson"/> is the whole document. Otherwise it is cut to what a stub shows:
-    /// <c>sys.title</c>, <c>sys.url</c>, and the fields <c>blob</c> and <c>alt</c> (an asset's), each null where the document has none.
+    /// Whether the document was read as the entry's document rather than as a stub: with no selection cut,
+    /// <see cref="DocumentJson"/> is the whole document; when the read passed a <see cref="Query.DocumentFieldCut"/> for
+    /// it, it is that cut document (still the entry's fields, not a stub). A stub has <c>Whole = false</c> and carries
+    /// only the fields a stub shows: <c>sys.title</c>, <c>sys.url</c>, and the fields <c>blob</c> and <c>alt</c> (an
+    /// asset's), each null where the document has none.
     /// </summary>
     public bool Whole { get; init; } = true;
 

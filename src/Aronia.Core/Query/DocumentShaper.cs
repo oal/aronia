@@ -127,7 +127,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         }
     }
 
-    private static JsonObject ParseKeptFields(ref Utf8JsonReader reader, HashSet<string> kept)
+    private static JsonObject ParseKeptFields(ref Utf8JsonReader reader, IReadOnlySet<string> kept)
     {
         var fields = new JsonObject();
         while (reader.Read())
@@ -165,33 +165,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     /// projection can copy them; a new computed property added by code before a schema plan applies may ask for the
     /// type's visible fields as computed inputs until its stored value exists.
     /// </summary>
-    private HashSet<string>? KeptKeys(ContentTypeSchema? type, Selection selection)
-    {
-        if (selection.IncludesAll)
-        {
-            return null;
-        }
-        var keys = new HashSet<string>(StringComparer.Ordinal);
-        if (type is null)
-        {
-            // A type only the applied model has: HideFields leaves every field out below, as before the early cut.
-            return keys;
-        }
-        foreach (var computed in type.Computed)
-        {
-            keys.Add(computed.Key);
-        }
-        foreach (var name in selection.Fields.Keys)
-        {
-            var field = type.FindField(name) ?? type.Fields.FirstOrDefault(f => f.EarlierKeys.Contains(name) || f.NewerKeys.Contains(name));
-            if (field is not null && (field.Visibility is null || field.Admits(scope.Reader)))
-            {
-                // A hidden field is never read, even as a pending computed property's fallback input.
-                keys.UnionWith(field.ReadKeys);
-            }
-        }
-        return keys;
-    }
+    private IReadOnlySet<string>? KeptKeys(ContentTypeSchema? type, Selection selection) => selection.KeptKeys(Schema, type, scope.Reader);
 
     private static bool Selected(Selection selection, FieldSchema field) =>
         selection.IncludesAll
@@ -755,7 +729,30 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             return;
         }
         var locales = candidates.SelectMany(n => Site.Fallbacks(n.Locale)).Distinct(StringComparer.Ordinal).ToList();
-        var docs = await engine.QueryStore.GetDocumentsInLocalesAsync(scope.Source, Site.Id, [.. candidates.Select(n => n.Hit.EntryId).Distinct()], locales, ct).ConfigureAwait(false);
+        // Lenders are read cut to the selected fields (and the reader's visibility); a restricted lender with a value only
+        // for a field no candidate selection asks for isn't sent to the host or read by the shaper.
+        // One type can appear at this level more than once with different selections (two references to the same target
+        // selected differently, mixed per-type selections): union every candidate's kept keys for the type, and keep the
+        // type whole if any candidate includes every field.
+        var byType = new Dictionary<string, IReadOnlyList<string>?>(StringComparer.Ordinal);
+        foreach (var group in candidates.GroupBy(n => n.Type!.Key, StringComparer.Ordinal))
+        {
+            var union = new HashSet<string>(StringComparer.Ordinal);
+            var whole = false;
+            foreach (var node in group)
+            {
+                var keys = node.Selection.KeptKeys(Schema, node.Type, scope.Reader);
+                if (keys is null)
+                {
+                    whole = true;
+                    break;
+                }
+                union.UnionWith(keys);
+            }
+            byType[group.Key] = whole ? null : [.. union.Order(StringComparer.Ordinal)];
+        }
+        var cut = byType.Values.Any(keys => keys is not null) ? new DocumentFieldCut(byType) : null;
+        var docs = await engine.QueryStore.GetDocumentsInLocalesAsync(scope.Source, Site.Id, [.. candidates.Select(n => n.Hit.EntryId).Distinct()], locales, ct, cut).ConfigureAwait(false);
         // Only documents the reader may see lend their values.
         var byKey = docs.Where(d => scope.Reader.Sees(d.Visibility)).ToDictionary(d => (d.EntryId, d.Locale));
         foreach (var node in candidates)

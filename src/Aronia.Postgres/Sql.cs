@@ -88,9 +88,12 @@ internal static class Referenced
     // URL is the reading locale's when the document is another locale's and the reader sees what that URL serves
     // (RouteSql.InLocale); else the URL is the document's, in its locale. The documents of $7 (null for all) come whole, the
     // others cut to what a stub shows (ReferencedRow.Whole).
-    public static string SqlFor(Aronia.Query.ReadSource source) => $"""
+    public static string SqlFor(Aronia.Query.ReadSource source, Aronia.Query.DocumentFieldCut? fields = null, Func<NpgsqlParameter, string>? param = null)
+    {
+        var whole = fields is not null && param is not null ? DocumentCutSql.Text("d.doc", "e.type", fields, param) : "d.doc::text";
+        return $"""
         SELECT e.id, e.type, d.locale,
-               CASE WHEN d.locale IS NULL THEN NULL WHEN $7::uuid[] IS NULL OR e.id = ANY($7::uuid[]) THEN d.doc::text
+               CASE WHEN d.locale IS NULL THEN NULL WHEN $7::uuid[] IS NULL OR e.id = ANY($7::uuid[]) THEN {whole}
                     ELSE jsonb_build_object('sys', jsonb_build_object('title', d.doc -> 'sys' -> 'title', 'url', d.doc -> 'sys' -> 'url'),
                                             'fields', jsonb_build_object('blob', d.doc -> 'fields' -> 'blob', 'alt', d.doc -> 'fields' -> 'alt'))::text END,
                coalesce(l.path, u.path),
@@ -114,6 +117,7 @@ internal static class Referenced
         ) u ON true
         LEFT JOIN LATERAL ({RouteSql.InLocale(source, "e.id", "d.site_id", "$4::text", "$5::text[]", "$6::text[]")} AND d.locale IS DISTINCT FROM $4::text) l ON true
         """;
+    }
 
     public static readonly string Sql = SqlFor(Aronia.Query.ReadSource.Published);
 

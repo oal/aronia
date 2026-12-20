@@ -30,6 +30,10 @@ public sealed partial record Person : IEntry
     [Localized]
     public string? Bio { get; init; }
 
+    /// <summary>A second localized field for field-fallback coverage of multiple selections of one type.</summary>
+    [Localized]
+    public string? Motto { get; init; }
+
     [Computed]
     public string NameUpper => Name.ToUpperInvariant();
 

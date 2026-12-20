@@ -32,6 +32,24 @@ public sealed record Reader(IReadOnlySet<string> Visibility)
     /// <summary>A request without a token: public entries only.</summary>
     public static Reader Anonymous { get; } = new(new HashSet<string>(StringComparer.Ordinal) { PublicVisibility });
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Reader, string> Keys = new();
+
+    /// <summary>
+    /// A stable key for caches of a reader's field visibility (the groups and the two flags), derived from this
+    /// instance's immutable members. A record copy (<c>with</c>) gets its own key; the table doesn't keep readers alive.
+    /// </summary>
+    internal string Key => Keys.GetValue(this, static reader =>
+    {
+        // Length-prefixed groups so no group name can collide with the separators.
+        var key = new StringBuilder();
+        key.Append(reader.SeesEverything ? 'E' : 'e').Append(reader.SeesAuthoringFields ? 'A' : 'a');
+        foreach (var group in reader.Visibility.Order(StringComparer.Ordinal))
+        {
+            key.Append('|').Append(group.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(':').Append(group);
+        }
+        return key.ToString();
+    });
+
     /// <summary>A read token's reader: public, signed-in and the token's groups.</summary>
     public static Reader WithGroups(IEnumerable<string> groups) =>
         new(new HashSet<string>([PublicVisibility, SignedInVisibility, .. groups], StringComparer.Ordinal));
@@ -358,6 +376,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             After = request.Cursor is { Length: > 0 } cursor ? QueryCursor.Decode(cursor, fingerprint, key, sort.Count, (i, value) => QueryParser.IsSortValue(sort[i], value)) : null,
             Count = request.Count,
             SiteScopedOnly = types.Count > 0 && types.All(t => t.SiteScoped),
+            Fields = StoredFields(selection, types.Count > 0 ? types : AllEntryTypes(schema), schema, scope.Reader),
         };
         var page = await Store.QueryDocumentsAsync(query, ct).ConfigureAwait(false);
         var hits = page.Items.Take(limit).ToList();
@@ -452,7 +471,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
         var site = scope.Site;
         var requested = Locale(site, locale);
-        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, site.FallbackChain(requested), [id], null, null, ct).ConfigureAwait(false);
+        var fields = StoredFields(select, AllEntryTypes(scope.Schema), scope.Schema, scope.Reader);
+        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, site.FallbackChain(requested), [id], null, null, ct, fields).ConfigureAwait(false);
         var row = rows.FirstOrDefault();
         if (row is { DocumentJson: not null, Locale: not null } && !scope.Reader.Sees(row.Visibility) && scope.Schema.FindType(row.Type) is not null)
         {
@@ -499,7 +519,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             throw Fail.Usage(UsageReason.BadInput, $"'{typeKey}' is a keyed singleton; name it with key.", null, [new ProblemError("/key", "badInput", "missing")]);
         }
         var selection = CheckSelection(select, scope.Schema, [type]);
-        var hit = await Store.GetSingletonAsync(scope.Source, site.Id, type.Key, key ?? "", site.FallbackChain(requested), ct).ConfigureAwait(false);
+        var fields = StoredFields(selection, [type], scope.Schema, scope.Reader);
+        var hit = await Store.GetSingletonAsync(scope.Source, site.Id, type.Key, key ?? "", site.FallbackChain(requested), ct, fields).ConfigureAwait(false);
         var tags = new List<string> { $"s:{site.Id}" };
         if (hit is null || !scope.Reader.Sees(hit.Visibility))
         {
@@ -546,7 +567,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var fingerprint = TreeCursor.Fingerprint(site.Id, locale, request.Root, depth);
         var after = request.Cursor is { Length: > 0 } cursor ? TreeCursor.Decode(cursor, fingerprint, key, depth) : null;
         var page = await Store.GetTreePageAsync(new TreeQuery(scope.Source, site.Id, locale, request.Root, depth, limit, Math.Max(1, options.TreeBudget), scope.Reader.Filter,
-            [.. treeTypes.Select(t => t.Key)]) { After = after, Fields = StoredKeys(selection, treeTypes) }, ct).ConfigureAwait(false);
+            [.. treeTypes.Select(t => t.Key)]) { After = after, Fields = StoredFields(selection, treeTypes, scope.Schema, scope.Reader) }, ct).ConfigureAwait(false);
         var tags = new List<string> { $"r:{site.Id}:{locale}" };
         if (after is null && page.Items.Count == 0 && page.Next is null)
         {
@@ -572,31 +593,14 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     }
 
     /// <summary>
-    /// The stored field keys whose values a selection returns from entries of these types: each selected field's key and every
-    /// key its value may be stored under (<see cref="FieldSchema.ReadKeys"/>), and each key the selection names that no field
-    /// has (a computed value's). Null when it returns every field of one of them.
+    /// How storage cuts documents of these types for a selection: per type, its stored read keys and computed values,
+    /// leaving out fields whose visibility doesn't admit the reader; null when the selection includes every field.
     /// </summary>
-    private static List<string>? StoredKeys(Selection selection, IReadOnlyList<ContentTypeSchema> types)
-    {
-        var keys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var type in types)
-        {
-            var own = selection.ForEntryType(type.Key);
-            if (own.IncludesAll)
-            {
-                return null;
-            }
-            foreach (var key in own.Fields.Keys)
-            {
-                keys.Add(key);
-                foreach (var field in type.Fields.Where(f => f.Key == key || f.ReadKeys.Contains(key)))
-                {
-                    keys.UnionWith(field.ReadKeys);
-                }
-            }
-        }
-        return [.. keys.Order(StringComparer.Ordinal)];
-    }
+    private static DocumentFieldCut? StoredFields(Selection selection, IReadOnlyList<ContentTypeSchema> types, ContentSchema schema, Reader reader) =>
+        selection.IncludesAll ? null : selection.CutFields(schema, types, reader);
+
+    /// <summary>Every type that can be an entry (for a read whose type is learned from the document).</summary>
+    private static List<ContentTypeSchema> AllEntryTypes(ContentSchema schema) => [.. schema.Types.Where(t => t.CanBeEntry)];
 
     /// <summary>
     /// <c>GET /sites/{site}/routes</c>: every canonical route of the site (a locale, or all) with <c>lastModified</c> and
@@ -1020,7 +1024,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         List<string> tags, List<string> miss, CancellationToken ct)
     {
         var site = scope.Site;
-        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, [route.Locale], [route.EntryId], null, null, ct).ConfigureAwait(false);
+        var fields = StoredFields(selection, AllEntryTypes(scope.Schema), scope.Schema, scope.Reader);
+        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, [route.Locale], [route.EntryId], null, null, ct, fields).ConfigureAwait(false);
         var row = rows.FirstOrDefault();
         if (row is { DocumentJson: not null } && scope.View!.IsOlder && scope.Reader.Sees(row.Visibility) && scope.Schema.FindType(row.Type) is null)
         {
@@ -1143,6 +1148,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), schema, types);
         var limit = Limit(request.Limit);
         var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
+        var fields = StoredFields(selection, types.Count > 0 ? types : AllEntryTypes(schema), schema, scope.Reader);
         // The query text's embedding (vector modes): from this replica's cache, else from the provider within the budgets
         // (the request's own search policy, then the replica's query-embedding rate and concurrency). Without room the
         // search ranks by full text, uncached, with a warning: anonymous searches can't spend the provider without bound.
@@ -1182,6 +1188,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             After = request.Cursor is { Length: > 0 } cursor ? DecodeCursor(cursor, fingerprint) : null,
             Snippet = request.Snippet == true,
             Prefix = prefix,
+            Cut = fields,
         };
         var page = await Store.SearchAsync(query, ct).ConfigureAwait(false);
         var hits = page.Items.Take(limit).ToList();
@@ -1209,7 +1216,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var snippet = SearchSnippets.ToJson(marked);
         if (fields.TryGetValue(hit.Type, out var searchable) && searchable.Any(f => f.RichText))
         {
-            using var document = System.Text.Json.JsonDocument.Parse(hit.DocumentJson);
+            using var document = System.Text.Json.JsonDocument.Parse(hit.SnippetDocumentJson ?? hit.DocumentJson);
             if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
                 && SearchSections.Find(document.RootElement, searchable, snippet, hit.SnippetTags ?? []) is { } section)
             {
@@ -1546,7 +1553,12 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         ArgumentNullException.ThrowIfNull(ids);
         scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
         var site = scope.Site;
-        var query = new DocumentQuery(scope.Source, site.Id, [locale], types is { Count: > 0 } ? types : null, null, [], scope.Reader.Filter, Math.Max(1, ids.Count)) { EntryIds = ids };
+        var cutTypes = types is { Count: > 0 } ? [.. types.Select(t => scope.Schema.FindTypeOrAlias(t)).OfType<ContentTypeSchema>()] : AllEntryTypes(scope.Schema);
+        var fields = StoredFields(selection, cutTypes, scope.Schema, shapeAs ?? scope.Reader);
+        var query = new DocumentQuery(scope.Source, site.Id, [locale], types is { Count: > 0 } ? types : null, null, [], scope.Reader.Filter, Math.Max(1, ids.Count))
+        {
+            EntryIds = ids, Fields = fields,
+        };
         var hits = (await Store.QueryDocumentsAsync(query, ct).ConfigureAwait(false)).Items;
         var existing = hits.Select(h => h.EntryId).ToHashSet();
         var withheld = shapeAs is null ? [] : hits.Where(h => !shapeAs.Sees(h.Visibility)).Select(h => h.EntryId).ToHashSet();

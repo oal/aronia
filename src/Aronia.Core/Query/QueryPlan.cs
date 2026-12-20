@@ -129,13 +129,55 @@ public sealed record TreeQuery(ReadSource Source, string SiteId, string Locale, 
 {
     public TreePosition? After { get; init; }
 
-    /// <summary>
-    /// The stored field keys whose values the read returns; null for every one. A store may give the value of any other
-    /// field as <c>true</c> where it isn't null (a document can hold megabytes of rich text that a tree of titles never
-    /// shows): shaping needs only to know that such a field is there and whether it has a value (field visibility, field
-    /// fallback), never what the value is.
-    /// </summary>
-    public IReadOnlyCollection<string>? Fields { get; init; }
+    /// <summary>How storage cuts each returned tree item's fields for the selection; null returns every document whole.</summary>
+    public DocumentFieldCut? Fields { get; init; }
+}
+
+/// <summary>
+/// How a read cuts each document's stored fields for a selection (docs/spec/06-api.md#paging-selection-filtering): per
+/// entry type, the stored field keys kept whole (selected fields' <see cref="FieldSchema.ReadKeys"/>, aliases, earlier
+/// and newer keys, and the type's computed values), or <c>null</c> for every field of that type. A document of a type
+/// not named keeps no fields. Documents keep every other top-level key (<c>id</c>, <c>type</c>, <c>locale</c>,
+/// <c>sys</c>).</summary>
+public sealed class DocumentFieldCut : IEquatable<DocumentFieldCut>
+{
+    public DocumentFieldCut(IReadOnlyDictionary<string, IReadOnlyList<string>?> types)
+    {
+        ArgumentNullException.ThrowIfNull(types);
+        Types = new Dictionary<string, IReadOnlyList<string>?>(types, StringComparer.Ordinal);
+    }
+
+    /// <summary>Per entry type, the stored field keys kept whole; <c>null</c> keeps the type's document whole.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>?> Types { get; }
+
+    public bool Equals(DocumentFieldCut? other) =>
+        other is not null && Types.Count == other.Types.Count
+        && Types.All(p => other.Types.TryGetValue(p.Key, out var keys)
+            && (p.Value is null ? keys is null : keys is not null && p.Value.SequenceEqual(keys, StringComparer.Ordinal)));
+
+    public override bool Equals(object? obj) => Equals(obj as DocumentFieldCut);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        foreach (var (type, keys) in Types.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            hash.Add(type, StringComparer.Ordinal);
+            if (keys is null)
+            {
+                hash.Add(-1);
+            }
+            else
+            {
+                hash.Add(keys.Count);
+                foreach (var key in keys)
+                {
+                    hash.Add(key, StringComparer.Ordinal);
+                }
+            }
+        }
+        return hash.ToHashCode();
+    }
 }
 
 /// <summary>A system field queries may filter or sort on (06: <c>id</c>, <c>type</c>, <c>parent</c>, <c>ancestor</c>, <c>folder</c>, timestamps, <c>locale</c>).</summary>
@@ -207,6 +249,9 @@ public sealed record DocumentQuery(
 
     /// <summary>Only these entries' documents (a webhook dispatch's batch, <see cref="QueryEngine.DeliveryDocumentsAsync"/>); null for every entry.</summary>
     public IReadOnlyCollection<Guid>? EntryIds { get; init; }
+
+    /// <summary>How to cut each returned document's fields for the selection; null returns every document whole.</summary>
+    public DocumentFieldCut? Fields { get; init; }
 }
 
 /// <summary>
@@ -242,6 +287,13 @@ public sealed record DocumentHit(Guid EntryId, string? SiteId, string Locale, st
     /// gives each back as a space (<see cref="SearchSections"/>). Null when the text has none.
     /// </summary>
     public IReadOnlyList<string>? SnippetTags { get; init; }
+
+    /// <summary>
+    /// When <see cref="DocumentJson"/> is cut to a selection but a snippet was excerpted from the whole document, the
+    /// document cut to its searchable fields (and <c>sys</c>), for locating the snippet's section (<see cref="SearchSections"/>);
+    /// null when <see cref="DocumentJson"/> already has everything the section needs.
+    /// </summary>
+    public string? SnippetDocumentJson { get; init; }
 }
 
 /// <summary>An entry as the change feed reports it: its type, site, and its documents' visibility by locale.</summary>
@@ -279,6 +331,9 @@ public sealed record SearchQuery(
 
     /// <summary>Whether each hit carries an excerpt of its searchable text with the matches marked (<see cref="DocumentHit.Snippet"/>).</summary>
     public bool Snippet { get; init; }
+
+    /// <summary>How to cut each returned hit's document's fields for the selection; null returns every document whole.</summary>
+    public DocumentFieldCut? Cut { get; init; }
 
     /// <summary>
     /// Search as you type: the last word of <see cref="Text"/> also finds the words it begins (<see cref="SearchPrefix"/>);

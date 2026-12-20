@@ -58,7 +58,8 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         var limit = Param(Sql.Int(query.Limit + 1));
         string Select(string columns, string from, Part part) =>
             $"SELECT {columns} FROM {from} WHERE {filter} AND {keyset} AND {part.Condition} ORDER BY {(part.Missing ? Order(keys.Skip(1)) : order)} LIMIT {limit}";
-        var page = "d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc" + string.Concat(keys.Select(k => ", " + k.Text));
+        var document = query.Fields is null ? "d.doc" : DocumentCutSql.Expression("d.doc", "d.type", query.Fields, Param);
+        var page = $"d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}" + string.Concat(keys.Select(k => ", " + k.Text));
         var parts = query.Chain.Count == 1 ? Parts(keys) : [new("true")];
         var stack = query.Source is StackSource && query.Chain.Count == 1;
         if (query.Chain.Count > 1 || (!stack && sites.Count == 1 && parts.Count == 1))

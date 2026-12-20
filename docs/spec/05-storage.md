@@ -95,6 +95,23 @@ ORDER BY site_id, entry_id, locale, priority DESC
 Tombstones win like any other row and are then filtered out. Filtering, sorting and keyset paging apply to the
 result, so a draft that changes a sorted or filtered field moves or appears correctly.
 
+As built (#199), storage cuts the returned document to a selection that names fields (rather than `*` or no
+selection): `DocumentFieldCut` holds, per entry type, the stored field keys the selection reads — each selected field's
+`ReadKeys` (its key, aliases and earlier or newer keys) and the type's computed values, leaving out fields whose
+visibility doesn't admit the reader — and is built once per selection, schema, types and reader. The SQL replaces
+`doc.fields` with a JSON object of only those keys (Postgres and SQLite each have their `DocumentCutSql`; the key and
+type arrays are bind parameters, never spliced field names), keeps every other top-level key (`id`, `type`, `locale`,
+`sys`) whole, and cuts `fields` to `{}` for a type the selection doesn't know. Listings (`QuerySql.Compile`), preview
+stacks, overlays, trees, search hits, singleton and entry reads and field-fallback lender documents all use it;
+`where`, `sort`, keyset paging and counts still read the whole stored document. Postgres excerpts a search snippet
+from the whole stored document in SQL before cutting the returned document; SQLite computes the excerpt in the process
+from a document cut to the type's searchable fields. When that cut leaves out searchable fields of a type that has
+rich-text searchable fields, the hit carries a searchable-fields document internally for the snippet's section (never
+returned in its `fields`); a selection that already keeps every searchable field needs no extra document. Reference
+stubs are already cut to what they show (`ReferencedRow.Whole`); whole documents of expanded references are still read
+whole. A `*` or absent selection returns documents unchanged. Measured in
+[docs/perf/typed-reads.md](../perf/typed-reads.md) and [docs/perf/storage-cut.md](../perf/storage-cut.md).
+
 As built (M4-B), `QuerySql.Relation(StackSource)` reads the published documents no layer of the stack has a row for
 (`NOT EXISTS` against `draft_documents`), `UNION ALL` the layers' rows, `DISTINCT ON (site_id, entry_id, locale, type)`
 by layer priority with tombstones dropped after it. The anti-join keeps the published branch on its indexes and sort

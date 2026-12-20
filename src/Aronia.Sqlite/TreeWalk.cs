@@ -118,25 +118,28 @@ internal sealed class TreeWalk(SqliteDb db, TreeQuery query)
         var next = Walk();
         var items = _items.ConvertAll(i => i with
         {
-            Document = db.List(
-                $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {(query.Fields is null ? "d.doc" : Cut)} FROM {PreviewStack.Documents(query.Source)} d " +
-                "WHERE d.entry_id = $1 AND d.site_id = $2 AND d.locale = $3",
-                SqliteQueryStore.MapHit, [Sql.Uuid(i.EntryId), Sql.Text(query.SiteId), Sql.Text(query.Locale), .. query.Fields is { } fields ? [Sql.TextArray(fields)] : Array.Empty<SqliteParameter>()]).FirstOrDefault(),
+            Document = ReadDocument(i.EntryId),
         });
         var version = db.List("SELECT version FROM tree_versions WHERE site_id = $1 AND locale = $2", r => r.GetInt64(0), Sql.Text(query.SiteId), Sql.Text(query.Locale))
             .FirstOrDefault().ToString(CultureInfo.InvariantCulture);
         return new TreePage(items, next, _stack is null ? version : version + "." + _stack.Version());
     }
 
-    /// <summary>
-    /// The document with only the fields in <c>$4</c> whole (<see cref="TreeQuery.Fields"/>): every other field's value is
-    /// <c>true</c> where it isn't null.
-    /// </summary>
-    private const string Cut = """
-        CASE WHEN json_type(d.doc, '$.fields') = 'object' THEN json_patch(d.doc, json_object('fields', (
-            SELECT json_group_object(f.key, json('true')) FROM json_each(d.doc, '$.fields') f
-            WHERE f.type <> 'null' AND f.key NOT IN (SELECT value FROM json_each($4))))) ELSE d.doc END
-        """;
+    /// <summary>A tree item's document, cut to the selection's fields (<see cref="TreeQuery.Fields"/>).</summary>
+    private DocumentHit? ReadDocument(Guid entry)
+    {
+        var parameters = new List<SqliteParameter> { Sql.Uuid(entry), Sql.Text(query.SiteId), Sql.Text(query.Locale) };
+        string Next(SqliteParameter p)
+        {
+            parameters.Add(p);
+            return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+        }
+        var document = DocumentCutSql.Expression("d.doc", "d.type", query.Fields, Next);
+        return db.List(
+            $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document} FROM {PreviewStack.Documents(query.Source)} d " +
+            "WHERE d.entry_id = $1 AND d.site_id = $2 AND d.locale = $3",
+            SqliteQueryStore.MapHit, parameters.ToArray()).FirstOrDefault();
+    }
 
     private TreePosition Position(Place? scan = null) =>
         new([.. _path.Select(p => p.Key)], [.. _path.Select(p => p.Id)], Inclusive: scan is not null, scan?.Key, scan?.Id);
