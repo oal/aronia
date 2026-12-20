@@ -16,6 +16,7 @@ import { people } from "../testing/fixtures.js";
 import { ids, ingrid } from "./content.js";
 import { DemoSwitch, editorPath } from "./DemoSwitch.js";
 import { demoHost } from "./host.js";
+import { offlineDemo } from "./offline.js";
 import { servePreview } from "./preview.js";
 import { libraryWorld, sceneOf, assistantWorld, assistantWorldConfig } from "./scenes.js";
 import "../src/styles.css";
@@ -41,7 +42,9 @@ try {
 }
 
 const { handler, store } = demoHost();
-const host = fakeHost(withAssistant ? assistantWorld() : library ? libraryWorld() : handler);
+// A call no demonstration host answers (or a "Not found" from one of them) is a feature the demo doesn't carry: the
+// wrapper says so, instead of showing the real admin's "Not found".
+const host = fakeHost(offlineDemo(withAssistant ? assistantWorld() : library ? libraryWorld() : handler));
 const user = library ? { id: people.ola.id, name: people.ola.name } : { id: ingrid.id, name: ingrid.name };
 
 /**
