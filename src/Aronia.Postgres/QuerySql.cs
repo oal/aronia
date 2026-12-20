@@ -162,13 +162,14 @@ internal sealed class QuerySql
 
         var keys = query.Sort.Select(Sort).ToList();
         var keyset = query.After is { } after ? sql.Keyset(keys, after) : "true";
-        var select = new StringBuilder("SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc::text");
+        var limit = sql.Param(Sql.Int(query.Limit + 1));
+        var document = DocumentCutSql.Text("d.doc", "d.type", query.Fields, sql.Param);
+        var select = new StringBuilder("SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, " + document);
         foreach (var key in keys)
         {
             select.Append(", ").Append(key.Expression).Append("::text");
         }
         var order = string.Join(", ", keys.Select(k => k.Expression + (k.Descending ? " DESC" : " ASC")).Append("d.entry_id ASC"));
-        var limit = sql.Param(Sql.Int(query.Limit + 1));
         var page = $"{select} FROM {from} WHERE {filter} AND {keyset} ORDER BY {order} LIMIT {limit}";
         return (page, count, sql.Parameters);
     }

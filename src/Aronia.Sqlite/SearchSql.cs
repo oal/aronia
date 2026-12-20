@@ -52,19 +52,57 @@ internal static class SearchSql
         }
         var after = query.After is { } position ? (position.Values[0] ?? "0", position.EntryId) : ((string, Guid)?)null;
         var documents = PreviewStack.Documents(query.Source);
+        var cut = query.Cut;
+        var (snippetCut, sectionTypes) = query.Snippet && cut is not null ? SnippetCuts(query.Fields, cut) : (null, null);
         return new DocumentPage([.. Best(hits, after).Take(query.Limit + 1).Select(h =>
         {
-            var hit = db.List(
+            var parameters = new List<SqliteParameter> { Sql.Uuid(h.Entry), Sql.Text(h.Locale), Sql.Text(h.Site) };
+            string Next(SqliteParameter p)
+            {
+                parameters.Add(p);
+                return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+            }
+            var document = DocumentCutSql.Expression("d.doc", "d.type", cut, Next);
+            var snippetDocument = snippetCut is null ? null : DocumentCutSql.Expression("d.doc", "d.type", snippetCut, Next, nullForUnlisted: true);
+            var columns = snippetDocument is null ? document : $"{document}, {snippetDocument}";
+            var row = db.List(
                 $"""
-                SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc FROM {documents} d
+                SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {columns} FROM {documents} d
                 WHERE d.entry_id = $1 AND d.locale = $2 AND d.site_id IS $3
-                """, SqliteQueryStore.MapHit, Sql.Uuid(h.Entry), Sql.Text(h.Locale), Sql.Text(h.Site))[0];
-            return hit with
+                """, r => (Hit: SqliteQueryStore.MapHit(r), SnippetDocument: r.FieldCount > 6 ? r.GetText(6) : null), parameters.ToArray())[0];
+            var snippetSource = row.SnippetDocument ?? row.Hit.DocumentJson;
+            return row.Hit with
             {
                 SortValues = [RankText(h.Rank)],
-                Snippet = query.Snippet ? terms.Excerpt(SearchText.SnippetSource(JsonNode.Parse(hit.DocumentJson)!.AsObject(), query.Fields.GetValueOrDefault(hit.Type, [])), 30, 12) : null,
+                Snippet = query.Snippet ? terms.Excerpt(SearchText.SnippetSource(JsonNode.Parse(snippetSource)!.AsObject(), query.Fields.GetValueOrDefault(row.Hit.Type, [])), 30, 12) : null,
+                SnippetDocumentJson = query.Snippet && row.SnippetDocument is not null && sectionTypes is not null && sectionTypes.Contains(row.Hit.Type) ? row.SnippetDocument : null,
             };
         })], null);
+    }
+
+    /// <summary>
+    /// The snippet-source cut for the types whose selection cut omits a searchable field (needed here to excerpt the
+    /// text, which SQLite computes in process), and which of those types need it for a rich-text section lookup.
+    /// </summary>
+    private static (DocumentFieldCut? Cut, HashSet<string>? SectionTypes) SnippetCuts(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DocumentFieldCut cut)
+    {
+        Dictionary<string, IReadOnlyList<string>?>? map = null;
+        HashSet<string>? sections = null;
+        foreach (var (type, kept) in cut.Types)
+        {
+            if (kept is null || !fields.TryGetValue(type, out var searchable) || searchable.Count == 0
+                || searchable.All(f => kept.Contains(f.Key, StringComparer.Ordinal)))
+            {
+                continue;
+            }
+            map ??= new Dictionary<string, IReadOnlyList<string>?>(StringComparer.Ordinal);
+            map[type] = [.. searchable.Select(f => f.Key)];
+            if (searchable.Any(f => f.RichText))
+            {
+                (sections ??= new HashSet<string>(StringComparer.Ordinal)).Add(type);
+            }
+        }
+        return (map is null ? null : new DocumentFieldCut(map), sections);
     }
 
     /// <summary>The published documents found, with their rank: those the source reads as they are published.</summary>

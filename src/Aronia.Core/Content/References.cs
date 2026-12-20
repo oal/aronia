@@ -117,7 +117,10 @@ public sealed record ReferencedEntry(Guid Id, string Type, string? Title, string
     /// </summary>
     public string? Locale { get; init; }
 
-    /// <summary>Whether <see cref="Fields"/> are all the entry's, not only an asset stub's (<see cref="Storage.ReferencedRow.Whole"/>).</summary>
+    /// <summary>
+    /// Whether <see cref="Fields"/> are the entry's document (whole, or cut by the read's selection), not only an asset
+    /// stub's (<see cref="Storage.ReferencedRow.Whole"/>).
+    /// </summary>
     public bool Whole { get; init; } = true;
 }
 

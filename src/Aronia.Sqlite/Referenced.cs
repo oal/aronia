@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Data.Sqlite;
 using Aronia.Query;
 using Aronia.Storage;
@@ -60,7 +61,7 @@ internal static class RouteSql
 internal static class Referenced
 {
     public static IReadOnlyList<ReferencedRow> Read(SqliteDb db, ReadSource source, string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids,
-        IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls)
+        IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls, DocumentFieldCut? fields = null)
     {
         var wanted = whole?.ToHashSet();
         var result = new List<ReferencedRow>(ids.Count);
@@ -72,7 +73,7 @@ internal static class Referenced
                 continue;
             }
             var all = wanted is null || wanted.Contains(id);
-            var document = Document(db, source, id, siteId, locales, all);
+            var document = Document(db, source, id, siteId, locales, all, fields);
             if (document is not { } d)
             {
                 result.Add(new ReferencedRow(id, entries[0].Type, null, null) { EntrySiteId = entries[0].Site, Whole = all });
@@ -96,16 +97,24 @@ internal static class Referenced
                     'fields', json_object('blob', d.doc -> '$.fields.blob', 'alt', d.doc -> '$.fields.alt'))
         """;
 
-    /// <summary>An entry's document in the first of the locales that has one, in the site or shared: whole, or cut to what a stub shows.</summary>
-    private static (string Locale, string Json, string? Site, string Visibility)? Document(SqliteDb db, ReadSource source, Guid id, string? siteId, IReadOnlyList<string> locales, bool whole)
+    /// <summary>An entry's document in the first of the locales that has one, in the site or shared: whole (or cut by <paramref name="fields"/>), or cut to what a stub shows.</summary>
+    private static (string Locale, string Json, string? Site, string Visibility)? Document(SqliteDb db, ReadSource source, Guid id, string? siteId, IReadOnlyList<string> locales, bool whole,
+        DocumentFieldCut? fields)
     {
+        var parameters = new List<SqliteParameter> { Sql.Uuid(id), Sql.Text(siteId), Sql.TextArray(locales) };
+        string Next(SqliteParameter p)
+        {
+            parameters.Add(p);
+            return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+        }
+        var expression = whole ? (fields is null ? "d.doc" : DocumentCutSql.Expression("d.doc", "d.type", fields, Next)) : Cut;
         var rows = db.List(
             $"""
-            SELECT d.locale, {(whole ? "d.doc" : Cut)}, d.site_id, d.visibility FROM {PreviewStack.Documents(source)} d JOIN json_each($3) chain ON chain.value = d.locale
+            SELECT d.locale, {expression}, d.site_id, d.visibility FROM {PreviewStack.Documents(source)} d JOIN json_each($3) chain ON chain.value = d.locale
             WHERE d.entry_id = $1 AND ($2 IS NULL OR d.site_id = $2 OR d.site_id IS NULL)
             ORDER BY chain.key, d.site_id NULLS LAST LIMIT 1
             """,
-            r => (r.GetString(0), r.GetString(1), r.GetText(2), r.GetString(3)), Sql.Uuid(id), Sql.Text(siteId), Sql.TextArray(locales));
+            r => (r.GetString(0), r.GetString(1), r.GetText(2), r.GetString(3)), parameters.ToArray());
         return rows.Count == 0 ? null : rows[0];
     }
 

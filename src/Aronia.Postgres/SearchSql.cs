@@ -105,7 +105,8 @@ internal static class SearchSql
         var limit = Param(Sql.Int(query.Limit + 1));
         if (!query.Snippet)
         {
-            return ($"SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc::text, h.rank::text FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}", parameters);
+            var cutDocument = DocumentCutSql.Text("h.doc", "h.type", query.Cut, p => Param(p));
+            return ($"SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, {cutDocument}, h.rank::text FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}", parameters);
         }
         // Snippets are excerpted from the page's hits only, after the limit.
         var options = Param(Sql.Text($"StartSel={SearchSnippets.Start}, StopSel={SearchSnippets.Stop}, MaxWords=30, MinWords=12, MaxFragments=2, FragmentDelimiter=\" … \""));
@@ -121,15 +122,41 @@ internal static class SearchSql
                 CROSS JOIN LATERAL ts_parse(c.cfgparser, s.src) WITH ORDINALITY AS t(tokid, token, n)
                 WHERE c.oid = {config} AND t.tokid = tag.tokid) END
             """;
+        // The returned document is cut to the selection (the snippet itself is computed from the whole stored document);
+        // when that cut leaves out searchable fields of a type whose searchable fields include rich text, a second
+        // document cut to them locates the snippet's section in the shaper. Other types get null for that column.
+        var document = DocumentCutSql.Text("d.doc", "d.type", query.Cut, p => Param(p));
+        var snippetCut = query.Cut is null ? null : SnippetCut(query.Fields, query.Cut);
+        var snippetDocument = snippetCut is null ? "" : ", " + DocumentCutSql.Text("d.doc", "d.type", snippetCut, p => Param(p), nullForUnlisted: true);
         // OFFSET 0 keeps the text a row of its own, made once per hit: without it the planner copies its expression into
         // each of its uses (the headline, the prefix's words, the tags), and walking the document is most of the work.
         var sql = $"""
-            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc::text, d.rank::text, ts_headline({config}, s.src, {ts.Headline}, {options}), {tags}
+            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}, d.rank::text, ts_headline({config}, s.src, {ts.Headline}, {options}), {tags}{snippetDocument}
             FROM (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc, h.rank FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}) d
             CROSS JOIN LATERAL (SELECT translate(left({SnippetText(query.Fields)}, {SnippetSourceLength}), {marks}, '') AS src OFFSET 0) s
             ORDER BY d.rank DESC, d.entry_id
             """;
         return (sql, parameters);
+    }
+
+    /// <summary>
+    /// The snippet-section cut for the types that need one: those with a rich-text searchable field when the selection
+    /// cut omits any searchable field (null when every such type already carries all of them).
+    /// </summary>
+    private static DocumentFieldCut? SnippetCut(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DocumentFieldCut cut)
+    {
+        Dictionary<string, IReadOnlyList<string>?>? map = null;
+        foreach (var (type, kept) in cut.Types)
+        {
+            if (kept is null || !fields.TryGetValue(type, out var searchable) || !searchable.Any(f => f.RichText)
+                || searchable.All(f => kept.Contains(f.Key, StringComparer.Ordinal)))
+            {
+                continue;
+            }
+            map ??= new Dictionary<string, IReadOnlyList<string>?>(StringComparer.Ordinal);
+            map[type] = [.. searchable.Select(f => f.Key)];
+        }
+        return map is null ? null : new DocumentFieldCut(map);
     }
 
     /// <summary>How much of a document's searchable text a snippet is excerpted from: the first characters, so a long document costs what a short one does.</summary>

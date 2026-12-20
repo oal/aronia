@@ -249,15 +249,23 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             ct, Sql.Uuid(entryId), Sql.Text(siteId), Sql.TextArray(locales), Sql.Bool(includeSelf)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(ReadSource source, string siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids,
-        IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls, CancellationToken ct)
+        IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls, CancellationToken ct, DocumentFieldCut? fields = null)
     {
         if (ids.Count == 0)
         {
             return [];
         }
-        return await ListAsync(source is PublishedSource ? Referenced.Sql : Referenced.SqlFor(source), Referenced.Map, ct,
+        var parameters = new List<NpgsqlParameter>
+        {
             Sql.UuidArray(ids), Sql.Text(siteId), Sql.TextArray(locales), Sql.Text(urls?.Locale), urls is null ? Sql.NullTextArray() : Sql.TextArray(urls.Chain),
-            urls?.Visibilities is { } seen ? Sql.TextArray(seen) : Sql.NullTextArray(), whole is null ? Sql.NullUuidArray() : Sql.UuidArray(whole)).ConfigureAwait(false);
+            urls?.Visibilities is { } seen ? Sql.TextArray(seen) : Sql.NullTextArray(), whole is null ? Sql.NullUuidArray() : Sql.UuidArray(whole),
+        };
+        var sql = Referenced.SqlFor(source, fields, p =>
+        {
+            parameters.Add(p);
+            return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        });
+        return await ListAsync(sql, Referenced.Map, ct, [.. parameters]).ConfigureAwait(false);
     }
 
     public async ValueTask<IReadOnlyList<LocaleUrlRow>> GetUrlsInLocaleAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, ReadLocaleUrls urls,
@@ -358,7 +366,9 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 var snippet = reader.FieldCount > 6 + values.Length ? reader.GetText(6 + values.Length) : null;
                 // And then what its text-search parser read as tags in the text the snippet is excerpted from.
                 var tags = reader.FieldCount > 7 + values.Length && !reader.IsDBNull(7 + values.Length) ? reader.GetFieldValue<string[]>(7 + values.Length) : null;
-                items.Add(MapHit(reader) with { SortValues = values, Snippet = snippet, SnippetTags = tags });
+                // And then, for a cut document with a snippet, the document cut to its searchable fields for the snippet's section.
+                var snippetDocument = reader.FieldCount > 8 + values.Length ? reader.GetText(8 + values.Length) : null;
+                items.Add(MapHit(reader) with { SortValues = values, Snippet = snippet, SnippetTags = tags, SnippetDocumentJson = snippetDocument });
             }
         }
         long? total = null;
@@ -410,15 +420,22 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     }
 
     public async ValueTask<IReadOnlyList<DocumentHit>> GetDocumentsInLocalesAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, IReadOnlyList<string> locales,
-        CancellationToken ct)
+        CancellationToken ct, DocumentFieldCut? fields = null)
     {
         if (ids.Count == 0 || locales.Count == 0)
         {
             return [];
         }
+        var parameters = new List<NpgsqlParameter> { Sql.UuidArray(ids), Sql.TextArray(locales), Sql.Text(siteId) };
+        var document = DocumentCutSql.Text("d.doc", "d.type", fields, p =>
+        {
+            parameters.Add(p);
+            return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        });
         return await ListAsync(
-            $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc::text FROM {QuerySql.Relation(source)} d WHERE d.entry_id = ANY($1) AND d.locale = ANY($2) AND (d.site_id = $3 OR d.site_id IS NULL)",
-            r => MapHit(r), ct, Sql.UuidArray(ids), Sql.TextArray(locales), Sql.Text(siteId)).ConfigureAwait(false);
+            $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document} FROM {QuerySql.Relation(source)} d " +
+            "WHERE d.entry_id = ANY($1) AND d.locale = ANY($2) AND (d.site_id = $3 OR d.site_id IS NULL)",
+            r => MapHit(r), ct, [.. parameters]).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -680,14 +697,16 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         long version = 0;
         await using (var batch = new NpgsqlBatch(connection, transaction))
         {
-            var docs = new NpgsqlBatchCommand(
-                $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {(query.Fields is null ? "d.doc::text" : TreeDocument)} " +
-                $"FROM {(own is null ? "published_documents" : QuerySql.Relation(stack!))} d WHERE d.site_id = $1 AND d.locale = $2 AND d.entry_id = ANY($3)");
-            docs.Parameters.AddRange((NpgsqlParameter[])[Sql.Text(query.SiteId), Sql.Text(query.Locale), Sql.UuidArray(ordered.Select(i => i.EntryId))]);
-            if (query.Fields is { } fields)
+            var docParameters = new List<NpgsqlParameter> { Sql.Text(query.SiteId), Sql.Text(query.Locale), Sql.UuidArray(ordered.Select(i => i.EntryId)) };
+            var docText = DocumentCutSql.Text("d.doc", "d.type", query.Fields, p =>
             {
-                docs.Parameters.Add(Sql.TextArray(fields));
-            }
+                docParameters.Add(p);
+                return "$" + docParameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            });
+            var docs = new NpgsqlBatchCommand(
+                $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {docText} " +
+                $"FROM {(own is null ? "published_documents" : QuerySql.Relation(stack!))} d WHERE d.site_id = $1 AND d.locale = $2 AND d.entry_id = ANY($3)");
+            docs.Parameters.AddRange(docParameters.ToArray());
             batch.BatchCommands.Add(docs);
             var tree = new NpgsqlBatchCommand("SELECT version FROM tree_versions WHERE site_id = $1 AND locale = $2");
             tree.Parameters.AddRange((NpgsqlParameter[])[Sql.Text(query.SiteId), Sql.Text(query.Locale)]);
@@ -719,16 +738,6 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         return new TreePage([.. ordered.Select(i => i with { Document = documents.GetValueOrDefault(i.EntryId) })], next, text);
     }
 
-    /// <summary>
-    /// A tree item's document with only the fields in <c>$4</c> whole (<see cref="TreeQuery.Fields"/>): every other field's value
-    /// is <c>true</c> where it isn't null, so a tree of titles doesn't send every page's text.
-    /// </summary>
-    private const string TreeDocument = """
-        CASE WHEN jsonb_typeof(d.doc -> 'fields') = 'object' THEN (d.doc || jsonb_build_object('fields', (
-            SELECT coalesce(jsonb_object_agg(f.key, CASE WHEN f.key = ANY($4) OR jsonb_typeof(f.value) = 'null' THEN f.value ELSE 'true'::jsonb END), '{}'::jsonb)
-            FROM jsonb_each(d.doc -> 'fields') f)))::text ELSE d.doc::text END
-        """;
-
     /// <summary>Moves a batch's reader past the results of statements that return no rows (a <c>SET</c>).</summary>
     private static async ValueTask NextResultSetAsync(NpgsqlDataReader reader, CancellationToken ct)
     {
@@ -737,18 +746,25 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         }
     }
 
-    public async ValueTask<DocumentHit?> GetSingletonAsync(ReadSource source, string siteId, string type, string key, IReadOnlyList<string> chain, CancellationToken ct)
+    public async ValueTask<DocumentHit?> GetSingletonAsync(ReadSource source, string siteId, string type, string key, IReadOnlyList<string> chain, CancellationToken ct,
+        DocumentFieldCut? fields = null)
     {
+        var parameters = new List<NpgsqlParameter> { Sql.Text(siteId), Sql.Text(type), Sql.Text(key), Sql.TextArray(chain) };
+        var document = DocumentCutSql.Text("d.doc", "d.type", fields, p =>
+        {
+            parameters.Add(p);
+            return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        });
         var rows = await ListAsync(
             $"""
-            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc::text
+            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}
             FROM entries e
             JOIN LATERAL (SELECT dv.* FROM {QuerySql.Relation(source)} dv WHERE dv.entry_id = e.id AND dv.site_id = $1) d ON true
             JOIN unnest($4::text[]) WITH ORDINALITY AS chain(locale, n) ON chain.locale = d.locale
             WHERE e.type = $2 AND e.site_id = $1 AND e.singleton_key = $3 AND (e.lifecycle = 'active' OR d.priority > 0)
             ORDER BY chain.n
             LIMIT 1
-            """, r => MapHit(r), ct, Sql.Text(siteId), Sql.Text(type), Sql.Text(key), Sql.TextArray(chain)).ConfigureAwait(false);
+            """, r => MapHit(r), ct, [.. parameters]).ConfigureAwait(false);
         return rows.Count == 0 ? null : rows[0];
     }
 

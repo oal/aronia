@@ -1222,11 +1222,11 @@ public interface IQueryStore
     /// one, in the site or shared: what reference stubs and shared components are expanded from. With
     /// <paramref name="urls"/> (the locale read in, on a site with a host per locale), a document from another locale
     /// takes that locale's URL (<see cref="GetUrlsInLocaleAsync"/>) when it has one the reader may see. The documents of
-    /// <paramref name="whole"/> (null for every id) come whole, the others cut to what a stub shows (<see cref="ReferencedRow.Whole"/>):
-    /// a menu of fifty links doesn't read fifty pages.
+    /// <paramref name="whole"/> (null for every id) come whole (or cut by <paramref name="fields"/> when given), the others
+    /// cut to what a stub shows (<see cref="ReferencedRow.Whole"/>): a menu of fifty links doesn't read fifty pages.
     /// </summary>
     ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(Query.ReadSource source, string siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids,
-        IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls, CancellationToken cancellationToken);
+        IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls, CancellationToken cancellationToken, Query.DocumentFieldCut? fields = null);
 
     /// <summary>
     /// Pages' URLs on a locale's host (a site with a host per locale), for entries read from another locale's document:
@@ -1256,9 +1256,9 @@ public interface IQueryStore
     ValueTask<IReadOnlyDictionary<Guid, Query.FeedState>> GetFeedStatesAsync(Query.ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, IReadOnlyList<string> locales,
         CancellationToken cancellationToken);
 
-    /// <summary>Every document of the entries in the given locales, in the site or shared (field fallback reads the chain's other locales).</summary>
+    /// <summary>Every document of the entries in the given locales, in the site or shared (field fallback reads the chain's other locales), cut by <paramref name="fields"/> when given.</summary>
     ValueTask<IReadOnlyList<Query.DocumentHit>> GetDocumentsInLocalesAsync(Query.ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, IReadOnlyList<string> locales,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken, Query.DocumentFieldCut? fields = null);
 
     /// <summary>
     /// A page of a navigation tree (docs/spec/06-api.md#trees): the root page (the site's first top-level page live in the
@@ -1273,8 +1273,9 @@ public interface IQueryStore
     /// </summary>
     ValueTask<TreePage> GetTreePageAsync(Query.TreeQuery query, CancellationToken cancellationToken);
 
-    /// <summary>A site's singleton of a type (and key) in the first locale of the chain that has its document.</summary>
-    ValueTask<Query.DocumentHit?> GetSingletonAsync(Query.ReadSource source, string siteId, string type, string key, IReadOnlyList<string> chain, CancellationToken cancellationToken);
+    /// <summary>A site's singleton of a type (and key) in the first locale of the chain that has its document, cut by <paramref name="fields"/> when given.</summary>
+    ValueTask<Query.DocumentHit?> GetSingletonAsync(Query.ReadSource source, string siteId, string type, string key, IReadOnlyList<string> chain, CancellationToken cancellationToken,
+        Query.DocumentFieldCut? fields = null);
 
     /// <summary>
     /// A page of a site's canonical routes (full paths) as the source sees them, by locale and then entry id (one index

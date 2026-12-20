@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 using Aronia.Problems;
@@ -234,24 +235,36 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
         }, ct);
 
     public ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(ReadSource source, string siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids,
-        IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls, CancellationToken ct) =>
-        ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<ReferencedRow>>([]) : ReadAsync(source, db => Referenced.Read(db, source, siteId, locales, ids, whole, urls), ct);
+        IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls, CancellationToken ct, DocumentFieldCut? fields = null) =>
+        ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<ReferencedRow>>([]) : ReadAsync(source, db => Referenced.Read(db, source, siteId, locales, ids, whole, urls, fields), ct);
 
     public ValueTask<IReadOnlyList<LocaleUrlRow>> GetUrlsInLocaleAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, ReadLocaleUrls urls, CancellationToken ct) =>
         ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<LocaleUrlRow>>([])
             : ReadAsync<IReadOnlyList<LocaleUrlRow>>(source, db => [.. ids.Select(id => Referenced.InLocale(db, source, id, siteId, urls)).OfType<LocaleUrlRow>()], ct);
 
     public ValueTask<IReadOnlyList<DocumentHit>> GetDocumentsInLocalesAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, IReadOnlyList<string> locales,
-        CancellationToken ct) =>
+        CancellationToken ct, DocumentFieldCut? fields = null) =>
         ids.Count == 0 || locales.Count == 0 ? ValueTask.FromResult<IReadOnlyList<DocumentHit>>([])
             : ReadAsync<IReadOnlyList<DocumentHit>>(source, db =>
-            [
-                .. ids.Distinct().SelectMany(id => db.List(
-                    $"""
-                    SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc FROM {PreviewStack.Documents(source)} d
-                    WHERE d.entry_id = $1 AND d.locale IN (SELECT value FROM json_each($2)) AND (d.site_id = $3 OR d.site_id IS NULL)
-                    """, MapHit, Sql.Uuid(id), Sql.TextArray(locales), Sql.Text(siteId))),
-            ], ct);
+            {
+                var result = new List<DocumentHit>();
+                foreach (var id in ids.Distinct())
+                {
+                    var parameters = new List<SqliteParameter> { Sql.Uuid(id), Sql.TextArray(locales), Sql.Text(siteId) };
+                    string Next(SqliteParameter p)
+                    {
+                        parameters.Add(p);
+                        return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+                    }
+                    var document = DocumentCutSql.Expression("d.doc", "d.type", fields, Next);
+                    result.AddRange(db.List(
+                        $"""
+                        SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document} FROM {PreviewStack.Documents(source)} d
+                        WHERE d.entry_id = $1 AND d.locale IN (SELECT value FROM json_each($2)) AND (d.site_id = $3 OR d.site_id IS NULL)
+                        """, MapHit, parameters.ToArray()));
+                }
+                return result;
+            }, ct);
 
     public ValueTask<IReadOnlyList<Guid>> GetEntriesBelowAnchorsAsync(string siteId, IReadOnlyCollection<Guid> anchorIds, Guid? after, int limit, CancellationToken ct) =>
         anchorIds.Count == 0 || limit <= 0 ? ValueTask.FromResult<IReadOnlyList<Guid>>([]) : ReadAsync<IReadOnlyList<Guid>>(db => db.List(
@@ -281,15 +294,26 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
             return states;
         }, ct);
 
-    public ValueTask<DocumentHit?> GetSingletonAsync(ReadSource source, string siteId, string type, string key, IReadOnlyList<string> chain, CancellationToken ct) =>
-        ReadAsync(source, db => db.List(
-            $"""
-            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc
-            FROM {PreviewStack.Documents(source)} d JOIN json_each($4) chain ON chain.value = d.locale
-            WHERE d.entry_id = (SELECT id FROM entries WHERE type = $2 AND site_id = $1 AND singleton_key = $3) AND d.site_id = $1
-              AND ({(source is StackSource ? "d.priority > 0 OR " : "")}EXISTS (SELECT 1 FROM entries e WHERE e.id = d.entry_id AND e.lifecycle = 'active'))
-            ORDER BY chain.key LIMIT 1
-            """, MapHit, Sql.Text(siteId), Sql.Text(type), Sql.Text(key), Sql.TextArray(chain)).FirstOrDefault(), ct);
+    public ValueTask<DocumentHit?> GetSingletonAsync(ReadSource source, string siteId, string type, string key, IReadOnlyList<string> chain, CancellationToken ct,
+        DocumentFieldCut? fields = null) =>
+        ReadAsync(source, db =>
+        {
+            var parameters = new List<SqliteParameter> { Sql.Text(siteId), Sql.Text(type), Sql.Text(key), Sql.TextArray(chain) };
+            string Next(SqliteParameter p)
+            {
+                parameters.Add(p);
+                return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+            }
+            var document = DocumentCutSql.Expression("d.doc", "d.type", fields, Next);
+            return db.List(
+                $"""
+                SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}
+                FROM {PreviewStack.Documents(source)} d JOIN json_each($4) chain ON chain.value = d.locale
+                WHERE d.entry_id = (SELECT id FROM entries WHERE type = $2 AND site_id = $1 AND singleton_key = $3) AND d.site_id = $1
+                  AND ({(source is StackSource ? "d.priority > 0 OR " : "")}EXISTS (SELECT 1 FROM entries e WHERE e.id = d.entry_id AND e.lifecycle = 'active'))
+                ORDER BY chain.key LIMIT 1
+                """, MapHit, parameters.ToArray()).FirstOrDefault();
+        }, ct);
 
     public ValueTask<IReadOnlyList<ValueCountRow>> CountValuesAsync(ValueCountQuery query, CancellationToken ct) =>
         ReadAsync<IReadOnlyList<ValueCountRow>>(query.Documents.Source, db =>
