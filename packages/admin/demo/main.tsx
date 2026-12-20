@@ -32,6 +32,10 @@ try {
   else sessionStorage.setItem("aronia:working-in", ids.springIssue);
   sessionStorage.removeItem("aronia:site");
   sessionStorage.removeItem("aronia:translation");
+  // The article opens in write mode, or in Canvas where the scene says so (the editor's choice, kept per person and type).
+  const arrangement = `aronia:arrangement:${ingrid.id}:article`;
+  if (scene?.arrangement === "canvas") localStorage.setItem(arrangement, "canvas");
+  else localStorage.removeItem(arrangement);
 } catch {
   // Without storage the editor follows the address's changeset.
 }

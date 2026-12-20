@@ -39,6 +39,7 @@ ARN0033 | Aronia.Model | Error | Stega doesn't apply
 ARN0036 | Aronia.Model | Error | Invalid visibility
 ARN0037 | Aronia.Model | Info | Type has no title field
 ARN0038 | Aronia.Reading | Error | A query filters, sorts or counts on a field the engine refuses
+ARN0039 | Aronia.Model | Error | Write mode doesn't apply
 ARN0101 | Aronia.Catalog | Error | Operation has no handler
 ARN0102 | Aronia.Catalog | Error | Operation has more than one handler
 ARN0103 | Aronia.Catalog | Error | Two operations share a name

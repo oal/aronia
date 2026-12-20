@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:3a51fd1ed46c618c6b47a12bfdbd8d192290714da3eccbe64bb9c97071e6089e",
+  "hash": "sha256:fb23f2a72eb3a5454b5004e329a93a823bc4eff9881fcc92cc6c479870b05c14",
   "sites": [
     {
       "id": "docs",
@@ -31,6 +31,7 @@
       "allowedSites": ["main"],
       "label": "Article",
       "description": "A journal story, listed under the journal by year.",
+      "writeMode": true,
       "fields": [
         {
           "key": "slug",
@@ -56,7 +57,8 @@
           },
           "builtIn": false,
           "label": "Heading",
-          "description": "Shown at the top of the article and in listings."
+          "description": "Shown at the top of the article and in listings.",
+          "placeholder": "Give it a heading"
         },
         {
           "key": "summary",
@@ -72,7 +74,21 @@
           "builtIn": false,
           "label": "Summary",
           "description": "A sentence or two for listings and link previews.",
+          "placeholder": "Say what it's about in a sentence or two",
           "multiLine": true
+        },
+        {
+          "key": "hero",
+          "kind": "asset",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["image"],
+          "label": "Lead image"
         },
         {
           "key": "body",
@@ -92,7 +108,8 @@
           "builtIn": false,
           "components": ["quote"],
           "searchable": "D",
-          "label": "Text"
+          "label": "Text",
+          "placeholder": "Start writing, or type / for headings, lists and quotes"
         },
         {
           "key": "publishedOn",
@@ -136,19 +153,6 @@
           "targets": ["author"],
           "label": "Author",
           "group": "Details"
-        },
-        {
-          "key": "hero",
-          "kind": "asset",
-          "format": null,
-          "required": false,
-          "nullable": true,
-          "localized": false,
-          "default": null,
-          "constraints": {},
-          "builtIn": false,
-          "targets": ["image"],
-          "label": "Lead image"
         },
         {
           "key": "tags",
@@ -298,6 +302,7 @@
       "allowedSites": ["docs"],
       "label": "Guide",
       "description": "A page of the help centre.",
+      "writeMode": true,
       "fields": [
         {
           "key": "slug",
@@ -322,7 +327,8 @@
             "maxLength": 120
           },
           "builtIn": false,
-          "label": "Heading"
+          "label": "Heading",
+          "placeholder": "What does this guide help with?"
         },
         {
           "key": "summary",
@@ -338,6 +344,7 @@
           "builtIn": false,
           "label": "Summary",
           "description": "A sentence or two for the section's list and link previews.",
+          "placeholder": "Say what it's about in a sentence or two",
           "multiLine": true
         },
         {
@@ -356,7 +363,8 @@
           },
           "constraints": {},
           "builtIn": false,
-          "label": "Text"
+          "label": "Text",
+          "placeholder": "Start writing, or type / for headings, lists and more"
         },
         {
           "key": "author",
@@ -1132,10 +1140,12 @@
       "article": "Artikkel",
       "article.author": "Forfatter",
       "article.body": "Tekst",
+      "article.body:placeholder": "Begynn \u00e5 skrive, eller skriv / for overskrifter, lister og sitater",
       "article.factBox": "Faktaboks",
       "article.factBox:description": "N\u00f8kkelfakta, vist ved siden av teksten.",
       "article.heading": "Overskrift",
       "article.heading:description": "Vises \u00f8verst i artikkelen og i lister.",
+      "article.heading:placeholder": "Gi den en overskrift",
       "article.hero": "Toppbilde",
       "article.kind": "Type",
       "article.publishedOn": "Publisert",
@@ -1146,6 +1156,7 @@
       "article.slug": "Adresse",
       "article.summary": "Sammendrag",
       "article.summary:description": "En setning eller to til lister og lenkeforh\u00e5ndsvisninger.",
+      "article.summary:placeholder": "Si hva den handler om i en setning eller to",
       "article.tags": "Emneord",
       "article:description": "En journalartikkel, listet under journalen etter \u00e5r.",
       "author": "Forfatter",
@@ -1156,10 +1167,13 @@
       "docPage": "Veiledning",
       "docPage.author": "Forfatter",
       "docPage.body": "Tekst",
+      "docPage.body:placeholder": "Begynn \u00e5 skrive, eller skriv / for overskrifter, lister og mer",
       "docPage.heading": "Overskrift",
+      "docPage.heading:placeholder": "Hva hjelper denne veiledningen med?",
       "docPage.slug": "Adresse",
       "docPage.summary": "Sammendrag",
       "docPage.summary:description": "En setning eller to til listen i delen og lenkeforh\u00e5ndsvisninger.",
+      "docPage.summary:placeholder": "Si hva den handler om i en setning eller to",
       "docPage.tags": "Emneord",
       "docPage:description": "En side i hjelpesenteret.",
       "factBox": "Faktaboks",

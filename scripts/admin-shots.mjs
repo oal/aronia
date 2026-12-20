@@ -6317,3 +6317,206 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   ok("in Norwegian and dark the switcher names the docs site Dokumentasjon");
   return written;
 }
+
+/**
+ * Write mode (`[WriteMode]`, docs/spec/13-admin.md#write-mode): a new article written as one document. The heading,
+ * Enter to the summary, Enter to the text; `/` for a heading in the text; `/ban` adding a banner to Sections from the
+ * text and Escape back to where the writing was; the Author and Published on chips; the side's preview; the Write and
+ * Canvas switch remembered across a reload; published from the header. Then the document in Norwegian and dark, and at a
+ * phone's width in both. Axe and the CSP on each. Screenshots in artifacts/admin-shots/writemode/.
+ */
+export async function writemodeFlow({ browser, host, storageState, out, dev }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open: openWith, check, shoot, until } = flowKit({ browser, host, out, asDev, written });
+  // The session the other flows share has chosen Canvas for articles: each tab here starts from Write, the default
+  // (once per tab, so a reload keeps what the flow chose).
+  const open = async (options) => {
+    const opened = await openWith({ storageState, ...options });
+    await opened.context.addInitScript(() => {
+      if (sessionStorage.getItem("e2e:write") !== null) return;
+      sessionStorage.setItem("e2e:write", "1");
+      for (const key of Object.keys(localStorage)) if (key.startsWith("aronia:arrangement:")) localStorage.removeItem(key);
+    });
+    return opened;
+  };
+  const author = (await asDev("GET", "entries?type=author&limit=50")).items.find((a) => a.title === "Ingrid Berg") ?? fail("no author Ingrid Berg");
+  const focused = (page) => page.evaluate(() => {
+    const el = document.activeElement;
+    return { path: el?.closest("[data-path]")?.getAttribute("data-path") ?? null, prose: el?.classList.contains("ProseMirror") ?? false, tag: el?.tagName ?? null };
+  });
+  const focusIn = async (page, path, what) =>
+    until(async () => `${what}: focus is in ${JSON.stringify(await focused(page))}, not ${path}`, async () => (await focused(page)).path === path);
+
+  // 1. A new article from the type's list, made without a heading: it opens in write mode.
+  const a = await open({ viewport: { width: 1440, height: 900 } });
+  await a.page.goto(`${host}/admin/content/types/article`);
+  await a.page.getByTestId("type-list").waitFor({ timeout: 15_000 });
+  await a.page.getByRole("button", { name: "New", exact: true }).click();
+  const types = a.page.getByTestId("new-entry-types");
+  const step = a.page.getByTestId("create-step");
+  await Promise.race([types.waitFor({ timeout: 10_000 }), step.waitFor({ timeout: 10_000 })]);
+  if (await types.isVisible().catch(() => false)) await types.locator("button[type=submit]").click();
+  await step.getByRole("button", { name: "Create" }).click();
+  await a.page.waitForURL(/\/admin\/entries\/[0-9a-f-]+/, { timeout: 15_000 });
+  const id = new URL(a.page.url()).pathname.split("/").pop();
+  const doc = a.page.getByTestId("write-document");
+  await doc.waitFor({ timeout: 15_000 }).catch(async () => fail(`a new article didn't open in write mode (layout ${await a.page.getByTestId("entry-editor").getAttribute("data-layout")})`));
+  if ((await a.page.getByTestId("entry-editor").getAttribute("data-layout")) !== "write") fail("the editor's layout isn't write at desktop width");
+  const heading = a.page.getByRole("textbox", { name: "Heading" });
+  if ((await heading.getAttribute("placeholder")) !== "Give it a heading") fail(`the heading's placeholder is ${await heading.getAttribute("placeholder")}`);
+  await a.page.locator('[data-path="body"] .ProseMirror').waitFor({ timeout: 15_000 });
+  await check(a.page, a.errors, "write mode, a new article (en, light, desktop)");
+  await shoot(a.page, "new-en-light-desktop");
+  ok("a new article opened in write mode, its heading's placeholder from [Display(Placeholder)]");
+
+  // 2. Heading, Enter, summary, Enter, text.
+  await heading.click();
+  await a.page.keyboard.type("Planting garlic in autumn");
+  await a.page.keyboard.press("Enter");
+  await focusIn(a.page, "summary", "Enter in the heading");
+  await a.page.keyboard.type("Cloves in by October, a harvest in July.");
+  await a.page.keyboard.press("Enter");
+  await until(async () => `Enter in the summary: focus is in ${JSON.stringify(await focused(a.page))}`, async () => {
+    const f = await focused(a.page);
+    return f.path === "body" && f.prose;
+  });
+  await a.page.keyboard.type("Garlic wants a cold spell to split into cloves.");
+  await a.page.keyboard.press("Enter");
+  ok("Enter moved from the heading to the summary and from the summary into the text");
+
+  // 3. `/` in the text: the menu, a heading from it.
+  await a.page.keyboard.type("/");
+  const menu = a.page.getByRole("listbox", { name: /Insert into Text/ });
+  await menu.waitFor({ timeout: 10_000 }).catch(() => fail("/ in the text didn't open the menu"));
+  await check(a.page, a.errors, "the / menu (en, light, desktop)");
+  await shoot(a.page, "slash-en-light-desktop");
+  // A space ends the menu's query, so a heading is found by its keyword (h2) or by "head".
+  await a.page.keyboard.type("h2");
+  const chosen = menu.getByRole("option", { selected: true });
+  await chosen.filter({ hasText: "Heading 2" }).waitFor({ timeout: 5_000 }).catch(async () => fail(`/h2 didn't make Heading 2 the active option: ${await menu.innerText().catch(() => "")}`));
+  await a.page.keyboard.press("Enter");
+  await menu.waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail("the / menu stayed open after Enter"));
+  await a.page.keyboard.type("When to plant");
+  await a.page.locator('[data-path="body"] .ProseMirror h2', { hasText: "When to plant" }).waitFor({ timeout: 5_000 }).catch(() => fail("/heading 2 didn't make a heading"));
+  await a.page.keyboard.press("Enter");
+  ok("/ opened the menu in the text, /h2 found Heading 2 and Enter made the heading");
+
+  // 4. `/ban` in the text: a banner in Sections, written there, and Escape back into the text.
+  await a.page.keyboard.type("/ban");
+  const elsewhere = menu.getByRole("group", { name: "Elsewhere in this article" });
+  await elsewhere.getByRole("option", { name: /Banner/ }).waitFor({ timeout: 5_000 }).catch(async () => fail(`/ban didn't offer a banner elsewhere: ${await menu.innerText().catch(() => "")}`));
+  await shoot(a.page, "slash-elsewhere-en-light-desktop");
+  await a.page.keyboard.press("Enter");
+  await a.page.getByTestId("write-back").waitFor({ timeout: 10_000 }).catch(() => fail("going elsewhere showed no way back"));
+  await until(async () => `the banner: focus is in ${JSON.stringify(await focused(a.page))}`, async () => (await focused(a.page)).path?.startsWith("sections") ?? false);
+  await a.page.keyboard.type("Order garlic for autumn");
+  await check(a.page, a.errors, "a banner added from the text (en, light, desktop)");
+  await shoot(a.page, "elsewhere-en-light-desktop");
+  await a.page.keyboard.press("Escape");
+  await until(async () => `Escape: focus is in ${JSON.stringify(await focused(a.page))}`, async () => {
+    const f = await focused(a.page);
+    return f.path === "body" && f.prose;
+  });
+  await a.page.getByTestId("write-back").waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail("the way back stayed after going back"));
+  if ((await a.page.locator('[data-path="body"] .ProseMirror').innerText()).includes("/ban")) fail("/ban stayed in the text");
+  ok("/ban added a banner to Sections from the text, and Escape went back into the text");
+
+  // 5. The chips: Author from the picker, Published on typed.
+  const chips = a.page.getByRole("group", { name: "About this article" });
+  await chips.getByRole("button", { name: "Add Author" }).click();
+  const popover = a.page.getByTestId("write-chip-popover");
+  await popover.waitFor({ timeout: 5_000 });
+  await check(a.page, a.errors, "a chip open (en, light, desktop)");
+  await shoot(a.page, "chip-en-light-desktop");
+  await popover.getByRole("button", { name: /^(Change|Choose)…/ }).click();
+  const picker = a.page.getByTestId("entry-picker");
+  await picker.getByLabel("Search").fill("Ingrid");
+  await picker.getByRole("button", { name: /Ingrid Berg/ }).first().click({ timeout: 15_000 });
+  await picker.waitFor({ state: "detached", timeout: 10_000 });
+  await popover.getByTestId("write-chip-done").click();
+  await popover.waitFor({ state: "detached", timeout: 5_000 });
+  await chips.getByRole("button", { name: /^Author\s*:\s*Ingrid Berg$/ }).waitFor({ timeout: 10_000 }).catch(() => fail("the Author chip doesn't show the author"));
+  await chips.getByRole("button", { name: "Add Published on" }).click();
+  await popover.locator('input[type="date"]').fill("2026-10-01");
+  await a.page.keyboard.press("Escape");
+  await popover.waitFor({ state: "detached", timeout: 5_000 });
+  await chips.getByRole("button", { name: /^Published on\s*:/ }).waitFor({ timeout: 10_000 });
+  await a.page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 }).catch(() => fail("write mode's edits weren't saved"));
+  const stored = await asDev("GET", `entries/${id}?locale=en`);
+  const f = stored.fields;
+  const blocks = (f.body?.content ?? []).map((n) => n.type);
+  if (f.heading !== "Planting garlic in autumn" || f.summary !== "Cloves in by October, a harvest in July." || f.slug !== "planting-garlic-in-autumn") fail(`the stored heading, summary and slug: ${JSON.stringify([f.heading, f.summary, f.slug])}`);
+  if (!blocks.includes("heading") || blocks.filter((b) => b === "paragraph").length < 1) fail(`the stored text's blocks: ${blocks.join(", ")}`);
+  if (f.sections?.length !== 1 || f.sections[0].type !== "hero" || f.sections[0].fields.headline !== "Order garlic for autumn") fail(`the stored sections: ${JSON.stringify(f.sections)}`);
+  if (f.author?.id !== author.id || f.publishedOn !== "2026-10-01") fail(`the stored author and date: ${JSON.stringify([f.author, f.publishedOn])}`);
+  ok("the Author and Published on chips set their fields; everything written was saved as the fields it belongs to");
+
+  // 6. Published from the header (a new article has its address once it is published).
+  await a.page.getByTestId("editor-publish").click();
+  const dialog = a.page.getByTestId("publish-entry");
+  await dialog.getByTestId("publish-confirm").click({ timeout: 15_000 });
+  await until("the article wasn't published from write mode", async () => (await asDev("GET", `entries/${id}?locale=en`)).sys.status === "published");
+  ok("the article written in write mode was published");
+
+  // 7. The switch: Canvas, kept across a reload, and back to Write; then the side: Preview in the header closes and
+  // opens it, and the page (published, so it has an address) loads beside the document.
+  const arrangement = a.page.getByRole("radiogroup", { name: "How the editor is laid out" });
+  await arrangement.getByRole("radio", { name: "Canvas" }).click();
+  await doc.waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail("Canvas kept the document"));
+  if ((await a.page.getByTestId("entry-editor").getAttribute("data-layout")) !== "canvas") fail("Canvas didn't lay out the canvas");
+  await a.page.reload();
+  await a.page.locator('[data-path="heading"] input, [data-path="heading"] textarea').first().waitFor({ timeout: 15_000 });
+  if ((await a.page.getByTestId("entry-editor").getAttribute("data-layout")) !== "canvas") fail("the choice of Canvas didn't last a reload");
+  await shoot(a.page, "canvas-en-light-desktop");
+  await a.page.getByRole("radiogroup", { name: "How the editor is laid out" }).getByRole("radio", { name: "Write" }).click();
+  await doc.waitFor({ timeout: 5_000 }).catch(() => fail("Write didn't bring the document back"));
+  const side = () => a.page.getByTestId("entry-editor").getAttribute("data-side");
+  if ((await side()) !== "preview") fail(`write mode's side opened on ${await side()}, not the preview`);
+  if ((await a.page.getByTestId("editor-preview-open").getAttribute("aria-pressed")) !== "true") fail("Preview in the header isn't pressed while the side shows the preview");
+  await a.page.getByTestId("editor-preview-open").click();
+  await until("Preview didn't close the side", async () => (await side()) === "closed");
+  await shoot(a.page, "side-closed-en-light-desktop");
+  await a.page.getByTestId("editor-preview-open").click();
+  await until("Preview didn't open the side on the preview", async () => (await side()) === "preview");
+  await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(async () => {
+    await a.page.screenshot({ path: join(out, "preview-failed.png") }).catch(() => {});
+    const pane = await a.page.getByTestId("preview-pane").innerText({ timeout: 1000 }).catch(() => "(no pane)");
+    const src = await a.page.getByTestId("preview-frame").getAttribute("src", { timeout: 1000 }).catch(() => null);
+    const hidden = await a.page.getByTestId("editor-canvas").evaluate((el) => el.hidden, null, { timeout: 1000 }).catch(() => null);
+    fail(`the preview didn't load beside the document (canvas hidden: ${hidden}, frame ${src?.replace(/arp_[^&]+/, "arp_…")}): ${pane.slice(0, 400)}`);
+  });
+  await a.page.frameLocator('[data-testid="preview-frame"]').getByText("Planting garlic in autumn").first().waitFor({ timeout: 30_000 }).catch(() => fail("the preview beside the document doesn't show the article"));
+  await check(a.page, a.errors, "write mode with the preview (en, light, desktop)");
+  await shoot(a.page, "preview-en-light-desktop");
+  ok("Canvas was chosen, kept across a reload, and Write chosen again; the side's preview closed and opened from the header and showed the article");
+
+  if (a.errors.length > 0) fail(`the page logged errors: ${a.errors.join(" | ")}`);
+  await a.context.close();
+
+  // 8. The document in Norwegian and dark, and at a phone's width in both.
+  for (const v of [
+    { lang: "nb", theme: "dark", device: "desktop" },
+    { lang: "en", theme: "light", device: "phone" },
+    { lang: "nb", theme: "dark", device: "phone" },
+  ]) {
+    const label = `${v.lang}-${v.theme}-${v.device}`;
+    const b = await open({ lang: v.lang, theme: v.theme, device: v.device });
+    await b.page.goto(`${host}/admin/entries/${id}?locale=en`);
+    await b.page.getByTestId("write-document").waitFor({ timeout: 15_000 }).catch(() => fail(`${label}: the article didn't open in write mode`));
+    await b.page.locator('[data-path="body"] .ProseMirror').waitFor({ timeout: 15_000 });
+    if (v.device === "phone") await noSidewaysScroll(b.page, `write mode (${label})`);
+    await check(b.page, b.errors, `write mode (${label})`);
+    await shoot(b.page, `document-${label}`);
+    const name = v.lang === "nb" ? /^Forfatter\s*:\s*Ingrid Berg$/ : /^Author\s*:\s*Ingrid Berg$/;
+    await b.page.getByRole("button", { name }).click();
+    await b.page.getByTestId("write-chip-popover").waitFor({ timeout: 5_000 });
+    await check(b.page, b.errors, `a chip open (${label})`);
+    await shoot(b.page, `chip-${label}`);
+    await b.page.keyboard.press("Escape");
+    await b.context.close();
+  }
+  ok(`write mode is axe and CSP clean in English and Norwegian, light and dark, desktop and phone; ${written.length} screenshots in ${out}`);
+  return written;
+}

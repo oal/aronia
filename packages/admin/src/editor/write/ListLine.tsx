@@ -1,0 +1,197 @@
+// The last line of a component list written in place (docs/spec/13-admin.md#write-mode): `/` there opens the list's
+// types (then the entry's other places), filtered as the person types; plain text starts an item of the list's
+// text-like type when it has exactly one (a component whose only field is text), with the text moved into it; otherwise
+// typing filters the menu. A combobox: the line keeps focus and drives the menu (`aria-activedescendant`).
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import type { JsonValue } from "@aronia-cms/client";
+import { Icon } from "../../components/icons.js";
+import { useI18n } from "../../i18n/i18n.js";
+import { typeDescription, typeLabel, type FieldDef } from "../../model/form.js";
+import { isObject, type JsonObject } from "../../model/diff.js";
+import { itemPath } from "../../model/patch.js";
+import { textLikeType } from "../../model/writeMode.js";
+import { focusInto } from "./focus.js";
+import { useForm } from "../context.js";
+import { useElsewhere } from "../elsewhere.js";
+import { PLACE_BACK_EVENT } from "../richtext/events.js";
+import { filterSlash, SlashMenu, slashMove, slashOptionId, type SlashItem } from "../slash.js";
+
+type LineItem = SlashItem & { run: () => void };
+
+/** A rich-text value holding one paragraph of text. */
+function paragraphOf(text: string): JsonValue {
+  return { type: "doc", attrs: { schemaVersion: 1 }, content: [{ type: "paragraph", content: [{ type: "text", text }] }] };
+}
+
+export function ListLine({
+  path,
+  label,
+  allowed,
+  onInsert,
+}: {
+  /** The list's path. */
+  path: string;
+  /** The list's label. */
+  label: string;
+  allowed: readonly string[];
+  /**
+   * Adds an item of a type at the end, with its first field's value given (the text typed), and puts the caret in it.
+   * With text, returns a setter of that field, for what is typed before the caret gets there.
+   */
+  onInsert: (type: string, text?: { field: FieldDef; value: JsonValue; caret: number }) => ((value: JsonValue) => void) | undefined;
+}) {
+  const { t } = useI18n();
+  const ctx = useForm();
+  const elsewhere = useElsewhere();
+  const input = useRef<HTMLInputElement>(null);
+  const menuId = `${useId().replace(/:/g, "")}-line`;
+  const [text, setText] = useState("");
+  const [active, setActive] = useState(0);
+  const textType = textLikeType(ctx.model, allowed);
+  // An item made from typed text, until the caret moves into it: more keys typed meanwhile go on into its text, so a
+  // fast typist doesn't start an item per key.
+  const typing = useRef<{ text: string; set: (value: JsonValue) => void } | null>(null);
+  const slash = text.startsWith("/");
+  const open = slash || (text.length > 0 && textType === null);
+  const own: LineItem[] = allowed.map((type) => ({
+    id: `type:${type}`,
+    group: t("write.inList", { label }),
+    icon: <Icon name="plus" />,
+    label: typeLabel(ctx.model, type),
+    hint: typeDescription(ctx.model, type),
+    to: null,
+    keywords: type.toLowerCase(),
+    run: () => onInsert(type),
+  }));
+  const others: LineItem[] = elsewhere
+    ? elsewhere.items(path).map((item) => ({
+        ...item,
+        group: elsewhere.heading,
+        run: () => {
+          const back = input.current;
+          elsewhere.go(item, { path, restore: () => back?.focus() });
+        },
+      }))
+    : [];
+  const items = open ? filterSlash([...own, ...others], slash ? text.slice(1) : text) : [];
+  const shown = Math.min(active, Math.max(0, items.length - 1));
+  const announce = ctx.announce;
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (open && !wasOpen.current) announce(t("slash.opened", { count: items.length }));
+    wasOpen.current = open;
+  }, [open, items.length, announce, t]);
+
+  /** What the line holds now: plain text on a list with a text-like type makes an item of it (the text in it). */
+  const take = (next: string) => {
+    if (!textType) {
+      setText(next);
+      setActive(0);
+      return;
+    }
+    const valueOf = (typed: string) => (textType.field.kind === "richText" ? paragraphOf(typed) : typed);
+    const made = typing.current;
+    if (made && next.length > 0) {
+      made.text += next;
+      setText("");
+      made.set(valueOf(made.text));
+      return;
+    }
+    if (next.length > 0 && !next.startsWith("/")) {
+      setText("");
+      const set = onInsert(textType.type, { field: textType.field, value: valueOf(next), caret: next.length });
+      typing.current = set ? { text: next, set } : null;
+      return;
+    }
+    setText(next);
+    setActive(0);
+  };
+
+  const choose = (item: LineItem) => {
+    setText("");
+    setActive(0);
+    item.run();
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    if (open) {
+      const moved = slashMove(event.key, shown, items.length);
+      if (moved !== null && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        event.preventDefault();
+        setActive(moved);
+        return;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        const item = items[shown];
+        if (item) {
+          event.preventDefault();
+          choose(item);
+        }
+        return;
+      }
+      if (event.key === "Escape") {
+        // Taken here, so Escape doesn't also go back to where the person was.
+        event.preventDefault();
+        event.stopPropagation();
+        setText("");
+        return;
+      }
+    }
+    if (event.key === "Enter") event.preventDefault();
+    if (event.key === "ArrowUp" && text.length === 0) {
+      event.preventDefault();
+      // Up from the line: into the list's last item, or with none, back to the place before the list.
+      const items = ctx.valueAt(path);
+      const last = Array.isArray(items) ? items[items.length - 1] : undefined;
+      const key = isObject(last ?? null) && typeof (last as JsonObject)["key"] === "string" ? ((last as JsonObject)["key"] as string) : null;
+      const body = key ? document.querySelector(`[data-item-path="${CSS.escape(itemPath(path, key))}"] .item-body`) : null;
+      if (!body || !focusInto(body, "end")) event.currentTarget.dispatchEvent(new CustomEvent(PLACE_BACK_EVENT, { bubbles: true }));
+    }
+  };
+
+  const hint = textType ? t("write.line.text", { label }) : t("write.line", { label });
+  return (
+    <div className="write-line" data-slash-open={open ? "" : undefined}>
+      <input
+        ref={input}
+        className="write-line-input"
+        type="text"
+        role="combobox"
+        aria-label={t("write.line.label", { label })}
+        aria-expanded={open}
+        aria-controls={menuId}
+        aria-autocomplete="list"
+        {...(open && items.length > 0 ? { "aria-activedescendant": slashOptionId(menuId, shown) } : {})}
+        placeholder={hint}
+        value={text}
+        data-testid="write-line"
+        onChange={(event) => {
+          const next = event.target.value;
+          // While a key is being composed (IME, a dead key), the line shows it; what it makes comes at the end.
+          if ((event.nativeEvent as InputEvent).isComposing) {
+            setText(next);
+            return;
+          }
+          take(next);
+        }}
+        onCompositionEnd={(event) => take(event.currentTarget.value)}
+        onKeyDown={onKeyDown}
+        onBlur={() => {
+          typing.current = null;
+          if (slash) setText("");
+        }}
+      />
+      {open ? (
+        <SlashMenu
+          id={menuId}
+          label={t("slash.label", { label })}
+          items={items}
+          active={shown}
+          rect={input.current?.getBoundingClientRect() ?? null}
+          onActive={setActive}
+          onPick={(item) => choose(item)}
+        />
+      ) : null}
+    </div>
+  );
+}

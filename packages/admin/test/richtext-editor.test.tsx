@@ -424,3 +424,94 @@ describe("the rich-text editor", () => {
     expect(await axeViolations()).toEqual([]);
   });
 });
+
+describe("the / menu", () => {
+  /** Puts the caret at the end of the field's last paragraph, on a fresh line, and types `/` and a query there. */
+  function typeSlash(editor: Editor, query = "") {
+    act(() => {
+      editor.commands.insertContentAt(editor.state.doc.content.size, { type: "paragraph" });
+      editor.commands.focus("end");
+    });
+    act(() => {
+      editor.commands.insertContent(`/${query}`);
+    });
+  }
+
+  it("opens at a fresh line on /, offers only what the field allows, filters as you type, and Enter turns the line into it", async () => {
+    const fake = host();
+    await open(fake);
+    const { editor, dom } = editorOf("body");
+    typeSlash(editor);
+    const listbox = await screen.findByRole("listbox", { name: "Insert into Text" });
+    const labels = within(listbox).getAllByRole("option").map((o) => o.querySelector(".slash-label")!.textContent);
+    expect(labels).toEqual(["Paragraph", "Heading 2", "Heading 3", "Heading 4", "Bulleted list", "Numbered list", "Quote", "Code block", "Horizontal line", "Table", "Quote"]);
+    // The text box keeps focus and names the menu and its active option; the first is active.
+    expect(dom.getAttribute("aria-controls")).toBe(listbox.id);
+    await waitFor(() => expect(dom.getAttribute("aria-activedescendant")).toBe(within(listbox).getAllByRole("option")[0]!.id));
+    expect(within(listbox).getAllByRole("option")[0]!.getAttribute("aria-selected")).toBe("true");
+    // Each option says what typing it as Markdown would do.
+    expect(within(listbox).getByRole("option", { name: /Heading 2/ }).textContent).toContain("## and a space");
+    expect(await axeViolations()).toEqual([]);
+
+    act(() => {
+      editor.commands.insertContent("hea");
+    });
+    await waitFor(() => expect(within(screen.getByRole("listbox")).getAllByRole("option")).toHaveLength(3));
+    fireEvent.keyDown(dom, { key: "ArrowDown" });
+    await waitFor(() => expect(within(screen.getByRole("listbox")).getAllByRole("option")[1]!.getAttribute("aria-selected")).toBe("true"));
+    fireEvent.keyDown(dom, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    const last = editor.state.doc.lastChild!;
+    expect(last.type.name).toBe("heading");
+    expect(last.attrs["level"]).toBe(3);
+    expect(last.textContent).toBe("");
+    expect(dom.hasAttribute("aria-activedescendant")).toBe(false);
+  });
+
+  it("inserts a component of the field's from the menu, and Escape closes it leaving what was typed", async () => {
+    const fake = host();
+    await open(fake);
+    const { editor, dom } = editorOf("body");
+    typeSlash(editor, "quo");
+    const listbox = await screen.findByRole("listbox");
+    // Quote as a block quote and the Quote component, the component described by its type.
+    expect(within(listbox).getAllByRole("option")).toHaveLength(2);
+    fireEvent.keyDown(dom, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    expect(editor.state.doc.lastChild!.textContent).toBe("/quo");
+
+    act(() => {
+      editor.commands.insertContent(" /quo");
+    });
+    const again = await screen.findByRole("listbox");
+    fireEvent.click(within(again).getAllByRole("option")[1]!);
+    await waitFor(() => expect(within(dom).getAllByRole("textbox", { name: "Quotation" })).toHaveLength(2));
+    // The slash and the query are gone; what was typed before them stays.
+    expect(editor.state.doc.textContent).not.toContain(" /quo");
+  });
+
+  it("offers only paragraphs in a field that allows only them, and says so under the field", async () => {
+    const fake = host();
+    await open(fake);
+    const { editor } = editorOf("note");
+    typeSlash(editor);
+    const listbox = await screen.findByRole("listbox", { name: "Insert into Note" });
+    expect(within(listbox).getAllByRole("option").map((o) => o.querySelector(".slash-label")!.textContent)).toEqual(["Paragraph"]);
+    const hint = document.querySelector('.rt[data-path="note"] .rt-hint')!;
+    expect(hint.textContent).toBe("Type / to insert.");
+    const body = document.querySelector('.rt[data-path="body"] .rt-hint')!;
+    expect(body.textContent).toMatch(/^Type \/ to insert, or # for a heading, - for a list/);
+  });
+
+  it("doesn't open in the middle of a word", async () => {
+    const fake = host();
+    await open(fake);
+    const { editor } = editorOf("note");
+    act(() => {
+      editor.commands.focus("end");
+      editor.commands.insertContent("and/or");
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+});

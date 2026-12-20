@@ -438,7 +438,12 @@ export function AssetEditor(p: FieldEditorProps) {
   // so the thumbnail itself is decorative (alt="") rather than read twice.
   const name = known?.title ?? file.data?.title ?? file.data?.blob?.name ?? "";
   return (
-    <div className="asset-editor" id={p.id} aria-describedby={p.describedBy} aria-busy={busy !== null}>
+    <div
+      className={`asset-editor${p.appearance === "place" ? " asset-editor-place" : ""}${id ? "" : " asset-editor-empty"}`}
+      id={p.id}
+      aria-describedby={p.describedBy}
+      aria-busy={busy !== null}
+    >
       {id ? (
         <div className="asset-chosen">
           <Thumbnail blob={file.data?.blob ?? null} alt="" />
@@ -451,6 +456,12 @@ export function AssetEditor(p: FieldEditorProps) {
             ) : null}
           </div>
         </div>
+      ) : p.appearance === "place" ? (
+        // Write mode's place for a picture: what it is, large, with the ways to fill it under it.
+        <p className="asset-place-label" aria-hidden="true">
+          <Icon name="image" />
+          {p.label}
+        </p>
       ) : (
         <p className="muted">{t("editor.ref.none")}</p>
       )}

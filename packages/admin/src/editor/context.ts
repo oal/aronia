@@ -1,7 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import type { FieldDef, FieldOwner, FormModel } from "../model/form.js";
-import type { EditorRegistry } from "./registry.js";
+import type { Appearance, EditorRegistry } from "./registry.js";
 import type { Held, ListOp } from "../model/patch.js";
 import type { ConflictView, EditorSession, Marker, Warning } from "./session.js";
 
@@ -84,7 +84,7 @@ export interface FormContextValue {
   /** Changes the core refused at a path, held with their values (shown on the field with Try again and Discard). */
   heldAt: (path: string) => readonly Held[];
   /** Renders a field (the form's own row): what nested editors use for their children. */
-  renderField: (field: FieldDef, owner: FieldOwner, path: string, options?: { depth?: number }) => ReactNode;
+  renderField: (field: FieldDef, owner: FieldOwner, path: string, options?: { depth?: number; appearance?: Appearance; quiet?: boolean }) => ReactNode;
   /** Titles of entries the form references, by id: from the entry's stubs, and from the picker before a write answers. */
   titles: EntryTitles;
   /** Announces a short status to assistive technology (a move, an upload). */

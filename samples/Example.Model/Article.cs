@@ -7,7 +7,7 @@ namespace Example.Model;
 /// ("/journal/2026/layering-for-autumn-hikes"), rather than a child in the tree. Moving or renaming the journal moves
 /// every article with one row and one prefix redirect. Its text is per locale; its date, author and tags are shared by every locale.
 /// </summary>
-[Page("article"), Localized, AllowedIn<MainSite>, Display("Article", Description = "A journal story, listed under the journal by year.")]
+[Page("article"), Localized, AllowedIn<MainSite>, WriteMode, Display("Article", Description = "A journal story, listed under the journal by year.")]
 public sealed partial record Article : IPage<Article>
 {
     public static RoutePattern<Article> Route { get; } = RoutePattern.For<Article>()
@@ -15,14 +15,18 @@ public sealed partial record Article : IPage<Article>
         .Segment(a => a.PublishedOn, "yyyy")
         .Slug();
 
-    [Title, MaxLength(120), Display("Heading", Description = "Shown at the top of the article and in listings.")]
+    [Title, MaxLength(120), Display("Heading", Description = "Shown at the top of the article and in listings.", Placeholder = "Give it a heading")]
     public required string Heading { get; init; }
 
-    [MaxLength(300), MultiLine, Display("Summary", Description = "A sentence or two for listings and link previews.")]
+    [MaxLength(300), MultiLine, Display("Summary", Description = "A sentence or two for listings and link previews.", Placeholder = "Say what it's about in a sentence or two")]
     public string? Summary { get; init; }
 
+    /// <summary>The article's lead image (an image asset: its alt text and caption are per locale), under the summary.</summary>
+    [Invariant, Display("Lead image")]
+    public Asset<Aronia.Assets.Image>? Hero { get; init; }
+
     /// <summary>The text, which may embed pull quotes between its paragraphs. Searched, so a hit's snippet shows where in it a word is.</summary>
-    [Searchable(SearchWeight.D), Display("Text")]
+    [Searchable(SearchWeight.D), Display("Text", Placeholder = "Start writing, or type / for headings, lists and quotes")]
     public RichText<Quote> Body { get; init; } = RichText<Quote>.Empty;
 
     [Invariant, Filterable, Sortable, Display("Published on", Group = "Details")]
@@ -33,10 +37,6 @@ public sealed partial record Article : IPage<Article>
 
     [Invariant, Display("Author", Group = "Details")]
     public Ref<Author>? Author { get; init; }
-
-    /// <summary>The article's lead image (an image asset: its alt text and caption are per locale).</summary>
-    [Invariant, Display("Lead image")]
-    public Asset<Aronia.Assets.Image>? Hero { get; init; }
 
     [Invariant, MaxItems(5), Filterable, Display("Tags", Group = "Details")]
     public Refs<Tag> Tags { get; init; } = [];
@@ -74,16 +74,16 @@ public sealed partial record LandingPage : IPage<LandingPage>
 /// A guide in the help centre (the docs site only): how to wash, mend or pitch something. Its author and tags are the
 /// shared entries the journal's articles use too.
 /// </summary>
-[Page("docPage"), Localized, AllowedIn<DocsSite>, Display("Guide", Description = "A page of the help centre.")]
+[Page("docPage"), Localized, AllowedIn<DocsSite>, WriteMode, Display("Guide", Description = "A page of the help centre.")]
 public sealed partial record DocPage : IPage<DocPage>
 {
-    [Title, MaxLength(120), Display("Heading")]
+    [Title, MaxLength(120), Display("Heading", Placeholder = "What does this guide help with?")]
     public required string Heading { get; init; }
 
-    [MaxLength(300), MultiLine, Display("Summary", Description = "A sentence or two for the section's list and link previews.")]
+    [MaxLength(300), MultiLine, Display("Summary", Description = "A sentence or two for the section's list and link previews.", Placeholder = "Say what it's about in a sentence or two")]
     public string? Summary { get; init; }
 
-    [Display("Text")]
+    [Display("Text", Placeholder = "Start writing, or type / for headings, lists and more")]
     public RichText Body { get; init; } = RichText.Empty;
 
     [Invariant, Display("Author", Group = "Details")]

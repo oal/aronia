@@ -6,7 +6,7 @@
 // a link to them. Presentational: the editor gives it what to show and what each action does.
 import { Link } from "@tanstack/react-router";
 import type { ReactNode, Ref } from "react";
-import { Menu, MenuItem, MenuTrigger, Popover, Separator, ToggleButton } from "react-aria-components";
+import { Menu, MenuItem, MenuTrigger, Popover, Separator, ToggleButton, ToggleButtonGroup } from "react-aria-components";
 import { Icon, type IconName } from "../components/icons.js";
 import { initials } from "../components/PersonMenu.js";
 import { Badge, Button } from "../components/ui.js";
@@ -49,11 +49,16 @@ export interface EditorHeaderProps {
   primary?: { label: string; icon: IconName; onPress: () => void; disabled?: boolean } | null;
   menu?: readonly HeaderAction[];
   onMenu?: (id: string) => void;
-  /** The narrow arrangement's Preview button, which opens the preview sheet. */
-  preview?: { open: boolean; onOpen: () => void; ref?: Ref<HTMLButtonElement> } | null;
+  /**
+   * Preview: in the narrow arrangement it opens the preview sheet; in the write arrangement (`toggle`) it shows or hides
+   * the side column's preview.
+   */
+  preview?: { open: boolean; onOpen: () => void; ref?: Ref<HTMLButtonElement>; toggle?: boolean } | null;
+  /** A `[WriteMode]` type's switch between Write and Canvas (not while translating). */
+  arrangement?: { value: "write" | "canvas"; onChange: (value: "write" | "canvas") => void } | null;
 }
 
-export function EditorHeader({ title, typeName, layer, save, locales, translate, others = [], problems = null, onProblems, onHistory, primary, menu = [], onMenu, preview }: EditorHeaderProps) {
+export function EditorHeader({ title, typeName, layer, save, locales, translate, others = [], problems = null, onProblems, onHistory, primary, menu = [], onMenu, preview, arrangement }: EditorHeaderProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const first = menu.filter((a) => !a.apart);
@@ -70,7 +75,33 @@ export function EditorHeader({ title, typeName, layer, save, locales, translate,
         <h1 className="editor-title">{title}</h1>
         <div className="editor-actions">
           {save}
-          {preview ? (
+          {arrangement ? (
+            <ToggleButtonGroup
+              className="preview-devices editor-arrangement"
+              aria-label={t("write.arrangement")}
+              selectionMode="single"
+              disallowEmptySelection
+              selectedKeys={[arrangement.value]}
+              onSelectionChange={(keys) => {
+                const next = [...keys][0];
+                if ((next === "write" || next === "canvas") && next !== arrangement.value) arrangement.onChange(next);
+              }}
+              data-testid="editor-arrangement"
+            >
+              {(["write", "canvas"] as const).map((value) => (
+                <ToggleButton key={value} id={value} className="preview-device" data-testid={`editor-arrangement-${value}`}>
+                  <Icon name={value === "write" ? "pencil" : "desktop"} />
+                  <span>{value === "write" ? t("write.choice.write") : t("write.choice.canvas")}</span>
+                </ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+          ) : null}
+          {preview?.toggle ? (
+            <ToggleButton ref={preview.ref} className="button button-quiet button-sm" isSelected={preview.open} onChange={preview.onOpen} data-testid="editor-preview-open">
+              <Icon name="preview" />
+              {t("preview.title")}
+            </ToggleButton>
+          ) : preview ? (
             <Button ref={preview.ref} size="sm" variant="quiet" icon="preview" aria-haspopup="dialog" aria-expanded={preview.open} onPress={preview.onOpen} data-testid="editor-preview-open">
               {t("preview.title")}
             </Button>

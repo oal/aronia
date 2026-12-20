@@ -5,6 +5,9 @@ import type { ComponentType } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import type { FieldDef, FieldOwner } from "../model/form.js";
 
+/** How write mode lays a field out (see `FieldEditorProps.appearance`). */
+export type Appearance = "title" | "lede" | "place" | "block" | "chip";
+
 /** What an editor gets for its field. */
 export interface FieldEditorProps {
   field: FieldDef;
@@ -18,6 +21,14 @@ export interface FieldEditorProps {
   /** The ids of the description, hints and problems that describe the control. */
   describedBy: string | undefined;
   label: string;
+  /** The hint the editor shows while the field is empty (`[Display(Placeholder)]`, translated); null for none. */
+  placeholder?: string | null;
+  /**
+   * How the field is laid out (write mode, docs/spec/13-admin.md#write-mode): `title` and `lede` (the large first lines),
+   * `place` (a field written in place in the flow), `block` (a field of an item built in place), `chip` (a grouped field
+   * opened from its chip), or none for the form. For styling only: an editor holds no rule by it.
+   */
+  appearance?: Appearance;
   readOnly: boolean;
   /** The core reported a problem with the value. */
   invalid: boolean;

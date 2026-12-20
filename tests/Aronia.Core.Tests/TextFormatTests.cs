@@ -56,9 +56,9 @@ public sealed class TextFormatTests
     public void Labels_and_hints_plan_no_step_and_a_new_format_is_a_checked_change()
     {
         var labelled = TestSchemas.With("sha256:labelled",
-            ("\"titleField\": \"heading\",", "\"titleField\": \"heading\", \"label\": \"Article\", \"description\": \"A story.\","),
-            (Summary, """{ "label": "Summary", "description": "Short.", "group": "Teaser", "order": 2, "hidden": true, "readOnly": true, "multiLine": true, "key": "summary", "kind": "text", "format": null,"""),
-            ("\"types\": [", "\"labels\": { \"nb\": { \"article\": \"Artikkel\" } }, \"types\": ["));
+            ("\"titleField\": \"heading\",", "\"titleField\": \"heading\", \"label\": \"Article\", \"description\": \"A story.\", \"writeMode\": true,"),
+            (Summary, """{ "label": "Summary", "description": "Short.", "placeholder": "Say it briefly", "group": "Teaser", "order": 2, "hidden": true, "readOnly": true, "multiLine": true, "key": "summary", "kind": "text", "format": null,"""),
+            ("\"types\": [", "\"labels\": { \"nb\": { \"article\": \"Artikkel\", \"article.summary:placeholder\": \"Si det kort\" } }, \"types\": ["));
         Assert.Empty(SchemaPlanner.Plan(TestSchemas.Schema, labelled).Steps);
 
         var formatted = TestSchemas.With("sha256:formatted", (Summary, """{ "key": "summary", "kind": "text", "format": "url","""));

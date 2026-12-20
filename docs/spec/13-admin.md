@@ -342,6 +342,51 @@ its leave check stands down (the address already moved on; the router asked it b
 goes to the new form's title when it replaces it; focus in the preview's frame stays there (the shell doesn't move it
 to the new page's heading either).
 
+### Write mode
+
+A type marked **`[WriteMode]`** ([04](04-schema.md#editor-and-query-metadata)) opens as **one document** instead of a form beside the
+preview: for articles, guides and other entries that are mostly writing. The layout comes from the model alone, with no
+main field and no per-field roles:
+
+- **Every field without a `Group` is a place in the flow**, in the form's order (`[Display(Order)]`, then declaration
+  order; hidden fields left out). The first place, when it is a text field, is the **title** (large); a text field
+  right after it is the **subtitle** (lede style). Rich text is written in place; a list of components is built in place as blocks; a single
+  component is a block, or a line that adds one; an asset is the picture, or a line that adds one; any other kind is the
+  field's own editor with its label. Places after the first long one (rich text or a component list) carry a quiet label.
+- **Every field with a `Group` is a chip** under the title and subtitle, by group in group order (Details, then SEO, …),
+  with the slug, computed and retired fields that belong to no group before them. A chip shows the label and a short value
+  ("Add Author" while empty, marked when the field has a problem) and opens the field's own editor in a popover over the
+  document; Escape, Done or a click outside closes it.
+- **Enter** in the title or subtitle goes to the next place; **ArrowUp** at the start of a place goes back to the one before.
+  Both step over a picture, which is chosen rather than written (it stays a Tab away).
+- **The `/` menu reaches other places** ([Rich text](#rich-text)): after the field's own items comes **"Elsewhere in this
+  {type}"**: each other component list's allowed types, an empty single component, picture places and grouped references
+  (which open their chip), each saying where it lands. Choosing one goes there (a new item at the end of that list, the
+  caret in its first text field) and shows **Back to where you were (Esc)**, which puts the caret back where it was.
+- **A component list place** shows its items as blocks with insert points between them, and ends in a line, **"Add to
+  {label}"**: `/` there opens the list's types (then elsewhere); plain text typed there makes an item of the list's
+  **text-like type** when it allows exactly one (a component type whose only visible field is rich text or multi-line
+  text), the text moved into it.
+
+The header has a switch, **Write / Canvas**, remembered per person and type in the browser; Write is the default. Canvas is
+the ordinary layout. On a wide screen the document is the main area and the side beside it holds **Preview**, **Problems**
+and **Details** as tabs; the header's Preview opens and closes the side. Below the canvas width the document is a centred
+column and Preview opens the sheet as in the narrow layout. Translation mode, which needs two columns of form, and an
+asset's form never use write mode. Write mode is the form laid out another way: the same rows, rules and writes (conflicts,
+leases, read-only fields, "Changed in", the preview's links both ways, Go to field, which opens a chip when the field is in one).
+
+*As built*: `model/writeMode.ts` is the layout (`writeLayout`: places with their role, chips by group; `opensInWriteMode`).
+`editorArrangement` gains `write`; `EditorLayout` keeps a side slot (`.editor-side`, `data-side` `closed`, `preview` or
+`panel`) before the canvas, and the canvas is the side's Preview panel, so switching never remounts the frame. The form
+renders `editor/write/WriteDocument.tsx` in place of the sections: each place is a `FieldRow` with an `appearance`
+(`title`, `lede`, `place`, `block`, `chip`; editors may style by it and hold no rule because of it); the chips are a
+group (`About this {type}`) of buttons with `aria-expanded` and `aria-controls` on a `role="dialog"` popover placed by
+`fieldPlacement`'s `placeOn`. "Elsewhere" is a context (`editor/elsewhere.ts`) the document provides and the `/` menu and
+the list line read; going there records where focus was, and Escape (while no menu, chip or dialog is open) or the Back
+pill returns to it. The list line (`ListLine.tsx`) is a combobox over the same menu. The choice is
+`aronia:arrangement:{user}:{type}` in `localStorage`. Strings are `write.*`. Tests: `test/write-mode.test.tsx`; the
+browser's is `writemodeFlow` (`E2E_ONLY=writemode`), and the demonstration's `write` scene.
+
 ### The form
 
 Each field shows its label and description from the manifest, falling back to the field's key
@@ -374,6 +419,15 @@ form changes the invariant part.
 | `json` | A code textarea that checks the JSON parses |
 | `blob` | An upload (asset types; [Assets](#assets)) |
 
+**Placeholders**: a field's `[Display(Placeholder)]` ([04](04-schema.md#editor-and-query-metadata)) shows in its empty input,
+textarea, number input or rich text's empty first paragraph, translated through the model's label files like its description.
+
+**Insert anywhere**: in a list of components or of objects, a new item can be added before or after any other one, not
+only at the end. Each item's **More** menu has **Add above** and **Add below** (with the types to choose from when the list
+allows several); with a pointer, an insert point shows between two items on hover. The insert point is for the pointer
+only (hidden from screen readers and out of the tab order), so a list gains no tab stop per gap. The write is the
+`insert` op with `after` the item before, or `before` the first.
+
 Every editor, built in or later a plugin's, is registered by key in one registry
 (`{ kind, format?, component }`), which the form looks up per field. A module's custom field type (not built yet) will get its
 editor the same way ([04](04-schema.md#field-types)); until it has one, the field shows as read-only JSON.
@@ -395,6 +449,19 @@ and writes it with no converter, and `@aronia-cms/richtext`'s types check what i
 - Pasted Markdown is read with `fromMarkdown`, directives included. Pasted HTML is reduced to the allowed nodes and
   marks.
 - The node limit and nesting depth stay the core's; the editor shows the problem when a write is refused.
+
+- **The `/` menu** (in every layout): `/` at the start of a line or after a space opens a menu of what the field allows
+  (paragraph, headings, lists, quote, code, divider, table) and its component types, filtered by what is typed after the
+  `/`; the arrows choose, Enter or Tab inserts, Escape closes and leaves the text. Items with a Markdown shortcut say it
+  (`## and a space`), and a hint under the field while it has focus names the shortcuts the field allows (it is the
+  text's description for screen readers too). In write mode the menu also
+  offers other places ([Write mode](#write-mode)).
+
+*As built (the `/` menu)*: `@tiptap/suggestion` (MIT, pinned at the other TipTap packages' version) drives
+`editor/slash.tsx`'s `SlashMenu`, a fixed `role="listbox"` the editable points at with `aria-controls` and
+`aria-activedescendant` (`aria-expanded` is not allowed on a `textbox`), announced through the form's announcer; the
+items are `richtext/slashItems.tsx`'s, from the same allowed set as the toolbar. Its position is set through CSSOM (the
+CSP). Tests: `test/richtext-editor.test.tsx` ("the / menu").
 
 *As built (M13-A)*: rich-text editing is TipTap 3.35.0 (`@tiptap/core`, `react`, `pm`, `extensions` and one package
 per node and mark, all MIT, pinned exactly; no Pro extensions) in `packages/admin/src/editor/richtext/`, loaded as its
@@ -1957,13 +2024,14 @@ the editor names Publish… right for them, and Content under All sites lists th
 
 ### The model's labels
 
-- `[Display(Name, Description, Group, Order)]` on types, fields and enum members gives the default labels (English
-  by convention; a model written for one language may use it). A group is named by its `Group` string, which is also
-  its label, and groups are ordered by where their first field is. `[Hidden]`, `[ReadOnly]`, `[MultiLine]` and
+- `[Display(Name, Description, Group, Order, Placeholder)]` on types, fields and enum members gives the default labels
+  (English by convention; a model written for one language may use it), and a field's `Placeholder` the hint shown while
+  it is empty (*write mode*; `fields[].placeholder` in the manifest, beside `types[].writeMode` for `[WriteMode]`). A
+  group is named by its `Group` string, which is also its label, and groups are ordered by where their first field is. `[Hidden]`, `[ReadOnly]`, `[MultiLine]` and
   `[Format]` are hints for editing ([04](04-schema.md#editor-and-query-metadata)).
 - **Translations** are `.resx` files in the model project, one per language (`Labels.nb.resx`), keyed
-  `{type}` and `{type}:description` for a type, `{type}.{field}` and `{type}.{field}:description` for a field,
-  `{object}.{field}` (and `:description`) for a plain object's field wherever the object is used, and
+  `{type}` and `{type}:description` for a type, `{type}.{field}`, `{type}.{field}:description` and `{type}.{field}:placeholder` for a field,
+  `{object}.{field}` (and `:description`, `:placeholder`) for a plain object's field wherever the object is used, and
   `{type}.{field}.{field}` for one use of it (looked up first), `group:{name}` for a group (once per model, since
   groups such as "SEO" repeat across types), and `{enum}.{member}` for an enum member. Descriptions and groups are
   marked with `:`, which no key holds, so a field keyed `description` or a type keyed `group` keeps a label of its own.

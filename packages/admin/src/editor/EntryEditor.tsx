@@ -43,7 +43,9 @@ import { MarkersNotice } from "./markers.js";
 import { REVEAL_EVENT } from "./lists.js";
 import { parentPath, PreviewChannel, previewOrigin, type FocusRequest, type PageEdit, type PageFields } from "./preview/link.js";
 import { usePageEdits } from "./preview/pageEdits.js";
-import { CANVAS_QUERY, editorArrangement, tabIds, TabBar, useMediaQuery, type Arrangement, type TabItem } from "./preview/layout.js";
+import { CANVAS_QUERY, editorArrangement, readWriteChoice, storeWriteChoice, tabIds, TabBar, useMediaQuery, type Arrangement, type TabItem, type WriteChoice } from "./preview/layout.js";
+import { opensInWriteMode } from "../model/writeMode.js";
+import { WriteDocument } from "./write/WriteDocument.js";
 import { PreviewPane, usePreviewPages } from "./preview/PreviewPane.js";
 import { handedOver, partKey, received, waitingFor } from "./handOver.js";
 import { EditorSession, REFRESH_MS, type Entry, type EditorTarget, type SaveState } from "./session.js";
@@ -174,7 +176,12 @@ interface EditorChrome {
   layout: Arrangement | null;
   translating: boolean;
   pane: PaneSpec | null;
+  /** The write arrangement's side column: closed, or open on the preview or on one of the entry's panels. */
+  side?: SideState;
 }
+
+/** What the write arrangement's side column shows (its preview tab is the canvas itself). */
+export type SideState = "closed" | "preview" | "panel";
 
 /** The preview pane's part that is the form's: what it previews, and what a region clicked or a page followed does. */
 interface PaneSpec {
@@ -224,6 +231,8 @@ function samePane(a: PaneSpec | null, b: PaneSpec | null): boolean {
 interface EditorFrame {
   header: HTMLElement;
   inspector: HTMLElement;
+  /** The write arrangement's side column, for its tabs and the entry's panels (the preview is the canvas below it). */
+  side: HTMLElement;
   channel: PreviewChannel | null;
   /** The arrangement in effect. */
   layout: Arrangement;
@@ -253,32 +262,36 @@ function useEditorFrame(): EditorFrame {
  */
 function EditorLayout({ pending, editorKey, children }: { pending: boolean; editorKey: string; children: ReactNode }) {
   const { t } = useI18n();
-  const [chrome, setChromeState] = useState<{ layout: Arrangement; translating: boolean; pane: PaneSpec | null }>({ layout: "plain", translating: false, pane: null });
+  const [chrome, setChromeState] = useState<{ layout: Arrangement; translating: boolean; pane: PaneSpec | null; side: SideState }>({ layout: "plain", translating: false, pane: null, side: "preview" });
   // One channel for the frame's life, whatever site it shows: the pane gives it each frame's origin (its site's preview
   // address), so an entry of another site, or another locale's host, keeps the frame's state (pointing, the fields).
   const channel = useMemo(() => new PreviewChannel(), []);
   const setChrome = useCallback((next: EditorChrome) => {
     setChromeState((before) => {
       const layout = next.layout ?? before.layout;
-      if (layout === before.layout && next.translating === before.translating && samePane(before.pane, next.pane)) return before;
-      return { layout, translating: next.translating, pane: next.pane };
+      const side = next.side ?? before.side;
+      if (layout === before.layout && next.translating === before.translating && side === before.side && samePane(before.pane, next.pane)) return before;
+      return { layout, translating: next.translating, pane: next.pane, side };
     });
   }, []);
   const layout = chrome.layout;
   const sheet = layout === "narrow";
-  useFoldedRail(layout === "canvas");
+  const write = layout === "write";
+  // In the write arrangement the preview is one of the side column's tabs: drawn while that column shows it.
+  const sidePreview = write && chrome.side === "preview";
+  useFoldedRail(layout === "canvas" || write);
   // The narrow arrangement's preview sheet: the pane is made the first time it shows, then kept (closed, it is hidden,
   // so the site isn't loaded again each time it opens). Following a page in it keeps it open on that page.
   const [sheetOpen, setSheetOpen] = useState(false);
   const [paneMade, setPaneMade] = useState(false);
   useEffect(() => {
-    if (layout === "canvas" || sheetOpen) setPaneMade(true);
+    if (layout === "canvas" || sidePreview || sheetOpen) setPaneMade(true);
     if (layout !== "narrow") setSheetOpen(false);
-  }, [layout, sheetOpen]);
+  }, [layout, sidePreview, sheetOpen]);
   const previewButton = useRef<HTMLButtonElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
-  // Widened past the sheet's width with focus in it (on its close button, which goes): focus to the Fields tab rather
-  // than the page's body.
+  // Widened past the sheet's width with focus in it (on its close button, which goes): focus to the Fields tab (the
+  // write arrangement's: its side column's tab shown) rather than the page's body.
   const lastLayout = useRef(layout);
   useEffect(() => {
     const before = lastLayout.current;
@@ -286,7 +299,10 @@ function EditorLayout({ pending, editorKey, children }: { pending: boolean; edit
     if (before !== "narrow" || layout === "narrow") return;
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement;
-      if (active === null || active === document.body || canvasRef.current?.contains(active)) document.getElementById(tabIds("editor-inspector", "fields").tab)?.focus();
+      if (active === null || active === document.body || canvasRef.current?.contains(active)) {
+        const target = layout === "write" ? document.querySelector<HTMLElement>('.editor-side [role="tab"][aria-selected="true"]') : document.getElementById(tabIds("editor-inspector", "fields").tab);
+        target?.focus();
+      }
     });
     return () => cancelAnimationFrame(frame);
   }, [layout]);
@@ -311,6 +327,7 @@ function EditorLayout({ pending, editorKey, children }: { pending: boolean; edit
 
   const [header, setHeader] = useState<HTMLElement | null>(null);
   const [inspector, setInspector] = useState<HTMLElement | null>(null);
+  const [side, setSide] = useState<HTMLElement | null>(null);
   // Another entry's form replaced the last one: focus that was in the old form (gone with it) goes to the new title,
   // rather than the page's body. Focus elsewhere (the preview's frame, where the person navigated) stays.
   const lastKey = useRef(editorKey);
@@ -327,8 +344,8 @@ function EditorLayout({ pending, editorKey, children }: { pending: boolean; edit
 
   const value = useMemo(
     (): EditorFrame | null =>
-      header && inspector ? { header, inspector, channel, layout, pending, sheetOpen, openSheet, closeSheet, previewButton, announce, setChrome } : null,
-    [header, inspector, channel, layout, pending, sheetOpen, openSheet, closeSheet, announce, setChrome],
+      header && inspector && side ? { header, inspector, side, channel, layout, pending, sheetOpen, openSheet, closeSheet, previewButton, announce, setChrome } : null,
+    [header, inspector, side, channel, layout, pending, sheetOpen, openSheet, closeSheet, announce, setChrome],
   );
   const pane = chrome.pane;
   const showPane = pane !== null && channel !== null && layout !== "plain";
@@ -339,19 +356,23 @@ function EditorLayout({ pending, editorKey, children }: { pending: boolean; edit
         data-testid="entry-editor"
         data-layout={layout}
         data-sheet={sheet ? (sheetOpen ? "open" : "closed") : undefined}
+        data-side={write ? chrome.side : undefined}
       >
         <div className="editor-slot" ref={setHeader} />
         <div className="editor-body">
           <div className="editor-inspector" data-testid="editor-inspector" aria-busy={pending ? true : undefined} ref={setInspector} />
+          {/* Before the canvas, always there: the write arrangement's side column fills it, the others leave it empty. */}
+          <div className="editor-side" data-testid="editor-side" hidden={!write || chrome.side === "closed"} ref={setSide} />
           {showPane ? (
             <div
               ref={canvasRef}
               className="editor-canvas"
               data-testid="editor-canvas"
-              hidden={sheet && !sheetOpen}
+              hidden={(sheet && !sheetOpen) || (write && !sidePreview)}
               {...(sheet && sheetOpen ? { role: "dialog", "aria-modal": true, "aria-labelledby": "editor-preview-heading" } : {})}
+              {...(write ? { role: "tabpanel", id: tabIds("editor-side", "preview").panel, "aria-labelledby": tabIds("editor-side", "preview").tab } : {})}
             >
-              {paneMade || layout === "canvas" ? (
+              {paneMade || layout === "canvas" || sidePreview ? (
                 <PreviewPane
                   channel={channel}
                   template={pane.template}
@@ -368,7 +389,7 @@ function EditorLayout({ pending, editorKey, children }: { pending: boolean; edit
                   onEdit={pane.onEdit}
                   onPageLoad={pane.onPageLoad}
                   pointValues={pane.pointValues}
-                  visible={!(sheet && !sheetOpen)}
+                  visible={!(sheet && !sheetOpen) && !(write && !sidePreview)}
                   headingId="editor-preview-heading"
                   end={sheet ? <Button size="sm" variant="quiet" icon="close" aria-label={t("preview.close")} onPress={() => closeSheet(true)} data-testid="preview-close" /> : null}
                 />
@@ -429,8 +450,11 @@ export function SaveIndicator({ state, savedAt, onRetry }: { state: SaveState; s
 
 const TRANSLATION_KEY = "aronia:translation";
 
-/** The inspector's tabs: the form, what the last check found, and the entry's details. */
-type InspectorTab = "fields" | "problems" | "details";
+/**
+ * The inspector's tabs: the form (or write mode's document), what the last check found, and the entry's details. In the
+ * write arrangement the document isn't a tab: the side column's tabs are the preview and the same two panels.
+ */
+type InspectorTab = "fields" | "preview" | "problems" | "details";
 
 function readStored(key: string): string | null {
   try {
@@ -672,15 +696,42 @@ function Editor({
   const previewable = template !== null && origin !== null && previewSite !== null && mayRun(access.data, "preview.createToken");
   const noPreviewOn = mayRun(access.data, "preview.createToken") && previewSite !== null && template === null && (type.hasRoute || usedOn.length > 0) ? previewSite : null;
   const wide = useMediaQuery(CANVAS_QUERY);
+  // Write mode (a `[WriteMode]` type): Write or Canvas, as the person last chose for the type; never while translating,
+  // which compares the form's fields side by side.
+  const userId = me?.user.id ?? null;
+  const [choice, setChoice] = useState<WriteChoice>(() => readWriteChoice(userId, type.key));
+  // The person is known a moment after the form opens: their choice is read again then.
+  useEffect(() => setChoice(readWriteChoice(userId, type.key)), [userId, type.key]);
+  const writing = opensInWriteMode(type) && !translating && choice === "write";
+  const choose = (next: WriteChoice) => {
+    setChoice(next);
+    storeWriteChoice(userId, type.key, next);
+    announce(next === "write" ? t("write.switched.write") : t("write.switched.canvas"));
+  };
   // An asset's form keeps the column at any width: its file (the focal point picker) is what it is about, large; the
   // pages that use it are behind Preview. Undecided while the pages that use an entry without a page are read (the
   // frame keeps the arrangement it has, and with it the preview).
-  const ownLayout = previewable && !type.hasRoute && uses.isPending ? null : editorArrangement({ preview: previewable && (type.hasRoute || usedOn.length > 0), wide: wide && type.assetKind === null, translating });
+  const ownLayout = previewable && !type.hasRoute && uses.isPending ? null : editorArrangement({ preview: previewable && (type.hasRoute || usedOn.length > 0), wide: wide && type.assetKind === null, translating, write: writing });
   // The arrangement in effect (the frame's).
   const layout = frame.layout;
   useBreadcrumbs([type.assetKind === null ? { label: t("nav.content"), to: "/content" } : { label: t("nav.assets"), to: "/assets" }, { label: liveTitle && liveTitle.length > 0 ? liveTitle : t("entry.untitled") }]);
-  // Every form opens on Fields (the problems found and the details are the entry's own).
+  // Every form opens on Fields (the problems found and the details are the entry's own); the write arrangement's side
+  // column on the preview, open.
   const [tab, setTab] = useState<InspectorTab>("fields");
+  const [sideOpen, setSideOpen] = useState(true);
+  const writeWide = layout === "write";
+  // The tab in effect: Fields is the side column's Preview in the write arrangement, and Preview is Fields elsewhere.
+  const shownTab: InspectorTab = writeWide ? (tab === "fields" ? "preview" : tab) : tab === "preview" ? "fields" : tab;
+  const side: SideState = !sideOpen ? "closed" : shownTab === "preview" ? "preview" : "panel";
+  // Shows the form (or the document) before a field in it is focused: a hidden panel's inputs take no focus. The write
+  // arrangement's document is always shown.
+  const showForm = () => {
+    if (!writeWide) flushSync(() => setTab("fields"));
+  };
+  const showTab = (next: InspectorTab) => {
+    setTab(next);
+    if (writeWide) setSideOpen(true);
+  };
   const formRef = useRef<HTMLFormElement>(null);
 
   // A field focused in the form outlines its regions in the preview.
@@ -716,7 +767,7 @@ function Editor({
       void navigate({ to: "/entries/$id", params: { id: target.entry }, search: search(focus.locale) });
       return;
     }
-    flushSync(() => setTab("fields"));
+    showForm();
     // The sheet makes way for the field it points at (focus goes to the field, not back to Preview), once the page
     // behind it is no longer inert.
     if (sheetOpen) {
@@ -741,7 +792,7 @@ function Editor({
 
   const runCheck = async () => {
     setCheck({ state: "running" });
-    setTab("problems");
+    showTab("problems");
     await session.flush();
     try {
       let errors: ProblemError[] = [];
@@ -784,7 +835,7 @@ function Editor({
     }
     if (p.path) {
       // The Fields panel is shown before its field is focused (a hidden panel's inputs take no focus).
-      flushSync(() => setTab("fields"));
+      showForm();
       revealPath(p.path);
     }
   };
@@ -882,17 +933,23 @@ function Editor({
         : null,
     [previewable, previewSite, template, target.entry, target.locale, target.changeset, usesLocale, model, type.hasRoute, sys.url, title, focusFromPreview, follow, pageFields, editFromPage, endPageEdit, pointValues],
   );
-  useLayoutEffect(() => setChrome({ layout: ownLayout, translating, pane }), [setChrome, ownLayout, translating, pane]);
+  useLayoutEffect(() => setChrome({ layout: ownLayout, translating, pane, side }), [setChrome, ownLayout, translating, pane, side]);
 
   const problemsPanel = <ProblemsPanel check={check} model={model} type={type} onGo={goTo} onCheck={() => void runCheck()} />;
   const problemCount = check.state === "done" && check.problems.length > 0 ? i18n.number(check.problems.length) : null;
   const tabs: readonly TabItem<InspectorTab>[] = [
-    { id: "fields", label: t("editor.tab.fields"), icon: "pencil" },
+    writing ? { id: "fields", label: t("write.tab"), icon: "pencil" } : { id: "fields", label: t("editor.tab.fields"), icon: "pencil" },
+    { id: "problems", label: t("problems.title"), icon: "alert", count: problemCount },
+    { id: "details", label: t("editor.details"), icon: "info" },
+  ];
+  const sideTabs: readonly TabItem<InspectorTab>[] = [
+    { id: "preview", label: t("preview.title"), icon: "preview" },
     { id: "problems", label: t("problems.title"), icon: "alert", count: problemCount },
     { id: "details", label: t("editor.details"), icon: "info" },
   ];
   const sheet = layout === "narrow";
-  const panel = (id: InspectorTab) => ({ role: "tabpanel", id: tabIds("editor-inspector", id).panel, "aria-labelledby": tabIds("editor-inspector", id).tab, hidden: frame.pending || tab !== id });
+  const tabsOf = writeWide ? "editor-side" : "editor-inspector";
+  const panel = (id: InspectorTab) => ({ role: "tabpanel", id: tabIds(tabsOf, id).panel, "aria-labelledby": tabIds(tabsOf, id).tab, hidden: frame.pending || shownTab !== id });
   const holders = otherLeases.map((l, i) => ({ key: `${l.actor.id}|${l.actor.client ?? ""}|${i}`, name: holderName(l, t, adminClient), agent: throughAgent(l.actor, adminClient) }));
   const leaseHolderAgent = lease.holder ? throughAgent(lease.holder.actor, adminClient) : false;
 
@@ -909,8 +966,8 @@ function Editor({
           others={holders}
           problems={check.state === "done" ? check.problems.length : null}
           onProblems={() => {
-            setTab("problems");
-            requestAnimationFrame(() => document.getElementById(tabIds("editor-inspector", "problems").tab)?.focus());
+            showTab("problems");
+            requestAnimationFrame(() => document.getElementById(tabIds(tabsOf, "problems").tab)?.focus());
           }}
           onHistory={mayRun(access.data, "entries.versions") ? () => setHistoryOpen(true) : null}
           primary={
@@ -928,14 +985,35 @@ function Editor({
           }
           menu={menu}
           onMenu={onMenu}
-          preview={sheet ? { open: sheetOpen, onOpen: frame.openSheet, ref: frame.previewButton } : null}
+          preview={
+            sheet
+              ? { open: sheetOpen, onOpen: frame.openSheet, ref: frame.previewButton }
+              : writeWide
+                ? {
+                    open: side === "preview",
+                    toggle: true,
+                    ref: frame.previewButton,
+                    onOpen: () => {
+                      if (side === "preview") setSideOpen(false);
+                      else {
+                        setTab("preview");
+                        setSideOpen(true);
+                      }
+                    },
+                  }
+                : null
+          }
+          arrangement={opensInWriteMode(type) && !translating ? { value: choice, onChange: choose } : null}
         />,
         frame.header,
       )}
       {createPortal(
-        <>
-          {frame.pending ? <Loading label={t("common.loading")} /> : <TabBar label={t("editor.inspector")} prefix="editor-inspector" tabs={tabs} selected={tab} onSelect={setTab} className="inspector-tabs" />}
-          <div className="inspector-panel inspector-fields" {...panel("fields")}>
+        writeWide ? (
+          // The write arrangement: the document is the main area, with nothing to switch to (its side column has the rest).
+          frame.pending ? (
+            <Loading label={t("common.loading")} />
+          ) : (
+            <div className="inspector-panel write-panel" data-testid="write-panel">
             {translating ? (
               <div className="translation-bar" data-testid="translation-bar">
                 {compare === null ? (
@@ -1025,9 +1103,106 @@ function Editor({
                 void session.flush();
               }}
             >
-              <FormSections fields={type.fields} owner={{ type: type.key }} />
+              {writing ? <WriteDocument type={type} /> : <FormSections fields={type.fields} owner={{ type: type.key }} />}
             </form>
-          </div>
+            </div>
+          )
+        ) : (
+          <>
+            {frame.pending ? <Loading label={t("common.loading")} /> : <TabBar label={t("editor.inspector")} prefix="editor-inspector" tabs={tabs} selected={shownTab} onSelect={setTab} className="inspector-tabs" />}
+            <div className={`inspector-panel inspector-fields${writing ? " write-panel" : ""}`} {...panel("fields")}>
+            {translating ? (
+              <div className="translation-bar" data-testid="translation-bar">
+                {compare === null ? (
+                  <p className="muted">{t("translation.none")}</p>
+                ) : (
+                  <SelectField label={t("translation.compareWith")} value={compare} onChange={setCompareWith} options={compareOptions} />
+                )}
+              </div>
+            ) : null}
+
+            {lease.status === "other" && lease.holder ? (
+              <EditorNote
+                agent={leaseHolderAgent}
+                testId="lease-other"
+                title={t("lease.other.title", { name: holderName(lease.holder, t, adminClient) })}
+                text={t("lease.other.text")}
+                action={
+                  <Button variant="primary" size="sm" onPress={() => void takeOver()}>
+                    {t("lease.takeOver")}
+                  </Button>
+                }
+              />
+            ) : null}
+            {lease.status === "takenOver" ? (
+              <EditorNote
+                agent={leaseHolderAgent}
+                testId="lease-taken"
+                title={t("lease.taken.title", { name: lease.holder ? holderName(lease.holder, t, adminClient) : t("lease.someone") })}
+                text={t("lease.taken.text")}
+                action={
+                  <Button variant="primary" size="sm" onPress={() => void takeOver()}>
+                    {t("lease.takeBack")}
+                  </Button>
+                }
+              />
+            ) : null}
+            {movedTo ? (
+              <Notice tone="info" role="status" testId="editor-moved" title={t("editor.moved.title")}>
+                <p>
+                  {i18n.rich("editor.moved.text", {
+                    changeset: (
+                      <Link to="/changesets/$id" params={{ id: movedTo.id }} search={{}}>
+                        {movedTo.title}
+                      </Link>
+                    ),
+                  })}
+                </p>
+                <div className="buttons">
+                  <Button onPress={() => setMovedTo(null)} data-testid="editor-moved-dismiss">
+                    {t("editor.moved.dismiss")}
+                  </Button>
+                </div>
+              </Notice>
+            ) : null}
+            {outsideLimits && sys.site === null ? (
+              // A shared entry the person's grants don't cover (a grant limited to a site never does): sys.rights says so.
+              <Notice tone="info" title={t("editor.sharedReadOnly")} testId="editor-shared-read-only">
+                <p>{t("editor.sharedReadOnlyText")}</p>
+              </Notice>
+            ) : outsideLimits ? (
+              <Notice tone="info" title={t("editor.outsideLimits")} testId="editor-outside-limits">
+                <p>{t("editor.outsideLimitsText")}</p>
+              </Notice>
+            ) : !canWrite ? (
+              <Notice tone="info" title={t("editor.noWrite")} />
+            ) : null}
+            {leasedBy.length > 0 && lease.status === "mine" ? (
+              <Notice tone="warning" testId="leased-by">
+                {leasedBy.map((w, i) => (
+                  <p key={i}>{w.message}</p>
+                ))}
+              </Notice>
+            ) : null}
+            {noPreviewOn !== null ? (
+              <Notice tone="info" title={t("editor.noPreview", { site: siteLabelOf(sites, noPreviewOn, i18n.lang) })} testId="editor-no-preview">
+                <p>{t("editor.noPreviewText", { site: siteLabelOf(sites, noPreviewOn, i18n.lang), key: `Aronia:Sites:${noPreviewOn}:PreviewUrl` })}</p>
+              </Notice>
+            ) : null}
+            <MarkersNotice count={session.markers.length} />
+            <UnsavedNotice session={session} model={model} type={type} />
+            <form
+              ref={formRef}
+              className="editor-form"
+              aria-label={t("editor.formLabel", { type: typeName })}
+              onSubmit={(e) => {
+                e.preventDefault();
+                void session.flush();
+              }}
+            >
+              {writing ? <WriteDocument type={type} /> : <FormSections fields={type.fields} owner={{ type: type.key }} />}
+            </form>
+            </div>
           <div className="inspector-panel" {...panel("problems")}>
             {problemsPanel}
           </div>
@@ -1050,9 +1225,40 @@ function Editor({
             />
             {type.assetKind !== null ? <WhereUsedPanel target={target} usesLocale={usesLocale} model={model} /> : null}
           </div>
-        </>,
+          </>
+        ),
         frame.inspector,
       )}
+      {writeWide
+        ? createPortal(
+            <>
+              {frame.pending ? null : <TabBar label={t("write.side")} prefix="editor-side" tabs={sideTabs} selected={shownTab} onSelect={showTab} className="inspector-tabs" />}
+          <div className="inspector-panel" {...panel("problems")}>
+            {problemsPanel}
+          </div>
+          <div className="inspector-panel" {...panel("details")}>
+            <EntryPanel entry={sys} target={target} statuses={statuses} others={otherLeases} />
+            <VisibilityPanel
+              sys={sys}
+              target={target}
+              model={model}
+              type={type}
+              onChanged={(message) => {
+                announce(message);
+                // The entry's sys read again (its own visibility, and whether the changeset changes it), in the form
+                // as it is: nothing in the draft changed, so the form and its tab stay.
+                void api
+                  .call("entries.get", { entry: target.entry, locale: target.locale, changeset: target.changeset })
+                  .then((now) => session.refreshed(now))
+                  .catch(() => undefined);
+              }}
+            />
+            {type.assetKind !== null ? <WhereUsedPanel target={target} usesLocale={usesLocale} model={model} /> : null}
+          </div>
+            </>,
+            frame.side,
+          )
+        : null}
       <CheckpointDialog isOpen={checkpointOpen} onOpenChange={setCheckpointOpen} session={session} onDone={() => announce(t("editor.versionSaved"))} />
       <HistoryDrawer
         isOpen={historyOpen}

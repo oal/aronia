@@ -26,14 +26,40 @@ export const CANVAS_QUERY = `(min-width: ${CANVAS_MIN_WIDTH}px)`;
 
 /**
  * How the editor arranges the form and the preview: `canvas` (wide, with a preview, not translating: the preview the
- * main area, the form the inspector beside it), `narrow` (the form centred, the preview a sheet it opens), or `plain`
- * (no preview to show: the form centred alone). Translation mode needs two columns of form, so it is never `canvas`.
+ * main area, the form the inspector beside it), `write` (the same, for an entry written in write mode: the document the
+ * main area, the preview and the entry's panels beside it), `narrow` (the form centred, the preview a sheet it opens),
+ * or `plain` (no preview to show: the form centred alone). Translation mode needs two columns of form, so it is never
+ * `canvas` or `write` (and lays out the form, not the document).
  */
-export type Arrangement = "canvas" | "narrow" | "plain";
+export type Arrangement = "canvas" | "write" | "narrow" | "plain";
 
-export function editorArrangement({ preview, wide, translating }: { preview: boolean; wide: boolean; translating: boolean }): Arrangement {
+export function editorArrangement({ preview, wide, translating, write = false }: { preview: boolean; wide: boolean; translating: boolean; write?: boolean }): Arrangement {
   if (!preview) return "plain";
-  return wide && !translating ? "canvas" : "narrow";
+  if (!wide || translating) return "narrow";
+  return write ? "write" : "canvas";
+}
+
+/** The two arrangements of a `[WriteMode]` type the person chooses between (the header's switch). */
+export type WriteChoice = "write" | "canvas";
+
+const choiceKey = (user: string | null, type: string) => `aronia:arrangement:${user ?? "-"}:${type}`;
+
+/** The arrangement the person last chose for a type, Write unless they chose Canvas. */
+export function readWriteChoice(user: string | null, type: string): WriteChoice {
+  try {
+    return localStorage.getItem(choiceKey(user, type)) === "canvas" ? "canvas" : "write";
+  } catch {
+    return "write";
+  }
+}
+
+export function storeWriteChoice(user: string | null, type: string, choice: WriteChoice): void {
+  try {
+    if (choice === "write") localStorage.removeItem(choiceKey(user, type));
+    else localStorage.setItem(choiceKey(user, type), choice);
+  } catch {
+    // Without storage, the choice lasts as long as the form.
+  }
 }
 
 export interface TabItem<T extends string> {

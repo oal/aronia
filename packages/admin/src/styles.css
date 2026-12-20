@@ -3285,6 +3285,59 @@ select.input {
   background: var(--surface);
   min-width: 0;
 }
+/* Insert anywhere (docs/spec/13-admin.md#field-editors): a pointer's line above each item that adds one there. The
+   item's menu does the same from the keyboard, so the line is out of the tab order; it shows on hover only. */
+.item-card {
+  position: relative;
+}
+.item-insert {
+  position: absolute;
+  inset: calc(-1 * var(--space-2)) 0 auto;
+  height: var(--space-2);
+  display: grid;
+  place-items: center;
+  z-index: 2;
+}
+.item-insert::before {
+  content: "";
+  position: absolute;
+  inset: 50% var(--space-2) auto;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 1px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.item-insert-button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--accent);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.item-insert-button .icon {
+  width: 14px;
+  height: 14px;
+}
+.item-insert:hover::before,
+.item-insert:hover .item-insert-button {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .item-insert::before,
+  .item-insert-button {
+    transition: none;
+  }
+}
 /* Collapse or expand every item of a list (more than one item): quiet, at the list's top right. */
 .keyed-list-tools {
   display: flex;
@@ -4036,6 +4089,7 @@ img.ProseMirror-separator {
 .rt {
   display: grid;
   min-width: 0;
+  position: relative;
   border: 1px solid var(--control-border);
   border-radius: var(--radius);
   background: var(--surface);
@@ -4294,6 +4348,122 @@ img.ProseMirror-separator {
   height: 0;
   color: var(--text-3);
   pointer-events: none;
+}
+/* The / menu (docs/spec/13-admin.md#the--menu): fixed beside the caret, placed by script once drawn. */
+.slash-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 60;
+  width: min(340px, calc(100vw - 16px));
+  max-height: min(380px, calc(100vh - 16px));
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  visibility: hidden;
+}
+.slash-menu[data-placed] {
+  visibility: visible;
+}
+.slash-list {
+  overflow: auto;
+  padding: var(--space-1);
+}
+.slash-group + .slash-group {
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--border);
+}
+.slash-group-name {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-3);
+}
+.slash-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.slash-item[data-active] {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+.slash-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.slash-glyph {
+  font-weight: var(--weight-medium);
+}
+.slash-text {
+  display: grid;
+  min-width: 0;
+}
+.slash-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slash-hint {
+  font-size: var(--text-xs);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+}
+.slash-item[data-active] .slash-hint {
+  color: inherit;
+}
+.slash-to {
+  margin-left: auto;
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
+.slash-item[data-active] .slash-to {
+  color: inherit;
+}
+.slash-none {
+  margin: 0;
+  padding: var(--space-3);
+  color: var(--text-3);
+}
+.slash-foot {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
+/* The Markdown a rich text field takes, said under it while it has focus (and always to a screen reader). */
+.rt-hint {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
+.rt:not(:focus-within) .rt-hint {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 .rt-dropcursor {
   background: var(--accent);
@@ -4909,6 +5079,368 @@ a.editor-layer:hover {
   }
   .translation-pair {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------- Write mode (docs/spec/13-admin.md#write-mode) ----------
+   The write arrangement: the document the main area, scrolling on its own; beside it a column with the preview and the
+   entry's panels as tabs (the preview is the canvas, under the column's tabs), which Preview in the header folds away.
+   Narrow and plain write mode keep the inspector's tabs, the document in the first. */
+.app:has(.editor[data-layout="write"]) .app-column {
+  height: 100vh;
+}
+.app-main:has(> .editor[data-layout="write"]) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.editor[data-layout="write"] {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.editor[data-layout="write"] .editor-body {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) minmax(400px, 44%);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas:
+    "doc side"
+    "doc canvas";
+  min-height: 0;
+}
+.editor[data-layout="write"][data-side="closed"] .editor-body {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "doc";
+}
+.editor[data-layout="write"] .editor-inspector {
+  grid-area: doc;
+  grid-row: 1 / -1;
+  max-width: none;
+  margin: 0;
+  padding: 0 var(--space-7) var(--space-9);
+  overflow-y: auto;
+  background: var(--surface);
+}
+.editor[data-layout="write"] .editor-side {
+  grid-area: side;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+}
+.editor[data-layout="write"][data-side="panel"] .editor-side {
+  grid-row: 1 / -1;
+  overflow-y: auto;
+}
+.editor[data-layout="write"] .editor-side .inspector-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 0 var(--space-4);
+  background: var(--surface);
+}
+.editor[data-layout="write"] .editor-side .inspector-panel {
+  padding: var(--space-4) var(--space-6) var(--space-8);
+}
+.editor[data-layout="write"] .editor-canvas {
+  grid-area: canvas;
+  border-left: 1px solid var(--border);
+}
+.write-panel {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+}
+.write-doc {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  padding-top: var(--space-6);
+}
+/* Narrow and plain: the document a page on the editor's background. */
+.editor:not([data-layout="write"]) .write-doc {
+  margin-top: var(--space-2);
+  padding: var(--space-6) var(--space-7) var(--space-7);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+@media (max-width: 640px) {
+  .editor:not([data-layout="write"]) .write-doc {
+    padding: var(--space-4);
+  }
+}
+.write-doc .form-field-unlabelled {
+  gap: 0;
+}
+/* The title and the subtitle: their size says what they are; focus shows as a ring a little way out. */
+.form-field-title .input,
+.form-field-lede .input {
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  resize: none;
+  field-sizing: content;
+}
+.form-field-title .input {
+  font-size: 2rem;
+  font-weight: var(--weight-semibold);
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+.form-field-lede .input {
+  font-size: 1.1875rem;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.form-field-title .input:focus,
+.form-field-lede .input:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: 6px;
+  box-shadow: none;
+}
+.form-field-title .input::placeholder,
+.form-field-lede .input::placeholder {
+  color: var(--text-3);
+  opacity: 1;
+}
+.form-field-title[data-target],
+.form-field-lede[data-target] {
+  box-shadow: none;
+}
+/* A rich-text place: the text on the page, its toolbar without a box (at full contrast: dimmed, its labels would fail AA). */
+.rt-place {
+  border: 0;
+  background: transparent;
+}
+.editor-form .rt-place .rt-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: var(--space-1) 0;
+  border-bottom-color: transparent;
+  background: var(--surface);
+}
+.editor-form .rt-place .rt-editor {
+  min-height: 9rem;
+  padding: var(--space-2) 0;
+  font-size: 1.0625rem;
+  line-height: 1.7;
+}
+.rt-place .rt-hint {
+  padding: var(--space-3) 0 0;
+}
+.rt-place:focus-within {
+  border-color: transparent;
+}
+.rt-place .rt-editor:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 6px;
+  border-radius: var(--radius-sm);
+}
+/* Under the title: the grouped fields as chips, a row per group, a short line between groups. */
+.write-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.write-chip-group {
+  display: contents;
+}
+.write-chip-separator {
+  width: 1px;
+  height: 20px;
+  margin: 0 var(--space-1);
+  background: var(--border-strong);
+}
+.write-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 320px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.write-chip .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.write-chip:hover {
+  background: var(--hover);
+}
+.write-chip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.write-chip[aria-expanded="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+.write-chip-empty {
+  border-style: dashed;
+  color: var(--text-2);
+}
+.write-chip-label {
+  flex: none;
+  color: var(--text-2);
+}
+.write-chip[aria-expanded="true"] .write-chip-label {
+  color: inherit;
+}
+.write-chip-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.write-chip-value .muted {
+  color: inherit;
+}
+.write-chip[data-attention] {
+  border-color: var(--warning-line);
+}
+.write-chip-alert {
+  color: var(--warning);
+}
+.write-chip-popover {
+  width: min(420px, calc(100vw - 24px));
+}
+.write-rule {
+  margin: var(--space-2) 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+/* A place's quiet label (after the first long place): smaller, the description under it. */
+.write-place .form-field:not(.form-field-unlabelled) > .form-field-head .field-label {
+  font-size: var(--text-sm);
+  color: var(--text-2);
+}
+/* An empty picture's place says what it is inside its box, so its marks (shared by every locale, changed in the
+   changeset) go in the box's corner rather than on a line of their own above it. */
+.write-doc .form-field-place.form-field-unlabelled:has(.asset-editor-empty) {
+  position: relative;
+}
+.write-doc .form-field-place.form-field-unlabelled:has(.asset-editor-empty) > .form-field-head {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  z-index: 1;
+}
+/* A picture's place, empty: what it is, large and dashed, with the ways to fill it. */
+.asset-editor-place.asset-editor-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  padding: var(--space-6) var(--space-4);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+}
+.asset-place-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text-2);
+  font-weight: var(--weight-medium);
+}
+.asset-editor-place .thumb {
+  width: min(100%, 360px);
+  height: auto;
+}
+/* A component list written in place: its items as blocks, the type in the accent colour, and a last line to add by. */
+.keyed-list-place .item-card {
+  border-color: var(--border);
+  background: var(--surface);
+}
+.keyed-list-place .item-head {
+  background: transparent;
+}
+.keyed-list-place .item-title strong {
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+.keyed-list-place .item-body {
+  padding: 0 var(--space-4) var(--space-4);
+}
+.keyed-list-place .keyed-list-add {
+  margin-top: var(--space-2);
+}
+.write-line {
+  position: relative;
+}
+.write-line-input {
+  width: 100%;
+  min-height: 40px;
+  padding: var(--space-2) 0;
+  border: 0;
+  border-bottom: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+.write-line-input::placeholder {
+  color: var(--text-3);
+  opacity: 1;
+}
+.write-line-input:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+  border-radius: var(--radius-sm);
+}
+/* Back to where you were: a pill at the foot of the document while there is somewhere to go back to. */
+.write-back {
+  position: sticky;
+  bottom: var(--space-5);
+  z-index: 5;
+  justify-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--text);
+  color: var(--surface);
+  font: inherit;
+  font-size: var(--text-sm);
+  box-shadow: var(--shadow-lg);
+  cursor: pointer;
+}
+.write-back:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.write-back kbd {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface) 18%, transparent);
+  font: inherit;
+  font-size: var(--text-xs);
+}
+@media (max-width: 640px) {
+  .form-field-title .input {
+    font-size: 1.625rem;
+  }
+  .write-chip {
+    max-width: 100%;
   }
 }
 
@@ -6293,12 +6825,16 @@ a.published-entry-title:hover {
   align-items: center;
 }
 
-/* The rich-text toolbar stays in view under the inspector's tabs (Canvas) or under the top line. */
+/* The rich-text toolbar stays in view under the inspector's tabs (Canvas), at the document's top (write mode, wide), or under the top line. */
 .editor[data-layout="canvas"] .rt-toolbar {
   top: 45px;
 }
 .editor:not([data-layout="canvas"]) .rt-toolbar {
   top: var(--header-height);
+}
+/* Write mode on a wide screen: the document scrolls in its own column, so the toolbar sticks to that column's top. */
+.editor[data-layout="write"] .rt-toolbar {
+  top: 0;
 }
 .editor-form .rt-toolbar {
   padding: var(--space-1) 6px;

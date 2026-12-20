@@ -72,9 +72,9 @@ internal sealed record FieldModel(
 /// A field's editor attributes (<c>[Display]</c>, <c>[Hidden]</c>, <c>[ReadOnly]</c>, <c>[MultiLine]</c>): what the admin
 /// shows, recorded in the manifest only when declared. A <c>[Format]</c> goes in the field's (or its items') format.
 /// </summary>
-internal sealed record EditorModel(string? Label, string? Description, string? Group, int? Order, bool Hidden, bool ReadOnly, bool MultiLine)
+internal sealed record EditorModel(string? Label, string? Description, string? Group, int? Order, bool Hidden, bool ReadOnly, bool MultiLine, string? Placeholder = null)
 {
-    public bool IsEmpty => Label is null && Description is null && Group is null && Order is null && !Hidden && !ReadOnly && !MultiLine;
+    public bool IsEmpty => Label is null && Description is null && Group is null && Order is null && !Hidden && !ReadOnly && !MultiLine && Placeholder is null;
 }
 
 /// <summary>
@@ -135,7 +135,8 @@ internal sealed record TypeModel(
     string? Plural = null,
     string? Label = null,
     string? Description = null,
-    EquatableArray<string> Visibility = default)
+    EquatableArray<string> Visibility = default,
+    bool WriteMode = false)
 {
     /// <summary>A page whose route pattern follows its tree parent.</summary>
     public bool IsTreePage => Kind == "page" && RouteTokens.Contains("parent");
@@ -280,10 +281,10 @@ internal static class ModelParser
         }
 
         var display = ReadDisplay(type, type.Name, diagnostics);
-        if (display is { Group: not null } or { Order: not null })
+        if (display is { Group: not null } or { Order: not null } or { Placeholder: not null })
         {
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, display.Location, "Display", type.Name,
-                "a type takes a Name and a Description; Group and Order arrange a type's fields, so put them on the fields"));
+                "a type takes a Name and a Description; Group, Order and Placeholder are for its fields, so put them on the fields"));
         }
 
         var fields = new List<FieldModel>();
@@ -470,6 +471,7 @@ internal static class ModelParser
 
         // Read before the diagnostics are copied into the model: what is wrong with it is among them.
         var visibility = ReadVisibility(type, kind, location, diagnostics);
+        var writeMode = ReadWriteMode(type, kind, fields, diagnostics);
 
         return new TypeModel(
             key,
@@ -508,7 +510,37 @@ internal static class ModelParser
             Plural: plural,
             Label: display?.Name,
             Description: display?.Description,
-            Visibility: visibility.ToEquatableArray());
+            Visibility: visibility.ToEquatableArray(),
+            WriteMode: writeMode);
+    }
+
+    /// <summary>
+    /// Whether the admin opens the type in write mode (<c>[WriteMode]</c>): only an entry or a page type, and only one with a
+    /// place to write in, a text, rich-text or component-list field the form shows outside a group (ARN0039 otherwise).
+    /// </summary>
+    private static bool ReadWriteMode(INamedTypeSymbol type, string kind, List<FieldModel> fields, List<DiagnosticInfo> diagnostics)
+    {
+        var attribute = type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.WriteModeAttribute");
+        if (attribute is null)
+        {
+            return false;
+        }
+        var location = attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? type.Locations.FirstOrDefault();
+        if (kind is not ("page" or "entry"))
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidWriteMode, location, type.Name,
+                $"it is {(kind == "asset" ? "an asset" : "a component")} type; write mode lays out entry and page types"));
+            return false;
+        }
+        var places = fields.Where(f => !f.BuiltIn && !f.Retired && f.Kind is "text" or "richText" or "components" &&
+            f.Editor is not { Hidden: true } && f.Editor?.Group is null);
+        if (!places.Any())
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidWriteMode, location, type.Name,
+                "it has no text, rich-text or component-list field outside a group to write in; leave one ungrouped ([Display(Group = …)] makes a field a chip)"));
+            return false;
+        }
+        return true;
     }
 
     /// <summary>
@@ -640,7 +672,7 @@ internal static class ModelParser
     private static readonly string[] TextFormats = ["email", "url", "color"];
 
     /// <summary>A <c>[Display]</c> as declared: its texts, and its group and order when they were set.</summary>
-    private sealed record DisplayInfo(string? Name, string? Description, string? Group, int? Order, Location? Location);
+    private sealed record DisplayInfo(string? Name, string? Description, string? Group, int? Order, Location? Location, string? Placeholder = null);
 
     /// <summary>Reads <c>Aronia.DisplayAttribute</c> from a symbol (an empty text is reported and left out).</summary>
     private static DisplayInfo? ReadDisplay(ISymbol symbol, string owner, List<DiagnosticInfo> diagnostics)
@@ -652,7 +684,7 @@ internal static class ModelParser
         }
         var location = attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? symbol.Locations.FirstOrDefault();
         var name = attribute.ConstructorArguments.Length == 1 ? attribute.ConstructorArguments[0].Value as string : null;
-        string? description = null, group = null;
+        string? description = null, group = null, placeholder = null;
         int? order = null;
         foreach (var named in attribute.NamedArguments)
         {
@@ -666,6 +698,9 @@ internal static class ModelParser
                     break;
                 case "Group":
                     group = named.Value.Value as string;
+                    break;
+                case "Placeholder":
+                    placeholder = named.Value.Value as string;
                     break;
                 case "Order":
                     order = named.Value.Value as int?;
@@ -681,7 +716,7 @@ internal static class ModelParser
             }
             return value;
         }
-        return new DisplayInfo(Text(name, "Name"), Text(description, "Description"), Text(group, "Group"), order, location);
+        return new DisplayInfo(Text(name, "Name"), Text(description, "Description"), Text(group, "Group"), order, location, Text(placeholder, "Placeholder"));
     }
 
     /// <summary>The editor attributes on a property that aren't <c>[Display]</c>, by name, for diagnostics.</summary>
@@ -755,10 +790,10 @@ internal static class ModelParser
         }
         // A site's name for people (the admin's site switcher); its id stays what every API names.
         var siteDisplay = ReadDisplay(type, type.Name, diagnostics);
-        if (siteDisplay is { } display && (display.Description is not null || display.Group is not null || display.Order is not null))
+        if (siteDisplay is { } display && (display.Description is not null || display.Group is not null || display.Order is not null || display.Placeholder is not null))
         {
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, display.Location, "Display", type.Name,
-                "a site takes a name only ([Display(\"Docs\")]); Description, Group and Order are for content types and fields"));
+                "a site takes a name only ([Display(\"Docs\")]); Description, Group, Order and Placeholder are for content types and fields"));
         }
 
         var strategyValue = attribute.NamedArguments.FirstOrDefault(a => a.Key == "UrlStrategy").Value.Value as int? ?? 0;
@@ -941,7 +976,7 @@ internal static class ModelParser
                     diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, hint, property.Name, "it is a list of objects, and the hint is for text"));
                 }
                 var listEditor = new EditorModel(listDisplay?.Name, listDisplay?.Description, listDisplay?.Group, listDisplay?.Order,
-                    HasAttribute(property, "Aronia.HiddenAttribute"), HasAttribute(property, "Aronia.ReadOnlyAttribute"), false);
+                    HasAttribute(property, "Aronia.HiddenAttribute"), HasAttribute(property, "Aronia.ReadOnlyAttribute"), false, listDisplay?.Placeholder);
                 CheckStega(property, "objects", null, location, diagnostics);
                 // Expand/contract applies to a list of objects as to any field: [RenamedFrom] and [Retired].
                 var listRenamedFrom = property.GetAttributes()
@@ -1255,7 +1290,7 @@ internal static class ModelParser
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, "MultiLine", property.Name, $"it is a {kind} field; a textarea is for text"));
         }
         var editor = new EditorModel(fieldDisplay?.Name, fieldDisplay?.Description, fieldDisplay?.Group, fieldDisplay?.Order,
-            HasAttribute(property, "Aronia.HiddenAttribute"), HasAttribute(property, "Aronia.ReadOnlyAttribute"), multiLine);
+            HasAttribute(property, "Aronia.HiddenAttribute"), HasAttribute(property, "Aronia.ReadOnlyAttribute"), multiLine, fieldDisplay?.Placeholder);
         var noStega = CheckStega(property, kind, itemKind, location, diagnostics);
         var visibility = ReadFieldVisibility(property, context.InComponent || context.ObjectPath.Any(), isList || clrNullable, location, diagnostics);
 
@@ -1522,7 +1557,7 @@ internal static class ModelParser
                 .Select(a => a.ConstructorArguments[0].Value as string ?? "")
                 .ToList();
             var memberDisplay = ReadDisplay(member, $"{type.Name}.{member.Name}", context.Diagnostics);
-            if (memberDisplay is { Description: not null } or { Group: not null } or { Order: not null })
+            if (memberDisplay is { Description: not null } or { Group: not null } or { Order: not null } or { Placeholder: not null })
             {
                 context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, memberDisplay.Location, "Display", $"{type.Name}.{member.Name}",
                     "an enum member takes only a Name (members keep their declared order)"));
@@ -1566,6 +1601,12 @@ internal static class ModelParser
         {
             context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, objectDisplay.Location, "Display", type.Name,
                 "a plain object has no label of its own; label the fields that hold it, and its own fields"));
+        }
+        if (type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.WriteModeAttribute") is { } writeMode)
+        {
+            context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidWriteMode,
+                writeMode.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? usedAt, type.Name,
+                "it is a plain object; write mode lays out entry and page types"));
         }
 
         var inner = context with { TypeLocalized = null, ObjectPath = context.ObjectPath.Push(fullName) };

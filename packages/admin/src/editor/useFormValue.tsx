@@ -13,7 +13,7 @@ import { slugify } from "../model/slug.js";
 import { builtInEditors } from "./builtins.js";
 import type { ChangedFields, EntryTitle, FormContextValue, TranslationView, UploadedBlob } from "./context.js";
 import { FieldRow } from "./Form.js";
-import type { EditorRegistry } from "./registry.js";
+import type { Appearance, EditorRegistry } from "./registry.js";
 import type { EditorSession, EditorTarget, Warning } from "./session.js";
 
 let registry: EditorRegistry | null = null;
@@ -112,7 +112,9 @@ export function useFormValue({
   );
 
   const renderField = useCallback(
-    (field: FieldDef, owner: FieldOwner, path: string, options?: { depth?: number }): ReactNode => <FieldRow field={field} owner={owner} path={path} depth={options?.depth ?? 0} />,
+    (field: FieldDef, owner: FieldOwner, path: string, options?: { depth?: number; appearance?: Appearance; quiet?: boolean }): ReactNode => (
+      <FieldRow field={field} owner={owner} path={path} depth={options?.depth ?? 0} {...(options?.appearance ? { appearance: options.appearance } : {})} quiet={options?.quiet ?? false} />
+    ),
     [],
   );
 

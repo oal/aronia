@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-06T23:00:00Z",
+  "generatedAt": "2026-12-20T12:00:00Z",
   "title": "Design System: Aronia admin",
   "extensions": {
     "colorMeta": {
@@ -660,6 +660,22 @@
       "description": "The full-screen preview's popover: the field's name, the form's own row, the save state, Undo changes and Done. A drawer from the bottom on a phone.",
       "html": "<div class=\"ds-field\"><div class=\"ds-field-h\">Summary</div><div class=\"ds-field-b\"><input aria-label=\"Summary\" value=\"Three layers for every season.\"></div><div class=\"ds-field-f\"><span>Saved</span><button>Done</button></div></div>",
       "css": ".ds-field{width:360px;background:var(--surface);color:var(--text);border:1px solid var(--border-strong);border-radius:10px;box-shadow:var(--shadow-lg)}.ds-field-h{padding:12px 16px 8px;font-weight:700}.ds-field-b{padding:4px 16px 16px}.ds-field-b input{box-sizing:border-box;width:100%;padding:8px 12px;border:1px solid var(--control-border);border-radius:6px;background:var(--surface);color:var(--text);font:inherit}.ds-field-f{display:flex;align-items:center;gap:8px;padding:8px 16px;border-top:1px solid var(--border);color:var(--text-2)}.ds-field-f span{flex:1}.ds-field-f button{min-height:32px;padding:0 12px;border:0;border-radius:6px;background:var(--accent);color:var(--on-accent);font:inherit}"
+    },
+    {
+      "name": "Write Mode Chip",
+      "kind": "custom",
+      "refersTo": "write-chip",
+      "description": "Write mode: a grouped field as a pill under the title, its label and short value; it opens the field's own editor in the field surface's popover.",
+      "html": "<span class=\"ds-chips\"><button class=\"ds-chip\"><span class=\"ds-chip-l\">Author</span> Ingrid Berg</button><button class=\"ds-chip ds-chip-empty\">+ Published on</button></span>",
+      "css": ".ds-chips{display:inline-flex;gap:8px}.ds-chip{min-height:32px;padding:0 12px;border:1px solid var(--border-strong);border-radius:999px;background:var(--surface);color:var(--text);font-size:.8125rem}.ds-chip-l{color:var(--text-2)}.ds-chip-empty{color:var(--text-2)}"
+    },
+    {
+      "name": "Slash Menu",
+      "kind": "custom",
+      "refersTo": "slash-menu",
+      "description": "The / menu in rich text: a listbox at the caret, grouped (In the text, Elsewhere in this article), each item an icon tile, its name and its shortcut or where it lands.",
+      "html": "<div class=\"ds-slash\" role=\"listbox\" aria-label=\"Insert into Text\"><div class=\"ds-slash-g\">In the text</div><div class=\"ds-slash-i ds-on\" role=\"option\" aria-selected=\"true\"><b>H</b> Heading 2 <small>## and a space</small></div><div class=\"ds-slash-g\">Elsewhere in this article</div><div class=\"ds-slash-i\" role=\"option\" aria-selected=\"false\"><b>+</b> Banner <small>→ Sections</small></div></div>",
+      "css": ".ds-slash{width:340px;padding:6px;background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;box-shadow:var(--shadow-lg)}.ds-slash-g{font-size:.75rem;color:var(--text-2);padding:6px 8px}.ds-slash-i{display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:6px}.ds-slash-i small{margin-left:auto;color:var(--text-3)}.ds-on{background:var(--accent-soft)}"
     }
   ],
   "narrative": {

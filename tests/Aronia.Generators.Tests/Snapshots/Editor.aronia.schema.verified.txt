@@ -6,13 +6,13 @@ namespace Sample.Model;
 partial class SampleModel
 {
     /// <summary>The schema manifest hash.</summary>
-    public const string ManifestHash = "sha256:0c05884893d204dc5d9d0d41aa43632ccf34054ca08a3fa8f00a575bedf8a191";
+    public const string ManifestHash = "sha256:e746e80abd86e2ba26a7187cae77731adfc6e06283ee6df40d39ad8cfc7345a5";
 
     /// <summary>The schema manifest, exactly as the build writes it to aronia.schema.json.</summary>
     public const string ManifestJson = """"
 {
   "formatVersion": 1,
-  "hash": "sha256:0c05884893d204dc5d9d0d41aa43632ccf34054ca08a3fa8f00a575bedf8a191",
+  "hash": "sha256:e746e80abd86e2ba26a7187cae77731adfc6e06283ee6df40d39ad8cfc7345a5",
   "sites": [
     {
       "id": "main",
@@ -34,6 +34,7 @@ partial class SampleModel
       },
       "label": "Article",
       "description": "A news story.",
+      "writeMode": true,
       "fields": [
         {
           "key": "slug",
@@ -58,6 +59,7 @@ partial class SampleModel
           "builtIn": false,
           "label": "Heading",
           "description": "Shown at the top.",
+          "placeholder": "Give it a heading",
           "order": 1
         },
         {
@@ -345,6 +347,7 @@ partial class SampleModel
           "constraints": {},
           "builtIn": false,
           "label": "Title",
+          "placeholder": "As the heading",
           "group": "SEO"
         }
       ]
@@ -364,10 +367,12 @@ partial class SampleModel
       "Kind.guide": "Veiledning",
       "Kind.story": "Nyhetssak",
       "Seo.title": "Tittel",
+      "Seo.title:placeholder": "Som overskriften",
       "article": "Artikkel",
       "article.contact": "Kontakt",
       "article.heading": "Overskrift",
       "article.heading:description": "Vises \u00f8verst.",
+      "article.heading:placeholder": "Gi den en overskrift",
       "article.notes": "Notater",
       "article.seo": "S\u00f8kemotorer",
       "article.seo.title": "Tittel i s\u00f8k",

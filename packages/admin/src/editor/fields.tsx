@@ -57,6 +57,7 @@ function inputProps(p: FieldEditorProps) {
     "aria-invalid": p.invalid || undefined,
     readOnly: p.readOnly,
     onBlur: p.onBlur,
+    ...(p.placeholder && !p.readOnly ? { placeholder: p.placeholder } : {}),
   };
 }
 
@@ -73,7 +74,7 @@ export function TextEditor(p: FieldEditorProps) {
       <textarea
         {...props}
         className="input textarea"
-        rows={Math.min(8, Math.max(3, Math.ceil((max ?? 200) / 100)))}
+        rows={p.appearance === "lede" || p.appearance === "title" ? 1 : Math.min(8, Math.max(3, Math.ceil((max ?? 200) / 100)))}
         value={text}
         onChange={(e) => p.onChange(emptyText(p.field, e.target.value))}
       />

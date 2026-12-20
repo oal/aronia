@@ -459,7 +459,7 @@ public enum RichTextFeatures : long
 
 /// <summary>
 /// Labels for the admin (docs/spec/04-schema.md#editor-and-query-metadata): on a content, component or asset type
-/// (<see cref="Name"/> and <see cref="Description"/>), on a field (all four), and on an enum member (<see cref="Name"/>).
+/// (<see cref="Name"/> and <see cref="Description"/>), on a field (all five, <see cref="Placeholder"/> included), and on an enum member (<see cref="Name"/>).
 /// The text is the default (English by convention); <c>Labels.{language}.resx</c> files in the model project translate it.
 /// They are recorded in the manifest and change no storage.
 /// </summary>
@@ -483,6 +483,12 @@ public sealed class DisplayAttribute : Attribute
 
     /// <summary>Help text shown with the type or field.</summary>
     public string? Description { get; set; }
+
+    /// <summary>
+    /// A hint the admin shows in an empty field (<c>"Say it in a sentence"</c>), translated like <see cref="Description"/>.
+    /// Fields only: a type, an enum member or a site takes none.
+    /// </summary>
+    public string? Placeholder { get; set; }
 
     /// <summary>The section of the form the field is in, named (and labelled) by this text. Groups are ordered by their first field.</summary>
     public string? Group { get; set; }
@@ -513,6 +519,15 @@ public sealed class StegaAttribute(bool enabled) : Attribute
     /// <summary>Whether the field is marked (only <c>false</c> changes anything).</summary>
     public bool Enabled { get; } = enabled;
 }
+
+/// <summary>
+/// The admin's entry editor opens the type in write mode (docs/spec/13-admin.md#write-mode): the entry laid out as one
+/// document from its fields' order, every field without a <see cref="DisplayAttribute.Group"/> a place in the flow and every
+/// grouped field a chip under the title. Entry and page types only, with at least one ungrouped text, rich-text or
+/// component-list field to write in (ARN0039). It changes no storage and no API.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class WriteModeAttribute : Attribute;
 
 /// <summary>A text field the admin edits in a textarea rather than a one-line input.</summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]

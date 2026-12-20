@@ -18,10 +18,10 @@ public sealed class EditorMetadataTests
         """;
 
     private const string Model = """
-        [Page("article"), Display("Article", Description = "A news story.")]
+        [Page("article"), WriteMode, Display("Article", Description = "A news story.")]
         public sealed partial record Article : IPage<Article>
         {
-            [Title, Display("Heading", Description = "Shown at the top.", Order = 1)]
+            [Title, Display("Heading", Description = "Shown at the top.", Order = 1, Placeholder = "Give it a heading")]
             public required string Heading { get; init; }
 
             [MultiLine, Display(Name = "Summary", Group = "Teaser")]
@@ -56,7 +56,7 @@ public sealed class EditorMetadataTests
 
         public sealed record Seo
         {
-            [Display("Title", Group = "SEO")]
+            [Display("Title", Group = "SEO", Placeholder = "As the heading")]
             public string? Title { get; init; }
         }
 
@@ -74,6 +74,7 @@ public sealed class EditorMetadataTests
           <data name="article:description" xml:space="preserve"><value>En nyhetssak.</value></data>
           <data name="article.heading" xml:space="preserve"><value>Overskrift</value></data>
           <data name="article.heading:description" xml:space="preserve"><value>Vises øverst.</value></data>
+          <data name="article.heading:placeholder" xml:space="preserve"><value>Gi den en overskrift</value></data>
           <data name="article.summary" xml:space="preserve"><value>Sammendrag</value></data>
           <data name="article.contact" xml:space="preserve"><value>Kontakt</value></data>
           <data name="article.seo" xml:space="preserve"><value>Søkemotorer</value></data>
@@ -81,6 +82,7 @@ public sealed class EditorMetadataTests
           <data name="article.notes" xml:space="preserve"><value>Notater</value></data>
           <data name="article.slug" xml:space="preserve"><value>Adresse</value></data>
           <data name="Seo.title" xml:space="preserve"><value>Tittel</value></data>
+          <data name="Seo.title:placeholder" xml:space="preserve"><value>Som overskriften</value></data>
           <data name="group:Teaser" xml:space="preserve"><value>Ingress</value></data>
           <data name="group:SEO" xml:space="preserve"><value>Søk</value></data>
           <data name="Kind.story" xml:space="preserve"><value>Nyhetssak</value></data>
@@ -111,7 +113,7 @@ public sealed class EditorMetadataTests
         var stripped = Run(Plain);
         Assert.Empty(stripped.GeneratorDiagnostics);
         var manifest = stripped.Source("aronia.schema.g.cs");
-        foreach (var member in new[] { "\"label\": ", "\"description\": ", "\"group\": ", "\"order\": ", "\"hidden\": ", "\"readOnly\": ", "\"multiLine\": ", "\"labels\": " })
+        foreach (var member in new[] { "\"label\": ", "\"description\": ", "\"group\": ", "\"order\": ", "\"hidden\": ", "\"readOnly\": ", "\"multiLine\": ", "\"placeholder\": ", "\"writeMode\": ", "\"labels\": " })
         {
             Assert.DoesNotContain(member, manifest, StringComparison.Ordinal);
         }
@@ -165,6 +167,9 @@ public sealed class EditorMetadataTests
     [InlineData("""[Display("Meta")] public sealed record Meta { public string? Title { get; init; } } [Entry("e")] public sealed partial record E : IEntry { public Meta Meta { get; init; } = new(); }""")]
     [InlineData("""public sealed record Item { public string? T { get; init; } } [Entry("e")] public sealed partial record E : IEntry { [Format("url")] public IReadOnlyList<Item> Items { get; init; } = []; }""")]
     [InlineData("""[Entry("e")] public sealed partial record E : IEntry { [MultiLine] public Slug Handle { get; init; } = "x"; }""")]
+    [InlineData("""[Entry("e"), Display("E", Placeholder = "Something")] public sealed partial record E : IEntry;""")]
+    [InlineData("""public enum K { [Display("A", Placeholder = "x")] A, B } [Entry("e")] public sealed partial record E : IEntry { public K K { get; init; } }""")]
+    [InlineData("""[Entry("e")] public sealed partial record E : IEntry { [Display(Placeholder = " ")] public string? Title { get; init; } }""")]
     public void Misused_editor_attributes_are_errors(string declaration)
     {
         var run = Run(declaration);
@@ -210,6 +215,32 @@ public sealed class EditorMetadataTests
             [Site("main", "en"), Display("Main", Description = "The main site")] public sealed partial class MainSite : ISite;
             """);
         Assert.Contains(run.GeneratorDiagnostics, d => d.Id == "ARN0030");
+    }
+
+    [Theory]
+    // A component or asset type, a plain object, a type whose every place is grouped, hidden, a reference or a date, and a retired text.
+    [InlineData("""[Component("c"), WriteMode] public sealed partial record C : IComponent { public string? Text { get; init; } }""")]
+    [InlineData("""[Asset("a"), WriteMode] public sealed partial record A : IImage { public string? Caption { get; init; } }""")]
+    [InlineData("""[WriteMode] public sealed record Seo { public string? Title { get; init; } } [Entry("e")] public sealed partial record E : IEntry { public string? Title { get; init; } public Seo Seo { get; init; } = new(); }""")]
+    [InlineData("""[Entry("e"), WriteMode] public sealed partial record E : IEntry { [Display(Group = "Details")] public string? Title { get; init; } }""")]
+    [InlineData("""[Entry("e"), WriteMode] public sealed partial record E : IEntry { [Hidden] public string? Title { get; init; } public DateOnly? On { get; init; } }""")]
+    [InlineData("""[Page("p"), WriteMode] public sealed partial record P : IPage<P> { [Retired] public string? Title { get; init; } }""")]
+    public void Write_mode_needs_an_entry_or_page_type_with_a_place_to_write_in(string declaration)
+    {
+        var run = Run(declaration);
+        var error = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0039");
+        Assert.Equal(DiagnosticSeverity.Error, error.Severity);
+        Assert.DoesNotContain("\"writeMode\"", run.HintNames.Contains("aronia.schema.g.cs") ? run.Source("aronia.schema.g.cs") : "", StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""[Entry("e"), WriteMode] public sealed partial record E : IEntry { [Display(Group = "Details")] public string? Title { get; init; } public RichText Body { get; init; } = RichText.Empty; }""")]
+    [InlineData("""[Component("c")] public sealed partial record C : IComponent { public string? Text { get; init; } } [Page("p"), WriteMode] public sealed partial record P : IPage<P> { public Components<C> Blocks { get; init; } = []; }""")]
+    public void Write_mode_is_recorded_on_a_type_with_a_place(string declaration)
+    {
+        var run = Run(declaration);
+        Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Contains("\"writeMode\": true", run.Source("aronia.schema.g.cs"), StringComparison.Ordinal);
     }
 
     /// <summary>The same model without its editor attributes.</summary>
