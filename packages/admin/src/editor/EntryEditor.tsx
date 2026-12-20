@@ -290,8 +290,8 @@ function EditorLayout({ pending, editorKey, children }: { pending: boolean; edit
   }, [layout, sidePreview, sheetOpen]);
   const previewButton = useRef<HTMLButtonElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
-  // Widened past the sheet's width with focus in it (on its close button, which goes): focus to the Fields tab rather
-  // than the page's body.
+  // Widened past the sheet's width with focus in it (on its close button, which goes): focus to the Fields tab (the
+  // write arrangement's: its side column's tab shown) rather than the page's body.
   const lastLayout = useRef(layout);
   useEffect(() => {
     const before = lastLayout.current;
@@ -299,7 +299,10 @@ function EditorLayout({ pending, editorKey, children }: { pending: boolean; edit
     if (before !== "narrow" || layout === "narrow") return;
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement;
-      if (active === null || active === document.body || canvasRef.current?.contains(active)) document.getElementById(tabIds("editor-inspector", "fields").tab)?.focus();
+      if (active === null || active === document.body || canvasRef.current?.contains(active)) {
+        const target = layout === "write" ? document.querySelector<HTMLElement>('.editor-side [role="tab"][aria-selected="true"]') : document.getElementById(tabIds("editor-inspector", "fields").tab);
+        target?.focus();
+      }
     });
     return () => cancelAnimationFrame(frame);
   }, [layout]);

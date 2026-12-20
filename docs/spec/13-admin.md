@@ -2024,13 +2024,14 @@ the editor names Publish… right for them, and Content under All sites lists th
 
 ### The model's labels
 
-- `[Display(Name, Description, Group, Order)]` on types, fields and enum members gives the default labels (English
-  by convention; a model written for one language may use it). A group is named by its `Group` string, which is also
-  its label, and groups are ordered by where their first field is. `[Hidden]`, `[ReadOnly]`, `[MultiLine]` and
+- `[Display(Name, Description, Group, Order, Placeholder)]` on types, fields and enum members gives the default labels
+  (English by convention; a model written for one language may use it), and a field's `Placeholder` the hint shown while
+  it is empty (*write mode*; `fields[].placeholder` in the manifest, beside `types[].writeMode` for `[WriteMode]`). A
+  group is named by its `Group` string, which is also its label, and groups are ordered by where their first field is. `[Hidden]`, `[ReadOnly]`, `[MultiLine]` and
   `[Format]` are hints for editing ([04](04-schema.md#editor-and-query-metadata)).
 - **Translations** are `.resx` files in the model project, one per language (`Labels.nb.resx`), keyed
-  `{type}` and `{type}:description` for a type, `{type}.{field}` and `{type}.{field}:description` for a field,
-  `{object}.{field}` (and `:description`) for a plain object's field wherever the object is used, and
+  `{type}` and `{type}:description` for a type, `{type}.{field}`, `{type}.{field}:description` and `{type}.{field}:placeholder` for a field,
+  `{object}.{field}` (and `:description`, `:placeholder`) for a plain object's field wherever the object is used, and
   `{type}.{field}.{field}` for one use of it (looked up first), `group:{name}` for a group (once per model, since
   groups such as "SEO" repeat across types), and `{enum}.{member}` for an enum member. Descriptions and groups are
   marked with `:`, which no key holds, so a field keyed `description` or a type keyed `group` keeps a label of its own.

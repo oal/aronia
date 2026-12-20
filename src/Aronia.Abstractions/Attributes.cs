@@ -459,7 +459,7 @@ public enum RichTextFeatures : long
 
 /// <summary>
 /// Labels for the admin (docs/spec/04-schema.md#editor-and-query-metadata): on a content, component or asset type
-/// (<see cref="Name"/> and <see cref="Description"/>), on a field (all four), and on an enum member (<see cref="Name"/>).
+/// (<see cref="Name"/> and <see cref="Description"/>), on a field (all five, <see cref="Placeholder"/> included), and on an enum member (<see cref="Name"/>).
 /// The text is the default (English by convention); <c>Labels.{language}.resx</c> files in the model project translate it.
 /// They are recorded in the manifest and change no storage.
 /// </summary>

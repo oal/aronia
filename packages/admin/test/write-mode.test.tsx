@@ -40,6 +40,7 @@ const manifest: Json = {
         { key: "body", kind: "richText", label: "Text", placeholder: "Start writing", localized: true },
         { key: "publishedOn", kind: "date", label: "Published on", group: "Details", nullable: true },
         { key: "author", kind: "ref", targets: ["author"], label: "Author", group: "Details", nullable: true },
+        { key: "note", kind: "richText", label: "Note", group: "Details", localized: true },
         { key: "sections", kind: "components", components: ["banner", "quote"], label: "Sections", description: "Banners and quotes after the text.", localized: true, default: [] },
       ],
     },
@@ -164,7 +165,7 @@ describe("the layout", () => {
     ]);
     expect(layout.chips.map((g) => [g.group, g.fields.map((f) => f.key)])).toEqual([
       [null, ["slug"]],
-      ["Details", ["publishedOn", "author"]],
+      ["Details", ["publishedOn", "author", "note"]],
     ]);
   });
 
@@ -186,7 +187,7 @@ describe("write mode", () => {
     expect(title.closest(".form-field")!.querySelector(".field-label")!.classList.contains("visually-hidden")).toBe(true);
     // The chips under the title: the slug, then Details.
     const chips = screen.getByRole("group", { name: "About this article" });
-    expect(within(chips).getAllByRole("button").map((b) => b.getAttribute("data-chip"))).toEqual(["slug", "publishedOn", "author"]);
+    expect(within(chips).getAllByRole("button").map((b) => b.getAttribute("data-chip"))).toEqual(["slug", "publishedOn", "author", "note"]);
     expect(within(chips).getByRole("button", { name: /^Author\s*:\s*Ingrid$/ })).toBeTruthy();
     expect(within(chips).getByRole("button", { name: "Add Published on" })).toBeTruthy();
     // Beside it: Preview, Problems and Details; the document isn't a tab.
@@ -238,6 +239,22 @@ describe("write mode", () => {
     expect(screen.getByRole("tab", { name: "Fields" })).toBeTruthy();
   });
 
+  it("widened from a narrow screen with focus lost, focuses the side column's tab shown", async () => {
+    viewport(900);
+    const fake = host();
+    await open(fake);
+    expect(layoutOf()).toBe("narrow");
+    (document.activeElement as HTMLElement | null)?.blur();
+    act(() => {
+      viewport(1440);
+      window.dispatchEvent(new Event("resize"));
+    });
+    await waitFor(() => expect(layoutOf()).toBe("write"));
+    await waitFor(() => expect(document.activeElement?.getAttribute("role")).toBe("tab"));
+    expect(document.activeElement?.closest(".editor-side")).toBeTruthy();
+    expect(document.activeElement?.getAttribute("aria-selected")).toBe("true");
+  });
+
   it("goes on with Enter from the title and the subtitle, and back with ArrowUp at a place's start", async () => {
     const fake = host();
     await open(fake);
@@ -277,6 +294,23 @@ describe("write mode", () => {
     expect(await screen.findByRole("dialog", { name: "Author" })).toBeTruthy();
     fireEvent.click(screen.getByTestId("write-chip-done"));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Author" })).toBeNull());
+  });
+
+  it("closes a chip's popover on Escape from formatted text, which its editor always prevents", async () => {
+    const fake = host();
+    await open(fake);
+    const chip = screen.getByRole("button", { name: "Add Note" });
+    fireEvent.click(chip);
+    const popover = await screen.findByRole("dialog", { name: "Note" });
+    const text = await waitFor(() => {
+      const pm = popover.querySelector<HTMLElement>(".ProseMirror");
+      if (pm === null) throw new Error("no editor yet");
+      return pm;
+    });
+    // ProseMirror handles Escape (keyCode 27) itself and prevents its default.
+    fireEvent.keyDown(text, { key: "Escape", keyCode: 27 });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(chip));
   });
 
   it("adds to a component list from its last line: / lists its types, and typing makes an item of its one text-like type", async () => {

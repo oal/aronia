@@ -474,7 +474,12 @@ function ChipPopover({ field, name, anchor, onClose, children }: { field: FieldD
       aria-labelledby={titleId}
       data-testid="write-chip-popover"
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented) return;
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+        // Something inside that is open takes Escape first (a picker, a list's menu, the text's / menu). The formatted
+        // text itself has no use for it, though its editor always prevents the browser's (as in the field surface).
+        const at = event.target as HTMLElement;
+        const text = at.matches(".ProseMirror") && at.closest("[data-slash-open]") === null;
+        if (event.defaultPrevented && !text) return;
         event.preventDefault();
         event.stopPropagation();
         close.current(true);

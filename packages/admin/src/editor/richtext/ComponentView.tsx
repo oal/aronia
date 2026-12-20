@@ -4,12 +4,10 @@
 // at a path inside the component (`body[k:7Hq2].text`, the path a field of a component list item would have) becomes
 // the node's new `fields`, one editor step (undoable with the rest of the field). A shared component shows the entry it
 // comes from, read-only, and opens it. Moving (the drag handle, or Move up and Move down from the keyboard) keeps its key.
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { NodeViewWrapper, type ReactNodeViewProps } from "@tiptap/react";
 import { createContext, useContext, useMemo, useState } from "react";
 import type { JsonValue } from "@aronia-cms/client";
-import { useApp } from "../../app.js";
 import { Icon } from "../../components/icons.js";
 import { Badge } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";

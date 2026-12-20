@@ -111,7 +111,7 @@ Read `AGENTS.md` first; the rules there win over this plan.
   changes. A glossary entry only if a new domain word is needed (write mode is a UI word; probably not).
 - An ADR (`docs/adr/0038-…`): write mode lays an entry out from its fields' order and groups, with no main field and no
   per-field roles; the trade-off is that groups now shape write mode as well as the form.
-- The website's docs (`/var/home/olav/Projects/aronia-website`, `seed/docs/`, read its AGENTS.md): how to turn on write mode,
+- The website's docs (the website repository's `seed/docs/`, read its AGENTS.md): how to turn on write mode,
   placeholders, the `/` menu; a separate branch and PR there, linked both ways.
 
 ## Order of work
@@ -131,7 +131,5 @@ Read `AGENTS.md` first; the rules there win over this plan.
 - `scripts/e2e-admin.sh` with `E2E_ONLY=writemode` while iterating, then the whole script once.
 
 ## References
-- Final prototype (write mode, no main field), throwaway vanilla JS approved by the maintainer:
-  `/var/home/olav/Data/opencode/tmp/claude-1000/-var-home-olav-Projects-aronia/b07aa9bb-8aff-4a27-8d40-031e05702405/scratchpad/writemode/index.html`
-- The first prototype (three directions and the page-placeholder demo):
-  `/var/home/olav/Data/opencode/tmp/claude-1000/-var-home-olav-Projects-aronia/b07aa9bb-8aff-4a27-8d40-031e05702405/scratchpad/editing/index.html`
+- Final prototype (write mode, no main field), throwaway vanilla JS approved by the maintainer: kept outside the repository.
+- The first prototype (three directions and the page-placeholder demo): kept outside the repository.
