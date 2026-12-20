@@ -19,7 +19,7 @@ internal sealed record LabelFile(string Language, string Path, EquatableArray<La
 /// <summary>
 /// The model's label translations (docs/spec/13-admin.md#languages): <c>Labels.{language}.resx</c> files in the model
 /// project, which the Aronia build passes to the generator as additional files. Keys name what they translate:
-/// <c>{type}</c> and <c>{type}:description</c>; <c>{type}.{field}</c> and <c>{type}.{field}:description</c> (a plain
+/// <c>{type}</c> and <c>{type}:description</c>; <c>{type}.{field}</c>, <c>{type}.{field}:description</c> and <c>{type}.{field}:placeholder</c> (a plain
 /// object's fields by their path in the type, <c>{type}.{field}.{field}</c>, or once for every use as
 /// <c>{object}.{field}</c>); <c>group:{name}</c>; <c>{enum}.{member}</c>; <c>visibility:{group}</c> and <c>visibility:{group}:description</c>; <c>site:{id}</c>. A key the model doesn't have is an error, and
 /// a default text (<c>[Display]</c>) a language doesn't translate a warning. The translations go into the manifest's
@@ -34,6 +34,9 @@ internal static class LabelFiles
 
     /// <summary>The separator of a description key (<c>article:description</c>): not a key character, so no field key collides with it.</summary>
     public const string DescriptionSuffix = ":description";
+
+    /// <summary>The separator of a field's placeholder key (<c>article.summary:placeholder</c>).</summary>
+    public const string PlaceholderSuffix = ":placeholder";
 
     /// <summary>The prefix of a group's key (<c>group:SEO</c>).</summary>
     public const string GroupPrefix = "group:";
@@ -151,6 +154,7 @@ internal static class LabelFiles
                 var key = root + "." + field.Key;
                 known.Add(key);
                 known.Add(key + DescriptionSuffix);
+                known.Add(key + PlaceholderSuffix);
                 if (withDefaults && field.Editor is { } editor)
                 {
                     if (editor.Label is not null)
@@ -160,6 +164,10 @@ internal static class LabelFiles
                     if (editor.Description is not null)
                     {
                         defaults.Add(key + DescriptionSuffix);
+                    }
+                    if (editor.Placeholder is not null)
+                    {
+                        defaults.Add(key + PlaceholderSuffix);
                     }
                 }
                 if (field.Editor?.Group is { } group)

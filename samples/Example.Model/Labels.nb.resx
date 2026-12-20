@@ -35,14 +35,23 @@
   <data name="docPage.heading" xml:space="preserve">
     <value>Overskrift</value>
   </data>
+  <data name="docPage.heading:placeholder" xml:space="preserve">
+    <value>Hva hjelper denne veiledningen med?</value>
+  </data>
   <data name="docPage.summary" xml:space="preserve">
     <value>Sammendrag</value>
   </data>
   <data name="docPage.summary:description" xml:space="preserve">
     <value>En setning eller to til listen i delen og lenkeforhåndsvisninger.</value>
   </data>
+  <data name="docPage.summary:placeholder" xml:space="preserve">
+    <value>Si hva den handler om i en setning eller to</value>
+  </data>
   <data name="docPage.body" xml:space="preserve">
     <value>Tekst</value>
+  </data>
+  <data name="docPage.body:placeholder" xml:space="preserve">
+    <value>Begynn å skrive, eller skriv / for overskrifter, lister og mer</value>
   </data>
   <data name="docPage.author" xml:space="preserve">
     <value>Forfatter</value>
@@ -65,14 +74,23 @@
   <data name="article.heading:description" xml:space="preserve">
     <value>Vises øverst i artikkelen og i lister.</value>
   </data>
+  <data name="article.heading:placeholder" xml:space="preserve">
+    <value>Gi den en overskrift</value>
+  </data>
   <data name="article.summary" xml:space="preserve">
     <value>Sammendrag</value>
   </data>
   <data name="article.summary:description" xml:space="preserve">
     <value>En setning eller to til lister og lenkeforhåndsvisninger.</value>
   </data>
+  <data name="article.summary:placeholder" xml:space="preserve">
+    <value>Si hva den handler om i en setning eller to</value>
+  </data>
   <data name="article.body" xml:space="preserve">
     <value>Tekst</value>
+  </data>
+  <data name="article.body:placeholder" xml:space="preserve">
+    <value>Begynn å skrive, eller skriv / for overskrifter, lister og sitater</value>
   </data>
   <data name="article.publishedOn" xml:space="preserve">
     <value>Publisert</value>

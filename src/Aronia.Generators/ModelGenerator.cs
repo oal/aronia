@@ -413,6 +413,10 @@ public sealed class ModelGenerator : IIncrementalGenerator
         {
             node.Add("description", type.Description);
         }
+        if (type.WriteMode)
+        {
+            node.Add("writeMode", true);
+        }
         node.Add("fields", new JArray(type.Fields.Select(f => BuildField(f, objects, enums))));
         if (type.Computed.Count > 0)
         {
@@ -568,6 +572,10 @@ public sealed class ModelGenerator : IIncrementalGenerator
             if (editor.Description is not null)
             {
                 node.Add("description", editor.Description);
+            }
+            if (editor.Placeholder is not null)
+            {
+                node.Add("placeholder", editor.Placeholder);
             }
             if (editor.Group is not null)
             {

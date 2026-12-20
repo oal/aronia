@@ -84,6 +84,10 @@ internal static class Diagnostics
         "ARN0037", "Type has no title field", "{0}",
         Model, DiagnosticSeverity.Info, true);
 
+    public static readonly DiagnosticDescriptor InvalidWriteMode = new(
+        "ARN0039", "Write mode doesn't apply", "[WriteMode] doesn't apply to '{0}': {1}",
+        Model, DiagnosticSeverity.Error, true);
+
     public static readonly DiagnosticDescriptor ReservedKey = new(
         "ARN0015", "Reserved field key", "The field key '{0}' on '{1}' is reserved: {2}",
         Model, DiagnosticSeverity.Error, true);
