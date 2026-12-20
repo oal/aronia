@@ -472,6 +472,40 @@ describe("component lists", () => {
     ]);
   });
 
+  it("adds an item above or below any other, from the item's menu (by type) and from the insert point above it", async () => {
+    const fake = host({ update: () => ({ status: 200, body: { entry: entryBody(startFields(), 4), warnings: [] } }) });
+    await open(fake);
+    fireEvent.click(screen.getByRole("button", { name: "More for Hero: Welcome" }));
+    const above = await screen.findByRole("menuitem", { name: "Add above" });
+    expect(screen.getByRole("menuitem", { name: "Add below" })).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.keyDown(above, { key: "ArrowRight" });
+    fireEvent.click(above);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Quote" }));
+    const quotation = await screen.findByRole("textbox", { name: "Quotation" });
+    // The new item is first, and its first field has focus.
+    await waitFor(() => expect(document.activeElement).toBe(quotation));
+    const titles = () => [...document.querySelectorAll('[data-path="sections"] .item-title strong')].map((n) => n.textContent);
+    expect(titles()).toEqual(["Quote", "Hero"]);
+
+    // The pointer's insert point above Hero: out of the tab order and the accessibility tree, a menu of the types.
+    const hero = document.querySelector<HTMLElement>('[data-item-path="sections[k:a1]"]')!;
+    const point = hero.querySelector<HTMLButtonElement>("[data-insert-point]")!;
+    expect(point.tabIndex).toBe(-1);
+    expect(point.closest("[aria-hidden='true']")).toBeTruthy();
+    fireEvent.click(point);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Hero" }));
+
+    fireEvent.blur(quotation);
+    type Op = { op: string; before?: string; after?: string; value?: { key: string; type: string } };
+    const allOps = () => updates(fake).flatMap((c) => (c.body as { ops?: Op[] }).ops ?? []);
+    await waitFor(() => expect(allOps().filter((o) => o.op === "insert")).toHaveLength(2));
+    const [first, second] = allOps().filter((o) => o.op === "insert");
+    expect(first).toMatchObject({ op: "insert", path: "sections", before: "a1", value: { type: "quote" } });
+    expect(first).not.toHaveProperty("after");
+    expect(second).toMatchObject({ op: "insert", path: "sections", before: "a1", value: { type: "hero" } });
+  });
+
   it("collapses an item from its header", async () => {
     const fake = host();
     await open(fake);

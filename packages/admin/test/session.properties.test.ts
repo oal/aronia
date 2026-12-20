@@ -941,7 +941,8 @@ async function run(commands: readonly Command[]): Promise<void> {
         const value: JsonObject =
           list === "sections" ? { key, type: cmd.anchor % 2 === 0 ? "hero" : "quote", fields: cmd.anchor % 2 === 0 ? { headline: cmd.value } : { text: cmd.value } } : { key, fields: { text: cmd.value } };
         changeIn(`${list}[k:${key}]`);
-        operate({ op: "insert", path: list, value, ...(anchor ? { after: anchor } : {}) });
+        // Added at the end, after an item or (the item's menu, an insert point) before one.
+        operate({ op: "insert", path: list, value, ...(anchor ? (cmd.anchor % 3 === 2 ? { before: anchor } : { after: anchor }) : {}) });
         const field = list === "sections" ? (cmd.anchor % 2 === 0 ? "headline" : "text") : "text";
         typed.set(`${list}[k:${key}].${field}`, { value: cmd.value, saved: false });
         break;

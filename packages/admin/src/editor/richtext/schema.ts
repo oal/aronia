@@ -313,7 +313,8 @@ export interface SchemaOptions {
   allowed: Allowed;
   /** Draws a component's form (the React node view); none in tests that only read and write documents. */
   componentView?: NodeViewRenderer | null;
-  placeholder?: string;
+  /** The empty paragraph's hint: a text, or a function read when it is drawn (the field's placeholder may change). */
+  placeholder?: string | (() => string);
   /** More extensions (the paste handling and shortcuts the field editor adds). */
   extra?: readonly AnyExtension[];
 }
@@ -333,7 +334,7 @@ export function richTextExtensions({ allowed, componentView = null, placeholder,
     Dropcursor.configure({ class: "rt-dropcursor", color: false, width: 2 }),
     Gapcursor,
   ];
-  if (placeholder) out.push(Placeholder.configure({ placeholder, showOnlyCurrent: true }));
+  if (placeholder) out.push(Placeholder.configure({ placeholder: typeof placeholder === "string" ? placeholder : () => placeholder(), showOnlyCurrent: true }));
   if (n.has("heading")) out.push(AroniaHeading.configure({ levels: [1, 2, 3, 4, 5, 6] }));
   if (n.has("bulletList") || n.has("orderedList")) out.push(ListItem, ListKeymap);
   if (n.has("bulletList")) out.push(BulletList);

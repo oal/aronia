@@ -7,7 +7,7 @@ import { Button } from "../components/ui.js";
 import { Icon } from "../components/icons.js";
 import { useI18n, type I18n } from "../i18n/i18n.js";
 import { canonical, isObject, isRichText } from "../model/diff.js";
-import { emptyValue, fieldDescription, fieldLabel, groupLabel, sections, type FieldDef, type FieldOwner } from "../model/form.js";
+import { emptyValue, fieldDescription, fieldLabel, fieldPlaceholder, groupLabel, sections, type FieldDef, type FieldOwner } from "../model/form.js";
 import { fieldVisibilityLabel } from "../model/visibility.js";
 import type { Held } from "../model/patch.js";
 import { useForm } from "./context.js";
@@ -15,6 +15,7 @@ import { JsonReadOnly, ValuePreview } from "./fields.js";
 import { actorName } from "../model/review.js";
 import { MarkerBox } from "./markers.js";
 import { builtInLabel } from "../components/fieldLabels.js";
+import type { Appearance } from "./registry.js";
 
 /** Kinds whose fields show on their own rows (translation mode shows the other locale beside those, not the whole). */
 const CONTAINERS = new Set(["component", "components", "object", "objects"]);
@@ -43,14 +44,22 @@ export function hintsFor(field: FieldDef, i18n: Pick<I18n, "t" | "number">): str
   return out;
 }
 
-/** One field: its label, hints, editor, problems and any conflict. */
-export function FieldRow({ field, owner, path, depth = 0 }: { field: FieldDef; owner: FieldOwner; path: string; depth?: number }) {
+/**
+ * One field: its label, hints, editor, problems and any conflict. Write mode lays the same row out by its `appearance`
+ * (docs/spec/13-admin.md#write-mode): the label kept for assistive technology only on the title, the subtitle and a place
+ * written in the flow before the first long one (`quiet`), the hints made quiet; everything else is the form's row.
+ */
+export function FieldRow({ field, owner, path, depth = 0, appearance, quiet = false }: { field: FieldDef; owner: FieldOwner; path: string; depth?: number; appearance?: Appearance; quiet?: boolean }) {
   const i18n = useI18n();
   const { t } = i18n;
   const ctx = useForm();
   const registered = ctx.registry.find(field);
   const label = fieldLabel(ctx.model, owner, field, builtInLabel(t));
   const description = fieldDescription(ctx.model, owner, field);
+  const placeholder = fieldPlaceholder(ctx.model, owner, field);
+  // The title and the subtitle carry no visible label, description or hints (their size says what they are); the
+  // head's badges (changed, shared, visibility, why it's read-only) stay in sight.
+  const unlabelled = quiet || appearance === "title" || appearance === "lede";
   const value = ctx.valueAt(path) ?? emptyValue(field);
   const isTop = depth === 0 && path === field.key;
   const readOnly =
@@ -106,6 +115,8 @@ export function FieldRow({ field, owner, path, depth = 0 }: { field: FieldDef; o
       id={id}
       describedBy={describedBy}
       label={label}
+      placeholder={placeholder}
+      {...(appearance ? { appearance } : {})}
       readOnly={readOnly}
       invalid={warnings.length > 0 || held.length > 0}
       onChange={(next: JsonValue) => {
@@ -120,22 +131,23 @@ export function FieldRow({ field, owner, path, depth = 0 }: { field: FieldDef; o
   );
   return (
     <div
-      className={`form-field${warnings.length > 0 || held.length > 0 ? " form-field-invalid" : ""}${conflict ? " form-field-conflict" : ""}`}
+      className={`form-field${warnings.length > 0 || held.length > 0 ? " form-field-invalid" : ""}${conflict ? " form-field-conflict" : ""}${appearance ? ` form-field-${appearance}` : ""}${unlabelled ? " form-field-unlabelled" : ""}`}
       data-path={path}
+      data-appearance={appearance}
       data-kind={field.kind}
       data-on-page={ctx.onPage === path ? "" : undefined}
     >
       <div className="form-field-head">
         {group ? (
-          <span className="field-label" id={labelId}>
+          <span className={`field-label${unlabelled ? " visually-hidden" : ""}`} id={labelId}>
             {label}
           </span>
         ) : (
-          <label className="field-label" id={labelId} htmlFor={id}>
+          <label className={`field-label${unlabelled ? " visually-hidden" : ""}`} id={labelId} htmlFor={id}>
             {label}
           </label>
         )}
-        {required ? <RequiredMark /> : null}
+        {required && !unlabelled ? <RequiredMark /> : null}
         {reqId ? (
           <span className="visually-hidden" id={reqId}>
             {t("form.required")}
@@ -175,7 +187,7 @@ export function FieldRow({ field, owner, path, depth = 0 }: { field: FieldDef; o
         </p>
       ) : null}
       {description ? (
-        <p className="field-description" id={descId ?? undefined}>
+        <p className={`field-description${unlabelled ? " visually-hidden" : ""}`} id={descId ?? undefined}>
           {description}
         </p>
       ) : null}
@@ -198,7 +210,7 @@ export function FieldRow({ field, owner, path, depth = 0 }: { field: FieldDef; o
         editor
       )}
       {hints.length > 0 ? (
-        <p className="field-hint" id={hintId ?? undefined}>
+        <p className={`field-hint${unlabelled ? " visually-hidden" : ""}`} id={hintId ?? undefined}>
           {hints.join(" · ")}
         </p>
       ) : null}

@@ -30,6 +30,8 @@ export interface FieldDef {
   /** The [Display] name, before translations (null for none). */
   label: string | null;
   description: string | null;
+  /** The hint an empty field shows (`[Display(Placeholder)]`), before translations; null for none. */
+  placeholder?: string | null;
   group: string | null;
   order: number | null;
   /** Declaration order within its type or object. */
@@ -82,6 +84,8 @@ export interface TypeDef {
   sites?: readonly string[] | null;
   /** The built-in redirect type (the manifest's `redirects`): its entries belong to a site. */
   redirects?: boolean;
+  /** The editor opens it in write mode (`[WriteMode]`, docs/spec/13-admin.md#write-mode). */
+  writeMode?: boolean;
   fields: readonly FieldDef[];
 }
 
@@ -161,6 +165,7 @@ export function readField(f: JsonObject, index: number, computed = false): Field
     builtIn: f["builtIn"] === true,
     label: str(f["label"]),
     description: str(f["description"]),
+    placeholder: str(f["placeholder"]),
     group: str(f["group"]),
     order: num(f["order"]) ?? null,
     index,
@@ -221,6 +226,7 @@ export function readForm(manifest: JsonValue | undefined, language: string): For
       visibility: Array.isArray(t["visibility"]) && t["visibility"].length > 0 ? strings(t["visibility"]) : null,
       sites: Array.isArray(t["allowedSites"]) ? strings(t["allowedSites"]) : null,
       redirects: t["redirects"] === true,
+      writeMode: t["writeMode"] === true,
       fields: [...fields, ...computed],
     });
   }
@@ -296,6 +302,15 @@ export function fieldDescription(model: FormModel, owner: FieldOwner, field: Fie
     if (text) return text;
   }
   return field.description;
+}
+
+/** A field's placeholder, the hint it shows while empty: the manifest's translation, else its [Display] placeholder, else none. */
+export function fieldPlaceholder(model: FormModel, owner: FieldOwner, field: FieldDef): string | null {
+  for (const key of translationKeys(owner, field.key)) {
+    const text = model.labels[`${key}:placeholder`];
+    if (text) return text;
+  }
+  return field.placeholder ?? null;
 }
 
 /** A type's label in the UI language. */

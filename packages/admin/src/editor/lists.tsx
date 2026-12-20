@@ -1,10 +1,11 @@
 // Nested forms (docs/spec/13-admin.md#field-editors): a component list (add from the allowed types, reorder, collapse,
 // remove), a list of plain objects, one object, and one component. Items are written by key (`sections[k:7Hq2]`): an
 // added item is an `insert` op with a key the form makes, a move a `move` op, a removal a `remove` op, and a value
-// inside an item a set at its path, so two people editing different items of one list don't collide.
+// inside an item a set at its path, so two people editing different items of one list don't collide. An item goes in
+// anywhere: before or after any other one, from the item's menu or an insert point between two items.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
-import { Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
+import { Menu, MenuItem, MenuTrigger, Popover, SubmenuTrigger, type Key } from "react-aria-components";
 import { Icon } from "../components/icons.js";
 import { Button } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -24,6 +25,15 @@ export function newItemKey(): string {
   const bytes = new Uint8Array(8);
   crypto.getRandomValues(bytes);
   return [...bytes].map((b) => KEY_CHARS[b % KEY_CHARS.length]).join("");
+}
+
+/** Where an inserted item goes: after an item, before one, or (neither) at the end. */
+export type Anchor = { after: string } | { before: string } | Record<string, never>;
+
+/** What an inserted item can be: a component list's allowed types, or (null) a plain object list's one shape. */
+export interface ItemKind {
+  id: string;
+  label: string;
 }
 
 interface Item {
@@ -72,6 +82,8 @@ function ItemCard({
   onToggle,
   onMove,
   onRemove,
+  kinds,
+  onInsert,
   children,
 }: {
   id: string;
@@ -86,6 +98,9 @@ function ItemCard({
   onToggle: () => void;
   onMove: (to: number, button: "up" | "down") => void;
   onRemove: () => void;
+  /** What can be inserted beside this item (null: one kind, inserted at once). */
+  kinds: readonly ItemKind[] | null;
+  onInsert: (where: "before" | "after", kind: string | null) => void;
   children: ReactNode;
 }) {
   const { t } = useI18n();
@@ -93,6 +108,7 @@ function ItemCard({
   const bodyId = `${id}-body`;
   return (
     <li className="item-card" data-item={id} data-item-path={path}>
+      {readOnly ? null : <InsertPoint kinds={kinds} label={t("editor.list.addAbove", { name })} onInsert={(kind) => onInsert("before", kind)} />}
       <div className="item-head">
         <button type="button" className="item-toggle" aria-expanded={open} aria-controls={bodyId} onClick={onToggle} aria-label={open ? t("editor.item.collapse", { name }) : t("editor.item.expand", { name })}>
           <Icon name={open ? "chevronDown" : "chevronRight"} />
@@ -115,6 +131,7 @@ function ItemCard({
             <Button size="sm" variant="quiet" aria-label={t("editor.list.remove", { name })} onPress={onRemove}>
               <Icon name="trash" />
             </Button>
+            <ItemMenu name={name} kinds={kinds} onInsert={onInsert} />
           </span>
         )}
       </div>
@@ -122,6 +139,93 @@ function ItemCard({
         {children}
       </div>
     </li>
+  );
+}
+
+/** An item's menu: add another one above or below it (by type, for a component list of several). */
+function ItemMenu({ name, kinds, onInsert }: { name: string; kinds: readonly ItemKind[] | null; onInsert: (where: "before" | "after", kind: string | null) => void }) {
+  const { t } = useI18n();
+  const label = t("editor.list.itemMenu", { name });
+  const many = kinds !== null && kinds.length > 1;
+  const one = kinds && kinds.length === 1 ? kinds[0]!.id : null;
+  return (
+    <MenuTrigger>
+      <Button size="sm" variant="quiet" aria-label={label} {...{ "data-item-menu": "" }}>
+        <Icon name="more" />
+      </Button>
+      <Popover className="popover" placement="bottom end" offset={6}>
+        <Menu className="menu" aria-label={label} {...(many ? {} : { onAction: (key: Key) => onInsert(key === "before" ? "before" : "after", one) })}>
+          {(["before", "after"] as const).map((where) => {
+            const text = where === "before" ? t("editor.list.addBefore") : t("editor.list.addAfter");
+            return many ? (
+              <SubmenuTrigger key={where}>
+                <MenuItem id={where} className="menu-item" textValue={text}>
+                  {text}
+                  <Icon name="chevronRight" />
+                </MenuItem>
+                <Popover className="popover" offset={-2}>
+                  <Menu className="menu" aria-label={text} onAction={(key) => onInsert(where, String(key))}>
+                    {kinds.map((k) => (
+                      <MenuItem key={k.id} id={k.id} className="menu-item" textValue={k.label}>
+                        {k.label}
+                      </MenuItem>
+                    ))}
+                  </Menu>
+                </Popover>
+              </SubmenuTrigger>
+            ) : (
+              <MenuItem key={where} id={where} className="menu-item" textValue={text}>
+                {text}
+              </MenuItem>
+            );
+          })}
+        </Menu>
+      </Popover>
+    </MenuTrigger>
+  );
+}
+
+/**
+ * The line above an item that a pointer adds one at. Keyboard and screen reader users have the same in the item's menu,
+ * so it stays out of the tab order and the accessibility tree; with several types it opens a menu of them.
+ */
+function InsertPoint({ kinds, label, onInsert }: { kinds: readonly ItemKind[] | null; label: string; onInsert: (kind: string | null) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLButtonElement>(null);
+  const many = kinds !== null && kinds.length > 1;
+  return (
+    <div className="item-insert" aria-hidden="true">
+      <button
+        type="button"
+        tabIndex={-1}
+        ref={ref}
+        className="item-insert-button"
+        title={label}
+        data-insert-point=""
+        onClick={() => (many ? setOpen(true) : onInsert(kinds?.[0]?.id ?? null))}
+      >
+        <Icon name="plus" />
+      </button>
+      {many ? (
+        <Popover className="popover" triggerRef={ref} isOpen={open} onOpenChange={setOpen} placement="bottom" offset={4}>
+          <Menu
+            className="menu"
+            aria-label={label}
+            autoFocus="first"
+            onAction={(key) => {
+              setOpen(false);
+              onInsert(String(key));
+            }}
+          >
+            {kinds.map((k) => (
+              <MenuItem key={k.id} id={k.id} className="menu-item" textValue={k.label}>
+                {k.label}
+              </MenuItem>
+            ))}
+          </Menu>
+        </Popover>
+      ) : null}
+    </div>
   );
 }
 
@@ -159,6 +263,8 @@ function KeyedList({
   ownerOf,
   addControl,
   emptyText,
+  kinds,
+  insert,
 }: {
   p: FieldEditorProps;
   items: Item[];
@@ -167,6 +273,9 @@ function KeyedList({
   ownerOf: (item: Item) => FieldOwner;
   addControl: ReactNode;
   emptyText: string;
+  kinds: readonly ItemKind[] | null;
+  /** Inserts a new item of a kind (null: the one kind) at an anchor. */
+  insert: (kind: string | null, anchor: Anchor) => void;
 }) {
   const { t } = useI18n();
   const ctx = useForm();
@@ -240,6 +349,8 @@ function KeyedList({
                   })
                 }
                 onMove={(to, button) => move(i, to, button)}
+                kinds={kinds}
+                onInsert={(where, kind) => insert(kind, where === "before" ? { before: item.key } : { after: item.key })}
                 onRemove={() => {
                   // Focus goes to the next item (or the one before, or Add), not to the page.
                   const next = items[i + 1] ?? items[i - 1];
@@ -259,6 +370,14 @@ function KeyedList({
   );
 }
 
+/** After an insert: focus on the new item's first control, once it is drawn. */
+function focusNewItem(listId: string, key: string) {
+  requestAnimationFrame(() => {
+    const first = document.querySelector<HTMLElement>(`[data-item="${CSS.escape(`${listId}-${key}`)}"] .item-body :is(input, textarea, select, button, [contenteditable="true"])`);
+    first?.focus();
+  });
+}
+
 /** A new item's fields: each field's default (or empty for its kind), leaving out what has neither. */
 export function defaultsOf(fields: readonly FieldDef[]): JsonObject {
   const out: JsonObject = {};
@@ -276,16 +395,16 @@ export function ComponentsEditor(p: FieldEditorProps) {
   const ctx = useForm();
   const items = itemsOf(p.value);
   const allowed = p.field.components.length > 0 ? p.field.components : [...ctx.model.types.values()].filter((ty) => ty.kind === "component").map((ty) => ty.key);
-  const add = (type: string) => {
+  const insert = (type: string, anchor: Anchor) => {
     const def = ctx.model.types.get(type);
     const key = newItemKey();
-    const last = items[items.length - 1];
-    ctx.op({ op: "insert", path: p.path, value: { key, type, fields: defaultsOf(def?.fields ?? []) }, ...(last ? { after: last.key } : {}) });
+    ctx.op({ op: "insert", path: p.path, value: { key, type, fields: defaultsOf(def?.fields ?? []) }, ...anchor });
     ctx.announce(t("editor.components.added", { type: typeLabel(ctx.model, type) }));
-    requestAnimationFrame(() => {
-      const first = document.querySelector<HTMLElement>(`[data-item="${CSS.escape(`${p.id}-${key}`)}"] .item-body :is(input, textarea, select, button)`);
-      first?.focus();
-    });
+    focusNewItem(p.id, key);
+  };
+  const add = (type: string) => {
+    const last = items[items.length - 1];
+    insert(type, last ? { after: last.key } : {});
   };
   const addControl =
     allowed.length === 1 ? (
@@ -320,6 +439,8 @@ export function ComponentsEditor(p: FieldEditorProps) {
       fieldsOf={(item) => (item.type ? (ctx.model.types.get(item.type)?.fields ?? []) : [])}
       ownerOf={(item) => ({ type: item.type ?? "" })}
       addControl={addControl}
+      kinds={allowed.map((type) => ({ id: type, label: typeLabel(ctx.model, type) }))}
+      insert={(type, anchor) => insert(type ?? allowed[0]!, anchor)}
     />
   );
 }
@@ -331,6 +452,12 @@ export function ObjectsEditor(p: FieldEditorProps) {
   const items = itemsOf(p.value);
   const fields = ctx.model.objects.get(p.field.object ?? "")?.fields ?? [];
   const owner = objectOwner(p.owner, p.field);
+  const insert = (anchor: Anchor) => {
+    const key = newItemKey();
+    ctx.op({ op: "insert", path: p.path, value: { key, fields: defaultsOf(fields) }, ...anchor });
+    ctx.announce(t("editor.objects.added"));
+    focusNewItem(p.id, key);
+  };
   return (
     <KeyedList
       p={p}
@@ -342,15 +469,15 @@ export function ObjectsEditor(p: FieldEditorProps) {
       }}
       fieldsOf={() => fields}
       ownerOf={() => owner}
+      kinds={null}
+      insert={(_, anchor) => insert(anchor)}
       addControl={
         <Button
           size="sm"
           icon="plus"
           onPress={() => {
-            const key = newItemKey();
             const last = items[items.length - 1];
-            ctx.op({ op: "insert", path: p.path, value: { key, fields: defaultsOf(fields) }, ...(last ? { after: last.key } : {}) });
-            ctx.announce(t("editor.objects.added"));
+            insert(last ? { after: last.key } : {});
           }}
         >
           {t("editor.objects.add")}
