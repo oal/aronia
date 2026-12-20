@@ -54,12 +54,7 @@ internal static class DocumentCutSql
     private static string Cut(string doc, string keys) => $$"""
         CASE WHEN json_type({{doc}}, '$.fields') = 'object' THEN
             json_set({{doc}}, '$.fields', json(coalesce((
-                SELECT json_group_object(f.key, CASE f.type
-                    WHEN 'true' THEN json('true')
-                    WHEN 'false' THEN json('false')
-                    WHEN 'array' THEN json(f.value)
-                    WHEN 'object' THEN json(f.value)
-                    ELSE f.value END)
+                SELECT json_group_object(f.key, json({{doc}} -> ('$.fields.' || json_quote(f.key))))
                 FROM json_each({{doc}}, '$.fields') f
                 WHERE f.key IN (SELECT value FROM json_each({{keys}}))), '{}')))
         ELSE {{doc}} END

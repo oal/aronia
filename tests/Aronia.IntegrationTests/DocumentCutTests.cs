@@ -363,6 +363,38 @@ public sealed class DocumentCutTests
     }
 
     [Fact]
+    public async Task Double_fields_are_kept_exactly_by_the_storage_cut()
+    {
+        await using var host = await Hosts.StartAsync();
+        var expected = new[] { ("pi", 3.141592653589793), ("sum", 0.30000000000000004) };
+        var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var ids = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (slug, value) in expected)
+        {
+            ids[slug] = await Entries.CreateAndPublishAsync(host, Entries.LandingPage(slug, slug, site: "main", parent: root,
+                extra: new JsonObject { ["rating"] = JsonValue.Create(value) }));
+        }
+        var engine = host.Services.GetRequiredService<QueryEngine>();
+        var cut = Cut(engine, "rating", "landingPage");
+        var store = QueryStore(host);
+        var hits = await store.QueryDocumentsAsync(new DocumentQuery(ReadSource.Published, "main", ["en"], ["landingPage"], null, [], null, 50)
+        {
+            SiteScopedOnly = true, Fields = cut,
+        }, Ct);
+        foreach (var (slug, value) in expected)
+        {
+            var hit = hits.Items.Single(h => h.EntryId == Guid.Parse(ids[slug]));
+            var rating = Document(hit.DocumentJson)["fields"]!.AsObject()["rating"]!;
+            Assert.Equal(JsonValue.Create(value)!.ToJsonString(), rating.ToJsonString());
+            Assert.Equal(value, rating.GetValue<double>());
+
+            // The REST selection returns the same exact value as the stored document.
+            var rest = (await host.Query.GetJson($"entries/{ids[slug]}?site=main&select=rating")).Expect(HttpStatusCode.OK);
+            Assert.Equal(JsonValue.Create(value)!.ToJsonString(), rest.Json["fields"]!["rating"]!.ToJsonString());
+        }
+    }
+
+    [Fact]
     public async Task Singleton_and_webhook_document_reads_are_cut_and_keep_their_shape()
     {
         await using var host = await Hosts.StartAsync();
