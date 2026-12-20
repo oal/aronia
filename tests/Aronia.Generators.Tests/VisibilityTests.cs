@@ -86,6 +86,22 @@ public sealed class VisibilityTests
     }
 
     [Fact]
+    public void Computed_values_are_public_and_refuse_visibility()
+    {
+        var run = Run("""
+            [assembly: VisibilityGroup("members")]
+            [Entry("note")]
+            public sealed partial record Note : IEntry
+            {
+                [Title] public required string Title { get; init; }
+                [Computed, Visibility("members")] public string? TitleUpper => Title.ToUpperInvariant();
+            }
+            """);
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0036");
+        Assert.Contains("computed value is a public stored field", diagnostic.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Writes_a_fields_visibility_into_the_manifest()
     {
         var run = Run("""

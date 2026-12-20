@@ -914,7 +914,10 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   `where` or `sort` on it is refused (`usage`/`fieldHidden`; the schema is public anyway, and matching nothing would
   hide a front end's bug). Fields with a visibility are never indexed for search (full text or vector), so a search
   can't find a public entry by a hidden value. The strictest form, no reader on the Query API, is
-  `[Visibility(Visibility.Nobody)]`: the field exists for authoring only.
+  `[Visibility(Visibility.Nobody)]`: the field exists for authoring only. A computed value is a stored field of its
+  own, public by default and not automatically restricted by the visibility of fields it derives from: `[Visibility]`
+  is refused on a computed property (derive it only from fields the intended readers may see, or narrow the entry's
+  visibility).
 - **A required reference's target must be readable by everyone who can read the referrer.** Publishing refuses a
   required reference from an entry to one with a narrower effective visibility (`validation`/`referenceRestricted`), as it
   refuses one to an entry that isn't live ([03](03-content-model.md#references)). A type's new minimum in a schema plan

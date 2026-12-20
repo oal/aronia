@@ -158,13 +158,19 @@ public sealed class Selection
 /// <param name="Presets">For an asset field: the image presets requested (<c>hero:card:wide</c>).</param>
 public sealed record FieldSelection(Selection? Expand, Selection? Nested, IReadOnlyList<string> Presets)
 {
+    /// <summary>A field read only as a computed value's input for a typed read's model, not part of its returned document.</summary>
+    internal bool ComputedInput { get; init; }
+
     /// <summary>Both selections of one field as one.</summary>
     public static FieldSelection Merge(FieldSelection a, FieldSelection b)
     {
         ArgumentNullException.ThrowIfNull(a);
         ArgumentNullException.ThrowIfNull(b);
         static Selection? Both(Selection? x, Selection? y) => x is null ? y : y is null ? x : Selection.Merge(x, y);
-        return new FieldSelection(Both(a.Expand, b.Expand), Both(a.Nested, b.Nested), [.. a.Presets.Union(b.Presets, StringComparer.Ordinal)]);
+        return new FieldSelection(Both(a.Expand, b.Expand), Both(a.Nested, b.Nested), [.. a.Presets.Union(b.Presets, StringComparer.Ordinal)])
+        {
+            ComputedInput = a.ComputedInput && b.ComputedInput,
+        };
     }
 
     public override string ToString() =>
@@ -345,8 +351,11 @@ public static class SelectParser
         var fields = new Dictionary<string, FieldSelection>(StringComparer.Ordinal);
         foreach (var (name, field) in selection.Fields)
         {
-            var schemaField = set.FindField(name) ?? (set as ContentTypeSchema)?.FindByAlias(name)
-                ?? throw Error(path, $"{Describe(path)} has no field '{name}'", set.Fields.Select(f => f.Key));
+            var schemaField = set.FindField(name)
+                ?? (set as ContentTypeSchema)?.FindByAlias(name)
+                ?? (set as ContentTypeSchema)?.Computed.FirstOrDefault(c => c.Key == name)
+                ?? throw Error(path, $"{Describe(path)} has no field '{name}'",
+                    set.Fields.Select(f => f.Key).Concat((set as ContentTypeSchema)?.Computed.Select(c => c.Key) ?? []).Distinct());
             fields[name] = CheckField(field, context, schemaField, Join(path, name), depth);
         }
         return new Selection(selection.IncludesAll, selection.Sys, fields, new Dictionary<string, Selection>(StringComparer.Ordinal));
@@ -435,13 +444,16 @@ public static class SelectParser
         var fields = new Dictionary<string, FieldSelection>(StringComparer.Ordinal);
         foreach (var (name, field) in selection.Fields)
         {
-            var owner = targets.FirstOrDefault(t => t.FindByAlias(name) is not null)
+            var owner = targets.FirstOrDefault(t => Selectable(t, name) is not null)
                 ?? throw Error(path, $"{(targets.Count == 1 ? $"'{targets[0].Key}'" : "none of " + string.Join(", ", targets.Select(t => $"'{t.Key}'")))} has a field '{name}'",
-                    targets.SelectMany(t => t.Fields.Select(f => f.Key)).Distinct());
-            fields[name] = CheckField(field, context, owner.FindByAlias(name)!, Join(path, name), depth);
+                    targets.SelectMany(t => t.Fields.Select(f => f.Key).Concat(t.Computed.Select(c => c.Key))).Distinct());
+            fields[name] = CheckField(field, context, Selectable(owner, name)!, Join(path, name), depth);
         }
         return new Selection(selection.IncludesAll, selection.Sys, fields, checkedFragments);
     }
+
+    private static FieldSchema? Selectable(ContentTypeSchema type, string name) =>
+        type.FindByAlias(name) ?? type.Computed.FirstOrDefault(c => c.Key == name);
 
     private static string Join(string path, string name) => path.Length == 0 ? name : path + "." + name;
 

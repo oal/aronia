@@ -1,3 +1,6 @@
+using System.Buffers;
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Schema;
@@ -59,10 +62,156 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     public async ValueTask<IReadOnlyList<JsonObject>> ShapeAsync(IReadOnlyList<ShapeRequest> requests)
     {
         // A selection per entry type (a listing, tree or search over several types) is picked by each entry's type.
-        var nodes = requests.Select(r => new Node(r.Hit, Schema.FindType(r.Hit.Type), JsonNode.Parse(r.Hit.DocumentJson)!.AsObject(), r.Selection.ForEntryType(r.Hit.Type), r.RequestedLocale)).ToList();
+        var nodes = requests.Select(r =>
+        {
+            var type = Schema.FindType(r.Hit.Type);
+            var selection = r.Selection.ForEntryType(r.Hit.Type);
+            return new Node(r.Hit, type, ParseDocument(r.Hit.DocumentJson, type, selection), selection, r.RequestedLocale);
+        }).ToList();
         await ShapeLevelAsync(nodes, 0).ConfigureAwait(false);
         return [.. nodes.Select(n => n.Document)];
     }
+
+    /// <summary>
+    /// Parses a stored document, dropping unselected fields before they become nodes (docs/spec/06-api.md#select): a
+    /// selection that names fields keeps only their stored keys (<see cref="FieldSchema.ReadKeys"/>) and computed values.
+    /// The document's other keys (<c>sys</c>, <c>id</c>, <c>type</c>, <c>locale</c>) stay whole. Null keys means every field.
+    /// </summary>
+    private JsonObject ParseDocument(string json, ContentTypeSchema? type, Selection selection)
+    {
+        var kept = KeptKeys(type, selection);
+        if (kept is null)
+        {
+            return JsonNode.Parse(json)!.AsObject();
+        }
+        var max = Encoding.UTF8.GetMaxByteCount(json.Length);
+        var buffer = ArrayPool<byte>.Shared.Rent(max);
+        try
+        {
+            var length = Encoding.UTF8.GetBytes(json, buffer);
+            var reader = new Utf8JsonReader(buffer.AsSpan(0, length), default);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            {
+                return JsonNode.Parse(json)!.AsObject();
+            }
+            var document = new JsonObject();
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndObject)
+                {
+                    break;
+                }
+                if (reader.TokenType != JsonTokenType.PropertyName)
+                {
+                    throw new JsonException("The stored document isn't a JSON object.");
+                }
+                var name = reader.GetString()!;
+                if (!reader.Read())
+                {
+                    throw new JsonException("The stored document isn't a JSON object.");
+                }
+                if (name == "fields" && reader.TokenType == JsonTokenType.StartObject)
+                {
+                    document[name] = ParseKeptFields(ref reader, kept);
+                }
+                else
+                {
+                    document[name] = JsonNode.Parse(ref reader);
+                }
+            }
+            return document;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private static JsonObject ParseKeptFields(ref Utf8JsonReader reader, HashSet<string> kept)
+    {
+        var fields = new JsonObject();
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.EndObject)
+            {
+                break;
+            }
+            if (reader.TokenType != JsonTokenType.PropertyName)
+            {
+                throw new JsonException("The stored document's fields aren't a JSON object.");
+            }
+            var key = reader.GetString()!;
+            if (!reader.Read())
+            {
+                throw new JsonException("The stored document's fields aren't a JSON object.");
+            }
+            if (kept.Contains(key))
+            {
+                fields[key] = JsonNode.Parse(ref reader);
+            }
+            else
+            {
+                reader.Skip();
+            }
+        }
+        return fields;
+    }
+
+    /// <summary>
+    /// The stored field keys a selection returns from an entry of <paramref name="type"/>: every selected field's
+    /// <see cref="FieldSchema.ReadKeys"/> (aliases, earlier and newer keys included) and the type's computed values;
+    /// null when it returns every field (or has no known type, which returns no fields). A field whose visibility doesn't
+    /// admit the reader is never read either. Computed fields are kept so <see cref="ComputedValues.Keep"/> and a
+    /// projection can copy them; a new computed property added by code before a schema plan applies may ask for the
+    /// type's visible fields as computed inputs until its stored value exists.
+    /// </summary>
+    private HashSet<string>? KeptKeys(ContentTypeSchema? type, Selection selection)
+    {
+        if (selection.IncludesAll)
+        {
+            return null;
+        }
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        if (type is null)
+        {
+            // A type only the applied model has: HideFields leaves every field out below, as before the early cut.
+            return keys;
+        }
+        foreach (var computed in type.Computed)
+        {
+            keys.Add(computed.Key);
+        }
+        foreach (var name in selection.Fields.Keys)
+        {
+            var field = type.FindField(name) ?? type.Fields.FirstOrDefault(f => f.EarlierKeys.Contains(name) || f.NewerKeys.Contains(name));
+            if (field is not null && (field.Visibility is null || field.Admits(scope.Reader)))
+            {
+                // A hidden field is never read, even as a pending computed property's fallback input.
+                keys.UnionWith(field.ReadKeys);
+            }
+        }
+        return keys;
+    }
+
+    private static bool Selected(Selection selection, FieldSchema field) =>
+        selection.IncludesAll
+        || selection.Fields.Any(p => !p.Value.ComputedInput && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)));
+
+    /// <summary>Whether a selection returns a field's value (a computed input is not returned).</summary>
+    private static bool Returned(Selection? selection, FieldSchema field) =>
+        selection is null
+        || selection.IncludesAll
+        || selection.Fields.Any(p => !p.Value.ComputedInput && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)));
+
+    /// <summary>
+    /// Whether a selection reads a visible field only as a computed value's input: it isn't returned under <c>*</c>
+    /// (a field an include returns whole still stays in the document, and a hidden field is never read at all).
+    /// </summary>
+    private bool ComputedInputOnly(Selection? selection, FieldSchema field) =>
+        selection is not null
+        && !selection.IncludesAll
+        && selection.Fields.Any(p => p.Value.ComputedInput && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)))
+        && (field.Visibility is null || field.Admits(scope.Reader));
 
     private async ValueTask ShapeLevelAsync(List<Node> nodes, int depth)
     {
@@ -100,17 +249,29 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         foreach (var node in nodes)
         {
             // After fallback, so a hidden field never takes another locale's value either.
-            HideFields(node.Type, node.Fields);
+            HideFields(node.Type, node.Fields, node.Selection);
         }
 
-        // Project the top level first, so only selected fields' references are loaded.
+        // Project the top level first, so only selected fields' references are loaded. A selection by an earlier key
+        // of a renamed field keeps its current key here; the alias is copied back later.
         foreach (var node in nodes)
         {
             if (!node.Selection.IncludesAll)
             {
+                var selected = new HashSet<string>(node.Selection.Fields.Keys, StringComparer.Ordinal);
+                if (node.Type is { } type)
+                {
+                    foreach (var name in node.Selection.Fields.Keys)
+                    {
+                        if (type.FindByAlias(name) is { } aliased)
+                        {
+                            selected.Add(aliased.Key);
+                        }
+                    }
+                }
                 foreach (var key in node.Fields.Select(p => p.Key).ToList())
                 {
-                    if (!node.Selection.Fields.ContainsKey(key))
+                    if (!selected.Contains(key))
                     {
                         node.Fields.Remove(key);
                     }
@@ -147,7 +308,58 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     }
                 }
             }
+            // Computed inputs are expanded for the model too: references respect the target's visibility and keep their
+            // cache tags, but targets that only an input reads don't make the answer restricted. Visible fields an
+            // include returns whole are returned, not treated as inputs.
+            var computedInputs = new List<(Node Node, List<(string Key, JsonNode? Value)> Saved, JsonObject Values)>();
+            foreach (var node in group)
+            {
+                var keys = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var (key, chosen) in node.Selection.Fields)
+                {
+                    if (!chosen.ComputedInput)
+                    {
+                        continue;
+                    }
+                    var field = node.Type!.FindField(key) ?? node.Type.FindByAlias(key)
+                        ?? node.Type.Computed.FirstOrDefault(c => c.Key == key);
+                    if (field is null || ComputedInputOnly(node.Selection, field))
+                    {
+                        keys.Add(key);
+                    }
+                }
+                if (keys.Count == 0)
+                {
+                    continue;
+                }
+                var saved = new List<(string Key, JsonNode? Value)>();
+                var values = new JsonObject();
+                foreach (var key in keys)
+                {
+                    if (node.Fields.TryGetPropertyValue(key, out var value))
+                    {
+                        node.Fields.Remove(key);
+                        saved.Add((key, value));
+                        values[key] = value?.DeepClone();
+                    }
+                }
+                if (saved.Count > 0)
+                {
+                    computedInputs.Add((node, saved, values));
+                }
+            }
             await ExpandAsync([.. group.Select(n => ((IFieldSet)n.Type!, n.Fields))], group.Key.Locale, group.Key.UrlLocale, loaded, expanded, plain).ConfigureAwait(false);
+            if (computedInputs.Count > 0)
+            {
+                await ExpandAsync([.. computedInputs.Select(m => ((IFieldSet)m.Node.Type!, m.Values))], group.Key.Locale, group.Key.UrlLocale, loaded, null, plain, markRestricted: false).ConfigureAwait(false);
+                foreach (var (node, saved, values) in computedInputs)
+                {
+                    foreach (var (key, _) in saved)
+                    {
+                        node.Fields[key] = values[key]?.DeepClone();
+                    }
+                }
+            }
         }
 
         if (scope.View!.IsOlder)
@@ -176,7 +388,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             }
             PublishedReads.AddAliases(node.Type!, node.Fields);
             // A hidden field's earlier keys stay out too.
-            HideFields(node.Type, node.Fields);
+            HideFields(node.Type, node.Fields, node.Selection);
         }
 
         if (pending.Count > 0)
@@ -193,7 +405,8 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 {
                     // An entry of a type only the applied model has stays the stub it is by now.
                     var hit = new DocumentHit(row.Id, row.SiteId, locale, row.Type, row.Visibility, json);
-                    children.Add(new Node(hit, type, JsonNode.Parse(json)!.AsObject(), item.Selection.ForEntryType(row.Type), item.Locale, item.ReadLocale));
+                    var childSelection = item.Selection.ForEntryType(row.Type);
+                    children.Add(new Node(hit, type, ParseDocument(json, type, childSelection), childSelection, item.Locale, item.ReadLocale));
                     slots.Add(item);
                 }
             }
@@ -231,7 +444,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     /// components) are loaded whole, the others as stubs show them.
     /// </summary>
     private async ValueTask ExpandAsync(IReadOnlyList<(IFieldSet Set, JsonObject Values)> targets, string locale, string? urlLocale,
-        Dictionary<(string Locale, Guid Id), ReferencedRow> loaded, HashSet<string>? expanded = null, HashSet<JsonObject>? plain = null)
+        Dictionary<(string Locale, Guid Id), ReferencedRow> loaded, HashSet<string>? expanded = null, HashSet<JsonObject>? plain = null, bool markRestricted = true)
     {
         var chain = Site.FallbackChain(locale);
         await ReferenceExpander.ExpandAllAsync(Schema, targets, async (ids, whole, token) =>
@@ -247,14 +460,15 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     if (target["fields"] is JsonObject targetFields)
                     {
                         // A stub's values (an asset's alt) follow the target's field visibility too.
+                        var restricted = Restricted;
                         HideFields(Schema.FindType(row.Type), targetFields);
+                        if (!markRestricted)
+                        {
+                            Restricted = restricted;
+                        }
                     }
                     known[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)target["sys"]?["title"], row.Url ?? (string?)target["sys"]?["url"], true, target["fields"] as JsonObject,
                         row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale, Whole = row.Whole };
-                    if (row.Visibility != Reader.PublicVisibility)
-                    {
-                        Restricted = true;
-                    }
                     if (row.AnchorRouteId is { } anchor)
                     {
                         // The URL hangs off an anchor: moving the anchor changes it without a publish of the entry.
@@ -268,15 +482,22 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                         // routing purges the entry's tag when it does.
                         _tags.Add($"e:{row.Id}");
                     }
-                    if (row.UrlInReadLocale && row.UrlVisibility is { } urlVisibility && urlVisibility != Reader.PublicVisibility)
-                    {
-                        // The URL serves a document only some readers see (they see it, or it wouldn't be here).
-                        Restricted = true;
-                    }
                     if (Schema.FindType(row.Type) is { IsComponent: true })
                     {
                         // A shared component's fields are part of the response, so its changes must purge it.
                         _tags.Add($"e:{row.Id}");
+                    }
+                    if (markRestricted)
+                    {
+                        if (row.Visibility != Reader.PublicVisibility)
+                        {
+                            Restricted = true;
+                        }
+                        if (row.UrlInReadLocale && row.UrlVisibility is { } urlVisibility && urlVisibility != Reader.PublicVisibility)
+                        {
+                            // The URL serves a document only some readers see (they see it, or it wouldn't be here).
+                            Restricted = true;
+                        }
                     }
                 }
                 else
@@ -332,7 +553,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     /// includes makes it personal (<see cref="Restricted"/>). Of a type this model doesn't know (the applied one is newer)
     /// every field is left out.
     /// </summary>
-    private void HideFields(ContentTypeSchema? type, JsonObject fields)
+    private void HideFields(ContentTypeSchema? type, JsonObject fields, Selection? selection = null)
     {
         if (type is null)
         {
@@ -347,7 +568,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             }
             if (field.Admits(scope.Reader))
             {
-                if (fields.ContainsKey(field.Key))
+                if (fields.ContainsKey(field.Key) && Returned(selection, field))
                 {
                     Restricted = true;
                 }
@@ -528,7 +749,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             return;
         }
         var candidates = nodes.Where(n => n.Type is { HasVariants: true } && Site.Fallbacks(n.Locale).Count > 0 &&
-            n.Type.Variant.Fields.Any(f => !f.Required && IsEmpty(n.Fields[f.Key]))).ToList();
+            n.Type.Variant.Fields.Any(f => Selected(n.Selection, f) && !f.Required && IsEmpty(n.Fields[f.Key]))).ToList();
         if (candidates.Count == 0)
         {
             return;
@@ -539,12 +760,14 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         var byKey = docs.Where(d => scope.Reader.Sees(d.Visibility)).ToDictionary(d => (d.EntryId, d.Locale));
         foreach (var node in candidates)
         {
-            // Each lender's document parsed once, in the chain's order.
+            // Each lender's document parsed once, in the chain's order, cut to the selected fields.
             var lenders = Site.Fallbacks(node.Locale)
-                .Select(l => byKey.TryGetValue((node.Hit.EntryId, l), out var doc) ? (Doc: doc, Fields: node.Type!.Upgrade(JsonNode.Parse(doc.DocumentJson)?["fields"] as JsonObject)) : default)
+                .Select(l => byKey.TryGetValue((node.Hit.EntryId, l), out var doc)
+                    ? (Doc: doc, Fields: node.Type!.Upgrade(ParseDocument(doc.DocumentJson, node.Type, node.Selection)["fields"] as JsonObject))
+                    : default)
                 .Where(l => l.Fields is not null)
                 .ToList();
-            foreach (var field in node.Type!.Variant.Fields.Where(f => !f.Required && IsEmpty(node.Fields[f.Key])))
+            foreach (var field in node.Type!.Variant.Fields.Where(f => Selected(node.Selection, f) && !f.Required && IsEmpty(node.Fields[f.Key])))
             {
                 var lender = lenders.FirstOrDefault(l => !IsEmpty(l.Fields[field.Key]));
                 if (lender.Fields is not null)

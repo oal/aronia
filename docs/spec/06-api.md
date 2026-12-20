@@ -992,7 +992,9 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
   references, batch, GraphQL, typed reads); `where` and `sort` on one are `usage`/`fieldHidden` for such a reader, and
   `select` leaves it out. In the GraphQL schema such a field is nullable. *As built (M20-B)*: omitted from every
   shaped document (search hits, trees, `resolve` and stubs included); a preview reads group fields but never a
-  `Visibility.Nobody` field; an answer carrying such a field is `private`; never in a search index.
+  `Visibility.Nobody` field; an answer carrying such a field is `private`, and so is a listing or count whose
+  `where`, `sort` or `by` uses such a field for a reader it admits (one that only reads public fields with public
+  filters and sorts stays shareable); never in a search index.
 - **Restricted assets' URLs** in answers are signed and expire ([09](09-security.md#visibility-m20)).
 
 ### Endpoints
@@ -1110,6 +1112,24 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   read (`resolve` by path or URL, an entry by id), a field is checked against every type the read may return, as in a
   reference to several types or a listing of several: a field the found entry's type lacks is left out of it, and a
   field no such type has, or a sub-selection none of them accepts, is `badSelect`. A catch-all route can so select `heading,author{name}` whatever page it lands on.
+
+  The shaper cuts fields before parsing and upgrading: when `select` names fields (rather than `*`), only those fields'
+  stored keys (their aliases and earlier or newer keys) and the type's computed values are parsed from storage;
+  unselected fields only receive default nodes internally for the upgrade and are dropped before the response (so the
+  response omits them, exactly as before). What is returned is unchanged. A computed value's
+  key can be selected in REST and in GraphQL (it is an output field of its type) too, and returns its stored value;
+  it is a public stored field like any other, not automatically restricted by the visibility of the fields it derives
+  from (derive computed values only from fields the intended readers may see, or narrow the entry's visibility), so a
+  hidden input doesn't make the answer restricted or private. Its inputs are never read or returned for that
+  selection. A typed selector that reads a computed property takes that same stored value; only the computed field
+  and the other selected fields are read, with visible fields kept as **computed inputs** only when a pending plan
+  has not stored the new computed key yet (their getter fallback uses them, they are trimmed from the returned
+  `Document`, and hidden fields are never named or read as inputs; visible fields an `Include` returns whole stay
+  returned). A typed query also applies the reader's declared component-view includes to its components. Field fallback checks only selected
+  fields and reads the lenders' documents cut to
+  them: a restricted lender that only has a value for an unselected field no longer makes the answer restricted, so an
+  answer that would otherwise be publicly cacheable stays so (while one that takes a selected field's value from a
+  restricted lender is still private).
 - **`where`** takes bracket syntax over REST and the same structure as JSON (for batch): a field maps to a value
   (equality) or to operators; `and`/`or` take lists, `not` an object. Content fields must be `[Filterable]` in every
   queried type (a content-field filter needs `type`); values are typed by the field (`usage`/`badInput` otherwise). A text
@@ -1559,7 +1579,8 @@ query ArticlePage($path: String!) {
   - `Ref<IInterface>` becomes an interface;
   - listings are cursor connections (`articles(where:, sort:, first:, after:)`);
   - a type with a field to count by also has `articleCounts(by:, where:, first:)` ([Counts](#counts));
-  - `where` and `sort` input types contain only `[Filterable]` and `[Sortable]` fields.
+  - `where` and `sort` input types contain only `[Filterable]` and `[Sortable]` fields;
+  - a computed value is an output field beside the type's fields, read from its stored published value.
 - **The root fields mirror the REST endpoints:** `resolve`, `entry`, one listing field per type and its counts, `tree`, `singleton`
   and `search`. `resolve` returns a union, `EntryRoute | Redirect`.
 - **Read-only.** There are no mutations. Changes go through operations on the Authoring API.

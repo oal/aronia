@@ -30,6 +30,16 @@ public sealed partial record Person : IEntry
     [Localized]
     public string? Bio { get; init; }
 
+    [Computed]
+    public string NameUpper => Name.ToUpperInvariant();
+
+    /// <summary>For signed-in readers only, read by a computed property too.</summary>
+    [Visibility(Visibility.SignedIn), RenamedFrom("oldSecret")]
+    public string? Secret { get; init; }
+
+    [Computed]
+    public int SecretLength => Secret?.Length ?? 0;
+
     public Ref<Company>? Company { get; init; }
 
     public Components<IPart> Parts { get; init; } = [];
@@ -53,12 +63,38 @@ public enum EssayKind
 }
 
 [Page("essay"), Localized]
-public sealed partial record Essay : IPage<Essay>
+public sealed partial record Essay : IPage<Essay>, IHeaded
 {
     [Title]
     public required string Heading { get; init; }
 
     public string? Summary { get; init; }
+
+    public RichText Body { get; init; } = RichText.Empty;
+
+    /// <summary>A computed value from two selected-to-be fields: the projection keeps its inputs for the model, then trims its document.</summary>
+    [Computed]
+    public int SummaryLength => Heading.Length + (Summary?.Length ?? 0);
+
+    /// <summary>A computed property whose C# name starts with an acronym.</summary>
+    [Computed]
+    public string SEOHeadline => Heading.ToUpperInvariant();
+
+    /// <summary>A computed value whose input is restricted to signed-in readers.</summary>
+    [Computed]
+    public int NoteLength => Note?.Length ?? 0;
+
+    /// <summary>A computed value read from a reference's stub, for reference visibility accounting.</summary>
+    [Computed]
+    public string AuthorId => Author?.Id.ToString() ?? "";
+
+    /// <summary>A computed value naming the referenced entry's title; the referenced entry's visibility still applies.</summary>
+    [Computed]
+    public string AuthorTitle => Author?.Title ?? "";
+
+    /// <summary>A computed value from a hidden input; it is public because computed values are public stored fields.</summary>
+    [Computed]
+    public int NoteEchoLength => (Note?.Length ?? 0) + 1;
 
     [Invariant, Filterable, Sortable]
     public EssayKind Kind { get; init; } = EssayKind.Story;
@@ -103,7 +139,7 @@ public sealed partial record Essay : IPage<Essay>
 
 /// <summary>A page type with a field the other doesn't have.</summary>
 [Page("gallery"), Localized]
-public sealed partial record Gallery : IPage<Gallery>
+public sealed partial record Gallery : IPage<Gallery>, IHeaded
 {
     [Title]
     public required string Heading { get; init; }
@@ -121,6 +157,12 @@ public sealed record Credits
 }
 
 public interface IPart : IComponent;
+
+/// <summary>Pages with a heading, read through an interface query.</summary>
+public interface IHeaded : IEntry
+{
+    string Heading { get; }
+}
 
 /// <summary>A component with a reference; it can be shared.</summary>
 [Component("byline", Standalone = true)]

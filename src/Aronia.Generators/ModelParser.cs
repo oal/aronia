@@ -1024,7 +1024,7 @@ internal static class ModelParser
             if (HasAttribute(property, VisibilityAttribute))
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidVisibility, location, property.Name,
-                    "[Visibility] goes on an entry type's own fields, not on a computed value"));
+                    "a computed value is a public stored field, so [Visibility] goes on fields and types, not on a computed value; narrow the fields it derives from or the entry"));
             }
             if (kind is not ("text" or "number" or "boolean" or "date" or "time" or "instant" or "decimal" or "enum" or "slug" or "list"))
             {

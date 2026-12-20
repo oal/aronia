@@ -69,6 +69,73 @@ public sealed class EntryRead<T> where T : class
             System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var at) ? at : null;
 }
 
+/// <summary>
+/// A typed read's projected value (<see cref="SiteQuery{T,TResult}.Select{TResult}"/>): the entry's metadata and shaped
+/// document, as <see cref="EntryRead{T}"/> has them, and the value its selector made from the model entry. Only the
+/// properties the selector named are read into the model; a required member it didn't touch is never observed half-filled.
+/// </summary>
+/// <typeparam name="TResult">The type the selector returns (an anonymous type, a tuple, a field value or a model value).</typeparam>
+public sealed class EntryValue<TResult>
+{
+    internal EntryValue(JsonObject document, TResult value)
+    {
+        Document = document;
+        Value = value;
+        Id = Guid.Parse((string)document["id"]!);
+        Type = (string)document["type"]!;
+        Locale = (string?)document["locale"] ?? "";
+        var sys = document["sys"] as JsonObject ?? [];
+        RequestedLocale = (string?)sys["requestedLocale"] ?? Locale;
+        Title = (string?)sys["title"];
+        Url = (string?)sys["url"];
+        UrlLocale = Url is null ? null : (string?)sys["locale"] ?? Locale;
+        Alternates = (sys["alternates"] as JsonObject ?? []).Where(p => p.Value is not null).ToDictionary(p => p.Key, p => (string)p.Value!, StringComparer.Ordinal);
+        PublishedAt = Instant(sys["publishedAt"]);
+        FirstPublishedAt = Instant(sys["firstPublishedAt"]);
+        UpdatedAt = Instant(sys["updatedAt"]);
+    }
+
+    /// <summary>What the selector made of the model entry.</summary>
+    public TResult Value { get; }
+
+    public Guid Id { get; }
+
+    /// <summary>The content type's key.</summary>
+    public string Type { get; }
+
+    /// <summary>The locale of the content: the one read in, or the first of its fallback chain the entry is live in.</summary>
+    public string Locale { get; }
+
+    /// <summary>The locale read in.</summary>
+    public string RequestedLocale { get; }
+
+    public string? Title { get; }
+
+    /// <summary>A page's URL; null for an entry without one.</summary>
+    public string? Url { get; }
+
+    /// <summary>The locale <see cref="Url"/> is in: which host it is on, where each locale has its own.</summary>
+    public string? UrlLocale { get; }
+
+    /// <summary>A page's URLs in its other locales.</summary>
+    public IReadOnlyDictionary<string, string> Alternates { get; }
+
+    /// <summary>When it was last published; null for a draft in a preview.</summary>
+    public DateTimeOffset? PublishedAt { get; }
+
+    /// <summary>When it was published for the first time; null for a draft that never was.</summary>
+    public DateTimeOffset? FirstPublishedAt { get; }
+
+    public DateTimeOffset? UpdatedAt { get; }
+
+    /// <summary>The entry as the Query API returns it for the same selection, cut to the selected fields. Read-only: copy it to change it.</summary>
+    public JsonObject Document { get; }
+
+    private static DateTimeOffset? Instant(JsonNode? value) =>
+        value is JsonValue v && v.TryGetValue<string>(out var text) && DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var at) ? at : null;
+}
+
 /// <summary>What a path is: a page, a redirect, or nothing.</summary>
 public abstract record ResolvedPath;
 

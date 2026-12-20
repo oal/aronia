@@ -59,9 +59,16 @@ An entry of a taxonomy type, such as a tag or a category, used to classify other
 _Avoid_: Taxonomy term table, keyword, label (for the entry)
 
 **Computed value**:
-A read-only value of an entry, computed from its fields by a `[Computed]` property when it is published, and returned
-with its fields.
+A read-only stored field of an entry, computed from its fields by a `[Computed]` property when it is published, and
+returned with its fields. It is public by default and not restricted by the visibility of the fields it derives from;
+derive it only from fields the intended readers may see, or narrow the entry's visibility.
 _Avoid_: Derived field, virtual field, formula
+
+**Computed input**:
+A visible field a typed read keeps in its model only when a pending plan has not stored a new computed value yet (its
+getter falls back to the model); it is trimmed from the returned document, and a field the reader isn't admitted to is
+never named or read as an input.
+_Avoid_: Model-only field
 
 **Menu**:
 A singleton holding an ordered tree of links that editors arrange for a site's navigation.
@@ -529,6 +536,12 @@ _Avoid_: TTL, log level
 **Query API**:
 The read-only API websites and apps use to read published content, or a preview, over REST or (from v1) GraphQL.
 _Avoid_: Delivery API, content delivery API, public API
+
+**Typed projection**:
+The read a typed query's `.Select(selector)` makes: each entry yields the selector's value and its published document
+cut to the fields the selector reads. A computed value is read from what was published (or, for a new computed property
+under a pending plan, evaluated from the fields the reader sees); a hidden field is never read.
+_Avoid_: Projection (for a document)
 
 **Trusted document**:
 A GraphQL document a front end registered with the host before its deploy (`graphql.registerDocuments`), named by the

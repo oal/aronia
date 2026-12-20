@@ -2,7 +2,11 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Reading;
+using Aronia.Query;
+using Aronia.GraphQL;
 using Aronia.Search;
+using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
 using Aronia.Webhooks;
@@ -158,6 +162,58 @@ public sealed class FieldVisibilityTests
         _ = root;
     }
 
+    [Fact]
+    public async Task Filtering_or_sorting_on_a_members_only_field_makes_the_answer_private_on_every_surface()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, child) = await SeedAsync(host);
+        var token = await ReadTokenAsync(host, "members");
+        var where = $"entries?site=docs&type=article&where[memberNote][eq]=Members%20{Secret}&select=heading";
+        var refused = (await host.Query.GetJson(where)).Problem(HttpStatusCode.BadRequest, "usage", "fieldHidden");
+        Assert.Equal("/where", (string?)refused["errors"]![0]!["pointer"]);
+        var refusedGql = (await host.Query.GetJson("graphql?query=" + Uri.EscapeDataString(
+            $$"""{ articles(site: "docs", where: { memberNote: { eq: "Members {{Secret}}" } }) { nodes { id } } }"""))).Expect(HttpStatusCode.OK);
+        Assert.Equal("fieldHidden", (string?)refusedGql.Body!["errors"]![0]!["extensions"]!["reason"]);
+
+        // An admitted reader gets the results, and the answer is private even though it only selects public fields.
+        var memberWhere = (await host.Query.GetJson(where, As(token, "members"))).Expect(HttpStatusCode.OK);
+        Assert.Equal([child], memberWhere.Json["items"]!.AsArray().Select(i => (string)i!["id"]!).ToList());
+        Assert.True(memberWhere.Response.Headers.CacheControl!.Private);
+        var memberSort = (await host.Query.GetJson("entries?site=docs&type=article&sort=memberNote&select=heading", As(token, "members"))).Expect(HttpStatusCode.OK);
+        Assert.True(memberSort.Response.Headers.CacheControl!.Private);
+
+        var gqlQuery = $$"""{ articles(site: "docs", where: { memberNote: { eq: "Members {{Secret}}" } }, sort: [memberNote_ASC]) { nodes { id heading } } }""";
+        var memberGql = (await host.Query.GetJson("graphql?query=" + Uri.EscapeDataString(gqlQuery), As(token, "members"))).Expect(HttpStatusCode.OK);
+        Assert.Null(memberGql.Body!["errors"]);
+        Assert.True(memberGql.Response.Headers.CacheControl!.Private);
+        Assert.Equal(memberWhere.Json["items"]!.AsArray().Select(i => (string?)i!["id"]),
+            memberGql.Body["data"]!["articles"]!["nodes"]!.AsArray().Select(n => (string?)n!["id"]));
+
+        // In process, a non-personal scope that admits the field is still marked restricted for each use.
+        var engine = host.Services.GetRequiredService<QueryEngine>();
+        var scope = new ReadScope(ReadSource.Published, engine.Schema.FindSite("docs")!, Reader.WithGroups(["members"])) { Personal = false };
+        var hiddenWhere = new JsonObject { ["memberNote"] = new JsonObject { ["eq"] = $"Members {Secret}" } };
+        var entries = await engine.EntriesAsync(scope, new EntriesRequest { Type = "article", Select = "heading", Where = hiddenWhere }, Ct);
+        Assert.True(entries.Restricted);
+        var sorted = await engine.EntriesAsync(scope, new EntriesRequest { Type = "article", Select = "heading", Sort = "memberNote" }, Ct);
+        Assert.True(sorted.Restricted);
+        var counts = await engine.CountsAsync(scope, new CountsRequest
+        {
+            Type = "article", By = "author", Where = new JsonObject { ["memberNote"] = new JsonObject { ["exists"] = true } },
+        }, Ct);
+        Assert.True(counts.Restricted);
+        var executor = new GraphQLExecutor(engine, host.Clock, new GraphQLOptions { Introspection = true });
+        var gql = await executor.ExecuteAsync(new GraphQLRequest(
+            $$"""{ articles(site: "docs", where: { memberNote: { eq: "Members {{Secret}}" } }, sort: [memberNote_ASC]) { nodes { id } } }"""),
+            _ => ValueTask.FromResult(scope), Ct);
+        Assert.True(gql.Restricted);
+        Assert.Null(gql.Body["errors"]);
+        var reader = host.Services.GetRequiredService<SiteReaders>().Open(scope, "en");
+        var typed = await reader.Query<Aronia.TestModel.Article>().Where(a => a.MemberNote, $"Members {Secret}").OrderBy(a => a.MemberNote).ToListAsync(Ct);
+        Assert.Equal([child], typed.Select(t => t.Id.ToString()));
+        Assert.True(reader.Personal);
+    }
+
     private static readonly Dictionary<string, string?> HookRole = new()
     {
         ["Aronia:Access:Roles:hooks:0"] = "content.read",
@@ -287,4 +343,49 @@ public sealed class FieldVisibilityTests
 
     private static JsonNode Step(JsonNode plan, string field) =>
         plan["steps"]!.AsArray().Single(s => (string?)s!["kind"] == "alterField" && (string?)s["field"] == field)!;
+
+    [Fact]
+    public async Task Field_fallback_does_not_make_an_answer_private_for_a_restricted_lender_the_selector_left_out()
+    {
+        await using var host = await Hosts.StartWithCanonicalAsync();
+        var article = new JsonObject
+        {
+            ["type"] = "note", ["site"] = "canonical", ["locale"] = "en",
+            ["fields"] = new JsonObject { ["heading"] = "Home", ["summary"] = "English summary" },
+        };
+        var id = await Entries.CreateAndPublishAsync(host, article);
+        (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["fields"] = new JsonObject { ["heading"] = "Hjem" },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{id}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        // The nb document is public and has no summary value of its own; the en document it falls back to is members-only.
+        await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = $1::uuid AND locale = 'en'", id);
+
+        var readers = host.Services.GetRequiredService<SiteReaders>();
+        var scopes = host.Services.GetRequiredService<ReadScopes>();
+        var registry = host.Services.GetRequiredService<Aronia.Schema.SchemaRegistry>();
+        // A member reader whose response would otherwise be publicly cacheable (not a request with visitor groups, which is private anyway).
+        async Task<ReadScope> MemberScopeAsync() => await scopes.CreateAsync(scopes.Site("canonical"),
+            new QueryAccess(Reader.WithGroups(["members"]), ReadSource.Published, Personal: false), false, Ct);
+
+        // Asking for the summary lends from the restricted en document: the answer carries restricted content.
+        var withSummary = readers.Open(await MemberScopeAsync(), "nb");
+        var got = await withSummary.Query<Note>().Where("id", Guid.Parse(id)).Select(p => new { p.Summary }).ToListAsync(Ct);
+        Assert.Equal("English summary", Assert.Single(got).Value.Summary);
+        Assert.True(withSummary.Personal);
+
+        // Asking only for the heading: the restricted lender only has the unselected, empty field, so it isn't read and the answer stays public.
+        var headingOnly = readers.Open(await MemberScopeAsync(), "nb");
+        var heading = await headingOnly.Query<Note>().Where("id", Guid.Parse(id)).Select(p => new { p.Heading }).ToListAsync(Ct);
+        Assert.Equal("Hjem", Assert.Single(heading).Value.Heading);
+        Assert.False(headingOnly.Personal);
+        Assert.False(heading[0].Document["fields"]!.AsObject().ContainsKey("summary"));
+
+        // Without Select the same read still falls back on every field and carries restricted content.
+        var whole = readers.Open(await MemberScopeAsync(), "nb");
+        var all = await whole.Query<Note>().Where("id", Guid.Parse(id)).ToListAsync(Ct);
+        Assert.Equal("English summary", Assert.Single(all).Entry.Summary);
+        Assert.True(whole.Personal);
+    }
 }

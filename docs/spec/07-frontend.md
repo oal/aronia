@@ -671,6 +671,39 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   default page of 50, and at most 500. `ToPageAsync` also returns `Next`, the engine's cursor, which `After(cursor)` takes to
   read the page that follows, published or in a preview (M19-B), and with `WithTotal()` the number of entries the query matches
   on every page (`EntryPage<T>.Total`, the Query API's `count=exact`: one more query). The engine refuses what it can't do, with the Query API's own problems.
+- **Typed projection** (preview): `Select(d => new { d.Summary, d.Heading })` projects a query to only what the selector
+  touches; a bare member expression (`Select(d => d.Summary)`) works too. It returns `EntryValue<TResult>`: `Value` plus
+  the entry's `Id`, `Type`, `Title`, `Url`, `UrlLocale`, `Alternates`, `Locale`, `RequestedLocale`, the times and the cut
+  `Document`, as `EntryRead<T>` has them. `ToPageAsync` returns `EntryValuePage<TResult>` (`Items`, `Next`, `Total`);
+  `Select` can come before or after `Where`, `OrderBy`, `Include`, `Take`, `After` and `WithTotal`, and filters and sorts
+  may name fields the typed projection doesn't select (they still run in the engine on the whole document). The
+  selector may traverse plain objects, components and references (`d.Author.Entry!.Name` selects `author{name}`,
+  `d.Credits.Publisher!.Entry!.Name`, `d.Parts[0].Value` with a cast), and call methods on field values
+  (`d.Body.ToPlainText()` selects `body`). A reference stays a stub unless the selector reads through `Entry` or the query
+  names it in `Include`; `Include("Author")` adds the reference whole to the selection even when the selector didn't name
+  it, while `Value` still exposes only what the selector returns. Over an interface or several returned types, the same
+  member names become a per-type selection; the reader's declared component-view `ReadIncludes` apply to the components
+  a typed projection returns too. A computed property is read from its stored published value, the same value REST and
+  GraphQL return; only the computed field and what the selector touches are selected (visible fields are kept as
+  **computed inputs** only when a pending plan hasn't stored the new computed key yet, so its getter can fall back,
+  and are trimmed from the returned `Document`; visible fields an `Include` returns whole stay in it). A field the
+  reader isn't shown is never named or read as an input, put in the model or written to the document; those inputs
+  don't make the answer restricted, only returned fields (and `where`/`sort`/counts on a field with a visibility) do,
+  so a projected computed value is as cacheable as REST's `select` of the same key. Computed values are public stored
+  fields, not automatically restricted by the visibility of their inputs; `[Visibility]` on a computed property is
+  refused by the generator, so derive computed values only from fields the intended readers may see, or narrow the
+  entry's visibility.
+  The selector is parsed, checked and compiled once per structural expression shape in a bounded cache (literal
+  constants and their types are part of the key); captured closure values are parameters of the cached delegate, so
+  each call supplies its own captures without recompiling. The selector may chain LINQ operators that keep or return
+  modeled elements (`Where`, `OrderBy`, `Select`, `SelectMany`, `First`, `ToList` and their kinds), and scalar
+  aggregates over them (`Any`, `Count`, `Sum`, `Min`, `Max`); operators that combine or regroup model-bearing
+  collections (`GroupBy`, `ToDictionary`/`ToLookup`, `Aggregate`, `Concat`, `Union`/`Intersect`/`Except` and their `By`
+  forms, `Join`/`GroupJoin`, `Zip`, `Chunk`) aren't supported. An expression that can't say what it reads throws an
+  `ArgumentException` naming the member, method or path: returning or passing the entry itself (`d => d`, `new { d }`,
+  `Helper(d)`), calling a method on the entry or on a referenced/component model, passing a model-bearing value (an
+  entry, reference, component, collection or container of them) to a helper, coalescing or switching on a model-bearing
+  value, or using a model-collection operator outside those above.
 - **Counts** are `CountByAsync(field, limit)` on a query: `Site.Query<Post>().CountByAsync(p => p.Tags)` is how many of the
   query's entries have each tag, the largest counts first ([06](06-api.md#counts)), as `ValueCounts<T>`: `Items` (`Value` and
   `Count`) and `More`. The field is a `[Filterable]` reference, reference list, list, enum or boolean. The query's filters hold;
@@ -690,7 +723,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   - A template's includes apply to the page that was resolved. A read by id, a singleton and a query name their own.
   - A component view's apply to its components in whatever was asked for, nested and shared ones too. They don't apply inside
     an *included* entry: a longer path names those, so a read never grows past what the template says.
-  - A path goes through plain objects and components (`[Include("Seo", "Publisher")]`), at most three references deep.
+  - A path goes through plain objects and components (`[Include("Seo", "Publisher")]`), at most three references deep;
+    a path into a component reads that component whole, with the named reference expanded inside it.
   - `SiteReaders.Check` finds a path that names no reference at startup; a read with one throws too. Assets and links need no
     include.
   - Includes reach the components embedded in rich text too (M19-B; the engine expands their references for every API,
