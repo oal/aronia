@@ -250,8 +250,9 @@ describe("write mode", () => {
     expect(document.activeElement).toBe(title);
     summary.focus();
     fireEvent.keyDown(summary, { key: "Enter" });
-    // The picture's place: its first control.
-    expect(document.activeElement?.closest('[data-path="hero"]')).toBeTruthy();
+    // Over the picture (chosen, not written) into the text.
+    await waitFor(() => expect(document.activeElement?.closest('[data-path="body"]')).toBeTruthy());
+    expect(document.activeElement?.closest('[data-path="hero"]')).toBeNull();
     // Enter wrote no line break and sent no form.
     expect(patches(fake)).toHaveLength(0);
   });

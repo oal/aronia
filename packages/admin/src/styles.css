@@ -5213,7 +5213,7 @@ a.editor-layer:hover {
 .form-field-lede[data-target] {
   box-shadow: none;
 }
-/* A rich-text place: the text on the page, its toolbar quiet until the text has focus. */
+/* A rich-text place: the text on the page, its toolbar without a box (at full contrast: dimmed, its labels would fail AA). */
 .rt-place {
   border: 0;
   background: transparent;
@@ -5225,9 +5225,6 @@ a.editor-layer:hover {
   padding: var(--space-1) 0;
   border-bottom-color: transparent;
   background: var(--surface);
-}
-.rt-place:not(:focus-within) .rt-toolbar {
-  opacity: 0.55;
 }
 .editor-form .rt-place .rt-editor {
   min-height: 9rem;
@@ -5332,6 +5329,17 @@ a.editor-layer:hover {
 .write-place .form-field:not(.form-field-unlabelled) > .form-field-head .field-label {
   font-size: var(--text-sm);
   color: var(--text-2);
+}
+/* An empty picture's place says what it is inside its box, so its marks (shared by every locale, changed in the
+   changeset) go in the box's corner rather than on a line of their own above it. */
+.write-doc .form-field-place.form-field-unlabelled:has(.asset-editor-empty) {
+  position: relative;
+}
+.write-doc .form-field-place.form-field-unlabelled:has(.asset-editor-empty) > .form-field-head {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  z-index: 1;
 }
 /* A picture's place, empty: what it is, large and dashed, with the ways to fill it. */
 .asset-editor-place.asset-editor-empty {
@@ -6817,12 +6825,16 @@ a.published-entry-title:hover {
   align-items: center;
 }
 
-/* The rich-text toolbar stays in view under the inspector's tabs (Canvas) or under the top line. */
+/* The rich-text toolbar stays in view under the inspector's tabs (Canvas), at the document's top (write mode, wide), or under the top line. */
 .editor[data-layout="canvas"] .rt-toolbar {
   top: 45px;
 }
 .editor:not([data-layout="canvas"]) .rt-toolbar {
   top: var(--header-height);
+}
+/* Write mode on a wide screen: the document scrolls in its own column, so the toolbar sticks to that column's top. */
+.editor[data-layout="write"] .rt-toolbar {
+  top: 0;
 }
 .editor-form .rt-toolbar {
   padding: var(--space-1) 6px;

@@ -113,6 +113,10 @@ export function SlashMenu<T extends SlashItem>({
                 id={slashOptionId(id, index)}
                 role="option"
                 aria-selected={index === active}
+                // Focusable but never tabbed to: the arrows in the text drive the list (aria-activedescendant), and the
+                // menu's mousedown keeps focus in the text. A list long enough to scroll is then keyboard-reachable
+                // (axe's scrollable-region-focusable), as the active option scrolls into view.
+                tabIndex={-1}
                 className="slash-item"
                 data-active={index === active ? "" : undefined}
                 data-slash-item={item.id}

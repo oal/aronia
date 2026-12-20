@@ -286,12 +286,16 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
   On the site, Open by) in one hairline panel.
 - **The entry editor** (`editor/EntryEditor.tsx`, `EditorHeader.tsx`, `preview/PreviewPane.tsx`): a two-row header
   (title, save state, History, the primary action and "…"; then where edits go, type, locale, Translate, who has it
-  open, the problem count) over one of three arrangements on `data-layout`:
+  open, the problem count) over one of four arrangements on `data-layout`:
   - **canvas** (1180 px and up, a preview exists, not translating): the preview fills the left, the inspector is a
     460 px column on the right with tabs Fields, Problems, Details; each scrolls on its own.
   - **narrow** (below 1180 px, or translating): the form is a centred 780 px column (1080 px translating); Preview opens
     a modal sheet from the right, `min(1120px, 100vw)`, full screen at 820 px and below.
   - **plain**: nothing to preview; the form takes the page. An asset's form always stays in the centred column.
+  - **write** (1180 px and up, a `[WriteMode]` type, Write chosen in the header's switch): the document fills the left
+    (760 px at most, centred, on `--surface`), and a side of 44% (at least 400 px) holds Preview, Problems and Details as
+    tabs; the header's Preview closes and opens it. Below 1180 px the document is a card on the ground in the narrow
+    column.
 - **The preview at real widths:** desktop 1280, tablet 768, phone 390 px, scaled to fit and saying so ("1,280 px · shown
   at 68%"), never an in-between width.
 - At 820 px a list's table becomes one panel of stacked rows (each row its labelled values, apart by hairlines); at
@@ -463,6 +467,28 @@ once something changed) and **Done** (primary). A single field's label isn't rep
   with reduced motion.
 - **The question** (`.field-surface-question`): takes the foot's place, never a second dialog; the safe answer is primary and
   has the focus: Keep changes after Escape, Continue editing where what was typed isn't finished.
+
+### Write mode
+One document straight from the model (`editor/write/WriteDocument.tsx`): it reads as a page, not a form.
+- **The title** is a borderless input at 2rem semibold, **the subtitle** 1.1875rem in `--text-2`; both show their
+  placeholder in `--text-3` and focus as a ring a little way out, never a box. Neither shows its label (it stays for
+  screen readers).
+- **Chips** (`.write-chip`) under them: pills at least 32 px high, `--text-sm`, the label in `--text-2` and the value in
+  `--text`; empty, the label alone with a plus. A 1 px `--border-strong` line between groups. Open, `--accent-soft`. A
+  field with a problem shows the warning mark. The popover reuses the field surface (`.field-surface.field-popover`),
+  420 px, with the name and Done.
+- **Places** after the first long one carry a quiet label (`--text-sm`, `--text-2`). Rich text sits on the page, its
+  toolbar without a box, at full contrast (never dimmed: its labels would fail AA). A component list's items are blocks with their type in `--accent`, and the
+  list ends in a line with a dashed underline (**Add to {label}**). An empty picture is a dashed `--radius-lg` box on
+  `--surface-2` saying what it is.
+- **Back to where you were**: a pill in `--text` on `--surface` at the document's foot, sticky, with **Esc** as a `kbd`,
+  only while there is somewhere to go back to.
+- **The `/` menu** (`.slash-menu`, every layout): a listbox at the caret, `min(340px, 100vw - 16px)` wide and at most 380 px
+  high, the popover's surface, shadow and radius; groups with a small heading ("In the text", "Elsewhere in this
+  article"), each item an icon in a 28 px tile, its name and, quieter, its shortcut or where it lands; the active one on
+  `--accent-soft`. z-index 60, over a chip's popover.
+- **Insert points** between list items: a hairline with a round plus at its middle, shown on hover only; from the
+  keyboard, the item's More menu (Add above, Add below).
 
 ### Comparing on the pages (M24)
 Full screen, drawn without the admin's frame (`pages/compare`). **Before is amber, After is teal**: the frame labels

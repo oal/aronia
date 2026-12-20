@@ -1,7 +1,8 @@
 // Write mode's document (docs/spec/13-admin.md#write-mode): the entry laid out as one page from its fields' order and
 // groups (`model/writeMode.ts`), rendered through the form's own rows (`FieldRow`, with an `appearance`), so conflicts,
 // refusals, leases, permissions, the preview's links and Go to field work as in the form. The title and the subtitle
-// are written large; Enter in them goes on to the next place, ArrowUp at a place's start back to the one before. The
+// are written large; Enter in them goes on to the next place, ArrowUp at a place's start back to the one before
+// (stepping over pictures). The
 // grouped fields are chips that open their field's editor in a popover. The `/` menu in a place reaches the others
 // (`elsewhere.ts`), and "Back to where you were" (Escape) returns the caret to the exact spot it left.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -50,9 +51,17 @@ export function WriteDocument({ type }: { type: TypeDef }) {
   const typeName = typeLabel(ctx.model, type.key);
 
   const placeRow = (index: number) => root.current?.querySelector(`[data-place="${index}"]`) ?? null;
-  const goToPlace = (index: number, at: "start" | "end") => {
-    const row = placeRow(index);
-    return row ? focusInto(row, at) : false;
+  /**
+   * Goes from a place to the next one written in (`step` 1) or the one before (-1). A picture is stepped over: it is
+   * chosen, not written, and its place stays a Tab away.
+   */
+  const goToPlace = (from: number, step: 1 | -1) => {
+    for (let index = from + step; index >= 0 && index < layout.places.length; index += step) {
+      if (layout.places[index]!.role === "asset") continue;
+      const row = placeRow(index);
+      return row ? focusInto(row, step === 1 ? "start" : "end") : false;
+    }
+    return false;
   };
 
   // A chip named by Go to field, the preview or the `/` menu opens, so its row is there to focus.
@@ -75,7 +84,7 @@ export function WriteDocument({ type }: { type: TypeDef }) {
     const onBack = (event: Event) => {
       const row = (event.target as Element | null)?.closest?.("[data-place]");
       const index = Number(row?.getAttribute("data-place") ?? "NaN");
-      if (Number.isFinite(index) && index > 0) goToPlace(index - 1, "end");
+      if (Number.isFinite(index) && index > 0) goToPlace(index, -1);
     };
     el.addEventListener(PLACE_BACK_EVENT, onBack);
     return () => el.removeEventListener(PLACE_BACK_EVENT, onBack);
@@ -202,10 +211,10 @@ export function WriteDocument({ type }: { type: TypeDef }) {
     if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
     if (event.key === "Enter" && !event.shiftKey && (place.role === "title" || place.role === "lede")) {
       event.preventDefault();
-      goToPlace(index + 1, "start");
+      goToPlace(index, 1);
     } else if (event.key === "ArrowUp" && index > 0 && atStart(target) && target.closest("[data-place]") === event.currentTarget) {
       event.preventDefault();
-      goToPlace(index - 1, "end");
+      goToPlace(index, -1);
     }
   };
 
