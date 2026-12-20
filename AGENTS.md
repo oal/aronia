@@ -112,6 +112,33 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `SiteOnlyDatabaseTests`, `VersionOverlayBenchmark`; the admin's `compare.test.tsx`, `compare-published.test.tsx`,
   `compare-link.test.ts`, `page-pictures.test.tsx`; `@aronia-cms/preview`'s `compare.test.ts`. `E2E_ONLY=m24` runs its flow
   (screenshots in `artifacts/admin-shots/m24/`); the admin demonstration's `compare` scene shows it.
+- **Write mode, placeholders and the `/` menu ([13](docs/spec/13-admin.md#write-mode),
+  [04](docs/spec/04-schema.md#editor-and-query-metadata), ADR 0038, done).** `[WriteMode]` on an entry or page type opens
+  its entries in the admin as one document instead of a form beside the preview, laid out from the model alone
+  (`model/writeMode.ts`: `writeLayout`, `opensInWriteMode`). Every field without a `Group` is a place in the flow
+  (`[Display(Order)]`, then declaration order; hidden fields left out), the first being the title when it is text and the
+  next text field the subtitle; rich text is written in place, a component list is built as blocks, an asset is the
+  picture, and any other kind uses its own editor. Grouped fields are chips under them, by group, with the slug and
+  computed or retired fields of no group before them; a chip opens the field's editor in a popover placed by
+  `fieldPlacement`'s `placeOn`. `editorArrangement` gains `write`, with a side slot kept (`EditorLayout`, `.editor-side`)
+  so switching never remounts the preview frame; the form renders `editor/write/WriteDocument.tsx` through the form's
+  own `FieldRow`s with an `appearance` (`title`, `lede`, `place`, `block`, `chip`), so conflicts, leases, read-only
+  fields, refusals and the preview's links hold there without a second implementation. Enter in the title and subtitle
+  moves to the next place, ArrowUp at a place's start goes back (both step over pictures). `editor/elsewhere.ts` lets the
+  `/` menu go to the entry's other places, and `write/ListLine.tsx` is the list's last line; Escape or the Back pill
+  returns the caret to where it was. The Write / Canvas switch is remembered per person and type in `localStorage`
+  (`aronia:arrangement:{user}:{type}`); translation mode and assets never use write mode. `[Display(Placeholder = …)]`
+  is the hint an empty field shows, translated under `{type}.{field}:placeholder`; both attributes are admin metadata on
+  the manifest (`types[].writeMode`, `fields[].placeholder`) and change no storage, API or plan. `ARN0039` refuses
+  `[WriteMode]` where it doesn't apply or on a type with no ungrouped visible text, rich-text or component-list field to
+  write in. The `/` menu (`editor/slash.tsx`, `richtext/slashItems.tsx`) works in every arrangement, lists what the
+  field's `allow` permits and its components, filters as typed, and shows Markdown shortcuts; it uses
+  `@tiptap/suggestion` (MIT, pinned exactly). Lists insert anywhere: `insert` with `before` or `after` (`Add above` /
+  `Add below`, and a pointer-only insert point between items), with the session's property test covering inserts before.
+  Tests: `test/write-mode.test.tsx`, `richtext-editor.test.tsx`, `session.properties.test.ts`; the browser's is
+  `writemodeFlow` (`E2E_ONLY=writemode`), the demonstration's `write` scene, and the sample's `Article` and `DocPage` use
+  it. The website's docs are [How-to: Turn on write mode](https://github.com/oal/aronia-website/blob/main/seed/docs/how-to/write-mode.md)
+  and [The entry editor](https://github.com/oal/aronia-website/blob/main/seed/docs/topics/admin/editor.md).
 
 ## Build and test
 
