@@ -389,6 +389,10 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
     {
         // While a schema plan is pending the engine serves the applied schema's shape; the generated readers read the code's.
         var current = view.IsPending ? type.Upgrade(fields) : fields;
+        if (view.IsPending)
+        {
+            ComputedValues.Keep(type, fields, current);
+        }
         var info = _byKey[type.Key];
         var instance = FieldJson.Read(level, current, info.FromFields);
         if (level is Level { ComputedValues: true })

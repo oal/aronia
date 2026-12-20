@@ -76,6 +76,10 @@ public sealed partial record Essay : IPage<Essay>, IHeaded
     [Computed]
     public int SummaryLength => Heading.Length + (Summary?.Length ?? 0);
 
+    /// <summary>A computed property whose C# name starts with an acronym.</summary>
+    [Computed]
+    public string SEOHeadline => Heading.ToUpperInvariant();
+
     /// <summary>A computed value whose input is restricted to signed-in readers.</summary>
     [Computed]
     public int NoteLength => Note?.Length ?? 0;

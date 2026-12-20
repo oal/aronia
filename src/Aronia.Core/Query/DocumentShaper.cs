@@ -197,7 +197,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         selection.IncludesAll
         || selection.Fields.Any(p => !p.Value.ComputedInput && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)));
 
-    /// <summary>Whether a selection returns a field's value (a computed input computed input is not returned).</summary>
+    /// <summary>Whether a selection returns a field's value (a computed input is not returned).</summary>
     private static bool Returned(Selection? selection, FieldSchema field) =>
         selection is null
         || selection.IncludesAll

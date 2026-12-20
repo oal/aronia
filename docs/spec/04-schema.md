@@ -185,7 +185,7 @@ ones the model declares. When the query engine reads an entry, they carry what i
 
 | Type | Carries |
 |---|---|
-| `Ref<T>`, and each item of `Refs<T>` | `Title` and `Url` of a live target, and `Entry` (also readable as `Value`), the target itself, when the read included it |
+| `Ref<T>`, and each item of `Refs<T>` | `Title` and `Url` of a live target, and `Entry`, the target itself, when the read included it |
 | `Asset<T>` | The file: URL, dimensions, focal point, `alt`, placeholder |
 | `Link` | `Url`, and `Title` for a link to an entry |
 
@@ -237,7 +237,7 @@ ones the model declares. When the query engine reads an entry, they carry what i
   the check.
 - **Rich text** is equal to, and writes back as, what was written: where its links go, its shared components' fields and
   the references resolved in its components are for rendering only.
-- **As JSON** (`JsonSerializer.Serialize` of an instance) a reference has its id, title and URL and never its `Entry` or `Value`, and rich
+- **As JSON** (`JsonSerializer.Serialize` of an instance) a reference has its id, title and URL and never its `Entry`, and rich
   text is its document. `EntryRead<T>.Document` is the whole entry as the Query API returns it.
 
 ### Built-in content types

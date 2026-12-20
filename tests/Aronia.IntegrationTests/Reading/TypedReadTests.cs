@@ -1086,6 +1086,11 @@ public sealed class TypedReadTests : IDisposable
             Assert.Equal(["The ridge", "The valley"], pending.Select(p => p.Value.Heading));
             Assert.Equal(new DateOnly(2027, 3, 2), pending[0].Value.PublishedOn);
             Assert.Equal(pendingRest.Json["items"]!.AsArray().Select(i => i!.ToJsonString()), pending.Select(p => p.Document.ToJsonString()));
+            var pendingComputed = await site.Query<Essay>().Where(e => e.Kind, EssayKind.Guide).OrderByDescending(e => e.PublishedOn)
+                .Select(e => new { e.PublishedOn, e.SummaryLength }).ToListAsync(Ct);
+            var pendingComputedRest = (await host.Query.GetJson("entries?site=main&type=essay&where[kind]=guide&sort=-date&select=date,summaryLength")).Expect(HttpStatusCode.OK);
+            Assert.Equal([20, 10], pendingComputed.Select(p => p.Value.SummaryLength));
+            Assert.Equal(pendingComputedRest.Json["items"]!.AsArray().Select(i => i!.ToJsonString()), pendingComputed.Select(p => p.Document.ToJsonString()));
         }
         finally
         {
@@ -1719,6 +1724,40 @@ public sealed class TypedReadTests : IDisposable
         var admitted = await signedIn.Query<Essay>().Where("id", Id("ridge")).Select(e => new { e.NoteLength }).ToListAsync(Ct);
         Assert.Equal(12, Assert.Single(admitted).Value.NoteLength);
         Assert.False(admitted[0].Document["fields"]!.AsObject().ContainsKey("note"));
+    }
+
+    private sealed record CaptureHolder(string Text);
+
+    [Fact]
+    public async Task A_projected_capture_slots_match_a_reused_constant_node()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host);
+        var parameter = Expression.Parameter(typeof(Essay), "e");
+        var heading = Expression.Property(parameter, nameof(Essay.Heading));
+        var concat = typeof(string).GetMethod(nameof(string.Concat), [typeof(string), typeof(string), typeof(string)])!;
+        Expression<Func<Essay, string>> With(Expression left, Expression right) =>
+            Expression.Lambda<Func<Essay, string>>(Expression.Call(concat, heading,
+                Expression.Property(left, nameof(CaptureHolder.Text)),
+                Expression.Property(right, nameof(CaptureHolder.Text))), parameter);
+        var shared = Expression.Constant(new CaptureHolder("xy"));
+        var first = await site.Query<Essay>().Where("id", Id("ridge")).Select(With(shared, shared)).ToListAsync(Ct);
+        Assert.Equal("The ridgexyxy", Assert.Single(first).Value);
+        var second = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(With(Expression.Constant(new CaptureHolder("p")), Expression.Constant(new CaptureHolder("s")))).ToListAsync(Ct);
+        Assert.Equal("The ridgeps", Assert.Single(second).Value);
+    }
+
+    [Fact]
+    public async Task A_projected_computed_field_with_an_acronym_property_reads_its_stored_value()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host);
+        var rest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select=seoHeadline")).Expect(HttpStatusCode.OK);
+        var acronym = await site.Query<Essay>().Where("id", Id("ridge")).Select(e => new { e.SEOHeadline }).ToListAsync(Ct);
+        var item = Assert.Single(acronym);
+        Assert.Equal("THE RIDGE", item.Value.SEOHeadline);
+        Assert.Equal(Without(rest.Json, "meta").ToJsonString(), item.Document.ToJsonString());
     }
 
     [Fact]

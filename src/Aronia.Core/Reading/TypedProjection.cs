@@ -19,7 +19,7 @@ internal sealed class SelectionPlan
 {
     public Dictionary<string, ProjectionField> Fields { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>The selector reads a <c>[Computed]</c> property somewhere here (its model needs the type's inputs).</summary>
+    /// <summary>The selector reads a <c>[Computed]</c> property somewhere here (read from its stored computed value).</summary>
     public bool Computed { get; set; }
 
     /// <summary>Whether this or any nested frame reads a computed property.</summary>
@@ -143,7 +143,6 @@ internal sealed partial class ReadModel
     /// <summary>Replaces computed property reads with their stored values and capture constants with array slots.</summary>
     private sealed class ProjectionRewriter : ExpressionVisitor
     {
-        private readonly Dictionary<ConstantExpression, int> _slots = new(ReferenceEqualityComparer.Instance);
         private readonly List<ConstantExpression> _captures = [];
 
         public ParameterExpression Captures { get; } = Expression.Parameter(typeof(object[]), "__captures");
@@ -168,12 +167,8 @@ internal sealed partial class ReadModel
             {
                 return node;
             }
-            if (!_slots.TryGetValue(node, out var slot))
-            {
-                slot = _captures.Count;
-                _slots[node] = slot;
-                _captures.Add(node);
-            }
+            var slot = _captures.Count;
+            _captures.Add(node);
             return Expression.Convert(Expression.ArrayIndex(Captures, Expression.Constant(slot)), node.Type);
         }
 
@@ -190,7 +185,25 @@ internal sealed partial class ReadModel
     }
 
     private static readonly ConditionalWeakTable<object, IReadOnlyDictionary<string, object?>> s_computedValues = new();
+    private static readonly ConcurrentDictionary<Type, IReadOnlyDictionary<string, PropertyInfo>> s_properties = new();
     private static readonly MethodInfo s_readComputed = typeof(ReadModel).GetMethod(nameof(ReadComputed), BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    /// <summary>A property by its manifest key, such as <c>SEOHeadline</c> for <c>seoHeadline</c>.</summary>
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "The model's types are generated and keep their public properties.")]
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "The model's types are generated and keep their public properties.")]
+    private static PropertyInfo? PropertyOf(Type clr, string key)
+    {
+        var properties = s_properties.GetOrAdd(clr, static type =>
+        {
+            var map = new Dictionary<string, PropertyInfo>(StringComparer.Ordinal);
+            foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                map.TryAdd(FieldKey(property.Name), property);
+            }
+            return map;
+        });
+        return properties.GetValueOrDefault(key);
+    }
 
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "The model's types are generated and keep their public properties.")]
     private static object? ReadComputed(object? instance, string key)
@@ -205,7 +218,7 @@ internal sealed partial class ReadModel
         }
         // A value that wasn't stored (an older document, or a draft without one) evaluates from the model's own
         // visible fields; hidden fields were never handed to the model.
-        var property = instance.GetType().GetProperty(PropertyName(key), BindingFlags.Public | BindingFlags.Instance);
+        var property = PropertyOf(instance.GetType(), key);
         return property?.GetValue(instance);
     }
 
@@ -221,7 +234,7 @@ internal sealed partial class ReadModel
         foreach (var field in type.Computed)
         {
             fields.TryGetPropertyValue(field.Key, out var node);
-            var property = clr.GetProperty(PropertyName(field.Key), BindingFlags.Public | BindingFlags.Instance);
+            var property = PropertyOf(clr, field.Key);
             values[field.Key] = property is null ? null : ReadStored(node, property.PropertyType);
         }
         s_computedValues.AddOrUpdate(instance, values);
@@ -467,8 +480,9 @@ internal sealed partial class ReadModel
         }
         if (computed.Count > 0 && read is ContentTypeSchema readType)
         {
-            // A computed property evaluates on the model from its inputs: keep every field the type can hold, and the
-            // stored computed value when the applied schema has it. Explicit selections below overwrite these.
+            // A computed property is read from its stored value: keep the type's inputs as computed inputs (so they
+            // evaluate the model and are trimmed from the document), and the stored computed value when the applied
+            // schema has it. Explicit selections below overwrite these.
             foreach (var field in readType.Fields)
             {
                 fields[field.Key] = new FieldSelection(null, null, []) { ComputedInput = true };
