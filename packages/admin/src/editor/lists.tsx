@@ -13,7 +13,10 @@ import { isObject, type JsonObject } from "../model/diff.js";
 import { emptyValue, ordered, typeLabel, type FieldDef, type FieldOwner } from "../model/form.js";
 import { childPath, itemPath } from "../model/patch.js";
 import { useForm } from "./context.js";
-import type { FieldEditorProps } from "./registry.js";
+import type { Appearance, FieldEditorProps } from "./registry.js";
+import { ListLine } from "./write/ListLine.js";
+import { focusInto, whenDrawn, writable } from "./write/focus.js";
+import { allowedComponents } from "../model/writeMode.js";
 
 /** Dispatched on `document` with a field path (`detail`): the collapsed items around it open. */
 export const REVEAL_EVENT = "aronia:reveal-field";
@@ -248,10 +251,15 @@ function refocusAfterRemove(root: HTMLElement | null, itemId: string | null) {
   });
 }
 
-/** The fields of an item, each its own row (and its own editor). */
-function ItemFields({ fields, owner, path, depth }: { fields: readonly FieldDef[]; owner: FieldOwner; path: string; depth: number }) {
+/**
+ * The fields of an item, each its own row (and its own editor). As a block of a list written in place, an item with one
+ * field shows it without its label (the block's head names the type).
+ */
+function ItemFields({ fields, owner, path, depth, appearance }: { fields: readonly FieldDef[]; owner: FieldOwner; path: string; depth: number; appearance?: Appearance }) {
   const ctx = useForm();
-  return <div className="form-fields">{visible(fields).map((f) => <div key={f.key}>{ctx.renderField(f, owner, childPath(path, f.key), { depth })}</div>)}</div>;
+  const shown = visible(fields);
+  const quiet = appearance === "block" && shown.length === 1;
+  return <div className="form-fields">{shown.map((f) => <div key={f.key}>{ctx.renderField(f, owner, childPath(path, f.key), { depth, ...(appearance ? { appearance } : {}), quiet })}</div>)}</div>;
 }
 
 /** Shared by component lists and object lists: the items, and what adding one does. */
@@ -316,8 +324,8 @@ function KeyedList({
     refocus(list.current, `${p.id}-${item.key}`, button);
   };
   return (
-    <div className="keyed-list" id={p.id} ref={root}>
-      {items.length === 0 ? <p className="muted">{emptyText}</p> : null}
+    <div className={`keyed-list${p.appearance === "place" ? " keyed-list-place" : ""}`} id={p.id} ref={root}>
+      {items.length === 0 && emptyText ? <p className="muted">{emptyText}</p> : null}
       {items.length > 1 ? (
         <div className="keyed-list-tools">
           <Button size="sm" variant="quiet" icon={anyOpen ? "chevronUp" : "chevronDown"} aria-expanded={anyOpen} onPress={toggleAll}>
@@ -359,7 +367,7 @@ function KeyedList({
                   refocusAfterRemove(root.current, next ? `${p.id}-${next.key}` : null);
                 }}
               >
-                <ItemFields fields={fieldsOf(item)} owner={ownerOf(item)} path={path} depth={depth} />
+                <ItemFields fields={fieldsOf(item)} owner={ownerOf(item)} path={path} depth={depth} {...(p.appearance === "place" ? { appearance: "block" as const } : {})} />
               </ItemCard>
             );
           })}
@@ -394,7 +402,7 @@ export function ComponentsEditor(p: FieldEditorProps) {
   const { t } = useI18n();
   const ctx = useForm();
   const items = itemsOf(p.value);
-  const allowed = p.field.components.length > 0 ? p.field.components : [...ctx.model.types.values()].filter((ty) => ty.kind === "component").map((ty) => ty.key);
+  const allowed = allowedComponents(ctx.model, p.field);
   const insert = (type: string, anchor: Anchor) => {
     const def = ctx.model.types.get(type);
     const key = newItemKey();
@@ -406,8 +414,31 @@ export function ComponentsEditor(p: FieldEditorProps) {
     const last = items[items.length - 1];
     insert(type, last ? { after: last.key } : {});
   };
+  // Written in place (write mode), the list ends in a line that adds by `/` or by typing.
   const addControl =
-    allowed.length === 1 ? (
+    p.appearance === "place" ? (
+      <ListLine
+        path={p.path}
+        label={p.label}
+        allowed={allowed}
+        onInsert={(type, text) => {
+          const def = ctx.model.types.get(type);
+          const key = newItemKey();
+          const last = items[items.length - 1];
+          const fields = { ...defaultsOf(def?.fields ?? []), ...(text ? { [text.field.key]: text.value } : {}) };
+          ctx.op({ op: "insert", path: p.path, value: { key, type, fields }, ...(last ? { after: last.key } : {}) });
+          ctx.announce(t("write.added", { type: typeLabel(ctx.model, type), label: p.label }));
+          const at = itemPath(p.path, key);
+          whenDrawn(
+            () => {
+              const row = document.querySelector(`[data-item-path="${CSS.escape(at)}"] .item-body`);
+              return row && writable(row) ? row : null;
+            },
+            (row) => focusInto(row, text ? "end" : "start"),
+          );
+        }}
+      />
+    ) : allowed.length === 1 ? (
       <Button size="sm" icon="plus" onPress={() => add(allowed[0]!)}>
         {t("editor.components.add", { type: typeLabel(ctx.model, allowed[0]!) })}
       </Button>
@@ -431,7 +462,7 @@ export function ComponentsEditor(p: FieldEditorProps) {
     <KeyedList
       p={p}
       items={items}
-      emptyText={t("editor.components.none")}
+      emptyText={p.appearance === "place" ? "" : t("editor.components.none")}
       describe={(item) => {
         const def = item.type ? ctx.model.types.get(item.type) : undefined;
         return { title: item.type ? typeLabel(ctx.model, item.type) : t("editor.item.unknown"), subtitle: summaryOf(def?.fields ?? [], item.fields, def?.titleField ?? null) };

@@ -17,6 +17,7 @@ import { isObject, type JsonObject } from "../../model/diff.js";
 import { typeLabel, type FormModel } from "../../model/form.js";
 import { applyChanges, childPath, getAt, isWithin, itemPath, setAt, type ListOp, type Shape } from "../../model/patch.js";
 import { FormContext, useForm, type FormContextValue } from "../context.js";
+import { useEntryTitle } from "../entryTitle.js";
 import { summaryOf, visible } from "../lists.js";
 import { moveComponent, removeComponent } from "./commands.js";
 import { RichIcon } from "./icons.js";
@@ -94,24 +95,6 @@ function refocus(root: HTMLElement | null, key: string, control: "up" | "down") 
     const pressed = view?.querySelector<HTMLButtonElement>(`[data-move="${control}"]:not([disabled])`);
     (pressed ?? view?.querySelector<HTMLButtonElement>("[data-move]:not([disabled])"))?.focus();
   });
-}
-
-/** An entry's title as the form's layer has it (known to the form, else read once), or null while unknown or untitled. */
-export function useEntryTitle(id: string | null): string | null {
-  const { api } = useApp();
-  const ctx = useForm();
-  const known = id === null ? undefined : ctx.titles.get(id);
-  const entry = useQuery({
-    queryKey: ["entry-title", id, null, ctx.changeset],
-    enabled: id !== null && known === undefined,
-    staleTime: 60_000,
-    queryFn: async () => {
-      const read = await api.call("entries.get", { entry: id!, changeset: ctx.changeset });
-      ctx.titles.remember(id!, { title: read.sys.title, type: read.type });
-      return read.sys.title;
-    },
-  });
-  return known?.title ?? entry.data ?? null;
 }
 
 /** A shared component's entry: its title (a read in the form's layer), and a link that opens it. */

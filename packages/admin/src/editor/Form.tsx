@@ -60,6 +60,8 @@ export function FieldRow({ field, owner, path, depth = 0, appearance, quiet = fa
   // The title and the subtitle carry no visible label, description or hints (their size says what they are); the
   // head's badges (changed, shared, visibility, why it's read-only) stay in sight.
   const unlabelled = quiet || appearance === "title" || appearance === "lede";
+  // In a chip's popover the popover's heading names the field.
+  const labelHidden = unlabelled || appearance === "chip";
   const value = ctx.valueAt(path) ?? emptyValue(field);
   const isTop = depth === 0 && path === field.key;
   const readOnly =
@@ -139,15 +141,15 @@ export function FieldRow({ field, owner, path, depth = 0, appearance, quiet = fa
     >
       <div className="form-field-head">
         {group ? (
-          <span className={`field-label${unlabelled ? " visually-hidden" : ""}`} id={labelId}>
+          <span className={`field-label${labelHidden ? " visually-hidden" : ""}`} id={labelId}>
             {label}
           </span>
         ) : (
-          <label className={`field-label${unlabelled ? " visually-hidden" : ""}`} id={labelId} htmlFor={id}>
+          <label className={`field-label${labelHidden ? " visually-hidden" : ""}`} id={labelId} htmlFor={id}>
             {label}
           </label>
         )}
-        {required && !unlabelled ? <RequiredMark /> : null}
+        {required && !labelHidden ? <RequiredMark /> : null}
         {reqId ? (
           <span className="visually-hidden" id={reqId}>
             {t("form.required")}

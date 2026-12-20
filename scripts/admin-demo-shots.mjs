@@ -45,6 +45,11 @@ const shots = {
     alt: "The entry editor on the article “A weekend in Bergen” in the changeset Spring issue, with the live preview beside the form.",
     pins: { workingIn: "button:has-text('Edits go to')", preview: 'section:has(button[aria-label="Reload the preview"])', fields: '[aria-label="Fields, problems and details"]', history: "header button:has-text('History')", publish: "header button:has-text('Publish changeset')" },
   },
+  write: {
+    scene: "write",
+    alt: "The article “A weekend in Bergen” in write mode: its heading, summary and text as one document, its slug and author as chips under the heading, and the preview beside it.",
+    pins: { title: '[data-testid="write-document"] .form-field-title', chips: '[data-testid="write-chips"]', arrangement: '[data-testid="editor-arrangement"]', side: '[role="tablist"][aria-label="Preview, problems and details"]' },
+  },
   compare: {
     scene: "compare",
     alt: "A changeset compared on its pages: the article as published now and with the changeset, side by side, the changed regions outlined, the changeset's entries in the rail and the field changes below.",

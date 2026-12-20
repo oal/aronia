@@ -4,7 +4,7 @@
 // one, `> ` a quote, ```` ``` ```` code, `---` a line. The hint under the field says the same.
 import type { Editor, Range } from "@tiptap/core";
 import type { I18n } from "../../i18n/i18n.js";
-import { typeLabel, type FormModel } from "../../model/form.js";
+import { typeDescription, typeLabel, type FormModel } from "../../model/form.js";
 import type { SlashItem } from "../slash.js";
 import { RichIcon } from "./icons.js";
 import type { Allowed } from "./schema.js";
@@ -14,10 +14,6 @@ export interface TextSlashItem extends SlashItem {
   apply: (editor: Editor, range: Range) => void;
 }
 
-/** A component type's description in the UI language. */
-export function typeDescription(model: FormModel, type: string): string | null {
-  return model.labels[`${type}:description`] ?? model.types.get(type)?.description ?? null;
-}
 
 export function textSlashItems(allowed: Allowed, model: FormModel, i18n: Pick<I18n, "t">, insertComponent: (type: string) => void): TextSlashItem[] {
   const { t } = i18n;

@@ -112,8 +112,8 @@ export function useFormValue({
   );
 
   const renderField = useCallback(
-    (field: FieldDef, owner: FieldOwner, path: string, options?: { depth?: number; appearance?: Appearance }): ReactNode => (
-      <FieldRow field={field} owner={owner} path={path} depth={options?.depth ?? 0} {...(options?.appearance ? { appearance: options.appearance } : {})} />
+    (field: FieldDef, owner: FieldOwner, path: string, options?: { depth?: number; appearance?: Appearance; quiet?: boolean }): ReactNode => (
+      <FieldRow field={field} owner={owner} path={path} depth={options?.depth ?? 0} {...(options?.appearance ? { appearance: options.appearance } : {})} quiet={options?.quiet ?? false} />
     ),
     [],
   );

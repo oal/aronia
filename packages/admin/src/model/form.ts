@@ -319,6 +319,11 @@ export function typeLabel(model: FormModel, key: string): string {
 }
 
 /** A group's label: `group:{name}` translated, else its name. */
+/** A type's description in the UI language. */
+export function typeDescription(model: FormModel, type: string): string | null {
+  return model.labels[`${type}:description`] ?? model.types.get(type)?.description ?? null;
+}
+
 export function groupLabel(model: FormModel, group: string): string {
   return model.labels[`group:${group}`] ?? group;
 }

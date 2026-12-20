@@ -30,13 +30,15 @@ export const manifest: Json = {
       label: "Article",
       localized: true,
       titleField: "heading",
+      // Opens in write mode (`[WriteMode]`): the article as one document, its author a chip under the heading.
+      writeMode: true,
       route: { pattern: "/journal/{slug}", tree: false },
       fields: [
         { key: "slug", kind: "slug", builtIn: true, required: true, nullable: false, localized: true },
-        { key: "heading", kind: "text", label: "Heading", description: "Shown at the top of the article and in listings.", required: true, localized: true, constraints: { maxLength: 120 } },
-        { key: "summary", kind: "text", label: "Summary", description: "One or two sentences under the heading.", multiLine: true, nullable: true, localized: true, constraints: { maxLength: 300 } },
-        { key: "author", kind: "ref", targets: ["author"], label: "Author", nullable: true },
-        { key: "body", kind: "richText", label: "Text", localized: true },
+        { key: "heading", kind: "text", label: "Heading", description: "Shown at the top of the article and in listings.", placeholder: "Give it a heading", required: true, localized: true, constraints: { maxLength: 120 } },
+        { key: "summary", kind: "text", label: "Summary", description: "One or two sentences under the heading.", placeholder: "Say what it's about in a sentence or two", multiLine: true, nullable: true, localized: true, constraints: { maxLength: 300 } },
+        { key: "author", kind: "ref", targets: ["author"], label: "Author", nullable: true, group: "Details" },
+        { key: "body", kind: "richText", label: "Text", placeholder: "Start writing, or type / for headings, lists and quotes", localized: true },
       ],
     },
     { key: "author", kind: "entry", name: "Author", label: "Author", titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] },
@@ -69,6 +71,10 @@ export const manifest: Json = {
   enums: [],
   labels: {
     nb: {
+      "article.heading:placeholder": "Gi den en overskrift",
+      "article.summary:placeholder": "Si hva den handler om, i en setning eller to",
+      "article.body:placeholder": "Begynn å skrive, eller skriv / for overskrifter, lister og sitater",
+      "group:Details": "Detaljer",
       image: "Bilde",
       document: "Dokument",
       "image.alt": "Alternativ tekst",

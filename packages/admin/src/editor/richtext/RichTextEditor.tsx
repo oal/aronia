@@ -20,7 +20,8 @@ import { useForm } from "../context.js";
 import { defaultsOf, newItemKey } from "../lists.js";
 import type { FieldEditorProps } from "../registry.js";
 import { componentKeys, fixPastedComponents, insertComponent, moveComponent } from "./commands.js";
-import { ComponentView, RichTextFieldContext, useEntryTitle } from "./ComponentView.js";
+import { ComponentView, RichTextFieldContext } from "./ComponentView.js";
+import { useEntryTitle } from "../entryTitle.js";
 import { fromEditorNode, hasStructure, identityKey, looksLikeMarkdown, markdownToDoc, reduce, toEditorJson, type ComponentShape } from "./convert.js";
 import { RichIcon } from "./icons.js";
 import { LinkDialog, linkName, type LinkAttrs } from "./LinkDialog.js";
@@ -29,12 +30,11 @@ import { Toolbar } from "./Toolbar.js";
 import { useElsewhere, type Elsewhere } from "../elsewhere.js";
 import { filterSlash, SlashMenu, slashMove, slashOptionId, type SlashItem } from "../slash.js";
 import { markdownHint, textSlashItems } from "./slashItems.js";
+import { PLACE_BACK_EVENT } from "./events.js";
 
 /** The `/` menu's plugin (one key: each editor has its own state under it). */
 const SLASH = new PluginKey("aroniaSlash");
 
-/** Dispatched (bubbling) from a rich-text place in write mode when ArrowUp is pressed at its very start. */
-export const PLACE_BACK_EVENT = "aronia:place-back";
 
 /** An item of the `/` menu in rich text: what choosing it does where the `/` was typed. */
 type SlashEntry = SlashItem & { run: (editor: Editor, range: Range) => void };
