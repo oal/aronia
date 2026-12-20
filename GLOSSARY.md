@@ -532,7 +532,8 @@ _Avoid_: Delivery API, content delivery API, public API
 
 **Typed projection**:
 The read a typed query's `.Select(selector)` makes: each entry yields the selector's value and its published document
-cut to the fields the selector reads. A computed value comes from what was published; a hidden field is never read.
+cut to the fields the selector reads. A computed value is read from what was published (or, for a new computed property
+under a pending plan, evaluated from the fields the reader sees); a hidden field is never read.
 _Avoid_: Projection (for a document)
 
 **Trusted document**:

@@ -1376,7 +1376,8 @@ public sealed class TypedReadTests : IDisposable
         Assert.Equal(["nameUpper"], founder.Select(p => p.Key).ToArray());
         Assert.False(site.Personal);
 
-        // A hidden computed input is read for the model and removed again, without marking the answer or showing the field.
+        // A stored computed value is read from storage without reading or showing its hidden input, and without marking
+        // the answer or showing the field.
         var hidden = await site.Query<Essay>().Where("id", Id("ridge"))
             .Select(e => new { e.NoteLength }).Include(nameof(Essay.Author)).ToListAsync(Ct);
         var hiddenRest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select={Escape("noteLength,author{*}")}")).Expect(HttpStatusCode.OK);
@@ -1571,7 +1572,7 @@ public sealed class TypedReadTests : IDisposable
     }
 
     [Fact]
-    public async Task A_projected_computed_field_reads_a_hidden_input_under_an_included_or_whole_returned_reference()
+    public async Task A_projected_computed_field_uses_the_stored_value_under_an_included_or_whole_returned_reference()
     {
         await using var host = await StartAsync();
         var site = await OpenAsync(host);
@@ -1832,6 +1833,13 @@ public sealed class TypedReadTests : IDisposable
         Assert.Equal(["authorTitle", "date", "summaryLength", "writer"], fields.Select(p => p.Key).Order(StringComparer.Ordinal).ToArray());
         Assert.DoesNotContain("note", fields.Select(p => p.Key));
         Assert.False(pendingSite.Personal);
+
+        // A reader admitted to the hidden input gets a separate selection from the same pending view and evaluates the
+        // getter from the visible input.
+        var signedIn = await OpenAsync(restarted, new ReadRequest { VisitorGroups = [] });
+        var admitted = await signedIn.Query<Essay>().Where("id", Id("ridge")).Select(e => new { e.NoteEchoLength }).ToListAsync(Ct);
+        Assert.Equal(13, Assert.Single(admitted).Value.NoteEchoLength);
+        Assert.DoesNotContain("note", admitted[0].Document["fields"]!.AsObject().Select(p => p.Key));
         _ = fresh;
     }
 
