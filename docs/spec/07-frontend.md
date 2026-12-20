@@ -684,11 +684,14 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   it, while `Value` still exposes only what the selector returns. Over an interface or several returned types, the same
   member names become a per-type selection; the reader's declared component-view `ReadIncludes` apply to the components
   a typed projection returns too. A computed property is read from its stored published value, the same value REST and
-  GraphQL return; visible inputs may be kept for the model as **computed inputs** and trimmed from the returned
-  `Document`, while visible fields an `Include` returns whole stay in it. A field the reader isn't shown is never read
-  as an input, put in the model or written to the document; those inputs don't make the answer restricted, only
+  GraphQL return; only the computed field and what the selector touches are selected (visible inputs are kept as
+  **computed inputs** only when a pending plan hasn't stored the new computed key yet, and are trimmed from the
+  returned `Document`; visible fields an `Include` returns whole stay in it). A field the reader isn't shown is never
+  read as an input, put in the model or written to the document; those inputs don't make the answer restricted, only
   returned fields (and `where`/`sort`/counts on a field with a visibility) do, so a projected computed value is as
-  cacheable as REST's `select` of the same key.
+  cacheable as REST's `select` of the same key. A computed value's own `[Visibility]` hides it from typed projections
+  too (its value is `null` or the type's default, with no field in `Document`); without one it stays public even when
+  computed from a hidden field.
   The selector is parsed, checked and compiled once per structural expression shape in a bounded cache (literal
   constants and their types are part of the key); captured closure values are parameters of the cached delegate, so
   each call supplies its own captures without recompiling. The selector may chain LINQ operators that keep or return

@@ -86,6 +86,29 @@ public sealed class VisibilityTests
     }
 
     [Fact]
+    public void Writes_a_computed_values_own_visibility_into_the_manifest()
+    {
+        var run = Run("""
+            [assembly: VisibilityGroup("members")]
+            [Entry("note")]
+            public sealed partial record Note : IEntry
+            {
+                [Title] public required string Title { get; init; }
+                [Computed, Visibility("members")] public string? TitleUpper => Title.ToUpperInvariant();
+                [Computed] public string? OpenUpper => Title.ToUpperInvariant();
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var schema = Aronia.Schema.ContentSchema.Parse(ManifestOf(run.Source("aronia.schema.g.cs")));
+        var note = schema.FindType("note")!;
+        Assert.Equal(["members"], note.Manifest.Computed!.Single(c => c.Key == "titleUpper").Visibility);
+        Assert.Equal(["members"], note.Computed.Single(c => c.Key == "titleUpper").Manifest.Visibility);
+        Assert.Null(note.Manifest.Computed!.Single(c => c.Key == "openUpper").Visibility);
+        Assert.Null(note.Computed.Single(c => c.Key == "openUpper").Manifest.Visibility);
+    }
+
+    [Fact]
     public void Writes_a_fields_visibility_into_the_manifest()
     {
         var run = Run("""
@@ -116,7 +139,6 @@ public sealed class VisibilityTests
     [InlineData("[Component(\"c\")] public sealed partial record C : IComponent { [Visibility(\"signedIn\")] public string? Text { get; init; } }")]
     [InlineData("public sealed record Box { [Visibility(\"signedIn\")] public string? Text { get; init; } }\n[Entry(\"e\")] public sealed partial record E : IEntry { [Title] public string? Title { get; init; } public Box? Box { get; init; } }")]
     [InlineData("[Entry(\"e\")] public sealed partial record E : IEntry { [Title, Visibility(\"signedIn\")] public string? Title { get; init; } }")]
-    [InlineData("[Entry(\"e\")] public sealed partial record E : IEntry { [Title] public string? Title { get; init; } [Computed, Visibility(\"signedIn\")] public string Upper => \"\"; }")]
     [InlineData("[Page(\"p\")] public sealed partial record P : IPage<P> { public static RoutePattern<P> Route { get; } = RoutePattern.For<P>().Segment(p => p.Year).Slug(); [Title] public string? Title { get; init; } [Visibility(\"signedIn\")] public string? Year { get; init; } }")]
     // What it names: nothing, public, an undeclared group, nobody or signedIn combined; a property that can't be left out.
     [InlineData("[Entry(\"e\")] public sealed partial record E : IEntry { [Title] public string? Title { get; init; } [Visibility] public string? Text { get; init; } }")]

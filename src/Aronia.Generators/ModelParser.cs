@@ -606,7 +606,7 @@ internal static class ModelParser
                 yield return Diagnostic.Create(Diagnostics.InvalidVisibility, type.Location?.ToLocation(), type.Name,
                     $"[Visibility] names '{name}', which isn't a declared visibility group (declare it with [assembly: VisibilityGroup(\"{name}\")])");
             }
-            foreach (var field in type.Fields.Where(f => f.Visibility.Count > 0))
+            foreach (var field in type.Fields.Concat(type.Computed).Where(f => f.Visibility.Count > 0))
             {
                 if (type.Kind == "component")
                 {
@@ -1021,22 +1021,18 @@ internal static class ModelParser
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.StegaMisuse, location, property.Name, "a computed value is never marked (the engine computes it)"));
             }
-            if (HasAttribute(property, VisibilityAttribute))
-            {
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidVisibility, location, property.Name,
-                    "[Visibility] goes on an entry type's own fields, not on a computed value"));
-            }
             if (kind is not ("text" or "number" or "boolean" or "date" or "time" or "instant" or "decimal" or "enum" or "slug" or "list"))
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, location, property.Name,
                     "a computed value is a primitive (text, a number, bool, decimal, a date or time, an enum, a Slug) or a list of them"));
                 return null;
             }
+            var computedVisibility = ReadFieldVisibility(property, nested: false, kind == "list" || clrNullable, location, diagnostics);
             return new FieldModel(
                 CamelCase(property.Name), property.Name, kind, format, accessor, Required: false, Nullable: clrNullable, ClrNullable: clrNullable,
                 kind == "list" ? FieldDefault.EmptyList : FieldDefault.None, null, null, null, null, BuiltIn: false,
                 EnumName: enumName, ItemKind: itemKind, ItemFormat: itemFormat, ItemAccessor: itemAccessor, ItemType: itemType,
-                Location: LocationInfo.From(location));
+                Location: LocationInfo.From(location), Visibility: computedVisibility.ToEquatableArray());
         }
         var isList = kind is "refs" or "components" or "list";
         if (isList && clrNullable)

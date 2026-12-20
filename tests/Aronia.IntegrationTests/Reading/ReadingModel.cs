@@ -92,6 +92,14 @@ public sealed partial record Essay : IPage<Essay>, IHeaded
     [Computed]
     public string AuthorTitle => Author?.Title ?? "";
 
+    /// <summary>A computed value from a hidden input; it is public because it has no visibility of its own.</summary>
+    [Computed]
+    public int NoteEchoLength => (Note?.Length ?? 0) + 1;
+
+    /// <summary>A computed value with its own visibility: hidden readers get no value even from public inputs.</summary>
+    [Computed, Visibility(Visibility.SignedIn)]
+    public string? HiddenHeading => Heading.ToUpperInvariant();
+
     [Invariant, Filterable, Sortable]
     public EssayKind Kind { get; init; } = EssayKind.Story;
 

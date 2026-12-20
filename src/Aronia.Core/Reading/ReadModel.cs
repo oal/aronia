@@ -336,7 +336,7 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
     /// <param name="query">The read is a list's (a query): a missing include goes in the query.</param>
     /// <param name="template">The read is a page a template renders (its includes apply): a missing include goes there.</param>
     /// <param name="includes">The read's declared includes, which know the classes that render model types.</param>
-    public object? ReadEntry(JsonObject document, Selection selection, bool query, bool template, ReadIncludes includes, bool computedValues = false)
+    public object? ReadEntry(JsonObject document, Selection selection, bool query, bool template, ReadIncludes includes, bool computedValues = false, Query.Reader? reader = null)
     {
         var key = (string)document["type"]!;
         if (Code.FindTypeOrAlias(key) is not { } type)
@@ -350,6 +350,7 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
             Declared = includes,
             OwnerType = _byKey[type.Key].ClrType,
             ComputedValues = computedValues,
+            Reader = reader,
         });
     }
 
@@ -395,9 +396,9 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
         }
         var info = _byKey[type.Key];
         var instance = FieldJson.Read(level, current, info.FromFields);
-        if (level is Level { ComputedValues: true })
+        if (level is Level { ComputedValues: true } typed)
         {
-            AttachComputedValues(instance, type, info.ClrType, current);
+            AttachComputedValues(instance, type, info.ClrType, fields, current, typed.Reader);
         }
         return instance;
     }
@@ -429,6 +430,9 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
         /// <summary>A typed projection reads the stored computed values of each level it builds.</summary>
         public bool ComputedValues { get; init; }
 
+        /// <summary>Who reads a typed projection, so a computed value's own visibility hides it from the model too.</summary>
+        public Query.Reader? Reader { get; init; }
+
         private FieldSelection? Of(string key) =>
             selection is null ? null
             : selection.Fields.GetValueOrDefault(key)
@@ -444,7 +448,7 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
             {
                 return new Level(model, set?.FindField(field)?.Object, inner, owner, at, declared)
                 {
-                    Included = Included, Declared = Declared, OwnerType = OwnerType, ComputedValues = ComputedValues,
+                    Included = Included, Declared = Declared, OwnerType = OwnerType, ComputedValues = ComputedValues, Reader = Reader,
                 };
             }
             var type = model.Code.FindTypeOrAlias(component);
@@ -453,12 +457,13 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
                 : type?.RenamedFrom.FirstOrDefault(inner.Fragments.ContainsKey) is { } earlier ? inner.ForComponent(earlier)
                 : inner.ForComponent(component);
             return Included
-                ? new Level(model, type, own, owner, at, declared) { Included = true, Declared = Declared, OwnerType = OwnerType, ComputedValues = ComputedValues }
+                ? new Level(model, type, own, owner, at, declared) { Included = true, Declared = Declared, OwnerType = OwnerType, ComputedValues = ComputedValues, Reader = Reader }
                 : new Level(model, type, own, type?.Manifest.Name ?? component, [], Declaration.ComponentView)
                 {
                     Declared = Declared,
                     OwnerType = type is not null && model._byKey.TryGetValue(type.Key, out var info) ? info.ClrType : null,
                     ComputedValues = ComputedValues,
+                    Reader = Reader,
                 };
         }
 

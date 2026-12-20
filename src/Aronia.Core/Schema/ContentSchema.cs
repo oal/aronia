@@ -218,7 +218,11 @@ public sealed class FieldSchema
 
     /// <summary>A computed value's shape, parsed as a field.</summary>
     internal FieldSchema(ManifestComputed computed, string owner)
-        : this(new ManifestField { Key = computed.Key, Kind = computed.Kind, Format = computed.Format, Nullable = computed.Nullable, Enum = computed.Enum, Item = computed.Item }, owner)
+        : this(new ManifestField
+        {
+            Key = computed.Key, Kind = computed.Kind, Format = computed.Format, Nullable = computed.Nullable, Enum = computed.Enum, Item = computed.Item,
+            Visibility = computed.Visibility,
+        }, owner)
     {
     }
 

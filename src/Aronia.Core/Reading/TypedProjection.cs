@@ -224,7 +224,7 @@ internal sealed partial class ReadModel
 
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "The model's generated types keep their public properties.")]
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "The model's computed properties are read by name.")]
-    private static void AttachComputedValues(object instance, ContentTypeSchema type, Type clr, JsonObject fields)
+    private static void AttachComputedValues(object instance, ContentTypeSchema type, Type clr, JsonObject stored, JsonObject fields, Reader? reader)
     {
         if (type.Computed.Count == 0)
         {
@@ -233,11 +233,31 @@ internal sealed partial class ReadModel
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var field in type.Computed)
         {
-            fields.TryGetPropertyValue(field.Key, out var node);
             var property = PropertyOf(clr, field.Key);
-            values[field.Key] = property is null ? null : ReadStored(node, property.PropertyType);
+            if (property is null)
+            {
+                continue;
+            }
+            if (reader is not null && field.Visibility is not null && !field.Admits(reader))
+            {
+                // A computed value has its own visibility; a reader it doesn't admit gets no value, and the getter
+                // isn't allowed to derive one from the fields the model still has.
+                values[field.Key] = ReadStored(null, property.PropertyType);
+                continue;
+            }
+            // Only a key the stored document actually has (including an explicit null) shadows the getter. A computed
+            // property added by the code while a schema plan is pending falls back to its getter.
+            if (!stored.TryGetPropertyValue(field.Key, out _))
+            {
+                continue;
+            }
+            fields.TryGetPropertyValue(field.Key, out var node);
+            values[field.Key] = ReadStored(node, property.PropertyType);
         }
-        s_computedValues.AddOrUpdate(instance, values);
+        if (values.Count > 0)
+        {
+            s_computedValues.AddOrUpdate(instance, values);
+        }
     }
 
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2067", Justification = "Computed values are limited to the model generator's primitive types.")]
@@ -480,12 +500,17 @@ internal sealed partial class ReadModel
         }
         if (computed.Count > 0 && read is ContentTypeSchema readType)
         {
-            // A computed property is read from its stored value: keep the type's inputs as computed inputs (so they
-            // evaluate the model and are trimmed from the document), and the stored computed value when the applied
-            // schema has it. Explicit selections below overwrite these.
-            foreach (var field in readType.Fields)
+            // A computed property reads its stored value when the applied schema has it, so only that value is
+            // selected (plus what the selector otherwise touches). A computed property added by the code before a
+            // schema plan applies has no stored value: keep the type's fields as computed inputs so its getter can
+            // evaluate from the visible ones, and trimming removes them from the returned document.
+            var pending = computed.Where(key => readType.Computed.All(c => c.Key != key)).ToList();
+            if (pending.Count > 0)
             {
-                fields[field.Key] = new FieldSelection(null, null, []) { ComputedInput = true };
+                foreach (var field in readType.Fields)
+                {
+                    fields[field.Key] = new FieldSelection(null, null, []) { ComputedInput = true };
+                }
             }
             foreach (var key in computed)
             {

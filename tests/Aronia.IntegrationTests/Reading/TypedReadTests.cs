@@ -1777,4 +1777,116 @@ public sealed class TypedReadTests : IDisposable
         Assert.Equal(["L0", "L1", "L2", "L3", "L4"], labels);
         Assert.Equal(before + 1, site.Model.CompiledProjectionCount);
     }
+
+    [Fact]
+    public async Task A_projected_computed_value_selects_only_itself_and_pending_new_computed_falls_back_to_its_getter()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host);
+        var types = site.Model.EntryTypes(typeof(Essay), site.Scope.Site);
+        Expression<Func<Essay, object>> selector = e => new { e.SummaryLength, e.AuthorTitle };
+        var projection = site.Model.Projection<Essay, object>(selector, types);
+        var selection = site.Model.SelectionForProjection(site.Scope.Site, typeof(Essay), types, [], ReadIncludes.None, projection);
+        Assert.Equal(["authorTitle", "summaryLength"], selection.ForEntryType("essay").Fields.Keys.Order(StringComparer.Ordinal).ToArray());
+
+        var stored = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => new { e.SummaryLength, e.AuthorTitle }).ToListAsync(Ct);
+        var storedItem = Assert.Single(stored);
+        Assert.Equal((20, ""), (storedItem.Value.SummaryLength, storedItem.Value.AuthorTitle));
+        Assert.Equal(["authorTitle", "date", "summaryLength", "writer"], storedItem.Document["fields"]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal).ToArray());
+
+        // A computed property the code adds while the applied manifest lacks it has no stored value: fall back to its
+        // getter from visible fields, and never read a hidden field as an input.
+        var fresh = await OpenAsync(host);
+        await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET doc = doc #- '{fields,noteEchoLength}' WHERE type = 'essay'");
+        var manifest = JsonNode.Parse(ReadingModel.ManifestJson)!.AsObject();
+        var essay = manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "essay")!.AsObject();
+        var computed = essay["computed"]!.AsArray();
+        computed.Remove(computed.Single(c => (string?)c!["key"] == "noteEchoLength"));
+        // A field with stored data that the applied manifest doesn't have keeps the plan waiting (destructive prune).
+        manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "company")!["fields"]!.AsArray()
+            .Add(JsonNode.Parse("""{ "key": "motto", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }"""));
+        manifest["hash"] = "sha256:older";
+        await Database.ExecuteAsync(host, "UPDATE aronia.versions SET data = data || '{\"motto\":\"Up\"}' WHERE entry_id = $1::uuid", Id("press").ToString());
+        await Database.ExecuteAsync(host, "UPDATE aronia.schema_revisions SET hash = 'sha256:older', manifest = $1::jsonb", manifest.ToJsonString());
+        await using var restarted = await host.RestartAsync();
+        Assert.True(restarted.Services.GetRequiredService<SchemaRegistry>().IsPending);
+        var pendingSite = await OpenAsync(restarted);
+        var pending = await pendingSite.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => new { e.SummaryLength, e.NoteEchoLength, e.AuthorTitle }).ToListAsync(Ct);
+        var item = Assert.Single(pending);
+        Assert.Equal((20, 1, ""), (item.Value.SummaryLength, item.Value.NoteEchoLength, item.Value.AuthorTitle));
+        var fields = item.Document["fields"]!.AsObject();
+        Assert.Equal(["authorTitle", "date", "summaryLength", "writer"], fields.Select(p => p.Key).Order(StringComparer.Ordinal).ToArray());
+        Assert.DoesNotContain("note", fields.Select(p => p.Key));
+        Assert.False(pendingSite.Personal);
+        _ = fresh;
+    }
+
+    [Fact]
+    public async Task A_stored_computed_null_shadows_its_getter()
+    {
+        await using var host = await StartAsync();
+        await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{fields,authorTitle}', 'null') WHERE type = 'essay'");
+        var site = await OpenAsync(host);
+        var typed = await site.Query<Essay>().Where("id", Id("ridge")).Select(e => new { e.AuthorTitle }).ToListAsync(Ct);
+        var item = Assert.Single(typed);
+        Assert.Null(item.Value.AuthorTitle);
+        Assert.True(item.Document["fields"]!.AsObject().ContainsKey("authorTitle"));
+        Assert.Null(item.Document["fields"]!["authorTitle"]);
+        var rest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select=authorTitle")).Expect(HttpStatusCode.OK);
+        Assert.Equal(Without(rest.Json, "meta").ToJsonString(), item.Document.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_computed_value_has_its_own_visibility_across_REST_GraphQL_and_typed_reads()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host);
+        var rest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select={Escape("hiddenHeading,noteLength")}")).Expect(HttpStatusCode.OK);
+        Assert.Equal(12, (int)rest.Json["fields"]!["noteLength"]!);
+        Assert.DoesNotContain("hiddenHeading", rest.Json["fields"]!.AsObject().Select(p => p.Key));
+        Assert.True(rest.Response.Headers.CacheControl!.Public);
+
+        var gqlQuery = $$"""{ entry(id: "{{Id("ridge")}}", site: "main") { ... on Essay { hiddenHeading noteLength } } }""";
+        var gql = await host.Query.GetJson("graphql?query=" + Escape(gqlQuery));
+        Assert.Equal(HttpStatusCode.OK, gql.Status);
+        Assert.Null(gql.Body!["errors"]);
+        Assert.Null(gql.Body["data"]!["entry"]!["hiddenHeading"]);
+        Assert.Equal(12, (int)gql.Body["data"]!["entry"]!["noteLength"]!);
+        Assert.True(gql.Response.Headers.CacheControl!.Public);
+
+        var typed = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => new { e.HiddenHeading, e.NoteLength }).ToListAsync(Ct);
+        var anonymous = Assert.Single(typed);
+        Assert.Null(anonymous.Value.HiddenHeading);
+        Assert.Equal(12, anonymous.Value.NoteLength);
+        Assert.DoesNotContain("hiddenHeading", anonymous.Document["fields"]!.AsObject().Select(p => p.Key));
+        Assert.Equal(["date", "noteLength", "writer"], anonymous.Document["fields"]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal).ToArray());
+        Assert.False(site.Personal);
+
+        // A reader admitted to the computed value gets it, and returning it makes the answer private.
+        var token = (string)(await host.Authoring.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = "Signed in", ["site"] = "main", ["groups"] = new JsonArray() }))
+            .Expect(HttpStatusCode.Created).Json["secret"]!;
+        var admittedRest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select={Escape("hiddenHeading,noteLength")}", r => r.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token))).Expect(HttpStatusCode.OK);
+        Assert.Equal("THE RIDGE", (string?)admittedRest.Json["fields"]!["hiddenHeading"]);
+        Assert.True(admittedRest.Response.Headers.CacheControl!.Private);
+        var admittedGql = await host.Query.GetJson("graphql?query=" + Escape(gqlQuery),
+            r => r.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token));
+        Assert.Equal("THE RIDGE", (string?)admittedGql.Body!["data"]!["entry"]!["hiddenHeading"]);
+        Assert.True(admittedGql.Response.Headers.CacheControl!.Private);
+        var signedIn = await OpenAsync(host, new ReadRequest { VisitorGroups = [] });
+        var admittedTyped = await signedIn.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => new { e.HiddenHeading, e.NoteLength }).ToListAsync(Ct);
+        var admitted = Assert.Single(admittedTyped);
+        Assert.Equal(("THE RIDGE", 12), (admitted.Value.HiddenHeading, admitted.Value.NoteLength));
+        Assert.Equal(Without(admittedRest.Json, "meta").ToJsonString(), admitted.Document.ToJsonString());
+        Assert.True(signedIn.Personal);
+
+        // The same computed value without a visibility of its own stays public even when derived from a hidden field.
+        Assert.Equal(12, (int?)(await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select=noteLength")).Expect(HttpStatusCode.OK).Json["fields"]!["noteLength"]);
+        var derived = await site.Query<Essay>().Where("id", Id("ridge")).Select(e => new { e.NoteEchoLength }).ToListAsync(Ct);
+        Assert.Equal(13, Assert.Single(derived).Value.NoteEchoLength);
+        Assert.False(site.Personal);
+    }
 }

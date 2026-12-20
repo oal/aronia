@@ -177,6 +177,9 @@ public sealed record ManifestComputed
     public bool Nullable { get; init; }
     public string? Enum { get; init; }
     public ManifestItem? Item { get; init; }
+
+    /// <summary>Who reads the computed value on the Query API (<c>[Visibility]</c> on the computed property); absent for every reader.</summary>
+    public IReadOnlyList<string>? Visibility { get; init; }
 }
 
 /// <summary>The items of a <c>list</c> field.</summary>

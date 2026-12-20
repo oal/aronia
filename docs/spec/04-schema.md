@@ -53,6 +53,9 @@ public sealed partial record Article : IPage<Article>
 
     [Computed]                                   // computed at publish time, returned and typed
     public int ReadingMinutes => Body.WordCount() / 220;
+
+    [Computed, Visibility(Visibility.SignedIn)]   // a computed value has its own visibility
+    public string? PrivateReadingCode => ReadingMinutes.ToString();
 }
 
 [Page("newsPage")]
@@ -290,7 +293,7 @@ These attributes don't change the data shape:
 | `[Searchable(Weight)]` | Full-text weight (`SearchWeight.A`–`D`, default `B`; the title is always `A`). As built (M4-B): text, slug and rich-text fields of an entry type, not inside components or plain objects (ARN0007 otherwise); the manifest records `searchable: "B"` |
 | `[PersonalData]` | *M10-B*: the field holds personal data (an email address, a phone number, a person's name); `aronia sync pull --scrub` replaces its values when content is copied into another environment ([11](11-dx-testing.md#environment-sync)). An entry type's own fields only, not inside components or plain objects (ARN0028 otherwise); the manifest records `personalData: true` and codegen notes it in the field's comment. Marking a field changes the manifest's hash and no storage (no plan step). *M10-B2*: scrubbing only gives values that publish. An optional field becomes null (its default when it can't be null, an empty list for a list); a required text or slug field becomes `[PersonalData(Placeholder = "user-{hash}@example.invalid")]`'s placeholder when one is declared (`{hash}` is 8 hex characters, the same for the same entry and field; the manifest records `personalDataPlaceholder`), else `scrubbed-{8 hex}`. ARN0029 refuses what that wouldn't meet: a required field of another kind; a required text field with `[Pattern]`, a `[MinLength]` over 17 or a `[MaxLength]` under 17 and no placeholder; a placeholder on a field that isn't text, or one that misses the field's length, pattern or slug format; a `[Unique]` field's placeholder without `{hash}`. *M10-C1*: a placeholder is checked with `{hash}` as several values (all digits, all letters, mixed), its length counted in text elements as publishing counts it, and an empty placeholder on a required field is refused |
 | `[Filterable]`, `[Sortable]` | Allowed in Query API `where` and `sort` (REST and GraphQL); generates an index |
-| `[Computed]` | Computed properties included in published documents |
+| `[Computed]` | Computed properties included in published documents. A computed value is a stored field of its own: `[Visibility]` on the computed property governs who reads it (its inputs' visibility is not inferred; a value derived from a hidden field is public unless marked) |
 | `[AiInstructions("…")]` | Guidance surfaced to agents in the schema description and MCP tool hints. Not built yet ([12](12-roadmap.md#after-v1)): today agents read `[Display]`'s descriptions in the manifest (`describe_schema` returns them) and the remote MCP server's `Aronia:Mcp:Instructions` ([08](08-agents.md#tools)) |
 
 ### Visibility groups (M20)
@@ -312,9 +315,11 @@ public partial record Guide : IPage
 
 - A name that isn't declared (or `signedIn`) in `[Visibility]` is a generator error, and read tokens, the
   `Aronia-Visitor-Groups` header and Razor's `VisitorGroups` are checked against the declared names.
-- `[Visibility]` goes on entry types (pages, entries, assets) and on an entry type's own fields, not on component or
-  plain object fields: a field rule inside a component would make every reader's document a different shape at depth.
-  Not on the `[Title]` field (every listing reads it) or on a field used in a route pattern.
+- `[Visibility]` goes on entry types (pages, entries, assets), on an entry type's own fields and on its `[Computed]`
+  properties, not on component or plain object fields: a field rule inside a component would make every reader's
+  document a different shape at depth. Not on the `[Title]` field (every listing reads it) or on a field used in a route
+  pattern. A computed value's visibility is its own: it is public even when derived from a hidden field unless the
+  computed property itself has `[Visibility]`.
 - Adding, removing or changing `[Visibility]` on a field changes the manifest's hash and no storage; it is an
   `alterField` plan step because it changes what the search index holds (`searchIndex`: the field's values leave the
   index, or are indexed again).
@@ -433,7 +438,7 @@ that uses none of them has the same manifest as before.
 | `types[].term` | *M2*, `true` on an `ITerm<T>` type, whose fields start with the built-in `parent` (`ref` to the type itself) |
 | `types[].singleton`, `types[].singletonKey` | *M2*, when declared: one entry per site (`[Singleton]`), and the key field of a keyed singleton (`[Singleton(Key = "key")]`, one per site and value) |
 | `types[].redirects` | *M2*, `true` on the built-in `Redirect` type, whose published entries are manual redirect routes |
-| `types[].computed` | *M2*, when declared: computed values (`[Computed]`), each with `key`, `kind`, `format`, `nullable` (and `enum` or `item`) |
+| `types[].computed` | *M2*, when declared: computed values (`[Computed]`), each with `key`, `kind`, `format`, `nullable` (and `enum` or `item`), and `visibility` when declared on the computed property |
 | `types[].renamedFrom` | *M2*, when declared: the type's earlier keys (`[RenamedFrom("label")]` on the class) |
 | `types[].retired` | *M2*, `true` on a `[Retired]` type: no new entries, its entries still served until it is pruned |
 | `types[].visibility` | *As built (M20-A)*, when declared: the type's minimum visibility (`signedIn` or group names) |
