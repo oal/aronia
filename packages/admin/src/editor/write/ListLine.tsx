@@ -7,7 +7,10 @@ import type { JsonValue } from "@aronia-cms/client";
 import { Icon } from "../../components/icons.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { typeDescription, typeLabel, type FieldDef } from "../../model/form.js";
+import { isObject, type JsonObject } from "../../model/diff.js";
+import { itemPath } from "../../model/patch.js";
 import { textLikeType } from "../../model/writeMode.js";
+import { focusInto } from "./focus.js";
 import { useForm } from "../context.js";
 import { useElsewhere } from "../elsewhere.js";
 import { PLACE_BACK_EVENT } from "../richtext/events.js";
@@ -31,8 +34,11 @@ export function ListLine({
   /** The list's label. */
   label: string;
   allowed: readonly string[];
-  /** Adds an item of a type at the end, with its first field's value given (the text typed), and puts the caret in it. */
-  onInsert: (type: string, text?: { field: FieldDef; value: JsonValue; caret: number }) => void;
+  /**
+   * Adds an item of a type at the end, with its first field's value given (the text typed), and puts the caret in it.
+   * With text, returns a setter of that field, for what is typed before the caret gets there.
+   */
+  onInsert: (type: string, text?: { field: FieldDef; value: JsonValue; caret: number }) => ((value: JsonValue) => void) | undefined;
 }) {
   const { t } = useI18n();
   const ctx = useForm();
@@ -42,6 +48,9 @@ export function ListLine({
   const [text, setText] = useState("");
   const [active, setActive] = useState(0);
   const textType = textLikeType(ctx.model, allowed);
+  // An item made from typed text, until the caret moves into it: more keys typed meanwhile go on into its text, so a
+  // fast typist doesn't start an item per key.
+  const typing = useRef<{ text: string; set: (value: JsonValue) => void } | null>(null);
   const slash = text.startsWith("/");
   const open = slash || (text.length > 0 && textType === null);
   const own: LineItem[] = allowed.map((type) => ({
@@ -72,6 +81,31 @@ export function ListLine({
     if (open && !wasOpen.current) announce(t("slash.opened", { count: items.length }));
     wasOpen.current = open;
   }, [open, items.length, announce, t]);
+
+  /** What the line holds now: plain text on a list with a text-like type makes an item of it (the text in it). */
+  const take = (next: string) => {
+    if (!textType) {
+      setText(next);
+      setActive(0);
+      return;
+    }
+    const valueOf = (typed: string) => (textType.field.kind === "richText" ? paragraphOf(typed) : typed);
+    const made = typing.current;
+    if (made && next.length > 0) {
+      made.text += next;
+      setText("");
+      made.set(valueOf(made.text));
+      return;
+    }
+    if (next.length > 0 && !next.startsWith("/")) {
+      setText("");
+      const set = onInsert(textType.type, { field: textType.field, value: valueOf(next), caret: next.length });
+      typing.current = set ? { text: next, set } : null;
+      return;
+    }
+    setText(next);
+    setActive(0);
+  };
 
   const choose = (item: LineItem) => {
     setText("");
@@ -106,13 +140,18 @@ export function ListLine({
     if (event.key === "Enter") event.preventDefault();
     if (event.key === "ArrowUp" && text.length === 0) {
       event.preventDefault();
-      event.currentTarget.dispatchEvent(new CustomEvent(PLACE_BACK_EVENT, { bubbles: true }));
+      // Up from the line: into the list's last item, or with none, back to the place before the list.
+      const items = ctx.valueAt(path);
+      const last = Array.isArray(items) ? items[items.length - 1] : undefined;
+      const key = isObject(last ?? null) && typeof (last as JsonObject)["key"] === "string" ? ((last as JsonObject)["key"] as string) : null;
+      const body = key ? document.querySelector(`[data-item-path="${CSS.escape(itemPath(path, key))}"] .item-body`) : null;
+      if (!body || !focusInto(body, "end")) event.currentTarget.dispatchEvent(new CustomEvent(PLACE_BACK_EVENT, { bubbles: true }));
     }
   };
 
   const hint = textType ? t("write.line.text", { label }) : t("write.line", { label });
   return (
-    <div className="write-line">
+    <div className="write-line" data-slash-open={open ? "" : undefined}>
       <input
         ref={input}
         className="write-line-input"
@@ -128,18 +167,17 @@ export function ListLine({
         data-testid="write-line"
         onChange={(event) => {
           const next = event.target.value;
-          // Plain text on a list with a text-like type: an item of it, with the text, the caret at its end.
-          if (textType && next.length > 0 && !next.startsWith("/")) {
-            setText("");
-            const value = textType.field.kind === "richText" ? paragraphOf(next) : next;
-            onInsert(textType.type, { field: textType.field, value, caret: next.length });
+          // While a key is being composed (IME, a dead key), the line shows it; what it makes comes at the end.
+          if ((event.nativeEvent as InputEvent).isComposing) {
+            setText(next);
             return;
           }
-          setText(next);
-          setActive(0);
+          take(next);
         }}
+        onCompositionEnd={(event) => take(event.currentTarget.value)}
         onKeyDown={onKeyDown}
         onBlur={() => {
+          typing.current = null;
           if (slash) setText("");
         }}
       />

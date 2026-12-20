@@ -91,12 +91,13 @@ const start = (): { [key: string]: Json } => ({
   sections: [{ key: "s1", type: "banner", fields: { headline: "Welcome", text: null } }],
 });
 
-function host() {
+function host({ readOnlyFields = [] }: { readOnlyFields?: string[] } = {}) {
   let fields = start();
   let revision = 2;
+  const sites: Json = [{ site: "main", types: [{ type: "article", permissions: ["content.read", "content.write", "content.publish"], publishDirectly: true, publishApproval: null, readOnlyFields }] }];
   return fakeHost((call) => {
     const path = pathOf(call);
-    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations }) };
+    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations, ...(readOnlyFields.length > 0 ? { sites } : {}) }) };
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
     if (path === `${BASE}/entries/${ID}` && call.method === "GET") return { status: 200, body: article(url(call).searchParams.get("locale") ?? "en", fields, revision) };
     if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
@@ -327,6 +328,83 @@ describe("write mode", () => {
     await waitFor(() => expect(screen.queryByTestId("write-back")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(dom));
     expect(editor.state.selection.from).toBe(editor.state.doc.content.size - 1);
+  });
+
+  it("puts what is typed before the caret reaches the new item into that item, not a new one per key", async () => {
+    const fake = host();
+    await open(fake);
+    const line = screen.getByRole("combobox", { name: "Add to Sections" });
+    fireEvent.change(line, { target: { value: "W" } });
+    fireEvent.change(line, { target: { value: "i" } });
+    fireEvent.change(line, { target: { value: "n" } });
+    const quotation = await screen.findByRole("textbox", { name: "Quotation" });
+    await waitFor(() => expect(document.activeElement).toBe(quotation));
+    expect(quotation).toHaveProperty("value", "Win");
+    expect(screen.getAllByRole("textbox", { name: "Quotation" })).toHaveLength(1);
+  });
+
+  it("goes up from a list's line into its last item, and ArrowUp inside an item stays in the list", async () => {
+    const fake = host();
+    await open(fake);
+    const line = screen.getByRole("combobox", { name: "Add to Sections" });
+    line.focus();
+    fireEvent.keyDown(line, { key: "ArrowUp" });
+    const text = document.querySelector<HTMLTextAreaElement>("[data-item-path] textarea")!;
+    await waitFor(() => expect(document.activeElement?.closest('[data-item-path]')).toBeTruthy());
+    text.focus();
+    text.setSelectionRange(0, 0);
+    fireEvent.keyDown(text, { key: "ArrowUp" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(document.activeElement).toBe(text);
+  });
+
+  it("leaves Escape to a list line's open menu while there is a way back, and to the side's panels", async () => {
+    const fake = host();
+    await open(fake);
+    const { editor } = body();
+    act(() => {
+      editor.commands.focus("end");
+      editor.commands.insertContent(" /ban");
+    });
+    const listbox = await screen.findByRole("listbox", { name: "Insert into Text" });
+    fireEvent.click(within(listbox).getByRole("option", { name: /Banner/ }));
+    await screen.findByTestId("write-back");
+    const line = screen.getByRole("combobox", { name: "Add to Sections" });
+    line.focus();
+    fireEvent.change(line, { target: { value: "/" } });
+    await screen.findByRole("listbox", { name: "Insert into Sections" });
+    fireEvent.keyDown(line, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("listbox", { name: "Insert into Sections" })).toBeNull());
+    expect(screen.getByTestId("write-back")).toBeTruthy();
+    const details = screen.getByRole("tab", { name: "Details" });
+    details.focus();
+    fireEvent.keyDown(details, { key: "Escape" });
+    expect(screen.getByTestId("write-back")).toBeTruthy();
+  });
+
+  it("keeps the focus where it is in a chip's popover while the field changes", async () => {
+    const fake = host();
+    await open(fake);
+    fireEvent.click(screen.getByRole("button", { name: "Add Published on" }));
+    const popover = await screen.findByRole("dialog", { name: "Published on" });
+    const done = within(popover).getByTestId("write-chip-done");
+    await waitFor(() => expect(popover.contains(document.activeElement)).toBe(true));
+    done.focus();
+    fireEvent.change(within(popover).getByLabelText("Published on"), { target: { value: "2026-10-01" } });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(document.activeElement).toBe(done);
+  });
+
+  it("offers no elsewhere item for a place the actor may not change", async () => {
+    const fake = host({ readOnlyFields: ["sections"] });
+    await open(fake);
+    const { editor } = body();
+    act(() => {
+      editor.commands.focus("end");
+      editor.commands.insertContent(" /");
+    });
+    const listbox = await screen.findByRole("listbox", { name: "Insert into Text" });
+    expect(within(listbox).queryByRole("group", { name: "Elsewhere in this article" })?.textContent ?? "").not.toContain("Sections");
   });
 
   it("speaks Norwegian", async () => {

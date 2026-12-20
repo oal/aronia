@@ -1602,6 +1602,12 @@ internal static class ModelParser
             context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, objectDisplay.Location, "Display", type.Name,
                 "a plain object has no label of its own; label the fields that hold it, and its own fields"));
         }
+        if (type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.WriteModeAttribute") is { } writeMode)
+        {
+            context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidWriteMode,
+                writeMode.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? usedAt, type.Name,
+                "it is a plain object; write mode lays out entry and page types"));
+        }
 
         var inner = context with { TypeLocalized = null, ObjectPath = context.ObjectPath.Push(fullName) };
         var fields = new List<FieldModel>();

@@ -453,7 +453,8 @@ and writes it with no converter, and `@aronia-cms/richtext`'s types check what i
 - **The `/` menu** (in every layout): `/` at the start of a line or after a space opens a menu of what the field allows
   (paragraph, headings, lists, quote, code, divider, table) and its component types, filtered by what is typed after the
   `/`; the arrows choose, Enter or Tab inserts, Escape closes and leaves the text. Items with a Markdown shortcut say it
-  (`## and a space`), and an empty field's hint under it names the shortcuts the field allows. In write mode the menu also
+  (`## and a space`), and a hint under the field while it has focus names the shortcuts the field allows (it is the
+  text's description for screen readers too). In write mode the menu also
   offers other places ([Write mode](#write-mode)).
 
 *As built (the `/` menu)*: `@tiptap/suggestion` (MIT, pinned at the other TipTap packages' version) drives

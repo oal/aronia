@@ -218,9 +218,10 @@ public sealed class EditorMetadataTests
     }
 
     [Theory]
-    // A component or asset type, a type whose every place is grouped, hidden, a reference or a date, and a retired text.
+    // A component or asset type, a plain object, a type whose every place is grouped, hidden, a reference or a date, and a retired text.
     [InlineData("""[Component("c"), WriteMode] public sealed partial record C : IComponent { public string? Text { get; init; } }""")]
     [InlineData("""[Asset("a"), WriteMode] public sealed partial record A : IImage { public string? Caption { get; init; } }""")]
+    [InlineData("""[WriteMode] public sealed record Seo { public string? Title { get; init; } } [Entry("e")] public sealed partial record E : IEntry { public string? Title { get; init; } public Seo Seo { get; init; } = new(); }""")]
     [InlineData("""[Entry("e"), WriteMode] public sealed partial record E : IEntry { [Display(Group = "Details")] public string? Title { get; init; } }""")]
     [InlineData("""[Entry("e"), WriteMode] public sealed partial record E : IEntry { [Hidden] public string? Title { get; init; } public DateOnly? On { get; init; } }""")]
     [InlineData("""[Page("p"), WriteMode] public sealed partial record P : IPage<P> { [Retired] public string? Title { get; init; } }""")]

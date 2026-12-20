@@ -90,7 +90,9 @@ export function WriteDocument({ type }: { type: TypeDef }) {
     return () => el.removeEventListener(PLACE_BACK_EVENT, onBack);
   });
 
-  // Going back: Escape (unless something open takes it first: the `/` menu, a chip, a dialog or a menu), or the button.
+  // Going back: Escape in the document (unless something there takes it first: a `/` menu, a list line's menu, a chip,
+  // a dialog or a menu, or the text's toolbar, whose Escape goes back into the text), or the button. It listens in the
+  // capture phase because the text's editor takes every Escape; so the things that take it are named here.
   const back = useCallback(() => {
     setOrigin((was) => {
       if (was) requestAnimationFrame(() => was.restore());
@@ -102,7 +104,9 @@ export function WriteDocument({ type }: { type: TypeDef }) {
     if (!origin) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (chip !== null || root.current?.querySelector("[data-slash-open]") || document.querySelector('[role="dialog"][aria-modal="true"], .popover[data-trigger], .react-aria-Popover')) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target || !root.current?.contains(target) || target.closest(".rt-toolbar")) return;
+      if (chip !== null || root.current.querySelector("[data-slash-open]") || document.querySelector('[role="dialog"][aria-modal="true"], .popover, .react-aria-Popover')) return;
       event.preventDefault();
       event.stopPropagation();
       back();
@@ -137,10 +141,13 @@ export function WriteDocument({ type }: { type: TypeDef }) {
         () => document.querySelector(`[data-item-path="${CSS.escape(`${path}[k:${key}]`)}"] .item-body`),
         (body) => whenDrawn(() => writable(body), () => focusInto(body, "start")),
       );
+    // A place the form shows read-only (the entry's, the field's own, a permission the actor lacks) takes nothing from here.
+    const editable = (field: FieldDef) => !(ctx.readOnly || field.readOnly || field.retired || field.computed || ctx.readOnlyFields.has(field.key));
     for (const place of layout.places) {
       const field = place.field;
       const to = label(field);
-      if (place.role === "list" && !place.field.readOnly) {
+      if (!editable(field)) continue;
+      if (place.role === "list") {
         for (const ty of allowedComponents(ctx.model, field)) {
           add(
             { id: `list:${field.key}:${ty}`, at: field.key, icon: <Icon name="plus" />, label: typeLabel(ctx.model, ty), hint: typeDescription(ctx.model, ty), to, keywords: `${ty.toLowerCase()} ${to.toLowerCase()}` },
@@ -187,7 +194,7 @@ export function WriteDocument({ type }: { type: TypeDef }) {
     }
     for (const group of layout.chips) {
       for (const field of group.fields) {
-        if (field.kind !== "ref" && field.kind !== "refs") continue;
+        if ((field.kind !== "ref" && field.kind !== "refs") || !editable(field)) continue;
         const to = group.group ? groupLabel(ctx.model, group.group) : t("write.elsewhere.own");
         add({ id: `chip:${field.key}`, at: field.key, icon: <Icon name="link" />, label: label(field), hint: t("write.elsewhere.chip", { group: to }), to: label(field), keywords: "reference" }, () => setChip(field.key));
       }
@@ -212,7 +219,15 @@ export function WriteDocument({ type }: { type: TypeDef }) {
     if (event.key === "Enter" && !event.shiftKey && (place.role === "title" || place.role === "lede")) {
       event.preventDefault();
       goToPlace(index, 1);
-    } else if (event.key === "ArrowUp" && index > 0 && atStart(target) && target.closest("[data-place]") === event.currentTarget) {
+    } else if (
+      event.key === "ArrowUp" &&
+      index > 0 &&
+      atStart(target) &&
+      // The place's own editor, not a field inside a component or list item (or a list's line, which goes up itself).
+      place.role !== "list" &&
+      place.role !== "component" &&
+      target.closest("[data-path]")?.getAttribute("data-path") === place.field.key
+    ) {
       event.preventDefault();
       goToPlace(index, -1);
     }
@@ -405,9 +420,13 @@ function ChipPopover({ field, name, anchor, onClose, children }: { field: FieldD
   const titleId = `${idFor(field.key)}-chip-title`;
   const close = useRef(onClose);
   close.current = onClose;
+  // The chip as of this render: kept in a ref, so placing and the listeners stay put while the form re-renders on
+  // every edit (and focus moves into the popover once, when it opens).
+  const anchorOf = useRef(anchor);
+  anchorOf.current = anchor;
   const place = useCallback(() => {
     const el = box.current;
-    const chip = anchor();
+    const chip = anchorOf.current();
     if (!el || !chip) return;
     const room = { left: 0, top: 0, right: document.documentElement.clientWidth || window.innerWidth, bottom: window.innerHeight };
     const region = chip.getBoundingClientRect();
@@ -417,7 +436,7 @@ function ChipPopover({ field, name, anchor, onClose, children }: { field: FieldD
     el.style.setProperty("left", `${Math.round(at.left)}px`);
     el.style.setProperty("top", `${Math.round(at.top)}px`);
     el.dataset["placed"] = "";
-  }, [anchor]);
+  }, []);
   useLayoutEffect(() => {
     place();
     whenDrawn(
@@ -435,7 +454,7 @@ function ChipPopover({ field, name, anchor, onClose, children }: { field: FieldD
     // A click outside (not on its chip, nor in a menu or picker the editor opened) closes it, focus staying where it went.
     const onDown = (event: PointerEvent) => {
       const target = event.target as Element | null;
-      if (!target || el?.contains(target) || anchor()?.contains(target) || target.closest(".popover, [role='dialog'], [role='listbox'], .react-aria-Popover")) return;
+      if (!target || el?.contains(target) || anchorOf.current()?.contains(target) || target.closest(".popover, [role='dialog'], [role='listbox'], .react-aria-Popover")) return;
       close.current(false);
     };
     document.addEventListener("pointerdown", onDown, true);
@@ -445,7 +464,7 @@ function ChipPopover({ field, name, anchor, onClose, children }: { field: FieldD
       window.removeEventListener("scroll", place, true);
       document.removeEventListener("pointerdown", onDown, true);
     };
-  }, [place, anchor]);
+  }, [place]);
   return (
     <div
       ref={box}

@@ -436,6 +436,8 @@ export function ComponentsEditor(p: FieldEditorProps) {
             },
             (row) => focusInto(row, text ? "end" : "start"),
           );
+          // What is typed before the caret reaches the item goes on into its text field.
+          return text ? (value: JsonValue) => ctx.set(childPath(at, text.field.key), value) : undefined;
         }}
       />
     ) : allowed.length === 1 ? (
