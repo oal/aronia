@@ -9,6 +9,7 @@ using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Query;
 using Aronia.Schema;
+using Aronia.Serialization;
 using Aronia.Storage;
 
 namespace Aronia.Reading;
@@ -64,14 +65,21 @@ internal sealed class ProjectionField
     public SelectionPlan Children() => Inner ??= new SelectionPlan();
 }
 
+/// <summary>The compiled shape of a selector: the model entry and the captured closure values it reads.</summary>
+internal delegate TResult ProjectionRead<T, TResult>(T entry, object?[] captures);
+
 /// <summary>A selector expression analysed against the model and a query's types, ready to build selections and values.</summary>
 internal sealed class TypedProjection<T, TResult> where T : class
 {
-    public TypedProjection(string key, SelectionPlan plan, Func<T, TResult> read)
+    private readonly ProjectionRead<T, TResult> _read;
+    private readonly object?[] _captured;
+
+    public TypedProjection(string key, SelectionPlan plan, ProjectionRead<T, TResult> read, object?[] captured)
     {
         Key = key;
         Plan = plan;
-        Read = read;
+        _read = read;
+        _captured = captured;
         HasComputed = plan.HasComputed();
     }
 
@@ -83,8 +91,8 @@ internal sealed class TypedProjection<T, TResult> where T : class
     /// <summary>Whether any frame of the selector reads a computed property.</summary>
     public bool HasComputed { get; }
 
-    /// <summary>The compiled projection: a captured value compiles it on every call, others share one delegate.</summary>
-    public Func<T, TResult> Read { get; }
+    /// <summary>Runs the compiled projection with the captured values this selector was made with.</summary>
+    public TResult Read(T entry) => _read(entry, _captured);
 }
 
 internal sealed partial class ReadModel
@@ -93,10 +101,15 @@ internal sealed partial class ReadModel
     private readonly ConcurrentDictionary<string, Delegate> _projections = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Selection> _projectedSelections = new(StringComparer.Ordinal);
 
+    /// <summary>How many selector shapes have a compiled projection cached (a bounded count).</summary>
+    internal int CompiledProjectionCount => _projections.Count;
+
     /// <summary>
     /// Analyses and compiles a typed selector: validates what it reads, works out the fields each queried type keeps,
-    /// and caches the plan by structural expression shape. Captured closure values compile per call (their values
-    /// aren't part of the shape), so a projection never runs with another capture's value.
+    /// and caches the plan and compiled projection by structural expression shape. Captured closure objects are
+    /// parameters of the compiled projection, so each call supplies its own capture values while sharing the delegate.
+    /// A computed property is read from its stored computed value, matching the returned document, never by reading
+    /// hidden inputs into the model.
     /// </summary>
     public TypedProjection<T, TResult> Projection<T, TResult>(Expression<Func<T, TResult>> selector, IReadOnlyList<ContentTypeSchema> types) where T : class
     {
@@ -112,25 +125,217 @@ internal sealed partial class ReadModel
                 _plans.TryAdd(key, plan);
             }
         }
-        var captured = ExpressionShape.HasCapture(selector);
-        Func<T, TResult> read;
-        if (captured)
+        var rewriter = new ProjectionRewriter();
+        var body = rewriter.Visit(selector.Body)!;
+        if (!_projections.TryGetValue(key, out var compiled))
         {
-            read = selector.Compile();
-        }
-        else
-        {
-            if (!_projections.TryGetValue(key, out var compiled))
+            var lambda = Expression.Lambda<ProjectionRead<T, TResult>>(body, selector.Parameters[0], rewriter.Captures);
+            compiled = lambda.Compile();
+            if (_projections.Count < MaxCompiled)
             {
-                compiled = selector.Compile();
-                if (_projections.Count < MaxCompiled)
+                _projections.TryAdd(key, compiled);
+            }
+        }
+        var values = rewriter.CaptureValues();
+        return new TypedProjection<T, TResult>(key, plan, (ProjectionRead<T, TResult>)compiled, values);
+    }
+
+    /// <summary>Replaces computed property reads with their stored values and capture constants with array slots.</summary>
+    private sealed class ProjectionRewriter : ExpressionVisitor
+    {
+        private readonly Dictionary<ConstantExpression, int> _slots = new(ReferenceEqualityComparer.Instance);
+        private readonly List<ConstantExpression> _captures = [];
+
+        public ParameterExpression Captures { get; } = Expression.Parameter(typeof(object[]), "__captures");
+
+        public object?[] CaptureValues()
+        {
+            if (_captures.Count == 0)
+            {
+                return [];
+            }
+            var values = new object?[_captures.Count];
+            for (var i = 0; i < values.Length; i++)
+            {
+                values[i] = _captures[i].Value;
+            }
+            return values;
+        }
+
+        protected override Expression VisitConstant(ConstantExpression node)
+        {
+            if (!ExpressionShape.IsCaptureValue(node.Value))
+            {
+                return node;
+            }
+            if (!_slots.TryGetValue(node, out var slot))
+            {
+                slot = _captures.Count;
+                _slots[node] = slot;
+                _captures.Add(node);
+            }
+            return Expression.Convert(Expression.ArrayIndex(Captures, Expression.Constant(slot)), node.Type);
+        }
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            if (node.Expression is not null && node.Member is PropertyInfo property && property.IsDefined(typeof(ComputedAttribute), true))
+            {
+                var instance = Visit(node.Expression);
+                var call = Expression.Call(s_readComputed, Expression.Convert(instance, typeof(object)), Expression.Constant(FieldKey(property.Name)));
+                return Expression.Convert(call, property.PropertyType);
+            }
+            return base.VisitMember(node);
+        }
+    }
+
+    private static readonly ConditionalWeakTable<object, IReadOnlyDictionary<string, object?>> s_computedValues = new();
+    private static readonly MethodInfo s_readComputed = typeof(ReadModel).GetMethod(nameof(ReadComputed), BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "The model's types are generated and keep their public properties.")]
+    private static object? ReadComputed(object? instance, string key)
+    {
+        if (instance is null)
+        {
+            return null;
+        }
+        if (s_computedValues.TryGetValue(instance, out var values) && values.TryGetValue(key, out var stored))
+        {
+            return stored;
+        }
+        // A value that wasn't stored (an older document, or a draft without one) evaluates from the model's own
+        // visible fields; hidden fields were never handed to the model.
+        var property = instance.GetType().GetProperty(PropertyName(key), BindingFlags.Public | BindingFlags.Instance);
+        return property?.GetValue(instance);
+    }
+
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "The model's generated types keep their public properties.")]
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "The model's computed properties are read by name.")]
+    private static void AttachComputedValues(object instance, ContentTypeSchema type, Type clr, JsonObject fields)
+    {
+        if (type.Computed.Count == 0)
+        {
+            return;
+        }
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var field in type.Computed)
+        {
+            fields.TryGetPropertyValue(field.Key, out var node);
+            var property = clr.GetProperty(PropertyName(field.Key), BindingFlags.Public | BindingFlags.Instance);
+            values[field.Key] = property is null ? null : ReadStored(node, property.PropertyType);
+        }
+        s_computedValues.AddOrUpdate(instance, values);
+    }
+
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2067", Justification = "Computed values are limited to the model generator's primitive types.")]
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Computed values are limited to the model generator's primitive types.")]
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Computed values are limited to the model generator's primitive and list types.")]
+    private static object? ReadStored(JsonNode? node, Type targetType)
+    {
+        var type = Nullable.GetUnderlyingType(targetType) ?? targetType;
+        if (node is null)
+        {
+            if (targetType != type)
+            {
+                return null;
+            }
+            if (type == typeof(int)) return 0;
+            if (type == typeof(long)) return 0L;
+            if (type == typeof(double)) return 0d;
+            if (type == typeof(float)) return 0f;
+            if (type == typeof(decimal)) return 0m;
+            if (type == typeof(bool)) return false;
+            if (type == typeof(DateOnly)) return default(DateOnly);
+            if (type == typeof(TimeOnly)) return default(TimeOnly);
+            if (type == typeof(DateTimeOffset)) return default(DateTimeOffset);
+            if (type == typeof(Slug)) return default(Slug);
+            if (type == typeof(GeoPoint)) return default(GeoPoint);
+            if (type.IsEnum) return Enum.ToObject(type, 0);
+            return null;
+        }
+        if (type == typeof(string))
+        {
+            return node.GetValue<string>();
+        }
+        if (type == typeof(int))
+        {
+            return int.Parse(node.ToJsonString(), NumberStyles.Integer, CultureInfo.InvariantCulture);
+        }
+        if (type == typeof(long))
+        {
+            return long.Parse(node.ToJsonString(), NumberStyles.Integer, CultureInfo.InvariantCulture);
+        }
+        if (type == typeof(double))
+        {
+            return double.Parse(node.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture);
+        }
+        if (type == typeof(float))
+        {
+            return float.Parse(node.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture);
+        }
+        if (type == typeof(decimal))
+        {
+            return FieldJson.ItemDecimal(node);
+        }
+        if (type == typeof(bool))
+        {
+            return node.GetValue<bool>();
+        }
+        if (type == typeof(DateOnly))
+        {
+            return FieldJson.ItemDate(node);
+        }
+        if (type == typeof(TimeOnly))
+        {
+            return FieldJson.ItemTime(node);
+        }
+        if (type == typeof(DateTimeOffset))
+        {
+            return FieldJson.ItemInstant(node);
+        }
+        if (type == typeof(Slug))
+        {
+            return new Slug(node.GetValue<string>());
+        }
+        if (type == typeof(GeoPoint))
+        {
+            return FieldJson.ItemGeo(node);
+        }
+        if (type.IsEnum)
+        {
+            var key = node.GetValue<string>();
+            foreach (var name in Enum.GetNames(type))
+            {
+                var member = type.GetMember(name)[0];
+                var wire = member.GetCustomAttribute<EnumKeyAttribute>()?.Key ?? JsonNamingPolicy.CamelCase.ConvertName(name);
+                if (wire == key)
                 {
-                    _projections.TryAdd(key, compiled);
+                    return Enum.Parse(type, name);
                 }
             }
-            read = (Func<T, TResult>)compiled;
+            return Enum.ToObject(type, 0);
         }
-        return new TypedProjection<T, TResult>(key, plan, read);
+        if (node is JsonArray array && (type.IsArray || type.IsGenericType))
+        {
+            var element = type.IsArray ? type.GetElementType()! : type.GetGenericArguments()[0];
+            var items = Array.CreateInstance(element, array.Count);
+            for (var i = 0; i < array.Count; i++)
+            {
+                items.SetValue(ReadStored(array[i], element), i);
+            }
+            if (type.IsArray)
+            {
+                return items;
+            }
+            var listType = typeof(List<>).MakeGenericType(element);
+            var list = (System.Collections.IList)Activator.CreateInstance(listType)!;
+            foreach (var item in items)
+            {
+                list.Add(item);
+            }
+            return list;
+        }
+        throw new InvalidOperationException($"The computed value type '{targetType.Name}' isn't supported.");
     }
 
     /// <summary>The engine selection a projected query reads with: its selector's fields, plus the query's and the reader's declared includes.</summary>
@@ -245,7 +450,7 @@ internal sealed partial class ReadModel
         }
         return new FieldSelection(Both(projected.Expand, included.Expand), Both(projected.Nested, included.Nested), [.. projected.Presets.Union(included.Presets, StringComparer.Ordinal)])
         {
-            ModelOnly = projected.ModelOnly && included.ModelOnly,
+            ComputedInput = projected.ComputedInput && included.ComputedInput,
         };
     }
 
@@ -266,7 +471,7 @@ internal sealed partial class ReadModel
             // stored computed value when the applied schema has it. Explicit selections below overwrite these.
             foreach (var field in readType.Fields)
             {
-                fields[field.Key] = new FieldSelection(null, null, []) { ModelOnly = true };
+                fields[field.Key] = new FieldSelection(null, null, []) { ComputedInput = true };
             }
             foreach (var key in computed)
             {
@@ -298,7 +503,7 @@ internal sealed partial class ReadModel
     }
 
     /// <summary>
-    /// Cuts a shaped document down to what its selection returns after a projection's model was built: model-only fields
+    /// Cuts a shaped document down to what its selection returns after a projection's model was built: computed input fields
     /// (a computed property's inputs) are removed at every level, while fields selected or added by <c>Include</c> stay
     /// (recursing into the selection's nested expansions and including the renamed aliases the shaper serves).
     /// </summary>
@@ -347,7 +552,7 @@ internal sealed partial class ReadModel
             {
                 var chosen = selection.Fields.TryGetValue(key, out var fieldSelection) ? fieldSelection : null;
                 var visible = readField.Visibility is null || readField.Admits(reader);
-                if (selection.IncludesAll ? !visible : chosen is null || chosen.ModelOnly)
+                if (selection.IncludesAll ? !visible : chosen is null || chosen.ComputedInput)
                 {
                     values.Remove(key);
                     continue;
@@ -360,7 +565,7 @@ internal sealed partial class ReadModel
             }
             // A computed value or another key not in the model's normal fields.
             var chosenComputed = selection.Fields.TryGetValue(key, out var computedSelection) ? computedSelection : null;
-            if (!selection.IncludesAll && (chosenComputed is null || chosenComputed.ModelOnly))
+            if (!selection.IncludesAll && (chosenComputed is null || chosenComputed.ComputedInput))
             {
                 values.Remove(key);
             }
@@ -402,7 +607,7 @@ internal sealed partial class ReadModel
             }
             var returned = values.ContainsKey(owner.Key)
                 && (selection.IncludesAll
-                    || (selection.Fields.TryGetValue(owner.Key, out var chosen) && !chosen.ModelOnly));
+                    || (selection.Fields.TryGetValue(owner.Key, out var chosen) && !chosen.ComputedInput));
             if (!returned)
             {
                 values[alias] = null;
@@ -689,7 +894,7 @@ internal sealed partial class ReadModel
             {
                 case ModelInfo modelInfo:
                     return ModelMember(modelInfo, member, path);
-                case RefInfo reference when member.Name is "Entry" or "Value":
+                case RefInfo reference when member.Name == "Entry":
                     reference.Plan.ExpandReference = true;
                     var targets = reference.Field.Targets.Select(model.Code.FindType).OfType<ContentTypeSchema>()
                         .Where(t => m.Type.IsAssignableFrom(model.ClrTypeOf(t))).Cast<IFieldSet>().ToList();
@@ -1026,6 +1231,11 @@ internal sealed partial class ReadModel
             if (node.Conversion is not null)
             {
                 Visit(node.Conversion.Body);
+            }
+            if (node.NodeType == ExpressionType.Coalesce && (IsModelBearing(left) || IsModelBearing(right)))
+            {
+                throw Refuse($"The selector coalesces '{left.Path}' and '{right.Path}', so it doesn't say what it reads.", node,
+                    IsModelBearing(left) ? left.Path : right.Path);
             }
             if (left is ModelInfo l && right is ModelInfo r)
             {
@@ -1713,7 +1923,7 @@ internal sealed partial class ReadModel
 
         private static bool IsCaptureConstant(ConstantExpression c) => IsCaptureValue(c.Value);
 
-        private static bool IsCaptureValue(object? value) => value switch
+        internal static bool IsCaptureValue(object? value) => value switch
         {
             null => false,
             string or Type or decimal or DateTime or DateTimeOffset or Guid or DateOnly or TimeOnly => false,

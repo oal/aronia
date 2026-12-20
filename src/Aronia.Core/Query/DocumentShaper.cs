@@ -181,13 +181,12 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         {
             keys.Add(computed.Key);
         }
-        foreach (var (name, chosen) in selection.Fields)
+        foreach (var name in selection.Fields.Keys)
         {
             var field = type.FindField(name) ?? type.Fields.FirstOrDefault(f => f.EarlierKeys.Contains(name) || f.NewerKeys.Contains(name));
-            if (field is not null && (chosen.ModelOnly || field.Visibility is null || field.Admits(scope.Reader)))
+            if (field is not null && (field.Visibility is null || field.Admits(scope.Reader)))
             {
-                // A model-only computed input is read even when its field's visibility hides it from the reader: the model
-                // evaluates the computed property from it, and trimming removes it before the response is returned.
+                // A hidden field is never read, even as a computed value's input; computed values come from storage.
                 keys.UnionWith(field.ReadKeys);
             }
         }
@@ -196,23 +195,23 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
 
     private static bool Selected(Selection selection, FieldSchema field) =>
         selection.IncludesAll
-        || selection.Fields.Any(p => !p.Value.ModelOnly && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)));
+        || selection.Fields.Any(p => !p.Value.ComputedInput && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)));
 
-    /// <summary>Whether a selection returns a field's value (a model-only computed input is not returned).</summary>
+    /// <summary>Whether a selection returns a field's value (a computed input computed input is not returned).</summary>
     private static bool Returned(Selection? selection, FieldSchema field) =>
         selection is null
         || selection.IncludesAll
-        || selection.Fields.Any(p => !p.Value.ModelOnly && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)));
+        || selection.Fields.Any(p => !p.Value.ComputedInput && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)));
 
     /// <summary>
-    /// Whether a selection reads a field only to evaluate a computed property of its model: a model-only input isn't
-    /// returned under <c>*</c> either when its visibility hides it from the reader (a visible field an include returns
-    /// whole still stays in the document).
+    /// Whether a selection reads a visible field only as a computed value's input: it isn't returned under <c>*</c>
+    /// (a field an include returns whole still stays in the document, and a hidden field is never read at all).
     /// </summary>
-    private bool ModelOnly(Selection? selection, FieldSchema field) =>
+    private bool ComputedInputOnly(Selection? selection, FieldSchema field) =>
         selection is not null
-        && selection.Fields.Any(p => p.Value.ModelOnly && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)))
-        && !(selection.IncludesAll && (field.Visibility is null || field.Admits(scope.Reader)));
+        && !selection.IncludesAll
+        && selection.Fields.Any(p => p.Value.ComputedInput && (p.Key == field.Key || field.ReadKeys.Contains(p.Key)))
+        && (field.Visibility is null || field.Admits(scope.Reader));
 
     private async ValueTask ShapeLevelAsync(List<Node> nodes, int depth)
     {
@@ -309,22 +308,22 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     }
                 }
             }
-            // Model-only computed inputs are expanded for the model too, but their targets' visibility and tags don't
-            // belong to the returned document. Under an include that returns a whole entry, only inputs the reader isn't
-            // shown stay model-only; visible fields are returned as the include asks.
-            var modelOnly = new List<(Node Node, List<(string Key, JsonNode? Value)> Saved, JsonObject Values)>();
+            // Computed inputs are expanded for the model too: references respect the target's visibility and keep their
+            // cache tags, but targets that only an input reads don't make the answer restricted. Visible fields an
+            // include returns whole are returned, not treated as inputs.
+            var computedInputs = new List<(Node Node, List<(string Key, JsonNode? Value)> Saved, JsonObject Values)>();
             foreach (var node in group)
             {
                 var keys = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var (key, chosen) in node.Selection.Fields)
                 {
-                    if (!chosen.ModelOnly)
+                    if (!chosen.ComputedInput)
                     {
                         continue;
                     }
                     var field = node.Type!.FindField(key) ?? node.Type.FindByAlias(key)
                         ?? node.Type.Computed.FirstOrDefault(c => c.Key == key);
-                    if (field is null || ModelOnly(node.Selection, field))
+                    if (field is null || ComputedInputOnly(node.Selection, field))
                     {
                         keys.Add(key);
                     }
@@ -346,14 +345,14 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 }
                 if (saved.Count > 0)
                 {
-                    modelOnly.Add((node, saved, values));
+                    computedInputs.Add((node, saved, values));
                 }
             }
             await ExpandAsync([.. group.Select(n => ((IFieldSet)n.Type!, n.Fields))], group.Key.Locale, group.Key.UrlLocale, loaded, expanded, plain).ConfigureAwait(false);
-            if (modelOnly.Count > 0)
+            if (computedInputs.Count > 0)
             {
-                await ExpandAsync([.. modelOnly.Select(m => ((IFieldSet)m.Node.Type!, m.Values))], group.Key.Locale, group.Key.UrlLocale, loaded, null, plain, accountRestricted: false).ConfigureAwait(false);
-                foreach (var (node, saved, values) in modelOnly)
+                await ExpandAsync([.. computedInputs.Select(m => ((IFieldSet)m.Node.Type!, m.Values))], group.Key.Locale, group.Key.UrlLocale, loaded, null, plain, markRestricted: false).ConfigureAwait(false);
+                foreach (var (node, saved, values) in computedInputs)
                 {
                     foreach (var (key, _) in saved)
                     {
@@ -445,7 +444,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     /// components) are loaded whole, the others as stubs show them.
     /// </summary>
     private async ValueTask ExpandAsync(IReadOnlyList<(IFieldSet Set, JsonObject Values)> targets, string locale, string? urlLocale,
-        Dictionary<(string Locale, Guid Id), ReferencedRow> loaded, HashSet<string>? expanded = null, HashSet<JsonObject>? plain = null, bool accountRestricted = true)
+        Dictionary<(string Locale, Guid Id), ReferencedRow> loaded, HashSet<string>? expanded = null, HashSet<JsonObject>? plain = null, bool markRestricted = true)
     {
         var chain = Site.FallbackChain(locale);
         await ReferenceExpander.ExpandAllAsync(Schema, targets, async (ids, whole, token) =>
@@ -456,48 +455,48 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             {
                 // The document is the same whichever locale's URL the row carries.
                 loaded[(locale, row.Id)] = row;
-                if (row.DocumentJson is { } referenced && (scope.Reader.Sees(row.Visibility) || !accountRestricted) && JsonNode.Parse(referenced) is JsonObject target)
+                if (row.DocumentJson is { } referenced && scope.Reader.Sees(row.Visibility) && JsonNode.Parse(referenced) is JsonObject target)
                 {
                     if (target["fields"] is JsonObject targetFields)
                     {
                         // A stub's values (an asset's alt) follow the target's field visibility too.
                         var restricted = Restricted;
                         HideFields(Schema.FindType(row.Type), targetFields);
-                        if (!accountRestricted)
+                        if (!markRestricted)
                         {
                             Restricted = restricted;
                         }
                     }
                     known[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)target["sys"]?["title"], row.Url ?? (string?)target["sys"]?["url"], true, target["fields"] as JsonObject,
                         row.UrlLocale ?? row.Locale) { Visibility = row.Visibility, Locale = row.Locale, Whole = row.Whole };
-                    if (accountRestricted)
+                    if (row.AnchorRouteId is { } anchor)
+                    {
+                        // The URL hangs off an anchor: moving the anchor changes it without a publish of the entry.
+                        _tags.Add($"a:{anchor}");
+                    }
+                    if (urlLocale is { } readLocale && row.Locale != readLocale)
+                    {
+                        // A document from another locale than the one read in: its URL is (or may become) the reading
+                        // locale's route, which moves with that locale's routes (a fallback route appearing, the
+                        // reading locale's variant published or hidden), not with a publish of this document, and
+                        // routing purges the entry's tag when it does.
+                        _tags.Add($"e:{row.Id}");
+                    }
+                    if (Schema.FindType(row.Type) is { IsComponent: true })
+                    {
+                        // A shared component's fields are part of the response, so its changes must purge it.
+                        _tags.Add($"e:{row.Id}");
+                    }
+                    if (markRestricted)
                     {
                         if (row.Visibility != Reader.PublicVisibility)
                         {
                             Restricted = true;
                         }
-                        if (row.AnchorRouteId is { } anchor)
-                        {
-                            // The URL hangs off an anchor: moving the anchor changes it without a publish of the entry.
-                            _tags.Add($"a:{anchor}");
-                        }
-                        if (urlLocale is { } readLocale && row.Locale != readLocale)
-                        {
-                            // A document from another locale than the one read in: its URL is (or may become) the reading
-                            // locale's route, which moves with that locale's routes (a fallback route appearing, the
-                            // reading locale's variant published or hidden), not with a publish of this document, and
-                            // routing purges the entry's tag when it does.
-                            _tags.Add($"e:{row.Id}");
-                        }
                         if (row.UrlInReadLocale && row.UrlVisibility is { } urlVisibility && urlVisibility != Reader.PublicVisibility)
                         {
                             // The URL serves a document only some readers see (they see it, or it wouldn't be here).
                             Restricted = true;
-                        }
-                        if (Schema.FindType(row.Type) is { IsComponent: true })
-                        {
-                            // A shared component's fields are part of the response, so its changes must purge it.
-                            _tags.Add($"e:{row.Id}");
                         }
                     }
                 }
@@ -573,11 +572,6 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 {
                     Restricted = true;
                 }
-                continue;
-            }
-            if (ModelOnly(selection, field))
-            {
-                // Kept for the model (it needs the value to compute the selected output); TrimProjectedDocument removes it before returning.
                 continue;
             }
             fields.Remove(field.Key);

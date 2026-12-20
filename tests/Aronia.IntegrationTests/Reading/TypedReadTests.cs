@@ -916,7 +916,7 @@ public sealed class TypedReadTests : IDisposable
         Assert.Equal(("The ridge", "Kari", "Ridge Press"), (nested[0].Value.Heading, nested[0].Value.Author, nested[0].Value.Company));
         Assert.Equal(nestedRest.Json["fields"]!.AsObject().Select(f => (f.Key, f.Value?.ToJsonString())), nested[0].Document["fields"]!.AsObject().Select(f => (f.Key, f.Value?.ToJsonString())));
         Assert.Equal(Without(nestedRest.Json, "meta").ToJsonString(), nested[0].Document.ToJsonString());
-        var viaValue = await site.Query<Essay>().Where("id", Id("ridge")).Select(e => e.Author.Value!.Name).ToListAsync(Ct);
+        var viaValue = await site.Query<Essay>().Where("id", Id("ridge")).Select(e => e.Author.Entry!.Name).ToListAsync(Ct);
         Assert.Equal("Kari", Assert.Single(viaValue).Value);
     }
 
@@ -1587,7 +1587,10 @@ public sealed class TypedReadTests : IDisposable
             .Select(e => new { Entry = e.Author.Entry, e.Author.Entry!.SecretLength }).ToListAsync(Ct);
         var returned = Assert.Single(whole);
         Assert.Equal(3, returned.Value.SecretLength);
-        Assert.Equal(3, returned.Value.Entry!.SecretLength);
+        // The model returned whole never holds a hidden field; its getter recomputes without it, while the selected
+        // computed value above came from storage and matches the document.
+        Assert.Null(returned.Value.Entry!.Secret);
+        Assert.Equal(0, returned.Value.Entry!.SecretLength);
         Assert.Equal(Without(rest.Json, "meta").ToJsonString(), returned.Document.ToJsonString());
         var returnedFields = returned.Document["fields"]!["author"]!["fields"]!.AsObject();
         Assert.DoesNotContain("secret", returnedFields.Select(p => p.Key));
@@ -1627,6 +1630,9 @@ public sealed class TypedReadTests : IDisposable
             Expression.SwitchCase(Expression.Constant("some"), Expression.Constant(null, typeof(Ref<Person>))));
         var switched = Assert.Throws<ArgumentException>(() => query.Select(Expression.Lambda<Func<Essay, string>>(switchOnAuthor, parameter)));
         Assert.Contains("switches on 'e.Author'", switched.Message, StringComparison.Ordinal);
+        var coalesced = Assert.Throws<ArgumentException>(() => query.Select(e => (e.Editor ?? e.Author).Entry!.Name));
+        Assert.Contains("coalesces", coalesced.Message, StringComparison.Ordinal);
+        Assert.Contains("e.Author", coalesced.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1662,5 +1668,74 @@ public sealed class TypedReadTests : IDisposable
         var fields = rest.Json["fields"]!.AsObject();
         Assert.Equal("2027-03-02", (string?)fields["date"]);
         Assert.Equal("2027-03-02", (string?)fields["publishedOn"]);
+    }
+
+    [Fact]
+    public async Task A_computed_reference_value_respects_the_targets_visibility_without_leaking_it()
+    {
+        await using var host = await StartAsync();
+        await HideAsync(host, "kari", "members");
+        var site = await OpenAsync(host);
+        var rest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select={Escape("authorTitle,authorId")}")).Expect(HttpStatusCode.OK);
+        var typed = await site.Query<Essay>().Where("id", Id("ridge"))
+            .Select(e => new { e.AuthorTitle, e.AuthorId }).ToListAsync(Ct);
+        var item = Assert.Single(typed);
+        Assert.Equal((string?)rest.Json["fields"]!["authorTitle"], item.Value.AuthorTitle);
+        Assert.Equal((string?)rest.Json["fields"]!["authorId"], item.Value.AuthorId);
+        Assert.DoesNotContain("Kari", item.Value.AuthorTitle + item.Document.ToJsonString(), StringComparison.Ordinal);
+        Assert.Equal(Without(rest.Json, "meta").ToJsonString(), item.Document.ToJsonString());
+        // The hidden reference is null in the model, not a stub carrying its title or URL.
+        var entry = (await site.EntryAsync<Essay>(Id("ridge"), ["Author"], Ct))!.Entry;
+        Assert.Null(entry.Author.Entry);
+        Assert.Equal((Guid.Empty, (string?)null, (string?)null), (entry.Author.Id, entry.Author.Title, entry.Author.Url));
+        Assert.False(site.Personal);
+    }
+
+    [Fact]
+    public async Task Rest_and_GraphQL_select_a_computed_value_without_reading_or_returning_its_hidden_input()
+    {
+        await using var host = await StartAsync();
+        var rest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&select={Escape("noteLength,summaryLength,author{secretLength,secret}")}")).Expect(HttpStatusCode.OK);
+        var fields = rest.Json["fields"]!.AsObject();
+        Assert.Equal(12, (int)fields["noteLength"]!);
+        Assert.Equal(20, (int)fields["summaryLength"]!);
+        var authorFields = fields["author"]!["fields"]!.AsObject();
+        Assert.Equal(3, (int)authorFields["secretLength"]!);
+        Assert.DoesNotContain("secret", authorFields.Select(p => p.Key));
+        Assert.True(rest.Response.Headers.CacheControl!.Public);
+
+        var query = $$"""{ entry(id: "{{Id("ridge")}}", site: "main") { ... on Essay { noteLength summaryLength author { secretLength } } } }""";
+        var gql = await host.Query.GetJson("graphql?query=" + Escape(query));
+        Assert.Equal(HttpStatusCode.OK, gql.Status);
+        Assert.Null(gql.Body!["errors"]);
+        var entry = gql.Body!["data"]!["entry"]!;
+        Assert.Equal(12, (int)entry["noteLength"]!);
+        Assert.Equal(20, (int)entry["summaryLength"]!);
+        Assert.Equal(3, (int)entry["author"]!["secretLength"]!);
+        Assert.True(gql.Response.Headers.CacheControl!.Public);
+
+        // An admitted reader still gets the computed values; the hidden input stays out of documents and GraphQL.
+        var signedIn = await OpenAsync(host, new ReadRequest { VisitorGroups = [] });
+        var admitted = await signedIn.Query<Essay>().Where("id", Id("ridge")).Select(e => new { e.NoteLength }).ToListAsync(Ct);
+        Assert.Equal(12, Assert.Single(admitted).Value.NoteLength);
+        Assert.False(admitted[0].Document["fields"]!.AsObject().ContainsKey("note"));
+    }
+
+    [Fact]
+    public async Task A_projected_capture_shares_one_compiled_delegate_across_closure_values()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host);
+        var before = site.Model.CompiledProjectionCount;
+        var labels = new List<string>();
+        for (var i = 0; i < 5; i++)
+        {
+            var label = $"L{i}";
+            var rows = await site.Query<Essay>().Where("id", Id("ridge"))
+                .Select(e => new { e.Heading, Label = label }).ToListAsync(Ct);
+            labels.Add(Assert.Single(rows).Value.Label);
+        }
+        Assert.Equal(["L0", "L1", "L2", "L3", "L4"], labels);
+        Assert.Equal(before + 1, site.Model.CompiledProjectionCount);
     }
 }

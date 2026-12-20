@@ -63,6 +63,11 @@ A read-only value of an entry, computed from its fields by a `[Computed]` proper
 with its fields.
 _Avoid_: Derived field, virtual field, formula
 
+**Computed input**:
+A visible field a typed read keeps in its model because a computed property may read it; it is trimmed from the
+returned document, and a field the reader isn't admitted to is never read as an input.
+_Avoid_: Model-only field
+
 **Menu**:
 A singleton holding an ordered tree of links that editors arrange for a site's navigation.
 _Avoid_: Navigation item, menu item table
@@ -522,6 +527,11 @@ _Avoid_: TTL, log level
 **Query API**:
 The read-only API websites and apps use to read published content, or a preview, over REST or (from v1) GraphQL.
 _Avoid_: Delivery API, content delivery API, public API
+
+**Typed projection**:
+The read a typed query's `.Select(selector)` makes: each entry yields the selector's value and its published document
+cut to the fields the selector reads. A computed value comes from what was published; a hidden field is never read.
+_Avoid_: Projection (for a document)
 
 **Trusted document**:
 A GraphQL document a front end registered with the host before its deploy (`graphql.registerDocuments`), named by the

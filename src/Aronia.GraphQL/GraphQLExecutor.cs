@@ -910,7 +910,10 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
     private static readonly Selection None = new(false, true, new Dictionary<string, FieldSelection>(StringComparer.Ordinal), new Dictionary<string, Selection>(StringComparer.Ordinal));
 
     /// <summary>A field of a field set by its GraphQL name: its key, or a renamed field's earlier key (a deprecated alias).</summary>
-    private static FieldSchema? FindField(IFieldSet set, string name) => set.FindField(name) ?? set.Fields.FirstOrDefault(f => f.EarlierKeys.Contains(name));
+    private static FieldSchema? FindField(IFieldSet set, string name) =>
+        set.FindField(name)
+        ?? (set as ContentTypeSchema)?.Computed.FirstOrDefault(f => f.Key == name)
+        ?? set.Fields.FirstOrDefault(f => f.EarlierKeys.Contains(name));
 
     /// <summary>The selection inside a field set (an entry or component type, or a plain object) from its collected fields.</summary>
     private static Selection FieldSet(Operation operation, IFieldSet set, List<(string Key, List<FieldNode> Nodes)> collected)

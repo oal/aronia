@@ -672,6 +672,8 @@ type LandingPage implements Entry & Page {
   promos: [LandingPagePromos!]!
   teaser: RichText
   links: [LinkItem!]!
+  words: Int
+  headingUpper: String
 }
 
 input LandingPageWhere {

@@ -374,7 +374,7 @@ internal static class SdlWriter
                         reserved.AddRange(["url", "mediaType", "width", "height", "focalPoint", "presets"]);
                     }
                 }
-                Fields(sdl, key, type.Objects("fields").Where(f => !(asset && f.Str("kind") == "blob")), reserved);
+                Fields(sdl, key, type.Objects("fields").Where(f => !(asset && f.Str("kind") == "blob")).Concat(type.Objects("computed")), reserved);
                 sdl.Append("}\n\n");
                 if (IsListable(type))
                 {

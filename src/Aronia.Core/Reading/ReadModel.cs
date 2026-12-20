@@ -336,7 +336,7 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
     /// <param name="query">The read is a list's (a query): a missing include goes in the query.</param>
     /// <param name="template">The read is a page a template renders (its includes apply): a missing include goes there.</param>
     /// <param name="includes">The read's declared includes, which know the classes that render model types.</param>
-    public object? ReadEntry(JsonObject document, Selection selection, bool query, bool template, ReadIncludes includes)
+    public object? ReadEntry(JsonObject document, Selection selection, bool query, bool template, ReadIncludes includes, bool computedValues = false)
     {
         var key = (string)document["type"]!;
         if (Code.FindTypeOrAlias(key) is not { } type)
@@ -349,6 +349,7 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
         {
             Declared = includes,
             OwnerType = _byKey[type.Key].ClrType,
+            ComputedValues = computedValues,
         });
     }
 
@@ -388,7 +389,13 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
     {
         // While a schema plan is pending the engine serves the applied schema's shape; the generated readers read the code's.
         var current = view.IsPending ? type.Upgrade(fields) : fields;
-        return FieldJson.Read(level, current, _byKey[type.Key].FromFields);
+        var info = _byKey[type.Key];
+        var instance = FieldJson.Read(level, current, info.FromFields);
+        if (level is Level { ComputedValues: true })
+        {
+            AttachComputedValues(instance, type, info.ClrType, current);
+        }
+        return instance;
     }
 
     /// <summary>Where an include that is missing would be declared.</summary>
@@ -415,6 +422,9 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
         /// <summary>The C# type of the owner (the entry read, or the component a view renders), for naming its renderer.</summary>
         public Type? OwnerType { get; init; }
 
+        /// <summary>A typed projection reads the stored computed values of each level it builds.</summary>
+        public bool ComputedValues { get; init; }
+
         private FieldSelection? Of(string key) =>
             selection is null ? null
             : selection.Fields.GetValueOrDefault(key)
@@ -428,7 +438,10 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
             IReadOnlyList<string> at = [.. path, PropertyName(field)];
             if (component is null)
             {
-                return new Level(model, set?.FindField(field)?.Object, inner, owner, at, declared) { Included = Included, Declared = Declared, OwnerType = OwnerType };
+                return new Level(model, set?.FindField(field)?.Object, inner, owner, at, declared)
+                {
+                    Included = Included, Declared = Declared, OwnerType = OwnerType, ComputedValues = ComputedValues,
+                };
             }
             var type = model.Code.FindTypeOrAlias(component);
             var own = inner is null ? null
@@ -436,11 +449,12 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
                 : type?.RenamedFrom.FirstOrDefault(inner.Fragments.ContainsKey) is { } earlier ? inner.ForComponent(earlier)
                 : inner.ForComponent(component);
             return Included
-                ? new Level(model, type, own, owner, at, declared) { Included = true, Declared = Declared, OwnerType = OwnerType }
+                ? new Level(model, type, own, owner, at, declared) { Included = true, Declared = Declared, OwnerType = OwnerType, ComputedValues = ComputedValues }
                 : new Level(model, type, own, type?.Manifest.Name ?? component, [], Declaration.ComponentView)
                 {
                     Declared = Declared,
                     OwnerType = type is not null && model._byKey.TryGetValue(type.Key, out var info) ? info.ClrType : null,
+                    ComputedValues = ComputedValues,
                 };
         }
 
@@ -483,7 +497,7 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
             model.Code.FindTypeOrAlias(type) is { } target
                 ? model.Read(target, fields, new Level(model, target, Of(field)?.Expand?.ForEntryType(type), owner, [.. path, PropertyName(field)], declared)
                 {
-                    Included = true, Declared = Declared, OwnerType = OwnerType,
+                    Included = true, Declared = Declared, OwnerType = OwnerType, ComputedValues = ComputedValues,
                 })
                 : null;
 

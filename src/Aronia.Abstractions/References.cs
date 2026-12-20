@@ -53,10 +53,6 @@ public sealed class Ref<T> : IEquatable<Ref<T>>, IEntryReference where T : IEntr
     [JsonIgnore]
     public T? Entry => _notIncluded is null ? _entry : throw _notIncluded();
 
-    /// <summary>Same as <see cref="Entry"/>: the target itself when the read included it.</summary>
-    [JsonIgnore]
-    public T? Value => Entry;
-
     public static implicit operator Ref<T>(Guid id) => new(id);
 
     public bool Equals(Ref<T>? other) => other is not null && other.Id == Id;

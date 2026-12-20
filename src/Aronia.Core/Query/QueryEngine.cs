@@ -328,6 +328,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var where = QueryParser.ParseWhere(request.Where, types, Options.MaxWhereTerms);
         var sort = QueryParser.ParseSort(request.Sort, types);
         CheckHidden(where, sort, types, scope);
+        var restricted = UsesRestrictedField(where, sort, types);
         var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), schema, types);
         var limit = Limit(request.Limit);
         var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
@@ -361,7 +362,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         {
             body["total"] = total;
         }
-        return new QueryResult(body, tags, shaper.Restricted);
+        return new QueryResult(body, tags, shaper.Restricted || restricted);
     }
 
     /// <summary>
@@ -393,7 +394,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var page = rows.Take(limit).Select(r => (Value: JsonNode.Parse(r.ValueJson)!, r.Count)).ToList();
 
         var tags = types.Select(t => $"l:{site.Id}:{t.Key}:{locale}").ToList();
-        var restricted = types.Any(t => t.FindField(by.Name) is { Visibility: not null });
+        var restricted = UsesRestrictedField(where, [], types, by);
         var items = new JsonArray();
         if (field.Kind is FieldKind.Ref or FieldKind.Refs)
         {
@@ -1429,6 +1430,26 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             CheckHidden(parsed, [], types, reader);
         }
         return parsed;
+    }
+
+    /// <summary>
+    /// Whether a query's <c>where</c>, <c>sort</c> or count uses a field with a visibility: its filtering, ordering or
+    /// counts depend on content not every reader gets, so the answer is personal rather than shared, even when the
+    /// selected fields themselves are all public (M20-B).
+    /// </summary>
+    internal static bool UsesRestrictedField(Predicate? where, IReadOnlyList<SortKey> sort, IReadOnlyList<ContentTypeSchema> types, QueryField? by = null)
+    {
+        static bool Restricted(QueryField field, IReadOnlyList<ContentTypeSchema> types) =>
+            field.Content is { Visibility: not null } || types.Any(t => t.FindField(field.Name) is { Visibility: not null });
+        bool In(Predicate? predicate) => predicate switch
+        {
+            AllOf all => all.Items.Any(In),
+            AnyOf any => any.Items.Any(In),
+            NotPredicate not => In(not.Item),
+            Comparison comparison when Restricted(comparison.Field, types) => true,
+            _ => false,
+        };
+        return In(where) || sort.Any(k => Restricted(k.Field, types)) || (by is not null && Restricted(by, types));
     }
 
     /// <summary>

@@ -84,6 +84,10 @@ public sealed partial record Essay : IPage<Essay>, IHeaded
     [Computed]
     public string AuthorId => Author?.Id.ToString() ?? "";
 
+    /// <summary>A computed value naming the referenced entry's title; the referenced entry's visibility still applies.</summary>
+    [Computed]
+    public string AuthorTitle => Author?.Title ?? "";
+
     [Invariant, Filterable, Sortable]
     public EssayKind Kind { get; init; } = EssayKind.Story;
 

@@ -158,8 +158,8 @@ public sealed class Selection
 /// <param name="Presets">For an asset field: the image presets requested (<c>hero:card:wide</c>).</param>
 public sealed record FieldSelection(Selection? Expand, Selection? Nested, IReadOnlyList<string> Presets)
 {
-    /// <summary>A field read only to build a typed projection's model (a computed property's input), not part of its returned document.</summary>
-    internal bool ModelOnly { get; init; }
+    /// <summary>A field read only as a computed value's input for a typed read's model, not part of its returned document.</summary>
+    internal bool ComputedInput { get; init; }
 
     /// <summary>Both selections of one field as one.</summary>
     public static FieldSelection Merge(FieldSelection a, FieldSelection b)
@@ -169,7 +169,7 @@ public sealed record FieldSelection(Selection? Expand, Selection? Nested, IReadO
         static Selection? Both(Selection? x, Selection? y) => x is null ? y : y is null ? x : Selection.Merge(x, y);
         return new FieldSelection(Both(a.Expand, b.Expand), Both(a.Nested, b.Nested), [.. a.Presets.Union(b.Presets, StringComparer.Ordinal)])
         {
-            ModelOnly = a.ModelOnly && b.ModelOnly,
+            ComputedInput = a.ComputedInput && b.ComputedInput,
         };
     }
 
