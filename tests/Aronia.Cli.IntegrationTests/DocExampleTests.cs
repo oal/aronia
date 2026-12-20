@@ -34,9 +34,9 @@ public sealed partial class DocExampleTests
         public override string ToString() => $"{File}:{Line}";
     }
 
-    /// <summary>The documents scanned: the README and every Markdown page under docs/ (the generated CLI reference aside).</summary>
+    /// <summary>The documents scanned: the README, CONTRIBUTING and every Markdown page under docs/ (the generated CLI reference aside).</summary>
     private static IEnumerable<string> Documents() =>
-        new[] { "README.md" }.Concat(Directory.EnumerateFiles(Repo.PathOf("docs"), "*.md", SearchOption.AllDirectories)
+        new[] { "README.md", "CONTRIBUTING.md" }.Concat(Directory.EnumerateFiles(Repo.PathOf("docs"), "*.md", SearchOption.AllDirectories)
             .Select(f => Path.GetRelativePath(Repo.Root, f).Replace('\\', '/'))
             .Where(f => f != "docs/reference/cli.md")
             .Order(StringComparer.Ordinal));
@@ -84,10 +84,10 @@ public sealed partial class DocExampleTests
     [Fact]
     public void The_key_examples_are_tested_blocks()
     {
-        // The README's walk through the sample, the CLI's main flows, a Query API call, a GraphQL query and a plan.
+        // CONTRIBUTING's walk through the sample, the CLI's main flows, a Query API call, a GraphQL query and a plan.
         var all = Documents().SelectMany(Blocks).ToList();
-        Assert.Contains(all, b => b.File == "README.md" && b.Language == "sh");
-        Assert.Contains(all, b => b.File == "README.md" && b.Language == "http");
+        Assert.Contains(all, b => b.File == "CONTRIBUTING.md" && b.Language == "sh");
+        Assert.Contains(all, b => b.File == "CONTRIBUTING.md" && b.Language == "http");
         Assert.Contains(all, b => b.File == "docs/spec/06-api.md" && b.Language == "http");
         Assert.Contains(all, b => b.File == "docs/spec/06-api.md" && b.Language == "graphql");
         Assert.Contains(all, b => b.File == "docs/spec/08-agents.md" && b.Language == "sh");
