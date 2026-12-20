@@ -46,6 +46,64 @@ done
 CI runs the same, plus the end-to-end scripts in `scripts/`; run the ones that cover your change before you open the
 pull request, and say in it what you ran.
 
+## Running the sample from source
+
+Start Postgres and the sample host (Halvard Outdoor, a made-up maker of outdoor gear, with a journal of articles, pages,
+authors and tags in English and Norwegian):
+
+```sh
+podman run -d --name aronia-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_example -p 127.0.0.1:5432:5432 docker.io/library/postgres:18
+dotnet run --project samples/Example.Cms        # http://localhost:5180, Development environment
+```
+
+Or on a SQLite file, with nothing to start first:
+
+```sh
+ConnectionStrings__aronia="Data Source=data/aronia.db" dotnet run --project samples/Example.Cms
+```
+
+Startup migrates the database and applies the model's schema plan. The admin is at http://localhost:5180/admin; in
+development its sign-in page offers the local developer over loopback.
+
+Seed the sample content with the CLI, from `samples/`. From source, the CLI is
+`dotnet run --project ../src/Aronia.Cli --` (for example `alias aronia='dotnet run --project ../src/Aronia.Cli --'`):
+
+```sh aronia-test
+aronia login                                                      # (the local developer, in development)
+aronia seed                                                       # (the sample's pages, articles, authors, menus and redirects)
+aronia find article                                               # expect Layering for autumn hikes
+aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading    # expect About Halvard
+```
+
+The about page's id is the same everywhere: a seed plan's ids are UUIDv5(namespace, key). A website reads what is
+published through the Query API, with no token:
+
+```http aronia-test
+GET /api/query/v1/sites/main/resolve?path=/about
+# => 200 "heading":"About Halvard"
+```
+
+Then build the npm packages and run the sample front end (TanStack Start) against the host:
+
+```sh
+pnpm install && pnpm build                       # at the repository root
+pnpm --filter example-web dev                    # Vite dev server on port 3000 (ARONIA_URL defaults to http://localhost:5180)
+```
+
+The sample has two sites, picked by host name: the journal at http://localhost:3000 and its help centre at
+http://docs.localhost:3000 (`*.localhost` reaches your own machine in browsers).
+
+The same site is also written in Razor, for .NET teams who don't want Node: the CMS, the admin and the website in one
+process ([samples/Example.Razor](samples/Example.Razor/Program.cs)):
+
+```sh
+dotnet watch --project samples/Example.Razor     # http://localhost:5190 (and http://docs.localhost:5190), the admin at /admin; the same database
+```
+
+Remove the database container when you're done: `podman rm -f aronia-pg`. Code blocks marked `aronia-test` here and in
+the docs run against a test host of the sample in the test suite, so they stay true
+([11](docs/spec/11-dx-testing.md#docs-as-tested-artifacts)).
+
 ## Pull requests
 
 - Keep a pull request to one change, with tests that fail without it.
