@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Aronia.Jobs;
 using Aronia.Json;
 using Aronia.Operations;
+using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Events;
@@ -65,6 +66,13 @@ public sealed record EventHandlerDefinition(string Name, IReadOnlyList<string> E
     /// <summary>Only events about entries of these content types (an event naming no type matches).</summary>
     public IReadOnlyList<string> Types { get; init; } = [];
 
+    /// <summary>
+    /// Only events about entries of these kinds, as the manifest names them: <c>page</c>, <c>entry</c>, <c>component</c>,
+    /// <c>asset</c> (an event naming no type matches). Resolved against the schema when an event is matched, so a model
+    /// that changes while the host runs is followed. With <see cref="Types"/>, both narrow.
+    /// </summary>
+    public IReadOnlyList<string> Kinds { get; init; } = [];
+
     /// <summary>Only events about these locales (an event naming no locale matches).</summary>
     public IReadOnlyList<string> Locales { get; init; } = [];
 
@@ -111,6 +119,13 @@ public sealed record EventHandlerDefinition(string Name, IReadOnlyList<string> E
         if (definition.Timeout <= TimeSpan.Zero)
         {
             throw new InvalidOperationException($"Aronia: the event handler '{definition.Name}' needs a positive timeout.");
+        }
+        foreach (var kind in definition.Kinds)
+        {
+            if (kind is not ("page" or "entry" or "component" or "asset"))
+            {
+                throw new InvalidOperationException($"Aronia: the event handler '{definition.Name}' filters on kind '{kind}', which isn't one of page, entry, component or asset.");
+            }
         }
     }
 }
@@ -211,7 +226,7 @@ public static class LoggedEventExtensions
 public static class EventFilters
 {
     public static bool Matches(IReadOnlyCollection<string> events, IReadOnlyCollection<string> sites, IReadOnlyCollection<string> types, IReadOnlyCollection<string> locales,
-        EventRecord e)
+        EventRecord e, IReadOnlyCollection<string>? kinds = null, Func<string, string?>? kindOf = null)
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(e);
@@ -230,9 +245,14 @@ public static class EventFilters
             entryTypes.Add(t.GetValue<string>());
         }
         entryTypes.AddRange((e.Payload["entries"] as JsonArray ?? []).OfType<JsonObject>().Select(x => (string?)x["type"]).OfType<string>());
-        if (types.Count > 0 && entryTypes.Count > 0 && !entryTypes.Any(types.Contains))
+        if ((types.Count > 0 || kinds is { Count: > 0 }) && entryTypes.Count > 0)
         {
-            return false;
+            var filteredKinds = kinds is { Count: > 0 };
+            if (!entryTypes.Any(key => (types.Count == 0 || types.Contains(key))
+                && (!filteredKinds || kindOf?.Invoke(key) is { } kind && kinds!.Contains(kind))))
+            {
+                return false;
+            }
         }
         var eventLocales = (e.Payload["locales"] as JsonArray ?? []).Select(l => (string?)l).OfType<string>().ToList();
         if (e.Payload["locale"] is JsonValue l && l.GetValueKind() == JsonValueKind.String)
@@ -285,13 +305,18 @@ public sealed partial class EventHandlers(
     /// <summary>The consumers adopting a restored database moves to the end of the log: every handler that doesn't run there.</summary>
     public IReadOnlyList<string> OutboundConsumers => [.. _handlers.Where(h => !h.Definition.RunsWhenRestored).Select(h => h.Definition.Consumer)];
 
-    /// <summary>Gives each declared handler its cursor if it has none (at the end of the log, or the beginning for a backfill).</summary>
+    /// <summary>Gives each declared handler its cursor if it has none (at the end of the log, or the beginning for a backfill), and warns about type filters the model doesn't have.</summary>
     public async Task EnsureConsumersAsync(CancellationToken cancellationToken = default)
     {
         if (_handlers.Count == 0)
         {
             return;
         }
+        if (registry is null && _handlers.Any(h => h.Definition.Kinds.Count > 0))
+        {
+            throw new InvalidOperationException("Aronia: an event handler filters on Kinds, but no schema registry is registered. Register AddAronia's schema services or remove the handler's Kinds.");
+        }
+        WarnUnknownTypes();
         await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
         foreach (var handler in _handlers)
         {
@@ -299,6 +324,30 @@ public sealed partial class EventHandlers(
         }
         await session.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>Warns once for each handler type key the model doesn't have by key or an earlier name (a warning, not a refusal: an older host may meet a newer model).</summary>
+    private void WarnUnknownTypes()
+    {
+        if (registry is null)
+        {
+            return;
+        }
+        var view = registry.View;
+        var schema = view.Schema;
+        var stored = view.StoredSchema;
+        foreach (var handler in _handlers)
+        {
+            foreach (var key in handler.Definition.Types)
+            {
+                if (schema.FindTypeOrAlias(key) is null && stored.FindTypeOrAlias(key) is null && _warnedUnknownTypes.TryAdd((handler.Definition.Name, key), true))
+                {
+                    LogUnknownType(logger, handler.Definition.Name, key);
+                }
+            }
+        }
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Handler, string Type), bool> _warnedUnknownTypes = new();
 
     /// <summary>Runs every handler over what it hasn't handled yet. Returns how many events were handled (successfully).</summary>
     public async Task<int> RunAsync(CancellationToken cancellationToken = default)
@@ -563,7 +612,7 @@ public sealed partial class EventHandlers(
     /// Whether the handler gets an event: its filters match, and (unless it asks for them) neither its own actor nor a job
     /// it queued (an actor whose <see cref="ActorRef.Origin"/> is the handler) caused it.
     /// </summary>
-    public static bool Wants(EventHandlerDefinition definition, LoggedEvent e)
+    public bool Wants(EventHandlerDefinition definition, LoggedEvent e)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(e);
@@ -572,7 +621,13 @@ public sealed partial class EventHandlers(
         {
             return false;
         }
-        return EventFilters.Matches(definition.Events, definition.Sites, definition.Types, definition.Locales, e.Event);
+        var view = registry?.View;
+        if (definition.Kinds.Count > 0 && view is null)
+        {
+            throw new InvalidOperationException($"Aronia: the event handler '{definition.Name}' filters on Kinds, but no schema registry is registered.");
+        }
+        return EventFilters.Matches(definition.Events, definition.Sites, definition.Types, definition.Locales, e.Event, definition.Kinds,
+            key => (view?.Schema.FindTypeOrAlias(key) ?? view?.StoredSchema.FindTypeOrAlias(key))?.Manifest.Kind);
     }
 
     private async Task HandleAsync(EventHandlerRegistration handler, IStorageSession session, LoggedEvent e, int attempt, CancellationToken cancellationToken)
@@ -660,6 +715,9 @@ public sealed partial class EventHandlers(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Event handler {Handler} parked {Type} event {Event} after {Attempts} attempt(s) and moved on; replay it with aronia handlers replay")]
     private static partial void LogParked(ILogger logger, Exception exception, string handler, string type, Guid @event, int attempts);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Event handler {Handler} filters on content type {Type}, which the content model doesn't have (by key or an earlier name); it won't match events of that type until the model has it")]
+    private static partial void LogUnknownType(ILogger logger, string handler, string type);
 }
 
 /// <summary>Gives declared event handlers their cursors at startup, so a new handler starts where the log is when it is first deployed.</summary>

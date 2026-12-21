@@ -48,6 +48,15 @@ internal sealed class SqliteEventLog(SqliteConnections connections) : IEventLog
         }
     }
 
+    // The end of the log now (committed events only). Shared with EnsureConsumerAsync, which starts a consumer here.
+    internal const string EndPosition = "SELECT coalesce(max(position), 0) FROM events";
+
+    public async ValueTask<EventCursor> GetEndAsync(CancellationToken ct)
+    {
+        var rows = await ListAsync(EndPosition, r => r.GetInt64(0), ct).ConfigureAwait(false);
+        return new EventCursor(0, rows.Count > 0 ? rows[0] : 0);
+    }
+
     public async ValueTask<IReadOnlyList<LoggedEvent>> ReadAsync(EventCursor after, int limit, CancellationToken ct) =>
         await ListAsync($"SELECT {Columns} FROM events WHERE position > $1 ORDER BY position LIMIT $2", Map, ct,
             Sql.Long(after.Position), Sql.Int(Math.Clamp(limit, 1, 10_000))).ConfigureAwait(false);

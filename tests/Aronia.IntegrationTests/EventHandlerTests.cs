@@ -4,12 +4,15 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Aronia.Events;
 using Aronia.Jobs;
+using Aronia.Operations;
 using Aronia.Operations.Entries;
 using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -22,6 +25,9 @@ public sealed class HandlerProbe
 
     /// <summary>Entries whose events the failing handler throws on.</summary>
     public ConcurrentDictionary<Guid, bool> FailOn { get; } = new();
+
+    /// <summary>Entries the kind-filter test handlers handled.</summary>
+    public ConcurrentQueue<(string Handler, Guid? Entry)> HandledEntries { get; } = new();
 
     /// <summary>Cancelled by the queueing handler right after it queued: the process "dies" between handling and commit.</summary>
     public CancellationTokenSource? CrashAfterQueueing { get; set; }
@@ -151,6 +157,38 @@ public sealed class BackfillHandler(HandlerProbe probe) : IEventHandler
         probe.Calls.Enqueue((Definition.Name, e.Event.Id, e.Event.Type));
         return Task.CompletedTask;
     }
+}
+
+/// <summary>Gets only page publishes, whatever the page type is called.</summary>
+public sealed class PageKindHandler(HandlerProbe probe) : IEventHandler
+{
+    public static EventHandlerDefinition Definition => new("test.pageKind", ["entry.published"]) { Kinds = ["page"] };
+
+    public Task HandleAsync(EventHandlerContext context, LoggedEvent e, CancellationToken cancellationToken)
+    {
+        probe.HandledEntries.Enqueue((Definition.Name, e.Event.EntryId));
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>Kinds and types together narrow: only article publishes (a page type).</summary>
+public sealed class ArticlePageHandler(HandlerProbe probe) : IEventHandler
+{
+    public static EventHandlerDefinition Definition => new("test.articlePage", ["entry.published"]) { Kinds = ["page"], Types = ["article"] };
+
+    public Task HandleAsync(EventHandlerContext context, LoggedEvent e, CancellationToken cancellationToken)
+    {
+        probe.HandledEntries.Enqueue((Definition.Name, e.Event.EntryId));
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>A type filter the model doesn't have (and an earlier type name it does), for the startup warning.</summary>
+public sealed class MissingTypeHandler : IEventHandler
+{
+    public static EventHandlerDefinition Definition => new("test.missingType", ["entry.published"]) { Types = ["missing", "missing", "label", "article"] };
+
+    public Task HandleAsync(EventHandlerContext context, LoggedEvent e, CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 /// <summary>
@@ -456,5 +494,82 @@ public sealed class EventHandlerTests
         Assert.Equal(3, host.Services.GetRequiredService<JobOptions>().MaxConcurrent);
         Assert.Equal(5, await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct));
         Assert.Equal(5, host.Services.GetRequiredService<HandlerProbe>().Notified.Count);
+    }
+
+    [Fact]
+    public async Task Handlers_filter_by_kind_and_types_together_and_list_their_kinds()
+    {
+        await using var host = await StartAsync(cms => cms.AddEventHandler<PageKindHandler>().AddEventHandler<ArticlePageHandler>());
+        var probe = host.Services.GetRequiredService<HandlerProbe>();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("story", "Story", author));
+        await host.RunEventHandlersAsync(cancellationToken: Ct);
+
+        var pageKind = probe.HandledEntries.Where(h => h.Handler == "test.pageKind").Select(h => h.Entry).ToList();
+        Assert.Contains(Guid.Parse(page), pageKind);
+        Assert.Contains(Guid.Parse(article), pageKind);
+        Assert.DoesNotContain(Guid.Parse(author), pageKind);
+        Assert.Equal([Guid.Parse(article)], probe.HandledEntries.Where(h => h.Handler == "test.articlePage").Select(h => h.Entry));
+        var handlers = (await host.Authoring.GetJson("handlers")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.Equal(["page"], handlers.Single(h => (string?)h!["name"] == "test.pageKind")!["kinds"]!.AsArray().Select(k => (string?)k));
+        Assert.Equal(["page"], handlers.Single(h => (string?)h!["name"] == "test.articlePage")!["kinds"]!.AsArray().Select(k => (string?)k));
+    }
+
+    [Fact]
+    public async Task A_handler_with_kinds_gets_an_event_that_names_no_type()
+    {
+        await using var host = await StartAsync(cms => cms.AddEventHandler<PageKindHandler>());
+        var probe = host.Services.GetRequiredService<HandlerProbe>();
+        await using (var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            await session.Events.AppendAsync([new EventRecord(Guid.CreateVersion7(), "entry.published", EventRetention.Audit, null, null,
+                new ActorRef(ActorKind.System, "system", null), new JsonObject(), [], host.Clock.GetUtcNow())], Ct);
+            await session.CommitAsync(Ct);
+        }
+        Assert.Equal(1, await host.RunEventHandlersAsync(cancellationToken: Ct));
+        Assert.Contains(probe.HandledEntries, h => h.Handler == "test.pageKind" && h.Entry is null);
+    }
+
+    [Fact]
+    public async Task A_handler_with_kinds_matches_a_type_added_to_the_model_while_the_host_runs()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, RunningHostTests.Skip);
+        await using var host = await AroniaTestHost.StartAsync<RunningHostTests.Versioned>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<DocsSite>();
+            cms.Services.AddSingleton<HandlerProbe>();
+            cms.AddEventHandler<PageKindHandler>();
+        });
+        var probe = host.Services.GetRequiredService<HandlerProbe>();
+        await using var newer = await RunningHostTests.Versioned.StartAsync(host, "sha256:newer", m =>
+        {
+            var type = (JsonObject)SchemaPlanTests.Type(m, "landingPage").DeepClone();
+            type["key"] = "lounge";
+            type.Remove("renamedFrom");
+            m["types"]!.AsArray().Add((JsonNode)type);
+        });
+        await RunningHostTests.FollowAsync(host);
+        var body = Entries.LandingPage("lounge", site: "main");
+        body["type"] = "lounge";
+        var lounge = await Entries.CreateAndPublishAsync(newer, body);
+        await host.RunEventHandlersAsync(cancellationToken: Ct);
+        Assert.Contains(probe.HandledEntries, h => h.Handler == "test.pageKind" && h.Entry == Guid.Parse(lounge));
+    }
+
+    [Fact]
+    public async Task A_handler_type_the_model_does_not_have_warns_once_at_startup()
+    {
+        var logs = new CapturingLoggerProvider();
+        await using var host = await StartAsync(cms =>
+        {
+            cms.AddEventHandler<MissingTypeHandler>();
+            cms.Services.AddSingleton<ILoggerProvider>(logs);
+        });
+        var warning = Assert.Single(logs.Entries, e => e.Category == typeof(EventHandlers).FullName && e.Message.Contains("test.missingType", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Warning, warning.Level);
+        Assert.Contains("missing", warning.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("label", warning.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("article", warning.Message, StringComparison.Ordinal);
     }
 }

@@ -101,12 +101,13 @@ public sealed class SiteTests
         await host.RunEventHandlersAsync(cancellationToken: Ct);
         await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
 
-        // One run: the handler reacts to posts, not to the pages around them.
+        // One run per published page: the handler reacts to whatever page types the project has.
         var job = JsonNode.Parse(await host.Authoring.GetStringAsync(new Uri("jobs/pages.announce", UriKind.Relative), Ct))!;
-        var run = Assert.Single(job["runs"]!.AsArray())!;
-        Assert.Equal("succeeded", (string?)run["state"]);
-        Assert.Equal(post.ToString(), (string?)run["input"]!["entry"]);
-        Assert.Equal("/posts/a-loaf", (string?)run["input"]!["paths"]![0]);
+        var runs = job["runs"]!.AsArray();
+        Assert.Equal(3, runs.Count);
+        Assert.All(runs, run => Assert.Equal("succeeded", (string?)run!["state"]));
+        var postRun = Assert.Single(runs, run => (string?)run!["input"]!["entry"] == post.ToString());
+        Assert.Equal("/posts/a-loaf", (string?)postRun!["input"]!["paths"]![0]);
     }
 
     private static async Task<Guid> PublishAsync<T>(AroniaTestHost host, T value, string slug, Guid? parent = null) where T : class

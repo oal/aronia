@@ -292,18 +292,24 @@ internal static class PlatformCommands
                     : "document to carry documents (read with your rights from now on), none to stop.",
                 HelpName = "what",
             };
+            var headers = Many("--header", "An extra request header as \"Name: value\"; the headers given replace the ones the webhook has. A value on a command line ends up in the shell's history", "header");
             var where = new Option<string>("--where") { Description = "The Query API's where as JSON: only events whose document matches are sent (needs --include document)" + (creating ? "." : "; {} removes it."), HelpName = "json" };
             var select = new Option<string>("--select") { Description = "The Query API's select for the document's body (needs --include document)" + (creating ? "." : "; an empty value removes it."), HelpName = "fields" };
             var command = new Command(verb, creating
                 ? "Register a webhook (webhooks.create): its URL, the events it gets and its filters, optionally with documents. Prints the signing secret once."
                 : "Change a webhook (webhooks.update): only the options given change.")
             {
-                target, url, kind, eventTypes, sites, types, locales, include, where, select,
+                target, url, kind, eventTypes, sites, types, locales, include, headers, where, select,
             };
             var enabled = creating ? null : new Option<bool?>("--enabled") { Description = "true enables it again (resetting its failure count); false disables it.", HelpName = "bool" };
             if (enabled is not null)
             {
                 command.Options.Add(enabled);
+            }
+            var noHeaders = creating ? null : new Option<bool>("--no-headers") { Description = "Remove all extra headers (send an empty set)." };
+            if (noHeaders is not null)
+            {
+                command.Options.Add(noHeaders);
             }
             var write = Common.WriteOptions.Add(command);
             Verb.Connected(command, context, output, async (parse, connection, ct) =>
@@ -324,6 +330,21 @@ internal static class PlatformCommands
                 Set("types", List(parse.GetValue(types)));
                 Set("locales", List(parse.GetValue(locales)));
                 Set("include", parse.GetValue(include));
+                var headerValues = parse.GetValue(headers);
+                var noHeadersValue = noHeaders is not null && parse.GetValue(noHeaders) == true;
+                if (noHeadersValue && headerValues is { Length: > 0 })
+                {
+                    throw new CliProblemException(new CliProblem("usage", "badInput", "Use either --header or --no-headers, not both.",
+                        Hint: "--no-headers sends an empty set of headers; --header sets the headers given."));
+                }
+                if (noHeadersValue)
+                {
+                    input["headers"] = new JsonObject();
+                }
+                else if (headerValues is { Length: > 0 })
+                {
+                    input["headers"] = ParseHeaders(headerValues);
+                }
                 if (parse.GetValue(where) is { } json)
                 {
                     try
@@ -350,5 +371,34 @@ internal static class PlatformCommands
         }
 
         return (Make("create", creating: true), Make("update", creating: false));
+    }
+
+    /// <summary>Each <c>--header "Name: value"</c> as an entry of the operation's headers map, split at the first colon and trimmed.</summary>
+    private static JsonObject ParseHeaders(string[] values)
+    {
+        var headers = new JsonObject();
+        foreach (var raw in values)
+        {
+            var colon = raw.IndexOf(':');
+            if (colon <= 0)
+            {
+                throw new CliProblemException(new CliProblem("usage", "badInput", "--header must be 'Name: value'.",
+                    Hint: "Pass the header name, a colon and the value, like 'Authorization: Bearer …'."));
+            }
+            var name = raw[..colon].Trim();
+            var value = raw[(colon + 1)..].Trim();
+            if (name.Length == 0)
+            {
+                throw new CliProblemException(new CliProblem("usage", "badInput", "--header needs a header name before the colon.",
+                    Hint: "Pass the header name, a colon and the value, like 'Authorization: Bearer …'."));
+            }
+            // Header names aren't case-sensitive: a repeated --header with another case replaces the earlier value.
+            foreach (var existing in headers.Select(item => item.Key).Where(existing => string.Equals(existing, name, StringComparison.OrdinalIgnoreCase)).ToList())
+            {
+                headers.Remove(existing);
+            }
+            headers[name] = value;
+        }
+        return headers;
     }
 }

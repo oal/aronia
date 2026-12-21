@@ -1657,6 +1657,7 @@ export const en = {
   "handlers.parkedCaption": { one: "{count} parked event", other: "{count} parked events" },
   "handlers.col.event": "Event",
   "handlers.col.error": "Error",
+  "handlers.kinds": "Kinds",
   "handlers.replay": "Replay",
   "handlers.replayFor": "Replay the {type} event for {handler}",
   "handlers.replayAll": "Replay all",

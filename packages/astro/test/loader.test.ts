@@ -89,6 +89,48 @@ describe("aroniaLoader", () => {
     expect(cms.requests.filter((r) => r.includes("/resolve"))).toHaveLength(0);
   });
 
+  it("starts a first load at the end of the feed in one request", async () => {
+    const cms = site();
+    const loader = aroniaLoader({ client: createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms.fetch }) });
+    const { context, pages } = contextFor();
+    await loader.load(context);
+    const feeds = cms.requests.filter((r) => r.startsWith("/api/query/v1/feed"));
+    expect(feeds).toHaveLength(1);
+    expect(feeds[0]).toContain("since=latest");
+    expect(pages().map((p) => p.path).sort()).toEqual(["/", "/about", "/old"]);
+  });
+
+  it("does not retry a latest request that failed for another usage reason", async () => {
+    const cms = site();
+    cms.latestSupported = false;
+    cms.latestErrorReason = "badCursor";
+    const loader = aroniaLoader({ client: createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms.fetch }) });
+    const { context } = contextFor();
+    await expect(loader.load(context)).rejects.toMatchObject({ code: "usage", reason: "badCursor" });
+    expect(cms.requests.filter((r) => r.startsWith("/api/query/v1/feed"))).toHaveLength(1);
+  });
+
+  it("falls back to draining the feed when the host doesn't know latest", async () => {
+    const cms = site();
+    cms.latestSupported = false;
+    cms.pageSize = 2;
+    const loader = aroniaLoader({ client: createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms.fetch }) });
+    const { context, pages } = contextFor();
+    await loader.load(context);
+    const feeds = cms.requests.filter((r) => r.startsWith("/api/query/v1/feed"));
+    expect(feeds.length).toBeGreaterThan(1);
+    expect(feeds[0]).toContain("since=latest");
+    expect(feeds.some((r) => !r.includes("since="))).toBe(true);
+    expect(pages().map((p) => p.path).sort()).toEqual(["/", "/about", "/old"]);
+
+    // The cursor the old host gave is followed as before.
+    cms.requests.length = 0;
+    cms.put({ id: "0195-news", path: "/news", heading: "News" });
+    await loader.load(context);
+    expect(cms.requests.some((r) => r.includes("/routes"))).toBe(false);
+    expect(pages().map((p) => p.path).sort()).toEqual(["/", "/about", "/news", "/old"]);
+  });
+
   it("leaves members-only pages out of a static build and names them in its output", async () => {
     const cms = site();
     cms.put({ id: "0195-members", path: "/members", heading: "Members", restricted: true });

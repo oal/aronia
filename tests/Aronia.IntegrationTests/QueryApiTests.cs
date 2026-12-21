@@ -500,7 +500,7 @@ public sealed class QueryApiTests
             await Task.Delay(100, TestContext.Current.CancellationToken);
         }
         Assert.Contains(seen, i => (string?)i["id"] == child && (string?)i["kind"] == "upsert" && (string?)i["locale"] == "en");
-        Assert.Contains(seen, i => (string?)i["id"] == child && (string?)i["kind"] == "remove" && (string?)i["locale"] == "nb");
+        Assert.DoesNotContain(seen, i => (string?)i["id"] == child && (string?)i["locale"] == "nb");
 
         (await host.Authoring.PostJson($"entries/{child}/unpublish")).Expect(HttpStatusCode.OK);
         var removed = false;
@@ -512,6 +512,139 @@ public sealed class QueryApiTests
             await Task.Delay(100, TestContext.Current.CancellationToken);
         }
         Assert.True(removed);
+    }
+
+    /// <summary>Reads the feed from a cursor until <paramref name="done"/> and the feed has ended, polling the horizon; returns its items and cursor.</summary>
+    private static async Task<(List<JsonNode> Items, string Next)> FeedFromAsync(AroniaTestHost host, string site, string since, Func<List<JsonNode>, bool> done)
+    {
+        var items = new List<JsonNode>();
+        var next = since;
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            var feed = (await host.Query.GetJson($"feed?site={site}&limit=500&since={Uri.EscapeDataString(next)}")).Expect(HttpStatusCode.OK).Json;
+            items.AddRange(feed["items"]!.AsArray().Select(i => i!.DeepClone()));
+            next = (string)feed["next"]!;
+            var more = (bool)feed["more"]!;
+            if (done(items) && !more)
+            {
+                return (items, next);
+            }
+            if (!more)
+            {
+                await Task.Delay(50, TestContext.Current.CancellationToken);
+            }
+        }
+        throw new InvalidOperationException("The feed didn't reach the expected items.");
+    }
+
+    [Fact]
+    public async Task The_feed_can_start_at_latest_and_waits_for_an_open_transaction()
+    {
+        await using var host = await StartAsync();
+        // An empty log: latest starts at its beginning and is still a cursor one can follow.
+        await Database.ExecuteAsync(host, "DELETE FROM aronia.events");
+        var empty = (await host.Query.GetJson("feed?site=docs&since=latest")).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(empty["items"]!.AsArray());
+        Assert.False((bool)empty["more"]!);
+        var since = (string)empty["next"]!;
+
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var (first, _) = await FeedFromAsync(host, "docs", since, seen => seen.Any(i => (string?)i["id"] == author && (string?)i["kind"] == "upsert"));
+        Assert.Contains(first, i => (string?)i["id"] == author && (string?)i["kind"] == "upsert" && (string?)i["locale"] == "en");
+        Assert.DoesNotContain(first, i => (string?)i["id"] == author && (string?)i["locale"] == "nb");
+
+        // After a publish, latest names nothing of it: the next publish is the first read from its cursor.
+        var afterPublish = (await host.Query.GetJson("feed?site=docs&since=latest")).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(afterPublish["items"]!.AsArray());
+        Assert.False((bool)afterPublish["more"]!);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("after-latest", "After latest", author));
+        var (second, _) = await FeedFromAsync(host, "docs", (string)afterPublish["next"]!, seen => seen.Any(i => (string?)i["id"] == article && (string?)i["kind"] == "upsert"));
+        Assert.Contains(second, i => (string?)i["id"] == article && (string?)i["kind"] == "upsert");
+        Assert.DoesNotContain(second, i => (string?)i["id"] == author);
+
+        // A transaction still open is after the end latest returns; its event comes in the next read once it commits.
+        await using (var database = await TestDb.OpenAsync(host))
+        {
+            var transaction = await database.BeginAsync();
+            await database.ExecuteAsync(
+                "INSERT INTO aronia.events (id, type, retention, entry_id, actor, payload, at) VALUES ($1, 'entry.visibilityChanged', 'audit', $2, $3::jsonb, $4::jsonb, now())",
+                Guid.CreateVersion7(), Guid.Parse(article), """{"kind":"system","id":"system","client":null}""", "{}");
+            var open = (await host.Query.GetJson("feed?site=docs&since=latest")).Expect(HttpStatusCode.OK).Json;
+            Assert.Empty(open["items"]!.AsArray());
+            Assert.False((bool)open["more"]!);
+            var during = (string)open["next"]!;
+            await transaction.CommitAsync(TestContext.Current.CancellationToken);
+            var (afterCommit, _) = await FeedFromAsync(host, "docs", during, seen => seen.Any(i => (string?)i["id"] == article && (string?)i["kind"] == "upsert"));
+            Assert.Contains(afterCommit, i => (string?)i["id"] == article && (string?)i["kind"] == "upsert");
+        }
+    }
+
+    [Fact]
+    public async Task The_feed_can_start_at_latest_after_a_reset_and_goes_on()
+    {
+        await using var host = await StartAsync();
+        await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        (await host.Authoring.PostJson("system/reset", null)).Expect(HttpStatusCode.OK);
+
+        var latest = (await host.Query.GetJson("feed?site=docs&since=latest")).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(latest["items"]!.AsArray());
+        Assert.False((bool)latest["more"]!);
+        var next = (string)latest["next"]!;
+        (await host.Query.GetJson($"feed?site=docs&since={Uri.EscapeDataString(next)}")).Expect(HttpStatusCode.OK);
+
+        var freshAuthor = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("after-reset", "After reset", freshAuthor));
+        var (items, _) = await FeedFromAsync(host, "docs", next, seen => seen.Any(i => (string?)i["id"] == article && (string?)i["kind"] == "upsert"));
+        Assert.Contains(items, i => (string?)i["id"] == article && (string?)i["kind"] == "upsert");
+    }
+
+    [Fact]
+    public async Task The_feed_reports_removals_only_for_locales_ever_published()
+    {
+        await using var host = await StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var since = await FeedCursorAfterAsync(host, "docs", root);
+
+        // A variant never published has no remove when another locale publishes.
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("only-en", "Only English", author, parent: root, locale: "en"));
+        var (items, next) = await FeedFromAsync(host, "docs", since, seen => seen.Any(i => (string?)i["id"] == article && (string?)i["kind"] == "upsert"));
+        Assert.Contains(items, i => (string?)i["id"] == article && (string?)i["kind"] == "upsert" && (string?)i["locale"] == "en");
+        Assert.DoesNotContain(items, i => (string?)i["id"] == article && (string?)i["locale"] == "nb");
+
+        // Unpublished: the locale it was live in gets a remove, the one it never was in doesn't.
+        (await host.Authoring.PostJson($"entries/{article}/unpublish")).Expect(HttpStatusCode.OK);
+        (items, next) = await FeedFromAsync(host, "docs", next, seen => seen.Any(i => (string?)i["id"] == article && (string?)i["kind"] == "remove"));
+        Assert.Contains(items, i => (string?)i["id"] == article && (string?)i["kind"] == "remove" && (string?)i["locale"] == "en");
+        Assert.DoesNotContain(items, i => (string?)i["id"] == article && (string?)i["locale"] == "nb");
+
+        // Published again, then deleted: upsert and then remove for en only.
+        (await host.Authoring.PostJson($"entries/{article}/publish")).Expect(HttpStatusCode.OK);
+        (items, next) = await FeedFromAsync(host, "docs", next, seen => seen.Any(i => (string?)i["id"] == article && (string?)i["kind"] == "upsert"));
+        Assert.Contains(items, i => (string?)i["id"] == article && (string?)i["kind"] == "upsert" && (string?)i["locale"] == "en");
+        Assert.DoesNotContain(items, i => (string?)i["id"] == article && (string?)i["locale"] == "nb");
+        (await host.Authoring.PostJson($"entries/{article}/delete")).Expect(HttpStatusCode.OK);
+        (items, next) = await FeedFromAsync(host, "docs", next, seen => seen.Any(i => (string?)i["id"] == article && (string?)i["kind"] == "remove"));
+        Assert.Contains(items, i => (string?)i["id"] == article && (string?)i["kind"] == "remove" && (string?)i["locale"] == "en");
+        Assert.DoesNotContain(items, i => (string?)i["id"] == article && (string?)i["locale"] == "nb");
+
+        // An entry live but hidden from the reader still gives a remove where it was published.
+        var hidden = Entries.Article("members", "Members", author, parent: root, locale: "en");
+        hidden["visibility"] = new JsonArray("members");
+        var hiddenId = await Entries.CreateAndPublishAsync(host, hidden);
+        (items, next) = await FeedFromAsync(host, "docs", next, seen => seen.Any(i => (string?)i["id"] == hiddenId && (string?)i["kind"] == "remove"));
+        Assert.Contains(items, i => (string?)i["id"] == hiddenId && (string?)i["kind"] == "remove" && (string?)i["locale"] == "en");
+        Assert.DoesNotContain(items, i => (string?)i["id"] == hiddenId && (string?)i["kind"] == "upsert");
+        Assert.DoesNotContain(items, i => (string?)i["id"] == hiddenId && (string?)i["locale"] == "nb");
+
+        // A type without variants: its invariant part's publish covers every locale, and its unpublish removes every locale.
+        var plain = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "settings", ["site"] = "docs", ["fields"] = new JsonObject() });
+        (items, next) = await FeedFromAsync(host, "docs", next, seen => seen.Count(i => (string?)i["id"] == plain && (string?)i["kind"] == "upsert") == 2);
+        Assert.Contains(items, i => (string?)i["id"] == plain && (string?)i["kind"] == "upsert" && (string?)i["locale"] == "en");
+        Assert.Contains(items, i => (string?)i["id"] == plain && (string?)i["kind"] == "upsert" && (string?)i["locale"] == "nb");
+        (await host.Authoring.PostJson($"entries/{plain}/unpublish")).Expect(HttpStatusCode.OK);
+        (items, _) = await FeedFromAsync(host, "docs", next, seen => seen.Count(i => (string?)i["id"] == plain && (string?)i["kind"] == "remove") == 2);
+        Assert.Contains(items, i => (string?)i["id"] == plain && (string?)i["kind"] == "remove" && (string?)i["locale"] == "en");
+        Assert.Contains(items, i => (string?)i["id"] == plain && (string?)i["kind"] == "remove" && (string?)i["locale"] == "nb");
     }
 
     [Fact]
