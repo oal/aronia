@@ -16,8 +16,8 @@ internal sealed record FieldValueRow(
 /// <summary>An accepted plan value for a field kind, named by its shape.</summary>
 internal sealed record FieldValueExample(string Kind, string Name, string Json);
 
-/// <summary>A plan value the table says isn't accepted, or the reason a list item can't be null.</summary>
-internal sealed record FieldValueRefusal(string Kind, string Name, string Json);
+/// <summary>A plan value the table says isn't accepted, or the reason a list item can't be null, and the problem expected.</summary>
+internal sealed record FieldValueRefusal(string Kind, string Name, string Json, string Code = "validation", string Reason = "fieldInvalid");
 
 /// <summary>
 /// The rows of reference.md's Values table. Both the reference and the integration test that applies every value to the
@@ -75,7 +75,7 @@ internal static class FieldValueTable
                 new("ref", "id", """{ "id": "{{id}}" }"""),
                 new("ref", "string", "\"{{id}}\""),
             ],
-            [new("ref", "notId", """{ "$id": "{{id}}" }""")]),
+            [new("ref", "notId", """{ "$id": "{{id}}" }""", "usage", "notSupported")]),
         new("refs", ["refs"], "`[ … ]` of those",
             [new("refs", "refs", """[ { "$key": "news" }, { "id": "{{tag2}}" }, "{{tag3}}" ]""")],
             []),

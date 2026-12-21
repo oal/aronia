@@ -1279,7 +1279,8 @@ pointed field's words), in English and Norwegian, light and dark, desktop and ph
   read. The "Changing the model" section covers choosing pages, entries, standalone components and plain records, lists,
   localization (`ARN0021`), abstract base records, dates and instants, `[RenamedFrom]` and `[Retired]`, schema plans and
   analyzer diagnostics; "The front end" points at `codegen.output`, page templates and component views (a missing one is a
-  type error), `resolvePage` and the adapter documentation. Links to the website share `SkillGenerator.DocsBase`. A test
+  type error), `resolvePage` and the adapter documentation. Links to the website share `SkillGenerator.DocsBase` and
+  point at the Markdown form of each page (`…/topics/content-model.md`). A test
   applies every shape in the Values table to the test model without a refusal, expects the shapes marked "Not" (and a
   null list item) to be refused, and checks that every `FieldKind` has a row. Agents prefer
   that copy over a project's, so installing beside aronia.json warns while there is one, and `aronia doctor` says to remove

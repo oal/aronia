@@ -2,7 +2,7 @@
 name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.1.0
-aronia-skill-hash: sha256:b49f0d7e5dc0dbfc2712b7e298561b02
+aronia-skill-hash: sha256:a65b35465f87d6137d8f82a3dcdc19c4
 ---
 # Aronia
 
@@ -42,11 +42,11 @@ The model is C# in the project named by `model` in `aronia.json`; its build writ
 - Renaming a type, field or enum member needs `[RenamedFrom]`; removing starts with `[Retired]`. `aronia schema plan` shows what a change does.
 - The analyzer's `ARNxxxx` messages name the fix.
 
-For the whole story read [The content model](https://getaronia.com/docs/topics/content-model), [Field types and attributes](https://getaronia.com/docs/ref/field-types) and [Schema migrations](https://getaronia.com/docs/topics/schema-migrations).
+For the whole story read [The content model](https://getaronia.com/docs/topics/content-model.md), [Field types and attributes](https://getaronia.com/docs/ref/field-types.md) and [Schema migrations](https://getaronia.com/docs/topics/schema-migrations.md).
 
 ## The front end
 
-Front-end types are generated from the schema into the path `codegen.output` names in `aronia.json` (run `aronia codegen` after a model change). Pages are chosen by a template per page type, and components by a view per component type; a missing one is a type error. Read an entry through the adapter's `resolvePage`. See [Front ends](https://getaronia.com/docs/topics/front-ends), [Headless front ends](https://getaronia.com/docs/topics/headless), the [JavaScript packages reference](https://getaronia.com/docs/ref/js) and [Razor sites](https://getaronia.com/docs/topics/razor-sites).
+Front-end types are generated from the schema into the path `codegen.output` names in `aronia.json` (run `aronia codegen` after a model change). Pages are chosen by a template per page type, and components by a view per component type; a missing one is a type error unless the adapter provides a fallback. Read an entry through the adapter's page loader (`resolvePage` in Astro, `loadPage` in TanStack Start), selecting its fields. See [Front ends](https://getaronia.com/docs/topics/front-ends.md), [Headless front ends](https://getaronia.com/docs/topics/headless.md), the [JavaScript packages reference](https://getaronia.com/docs/ref/js.md) and [Razor sites](https://getaronia.com/docs/topics/razor-sites.md).
 
 ## Output
 

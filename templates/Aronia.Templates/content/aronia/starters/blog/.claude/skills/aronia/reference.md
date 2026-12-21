@@ -104,7 +104,7 @@ A field's value in a plan depends on its kind (plan apply resolves `$key`, `$ass
 - `@file` paths are relative to the plan's folder.
 - For a real example of any type, run `aronia export --type <type> --out <dir>` and read the plan.
 
-Read [Field types and attributes](https://getaronia.com/docs/ref/field-types) and [Plans](https://getaronia.com/docs/topics/plans) for the whole story.
+Read [Field types and attributes](https://getaronia.com/docs/ref/field-types.md) and [Plans](https://getaronia.com/docs/topics/plans.md) for the whole story.
 
 ## Operations
 

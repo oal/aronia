@@ -230,7 +230,8 @@ public sealed class SkillValueTests
                 }.ToJsonString());
                 var refused = await cli.RunAsync("apply", plan);
                 Assert.True(refused.Exit != 0, $"{row.Label}: {refusal.Kind} ({refusal.Name}) was accepted.");
-                Assert.False(string.IsNullOrWhiteSpace((string?)refused.Problem["reason"]), $"{refusal.Kind} ({refusal.Name}) answered without a reason.");
+                Assert.True((string?)refused.Problem["code"] == refusal.Code && (string?)refused.Problem["reason"] == refusal.Reason,
+                    $"{refusal.Kind} ({refusal.Name}) expected {refusal.Code}/{refusal.Reason}, answered {refused.Problem.ToJsonString()}");
             }
         }
         finally
@@ -250,15 +251,16 @@ public sealed class SkillValueTests
         Assert.Contains("## The front end", (string)withFrontEnd["skill"]!, StringComparison.Ordinal);
         Assert.DoesNotContain("## Changing the model", (string)withFrontEnd["skill"]!, StringComparison.Ordinal);
         Assert.Contains("| Kind | Value in a plan |", (string)withFrontEnd["reference"]!, StringComparison.Ordinal);
-        Assert.Contains($"{SkillGenerator.DocsBase}/topics/plans", (string)withFrontEnd["reference"]!, StringComparison.Ordinal);
+        Assert.Contains($"{SkillGenerator.DocsBase}/topics/plans.md", (string)withFrontEnd["reference"]!, StringComparison.Ordinal);
 
         File.WriteAllText(Path.Combine(cli.Home, "aronia.json"),
             """{ "environments": { "local": { "url": "http://localhost" } }, "model": "Example.Model" }""");
         var withModel = (await cli.RunAsync("skill", "print")).Ok().Data!;
         Assert.Contains("## Changing the model", (string)withModel["skill"]!, StringComparison.Ordinal);
         Assert.Contains("ARN0021", (string)withModel["skill"]!, StringComparison.Ordinal);
-        Assert.Contains($"{SkillGenerator.DocsBase}/topics/content-model", (string)withModel["skill"]!, StringComparison.Ordinal);
-        Assert.Contains($"{SkillGenerator.DocsBase}/ref/js", (string)withModel["skill"]!, StringComparison.Ordinal);
+        Assert.Contains($"{SkillGenerator.DocsBase}/topics/content-model.md", (string)withModel["skill"]!, StringComparison.Ordinal);
+        Assert.Contains($"{SkillGenerator.DocsBase}/ref/js.md", (string)withModel["skill"]!, StringComparison.Ordinal);
+        Assert.DoesNotContain($"{SkillGenerator.DocsBase}/topics/content-model)", (string)withModel["skill"]!, StringComparison.Ordinal);
     }
 
     private static Task<AroniaTestHost> StartAsync(string blobs) =>

@@ -90,13 +90,13 @@ internal static class SkillGenerator
             text.Append("- Use `DateTimeOffset` or `DateOnly`, never `DateTime`.\n");
             text.Append("- Renaming a type, field or enum member needs `[RenamedFrom]`; removing starts with `[Retired]`. `aronia schema plan` shows what a change does.\n");
             text.Append("- The analyzer's `ARNxxxx` messages name the fix.\n\n");
-            text.Append($"For the whole story read [The content model]({DocsBase}/topics/content-model), [Field types and attributes]({DocsBase}/ref/field-types) and [Schema migrations]({DocsBase}/topics/schema-migrations).\n\n");
+            text.Append($"For the whole story read [The content model]({DocsBase}/topics/content-model.md), [Field types and attributes]({DocsBase}/ref/field-types.md) and [Schema migrations]({DocsBase}/topics/schema-migrations.md).\n\n");
         }
         text.Append("## The front end\n\n");
         text.Append("Front-end types are generated from the schema into the path `codegen.output` names in `aronia.json` (run `aronia codegen` after a model change). ");
-        text.Append("Pages are chosen by a template per page type, and components by a view per component type; a missing one is a type error. ");
-        text.Append("Read an entry through the adapter's `resolvePage`. ");
-        text.Append($"See [Front ends]({DocsBase}/topics/front-ends), [Headless front ends]({DocsBase}/topics/headless), the [JavaScript packages reference]({DocsBase}/ref/js) and [Razor sites]({DocsBase}/topics/razor-sites).\n\n");
+        text.Append("Pages are chosen by a template per page type, and components by a view per component type; a missing one is a type error unless the adapter provides a fallback. ");
+        text.Append("Read an entry through the adapter's page loader (`resolvePage` in Astro, `loadPage` in TanStack Start), selecting its fields. ");
+        text.Append($"See [Front ends]({DocsBase}/topics/front-ends.md), [Headless front ends]({DocsBase}/topics/headless.md), the [JavaScript packages reference]({DocsBase}/ref/js.md) and [Razor sites]({DocsBase}/topics/razor-sites.md).\n\n");
         text.Append("## Output\n\n");
         text.Append("When piped, every command prints one line of JSON: `{\"ok\":true,\"data\":…,\"meta\":…}` or `{\"ok\":false,\"error\":{\"code\",\"reason\",\"message\",\"hint\",\"fix\",\"details\"},\"meta\":…}`. ");
         text.Append("`data` is exactly the API's result; `meta.next` pages lists; `meta.changeset` names the changeset a write went to.\n\n");
@@ -172,7 +172,7 @@ internal static class SkillGenerator
         text.Append("- `$key` works forward and backward within one plan.\n");
         text.Append("- `@file` paths are relative to the plan's folder.\n");
         text.Append("- For a real example of any type, run `aronia export --type <type> --out <dir>` and read the plan.\n\n");
-        text.Append($"Read [Field types and attributes]({DocsBase}/ref/field-types) and [Plans]({DocsBase}/topics/plans) for the whole story.\n\n");
+        text.Append($"Read [Field types and attributes]({DocsBase}/ref/field-types.md) and [Plans]({DocsBase}/topics/plans.md) for the whole story.\n\n");
         text.Append("## Operations\n\nRun any of them with `aronia op <name> --input '{…}'`; `aronia ops <name>` shows the full input schema.\n\n");
         foreach (var operation in catalog.OrderBy(o => o.Name, StringComparer.Ordinal))
         {
