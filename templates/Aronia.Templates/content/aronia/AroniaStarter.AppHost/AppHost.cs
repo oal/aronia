@@ -20,7 +20,8 @@ var aronia = builder.AddAronia<Projects.AroniaStarterIdentifier_Cms>("cms");
 // The front end gets ARONIA_URL, and the host posts a signed revalidate webhook to it on every publish. It serves the
 // site "main", whose origin and preview address (Aronia:Sites:main:Origin and :PreviewUrl) are the front end's address.
 // It listens on aronia.json's dev.webPort, so preview links stay the same; the host's port is aronia.json's local
-// environment. aronia dev uses the same two.
+// environment. aronia dev uses the same two. After renaming the site in the model, restart this AppHost and update the
+// site name here (aronia dev follows the manifest instead).
 builder.AddViteApp("web", "../web")
     .WithNpm(install: true)
     .WithEndpoint("http", endpoint => endpoint.Port = aronia.WebPort)
@@ -33,7 +34,8 @@ var aronia = builder.AddAronia<Projects.AroniaStarterIdentifier_Cms>("cms");
 // The front end (astro dev, its port in PORT) gets ARONIA_URL, and the host posts a signed revalidate webhook to it on
 // every publish. It serves the site "main", whose origin and preview address (Aronia:Sites:main:Origin and :PreviewUrl)
 // are the front end's address. It listens on aronia.json's dev.webPort, so preview links stay the same; the host's port
-// is aronia.json's local environment. aronia dev uses the same two.
+// is aronia.json's local environment. aronia dev uses the same two. After renaming the site in the model, restart this
+// AppHost and update the site name here (aronia dev follows the manifest instead).
 builder.AddJavaScriptApp("web", "../web")
     .WithNpm(install: true)
     .WithHttpEndpoint(port: aronia.WebPort, env: "PORT")
