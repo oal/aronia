@@ -1271,15 +1271,24 @@ pointed field's words), in English and Norwegian, light and dark, desktop and ph
   serves one of its own from an endpoint in the app (a slug can't contain a dot, so it isn't a page), with its text in a
   field if editors write it.
 - Documentation is tested against the catalog ([11 DX](11-dx-testing.md#docs-as-tested-artifacts)).
-- **As built (M5-B):** `aronia skill install` writes `SKILL.md` (the rules below, how to work, the output contract and
-  every command) and `reference.md` (this project's content types and fields, and every operation) to
-  `.claude/skills/aronia/` beside aronia.json, since it describes that project's model; with `--user`, or where there is no
-  aronia.json, to `~/.claude/skills/aronia/`, which every project's sessions read. Agents prefer
+- **As built (M5-B):** `aronia skill install` writes `SKILL.md` (the rules below, how to work, how to change the model when
+  `aronia.json` names one, a short front-end section, the output contract and every command) and `reference.md` (this
+  project's content types and fields, a **Values** table giving each field kind's value in a plan with the key, `$key` and
+  `@file` rules, and every operation) to `.claude/skills/aronia/` beside aronia.json, since it describes that project's
+  model; with `--user`, or where there is no aronia.json, to `~/.claude/skills/aronia/`, which every project's sessions
+  read. The "Changing the model" section covers choosing pages, entries, standalone components and plain records, lists,
+  localization (`ARN0021`), abstract base records, dates and instants, `[RenamedFrom]` and `[Retired]`, schema plans and
+  analyzer diagnostics; "The front end" points at `codegen.output`, page templates and component views (a missing one is a
+  type error), `resolvePage` and the adapter documentation. Links to the website share `SkillGenerator.DocsBase` and
+  point at the Markdown form of each page (`…/topics/content-model.md`). A test
+  applies every shape in the Values table to the test model without a refusal, expects the shapes marked "Not" (and a
+  null list item) to be refused, and checks that every `FieldKind` has a row. Agents prefer
   that copy over a project's, so installing beside aronia.json warns while there is one, and `aronia doctor` says to remove
   it when a project has both. SKILL.md's front matter
   records `aronia-skill-version` and `aronia-skill-hash` (of what was generated); an installed copy whose files no longer
   match its hash has local edits and is kept unless `--force`, and `aronia doctor` reports a copy as current, stale or
-  edited. The sample commits its skill (`samples/.claude/skills/aronia/`), and a test keeps it current.
+  edited. The sample commits its skill (`samples/.claude/skills/aronia/`), and a test keeps it current; the template's
+  starter and blog starter commit theirs too (`check_skill` in `scripts/e2e-template.sh`).
 
 ## Rules agents are given
 

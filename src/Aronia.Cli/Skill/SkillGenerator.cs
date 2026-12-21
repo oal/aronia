@@ -22,6 +22,9 @@ internal static class SkillGenerator
     public const string HashKey = "aronia-skill-hash";
     public const string VersionKey = "aronia-skill-version";
 
+    /// <summary>The website's documentation, which holds the long form of the guide; one place for every address the skill prints.</summary>
+    public const string DocsBase = "https://getaronia.com/docs";
+
     /// <summary>The rules agents are given (docs/spec/08-agents.md#rules-agents-are-given), word for word; a test keeps them in step with the spec.</summary>
     public static readonly string[] Rules =
     [
@@ -35,10 +38,10 @@ internal static class SkillGenerator
         "When writing site code that reacts to events, a handler decides, a job does: an event handler (`IEventHandler`) only decides and queues a job through `context.Jobs` (which commits with its cursor, exactly once); slow or outbound work such as HTTP calls and emails goes in the job (`IJob<TInput>`), and content changes only through operations (`context.ExecuteAsync`).",
     ];
 
-    public static GeneratedSkill Generate(Command root, IReadOnlyList<CatalogOperation> catalog, SchemaManifest schema)
+    public static GeneratedSkill Generate(Command root, IReadOnlyList<CatalogOperation> catalog, SchemaManifest schema, bool hasModel = false)
     {
         var reference = Reference(catalog, schema);
-        var body = Body(root, schema);
+        var body = Body(root, schema, hasModel);
         var hash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(body + "\n\u0000\n" + reference)))[..32];
         var front = $"""
             ---
@@ -52,7 +55,7 @@ internal static class SkillGenerator
         return new GeneratedSkill(front.Replace("\r\n", "\n", StringComparison.Ordinal) + body, reference, hash);
     }
 
-    private static string Body(Command root, SchemaManifest schema)
+    private static string Body(Command root, SchemaManifest schema, bool hasModel)
     {
         var text = new StringBuilder();
         text.Append("# Aronia\n\n");
@@ -74,6 +77,26 @@ internal static class SkillGenerator
         text.Append("- Anything else: `aronia ops` lists every operation, `aronia op <name> --input '{…}'` runs one.\n");
         text.Append("- Seed and schema: `aronia apply <plan.yaml>` (idempotent), `aronia seed`, `aronia schema status`, `aronia codegen`.\n");
         text.Append("- Something wrong with the setup: `aronia doctor`.\n\n");
+        if (hasModel)
+        {
+            text.Append("## Changing the model\n\n");
+            text.Append("The model is C# in the project named by `model` in `aronia.json`; its build writes the committed `aronia.schema.json` manifest. ");
+            text.Append("Save a model file while `aronia dev` runs: it rebuilds, writes the manifest and runs `aronia codegen`, which updates the front end's types.\n\n");
+            text.Append("- A **page** (`[Page]`) has a URL; an **entry** (`[Entry]`) is content others refer to; a **component** (`[Component]`) lives inside a field. ");
+            text.Append("`[Component(Standalone = true)]` lets the same component also be an entry of its own, shared by several pages. A **plain record** groups fields with no type of its own.\n");
+            text.Append("- Lists are `Components<T>`, `Refs<T>` or `IReadOnlyList<T>` of a primitive or plain record, never `IReadOnlyList<Ref<T>>`.\n");
+            text.Append("- Localization is per field on pages, entries, assets and standalone components (`[Localized]` on the type or a field; `[Invariant]` on a field opts out); an embedded component or plain object's fields follow the field that holds it (`ARN0021`).\n");
+            text.Append("- Shared fields go in an abstract base record; attributes such as `[Filterable]` there apply to every type deriving from it, and each gets its own index.\n");
+            text.Append("- Use `DateTimeOffset` or `DateOnly`, never `DateTime`.\n");
+            text.Append("- Renaming a type, field or enum member needs `[RenamedFrom]`; removing starts with `[Retired]`. `aronia schema plan` shows what a change does.\n");
+            text.Append("- The analyzer's `ARNxxxx` messages name the fix.\n\n");
+            text.Append($"For the whole story read [The content model]({DocsBase}/topics/content-model.md), [Field types and attributes]({DocsBase}/ref/field-types.md) and [Schema migrations]({DocsBase}/topics/schema-migrations.md).\n\n");
+        }
+        text.Append("## The front end\n\n");
+        text.Append("Front-end types are generated from the schema into the path `codegen.output` names in `aronia.json` (run `aronia codegen` after a model change). ");
+        text.Append("Pages are chosen by a template per page type, and components by a view per component type; a missing one is a type error unless the adapter provides a fallback. ");
+        text.Append("Read an entry through the adapter's page loader (`resolvePage` in Astro, `loadPage` in TanStack Start), selecting its fields. ");
+        text.Append($"See [Front ends]({DocsBase}/topics/front-ends.md), [Headless front ends]({DocsBase}/topics/headless.md), the [JavaScript packages reference]({DocsBase}/ref/js.md) and [Razor sites]({DocsBase}/topics/razor-sites.md).\n\n");
         text.Append("## Output\n\n");
         text.Append("When piped, every command prints one line of JSON: `{\"ok\":true,\"data\":…,\"meta\":…}` or `{\"ok\":false,\"error\":{\"code\",\"reason\",\"message\",\"hint\",\"fix\",\"details\"},\"meta\":…}`. ");
         text.Append("`data` is exactly the API's result; `meta.next` pages lists; `meta.changeset` names the changeset a write went to.\n\n");
@@ -139,6 +162,17 @@ internal static class SkillGenerator
             }
             text.Append('\n');
         }
+        text.Append("## Values\n\nA field's value in a plan depends on its kind (plan apply resolves `$key`, `$asset`, `$blob` and `@file` paths before calling `entries.create` or `entries.update`):\n\n");
+        text.Append("| Kind | Value in a plan |\n|---|---|\n");
+        foreach (var row in FieldValueTable.Rows)
+        {
+            text.Append($"| {row.Label} | {row.Value} |\n");
+        }
+        text.Append("\n- Keys are 1 to 16 letters, digits, `-` and `_`, starting with a letter or digit, and unique across **every** list and component of the entry's part, not only within one list; leave them out to have them made.\n");
+        text.Append("- `$key` works forward and backward within one plan.\n");
+        text.Append("- `@file` paths are relative to the plan's folder.\n");
+        text.Append("- For a real example of any type, run `aronia export --type <type> --out <dir>` and read the plan.\n\n");
+        text.Append($"Read [Field types and attributes]({DocsBase}/ref/field-types.md) and [Plans]({DocsBase}/topics/plans.md) for the whole story.\n\n");
         text.Append("## Operations\n\nRun any of them with `aronia op <name> --input '{…}'`; `aronia ops <name>` shows the full input schema.\n\n");
         foreach (var operation in catalog.OrderBy(o => o.Name, StringComparer.Ordinal))
         {
