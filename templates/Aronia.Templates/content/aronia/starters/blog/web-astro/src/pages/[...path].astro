@@ -19,7 +19,7 @@ const head = seoHead(page, {
   ...own,
   site,
   siteName: page.entry.type === "frontPage" ? page.entry.fields.name : null, // search engines read it on the front page
-  canonical: after && `?after=${encodeURIComponent(after)}`,
+  canonical: after ? `?after=${encodeURIComponent(after)}` : own.canonical,
   noIndex: preview !== null || own.noIndex === true,
 });
 const post = page.entry.type === "post" ? page.entry : null;

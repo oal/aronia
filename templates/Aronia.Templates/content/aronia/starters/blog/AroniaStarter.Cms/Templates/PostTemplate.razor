@@ -1,14 +1,28 @@
 @* A post. [Include] reads the author whole, for the bio; every other reference has its title and URL without it. *@
 @inherits PageTemplate<Post>
 @attribute [Include(nameof(Post.Author))]
+@inject Aronia.Schema.SchemaRegistry Registry
 
 <PageHead Description="@Entry.Summary">
     <meta property="og:type" content="article" />
     <meta property="og:title" content="@Entry.Heading" />
     <meta property="og:description" content="@Entry.Summary" />
-    @if (Request.AbsoluteUrl(Entry.Hero?.File?.Url) is { } image)
+    @if (ShareImage is { } image)
     {
-        <meta property="og:image" content="@image" />
+        <meta property="og:image" content="@image.Url" />
+        @if (!string.IsNullOrEmpty(image.Alt))
+        {
+            <meta property="og:image:alt" content="@image.Alt" />
+        }
+        @if (image.Width is { } width)
+        {
+            <meta property="og:image:width" content="@width" />
+        }
+        @if (image.Height is { } height)
+        {
+            <meta property="og:image:height" content="@height" />
+        }
+        <meta name="twitter:card" content="summary_large_image" />
     }
 </PageHead>
 <article>
@@ -63,6 +77,63 @@
 @code {
     private IReadOnlyList<EntryRead<Post>> _next = [];
     private string? _credit;
+
+    private sealed record PostShareImage(string Url, string? Alt, int? Width, int? Height);
+
+    /// <summary>
+    /// The share image for a link to the post, made like the client's <c>shareImageOf(asset, preset)</c>: a JPEG (or PNG)
+    /// transform with the photo preset, on the site's origin, with its alt text and size. A file that can't be transformed,
+    /// or a preset that renders neither JPEG nor PNG, gives null.
+    /// </summary>
+    private PostShareImage? ShareImage
+    {
+        get
+        {
+            var file = Entry.Hero?.File;
+            if (file is not { Url: { Length: > 0 } url } || file.MediaType is not { } mediaType || !Aronia.Media.MediaTypes.IsTransformable(mediaType))
+            {
+                return null;
+            }
+            var preset = Registry.Schema.Manifest.Presets?.FirstOrDefault(p => p.Name == "photo")
+                ?? throw new InvalidOperationException("The model has no image preset 'photo'.");
+            var formats = preset.Formats is { Count: > 0 } own ? own : ["webp", "jpeg"];
+            var format = formats.Contains("jpeg") ? "jpeg" : formats.Contains("png") ? "png" : null;
+            if (format is null)
+            {
+                return null;
+            }
+            var transformed = $"{url}{(url.Contains('?') ? '&' : '?')}preset={Uri.EscapeDataString(preset.Name)}&fmt={format}";
+            if (Request.AbsoluteUrl(transformed) is not { } absolute)
+            {
+                return null;
+            }
+            var (width, height) = Size(file, preset.Width, preset.Height);
+            return new PostShareImage(absolute, file.Alt, width, height);
+        }
+    }
+
+    private static (int? Width, int? Height) Size(AssetFile file, int? presetWidth, int? presetHeight)
+    {
+        var width = file.Width;
+        var height = file.Height;
+        if (presetWidth is not { } boxWidth)
+        {
+            return (width, height);
+        }
+        var boxHeight = presetHeight;
+        if (boxHeight is null && width is { } w && height is { } h && w > 0 && h > 0)
+        {
+            boxHeight = Round(boxWidth * (double)h / w);
+        }
+        if (width is not { } ownWidth || height is not { } ownHeight || boxHeight is not { } box)
+        {
+            return (boxWidth, boxHeight);
+        }
+        var factor = Math.Min(1, Math.Min((double)ownWidth / boxWidth, (double)ownHeight / box));
+        return (Round(boxWidth * factor), Round(box * factor));
+    }
+
+    private static int Round(double value) => (int)Math.Floor(value + 0.5);
 
     /// <summary>At 220 words a minute, rounded up.</summary>
     private int Minutes => 1 + Entry.Body.ToPlainText().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length / 220;

@@ -19,8 +19,8 @@ export const Route = createFileRoute("/$")({
     const siteName = page.entry.type === "frontPage" ? page.entry.fields.name : null; // search engines read it on the front page
     // An older page of a list (components/PostPages.tsx) is no copy of the first: its canonical URL has its cursor.
     const after = beside.posts.first ? undefined : match.search.after;
-    const canonical = after && `?after=${encodeURIComponent(after)}`;
     const own = pageHead<Schema>(templates, page);
+    const canonical = after ? `?after=${encodeURIComponent(after)}` : own.canonical;
     return seoHead(page, { ...own, site, siteName, canonical, noIndex: preview !== null || own.noIndex === true });
   },
   component: CatchAll,
