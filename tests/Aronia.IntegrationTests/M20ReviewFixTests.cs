@@ -60,6 +60,7 @@ public sealed class M20ReviewFixTests
         var referrer = await Entries.CreateAndPublishAsync(host, Entries.Article("referrer", "Referrer", author, parent: root, extra: Related(target)));
         (await host.Authoring.PostJson($"entries/{target}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") })).Expect(HttpStatusCode.OK);
         Assert.Equal(1, await TaggedAsync(host, "entry.visibilityChanged", target, $"e:{referrer}"));
+        Assert.Equal(1, await TaggedAsync(host, "entry.visibilityChanged", target, "x:docs"));
 
         // A page under a section that narrows: its referrer is purged with it.
         var section = await Entries.CreateAndPublishAsync(host, Entries.Article("section", "Section", author, parent: root));
@@ -68,6 +69,7 @@ public sealed class M20ReviewFixTests
         (await host.Authoring.PostJson($"entries/{section}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") })).Expect(HttpStatusCode.OK);
         Assert.Equal("members", await EffectiveAsync(host, child));
         Assert.Equal(1, await TaggedAsync(host, "entry.visibilityChanged", child, $"e:{childReferrer}"));
+        Assert.Equal(1, await TaggedAsync(host, "entry.visibilityChanged", child, "x:docs"));
 
         // Through a changeset: its own event carries the referrers' tags and the visibility change's listings and routes.
         var other = await Entries.CreateAndPublishAsync(host, Entries.Article("other", "Other", author, parent: root));
@@ -117,7 +119,7 @@ public sealed class M20ReviewFixTests
             .Single(s => (string?)s!["kind"] == "alterField" && (string?)s["field"] == "memberNote")!;
         Assert.Contains(step["actions"]!.AsArray(), a => (string?)a!["kind"] == "purgeType" && (string?)a["type"] == "article");
         await SchemaPlanTests.ApplyAsync(host);
-        foreach (var tag in new[] { "s:docs", "s:main", "l:docs:article:en", "l:docs:article:nb" })
+        foreach (var tag in new[] { "s:docs", "s:main", "x:docs", "x:main", "l:docs:article:en", "l:docs:article:nb" })
         {
             Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'schema.applied' AND $1 = ANY(cache_tags)", tag));
         }
@@ -144,7 +146,7 @@ public sealed class M20ReviewFixTests
             group.Remove("renamedFrom");
         });
         await SchemaPlanTests.ApplyAsync(host);
-        foreach (var tag in new[] { "s:docs", "r:docs:en", "r:docs:nb", "r:main:en" })
+        foreach (var tag in new[] { "s:docs", "s:main", "x:docs", "x:main", "r:docs:en", "r:docs:nb", "r:main:en" })
         {
             Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'schema.applied' AND $1 = ANY(cache_tags)", tag));
         }

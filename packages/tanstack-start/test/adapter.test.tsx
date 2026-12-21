@@ -367,6 +367,72 @@ describe("withRequest and GraphQL", () => {
 describe("aroniaHandler", () => {
   const secret = "whsec_" + btoa("a-secret-of-thirty-two-bytes-ok!");
 
+  it("caps the Cache-Tag header to the budget with and without a page cache", async () => {
+    for (const [cache, expected] of [
+      [null, "s:main,x:main"],
+      [createTagCache({ maxTags: 1 }), "s:main,x:main"],
+    ] as const) {
+      const handler = aroniaHandler({ baseUrl: "https://cms.example.com", cache, maxTags: 1 });
+      const app = async () => new Response("ok", { headers: { "Cache-Tag": "e:0195-home,r:main:en" } });
+      const response = await handler(new Request("https://www.example.com/"), app);
+      expect(response.headers.get("Cache-Tag")).toBe(expected);
+    }
+  });
+
+  it("caps an e:-only page over the budget with the site, with and without a page cache", async () => {
+    for (const cache of [null, createTagCache({ maxTags: 1 })]) {
+      const handler = aroniaHandler({ baseUrl: "https://cms.example.com", cache, maxTags: 1, site: "main" });
+      const app = async () => new Response("ok", { headers: { "Cache-Tag": "e:1,e:2" } });
+      const response = await handler(new Request("https://www.example.com/by-id"), app);
+      expect(response.headers.get("Cache-Tag")).toBe("s:main,x:main");
+      expect(response.headers.has("Aronia-Site")).toBe(false);
+    }
+  });
+
+  it("caps an e:-only page over the budget with the site withRequest resolved", async () => {
+    for (const cache of [null, createTagCache({ maxTags: 1 })]) {
+      headers.clear();
+      cookie = undefined;
+      const handler = aroniaHandler({ baseUrl: "https://cms.example.com", cache, maxTags: 1 });
+      let renders = 0;
+      const app = async () => {
+        renders++;
+        await withRequest(client, async (c) => c.resolve("/").catch(() => null), options);
+        // Start's response carries the headers withRequest set, including the resolved site.
+        return new Response("ok", { headers: { "Cache-Tag": "e:1,e:2", "Aronia-Site": headers.get("Aronia-Site") ?? "" } });
+      };
+      const response = await handler(new Request("https://www.example.com/by-id"), app);
+      expect(response.headers.get("Cache-Tag")).toBe("s:main,x:main");
+      expect(response.headers.has("Aronia-Site")).toBe(false);
+      // A cache hit keeps the site too.
+      const again = await handler(new Request("https://www.example.com/by-id"), app);
+      expect(again.headers.get("Cache-Tag")).toBe("s:main,x:main");
+      expect(again.headers.has("Aronia-Site")).toBe(false);
+      expect(renders).toBe(cache === null ? 2 : 1);
+    }
+  });
+
+  it("keeps the union of several server functions' tags before capping it at the budget", async () => {
+    headers.clear();
+    cookie = undefined;
+    const HomeQuery = { kind: "Document", definitions: [{ kind: "OperationDefinition", name: { value: "Home" } }] } as {
+      kind: string;
+      definitions: { kind: string; name: { value: string } }[];
+      __apiType?: (variables: { id: string }) => { entry: { heading: string | null } | null };
+    };
+    const documents = { Home: { id: "c".repeat(64), query: "query Home($id: ID!) { entry(id: $id) { ... on LandingPage { heading } } }" } };
+    const graphqlClient = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms, documents, trustedDocuments: true });
+    const app = async () => {
+      await loadPage(client, "/", options);
+      await withRequest(graphqlClient, async (c) => (await c.graphql(HomeQuery, { id: "0195-home" })).data, options);
+      return new Response("ok", { headers: { "Cache-Tag": headers.get("Cache-Tag") ?? "" } });
+    };
+    const response = await aroniaHandler({ baseUrl: "https://cms.example.com", cache: null, maxTags: 3 })(new Request("https://www.example.com/"), app);
+    expect(response.headers.get("Cache-Tag")).toBe("e:0195-home,r:main:en,e:0195-author");
+    const capped = await aroniaHandler({ baseUrl: "https://cms.example.com", cache: null, maxTags: 2 })(new Request("https://www.example.com/"), app);
+    expect(capped.headers.get("Cache-Tag")).toBe("s:main,x:main");
+  });
+
   it("serves pages from the cache until a signed revalidate webhook purges their tags", async () => {
     const cache = createTagCache();
     const handler = aroniaHandler({ baseUrl: "https://cms.example.com", revalidateSecret: secret, cache });

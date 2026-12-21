@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { APIContext } from "astro";
-import { createClient, createTagCache, type Entry } from "@aronia-cms/client";
+import { createClient, createTagCache, signWebhook, type Entry } from "@aronia-cms/client";
 
 // The page cache's default follows isDevelopment(): a dev server renders every request, so a changed template shows.
 const state = vi.hoisted(() => ({ development: false }));
@@ -95,5 +95,32 @@ describe("the page cache's default", () => {
       warn.mockRestore();
       if (previous !== undefined) process.env["ARONIA_REVALIDATE_SECRET"] = previous;
     }
+  });
+
+  it("indexes and purges the configured tag header in the default cache", async () => {
+    state.development = false;
+    const middleware = aroniaMiddleware(client, { ...options, tagHeader: "Surrogate-Key" });
+    const render = async (template: string): Promise<Response> => {
+      const context = { request: new Request("https://www.example.com/"), url: new URL("https://www.example.com/"), locals: {}, isPrerendered: false } as unknown as APIContext;
+      return (await middleware(context, async () => {
+        await resolvePage(context);
+        return new Response(template, { headers: { "content-type": "text/html" } });
+      })) as Response;
+    };
+    const first = await render("old template");
+    expect(first.headers.get("Surrogate-Key")).toBe("e:0195-home");
+    expect(first.headers.get("Cache-Tag")).toBeNull();
+    expect(await (await render("new template")).text()).toBe("old template");
+
+    const body = JSON.stringify({ type: "aronia.revalidate", timestamp: "", data: { tags: ["e:0195-home"], event: { id: "e", type: "changeset.published", at: "" }, part: 1, parts: 1 } });
+    const now = Math.floor(Date.now() / 1000);
+    const request = new Request("https://www.example.com/__aronia/revalidate", {
+      method: "POST",
+      body,
+      headers: { "webhook-id": "msg_1", "webhook-timestamp": String(now), "webhook-signature": await signWebhook(secret, "msg_1", now, body) },
+    });
+    const context = { request, url: new URL(request.url), locals: {}, isPrerendered: false } as unknown as APIContext;
+    expect((await middleware(context, async () => new Response("no")))!.status).toBe(204);
+    expect(await (await render("new template")).text()).toBe("new template");
   });
 });

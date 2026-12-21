@@ -77,6 +77,24 @@ describe("an Astro app serving two sites", () => {
     expect(await (await get("https://www.example.com/")).text()).toBe("<h1>Main (main)</h1>");
   });
 
+  it("caps an e:-only page over the budget with the site the request resolved", async () => {
+    for (const cache of [null, createTagCache({ maxTags: 1 })]) {
+      const middleware = aroniaMiddleware(client, { ...options, cache, maxTags: 1 });
+      const get = async (url: string) => {
+        const context = contextFor(new Request(url));
+        return (await middleware(context, async () => {
+          await resolvePage(context);
+          return new Response("ok", { headers: { "Cache-Tag": "e:1,e:2" } });
+        })) as Response;
+      };
+      const docs = await get("https://docs.example.org/by-id");
+      expect(docs.headers.get("Cache-Tag")).toBe("s:docs,x:docs");
+      expect(docs.headers.has("Aronia-Site")).toBe(false);
+      const main = await get("https://www.example.com/by-id");
+      expect(main.headers.get("Cache-Tag")).toBe("s:main,x:main");
+    }
+  });
+
   it("uses the Host header when Astro's URL is a probe host, caching each site's page apart", async () => {
     const middleware = aroniaMiddleware(client, { ...options, cache: createTagCache() });
     const get = async (host: string) => {

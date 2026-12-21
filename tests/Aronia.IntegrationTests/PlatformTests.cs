@@ -172,9 +172,11 @@ public sealed class PlatformTests
         var first = data.Single(d => (string?)d["event"]!["type"] == "entry.published");
         Assert.Contains($"e:{root}", JsonAssert.Strings(first["tags"]));
         Assert.Contains("l:main:landingPage:en", JsonAssert.Strings(first["tags"]));
+        Assert.Contains("x:main", JsonAssert.Strings(first["tags"]));
         var second = data.Single(d => (string?)d["event"]!["type"] == "changeset.published");
         Assert.Contains($"e:{child}", JsonAssert.Strings(second["tags"]));
         Assert.Contains("l:main:landingPage:en", JsonAssert.Strings(second["tags"]));
+        Assert.Contains("x:main", JsonAssert.Strings(second["tags"]));
         var deliveries = (await host.Authoring.GetJson($"webhooks/{created["webhook"]!["id"]}/deliveries")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
         Assert.All(deliveries, d => Assert.Equal("succeeded", (string?)d!["state"]));
     }

@@ -47,11 +47,17 @@ internal static class Visibilities
         return tags;
     }
 
-    /// <summary>The entries whose published values reference each of <paramref name="entries"/>, read in one statement.</summary>
-    public static async ValueTask<ILookup<Guid, Guid>> ReferrersAsync(OperationContext ctx, IReadOnlyCollection<Guid> entries, CancellationToken ct) =>
-        entries.Count == 0
-            ? Array.Empty<ReferenceRow>().ToLookup(r => r.ToEntryId, r => r.FromEntryId)
-            : (await ctx.Content.GetPublishedReferencesToAsync(entries, ct).ConfigureAwait(false)).ToLookup(r => r.ToEntryId, r => r.FromEntryId);
+    /// <summary>The entries whose published values reference each of <paramref name="entries"/>, with their sites (null for a shared referrer).</summary>
+    public static async ValueTask<ILookup<Guid, (Guid Entry, string? Site)>> ReferrersAsync(OperationContext ctx, IReadOnlyCollection<Guid> entries, CancellationToken ct)
+    {
+        if (entries.Count == 0)
+        {
+            return Array.Empty<(Guid, Guid, string?)>().ToLookup(r => r.Item1, r => (r.Item2, r.Item3));
+        }
+        var rows = await ctx.Content.GetPublishedReferencesToAsync(entries, ct).ConfigureAwait(false);
+        var sites = await ctx.Content.GetEntrySitesAsync([.. rows.Select(r => r.FromEntryId).Distinct()], ct).ConfigureAwait(false);
+        return rows.ToLookup(r => r.ToEntryId, r => (r.FromEntryId, sites.GetValueOrDefault(r.FromEntryId)));
+    }
 
     /// <summary>The event a visibility change publishes (its own, or its effective one).</summary>
     public static void Emit(OperationContext ctx, Guid entry, string type, string? site, Guid? changesetId, string own, string effective, IReadOnlyList<string> tags) =>
@@ -97,7 +103,9 @@ internal static class Visibilities
         var all = new List<string>();
         foreach (var row in events)
         {
-            var tags = Tags(ctx.Schema, row.EntryId, row.Type, site, routed: true, locales, referrers[row.EntryId]);
+            var rowReferrers = referrers[row.EntryId].ToList();
+            var tags = Tags(ctx.Schema, row.EntryId, row.Type, site, routed: true, locales, rowReferrers.Select(r => r.Entry));
+            tags = [.. Publishing.WithBudgetTag(ctx.Schema, tags, site is null ? null : [site], allSites: site is null || rowReferrers.Any(r => r.Site is null))];
             Emit(ctx, row.EntryId, row.Type, site, changesetId, row.Visibility, known[row.EntryId], tags);
             all.AddRange(tags);
         }
