@@ -41,6 +41,16 @@ public sealed partial record Settings : IEntry
     public Ref<LandingPage>? NewsPage { get; init; }
 }
 
+/// <summary>A keyed singleton with another required field, to check the warnings a plan leaves on it.</summary>
+[Entry("panel"), Singleton(Key = "key")]
+public sealed partial record Panel : IEntry
+{
+    [Title, Pattern("^[a-z][a-z0-9-]*$")]
+    public required string Key { get; init; }
+
+    public required string Heading { get; init; }
+}
+
 /// <summary>A collection mounted under the page the site settings point to, by year.</summary>
 [Page("story"), Localized]
 public sealed partial record Story : IPage<Story>

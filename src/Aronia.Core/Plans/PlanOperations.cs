@@ -350,8 +350,10 @@ internal static class PlanExecutor
                         // Placing may re-key its siblings.
                         ctx.PlanEntries?.Clear();
                     }
-                    if (tracking is not null && (fields is null || fields.Count == 0))
+                    if (tracking is not null)
                     {
+                        // The entry was created in this plan, even when its fields changed nothing from the defaults: its
+                        // final state's warnings belong to this step.
                         var row = ctx.PlanEntries?.TryGetRow(made, out var known) == true ? known : await ctx.Content.GetEntryAsync(made, ct).ConfigureAwait(false);
                         var locale = row is not null && ctx.Schema.FindType(row.Type) is { } madeType ? EntryLoader.ResolveLocale(ctx, row, madeType, step.Locale) : step.Locale;
                         tracking.Wrote(made, locale, step, index);
@@ -379,6 +381,12 @@ internal static class PlanExecutor
                     throw Fail.Conflict(ConflictReason.EntryExists, $"The entry '{id}' is a '{existing.Type}', not a '{step.Create}'.", "Give the step another key.");
                 }
                 var outcome = await UpdateAsync(ctx, id, step.Locale, fields, changeset, Warn, ct).ConfigureAwait(false);
+                if (tracking is not null && mode != "update" && existing.CreatedIn == changeset)
+                {
+                    // An entry this plan created in an earlier chunk: its create step still owns its final state's warnings.
+                    var locale = ctx.Schema.FindType(existing.Type) is { } madeType ? EntryLoader.ResolveLocale(ctx, existing, madeType, step.Locale) : step.Locale;
+                    tracking.Wrote(id, locale, step, index);
+                }
                 if ((step.After ?? step.Before) is not null)
                 {
                     // An existing page goes where the step says, unless it is there already.

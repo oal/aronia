@@ -214,15 +214,16 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
         var key = "";
         if (type.SingletonKey is { } field)
         {
-            var raw = fields?[field] is JsonValue value && value.GetValueKind() == System.Text.Json.JsonValueKind.String ? value.GetValue<string>().Trim() : "";
-            if (raw.Length == 0)
+            var value = fields?[field] is JsonValue json && json.GetValueKind() == System.Text.Json.JsonValueKind.String ? json.GetValue<string>() : null;
+            if (value is null || value.Trim().Length == 0)
             {
                 throw Fail.Usage(UsageReason.BadInput, $"A {type.Key} is named by its '{field}' within its site; set it when creating it.",
                     $"Send fields.{field}.", [new ProblemError("/fields/" + field, "badInput", "Required to create the entry")]);
             }
             if (type.FindField(field) is { } keyField)
             {
-                var issues = FieldValues.CheckField(keyField, new JsonObject { [field] = raw }, "/fields");
+                // Check the value as stored (the untrimmed field value), so a key that would break its rules once published is refused now.
+                var issues = FieldValues.CheckField(keyField, new JsonObject { [field] = value }, "/fields");
                 if (issues.Count > 0)
                 {
                     throw Fail.Validation(ValidationReason.FieldInvalid, $"The {type.Key} can't be created",
@@ -231,7 +232,7 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
                         [.. issues.Select(i => new ProblemError(i.Path, "fieldInvalid", i.Message))]);
                 }
             }
-            key = raw;
+            key = value.Trim();
         }
         if (await ctx.Content.FindSingletonAsync(type.Key, siteId, key, ct).ConfigureAwait(false) is { } existing)
         {

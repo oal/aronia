@@ -230,6 +230,32 @@ public sealed class PlanTests
             """)!;
         var done = (await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = filled })).Expect(HttpStatusCode.OK).Json;
         Assert.Empty(done["warnings"]!.AsArray());
+
+        // A create whose fields change nothing from the defaults still reports its final state's warnings: a keyed
+        // singleton whose key is set but another required field is missing, and a create that only sets a default value.
+        var keyed = JsonNode.Parse($$"""
+            {
+              "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Keyed" },
+              "steps": [ { "create": "panel", "key": "footer", "site": "main", "fields": { "key": "footer" } } ], "publish": false
+            }
+            """)!;
+        var keyedWarned = (await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = keyed })).Expect(HttpStatusCode.OK).Json;
+        var keyedWarning = Assert.Single(keyedWarned["warnings"]!.AsArray())!;
+        Assert.Equal("requiredMissing", (string?)keyedWarning["code"]);
+        Assert.Equal("/steps/0/fields/heading", (string?)keyedWarning["path"]);
+        Assert.StartsWith("Step 0 (create 'footer'): 'heading' is required to publish", (string?)keyedWarning["message"], StringComparison.Ordinal);
+
+        var defaulted = JsonNode.Parse($$"""
+            {
+              "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Defaulted" },
+              "steps": [ { "create": "note", "key": "welcome", "fields": { "tagline": "Welcome" } } ], "publish": false
+            }
+            """)!;
+        var defaultWarned = (await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = defaulted })).Expect(HttpStatusCode.OK).Json;
+        var defaultWarning = Assert.Single(defaultWarned["warnings"]!.AsArray())!;
+        Assert.Equal("requiredMissing", (string?)defaultWarning["code"]);
+        Assert.Equal("/steps/0/fields/heading", (string?)defaultWarning["path"]);
+        Assert.StartsWith("Step 0 (create 'welcome'): 'heading' is required to publish", (string?)defaultWarning["message"], StringComparison.Ordinal);
     }
 
     [Fact]

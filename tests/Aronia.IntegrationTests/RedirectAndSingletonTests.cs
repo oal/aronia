@@ -262,6 +262,23 @@ public sealed class SingletonTests
         Assert.StartsWith("Step 0 (create 'footer')", (string?)planned["detail"], StringComparison.Ordinal);
         Assert.Contains("doesn't match the pattern", (string?)planned["detail"], StringComparison.Ordinal);
         Assert.Equal("/fields/key", (string?)planned["errors"]![0]!["pointer"]);
+
+        // The key is checked as stored: whitespace that would be trimmed only for the lookup doesn't make an invalid key valid.
+        var spaced = (await host.Authoring.PostJson("entries", Menu(" footer "))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        var spacedError = Assert.Single(spaced["errors"]!.AsArray(), e => (string?)e!["pointer"] == "/fields/key")!;
+        Assert.Equal("fieldInvalid", (string?)spacedError["code"]);
+        Assert.Contains("doesn't match the pattern", (string?)spacedError["message"], StringComparison.Ordinal);
+
+        var spacedPlan = JsonNode.Parse($$"""
+            {
+              "version": 1, "namespace": "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c", "changeset": { "title": "Menu" },
+              "steps": [ { "create": "menu", "key": "footer", "site": "main", "fields": { "key": " footer " } } ], "publish": false
+            }
+            """)!;
+        var spacedPlanned = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = spacedPlan })).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        Assert.StartsWith("Step 0 (create 'footer')", (string?)spacedPlanned["detail"], StringComparison.Ordinal);
+        Assert.Contains("doesn't match the pattern", (string?)spacedPlanned["detail"], StringComparison.Ordinal);
+        Assert.Equal("/fields/key", (string?)spacedPlanned["errors"]![0]!["pointer"]);
     }
 
     [Fact]
