@@ -751,9 +751,10 @@ async function run(commands: readonly Command[]): Promise<void> {
     const [c, d] = [ordersOf(was), ordersOf(now)];
     for (const list of new Set([...c.keys(), ...d.keys()])) if (c.get(list)?.join() !== d.get(list)?.join()) (own ? field.moved : field.theirs).add(list);
     const [a, b] = [textsOf(was), textsOf(now)];
-    // The component the field opened with (or one the person chose since), shown again as its removal or replacement met Kari's change in it: what the
-    // person saved in it before is in it too, and is theirs to undo. That is what wasn't written elsewhere, or
-    // (in one that was gone from the form) was saved by the person as the same value.
+    // The component the field opened with, or one the person chose since, can be shown again: its removal or replacement
+    // met Kari's change in it. What the person saved in it before is in it too, and is theirs to undo. That is what
+    // nobody else wrote. A value both wrote counts as the person's where the component was gone from the form: the
+    // session reads the same drafts whoever wrote it last, so there (`karis`, at `fieldUndo`) either outcome passes.
     const start = field.start;
     const theirBox = (box: JsonValue | undefined) => isObject(box) && ((isObject(start) && start["key"] === box["key"]) || String(box["key"]).startsWith("own"));
     const backAgain = !theirBox(was["box"]) && theirBox(now["box"]);
@@ -1097,7 +1098,9 @@ async function run(commands: readonly Command[]): Promise<void> {
           const kept = was.has(path) === now.has(path) && same(was.get(path), now.get(path));
           // What the person changed holds what Kari wrote there (the same value, maybe): that may stand.
           if (f.mine.has(path) && karis.get(path)?.has(canonical(now.get(path) ?? null))) continue;
-          if (f.mine.has(path) && now.has(path) && othersSide.get(path)?.has(canonical(now.get(path)!))) continue;
+          // Theirs in a conflict stands too, where someone else wrote it: that side is the draft, which holds what the person saved as well.
+          const left = now.has(path) ? canonical(now.get(path)!) : null;
+          if (f.mine.has(path) && left !== null && othersSide.get(path)?.has(left) && elsewhere.get(path)?.has(left)) continue;
           if (f.mine.has(path) ? kept : !kept) {
             const back = f.before.has(path) === now.has(path) && same(f.before.get(path), now.get(path));
             // A component chosen in place of another is one value: with someone else's change in it, it stays.
