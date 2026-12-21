@@ -967,7 +967,7 @@ await step(10, "Backup and restore into a staging host: restored mode, outbound 
     fs.writeFileSync(join(work, "doctor-staging.json"), doc.stdout);
     c.expect(/restored/i.test(doc.stdout), "aronia doctor mentions restored mode", `doctor on staging: ${doc.stdout.slice(0, 400)}`);
     // Reads match production.
-    for (const path of ["sites/main/resolve?path=/", "entries?type=article&limit=10", "sites/main/resolve?path=/about"]) {
+    for (const path of ["sites/main/resolve?path=/", "entries?site=main&type=article&limit=10", "sites/main/resolve?path=/about"]) {
       const [p, s] = await Promise.all([query(path), query(path, staging)]);
       const strip = (j) => JSON.stringify(j, (k, v) => (k === "url" && typeof v === "string" ? v.replace(/^https?:\/\/[^/]+/, "") : v));
       c.expect(p.status === 200 && strip(p.json) === strip(s.json), `staging reads ${path} as production does`, `${path}: prod ${p.status}, staging ${s.status}; differ`);
