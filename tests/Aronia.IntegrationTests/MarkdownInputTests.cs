@@ -119,28 +119,35 @@ public sealed class MarkdownInputTests
         var team = Aronia.Plans.DeterministicId.Create(Guid.Parse(ns), "team").ToString();
 
         // A link to a page a later step creates (forward), and one back to the page before it; `aronia:$x` in code stays code.
-        (await host.Authoring.PostJson("plans/apply", Plan("Meet [the team](aronia:$team \"Team\"). Write `aronia:$team` for it.", "Back to [about](aronia:$about)."))).Expect(HttpStatusCode.OK);
+        // A key link may carry an anchor; a key no entry has is refused.
+        const string aboutMarkdown = "Meet [the team](aronia:$team#members \"Team\"). Write `aronia:$team` for it.";
+        const string teamMarkdown = "Back to [about](aronia:$about#intro).";
+        (await host.Authoring.PostJson("plans/apply", Plan(aboutMarkdown, teamMarkdown))).Expect(HttpStatusCode.OK);
         var body = (await host.Query.GetJson("sites/main/resolve?path=/about&select=body")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!["body"]!;
         var link = body["content"]![0]!["content"]!.AsArray().First(n => n!["marks"]?[0]?["type"]?.GetValue<string>() == "link")!["marks"]![0]!["attrs"]!;
         Assert.Equal("internal", (string?)link["kind"]);
         Assert.Equal(team, (string?)link["ref"]!["id"]);
         Assert.Equal("Team", (string?)link["title"]);
+        Assert.Equal("members", (string?)link["anchor"]);
+        Assert.Equal("/team#members", (string?)link["url"]);
         Assert.Equal("/team", (string?)link["ref"]!["sys"]!["url"]);
         Assert.Contains("aronia:$team", body.ToJsonString(), StringComparison.Ordinal);
+        var teamBody = (await host.Query.GetJson("sites/main/resolve?path=/team&select=body")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!["body"]!;
+        Assert.Equal("intro", (string?)teamBody["content"]![0]!["content"]!.AsArray().First(n => n!["marks"]?[0]?["type"]?.GetValue<string>() == "link")!["marks"]![0]!["attrs"]!["anchor"]);
         // Key links are references like any other: where-used finds both directions.
         Assert.Contains(about, (await host.Authoring.GetJson($"entries/{team}/references")).Expect(HttpStatusCode.OK).Json.ToJsonString(), StringComparison.Ordinal);
         Assert.Contains(team, (await host.Authoring.GetJson($"entries/{about}/references")).Expect(HttpStatusCode.OK).Json.ToJsonString(), StringComparison.Ordinal);
         // Applying it again changes nothing.
-        var again = (await host.Authoring.PostJson("plans/apply", Plan("Meet [the team](aronia:$team \"Team\"). Write `aronia:$team` for it.", "Back to [about](aronia:$about)."))).Expect(HttpStatusCode.OK).Json;
+        var again = (await host.Authoring.PostJson("plans/apply", Plan(aboutMarkdown, teamMarkdown))).Expect(HttpStatusCode.OK).Json;
         Assert.All(again["steps"]!.AsArray(), s => Assert.Equal("unchanged", (string?)s!["outcome"]));
 
-        // A key no entry has is refused like a $key to nothing, pointing into the Markdown; an anchor or a space isn't a key link yet.
+        // A key no entry has is refused like a $key to nothing, pointing into the Markdown; a space or malformed anchor isn't a key link.
         var missing = (await host.Authoring.PostJson("plans/apply", Plan("See [x](aronia:$nowhere)."))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
         Assert.Contains("Markdown line 1, column 5, aronia:$nowhere", (string?)missing["detail"], StringComparison.Ordinal);
         Assert.Contains("Step 0", (string?)missing["detail"], StringComparison.Ordinal);
         // Refused before any step runs, but named like a step's own problem: the step, the field and the place in the Markdown.
         // Escaped (aronia:\$, aronia\:) it is the same key link, so it is refused the same way.
-        foreach (var unresolvable in new[] { "See [x](aronia:$team#members).", "See [x](<aronia:$the team>).", "See [x](aronia:\\$team#members).", "See [x](aronia\\:$team#top).", "See [x](aronia:$)." })
+        foreach (var unresolvable in new[] { "See [x](<aronia:$the team>).", "See [x](aronia:$).", "See [x](aronia:$team#a#b)." })
         {
             var refused = (await host.Authoring.PostJson("plans/apply", Plan("About.", unresolvable))).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
             Assert.Contains("Step 1 (create 'team')", (string?)refused["detail"], StringComparison.Ordinal);

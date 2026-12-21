@@ -143,6 +143,40 @@ describe("the diff's labels", () => {
     await waitFor(() => expect(container.querySelectorAll(".side .diff-thumb img")).toHaveLength(2));
   });
 
+
+  it("shows a rich-text link's anchor and query", () => {
+    const linked = {
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "the guide",
+              marks: [
+                {
+                  type: "link",
+                  attrs: {
+                    kind: "internal",
+                    ref: { id: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", type: "article", sys: { title: "Guide", url: "/guide" } },
+                    anchor: "install",
+                    query: "tab=all",
+                    url: "/guide?tab=all#install",
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const { container } = show("en", [{ path: "body", before: null, after: linked }]);
+    expect(container.textContent).toContain("#install");
+    expect(container.textContent).toContain("?tab=all");
+  });
+
   it("uses the model's translations in Norwegian", () => {
     const { container } = show("nb");
     const seo = container.querySelector('[data-field="seo"]') as HTMLElement;

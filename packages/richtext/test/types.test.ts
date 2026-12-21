@@ -4,7 +4,7 @@ import type { ComponentLike, RichText } from "../src/index.js";
 // Type-level mirrors of the invalid null-attribute fixtures in tests/fixtures/richtext/invalid: what the validator
 // rejects doesn't typecheck either. `tsc --noEmit` (part of `pnpm test`) fails if an @ts-expect-error stops erroring.
 describe("rich-text types", () => {
-  it("reject null for optional numbers and link titles, as the validator does", () => {
+  it("reject null for optional numbers and link titles and anchors, and unknown link attributes", () => {
     const docs: RichText[] = [
       // @ts-expect-error start is omitted, never null
       { type: "doc", attrs: { schemaVersion: 1 }, content: [{ type: "orderedList", attrs: { start: null }, content: [] }] },
@@ -16,6 +16,46 @@ describe("rich-text types", () => {
             type: "paragraph",
             // @ts-expect-error a link without a title omits it
             content: [{ type: "text", text: "x", marks: [{ type: "link", attrs: { kind: "external", href: "/", title: null } }] }],
+          },
+          {
+            type: "paragraph",
+            content: [
+              {
+                type: "text",
+                text: "x",
+                marks: [
+                  {
+                    type: "link",
+                    attrs: {
+                      kind: "internal",
+                      ref: { id: "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", type: "article", sys: { title: "T", url: null } },
+                      // @ts-expect-error an empty anchor is omitted, never null
+                      anchor: null,
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            type: "paragraph",
+            content: [
+              {
+                type: "text",
+                text: "x",
+                marks: [
+                  {
+                    type: "link",
+                    attrs: {
+                      kind: "external",
+                      href: "https://example.com",
+                      // @ts-expect-error a link has no target: it is the front end's choice
+                      target: "_blank",
+                    },
+                  },
+                ],
+              },
+            ],
           },
         ],
       },

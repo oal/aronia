@@ -73,4 +73,26 @@ public sealed class RichTextValidatorTests
         var doc = JsonNode.Parse($$"""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "x", "marks": [ { "type": "link", "attrs": { "kind": "external", "href": "{{href}}" } } ] } ] } ] }""")!;
         RichTextValidator.Validate("body", doc);
     }
+
+    [Fact]
+    public void Internal_links_normalize_an_anchor_and_a_query_and_drop_the_url()
+    {
+        var doc = JsonNode.Parse("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "x", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "type": "article", "sys": { "url": "/en/guide" } }, "anchor": "#top", "query": "?tab=all", "url": "/en/guide?tab=all#top" } } ] } ] } ] }""")!;
+        var result = RichTextValidator.Validate("body", doc);
+        var attrs = result["content"]![0]!["content"]![0]!["marks"]![0]!["attrs"]!;
+        Assert.Equal("top", (string?)attrs["anchor"]);
+        Assert.Equal("tab=all", (string?)attrs["query"]);
+        Assert.False(attrs.AsObject().ContainsKey("url"));
+        Assert.Equal("0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", (string?)attrs["ref"]!["id"]);
+        Assert.Equal("article", (string?)attrs["ref"]!["type"]);
+        Assert.False(attrs["ref"]!.AsObject().ContainsKey("sys"));
+    }
+
+    [Fact]
+    public void A_refused_link_attribute_names_what_is_allowed()
+    {
+        var doc = JsonNode.Parse("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "x", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }, "target": "_blank" } } ] } ] } ] }""")!;
+        var ex = Assert.Throws<ProblemException>(() => RichTextValidator.Validate("body", doc));
+        Assert.Contains("has the property 'target', which the rich-text schema doesn't allow here (allowed: kind, ref, title, anchor, query)", (string?)ex.Problem.Detail, StringComparison.Ordinal);
+    }
 }

@@ -1125,11 +1125,12 @@ internal sealed class PlanNames
     private readonly Dictionary<string, Guid[]> _keyLinks = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// The entries a <c>$markdown</c> value's key links (<c>[routes](aronia:$routes)</c>) name, by the same parser and keys
-    /// the write converts it with (<see cref="OperationContext.MarkdownKeys"/>), so the two can't disagree. A key link
-    /// that can't name a key (an anchor, <c>aronia:$routes#intro</c>, or a key with a space) is refused rather than kept
-    /// as text. A key the plan doesn't create resolves like <c>$key</c> (UUIDv5 in its namespace), and the write refuses
-    /// it unless that entry exists. Only Markdown with a <c>$</c> can hold one (escapes keep it; there are no entities).
+    /// The entries a <c>$markdown</c> value's key links (<c>[routes](aronia:$routes)</c>, with an optional anchor) name,
+    /// by the same parser and keys the write converts it with (<see cref="OperationContext.MarkdownKeys"/>), so the two
+    /// can't disagree. A key link that can't name a key (a key with a space or an invalid key character) is refused
+    /// rather than kept as text. A key the plan doesn't create resolves like <c>$key</c> (UUIDv5 in its namespace), and
+    /// the write refuses it unless that entry exists. Only Markdown with a <c>$</c> can hold one (escapes keep it; there
+    /// are no entities).
     /// </summary>
     public IReadOnlyList<Guid> KeyLinks(string text, string field)
     {
@@ -1155,7 +1156,7 @@ internal sealed class PlanNames
         {
             var place = parsed.Issues.FirstOrDefault(i => i.Kind == "keyLink") is { } issue ? $" at Markdown line {issue.Line}, column {issue.Column}" : "";
             throw Fail.Usage(UsageReason.BadInput, $"'{field}' has a key link{place} that can't name a key.",
-                $"A key link is {Markdown.KeyLinkPrefix}<key>, and its key has no anchor (#…), whitespace, or any of <>\\()[]`|. Link to such an entry by {Markdown.InternalLinkScheme}<id>.");
+                $"A key link is {Markdown.KeyLinkPrefix}<key> (with an optional #anchor), and its key has no whitespace, control characters, or any of #<>\\()[]`|. Link to such an entry by {Markdown.InternalLinkScheme}<id>.");
         }
         return _keyLinks[text] = [.. parsed.Links.Where(l => l.Key is not null).Select(l => Guid.Parse(l.Id))];
     }

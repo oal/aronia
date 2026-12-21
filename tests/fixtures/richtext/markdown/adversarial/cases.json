@@ -2819,6 +2819,26 @@
    "unsupported": []
   },
   {
+   "name": "internalLinkAnchorsAndQueries",
+   "description": "many internal links (key and id forms) with anchors and queries",
+   "parts": [
+    [
+     "[a](aronia:0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90?tag=news#install) ",
+     1300
+    ],
+    [
+     "[b](aronia:$k#section) ",
+     4500
+    ]
+   ],
+   "keys": {
+    "k": "5c9a8f43-2b7e-5d10-9c4f-6a1b2c3d4e5f"
+   },
+   "blocks": 1,
+   "depth": 3,
+   "unsupported": []
+  },
+  {
    "name": "nestedImages",
    "description": "images nested 50 000 deep",
    "parts": [

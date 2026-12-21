@@ -1,0 +1,34 @@
+{
+  "description": "An anchor can't contain whitespace.",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "x",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "internal",
+                  "ref": {
+                    "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                    "type": "article"
+                  },
+                  "anchor": "a b"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "pointer": "/fields/body/content/0/content/0/marks/0/attrs/anchor"
+}

@@ -60,16 +60,99 @@ public static partial class Markdown
     /// <summary>
     /// What starts an internal link that names its entry by a plan's key: <c>[routes](aronia:$routes)</c>. Only a
     /// conversion given the keys (a plan's apply, <c>keys</c>) resolves one; anything else keeps its text and reports
-    /// <c>keyLink</c>. A <c>#</c> after the key (an anchor) isn't taken yet.
+    /// <c>keyLink</c>. An anchor may follow the key (<c>aronia:$routes#intro</c>); a query belongs to the <c>aronia:&lt;id&gt;</c> form.
     /// </summary>
     public const string KeyLinkPrefix = "aronia:$";
 
-    /// <summary>The key of a key link (<c>aronia:$routes</c> is <c>routes</c>; <c>aronia:$</c> is an empty key, which no key resolves), or null when <paramref name="href"/> isn't one.</summary>
-    public static string? KeyOfLink(string href) =>
-        href.StartsWith(KeyLinkPrefix, StringComparison.OrdinalIgnoreCase) ? href[KeyLinkPrefix.Length..] : null;
+    /// <summary>The key of a key link (<c>aronia:$routes</c> or <c>aronia:$routes#intro</c> is <c>routes</c>; <c>aronia:$</c> is an empty key, which no key resolves), or null when <paramref name="href"/> isn't one.</summary>
+    public static string? KeyOfLink(string href)
+    {
+        if (!href.StartsWith(KeyLinkPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        var rest = href[KeyLinkPrefix.Length..];
+        var hash = rest.IndexOf('#');
+        return hash < 0 ? rest : rest[..hash];
+    }
+
+    private static bool TryNormalizeLinkPart(string? raw, char prefix, out string? part)
+    {
+        part = null;
+        if (raw is null)
+        {
+            return true;
+        }
+        var start = 0;
+        while (start < raw.Length && raw[start] == prefix)
+        {
+            start++;
+        }
+        var text = raw[start..];
+        if (!IsSafeLinkPart(text))
+        {
+            return false;
+        }
+        if (text.Length > 0)
+        {
+            part = text;
+        }
+        return true;
+    }
+
+    /// <summary>Whether a link's query or anchor can be written inside a Markdown link destination and a URL unchanged.</summary>
+    internal static bool IsSafeLinkPart(string text) => text.All(IsSafeLinkPartChar);
+
+    /// <summary>Whether a character can sit in a link's query or anchor inside a Markdown destination and a URL unchanged.</summary>
+    internal static bool IsSafeLinkPartChar(char c) => c is not ('#' or '(' or ')' or '<' or '>') && !char.IsWhiteSpace(c) && !char.IsControl(c);
+
+    /// <summary><c>aronia:&lt;id&gt;?&lt;query&gt;#&lt;anchor&gt;</c>: the id (lowercase), the query and the anchor.</summary>
+    private static bool TryParseInternalId(string href, out string id, out string? query, out string? anchor)
+    {
+        id = "";
+        query = null;
+        anchor = null;
+        if (!href.StartsWith(InternalLinkScheme, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        var rest = href[InternalLinkScheme.Length..];
+        var hash = rest.IndexOf('#');
+        var beforeHash = hash < 0 ? rest : rest[..hash];
+        if (!TryNormalizeLinkPart(hash < 0 ? null : rest[(hash + 1)..], '#', out anchor))
+        {
+            return false;
+        }
+        var question = beforeHash.IndexOf('?');
+        var baseId = question < 0 ? beforeHash : beforeHash[..question];
+        if (!TryNormalizeLinkPart(question < 0 ? null : beforeHash[(question + 1)..], '?', out query) || !Uuid().IsMatch(baseId))
+        {
+            return false;
+        }
+        id = baseId.ToLowerInvariant();
+        return true;
+    }
+
+    /// <summary><c>aronia:$&lt;key&gt;#&lt;anchor&gt;</c>: the key and the anchor.</summary>
+    private static bool TryParseKeyLink(string href, out string key, out string? anchor)
+    {
+        key = "";
+        anchor = null;
+        if (KeyOfLink(href) is not { } parsed)
+        {
+            return false;
+        }
+        var hash = href.IndexOf('#', KeyLinkPrefix.Length);
+        if (!TryNormalizeLinkPart(hash < 0 ? null : href[(hash + 1)..], '#', out anchor))
+        {
+            return false;
+        }
+        key = parsed;
+        return true;
+    }
 
     /// <summary>
-    /// Whether a key can be a key link: no whitespace or control characters, and none of <c>#</c> (an anchor, later),
+    /// Whether a key can be a key link: no whitespace or control characters, and none of <c>#</c> (it starts an anchor),
     /// <c>&lt;</c>, <c>&gt;</c>, <c>\</c>, brackets, parentheses, backticks or <c>|</c> (a table cell's end), so it is written bare and reads back as itself, in a table too.
     /// </summary>
     public static bool IsLinkableKey(string key) => key.Length > 0 && !key.Any(c => IsSpace(c) || char.IsControl(c) || c is '#' or '<' or '>' or '\\' or '(' or ')' or '[' or ']' or '`' or '|');
@@ -1508,24 +1591,35 @@ public static partial class Markdown
         private JsonObject? LinkMark(string href, string title, int at)
         {
             JsonObject attrs;
-            if (href.StartsWith(InternalLinkScheme, StringComparison.OrdinalIgnoreCase) && Uuid().IsMatch(href[InternalLinkScheme.Length..]))
+            if (TryParseInternalId(href, out var id, out var query, out var anchor))
             {
-                var id = href[InternalLinkScheme.Length..].ToLowerInvariant();
                 attrs = new JsonObject { ["kind"] = "internal", ["ref"] = new JsonObject { ["id"] = id } };
+                if (query is not null)
+                {
+                    attrs["query"] = query;
+                }
+                if (anchor is not null)
+                {
+                    attrs["anchor"] = anchor;
+                }
                 var (line, column) = Where(at);
                 parser.Links.Add(new MarkdownLink(id, line, column));
             }
-            else if (KeyOfLink(href) is { } key)
+            else if (KeyOfLink(href) is not null)
             {
                 // A key link: the entry the plan's key names, or kept as text (keyLink) where nothing resolves it.
-                if (parser.Resolve(key) is not { } resolved)
+                if (!TryParseKeyLink(href, out var key, out var keyAnchor) || parser.Resolve(key) is not { } resolved)
                 {
                     return null;
                 }
-                var id = resolved.ToString();
-                attrs = new JsonObject { ["kind"] = "internal", ["ref"] = new JsonObject { ["id"] = id } };
+                var keyId = resolved.ToString();
+                attrs = new JsonObject { ["kind"] = "internal", ["ref"] = new JsonObject { ["id"] = keyId } };
+                if (keyAnchor is not null)
+                {
+                    attrs["anchor"] = keyAnchor;
+                }
                 var (line, column) = Where(at);
-                parser.Links.Add(new MarkdownLink(id, line, column, key));
+                parser.Links.Add(new MarkdownLink(keyId, line, column, key));
             }
             else if (IsSafeHref(href))
             {

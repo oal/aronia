@@ -359,7 +359,9 @@ two can never collide:
 - A **link** comes back as `{ kind: "internal", ref: <stub>, anchor, query, url }` or
   `{ kind: "external", href, url }`; `url` is resolved on the server (an internal link's target URL with its query and
   anchor, `null` when the target has no URL) and an internal link's `locale` is the locale that URL is in. Rich-text
-  internal links come back with `ref.sys` (`title`, `url`, `locale`).
+  internal links come back with `ref.sys` (`title`, `url`, `locale`), `ref.sys.url` being the target's own URL, and
+  `url` beside `ref`: the target's URL with its `query` and `anchor`, `null` when the target has no URL or the reader
+  may not see it (`url` is ignored on input; an older host omits it, and renderers use `ref.sys.url` then).
 - **The URL a reference, a link or a breadcrumb carries** is the target's in the locale being read. On a site whose
   paths name no locale (a host per locale, [03](03-content-model.md#sites)) that is the target's route in the
   requested locale, also from a document served from a fallback locale: its canonical route there, else its fallback
@@ -374,7 +376,7 @@ two can never collide:
   an optional reference to an entry that isn't live is `null` and drops out of lists, shared components come back
   with their entry's fields (and add its `e:{id}` cache tag). **Authoring reads** keep every reference, with the
   target's published title and URL (`null` when it isn't published) and a shared component's published fields.
-- Everything returned is accepted back: stubs lose their `sys`, links their `url` and `locale`, shared components their `fields`.
+- Everything returned is accepted back: stubs lose their `sys`, links their `url` and `locale` (a rich-text link its `url` beside `ref`), shared components their `fields`.
 - Authoring reads also carry `sys.locales` (the locales the entry has variants in) and `sys.revision`, the draft revision (for a read that combines the invariant part and a variant, the newer of the two), to send back as `baseRevision` (or
   `If-Match`); `sys.version` is then the published version the read is based on (`null` when never published).
   Responses that return an entry carry the revision as their `ETag`.
@@ -809,7 +811,8 @@ line 3, column 84`; a tab counts as four columns). A directive (`:::callout{#k1 
 component in its place, [03](03-content-model.md#components)), and its body, parsed as Markdown, goes into the component type's first rich-text field (`fieldInvalid` at `…/attrs/body` when
 the type has none or the directive sets that field too; a component node sent as the AST may carry `attrs.body` the
 same way). A directive inside a list or quote, or one that isn't well formed, stays text (`directive`).
-`[text](aronia:<entry id>)` is an internal link; a reference error
+`[text](aronia:<entry id>)` is an internal link, `[text](aronia:<entry id>?<query>#<anchor>)` one with a query and an
+anchor (and `aronia:$key` names a plan's entry: [08](08-agents.md#plans)); a reference error
 for one adds its place in the source (`(Markdown line 3, column 5)`). **Limits (M5-A2):** a `$markdown` value is at
 most 200 000 UTF-16 code units (`fieldInvalid` at `…/$markdown` beyond it), and Markdown that would convert to a
 document of more nodes than what is left of its part's node limit (below), or larger than the conversion's output budget (4 000 000 units:

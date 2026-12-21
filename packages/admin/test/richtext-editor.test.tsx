@@ -290,6 +290,46 @@ describe("the rich-text editor", () => {
     expect((patches(fake)[0]!.body as { set: Fields }).set["note"]).toEqual(doc(p(text("A "), text("note", [link]), text("."))));
   });
 
+
+  it("sets and clears an anchor in the link dialog and keeps a query it doesn't show", async () => {
+    const linked = doc(p(text("A "), text("note", [{ type: "link", attrs: { kind: "internal", ref: { id: OTHER, type: "article", sys: { title: "Another article", url: null } }, query: "tab=news" } }]), text(".")));
+    const fake = host({ read: (locale) => (locale === "en" ? entryBody("en", { ...start(), note: linked }, 3) : undefined) });
+    await open(fake);
+    const { editor, dom } = editorOf("note");
+    act(() => {
+      editor.commands.focus();
+      editor.commands.setTextSelection(4);
+    });
+    fireEvent.click(within(toolbarOf(/Note/)).getByRole("button", { name: "Link" }));
+    let dialog = await screen.findByTestId("link-dialog");
+    expect(within(dialog).queryByRole("textbox", { name: /query/i })).toBeNull();
+    const anchor = within(dialog).getByRole("textbox", { name: /Anchor/ });
+    fireEvent.change(anchor, { target: { value: "section" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.queryByTestId("link-dialog")).toBeNull());
+    fireEvent.blur(dom);
+    await waitFor(() => expect(patches(fake)).toHaveLength(1));
+    const linkAttrs = (n: number) => {
+      const body = (patches(fake)[n]!.body as { set: Fields }).set["note"] as { content: { content: { marks: { attrs: Json }[] }[] }[] };
+      return body.content[0]!.content[1]!.marks[0]!.attrs;
+    };
+    expect(linkAttrs(0)).toMatchObject({ kind: "internal", anchor: "section", query: "tab=news" });
+    // Opening it again shows the anchor; clearing it leaves the query alone.
+    act(() => editor.commands.setTextSelection(4));
+    fireEvent.click(within(toolbarOf(/Note/)).getByRole("button", { name: "Link" }));
+    dialog = await screen.findByTestId("link-dialog");
+    const again = within(dialog).getByRole("textbox", { name: /Anchor/ });
+    expect(again).toHaveProperty("value", "section");
+    fireEvent.change(again, { target: { value: "" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.queryByTestId("link-dialog")).toBeNull());
+    fireEvent.blur(dom);
+    await waitFor(() => expect(patches(fake)).toHaveLength(2));
+    const attrs = linkAttrs(1) as { [key: string]: Json };
+    expect(attrs["query"]).toBe("tab=news");
+    expect(attrs).not.toHaveProperty("anchor");
+  });
+
   it("refuses an address the core wouldn't accept, and edits and removes a link from the bar under the toolbar", async () => {
     const fake = host();
     await open(fake);

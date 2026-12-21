@@ -65,7 +65,7 @@ internal static class SkillCommands
         await connection.SignInAsync(ct).ConfigureAwait(false);
         var catalog = await connection.CatalogAsync(ct).ConfigureAwait(false);
         var schema = await FieldValues.SchemaAsync(connection, ct).ConfigureAwait(false);
-        return SkillGenerator.Generate(root, catalog.Operations, schema);
+        return SkillGenerator.Generate(root, catalog.Operations, schema, connection.Config?.ModelDirectory is not null);
     }
 
     /// <summary>The project's skill folder, beside aronia.json; null without one.</summary>

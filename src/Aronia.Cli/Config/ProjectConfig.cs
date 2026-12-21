@@ -39,6 +39,9 @@ internal sealed record DevEntry
 
     /// <summary>Where the host keeps its content: <c>postgres</c> (the default), which <c>aronia dev</c> starts, or <c>sqlite</c>, a file of the host's own.</summary>
     public string? Storage { get; init; }
+
+    /// <summary>The port Postgres listens on, on 127.0.0.1 (<c>--pg-port</c> wins; default 55432). Unused with SQLite storage.</summary>
+    public int? PgPort { get; init; }
 }
 
 internal sealed record EnvironmentEntry
@@ -84,6 +87,9 @@ internal sealed record ProjectConfig(
 
     /// <summary>Whether the host keeps its content in a SQLite file (<c>dev.storage</c> is <c>sqlite</c>), so <c>aronia dev</c> starts no Postgres.</summary>
     public bool Sqlite { get; init; }
+
+    /// <summary>The port Postgres listens on for <c>aronia dev</c> (<c>dev.pgPort</c>; null when not configured).</summary>
+    public int? DevPgPort { get; init; }
 
     /// <summary>Whether codegen writes GraphQL's outputs (<c>codegen.graphql</c> is there).</summary>
     public bool GraphQL { get; init; }
@@ -143,6 +149,10 @@ internal sealed record ProjectConfig(
         {
             throw Bad(path, context, $"has \"dev.storage\": \"{file.Dev.Storage}\", which is neither \"postgres\" nor \"sqlite\"");
         }
+        if (file.Dev?.PgPort is { } pgPort && pgPort is < 1 or > 65535)
+        {
+            throw Bad(path, context, $"has \"dev.pgPort\": {pgPort}, which isn't a port (use one from 1 to 65535)");
+        }
         return new ProjectConfig(
             path,
             environments,
@@ -154,6 +164,7 @@ internal sealed record ProjectConfig(
             DevWeb = file.Dev?.Web is null ? null : System.IO.Path.GetFullPath(System.IO.Path.Combine(directory, file.Dev.Web)),
             DevWebPort = file.Dev?.WebPort ?? 5181,
             Sqlite = file.Dev?.Storage == "sqlite",
+            DevPgPort = file.Dev?.PgPort,
             GraphQL = file.Codegen?.GraphQL is not null,
             GraphQLDocuments = [.. (file.Codegen?.GraphQL?.Documents ?? []).Select(g => System.IO.Path.IsPathRooted(g) ? g : System.IO.Path.Combine(directory, g))],
             Warnings = file.Preview is null ? [] :
