@@ -407,15 +407,28 @@ function EditorLayout({ pending, editorKey, children }: { pending: boolean; edit
   );
 }
 
-/** Problems a check found, for this entry. */
-export interface FoundProblem {
-  error: ProblemError;
+/** A problem about the entry as a whole, when its validation problem names no field. */
+export interface EntryProblem {
+  /** The problem's reason when it has one, else its code; never a field error code. */
+  code: string;
+  title: string;
+  message: string;
+  hint: string | null;
+}
+
+/** The part of a found problem that locates it in the form. */
+interface FoundProblemBase {
   /** The form path in this locale, or null when the problem names no field here. */
   path: string | null;
   /** The top field (for a problem in another locale). */
   field: string | null;
   locale: string | null;
 }
+
+/** Problems a check found, for this entry: a field error, or a problem about the entry as a whole. */
+export type FoundProblem =
+  | (FoundProblemBase & { error: ProblemError; notice?: undefined })
+  | (FoundProblemBase & { error?: undefined; notice: EntryProblem });
 
 export type Check =
   | { state: "idle" }
@@ -630,7 +643,9 @@ function Editor({
     (): PlacedProblem[] =>
       check.state === "done"
         ? check.problems.flatMap((p) =>
-            p.path !== null && (p.locale === null || p.locale === target.locale) ? [{ path: p.path, warning: { code: p.error.code, path: p.error.pointer, message: errorText(p.error, i18n) } }] : [],
+            p.error && p.path !== null && (p.locale === null || p.locale === target.locale)
+              ? [{ path: p.path, warning: { code: p.error.code, path: p.error.pointer, message: errorText(p.error, i18n) } }]
+              : [],
           )
         : [],
     [check, target.locale, i18n],
@@ -799,6 +814,7 @@ function Editor({
     await session.flush();
     try {
       let errors: ProblemError[] = [];
+      const notices: EntryProblem[] = [];
       let other: unknown = null;
       let elsewhere: { changeset: string; count: number } | null = null;
       if (target.changeset) {
@@ -808,13 +824,23 @@ function Editor({
         for (const item of items) {
           const listed = (item.problem.errors ?? []) as ProblemError[];
           if (item.entry === target.entry) {
-            if (listed.length > 0) errors.push(...listed);
-            else errors.push({ pointer: "", code: item.problem.reason ?? "fieldInvalid", message: item.problem.detail ?? item.problem.title });
+            if (listed.length > 0) {
+              errors.push(...listed);
+            } else {
+              // A problem about the entry as a whole: keep the problem's own reason/code, never a made-up field error.
+              const code = item.problem.reason ?? (typeof item.problem.code === "string" ? item.problem.code : "problem");
+              notices.push({
+                code,
+                title: item.problem.title,
+                message: item.problem.detail ?? item.problem.title,
+                hint: item.problem.hint ?? null,
+              });
+            }
           } else if (item.entry === null) {
             errors.push(...listed.filter((e) => e.entry === target.entry));
           }
         }
-        if (!result.valid && errors.length === 0) {
+        if (!result.valid && errors.length === 0 && notices.length === 0) {
           const count = result.problemCount ?? 0;
           elsewhere = { changeset: target.changeset, count: count > 0 ? count : items.length };
         }
@@ -827,13 +853,16 @@ function Editor({
         }
       }
       const mine = errors.filter((e) => e.entry === undefined || e.entry === target.entry);
-      const problems = mine.map((error): FoundProblem => {
-        const locale = error.locale ?? null;
-        const here = locale === null || locale === target.locale;
-        const path = here ? pointerToPath(model, type.fields, session.values, error.pointer) : null;
-        const field = error.pointer.startsWith("/fields/") ? (error.pointer.split("/")[2] ?? null) : null;
-        return { error, path, field, locale };
-      });
+      const problems: FoundProblem[] = [
+        ...mine.map((error): FoundProblem => {
+          const locale = error.locale ?? null;
+          const here = locale === null || locale === target.locale;
+          const path = here ? pointerToPath(model, type.fields, session.values, error.pointer) : null;
+          const field = error.pointer.startsWith("/fields/") ? (error.pointer.split("/")[2] ?? null) : null;
+          return { error, path, field, locale };
+        }),
+        ...notices.map((notice): FoundProblem => ({ notice, path: null, field: null, locale: null })),
+      ];
       setCheck({ state: "done", problems, other, elsewhere });
       announce(problems.length === 0 && !other && !elsewhere ? t("problems.none") : problems.length === 0 && elsewhere ? t("problems.elsewhere") : t("problems.found", { count: problems.length }));
     } catch (error) {
@@ -1531,8 +1560,16 @@ export function ProblemsPanel({ check, model, type, onGo, onCheck }: { check: Ch
             {check.problems.map((p, i) => {
               const field = label(p);
               return (
-                <li key={i} className="problem-item" data-code={p.error.code}>
-                  <p className="problem-message">{errorText(p.error, i18n)}</p>
+                <li key={i} className="problem-item" data-code={p.error ? p.error.code : p.notice.code}>
+                  {p.error ? (
+                    <p className="problem-message">{errorText(p.error, i18n)}</p>
+                  ) : (
+                    <>
+                      {p.notice.title !== p.notice.message ? <p className="problem-message">{p.notice.title}</p> : null}
+                      <p className="problem-message">{p.notice.message}</p>
+                      {p.notice.hint ? <p className="notice-hint">{p.notice.hint}</p> : null}
+                    </>
+                  )}
                   <p className="problem-where">
                     {field ? <span>{field}</span> : null}
                     {p.locale ? <span className="chip">{i18n.languageName(p.locale)}</span> : null}

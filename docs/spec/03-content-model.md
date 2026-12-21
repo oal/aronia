@@ -349,10 +349,12 @@ restore with `target: "shared"`) is refused where an approval would be needed, s
   before it found nothing (an entry that can't publish would make its children and referrers report faults that aren't
   theirs). `changesets.validate` returns `valid`, the first problem as `problem`, every problem as `problems` (each
   with the `entry` it belongs to, or null; at most 100) and `problemCount`, the full count. Inside one entry its field
-  problems are listed together; route problems are collected for every page and redirect. Publishing (its dry run
-  included) still refuses with one problem, whose hint points a changeset of more than one entry at
-  `changesets.validate`. `aronia cs validate` prints one line per problem with the entry's id and type, and the count
-  when the list stops at 100. `EntryLoader.Withhold` withholds personal data in every problem of the list.
+  problems are listed together; route problems are collected for every page and redirect, though a path that can't be
+  planned at all and the moves check after the route checks stop at the first, and scheduled changesets report the
+  first scheduled changeset the change breaks, as publishing does. Publishing (its dry run included) still refuses
+  with one problem, whose hint points a changeset of more than one entry at `changesets.validate`. `aronia cs validate`
+  prints one line per problem with the entry's id and type, and the count when the list stops at 100.
+  `EntryLoader.Withhold` withholds personal data in every problem of the list.
 - **Approval** binds to a hash of the changeset's contents. Editing a changeset after approval drops the approval.
   The policy decides when approval is required, for example for production, for changesets written by agents, or
   for some sites or types (see [09 Security](09-security.md#approvals)).

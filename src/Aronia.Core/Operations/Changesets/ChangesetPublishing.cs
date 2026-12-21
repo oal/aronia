@@ -161,7 +161,9 @@ internal static class ChangesetPublishing
     /// Refuses a change that would break a scheduled changeset: each one, in the order they come due, is validated over
     /// the future state with the change (<paramref name="with"/>) and without it (<paramref name="without"/>). One that
     /// fails only with the change is broken by it. One that fails either way is already broken by something else (a
-    /// schema change, say) and will fail when due; it doesn't block unrelated work.
+    /// schema change, say) and will fail when due; it doesn't block unrelated work. It stops at the first scheduled
+    /// changeset the change breaks and throws it, as publishing does; validation's collector keeps that one problem and
+    /// looks no further.
     /// </summary>
     /// <param name="rerouted">
     /// The change is a schema plan recomputing the routes of these types and sites. The state without it isn't what the
@@ -290,6 +292,9 @@ internal static class ChangesetPublishing
     /// <param name="publishing">
     /// The publish itself: whoever publishes a change that makes live content more public needs <c>content.visibility</c>
     /// (<see cref="Publisher.CheckWideningAsync"/>), checked against what is published now, not when it was recorded.
+    /// <paramref name="problems"/> switches validation to collect every problem: the entries and routes collect theirs
+    /// (see <see cref="Publisher.ValidateAsync"/> and <see cref="Routing.PlanAsync"/>), and this method then reports the
+    /// first broken scheduled changeset, as publishing does. Without it the first problem throws.
     /// </param>
     public static async ValueTask<List<EntryOutcome>> ValidateNowAsync(OperationContext ctx, ChangesetRow changeset, bool lockEntries, CancellationToken ct,
         bool publishing = false, ICollection<ChangesetProblem>? problems = null)

@@ -338,9 +338,10 @@ internal static class ChangesetCommands
                 }
             }
         }
-        catch (CliProblemException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // Without the changeset's view the problems still print, by entry id.
+            // Optional: the changeset's view only adds types to the output. Any other failure still prints the problems,
+            // by entry id; cancellation is not swallowed.
         }
         var text = new StringBuilder();
         foreach (var item in problems)

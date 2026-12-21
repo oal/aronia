@@ -614,6 +614,46 @@ describe("working in a changeset", () => {
     expect(within(panel).queryByText("No problems found.")).toBeNull();
   });
 
+  it("shows a problem about this entry as a whole with its own reason, not a made-up field error", async () => {
+    const other = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e66";
+    const h = host(((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: changeset };
+      if (path === `${BASE}/changesets/${CS}/validate`) {
+        return {
+          status: 200,
+          body: {
+            valid: false,
+            contentHash: "h",
+            problem: { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "entryDeleted", detail: "This entry is deleted.", hint: "Restore it first.", errors: [] },
+            problems: [
+              {
+                entry: other,
+                problem: { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "requiredMissing", detail: "Another entry is missing its name.", hint: null, errors: [] },
+              },
+              {
+                entry: ID,
+                problem: { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "entryDeleted", detail: "This entry is deleted.", hint: "Restore it first.", errors: [] },
+              },
+            ],
+            problemCount: 2,
+          },
+        };
+      }
+      return undefined;
+    }));
+    await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
+    const panel = await screen.findByTestId("problems-panel");
+    expect(await within(panel).findByText("This entry is deleted.")).toBeTruthy();
+    expect(within(panel).getByText("Restore it first.")).toBeTruthy();
+    const item = panel.querySelector(".problem-item");
+    expect(item?.getAttribute("data-code")).toBe("entryDeleted");
+    expect(item?.querySelector(".problem-where")?.textContent).not.toContain("Go to field");
+    expect(within(panel).queryByText("Other entries in this changeset have problems.")).toBeNull();
+  });
+
   it("creates a changeset from the header, frames the page in it, opens the editor there (?changeset=), and switches back", async () => {
     const h = host(
       ((call) => {

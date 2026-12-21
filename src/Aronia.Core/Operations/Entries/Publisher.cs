@@ -164,7 +164,9 @@ internal static class Publisher
     /// Validates the publish as a whole against <paramref name="state"/> (the future published state before it), which
     /// it then holds the publish's after-states and planned routes. Without <paramref name="problems"/> it throws the first
     /// problem found; with one it works in phases (entries, then routes) and collects them, going on to the next phase
-    /// only when a phase found nothing.
+    /// only when a phase found nothing. The route phase collects each page's and redirect's problems (a path that can't be
+    /// planned at all, or the move checks after the route checks, stop the phase at the first). Scheduled changesets are
+    /// checked after this by <see cref="ChangesetPublishing.ValidateNowAsync"/>, which collects only the first one broken.
     /// </summary>
     public static async ValueTask ValidateAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, Guid? changesetId, CancellationToken ct,
         ICollection<ChangesetProblem>? problems = null)
