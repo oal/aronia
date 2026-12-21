@@ -286,6 +286,125 @@ public sealed class RouteFixTests
         Assert.Contains("/fields/to", problem.ToJsonString(), StringComparison.Ordinal);
     }
 
+    /// <summary>The docs site's root, live in en and nb.</summary>
+    private static async Task<(string Author, string Root)> DocsInBothLocalesAsync(AroniaTestHost host)
+    {
+        var (author, root) = await Entries.DocsRootAsync(host);
+        (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject { ["locale"] = "nb", ["from"] = "en" })).Expect(HttpStatusCode.Created);
+        await Routes.PublishAsync(host, root);
+        return (author, root);
+    }
+
+    private static async Task<string> ArticleInBothLocalesAsync(AroniaTestHost host, string slug, string author, string root)
+    {
+        var id = await Entries.CreateAsync(host, Entries.Article(slug, slug, author, parent: root));
+        (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject { ["locale"] = "nb", ["from"] = "en" })).Expect(HttpStatusCode.Created);
+        await Routes.PublishAsync(host, id);
+        return id;
+    }
+
+    private static JsonObject DocsRedirect(string from, string to) => new()
+    {
+        ["type"] = "redirect",
+        ["site"] = "docs",
+        ["fields"] = new JsonObject { ["from"] = from, ["to"] = new JsonObject { ["kind"] = "internal", ["ref"] = to } },
+    };
+
+    private static Task<Reply> UnpublishAsync(AroniaTestHost host, string entry, string locale, string? changeset = null) =>
+        host.Authoring.PostJson($"entries/{entry}/unpublish", new JsonObject { ["locales"] = new JsonArray(locale) }.With("changeset", changeset));
+
+    [Fact]
+    public async Task A_manual_redirect_holds_its_target_in_the_last_locale_of_the_paths_chain()
+    {
+        await using var host = await Routes.StartAsync();
+        var (author, root) = await DocsInBothLocalesAsync(host);
+        var target = await ArticleInBothLocalesAsync(host, "guide", author, root);
+        await Entries.CreateAndPublishAsync(host, DocsRedirect("/nb/gammel", target));
+
+        // nb falls back to en, so the target may leave nb; then it can't leave en or be deleted.
+        (await UnpublishAsync(host, target, "nb")).Expect(HttpStatusCode.OK);
+        Assert.Equal(("/en/guide", 301), await Routes.RedirectAsync(host, "/nb/gammel", "docs"));
+        (await UnpublishAsync(host, target, "en")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenced");
+        (await host.Authoring.PostJson($"entries/{target}/delete")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenced");
+    }
+
+    [Fact]
+    public async Task A_manual_redirect_changed_with_its_target_is_checked_in_the_locale_it_moves_to()
+    {
+        await using var host = await Routes.StartAsync();
+        var (author, root) = await DocsInBothLocalesAsync(host);
+        var target = await ArticleInBothLocalesAsync(host, "guide", author, root);
+        var redirect = await Entries.CreateAndPublishAsync(host, DocsRedirect("/en/old", target));
+        (await UnpublishAsync(host, target, "en")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenced");
+
+        // Moved to nb's URLs in the publish that takes the target down in en.
+        var toNb = await Cs.CreateAsync(host);
+        (await SetAsync(host, redirect, new JsonObject { ["from"] = "/nb/gammel" }, toNb)).Expect(HttpStatusCode.OK);
+        (await UnpublishAsync(host, target, "en", toNb)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"changesets/{toNb}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        Assert.Equal(("/nb/guide", 301), await Routes.RedirectAsync(host, "/nb/gammel", "docs"));
+
+        // Back among en's URLs, whose chain no longer reaches the target.
+        (await SetAsync(host, redirect, new JsonObject { ["from"] = "/en/old" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{redirect}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "requiredRefNotLive");
+    }
+
+    [Fact]
+    public async Task A_scheduled_redirect_guards_its_target_in_the_paths_locale()
+    {
+        await using var host = await Routes.StartAsync();
+        var (author, root) = await DocsInBothLocalesAsync(host);
+        var target = await ArticleInBothLocalesAsync(host, "guide", author, root);
+        var other = await ArticleInBothLocalesAsync(host, "other", author, root);
+        var changeset = await Cs.CreateAsync(host, "Launch");
+        await Entries.CreateAsync(host, DocsRedirect("/nb/gammel", target).With("changeset", changeset));
+        (await host.Authoring.PostJson($"entries/{other}/unpublish", new JsonObject { ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+
+        // The redirect going live needs the target in nb's chain, not in en: it may leave en, and then not nb.
+        (await UnpublishAsync(host, target, "en")).Expect(HttpStatusCode.OK);
+        var refused = (await UnpublishAsync(host, target, "nb")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "breaksScheduled");
+        Assert.Equal("requiredRefNotLive", (string?)refused["cause"]!["reason"]);
+
+        // The other way: a redirect published now to a page the changeset takes down.
+        var late = await Entries.CreateAsync(host, DocsRedirect("/nb/annet", other));
+        refused = (await host.Authoring.PostJson($"entries/{late}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "breaksScheduled");
+        Assert.Equal("referenced", (string?)refused["cause"]!["reason"]);
+    }
+
+    /// <summary>The site's redirects are read once per validation, not again for each page that leaves a locale.</summary>
+    [Fact]
+    public async Task Taking_down_many_redirected_pages_in_a_locale_reads_the_redirects_once()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Counts Postgres round trips; what is read and written is decided in the core, for both storages.");
+        await using var host = await Routes.StartAsync();
+        var (author, root) = await DocsInBothLocalesAsync(host);
+        var extra = new Dictionary<int, long>();
+        foreach (var size in new[] { 2, 8 })
+        {
+            // The same pages without and with a redirect to each.
+            var trips = new List<long>();
+            foreach (var redirected in new[] { false, true })
+            {
+                var changeset = await Cs.CreateAsync(host);
+                for (var i = 0; i < size; i++)
+                {
+                    var page = await ArticleInBothLocalesAsync(host, $"page-{size}-{i}-{redirected}".ToLowerInvariant(), author, root);
+                    if (redirected)
+                    {
+                        await Entries.CreateAndPublishAsync(host, DocsRedirect($"/nb/old-{size}-{i}", page));
+                    }
+                    (await UnpublishAsync(host, page, "en", changeset)).Expect(HttpStatusCode.OK);
+                }
+                trips.Add(await DerivedDraftRouteTests.RoundTripsAsync(host, async () =>
+                    (await host.Authoring.PostJson($"changesets/{changeset}/validate")).Expect(HttpStatusCode.OK)));
+            }
+            extra[size] = trips[1] - trips[0];
+        }
+        // One read more for each page: where its referrers are live.
+        Assert.Equal(6, extra[8] - extra[2]);
+    }
+
     [Fact]
     public async Task A_mount_move_waits_for_the_locks_of_drafted_pages_below_it()
     {

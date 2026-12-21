@@ -431,6 +431,16 @@ public sealed class HostPerLocaleTests
         Assert.Equal("/bare-norsk", (string?)onlyNbRedirect["location"]);
         var wrongLocale = await Entries.CreateAsync(host, Redirect("/gammel-en", "en", new JsonObject { ["kind"] = "internal", ["ref"] = onlyNb }));
         (await host.Authoring.PostJson($"entries/{wrongLocale}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "requiredRefNotLive");
+
+        // A redirect that doesn't say its locale is refused for that, also when its target goes down with it.
+        var changeset = await Cs.CreateAsync(host);
+        var unnamed = Redirect("/uten", "nb", new JsonObject { ["kind"] = "internal", ["ref"] = guide }).With("changeset", changeset);
+        unnamed["fields"]!.AsObject().Remove("fromLocale");
+        await Entries.CreateAsync(host, unnamed);
+        (await host.Authoring.PostJson($"entries/{guide}/unpublish", new JsonObject { ["locales"] = new JsonArray("en"), ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+        var validated = (await host.Authoring.PostJson($"changesets/{changeset}/validate")).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains("fromLocale", validated.ToJsonString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("\"referenced\"", validated.ToJsonString(), StringComparison.Ordinal);
     }
 
     [Fact]

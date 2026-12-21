@@ -213,37 +213,19 @@ internal static class Publishing
         }
 
         var stillLive = state.LiveKeys(after);
-        var referrerIds = referrers.Select(r => r.FromEntryId).Distinct().ToList();
-        var referrerDocs = await state.LiveDocumentsAsync(referrerIds, ct).ConfigureAwait(false);
-        var storedReferrers = referrerIds.Where(id => !state.Contains(id)).ToList();
-        var heads = storedReferrers.Count == 0
-            ? new Dictionary<Guid, EntryHead>()
-            : await ctx.Content.GetEntryHeadsAsync(storedReferrers, ct).ConfigureAwait(false);
-        var redirectLocales = new Dictionary<Guid, string>();
-        foreach (var group in heads.Values
-            .Where(h => h.SiteId is not null && ctx.Schema.FindType(h.Type) is { IsRedirect: true })
-            .GroupBy(h => h.SiteId!))
-        {
-            var sources = group.Select(h => h.Id).ToHashSet();
-            foreach (var route in await ctx.Content.GetManualRedirectsAsync(group.Key, ct).ConfigureAwait(false))
-            {
-                if (route.SourceEntryId is { } source && sources.Contains(source))
-                {
-                    redirectLocales[source] = route.Locale;
-                }
-            }
-        }
+        var referrerDocs = await state.LiveDocumentsAsync([.. referrers.Select(r => r.FromEntryId).Distinct()], ct).ConfigureAwait(false);
+        // Only redirects of the entry's own site point to it: a target needs a URL there.
+        var siteId = after.Entry.SiteId;
+        var storedRedirects = siteId is null ? new Dictionary<Guid, string>() : await state.StoredRedirectLocalesAsync(siteId, ct).ConfigureAwait(false);
         var broken = new List<(ReferenceRow Row, DocumentKey Doc)>();
         foreach (var row in referrers)
         {
-            var overlaid = state.Get(row.FromEntryId);
-            var redirectLocale = overlaid is { Type.IsRedirect: true }
-                ? Routing.RedirectLocale(ctx.Schema, overlaid)
-                : redirectLocales.GetValueOrDefault(row.FromEntryId);
-            if (redirectLocale is not null)
+            var changed = state.Get(row.FromEntryId);
+            if (changed is { Type.IsRedirect: true } || (changed is null && storedRedirects.ContainsKey(row.FromEntryId)))
             {
-                var siteId = overlaid?.Entry.SiteId ?? heads.GetValueOrDefault(row.FromEntryId)?.SiteId;
-                if (!IsLiveIn(stillLive, siteId, EntryLoader.FallbackChain(ctx.Schema, siteId, redirectLocale)))
+                // One changed here whose from-path doesn't say its locale is refused when its route is planned.
+                var redirectLocale = changed is null ? storedRedirects[row.FromEntryId] : Routing.RedirectLocale(ctx.Schema, changed);
+                if (redirectLocale is not null && !IsLiveIn(stillLive, siteId, EntryLoader.FallbackChain(ctx.Schema, siteId, redirectLocale)))
                 {
                     broken.Add((row, new DocumentKey(siteId, redirectLocale)));
                 }
