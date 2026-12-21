@@ -510,6 +510,74 @@ public sealed class PlanCommandTests
     }
 
     [Fact]
+    public async Task A_plan_with_refused_images_names_them_together_and_applies_nothing()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var folder = Directory.CreateDirectory(Path.Combine(cli.Home, "photo-plan")).FullName;
+        var photos = Directory.CreateDirectory(Path.Combine(folder, "photos")).FullName;
+        File.Copy(Repo.PathOf("samples", "seed", "files", "autumn-fjord.jpg"), Path.Combine(photos, "good.jpg"));
+        File.WriteAllBytes(Path.Combine(photos, "broken-a.jpg"), [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]);
+        File.WriteAllBytes(Path.Combine(photos, "broken-b.jpg"), [0xFF, 0xD8, 0xFF, 0xE0, 4, 5, 6]);
+        var plan = Path.Combine(folder, "plan.yaml");
+        File.WriteAllText(plan, """
+            version: 1
+            namespace: 0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c6e
+            changeset: { title: Photos }
+            steps:
+              - create: article
+                key: a
+                site: main
+                locale: en
+                fields:
+                  heading: A
+                  publishedOn: 2026-01-01
+                  slug: a
+                  hero: { $asset: "@photos/good.jpg", alt: A }
+              - create: article
+                key: b
+                site: main
+                locale: en
+                fields:
+                  heading: B
+                  publishedOn: 2026-01-02
+                  slug: b
+                  hero: { $asset: "@photos/broken-a.jpg", alt: B }
+              - create: article
+                key: c
+                site: main
+                locale: en
+                fields:
+                  heading: C
+                  publishedOn: 2026-01-03
+                  slug: c
+                  hero: { $asset: "@photos/broken-b.jpg", alt: C }
+            """);
+        var refused = await cli.RunAsync("apply", plan);
+        Assert.Equal(1, refused.Exit);
+        Assert.Equal("usage", (string?)refused.Problem["code"]);
+        Assert.Equal("badUpload", (string?)refused.Problem["reason"]);
+        var message = (string)refused.Problem["message"]!;
+        Assert.Contains("2 of the plan's files were refused", message, StringComparison.Ordinal);
+        Assert.Contains("photos/broken-a.jpg", message, StringComparison.Ordinal);
+        Assert.Contains("photos/broken-b.jpg", message, StringComparison.Ordinal);
+        var files = refused.Problem["details"]!["files"]!.AsArray();
+        Assert.Equal(2, files.Count);
+        Assert.Equal(["photos/broken-a.jpg", "photos/broken-b.jpg"], files.Select(f => (string?)f!["path"]));
+        Assert.All(files, f =>
+        {
+            Assert.Equal("badUpload", (string?)f!["reason"]);
+            Assert.False(string.IsNullOrWhiteSpace((string?)f["message"]));
+        });
+        Assert.Contains(cli.Requests, r => r.StartsWith("POST /api/authoring/v1/uploads", StringComparison.Ordinal));
+        Assert.DoesNotContain(cli.Requests, r => r.Contains("plans/apply", StringComparison.Ordinal));
+        var listed = JsonNode.Parse(await host.Query.GetStringAsync("entries?site=main&type=article", TestContext.Current.CancellationToken))!;
+        Assert.Empty(listed["items"]!.AsArray());
+        Assert.Empty((await host.ExecuteAsync(new Operations.Changesets.ListChangesets { Limit = 100 })).Items);
+    }
+
+    [Fact]
     public async Task Reset_deletes_the_content_and_reseeds_in_development_and_is_refused_elsewhere()
     {
         await using var host = await SampleHost.StartAsync();
