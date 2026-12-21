@@ -276,6 +276,21 @@ Open decisions, deferred until a site needs them:
 - **Approval rules per site.** Four-eyes (`Aronia:Approvals:FourEyes`) and who may approve hold for every site alike; one
   site with stricter rules than another isn't possible yet ([09](09-security.md#approvals)).
 
+## Statistics
+
+An optional module that counts how people and AI find and read a site and turns it into things to do
+([10](10-platform.md#statistics), [plan](../plans/statistics.md), [ADR 0039](../adr/0039-people-are-counted-in-the-browser-bots-on-the-server.md)). Designed; nothing is
+built. Each phase covers both storages, the three front ends and the admin.
+
+| Phase | Contents | Done when |
+|---|---|---|
+| **1. Searches and missing pages** | `Aronia.Statistics`, the token's scope, collecting, `statistics.findings`, the admin's section with To do, Searches and Missing pages, Home | An editor sees a search that found nothing, and makes a redirect from a missing address |
+| **2. Bots** | Fetches counted in front of the page cache, by what bots identify as | A page served from the cache counts a bot's fetch |
+| **3. Views** | Views, entrances and referrers, AI assistants' among them; the numbers in the entry editor and before unpublishing or deleting | An editor sees what a page is worth before taking it down |
+| **4. The rest** | The Pages and Sources tabs, the demonstration, measurements | The section is whole, with WCAG 2.2 AA |
+
+Later, when asked for: fully static sites, and checking bots by their operators' published addresses.
+
 ## After v1
 
 | After v1 | v1 instead |

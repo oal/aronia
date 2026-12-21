@@ -1029,5 +1029,5 @@ root fields and creates of pages, singletons and redirects name their site (`sit
 - **Keep examples generic.** Use made-up hosts (`example.com`, `docs.example.org`) and generic content (articles,
   authors, landing pages). Never name a client or real site.
 - **Out of scope unless the spec changes:** commerce, GraphQL mutations, conversations stored by the host (the admin
-  assistant, M22, keeps them in the browser tab), search analytics, admin-authored scripts, runtime-defined content
+  assistant, M22, keeps them in the browser tab), web analytics beyond the statistics module's totals, admin-authored scripts, runtime-defined content
   types, and hard multi-tenant isolation. See [01 Vision and scope](docs/spec/01-vision-scope.md#non-goals).

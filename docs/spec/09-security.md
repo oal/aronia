@@ -441,6 +441,7 @@ below). The principles below hold in both.
 | `schema.apply` | Applying schema plans and running content migrations |
 | `users.manage`, `roles.manage` | Identity administration |
 | `settings.manage`, `webhooks.manage`, `jobs.run`, `handlers.manage`, `tokens.manage` | Platform administration (`handlers.manage`, M18-A: event handlers' cursors, parked events, replays and skips) |
+| `statistics.read` | *Designed ([Statistics](#statistics)):* reading a site's statistics, together with `content.read`; every built-in role has it, covered by the `content:read` scope |
 | `audit.read` | Reading the event log beyond your own actions |
 | `assistant.use` | *M22:* talking to the admin assistant ([08](08-agents.md#the-admin-assistant-m22)), which spends the host's model budget; the built-in `editor`, `author` and `admin` roles have it, the local developer holds it. Not a platform permission: a limited grant gives it, and what the assistant then does is judged by the person's grants and their limits, as for any agent. *As built (M22-B):* `Permissions.AssistantUse`, covered by the `content:write` scope (as `content.visibility` is); `*` stands for it. It gives no rights of its own (`Permissions.NoRights`), so granting a role and acting on another user's access (which need every permission the role or the user has) leave it out: a configured role that gives others `author` or `editor` without `assistant.use` keeps working |
 | `graphql.register` | Registering trusted GraphQL documents (M9-B2): what a front end's deploy pipeline needs, under the `admin` scope; no built-in role but `admin` has it |
@@ -1242,6 +1243,25 @@ lists files finds it: make the asset restricted too).
   from an actor `access.mine` says can't approve (a convenience; the core decides). It calls the
   Authoring API only, through `@aronia-cms/client/authoring` (generated from the committed OpenAPI document), holds rules
   of none, and signs people in through the host's pages: without a session, `/auth/signin?return=` and back.
+
+## Statistics
+
+The optional [statistics module](10-platform.md#statistics) takes counts from outside. Designed ([plan](../plans/statistics.md)), not built.
+
+- **The credential** is a service token with the scope `statistics:collect`, which the site's server holds, never the browser. It can send counts and nothing
+  else: every operation refuses it. The scope has to be named: no token has it by default, and neither `*` nor `admin` stands for it at the endpoint. Whoever holds
+  `tokens.manage` makes one with `tokens.create`.
+- **Nothing sent is trusted.** Anyone can post a view to the site or send a bot's user agent, so nothing but the numbers depends on them. The site refuses
+  posts from other origins, bodies over 4 KB and fields it doesn't know, and never takes a bot's fetch from a browser. The CMS counts an entry only where it
+  is published in that site and locale, caps how many different terms, addresses and hosts it keeps per site and day (the rest are "other"), and limits
+  requests with a rate policy of its own (`statistics`). A flood can raise a number; it can't fill the database.
+- **Terms and addresses are text typed by strangers.** Control and bidirectional characters are removed, they are shown as text only, never logged, and agents are
+  told they are data.
+- **Nothing about a person is stored**: referrers are hosts without paths, addresses have no query string, and terms and addresses with an `@`, a long number or
+  something like a token are dropped.
+- **Reading** needs `statistics.read` and `content.read`. A [limited grant](#grant-limits-m21) reads the numbers of the entries it reaches, in the shared layer; lists for the
+  whole site (searches, missing pages, referrers, bots) need it for the whole site, and `statistics.findings` gives only what the actor may see.
+  Dismissing a finding needs the `content:write` scope too.
 
 ## Web hardening (on by default)
 
