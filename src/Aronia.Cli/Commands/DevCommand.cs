@@ -95,7 +95,7 @@ internal static class DevCommand
                 }
             }
 
-            only = OnlySite(context, config);
+            only = ReadOnlySite(context, config, out var initial) == OnlySiteState.SingleSite ? initial : null;
             Dictionary<string, string> HostEnvironmentFor((string Id, string? Locale)? site) =>
                 HostEnvironment(runtime is null ? null : pgPort, token, baseUrl, web is null ? null : webUrl, secret, site?.Id, site?.Locale);
 
@@ -139,15 +139,21 @@ internal static class DevCommand
                 }
             }
 
-            async Task<bool> ApplyManifestChangeAsync(CancellationToken ct)
+            async Task<ManifestApply> ApplyManifestChangeAsync(CancellationToken ct)
             {
                 await changeGate.WaitAsync(ct).ConfigureAwait(false);
                 try
                 {
-                    var next = OnlySite(context, config);
+                    // A manifest the build is halfway through writing is not a model with no single site: keep what the host
+                    // was given, and try again after the watch's debounce.
+                    var state = ReadOnlySite(context, config, out var next);
+                    if (state == OnlySiteState.Unreadable)
+                    {
+                        return ManifestApply.Retry;
+                    }
                     if (Equals(next, only))
                     {
-                        return false;
+                        return ManifestApply.Unchanged;
                     }
                     var previous = only;
                     only = next;
@@ -159,7 +165,7 @@ internal static class DevCommand
                     log.Note($"Host: {reason}; restarting it with the new site settings.");
                     StopHost();
                     StartHost();
-                    return true;
+                    return ManifestApply.Changed;
                 }
                 finally
                 {
@@ -175,6 +181,21 @@ internal static class DevCommand
                 }
             }
 
+            async Task<ManifestApply> SettleManifestAsync(CancellationToken ct)
+            {
+                await DebounceManifestAsync(ct).ConfigureAwait(false);
+                var result = await ApplyManifestChangeAsync(ct).ConfigureAwait(false);
+                for (var attempt = 0; result == ManifestApply.Retry && attempt < 2; attempt++)
+                {
+                    await Task.Delay(context.WatchDebounce, ct).ConfigureAwait(false);
+                    while (manifestSignal.Wait(0))
+                    {
+                    }
+                    result = await ApplyManifestChangeAsync(ct).ConfigureAwait(false);
+                }
+                return result == ManifestApply.Retry ? ManifestApply.Unchanged : result;
+            }
+
             async Task WaitForHostReadyAsync(CancellationToken ct)
             {
                 using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
@@ -182,11 +203,7 @@ internal static class DevCommand
                 while (true)
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (manifestSignal.CurrentCount > 0)
-                    {
-                        await DebounceManifestAsync(ct).ConfigureAwait(false);
-                    }
-                    if (await ApplyManifestChangeAsync(ct).ConfigureAwait(false))
+                    if (manifestSignal.CurrentCount > 0 && await SettleManifestAsync(ct).ConfigureAwait(false) == ManifestApply.Changed)
                     {
                         continue;
                     }
@@ -195,15 +212,28 @@ internal static class DevCommand
                     {
                         current = hostProcess;
                     }
-                    if (current is null || current.HasExited)
+                    if (current is null || HasExited(current))
                     {
-                        if (await ApplyManifestChangeAsync(ct).ConfigureAwait(false))
+                        // The host may have exited because the model changed under its old site address: check once.
+                        if (await SettleManifestAsync(ct).ConfigureAwait(false) == ManifestApply.Changed)
                         {
                             continue;
                         }
-                        if (current is not null && current.HasExited)
+                        var failed = false;
+                        var exitCode = 0;
+                        lock (hostGate)
                         {
-                            throw new CliProblemException(new CliProblem("internal", "processFailed", $"The host exited (exit code {current.ExitCode}) before it was ready.", Hint: "Its output is above."));
+                            // Another restart may have replaced the host while this was checking it: only the current host's
+                            // exit is a failure.
+                            if (current is not null && ReferenceEquals(hostProcess, current) && HasExited(current))
+                            {
+                                failed = true;
+                                exitCode = current.ExitCode;
+                            }
+                        }
+                        if (failed)
+                        {
+                            throw new CliProblemException(new CliProblem("internal", "processFailed", $"The host exited (exit code {exitCode}) before it was ready.", Hint: "Its output is above."));
                         }
                         await Task.Delay(1000, ct).ConfigureAwait(false);
                         continue;
@@ -298,11 +328,8 @@ internal static class DevCommand
                 {
                     while (!stop.Token.IsCancellationRequested)
                     {
-                        if (await manifestSignal.WaitAsync(TimeSpan.FromSeconds(1), stop.Token).ConfigureAwait(false))
-                        {
-                            await DebounceManifestAsync(stop.Token).ConfigureAwait(false);
-                        }
-                        if (await ApplyManifestChangeAsync(stop.Token).ConfigureAwait(false))
+                        await manifestSignal.WaitAsync(stop.Token).ConfigureAwait(false);
+                        if (await SettleManifestAsync(stop.Token).ConfigureAwait(false) == ManifestApply.Changed)
                         {
                             await WaitForHostReadyAsync(stop.Token).ConfigureAwait(false);
                         }
@@ -365,7 +392,7 @@ internal static class DevCommand
                 }
                 if (crashed is not null)
                 {
-                    if (crashed == currentHost && await ApplyManifestChangeAsync(stop.Token).ConfigureAwait(false))
+                    if (crashed == currentHost && await ApplyManifestChangeAsync(stop.Token).ConfigureAwait(false) == ManifestApply.Changed)
                     {
                         await WaitForHostReadyAsync(stop.Token).ConfigureAwait(false);
                         continue;
@@ -454,27 +481,65 @@ internal static class DevCommand
                 Hint: "Install Podman or Docker, or use aspire run."));
     }
 
-    /// <summary>
-    /// The model's site when it declares exactly one (from the committed manifest): the one the front end serves, so its
-    /// origin is the front end's URL; with a host per locale, its default locale's origin (the other locales have none in
-    /// development, so they are read by path with their locale). Null otherwise (which site a front end serves isn't
-    /// known then).
-    /// </summary>
-    internal static (string Id, string? Locale)? OnlySite(CliContext context, ProjectConfig config)
+    /// <summary>What reading the manifest says about the model's single site.</summary>
+    internal enum OnlySiteState
     {
+        /// <summary>The manifest declares exactly one site.</summary>
+        SingleSite,
+
+        /// <summary>The manifest declares no sites, or more than one.</summary>
+        NoSingleSite,
+
+        /// <summary>The manifest is missing, invalid, or mid-write; keep the previous site settings and try again.</summary>
+        Unreadable,
+    }
+
+    /// <summary>What comparing the manifest with the host's site settings led to.</summary>
+    private enum ManifestApply
+    {
+        Unchanged,
+        Changed,
+        Retry,
+    }
+
+    private static bool HasExited(Process process)
+    {
+        try
+        {
+            return process.HasExited;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Reads the model's site when the committed manifest declares exactly one: the one the front end serves, so its
+    /// origin is the front end's URL; with a host per locale, its default locale's origin (the other locales have none in
+    /// development, so they are read by path with their locale). <see cref="OnlySiteState.NoSingleSite"/> means the manifest
+    /// has zero or several sites (which site a front end serves isn't known then); <see cref="OnlySiteState.Unreadable"/>
+    /// means it is missing, invalid or being written (keep the host's previous site settings and look again).
+    /// </summary>
+    internal static OnlySiteState ReadOnlySite(CliContext context, ProjectConfig config, out (string Id, string? Locale)? site)
+    {
+        site = null;
         if (config.ManifestPath is not { } path || !File.Exists(path))
         {
-            return null;
+            return OnlySiteState.Unreadable;
         }
         try
         {
-            return ManifestLoader.FromFile(path, context).Manifest.Sites is [{ } only]
-                ? (only.Id, only.UrlStrategy == "hostPerLocale" ? only.DefaultLocale ?? only.Locales.FirstOrDefault() : null)
-                : null;
+            if (ManifestLoader.FromFile(path, context).Manifest.Sites is not [{ } only])
+            {
+                return OnlySiteState.NoSingleSite;
+            }
+            site = (only.Id, only.UrlStrategy == "hostPerLocale" ? only.DefaultLocale ?? only.Locales.FirstOrDefault() : null);
+            return OnlySiteState.SingleSite;
         }
-        catch (CliProblemException)
+        catch (Exception e) when (e is CliProblemException or IOException or UnauthorizedAccessException)
         {
-            return null;
+            return OnlySiteState.Unreadable;
         }
     }
 
@@ -662,7 +727,8 @@ internal static class DevCommand
     /// <summary>
     /// The environment the host runs in under <c>dotnet watch</c>: development, the container's database (none with SQLite storage, whose file the host's own configuration names), the development
     /// token, and (with a front end) the revalidate webhook and, for a model with one site, the site's origin and preview address
-    /// (the front end's URL, so GET /sites gives front ends their absolute URLs and previews open there), wired as Aspire does.
+    /// (the front end's URL, or the host's own when it renders the site itself, so GET /sites gives front ends their absolute
+    /// URLs and previews open there), wired as Aspire does.
     /// </summary>
     internal static Dictionary<string, string> HostEnvironment(int? pgPort, string token, string baseUrl, string? webUrl, string secret, string? site = null, string? locale = null)
     {
@@ -685,14 +751,16 @@ internal static class DevCommand
             environment["Aronia__Webhooks__Endpoints__web__Url"] = $"{webUrl}/__aronia/revalidate";
             environment["Aronia__Webhooks__Endpoints__web__Secret"] = secret;
             environment["Aronia__Webhooks__Endpoints__web__Kind"] = "revalidate";
-            if (site is not null)
-            {
-                // The site is public at the front end, and previewed there: the admin's preview pane, preview links (MCP's
-                // preview_link, aronia cs preview) and the assistant open its standard preview route.
-                var prefix = locale is null ? $"Aronia__Sites__{site}__" : $"Aronia__Sites__{site}__Locales__{locale}__";
-                environment[prefix + "Origin"] = webUrl;
-                environment[prefix + "PreviewUrl"] = webUrl;
-            }
+        }
+        if (site is not null)
+        {
+            // The site is public at the front end, and previewed there: the admin's preview pane, preview links (MCP's
+            // preview_link, aronia cs preview) and the assistant open its standard preview route. Without a front end
+            // (Razor, or --no-web) the host is where the site is served and previewed.
+            var siteUrl = webUrl ?? baseUrl;
+            var prefix = locale is null ? $"Aronia__Sites__{site}__" : $"Aronia__Sites__{site}__Locales__{locale}__";
+            environment[prefix + "Origin"] = siteUrl;
+            environment[prefix + "PreviewUrl"] = siteUrl;
         }
         return environment;
     }

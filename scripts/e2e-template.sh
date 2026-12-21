@@ -275,6 +275,7 @@ razor_pass() {
     [[ -f "$project/$file" ]] || fail "the Razor project has no $file"
   done
   [[ ! -e "$project/web" && ! -e "$project/web-astro" && -z "$(find "$project" -name package.json)" ]] || fail "--frontend razor wrote a Node front end"
+  ! grep -q '"Sites"' "$project/Acme.Web.Cms/appsettings.Development.json" || fail "the Razor starter's development configuration names a site, so renaming the site breaks startup"
   json '[$.codegen, $.dev.web, $.dev.webPort].every(v => v === undefined) && $.dev.host === "Acme.Web.Cms" && $.preview === undefined' "$CMS_PORT" <"$project/aronia.json" \
     | grep -qx true || { cat "$project/aronia.json" >&2; fail "aronia.json for --frontend razor is wrong"; }
   cp "$WORK/nuget.config" "$project/nuget.config"
@@ -403,6 +404,38 @@ razor_pass() {
   [[ -z "$(containers)" ]] || fail "the Razor AppHost left containers: $(containers)"
   "$CONTAINER_CLI" volume rm -f "$RAZOR_VOLUME" >/dev/null 2>&1
   ok "the AppHost stopped its containers and processes"
+
+  step "The Razor starter after renaming its site: aronia dev --reset"
+  sed -i 's/\[Site("main", "en")\]/[Site("shop", "en")]/' "$project/Acme.Web.Model/StarterModel.cs"
+  sed -i 's/site: main/site: shop/g' "$project/seed/plan.yaml"
+  sed -i 's|sites/main/resolve|sites/shop/resolve|g' "$project/Acme.Web.Tests/SiteTests.cs"
+  (export PATH="$nodeless"; cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --reset --text) >"$WORK/dev-razor-reset.log" 2>&1 &
+  DEV_PID=$!
+  for _ in $(seq 1 300); do
+    curl -fsS -o "$WORK/razor-reset.html" "$CMS/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/razor-reset.html" && break
+    kill -0 "$DEV_PID" 2>/dev/null || { tail -40 "$WORK/dev-razor-reset.log" >&2; fail "aronia dev --reset exited (renamed Razor site)"; }
+    sleep 1
+  done
+  expect_contains "$WORK/razor-reset.html" "<h1>Welcome</h1>" "aronia dev --reset starts the renamed Razor site"
+  expect_contains "$WORK/razor-reset.html" "<link rel=\"canonical\" href=\"$CMS/\"" "the renamed Razor site's origin is the host's own address"
+  curl -fsS "$CMS/api/query/v1/sites/shop/resolve?path=/" -o "$WORK/razor-shop-home.json"
+  [[ "$(json '$.entry.fields.heading' <"$WORK/razor-shop-home.json")" == "Welcome" ]] || fail "the renamed Razor site doesn't serve the seeded page after --reset"
+  grep -q "Reset: starting from an empty database" "$WORK/dev-razor-reset.log" || fail "aronia dev --reset didn't say what it loses (Razor project)"
+  aronia_razor login >/dev/null
+  reset_home="$(json '$.entry.id' <"$WORK/razor-shop-home.json")"
+  reset_changeset="$(aronia_razor cs new "Razor reset preview" | json '$.data.id ?? $.data.changeset.id')"
+  aronia_razor set "$reset_home" heading="Draft welcome" --changeset "$reset_changeset" >/dev/null
+  reset_preview="$(aronia_razor cs preview "$reset_changeset")"
+  reset_token="$(json '$.data.token' <<<"$reset_preview")"
+  [[ "$(json '$.data.url' <<<"$reset_preview")" == "$CMS/__aronia/preview?path=/#token=$reset_token" ]] || fail "the renamed Razor site's preview link isn't the host's preview route"
+  curl -fsS -o "$WORK/razor-reset-admin.html" "$CMS/admin/" && grep -q '<div id="root">' "$WORK/razor-reset-admin.html" || fail "the renamed Razor site's admin isn't served"
+  ok "aronia dev --reset serves the renamed Razor site with its own origin, preview link and admin"
+  kill -TERM "$DEV_PID"
+  for _ in $(seq 1 60); do kill -0 "$DEV_PID" 2>/dev/null || break; sleep 1; done
+  kill -0 "$DEV_PID" 2>/dev/null && fail "aronia dev didn't stop (renamed Razor project)"
+  DEV_PID=""
+  "$CONTAINER_CLI" rm -f "$RAZOR_CONTAINER" >/dev/null 2>&1
+  "$CONTAINER_CLI" volume rm -f "$RAZOR_CONTAINER-pgdata" >/dev/null 2>&1
 }
 
 # The front end on the npm tarballs.

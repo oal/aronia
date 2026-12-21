@@ -77,7 +77,8 @@ Example/
   starter passes `"main"`), `WithAronia` also sets the site's origin and preview address (`Aronia:Sites:{site}:Origin`
   and `:PreviewUrl`) to the front end's address, so the head's canonical and `hreflang` links are absolute and the
   admin's preview, MCP's `preview_link` and `aronia cs preview` open the front end's preview route; `aronia dev` does
-  the same for a model with exactly one site (without a site, nothing previews at the front end). For a site with a host
+  the same for a model with exactly one site, using the front end's address, or the host's own when there is no front
+  end (Razor, or `--no-web`), since the host serves the site there (without a single site, it sets no address). For a site with a host
   per locale both set the default locale's (`Aronia:Sites:{site}:Locales:{locale}:Origin` and `:PreviewUrl`; `WithAronia` takes
   `locale:`), since one front end on one port is one host: the other locales resolve by path with their locale, and
   get an origin of their own in configuration (another port, or a name such as `nb.localhost` that resolves to the
@@ -101,8 +102,11 @@ Example/
 - As built (M19-C): `--frontend razor` writes no `web/`. The host's project has the site
   ([07](07-frontend.md#the-razor-front-end-m19)), so there is one project to run and deploy and no Node: `App.razor` (the document),
   `Layouts/MainLayout.razor`, `Templates/` (the page type's template, the 404 page and the error page), `wwwroot/site.css`, and
-  `AddRazorSite<App>()` and `MapStaticAssets()` in `Program.cs`. `aronia.json` names no codegen (the site previews at its origin, the host's own port, in `appsettings.Development.json`); `aronia
-  dev` and the AppHost start Postgres (not with `--storage sqlite`) and the host; `Example.Tests` also asks for a published page. The project sets
+  `AddRazorSite<App>()` and `MapStaticAssets()` in `Program.cs`. `aronia.json` names no codegen, and
+  `appsettings.Development.json` names no site: `aronia dev` gives the model's single site the host's own address as
+  its origin and preview address when the model is renamed, and the AppHost serves the site on the host's address with
+  the CMS preview fallback. `aronia dev` and the AppHost start Postgres (not with `--storage sqlite`) and the host;
+  `Example.Tests` also asks for a published page. The project sets
   `RequiresAspNetWebAssets` to false, as the SDK would otherwise add Blazor's script package. A content type without a template
   is `ARN0034`, an error under the template's warnings as errors. `tanstack` stays the default.
 
@@ -267,7 +271,8 @@ As built (M6-B):
   token (and `DOTNET_WATCH_SUPPRESS_BROWSER_REFRESH=1`: the refresh script and its WebSocket would trip the CSP of
   the host's own pages), the seed once it is ready (`--no-seed`), `codegen --watch` (when `aronia.json` has `codegen.output`), and the front end's `npm run dev` (after `npm install` when needed; `--no-web`) on
   `dev.webPort` with `ARONIA_URL`, the revalidate webhook and, for a model with one site, the site's origin and preview
-  address (`Aronia:Sites:{site}:Origin` and `:PreviewUrl`) wired as Aspire does. `--reset` empties the database before the
+  address (`Aronia:Sites:{site}:Origin` and `:PreviewUrl`: the front end's address, or the host's own when there is no
+  front end) wired as Aspire does. `--reset` empties the database before the
   host starts (Postgres: drop and recreate the container's `aronia` database; SQLite: delete the configured file and its
   `-wal` and `-shm` logs), prints what it loses and asks on a terminal; in a pipe or for an agent the flag confirms.
   It watches the manifest and restarts the host with new site variables when the model's single site changes, including
