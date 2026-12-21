@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using Aronia.Schema;
 
 namespace Aronia.AspNetCore;
 
@@ -142,6 +143,38 @@ internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configurat
             }
         }
         failures.AddRange(SiteOrigins.Problems(options.Sites));
+        return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+    }
+}
+
+/// <summary>
+/// The host's bound settings without invoking their validators, for a validator of another options type that needs
+/// them (the hosting options may be invalid in the same startup report).
+/// </summary>
+internal sealed class AroniaHostSettings(AroniaHostOptions value)
+{
+    public AroniaHostOptions Value { get; } = value;
+}
+
+/// <summary>
+/// The parts of <c>Aronia:Sites</c> that need the served sites from the content model: an unknown site, the URL
+/// strategy's keys, and a locale without an origin outside development and test. The rest is in
+/// <see cref="AroniaHostOptionsValidator"/>.
+/// </summary>
+internal sealed class SiteOriginsOptionsValidator(SchemaRegistry registry) : IValidateOptions<AroniaHostOptions>
+{
+    public ValidateOptionsResult Validate(string? name, AroniaHostOptions options)
+    {
+        var failures = new List<string>();
+        foreach (var (siteId, site) in options.Sites)
+        {
+            if (registry.FindServedSite(siteId) is not { } served)
+            {
+                failures.Add($"Aronia:Sites names '{siteId}', which this host doesn't serve. The served sites are: {string.Join(", ", registry.ServedSites.Select(s => s.Id))}.");
+                continue;
+            }
+            failures.AddRange(SiteOrigins.StrategyProblems(served, site, options.EnvironmentKind));
+        }
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 }

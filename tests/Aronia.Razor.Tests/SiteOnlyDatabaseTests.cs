@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Aronia.AspNetCore;
 using Aronia.Hosting;
@@ -51,14 +52,24 @@ public sealed class SiteOnlyDatabaseTests
     }
 
     /// <summary>The docs' example app as a site-only host, over a host's content.</summary>
-    private static async Task<WebApplication> StartAsync(AroniaTestHost host, string connectionString, string environment = "development", bool newer = false)
+    private static async Task<WebApplication> StartAsync(AroniaTestHost host, string connectionString, string environment = "development", bool newer = false,
+        IReadOnlyDictionary<string, string?>? extra = null, ILoggerProvider? logs = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseTestServer();
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Cms)
+        if (logs is not null)
+        {
+            builder.Logging.AddProvider(logs);
+        }
+        var configuration = new Dictionary<string, string?>(Cms)
         {
             ["Aronia:Environment"] = environment, ["Aronia:Roles"] = "site", ["Aronia:Storage:AllowNewerDatabase"] = newer ? "true" : null,
-        });
+        };
+        foreach (var (key, value) in extra ?? new Dictionary<string, string?>())
+        {
+            configuration[key] = value;
+        }
+        builder.Configuration.AddInMemoryCollection(configuration);
         builder.Services.AddSingleton<TimeProvider>(host.Clock);
         ExampleApp.Services(builder.Services);
         builder.AddAronia(cms => ExampleApp.Cms(cms.UsePostgres(connectionString).AddContentModel<SiteModel>().AddSite<MainSite>().AddSite<HostsSite>()
@@ -268,7 +279,55 @@ public sealed class SiteOnlyDatabaseTests
         }
     }
 
+    [Fact]
+    public async Task Development_and_a_correct_production_site_only_host_log_no_new_warnings()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests.A_site_only_host_is_refused_everywhere).");
+        await using var host = await SiteHost.StartAsync(configuration: Cms).SeededAsync();
+        var development = new Warnings();
+        await using (var app = await StartAsync(host, host.ConnectionString, "development", logs: development))
+        {
+            await OkAsync(app, "/__aronia/health/ready");
+        }
+        Assert.DoesNotContain(development.Messages, m => m.Contains("SiteOriginsWarning", StringComparison.Ordinal) || m.Contains("Aronia.RateLimits", StringComparison.Ordinal));
+        var production = new Warnings();
+        await using (var app = await StartAsync(host, host.ConnectionString, "production", logs: production))
+        {
+            await OkAsync(app, "/__aronia/health/ready");
+        }
+        Assert.DoesNotContain(production.Messages, m => m.Contains("SiteOriginsWarning", StringComparison.Ordinal) || m.Contains("Aronia.RateLimits", StringComparison.Ordinal));
+    }
+
     private static async Task<(long, long, long, long)> CountsAsync(AroniaTestHost host) =>
         (await host.CountAsync("SELECT count(*) FROM aronia.system_keys"), await host.CountAsync("SELECT count(*) FROM aronia.data_protection_keys"),
             await host.CountAsync("SELECT count(*) FROM aronia.transform_cache"), await host.CountAsync("SELECT count(*) FROM aronia.transform_queue"));
+
+    private sealed class Warnings : ILoggerProvider
+    {
+        public List<string> Messages { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) => new Logger(this, categoryName);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Logger(Warnings owner, string category) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                if (IsEnabled(logLevel))
+                {
+                    lock (owner.Messages)
+                    {
+                        owner.Messages.Add($"{logLevel} {category}: {formatter(state, exception)}");
+                    }
+                }
+            }
+        }
+    }
 }

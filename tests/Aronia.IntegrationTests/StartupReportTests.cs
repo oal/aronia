@@ -1,0 +1,94 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Aronia.Admin;
+using Aronia.Assistant;
+using Aronia.Hosting;
+using Aronia.Mcp;
+using Aronia.Testing;
+using Aronia.TestModel;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>
+/// Startup configuration validation (docs/spec/02-architecture.md): every registered options validator runs before
+/// endpoints are mapped, the failures are reported together in one <see cref="AroniaStartupException"/>, logged once as
+/// one critical message, and invalid settings stop the host.
+/// </summary>
+public sealed class StartupReportTests
+{
+    [Fact]
+    public async Task A_production_host_with_several_mistakes_reports_all_of_them_once_and_together()
+    {
+        var logs = new CapturingLoggerProvider();
+        var refused = await Assert.ThrowsAsync<AroniaStartupException>(() => AroniaTestHost.StartAsync<Aronia.TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<DocsSite>().AddMcp();
+            cms.Services.AddSingleton<ILoggerProvider>(logs);
+        }, configuration: new Dictionary<string, string?>
+        {
+            ["Aronia:Environment"] = "production",
+            ["Aronia:Authoring:DevelopmentToken"] = null,
+            ["Aronia:Roles"] = "web,console",
+            ["Aronia:ForwardedHeaders:KnownNetworks:0"] = "10.0.0.0/33",
+        }));
+        var lines = refused.Message.Split('\n');
+        Assert.StartsWith("Aronia can't start:", lines[0], StringComparison.Ordinal);
+        Assert.Equal(3, lines.Length - 1);
+        Assert.Contains(lines, line => line.Contains("Aronia:Identity:Issuer isn't set, and the environment isn't development", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.Contains("Aronia:Roles has 'console'", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.Contains("Aronia:ForwardedHeaders:KnownNetworks has '10.0.0.0/33'", StringComparison.Ordinal));
+        Assert.Null(refused.InnerException);
+        // One critical message, the same list: not one log per mistake, and no separate stack-trace crash.
+        var critical = Assert.Single(logs.Entries, e => e.Level == LogLevel.Critical);
+        Assert.Equal(refused.Message, critical.Message);
+        Assert.DoesNotContain(logs.Entries, e => e.Level == LogLevel.Error);
+    }
+
+    [Fact]
+    public async Task Assistant_and_admin_settings_are_checked_in_the_same_report()
+    {
+        var refused = await Assert.ThrowsAsync<AroniaStartupException>(() => AroniaTestHost.StartAsync<Aronia.TestModel.TestModel>(cms =>
+            cms.AddSite<MainSite>().AddMcp().AddAdmin().AddAssistant(), configuration: new Dictionary<string, string?>
+            {
+                ["Aronia:Environment"] = "production",
+                ["Aronia:Authoring:DevelopmentToken"] = null,
+                ["Aronia:Identity:Issuer"] = "https://cms.example.com",
+                ["Aronia:Admin:Origin"] = "not-a-url",
+                ["Aronia:Assistant:MaxStepsPerTurn"] = "0",
+                ["Aronia:Assistant:Models:default:Protocol"] = "anthropic",
+            }));
+        Assert.Contains("Aronia:Admin:Origin is 'not-a-url'", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Aronia:Assistant has an invalid MaxStepsPerTurn", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Aronia:Assistant:Models:default:Model is required", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Aronia:Assistant:Models:default:ApiKey is required", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_modules_options_validator_takes_part_in_the_same_report()
+    {
+        var refused = await Assert.ThrowsAsync<AroniaStartupException>(() => AroniaTestHost.StartAsync<Aronia.TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddMcp();
+            cms.Services.AddOptions<ModuleSettings>().Configure(options => options.Max = 0).ValidateOnStart();
+            cms.Services.AddSingleton<IValidateOptions<ModuleSettings>, ModuleSettingsValidator>();
+        }, configuration: new Dictionary<string, string?>
+        {
+            ["Aronia:Environment"] = "production",
+            ["Aronia:Authoring:DevelopmentToken"] = null,
+            ["Aronia:Identity:Issuer"] = "https://cms.example.com",
+        }));
+        Assert.Contains("Aronia:Module:Max is 0; use at least 1.", refused.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class ModuleSettings
+    {
+        public int Max { get; set; } = 1;
+    }
+
+    private sealed class ModuleSettingsValidator : IValidateOptions<ModuleSettings>
+    {
+        public ValidateOptionsResult Validate(string? name, ModuleSettings options) =>
+            options.Max >= 1 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail("Aronia:Module:Max is 0; use at least 1.");
+    }
+}

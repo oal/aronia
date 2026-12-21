@@ -98,6 +98,27 @@ public sealed class RateLimitOptions
     /// <summary>Fetches of Client ID Metadata Documents, per host they are fetched from.</summary>
     public RateLimitPolicyOptions Cimd { get; set; } = new() { PerHost = 30 };
 
+    /// <summary>
+    /// What's wrong with these settings, for startup to refuse: an <see cref="ExemptNetworks"/> entry that isn't a CIDR
+    /// network, and a non-positive window, key cap, overflow bucket count or prefix factor.
+    /// </summary>
+    public IReadOnlyList<string> Problems()
+    {
+        var failures = new List<string>();
+        foreach (var entry in ExemptNetworks)
+        {
+            if (!IPNetwork.TryParse(entry.Trim(), out _))
+            {
+                failures.Add($"Aronia:RateLimits:ExemptNetworks has '{entry}', which isn't a network in CIDR notation (10.0.0.0/8, 2001:db8::/48).");
+            }
+        }
+        if (Window <= TimeSpan.Zero || MaxKeys < 1 || OverflowBuckets < 1 || PrefixFactor < 1)
+        {
+            failures.Add("Aronia:RateLimits needs a positive Window, MaxKeys, OverflowBuckets and PrefixFactor.");
+        }
+        return failures;
+    }
+
     internal RateLimitPolicyOptions? Policy(string name) => name switch
     {
         RateLimitPolicies.Query => Query,
@@ -186,12 +207,16 @@ public sealed class RateLimiter
         Enabled = options.Enabled ?? enabledByDefault;
         // enabledByDefault is "not development": loopback is exempt by default in development only.
         ExemptLoopback = options.ExemptLoopback ?? !enabledByDefault;
-        _exempt = [.. options.ExemptNetworks.Select(n => IPNetwork.TryParse(n.Trim(), out var network) ? network
-            : throw new InvalidOperationException($"Aronia:RateLimits:ExemptNetworks has '{n}', which isn't a network in CIDR notation (10.0.0.0/8, 2001:db8::/48)."))];
-        if (options.Window <= TimeSpan.Zero || options.MaxKeys < 1 || options.OverflowBuckets < 1 || options.PrefixFactor < 1)
+        // Validated at startup (RateLimitOptions.Problems): an invalid entry here is ignored if constructed directly.
+        var exempt = new List<IPNetwork>();
+        foreach (var entry in options.ExemptNetworks)
         {
-            throw new InvalidOperationException("Aronia:RateLimits needs a positive Window, MaxKeys, OverflowBuckets and PrefixFactor.");
+            if (IPNetwork.TryParse(entry.Trim(), out var network))
+            {
+                exempt.Add(network);
+            }
         }
+        _exempt = [.. exempt];
     }
 
     public bool Enabled { get; }
@@ -201,21 +226,17 @@ public sealed class RateLimiter
 
     public RateLimitOptions Options => _options;
 
-    /// <summary>How often the warning about forwarding headers nothing consumed is logged again while they keep coming.</summary>
-    public static readonly TimeSpan ForwardingWarningInterval = TimeSpan.FromHours(1);
-
-    private long _forwardedWarnedAt = long.MinValue;
+    private int _forwardedWarned;
+    private int _anonymousRefusalWarned;
 
     /// <summary>
-    /// Whether to warn about forwarding headers nothing consumed: true the first time and then at most once per
-    /// <see cref="ForwardingWarningInterval"/> (a proxy sends them on every request; the log shouldn't fill with them).
+    /// Whether to warn about forwarding headers nothing consumed: true the first time only (a proxy sends them on
+    /// every request; the log shouldn't fill with them, and a visitor can't fill it by sending the header).
     /// </summary>
-    public bool ShouldWarnUnconsumedForwarding()
-    {
-        var now = _clock.GetUtcNow().UtcTicks;
-        var last = Interlocked.Read(ref _forwardedWarnedAt);
-        return (last == long.MinValue || now - last >= ForwardingWarningInterval.Ticks) && Interlocked.CompareExchange(ref _forwardedWarnedAt, now, last) == last;
-    }
+    public bool ShouldWarnUnconsumedForwarding() => Interlocked.Exchange(ref _forwardedWarned, 1) == 0;
+
+    /// <summary>Whether to warn about the first refused anonymous Query API reader: true the first time only.</summary>
+    public bool ShouldWarnAnonymousRefusal() => Interlocked.Exchange(ref _anonymousRefusalWarned, 1) == 0;
 
     /// <summary>
     /// Whether a request from <paramref name="address"/> is limited at all (exempt: loopback, if so configured and the

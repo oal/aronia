@@ -91,20 +91,8 @@ public sealed class SiteOrigins : IUrlSites
         ArgumentNullException.ThrowIfNull(registry);
         _served = registry.ServedSites;
         _indexableByDefault = options.Value.EnvironmentKind == EnvironmentKind.Production;
-        // The keys a site's URL strategy doesn't take first: they say more than the checks of the values under them.
-        foreach (var (siteId, site) in options.Value.Sites)
-        {
-            var served = registry.FindServedSite(siteId)
-                ?? throw new InvalidOperationException($"Aronia:Sites names '{siteId}', which this host doesn't serve. The served sites are: {string.Join(", ", _served.Select(s => s.Id))}.");
-            if (StrategyProblems(served, site, options.Value.EnvironmentKind) is { Count: > 0 } wrong)
-            {
-                throw new InvalidOperationException(string.Join(" ", wrong));
-            }
-        }
-        if (Problems(options.Value.Sites) is { Count: > 0 } problems)
-        {
-            throw new InvalidOperationException(string.Join(" ", problems));
-        }
+        // The configuration is validated before endpoints are mapped (AroniaHostOptionsValidator and
+        // SiteOriginsOptionsValidator), so these checks don't throw here; the messages are collected in the startup report.
         // A site this host renders and that has no origin answers on the CMS's address: its preview is there too (the CMS's
         // configured origin, else wherever the CMS is opened, which a relative route leaves to whoever opens it).
         var renders = rendered is not null && !options.Value.SiteOnly;
@@ -172,7 +160,11 @@ public sealed class SiteOrigins : IUrlSites
         var aliases = new List<string>();
         foreach (var name in aliasNames)
         {
-            var (host, port) = Parse(name)!.Value;
+            if (Parse(name) is not { } alias)
+            {
+                continue;
+            }
+            var (host, port) = alias;
             if (!_entries.Any(e => e.Host == host && e.Port == port))
             {
                 _entries.Add((host, port, site, true, locale));

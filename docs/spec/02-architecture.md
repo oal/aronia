@@ -54,8 +54,17 @@ app.Run();
   [03](03-content-model.md#sites)) from `appsettings.{Environment}.json` or the environment. A restored production
   database therefore never brings production host names into a developer's machine or a staging host (a recurring
   chore in CMSs that keep host names in the database; [ADR 0029](../adr/0029-site-host-names-in-configuration.md)).
-- Configuration lives under the `Aronia` section and is validated at startup. A misconfiguration stops the host
-  with a clear message. It never limps along. Today it holds `Aronia:Environment` (`development`, `test`,
+- Configuration lives under the `Aronia` section and is validated at startup. Before endpoints are mapped the host
+  runs every options validator registered through `IValidateOptions<T>` with `ValidateOnStart()` (hosting, identity,
+  admin, assistant, rate limits, forwarded headers, and a module's own), gathers all the failures into one
+  `AroniaStartupException` listing one failure per line (each with the key and an example), logs the list as one
+  critical message and stops with a non-zero exit code without a stack trace: a misconfiguration never limps along and
+  never stops at just the first setting. The validators are the only place a rule is written; checks that used to throw
+  from constructing the rate limiter, forwarded-headers setup or site origins report failures there too. Outside
+  development, a host logs one warning for what is likely wrong without stopping it: a multi-site host whose sites lack
+  origins ([03](03-content-model.md#sites)) at startup; at the first request, forwarding headers from an address that
+  isn't a known proxy ([09](09-security.md#identity)); and the first refused anonymous Query API reader
+  ([06](06-api.md#rate-limits)). Today it holds `Aronia:Environment` (`development`, `test`,
   `staging` or `production`; defaults from the hosting environment), `Aronia:EnvironmentName` (M10-B: the
   environment's name a database is stamped with, the kind when unset; [11](11-dx-testing.md#environment-sync)),
   `Aronia:Sync` (M10-B: the sources this environment pulls content from; M10-B2: `RequireScrub`, whether its own change

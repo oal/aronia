@@ -29,7 +29,8 @@ public static class AssistantBuilderExtensions
         {
             sp.GetService<IConfiguration>()?.GetSection(AssistantOptions.Section).Bind(options);
             configure?.Invoke(options);
-        });
+        }).ValidateOnStart();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<AssistantOptions>, AssistantOptionsValidator>());
         services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<AssistantOptions>>().Value);
         services.TryAddSingleton<AssistantState>();
         services.TryAddSingleton<IAdminAssistantInfo>(sp => sp.GetRequiredService<AssistantState>());

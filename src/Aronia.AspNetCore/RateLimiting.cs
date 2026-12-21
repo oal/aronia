@@ -56,12 +56,12 @@ public static class RateLimiting
         // applies), because the sender isn't a known proxy (a misconfigured proxy, or a client sending them itself) or the
         // header is Forwarded, which the middleware doesn't read. Such a request is never exempt as loopback (a proxy on
         // the same machine would otherwise switch the limits off for everyone) and counts as the sender's own network:
-        // say so (once an hour at most).
+        // say so once.
         var forwarded = context.Request.Headers.ContainsKey("X-Forwarded-For") || context.Request.Headers.ContainsKey("Forwarded");
         if (forwarded && limiter.ShouldWarnUnconsumedForwarding())
         {
             context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Aronia.RateLimits").LogWarning(
-                "A request from {Address} carries X-Forwarded-For or Forwarded that wasn't applied (the address isn't a known proxy, or the header is Forwarded, which isn't read), so rate limits count it as that address's own network. If it is your reverse proxy, add it to Aronia:ForwardedHeaders:KnownProxies (or KnownNetworks); if not, a client sent the header itself and it was rightly ignored (docs/spec/09-security.md#identity).",
+                "A request from {Address} carries X-Forwarded-For or Forwarded that wasn't applied (the address isn't a known proxy, or the header is Forwarded, which isn't read), so rate limits count it as that address's own network. If it is your reverse proxy, add it to Aronia:ForwardedHeaders:KnownProxies (or KnownNetworks), such as 10.0.0.10 or 10.0.2.0/24; if not, a client sent the header itself and it was rightly ignored (docs/spec/09-security.md#identity).",
                 context.Connection.RemoteIpAddress);
         }
         if (limiter.IsExempt(context.Connection.RemoteIpAddress, forwarded))
@@ -75,6 +75,15 @@ public static class RateLimiting
         WriteHeaders(context.Response, decision);
         if (!decision.Allowed)
         {
+            if (metadata.Policy is RateLimitPolicies.Query or RateLimitPolicies.GraphQL
+                && keys.All(k => k.Kind is RateLimitKind.Network or RateLimitKind.Prefix)
+                && limiter.ShouldWarnAnonymousRefusal())
+            {
+                var address = context.Connection.RemoteIpAddress?.ToString() ?? "an unknown address";
+                context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Aronia.RateLimits").LogWarning(
+                    "The rate limit refused an anonymous Query API request from {Address}. If that is a front end's server-side rendering, let its servers through with Aronia:RateLimits:ExemptNetworks (a CIDR network, such as 10.0.1.0/24) or give the front end a read token (aronia op tokens.create kind=read name=web).",
+                    address);
+            }
             await RefuseAsync(context, metadata.Policy, decision).ConfigureAwait(false);
             return;
         }

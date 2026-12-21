@@ -708,7 +708,10 @@ authenticated, for MCP too):
   keys its API counted it against; past it, the search ranks by full text (below). Only provider calls are counted.
 - **Environments.** On by default in every environment kind but development (`Aronia:RateLimits:Enabled` overrides).
   Behind a proxy, per-network limits need the proxy named in `Aronia:ForwardedHeaders`
-  ([09](09-security.md#identity)), or every client is the proxy's network (one count for everyone, never none).
+  ([09](09-security.md#identity)), or every client is the proxy's network (one count for everyone, never none). When
+  the limiter first refuses an anonymous Query API reader, the host logs one warning naming the address and pointing to
+  `Aronia:RateLimits:ExemptNetworks` (a CIDR network) or a read token for a front end's server-side rendering; it isn't
+  repeated.
 - **Per replica.** Counters live in the process: with N replicas behind a balancer a key gets up to N times its limit.
   That is the trade-off for not writing to Postgres on every read; the per-flow security throttles (recovery,
   invitations, passwords, registrations, device codes) stay in Postgres (`throttle_hits`), counted across replicas,

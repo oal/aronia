@@ -1,3 +1,6 @@
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Aronia.Storage;
 
 namespace Aronia.Assistant;
@@ -138,6 +141,17 @@ public sealed class AssistantOptions
         {
             yield return $"{Section}: set Instructions or InstructionsFile, not both.";
         }
+    }
+}
+
+/// <summary>Checks <c>Aronia:Assistant</c> at startup (docs/spec/02-architecture.md, 08's assistant).</summary>
+internal sealed class AssistantOptionsValidator(IServiceProvider services) : IValidateOptions<AssistantOptions>
+{
+    public ValidateOptionsResult Validate(string? name, AssistantOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var failures = options.Problems(model => services.GetKeyedService<IChatClient>(model) is not null).ToList();
+        return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 }
 

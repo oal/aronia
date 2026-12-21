@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Aronia.AspNetCore;
 
@@ -22,38 +24,67 @@ public sealed class ForwardedHeadersSettings
     public string[] KnownNetworks { get; set; } = [];
 }
 
+internal sealed class ForwardedHeadersSettingsValidator : IValidateOptions<ForwardedHeadersSettings>
+{
+    public ValidateOptionsResult Validate(string? name, ForwardedHeadersSettings options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var failures = new List<string>();
+        foreach (var proxy in options.KnownProxies.Where(p => !string.IsNullOrWhiteSpace(p)))
+        {
+            if (!IPAddress.TryParse(proxy.Trim(), out _))
+            {
+                failures.Add($"{ForwardedHeadersSettings.Section}:KnownProxies has '{proxy}', which isn't an IP address (such as 10.0.0.10).");
+            }
+        }
+        foreach (var network in options.KnownNetworks.Where(n => !string.IsNullOrWhiteSpace(n)))
+        {
+            if (!System.Net.IPNetwork.TryParse(network.Trim(), out _))
+            {
+                failures.Add($"{ForwardedHeadersSettings.Section}:KnownNetworks has '{network}', which isn't a CIDR network (10.0.0.0/24).");
+            }
+        }
+        return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+    }
+}
+
 internal static class ForwardedHeadersSetup
 {
     public static void Add(IServiceCollection services, IConfiguration configuration)
     {
+        services.AddOptions<ForwardedHeadersSettings>()
+            .Bind(configuration.GetSection(ForwardedHeadersSettings.Section))
+            .ValidateOnStart();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<ForwardedHeadersSettings>, ForwardedHeadersSettingsValidator>());
         var settings = new ForwardedHeadersSettings();
         configuration.GetSection(ForwardedHeadersSettings.Section).Bind(settings);
-        var proxies = settings.KnownProxies.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p =>
-            IPAddress.TryParse(p.Trim(), out var address)
-                ? address
-                : throw new InvalidOperationException($"{ForwardedHeadersSettings.Section}:KnownProxies has '{p}', which isn't an IP address.")).ToList();
-        var networks = settings.KnownNetworks.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n =>
-            System.Net.IPNetwork.TryParse(n.Trim(), out var network)
-                ? network
-                : throw new InvalidOperationException($"{ForwardedHeadersSettings.Section}:KnownNetworks has '{n}', which isn't a CIDR network (10.0.0.0/24).")).ToList();
-        if (proxies.Count + networks.Count == 0)
+        if (!settings.KnownProxies.Any(p => !string.IsNullOrWhiteSpace(p)) && !settings.KnownNetworks.Any(n => !string.IsNullOrWhiteSpace(n)))
         {
             return;
         }
-        services.Configure<ForwardedHeadersOptions>(o =>
-        {
-            o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-            o.KnownProxies.Clear();
-            o.KnownIPNetworks.Clear();
-            foreach (var proxy in proxies)
+        services.AddOptions<ForwardedHeadersOptions>()
+            .Configure<IOptions<ForwardedHeadersSettings>>((o, configured) =>
             {
-                o.KnownProxies.Add(proxy);
-            }
-            foreach (var network in networks)
-            {
-                o.KnownIPNetworks.Add(network);
-            }
-        });
+                var value = configured.Value;
+                o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+                o.KnownProxies.Clear();
+                o.KnownIPNetworks.Clear();
+                // Validated by ForwardedHeadersSettingsValidator before the host serves requests.
+                foreach (var proxy in value.KnownProxies.Where(p => !string.IsNullOrWhiteSpace(p)))
+                {
+                    if (IPAddress.TryParse(proxy.Trim(), out var address))
+                    {
+                        o.KnownProxies.Add(address);
+                    }
+                }
+                foreach (var network in value.KnownNetworks.Where(n => !string.IsNullOrWhiteSpace(n)))
+                {
+                    if (System.Net.IPNetwork.TryParse(network.Trim(), out var parsed))
+                    {
+                        o.KnownIPNetworks.Add(parsed);
+                    }
+                }
+            });
         services.AddTransient<IStartupFilter, ForwardedHeadersStartupFilter>();
     }
 

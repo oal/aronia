@@ -70,6 +70,36 @@ public sealed class SiteOriginsTests
     }
 
     [Fact]
+    public async Task The_startup_warning_names_the_missing_origins_once_at_host_start()
+    {
+        var logs = new CapturingLoggerProvider();
+        await using (var host = await AroniaTestHost.StartAsync<Aronia.TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<DocsSite>();
+            cms.Services.AddSingleton<ILoggerProvider>(logs);
+        }, configuration: Production))
+        {
+            var warning = Assert.Single(logs.Entries, e => e.Category.Contains("SiteOriginsWarning", StringComparison.Ordinal));
+            Assert.Equal(LogLevel.Warning, warning.Level);
+            Assert.Contains("Aronia:Sites:main:Origin", warning.Message, StringComparison.Ordinal);
+            Assert.Contains("Aronia:Sites:docs:Origin", warning.Message, StringComparison.Ordinal);
+        }
+        var clean = new CapturingLoggerProvider();
+        await using (await AroniaTestHost.StartAsync<Aronia.TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<DocsSite>();
+            cms.Services.AddSingleton<ILoggerProvider>(clean);
+        }, configuration: new Dictionary<string, string?>(Production)
+        {
+            ["Aronia:Sites:main:Origin"] = "https://www.example.com",
+            ["Aronia:Sites:docs:Origin"] = "https://docs.example.org",
+        }))
+        {
+            Assert.DoesNotContain(clean.Entries, e => e.Category.Contains("SiteOriginsWarning", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
     public async Task A_host_per_locale_site_without_an_origin_is_named_per_locale()
     {
         await using var host = await AroniaTestHost.StartAsync<Aronia.TestModel.TestModel>(
