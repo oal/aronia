@@ -2,45 +2,106 @@ import { createElement, Fragment, type ComponentType, type ReactNode } from "rea
 import { componentEdit, viewFor, type ComponentViewProps, type Edit, type EditableComponent, type EditableEntry, type FieldHolding } from "@aronia-cms/preview";
 import { usePreview } from "./preview.js";
 
-/** One view per component type the field allows: a missing one is a type error, null leaves the type out on purpose. */
-export type ComponentViews<C extends EditableComponent> = { [K in C["type"]]: ComponentType<ComponentViewProps<Extract<C, { type: K }>>> | null };
+/** Extra props a component view may take, besides the `fields`, `componentKey` and `edit` the list supplies itself. */
+export type ComponentViewExtras = { fields?: never; componentKey?: never; edit?: never; [key: string]: unknown };
 
-export interface ComponentListProps<C extends EditableComponent, O extends EditableEntry | Edit> {
+/** One view per component type the field allows: a missing one is a type error, null leaves the type out on purpose. A view may declare the extra props it needs in `P`. */
+export type ComponentViews<C extends EditableComponent, P extends ComponentViewExtras = {}> = {
+  [K in C["type"]]: ComponentType<ComponentViewProps<Extract<C, { type: K }>> & P> | null;
+};
+
+/** Extra props for a list's or item's views: an object, or one per item. */
+export type ComponentViewPropsOption<C, P extends ComponentViewExtras> = P | ((item: C) => P);
+
+export interface ComponentListProps<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras = {}> {
   /** The field's value. */
   items: readonly C[] | null | undefined;
   /** What the field is in: the entry, or the `edit` the component around it got. */
   of: O;
   /** The field (`"sections"`), so the components' fields can be edited on the page. */
   field: FieldHolding<O, readonly EditableComponent[]>;
-  components: ComponentViews<C>;
+  components: ComponentViews<C, NoInfer<P>>;
+  /** Extra props for each view, spread after its own: an object, or a function of the item. Not `fields`, `componentKey` or `edit`. */
+  props?: ComponentViewPropsOption<C, P>;
+  /** Wraps each rendered view (an `<li>`, a `<div>`): gets the view and the item it came from. */
+  children?: (view: ReactNode, item: C) => ReactNode;
 }
 
 /**
  * The components of a component field, each rendered by its view (docs/spec/07-frontend.md#component-views):
  * `<ComponentList items={entry.fields.sections} of={entry} field="sections" components={{ hero: Hero, quote: Quote }} />`.
+ * `props` adds props to each view (an object, or a function of the item) and `children` wraps each rendered view.
  */
-export function ComponentList<C extends EditableComponent, O extends EditableEntry | Edit>({ items, of, field, components }: ComponentListProps<C, O>): ReactNode {
+export function ComponentList<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras = {}>(props: ComponentListProps<C, O, P> & { props?: P }): ReactNode;
+export function ComponentList<C extends EditableComponent, O extends EditableEntry | Edit, Fn extends (item: C) => ComponentViewExtras>(
+  props: Omit<ComponentListProps<C, O, ReturnType<Fn>>, "components" | "props"> & { props: Fn; components: ComponentViews<C, ReturnType<Fn>> },
+): ReactNode;
+export function ComponentList<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras = {}>({
+  items,
+  of,
+  field,
+  components,
+  props,
+  children,
+}: {
+  items: readonly C[] | null | undefined;
+  of: O;
+  field: FieldHolding<O, readonly EditableComponent[]>;
+  components: object;
+  props?: P | ((item: C) => P);
+  children?: (view: ReactNode, item: C) => ReactNode;
+}): ReactNode {
   const active = usePreview() !== null;
-  return createElement(Fragment, null, ...(items ?? []).map((item) => view(item, components, componentEdit(of, field, item.key, item.sys, active))));
+  return createElement(
+    Fragment,
+    null,
+    ...(items ?? []).map((item) => {
+      const rendered = view(item, components, componentEdit(of, field, item.key, item.sys, active), extraProps(props, item));
+      if (rendered === null || !children) return rendered;
+      return createElement(Fragment, { key: item.key }, children(rendered, item));
+    }),
+  );
 }
 
-export interface ComponentItemProps<C extends EditableComponent, O extends EditableEntry | Edit> {
+export interface ComponentItemProps<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras = {}> {
   /** The field's value. Nothing renders when there is none. */
   value: C | null | undefined;
   /** What the field is in: the entry, or the `edit` the component around it got. */
   of: O;
   /** The field (`"factBox"`), so the component's fields can be edited on the page. */
   field: FieldHolding<O, EditableComponent>;
-  components: ComponentViews<C>;
+  components: ComponentViews<C, NoInfer<P>>;
+  /** Extra props for the view, spread after its own: an object, or a function of the component. Not `fields`, `componentKey` or `edit`. */
+  props?: ComponentViewPropsOption<C, P>;
 }
 
 /** The component of a field that holds one, rendered by its view: `<ComponentItem value={entry.fields.factBox} of={entry} field="factBox" components={{ factBox: FactBox }} />`. */
-export function ComponentItem<C extends EditableComponent, O extends EditableEntry | Edit>({ value, of, field, components }: ComponentItemProps<C, O>): ReactNode {
+export function ComponentItem<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras = {}>(props: ComponentItemProps<C, O, P> & { props?: P }): ReactNode;
+export function ComponentItem<C extends EditableComponent, O extends EditableEntry | Edit, Fn extends (item: C) => ComponentViewExtras>(
+  props: Omit<ComponentItemProps<C, O, ReturnType<Fn>>, "components" | "props"> & { props: Fn; components: ComponentViews<C, ReturnType<Fn>> },
+): ReactNode;
+export function ComponentItem<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras = {}>({
+  value,
+  of,
+  field,
+  components,
+  props,
+}: {
+  value: C | null | undefined;
+  of: O;
+  field: FieldHolding<O, EditableComponent>;
+  components: object;
+  props?: P | ((item: C) => P);
+}): ReactNode {
   const active = usePreview() !== null;
-  return value ? view(value, components, componentEdit(of, field, null, value.sys, active)) : null;
+  return value ? view(value, components, componentEdit(of, field, null, value.sys, active), extraProps(props, value)) : null;
 }
 
-function view(item: EditableComponent, components: object, edit: Edit): ReactNode {
+function extraProps<C extends EditableComponent, P extends ComponentViewExtras>(props: ComponentViewPropsOption<C, P> | undefined, item: C): P | undefined {
+  return typeof props === "function" ? (props as (item: C) => P)(item) : props;
+}
+
+function view(item: EditableComponent, components: object, edit: Edit, extra: object | undefined): ReactNode {
   const View = viewFor(components as Record<string, ComponentType<ComponentViewProps<EditableComponent>> | null>, item.type);
-  return View ? createElement(View, { key: item.key, fields: item.fields, componentKey: item.key, edit }) : null;
+  return View ? createElement(View, { key: item.key, fields: item.fields, componentKey: item.key, edit, ...extra }) : null;
 }

@@ -20,7 +20,8 @@ export const Route = createFileRoute("/$")({
     // An older page of a list (components/PostPages.tsx) is no copy of the first: its canonical URL has its cursor.
     const after = beside.posts.first ? undefined : match.search.after;
     const canonical = after && `?after=${encodeURIComponent(after)}`;
-    return seoHead(page, { ...pageHead<Schema>(templates, page), site, siteName, canonical, noIndex: preview !== null });
+    const own = pageHead<Schema>(templates, page);
+    return seoHead(page, { ...own, site, siteName, canonical, noIndex: preview !== null || own.noIndex === true });
   },
   component: CatchAll,
 });

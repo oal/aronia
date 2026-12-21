@@ -17,15 +17,18 @@ export interface ImageProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, "s
   alt?: string;
   /** Load eagerly with high priority (the largest image above the fold). */
   priority?: boolean;
+  /** Class name for the `<picture>` around the sources and `<img>`; not applied when the file renders as a plain `<img>` (an SVG). */
+  pictureClassName?: string;
 }
 
 /**
  * An image from an asset stub (docs/spec/07-frontend.md#images): a `<picture>` with a WebP source and a JPEG fallback,
  * width-bucketed `srcset`s within the unsigned transform policy (never larger than the file), the intrinsic size so
  * nothing shifts, the focal point as `object-position`, lazy loading, and `alt` from the asset. Nothing is signed
- * here: presets and width buckets need no signature. SVG and other files render as a plain `<img>` of the file.
+ * here: presets and width buckets need no signature. SVG and other files render as a plain `<img>` of the file, which has
+ * no `<picture>` element for `pictureClassName` to style (`className` goes on the `<img>` either way).
  */
-export function Image({ asset, sizes, preset, widths, formats, alt, priority, style, loading, ...rest }: ImageProps): ReactNode {
+export function Image({ asset, sizes, preset, widths, formats, alt, priority, pictureClassName, style, loading, ...rest }: ImageProps): ReactNode {
   const picture = pictureOf(asset, {
     ...(sizes !== undefined ? { sizes } : {}),
     ...(preset ? { preset } : {}),
@@ -52,7 +55,7 @@ export function Image({ asset, sizes, preset, widths, formats, alt, priority, st
     return <img {...common} src={img.src} />;
   }
   return (
-    <picture>
+    <picture className={pictureClassName}>
       {picture.sources.map((source) => (
         <source key={source.type} type={source.type} srcSet={source.srcset} sizes={source.sizes} />
       ))}

@@ -1,7 +1,7 @@
 export { RichText } from "./RichText.js";
 export type { RichTextComponentProps, RichTextComponents, RichTextMarks, RichTextNodes, RichTextProps } from "./RichText.js";
 export { ComponentItem, ComponentList } from "./components.js";
-export type { ComponentItemProps, ComponentListProps, ComponentViews } from "./components.js";
+export type { ComponentItemProps, ComponentListProps, ComponentViewExtras, ComponentViewPropsOption, ComponentViews } from "./components.js";
 export { Image } from "./Image.js";
 export type { ImageProps } from "./Image.js";
 export { PreviewBridge, PreviewProvider, useEditable, usePreview } from "./preview.js";

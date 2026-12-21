@@ -2,7 +2,7 @@
 // An image from an asset stub (docs/spec/07-frontend.md#images): a <picture> with AVIF and WebP sources and a JPEG
 // fallback (a preset's own formats when it has fewer), width-bucketed srcsets within the unsigned transform policy, the
 // intrinsic size, the focal point as object-position, lazy loading and alt from the asset. SVG and other files render as
-// a plain <img>. Nothing is signed here.
+// a plain <img>, which has no <picture> element for pictureClass to style (class goes on the <img> either way). Nothing is signed here.
 import { pictureOf, type AssetStub, type ImageFormat, type NamedPreset } from "@aronia-cms/client";
 import { stegaClean } from "@aronia-cms/preview";
 
@@ -16,18 +16,20 @@ interface Props {
   priority?: boolean;
   loading?: "lazy" | "eager";
   class?: string;
+  /** Class name for the <picture> around the sources and <img>; not applied when the file renders as a plain <img> (an SVG). */
+  pictureClass?: string;
   /** Visual editing: `{...editable(entry, "hero")}` puts the field's address on the image. */
   "data-aronia"?: string;
 }
 
-const { asset, class: className, "data-aronia": aronia, ...options } = Astro.props;
+const { asset, class: className, pictureClass, "data-aronia": aronia, ...options } = Astro.props;
 const picture = pictureOf(asset, options);
 // Alternative text without stega marks (docs/spec/07-frontend.md#stega).
 const img = picture ? { ...picture.img, alt: stegaClean(picture.img.alt) } : undefined;
 const style = img?.objectPosition ? `object-position:${img.objectPosition}` : undefined;
 ---
 {picture && img && (picture.transformable
-  ? <picture>
+  ? <picture class={pictureClass}>
       {picture.sources.map((source) => <source type={source.type} srcset={source.srcset} sizes={source.sizes} />)}
       <img class={className} data-aronia={aronia} alt={img.alt} width={img.width} height={img.height} loading={img.loading} decoding={img.decoding} fetchpriority={img.fetchpriority} style={style} src={img.src} srcset={img.srcset} sizes={img.sizes} />
     </picture>

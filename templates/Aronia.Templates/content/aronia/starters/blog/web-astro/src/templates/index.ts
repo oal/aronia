@@ -1,6 +1,7 @@
 import { defineTemplates } from "@aronia-cms/astro";
+import { shareImageOf } from "@aronia-cms/client";
 import type { Schema } from "../aronia.gen";
-import type { pageSelect } from "../blog";
+import { presets, type pageSelect } from "../blog";
 import CategoryTemplate from "./CategoryTemplate.astro";
 import FrontPageTemplate from "./FrontPageTemplate.astro";
 import PageTemplate from "./PageTemplate.astro";
@@ -19,7 +20,7 @@ export const templates = defineTemplates<Schema, typeof pageSelect>()({
   page: { component: PageTemplate, head: ({ fields }) => ({ description: fields.summary }) },
   post: {
     component: PostTemplate,
-    head: ({ fields }) => ({ description: fields.summary }),
+    head: ({ fields }) => ({ description: fields.summary, image: shareImageOf(fields.hero, presets.photo) }),
     jsonLd: ({ fields, sys }, { absolute }) => ({
       "@type": "BlogPosting",
       headline: fields.heading,

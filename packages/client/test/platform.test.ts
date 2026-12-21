@@ -8,6 +8,8 @@ import {
   imageSrcSet,
   imageUrl,
   presetOf,
+  presetsOf,
+  shareImageOf,
   signWebhook,
   verifyWebhook,
   WebhookVerificationError,
@@ -75,6 +77,41 @@ describe("image URLs", () => {
     expect(imageSize(hero, content)).toEqual({ width: 1076, height: 717 });
     // @ts-expect-error an unknown preset is a compile error
     expect(() => presetOf(schema, "wide")).toThrow(TypeError);
+  });
+
+  it("lists every preset by name, typed, with an unknown name a compile error", () => {
+    const schema = {
+      presets: {
+        content: { width: 1076, height: null, fit: "cover", formats: ["webp", "jpeg"] },
+        card: { width: 640, height: 360, fit: "cover", formats: ["webp", "jpeg"] },
+      },
+    } as const;
+    const presets = presetsOf(schema);
+    expect(presets).toEqual({
+      content: { name: "content", width: 1076, height: null, fit: "cover", formats: ["webp", "jpeg"] },
+      card: { name: "card", width: 640, height: 360, fit: "cover", formats: ["webp", "jpeg"] },
+    });
+    expectTypeOf(presets.content).toEqualTypeOf<NamedPreset<"content">>();
+    expectTypeOf(presets.card).toEqualTypeOf<NamedPreset<"card">>();
+    // @ts-expect-error an unknown preset is a compile error
+    void presets.wide;
+  });
+
+  it("makes a share image in JPEG or PNG with its alt text and size, from an asset and an optional preset", () => {
+    expect(shareImageOf(hero)).toEqual({ url: `${hero.url}&fmt=jpeg`, alt: "A lake at dawn", width: 1200, height: 800 });
+    expect(shareImageOf(hero, { name: "card", width: 640, height: 360, fit: "cover", formats: ["webp", "jpeg"] })).toEqual({
+      url: `${hero.url}&preset=card&fmt=jpeg`,
+      alt: "A lake at dawn",
+      width: 640,
+      height: 360,
+    });
+    // A preset that lists PNG gives PNG; one that gives neither JPEG nor PNG gives none.
+    expect(shareImageOf(hero, { name: "lossless", width: 640, height: 360, formats: ["png"] })?.url).toBe(`${hero.url}&preset=lossless&fmt=png`);
+    expect(shareImageOf(hero, { name: "web", width: 640, height: 360, formats: ["webp"] })).toBeNull();
+    // An SVG (or anything the host doesn't transform) gives none, as does an asset without a file.
+    expect(shareImageOf({ ...hero, mediaType: "image/svg+xml" })).toBeNull();
+    expect(shareImageOf({ ...hero, url: null })).toBeNull();
+    expect(shareImageOf(null)).toBeNull();
   });
 });
 

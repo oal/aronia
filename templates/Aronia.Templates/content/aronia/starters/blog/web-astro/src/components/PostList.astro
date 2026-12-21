@@ -3,7 +3,7 @@
 // elsewhere: a draft shown in preview may lack what a published post must have.
 import { editableFor } from "@aronia-cms/astro";
 import Image from "@aronia-cms/astro/Image.astro";
-import { photo, type PostCard } from "../blog";
+import { presets, type PostCard } from "../blog";
 import PostDate from "./PostDate.astro";
 
 interface Props {
@@ -26,7 +26,7 @@ const leadSizes = "(min-width: 72rem) 41rem, (min-width: 40rem) 60vw, 100vw";
         {hero === null
           ? <p class="no-image" {...editable(post, "summary")}>{summary}</p>
           /* Decorative here: the heading beside it is the link, and says what the post is. */
-          : <Image asset={hero} preset={photo} sizes={isLead ? leadSizes : sizes} alt="" priority={isLead} />}
+          : <Image asset={hero} preset={presets.photo} sizes={isLead ? leadSizes : sizes} alt="" priority={isLead} />}
         <div>
           <p class="meta"><a href={category?.sys.url}>{category?.sys.title}</a> · <PostDate value={publishedOn} /></p>
           <h2 {...editable(post, "heading")}><a href={post.sys.url}>{heading}</a></h2>

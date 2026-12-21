@@ -1,0 +1,12 @@
+---
+// A page whose head has its own share image, rendered by SeoHead.astro.
+import SeoHead from "../../../../components/SeoHead.astro";
+---
+<html lang="en">
+  <head>
+    <SeoHead head={{ title: "Share", description: null, noIndex: false, canonical: null, alternates: [], image: { url: "https://www.example.com/share.jpg", alt: "A lake", width: 800, height: 600 } }} />
+  </head>
+  <body>
+    <p>Share</p>
+  </body>
+</html>

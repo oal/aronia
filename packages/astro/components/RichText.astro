@@ -5,7 +5,7 @@
 // it would have had). Internal links render by their resolved URL, unsafe links as their text.
 import type { ComponentLike, LinkOrigins, RichText } from "@aronia-cms/richtext";
 import type { Edit, EditableEntry } from "@aronia-cms/preview";
-import { componentView, isPreview } from "../dist/components.js";
+import { isPreview, viewOf } from "../dist/components.js";
 import { richTextSegments } from "../dist/richtext.js";
 
 interface Props {
@@ -40,7 +40,7 @@ const parts = richTextSegments(value, overridden, links).map((segment) =>
     : segment.kind === "node"
       ? { Override: nodes[segment.node.type] as NodeRenderer, node: segment.node, html: segment.html }
       : components
-        ? { ...componentView(components, { ...segment.node.attrs, type: segment.node.attrs.componentType }, of, field, segment.node.attrs.key, isPreview(Astro.locals)), node: segment.node }
+        ? { ...viewOf(components, { ...segment.node.attrs, type: segment.node.attrs.componentType }, of, field, segment.node.attrs.key, isPreview(Astro.locals)), node: segment.node }
         : {},
 );
 const Wrapper = className === undefined ? Fragment : "div";

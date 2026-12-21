@@ -103,6 +103,67 @@ describe("ComponentList", () => {
     // @ts-expect-error a view of another component
     void (<ComponentList items={article.fields.sections} of={article} field="sections" components={{ ...views, quote: HeroView }} />);
   });
+
+  it("passes extra props to each view, as an object or as a function of the item, after its own, and still addresses its fields", () => {
+    const ToneHeroView = ({ fields, edit, tone }: ComponentViewProps<Hero> & { tone: string }) => (
+      <section data-tone={tone}>
+        <h2 {...edit("headline")}>{fields.headline}</h2>
+      </section>
+    );
+    const ToneQuoteView = ({ fields, componentKey, edit, tone }: ComponentViewProps<Quote> & { tone: string }) => (
+      <q data-tone={tone} id={componentKey} {...edit("text")}>
+        {fields.text}
+      </q>
+    );
+    const toneViews = { hero: ToneHeroView, quote: ToneQuoteView, columns: ColumnsView };
+    expect(preview(<ComponentList items={article.fields.sections} of={article} field="sections" components={toneViews} props={{ tone: "warm" }} />)).toBe(
+      '<section data-tone="warm"><h2 data-aronia="a1:en:sections[k:h].headline">Hi</h2></section>' +
+        '<q data-tone="warm" id="q" data-aronia="shared:nb:text">So</q>' +
+        '<q id="in" data-aronia="a1:en:sections[k:c].items[k:in].text">So</q>',
+    );
+    expect(preview(<ComponentList items={article.fields.sections} of={article} field="sections" components={toneViews} props={(item) => ({ tone: item.type })} />)).toBe(
+      '<section data-tone="hero"><h2 data-aronia="a1:en:sections[k:h].headline">Hi</h2></section>' +
+        '<q data-tone="quote" id="q" data-aronia="shared:nb:text">So</q>' +
+        '<q id="in" data-aronia="a1:en:sections[k:c].items[k:in].text">So</q>',
+    );
+    // A view that needs extra props is a type error without them.
+    // @ts-expect-error tone is required
+    void (<ComponentList items={article.fields.sections} of={article} field="sections" components={toneViews} />);
+    const OtherHeroView = ({ fields, other }: ComponentViewProps<Hero> & { other: number }) => <i>{fields.headline + other}</i>;
+    // @ts-expect-error a view that needs another prop than the list's props supplies
+    void (<ComponentList items={article.fields.sections} of={article} field="sections" components={{ ...toneViews, hero: OtherHeroView }} props={(item) => ({ tone: item.type })} />);
+    // @ts-expect-error the list's own props may not be replaced
+    void (<ComponentList items={article.fields.sections} of={article} field="sections" components={views} props={{ fields: {} }} />);
+    // @ts-expect-error the list's own props may not be replaced
+    void (<ComponentList items={article.fields.sections} of={article} field="sections" components={views} props={{ componentKey: "x" }} />);
+    // @ts-expect-error the list's own props may not be replaced
+    void (<ComponentList items={article.fields.sections} of={article} field="sections" components={views} props={{ edit: () => ({}) }} />);
+  });
+
+  it("wraps each rendered view through children, with the item it came from", () => {
+    const wrapped = preview(
+      <ComponentList items={article.fields.sections} of={article} field="sections" components={views}>
+        {(view, item) => (
+          <li data-item={item.key} data-type={item.type}>
+            {view}
+          </li>
+        )}
+      </ComponentList>,
+    );
+    expect(wrapped).toBe(
+      '<li data-item="h" data-type="hero"><section><h2>Hi</h2><i data-aronia="a1:en:sections[k:h].image"></i></section></li>' +
+        '<li data-item="q" data-type="quote"><q id="q" data-aronia="shared:nb:text">So</q></li>' +
+        '<li data-item="c" data-type="columns"><q id="in" data-aronia="a1:en:sections[k:c].items[k:in].text">So</q></li>',
+    );
+    // A component without a view is left out, not wrapped.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(preview(<ComponentList items={[hero("h")]} of={article} field="sections" components={{ hero: null }}>{(view, item) => <li data-item={item.key}>{view}</li>}</ComponentList>)).toBe("");
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
 
 describe("ComponentItem", () => {
@@ -110,6 +171,22 @@ describe("ComponentItem", () => {
     const item = (value: Quote | null) => <ComponentItem value={value} of={article} field="box" components={{ quote: QuoteView }} />;
     expect(preview(item(article.fields.box))).toBe('<q id="b" data-aronia="a1:en:box.text">So</q>');
     expect(preview(item(null))).toBe("");
+  });
+
+  it("passes extra props, as an object or as a function of the component, after its own", () => {
+    const ToneQuoteView = ({ fields, componentKey, edit, tone }: ComponentViewProps<Quote> & { tone?: string }) => (
+      <q data-tone={tone} id={componentKey} {...edit("text")}>
+        {fields.text}
+      </q>
+    );
+    expect(preview(<ComponentItem value={article.fields.box} of={article} field="box" components={{ quote: ToneQuoteView }} props={{ tone: "warm" }} />)).toBe(
+      '<q data-tone="warm" id="b" data-aronia="a1:en:box.text">So</q>',
+    );
+    expect(preview(<ComponentItem value={article.fields.box} of={article} field="box" components={{ quote: ToneQuoteView }} props={(item) => ({ tone: item.type })} />)).toBe(
+      '<q data-tone="quote" id="b" data-aronia="a1:en:box.text">So</q>',
+    );
+    // @ts-expect-error the item's own props may not be replaced
+    void (<ComponentItem value={article.fields.box} of={article} field="box" components={{ quote: QuoteView }} props={{ edit: () => ({}) }} />);
   });
 });
 

@@ -3,20 +3,30 @@
 import ComponentItem from "../../../components/ComponentItem.astro";
 import ComponentList from "../../../components/ComponentList.astro";
 import RichText from "../../../components/RichText.astro";
-import type { TemplateProps } from "../../../dist/index.js";
+import { viewOf, type TemplateProps } from "../../../dist/index.js";
 import HeroView from "./Hero.astro";
 import type { Schema } from "./model";
 import QuoteView from "./Quote.astro";
+import ToneHero from "./ToneHero.astro";
+import ToneQuote from "./ToneQuote.astro";
 
 type Props = TemplateProps<Schema, "article">;
 
 const { entry } = Astro.props;
 const { sections, box, body } = entry.fields;
+const preview = (Astro.locals as { aronia?: { preview?: unknown } }).aronia?.preview ?? null;
+// A view and its props for an app that writes the loop itself.
+const first = sections[0];
+const loop = first ? [viewOf({ hero: HeroView, quote: QuoteView }, first, entry, "sections", first.key, preview !== null)] : [];
 ---
 <main>
   <ComponentList items={sections} of={entry} field="sections" components={{ hero: HeroView, quote: QuoteView }} />
   <ComponentItem value={box} of={entry} field="box" components={{ quote: QuoteView }} />
   <ComponentItem value={null as typeof box} of={entry} field="box" components={{ quote: QuoteView }} />
+  <ComponentList items={sections} of={entry} field="sections" components={{ hero: ToneHero, quote: ToneQuote }} props={{ tone: "object" }} />
+  <ComponentList items={sections} of={entry} field="sections" components={{ hero: ToneHero, quote: ToneQuote }} props={(item) => ({ tone: `fn-${item.type}` })} />
+  <ComponentItem value={box} of={entry} field="box" components={{ quote: ToneQuote }} props={{ tone: "item" }} />
+  <div class="loop">{loop.map(({ Component, props }) => Component && <Component {...props} />)}</div>
   <RichText value={body} of={entry} field="body" components={{ quote: QuoteView }} />
   <RichText value={body} components={{ quote: QuoteView }} />
 </main>
