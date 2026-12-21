@@ -28,6 +28,22 @@ internal sealed class PostgresEventLog(NpgsqlDataSource dataSource, NpgsqlDataSo
         LIMIT $3
         """;
 
+    // The last event every reader can see now: a transaction still in flight sorts after it, so its events are read once
+    // it commits. Shared with EnsureConsumerAsync, which starts a consumer here.
+    internal const string EndCursor = """
+        SELECT coalesce(l.tx_id, '0') AS tx_id, coalesce(l.position, 0) AS position
+        FROM (SELECT 1) one LEFT JOIN LATERAL (
+            SELECT tx_id, position FROM events WHERE tx_id < pg_snapshot_xmin(pg_current_snapshot()) ORDER BY tx_id DESC, position DESC LIMIT 1) l ON true
+        """;
+
+    public async ValueTask<EventCursor> GetEndAsync(CancellationToken ct)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand($"SELECT tx_id, position FROM ({EndCursor}) e", connection);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? new EventCursor(reader.GetFieldValue<ulong>(0), reader.GetInt64(1)) : EventCursor.Start;
+    }
+
     public async ValueTask<IReadOnlyList<LoggedEvent>> ReadAsync(EventCursor after, int limit, CancellationToken ct)
     {
         await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);

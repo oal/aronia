@@ -158,10 +158,15 @@ function wrap(mark: Mark, inner: string): string {
  * is in another locale than the page's goes to that locale's origin (a host per locale).
  */
 export function linkHref(mark: Extract<Mark, { type: "link" }>, links?: LinkOrigins): string | null {
-  const href = mark.attrs.kind === "internal" ? mark.attrs.ref.sys.url : mark.attrs.href;
+  const href =
+    mark.attrs.kind === "internal"
+      ? mark.attrs.url !== undefined
+        ? mark.attrs.url
+        : (mark.attrs.ref.sys?.url ?? null)
+      : mark.attrs.href;
   if (href === null || !isSafeHref(href)) return null;
   if (mark.attrs.kind !== "internal" || links === undefined || !href.startsWith("/")) return href;
-  const locale = mark.attrs.ref.sys.locale;
+  const locale = mark.attrs.ref.sys?.locale;
   const origin = locale !== null && locale !== undefined && locale !== links.locale ? links.origins[locale] : undefined;
   return origin === undefined || origin === links.origins[links.locale] ? href : origin.replace(/\/+$/, "") + href;
 }

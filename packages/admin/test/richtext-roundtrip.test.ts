@@ -262,6 +262,30 @@ describe("pasted HTML", () => {
     const mark = (textNode["marks"] as JsonObject[])[0]!;
     expect(mark["attrs"]).toEqual({ kind: "internal", ref: { id: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77", type: "article" } });
   });
+
+  it("keeps an internal link's anchor and query through copy and paste", () => {
+    const doc = load('<p><a data-aronia-ref="0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77" data-aronia-type="article" data-aronia-anchor="install" data-aronia-query="tab=news">x</a></p>');
+    const textNode = (first(doc)["content"] as JsonObject[])[0]!;
+    const mark = (textNode["marks"] as JsonObject[])[0]!;
+    expect(mark["attrs"]).toEqual({ kind: "internal", ref: { id: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77", type: "article" }, anchor: "install", query: "tab=news" });
+  });
+
+  it("loads a read link's resolved url and writes the stored format without it", () => {
+    const id = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
+    const link = (url?: string) => ({
+      type: "link",
+      attrs: {
+        kind: "internal",
+        ref: { id, type: "article", sys: { title: "T", url: "/x" } },
+        anchor: "install",
+        query: "tab=news",
+        ...(url === undefined ? {} : { url }),
+      },
+    });
+    const read: JsonObject = { type: "doc", attrs: { schemaVersion: 1 }, content: [{ type: "paragraph", content: [{ type: "text", text: "x", marks: [link("/x?tab=news#install")] }] }] };
+    const stored: JsonObject = { type: "doc", attrs: { schemaVersion: 1 }, content: [{ type: "paragraph", content: [{ type: "text", text: "x", marks: [link()] }] }] };
+    expect(canonical(fromEditorNode(toEditorNode(schema, read)))).toBe(canonical(stored));
+  });
 });
 
 describe("what isn't saved, as text", () => {

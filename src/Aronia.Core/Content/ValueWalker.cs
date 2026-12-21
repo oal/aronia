@@ -231,10 +231,16 @@ public static class ValueWalker
     /// path strings and no nested iterators, for callers that only collect or rewrite the references (a document can be
     /// thousands of nodes, and is read on every page). <see cref="RichTextLinks"/> gives their pointers.
     /// </summary>
-    public static List<JsonObject> RichTextLinkRefs(JsonObject doc)
+    public static List<JsonObject> RichTextLinkRefs(JsonObject doc) => [.. RichTextLinkMarks(doc).Select(m => m.Ref)];
+
+    /// <summary>
+    /// Every internal rich-text link's attrs and its <c>ref</c> in a rich-text document, in no particular order and without
+    /// where it is: one list, no path strings and no nested iterators, for callers that rewrite the link's address.
+    /// </summary>
+    public static List<(JsonObject Attrs, JsonObject Ref)> RichTextLinkMarks(JsonObject doc)
     {
         ArgumentNullException.ThrowIfNull(doc);
-        var found = new List<JsonObject>();
+        var found = new List<(JsonObject Attrs, JsonObject Ref)>();
         var stack = new Stack<JsonArray>();
         if (doc["content"] is JsonArray top)
         {
@@ -255,7 +261,7 @@ public static class ValueWalker
                         if (mark is JsonObject m && (string?)m["type"] == "link" &&
                             m["attrs"] is JsonObject attrs && (string?)attrs["kind"] == "internal" && attrs["ref"] is JsonObject reference)
                         {
-                            found.Add(reference);
+                            found.Add((attrs, reference));
                         }
                     }
                 }

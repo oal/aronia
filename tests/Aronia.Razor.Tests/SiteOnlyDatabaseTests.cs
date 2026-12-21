@@ -124,6 +124,13 @@ public sealed class SiteOnlyDatabaseTests
         const string entries = "/__aronia/api/query/v1/entries?site=main&locale=en&type=story&limit=1";
         var first = (await OkAsync(app, entries)).Json;
         Assert.NotEqual((string?)first["items"]![0]!["id"], (string?)(await OkAsync(app, entries + "&cursor=" + first["next"])).Json["items"]![0]!["id"]);
+        var latest = (await OkAsync(app, "/__aronia/api/query/v1/feed?site=main&since=latest")).Json;
+        Assert.Empty(latest["items"]!.AsArray());
+        Assert.False((bool)latest["more"]!);
+        var next = (string)latest["next"]!;
+        var after = (await OkAsync(app, "/__aronia/api/query/v1/feed?site=main&since=" + Uri.EscapeDataString(next))).Json;
+        Assert.Empty(after["items"]!.AsArray());
+        Assert.False((bool)after["more"]!);
         Assert.Contains("/en/jam", (await OkAsync(app, "/sitemap.xml")).Text, StringComparison.Ordinal);
         Assert.Contains(Id("jam").ToString(), (await OkAsync(app, "/__aronia/api/query/v1/search?site=main&locale=en&q=jam")).Text, StringComparison.Ordinal);
 

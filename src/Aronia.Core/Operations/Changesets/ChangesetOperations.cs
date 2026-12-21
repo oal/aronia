@@ -478,8 +478,25 @@ public sealed record ChangesetEntryDiff(Guid Entry, string Type, string? Title, 
 /// </summary>
 public sealed record ChangesetPartDiff(string? Locale, IReadOnlyList<FieldChange> Changes, JsonArray Conflicts);
 
-/// <summary>The result of validating a changeset: valid, or the problem publishing would raise.</summary>
-public sealed record ChangesetValidation(bool Valid, Problem? Problem, string ContentHash);
+/// <summary>
+/// The result of validating a changeset: valid, or every problem publishing would raise. <see cref="Problem"/> is the
+/// first of <see cref="Problems"/>; <see cref="Problems"/> stops at 100 while <see cref="ProblemCount"/> is the full count.
+/// Validation runs in phases (entries, routes, scheduled changesets) and stops after a phase that found problems.
+/// Entries and routes collect all their problems, except that a route that can't be planned at all and the move
+/// checks stop at the first; scheduled changesets report the first scheduled changeset the change breaks, as publishing
+/// does.
+/// </summary>
+public sealed record ChangesetValidation(bool Valid, Problem? Problem, string ContentHash)
+{
+    /// <summary>Every problem found, in the order the validation found them (at most 100; empty when valid).</summary>
+    public IReadOnlyList<ChangesetProblem> Problems { get; init; } = [];
+
+    /// <summary>How many problems there are in all, even when <see cref="Problems"/> stops at 100.</summary>
+    public int ProblemCount { get; init; }
+}
+
+/// <summary>One problem a changeset's validation found, and the entry it belongs to when it names one.</summary>
+public sealed record ChangesetProblem(Guid? Entry, Problem Problem);
 
 /// <summary>What a changeset publish wrote.</summary>
 public sealed record ChangesetPublishResult

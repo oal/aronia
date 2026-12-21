@@ -226,7 +226,11 @@ internal static class DiffText
             case JsonObject reference when Reference(reference) is { } id:
                 return Name(id, (string?)reference["type"], names);
             case JsonObject link when (string?)link["kind"] == "internal" && link["ref"] is JsonObject target && Reference(target) is { } id:
-                return $"link to {Name(id, (string?)target["type"], names)}";
+            {
+                var query = (string?)link["query"] is { Length: > 0 } q ? "?" + q : "";
+                var anchor = (string?)link["anchor"] is { Length: > 0 } a ? "#" + a : "";
+                return $"link to {Name(id, (string?)target["type"], names)}{query}{anchor}";
+            }
             case JsonObject link when (string?)link["kind"] == "external" && (string?)link["href"] is { } href:
                 return $"link to {Cut(href)}";
             case JsonObject blob when (string?)blob["sha256"] is not null && (string?)blob["name"] is { } name:

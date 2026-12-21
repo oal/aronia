@@ -260,14 +260,25 @@ public static class MarkdownWriter
         {
             // The reference as read ({ id, type, sys }) or as written ({ id }, or the id alone).
             var reference = attrs["ref"];
+            var query = attrs["query"] is JsonValue q && q.GetValueKind() == JsonValueKind.String && q.GetValue<string>() is { Length: > 0 } qText ? qText : null;
+            var anchor = attrs["anchor"] is JsonValue a && a.GetValueKind() == JsonValueKind.String && a.GetValue<string>() is { Length: > 0 } aText ? aText : null;
             if (options.InternalLinksAsRefs)
             {
                 var id = reference is JsonObject r ? (string?)r["id"] : reference is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null;
-                return id is null ? null
-                    : options.KeyOf?.Invoke(id) is { } key && Markdown.IsLinkableKey(key) ? Markdown.KeyLinkPrefix + key
-                    : Markdown.InternalLinkScheme + id;
+                if (id is null)
+                {
+                    return null;
+                }
+                // A query has no key-link form (a plan key may hold '?'), so it stays an id link.
+                if (query is null && options.KeyOf?.Invoke(id) is { } key && Markdown.IsLinkableKey(key))
+                {
+                    return Markdown.KeyLinkPrefix + key + (anchor is not null ? "#" + anchor : "");
+                }
+                return Markdown.InternalLinkScheme + id + (query is not null ? "?" + query : "") + (anchor is not null ? "#" + anchor : "");
             }
-            var url = reference is JsonObject read && read["sys"] is JsonObject sys ? (string?)sys["url"] : null;
+            var url = attrs is JsonObject linkAttrs && linkAttrs.TryGetPropertyValue("url", out var urlNode)
+                ? urlNode is JsonValue urlValue && urlValue.GetValueKind() == JsonValueKind.String ? urlValue.GetValue<string>() : null
+                : reference is JsonObject read && read["sys"] is JsonObject sys ? (string?)sys["url"] : null;
             return url is not null && Markdown.IsSafeHref(url) ? url : null;
         }
         var href = (string?)attrs?["href"];

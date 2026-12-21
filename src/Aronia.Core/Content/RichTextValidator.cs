@@ -609,13 +609,16 @@ public static class RichTextValidator
         {
             throw Invalid(fieldKey, path.With("/kind"), "must have a link kind of \"internal\" or \"external\"");
         }
-        CheckKeys(fieldKey, path, obj, kind == "internal" ? InternalLinkKeys : ExternalLinkKeys);
+        CheckKeys(fieldKey, path, obj, kind == "internal" ? InternalLinkKeys : ExternalLinkKeys,
+            kind == "internal" ? InternalLinkWriteKeys : ExternalLinkKeys);
         if (obj.ContainsKey("title") && (obj["title"] is not JsonValue title || title.GetValueKind() != JsonValueKind.String))
         {
             throw Invalid(fieldKey, path.With("/title"), "must have a string link title (omit it when there is none)");
         }
         if (kind == "internal")
         {
+            // Servers fill in url beside ref when they read; it is never stored.
+            obj.Remove("url");
             // A reference: { "id", "type"?, "sys"? } as returned, or a plain id. Stored as { "id", "type" }; the
             // target's title and URL are resolved when it is read.
             var id = obj["ref"] switch
@@ -628,6 +631,8 @@ public static class RichTextValidator
             {
                 throw Invalid(fieldKey, path.With("/ref"), "must have an internal link \"ref\" with the target entry's \"id\"");
             }
+            NormalizeLinkText(fieldKey, path, obj, "anchor", '#');
+            NormalizeLinkText(fieldKey, path, obj, "query", '?');
             var normalized = new JsonObject { ["id"] = target.ToString() };
             if (obj["ref"] is JsonObject given && given["type"] is JsonValue type && type.GetValueKind() == JsonValueKind.String)
             {
@@ -644,6 +649,31 @@ public static class RichTextValidator
         }
     }
 
+    private static void NormalizeLinkText(string fieldKey, Pointer path, JsonObject attrs, string name, char prefix)
+    {
+        if (!attrs.TryGetPropertyValue(name, out var raw))
+        {
+            return;
+        }
+        if (raw is not JsonValue value || value.GetValueKind() != JsonValueKind.String)
+        {
+            throw Invalid(fieldKey, path.With($"/{name}"), $"must have a string link {name} (omit it when there is none)");
+        }
+        var (text, error) = ValueNormalizer.ParseLinkText(raw, prefix);
+        if (error == ValueNormalizer.LinkTextError.Invalid)
+        {
+            throw Invalid(fieldKey, path.With($"/{name}"), "can't contain '#', whitespace, control characters, '(', ')', '<' or '>'");
+        }
+        if (text is null)
+        {
+            attrs.Remove(name);
+        }
+        else
+        {
+            attrs[name] = text;
+        }
+    }
+
     internal static bool IsSafeHref(string href) => Markdown.IsSafeHref(href);
 
     private static readonly string[] DocKeys = ["type", "attrs", "content"];
@@ -651,17 +681,18 @@ public static class RichTextValidator
     private static readonly string[] TextKeys = ["type", "text", "marks"];
     private static readonly string[] MarkKeys = ["type"];
     private static readonly string[] LinkMarkKeys = ["type", "attrs"];
-    private static readonly string[] InternalLinkKeys = ["kind", "ref", "title"];
+    private static readonly string[] InternalLinkWriteKeys = ["kind", "ref", "title", "anchor", "query"];
+    private static readonly string[] InternalLinkKeys = [.. InternalLinkWriteKeys, "url"];
     private static readonly string[] ExternalLinkKeys = ["kind", "href", "title"];
 
-    private static void CheckKeys(string fieldKey, Pointer path, JsonObject obj, string[] allowed)
+    private static void CheckKeys(string fieldKey, Pointer path, JsonObject obj, string[] allowed, string[]? listed = null)
     {
         for (var i = 0; i < obj.Count; i++)
         {
             var key = obj.GetAt(i).Key;
             if (Array.IndexOf(allowed, key) < 0)
             {
-                throw Invalid(fieldKey, path.With($"/{key}"), $"has the property '{key}', which the rich-text schema doesn't allow here");
+                throw Invalid(fieldKey, path.With($"/{key}"), $"has the property '{key}', which the rich-text schema doesn't allow here (allowed: {string.Join(", ", listed ?? allowed)})");
             }
         }
     }

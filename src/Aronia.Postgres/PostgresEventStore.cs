@@ -79,11 +79,10 @@ internal sealed class PostgresEventStore(NpgsqlConnection connection, NpgsqlTran
         // The end is the last event every reader can see now: a transaction still in flight sorts after it, so its events
         // are read once it commits.
         await ExecuteAsync(atEnd
-            ? """
+            ? $"""
               INSERT INTO consumers (name, tx_id, position, updated_at)
-              SELECT $1, coalesce(l.tx_id, '0'), coalesce(l.position, 0), $2
-              FROM (SELECT 1) one LEFT JOIN LATERAL (
-                  SELECT tx_id, position FROM events WHERE tx_id < pg_snapshot_xmin(pg_current_snapshot()) ORDER BY tx_id DESC, position DESC LIMIT 1) l ON true
+              SELECT $1, e.tx_id, e.position, $2
+              FROM ({PostgresEventLog.EndCursor}) e
               ON CONFLICT (name) DO NOTHING
               """
             : "INSERT INTO consumers (name, updated_at) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING",

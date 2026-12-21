@@ -80,7 +80,11 @@ internal static partial class EntryLoader
                     ? e with { Parts = [.. e.Parts.Select(p => p with { Changes = WithholdChanges(type, p.Changes), Conflicts = WithholdMarkers(type, p.Conflicts) })] }
                     : e)],
             },
-            ChangesetValidation validation => validation.Problem is { } problem ? validation with { Problem = Withhold(actor, schema, problem) } : validation,
+            ChangesetValidation validation => validation with
+            {
+                Problem = validation.Problem is { } problem ? Withhold(actor, schema, problem) : null,
+                Problems = [.. validation.Problems.Select(p => p with { Problem = Withhold(actor, schema, p.Problem) })],
+            },
             ChangesetPublishResult published => published with { Changeset = Changeset(published.Changeset), Warnings = WithholdWarnings(schema, null, published.Warnings) },
             ChangesetScheduleResult scheduled => scheduled with { Changeset = Changeset(scheduled.Changeset), Warnings = WithholdWarnings(schema, null, scheduled.Warnings) },
             PlanApplyResult plan => plan with

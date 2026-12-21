@@ -9,7 +9,7 @@ using Aronia.Storage;
 namespace Aronia.Events;
 
 [Operation("handlers.list", Effect = Effect.Read, Scope = Scopes.Admin, Permissions = [Permissions.HandlersManage],
-    Summary = "List the event handlers: each declared one's events and filters, its cursor and lag, its parked events and whether it is waiting on a failing event; handlers that have a cursor but are no longer declared are listed too (forget them with handlers.forget).")]
+    Summary = "List the event handlers: each declared one's events, kinds and filters, its cursor and lag, its parked events and whether it is waiting on a failing event; handlers that have a cursor but are no longer declared are listed too (forget them with handlers.forget).")]
 [HttpEndpoint("GET", "handlers")]
 [OperationExample("Every event handler", "{}")]
 [OperationReasons(RefusedReason.MissingPermission)]
@@ -83,7 +83,7 @@ public sealed record HandlerList(IReadOnlyList<HandlerView> Items, bool RunnerOn
 /// <summary>
 /// An event handler: its declaration (null fields for one no longer declared), its cursor (<c>{txId}.{position}</c>,
 /// null before its first run), its lag (events after the cursor, counted up to 1000, and when the oldest happened), its
-/// failures by state, and the failing event it waits on, if any.
+/// failures by state, and the failing event it waits on, if any. Its kinds are the manifest kinds it filters on.
 /// </summary>
 public sealed record HandlerView(
     string Name,
@@ -92,6 +92,7 @@ public sealed record HandlerView(
     IReadOnlyList<string> Events,
     IReadOnlyList<string> Sites,
     IReadOnlyList<string> Types,
+    IReadOnlyList<string> Kinds,
     IReadOnlyList<string> Locales,
     string? OnFailure,
     string? StartAt,
@@ -193,7 +194,7 @@ internal sealed class ListHandlersHandler(EventHandlers handlers, IStorage stora
             var d = handlers.Find(name)?.Definition;
             var lag = consumers.GetValueOrDefault(name);
             var count = counts.GetValueOrDefault(name) ?? new Dictionary<string, int>();
-            items.Add(new HandlerView(name, d is not null, d?.Description, d?.Events ?? [], d?.Sites ?? [], d?.Types ?? [], d?.Locales ?? [],
+            items.Add(new HandlerView(name, d is not null, d?.Description, d?.Events ?? [], d?.Sites ?? [], d?.Types ?? [], d?.Kinds ?? [], d?.Locales ?? [],
                 d is null ? null : Fail.CamelCase(d.OnFailure.ToString()), d is null ? null : Fail.CamelCase(d.StartAt.ToString()), d?.MaxAttempts,
                 d is null ? null : (int)d.Timeout.TotalSeconds, d?.RunsWhenRestored ?? false, d?.IncludeOwnEvents ?? false,
                 lag is null ? null : HandlerViews.Format(lag.Cursor), lag?.UpdatedAt, lag?.Pending ?? 0, lag?.OldestPendingAt,

@@ -1,6 +1,8 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Identity;
+using Aronia.Testing;
+using Aronia.TestStorage;
 using System.Text.Json.Nodes;
 
 namespace Aronia.Cli.IntegrationTests;
@@ -388,6 +390,56 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task Webhooks_create_and_update_take_headers_without_printing_their_values()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+
+        var created = (await cli.RunAsync("webhooks", "create", "build", "--url", "https://build.example.com/hook", "--event", "changeset.published",
+            "--header", "Authorization: Bearer top-secret", "--header", "X-Build: a:b")).Ok();
+        var id = (string)created.Data!["webhook"]!["id"]!;
+        Assert.Equal(["Authorization", "X-Build"], created.Data["webhook"]!["headers"]!.AsArray().Select(h => (string?)h));
+        Assert.DoesNotContain("top-secret", created.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("top-secret", created.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("a:b", created.Out, StringComparison.Ordinal);
+        Assert.Equal("Bearer top-secret", await StoredHeaderAsync(host, id, "Authorization"));
+        Assert.Equal("a:b", await StoredHeaderAsync(host, id, "X-Build"));
+
+        var updated = (await cli.RunAsync("webhooks", "update", id, "--header", "Authorization: Bearer next-secret")).Ok();
+        Assert.Equal(["Authorization"], updated.Data!["headers"]!.AsArray().Select(h => (string?)h));
+        Assert.DoesNotContain("next-secret", updated.Out + updated.Error, StringComparison.Ordinal);
+        Assert.Equal("Bearer next-secret", await StoredHeaderAsync(host, id, "Authorization"));
+        Assert.Null(await StoredHeaderAsync(host, id, "X-Build"));
+
+        var cleared = (await cli.RunAsync("webhooks", "update", id, "--no-headers")).Ok();
+        Assert.Empty(cleared.Data!["headers"]!.AsArray());
+        Assert.Null(await StoredHeaderAsync(host, id, "Authorization"));
+
+        var deduped = (await cli.RunAsync("webhooks", "update", id, "--header", "Authorization: Bearer one", "--header", "authorization: Bearer two")).Ok();
+        var headerName = Assert.Single(deduped.Data!["headers"]!.AsArray().Select(h => (string)h!));
+        Assert.Equal("Bearer two", await StoredHeaderAsync(host, id, headerName));
+        (await cli.RunAsync("webhooks", "update", id, "--no-headers")).Ok();
+
+        var refused = await cli.RunAsync("webhooks", "update", id, "--header", "Content-Type: text/plain; secret-value");
+        Assert.Equal(1, refused.Exit);
+        Assert.Equal("usage", (string?)refused.Problem["code"]);
+        Assert.Equal("badInput", (string?)refused.Problem["reason"]);
+        Assert.DoesNotContain("secret-value", refused.Out + refused.Error, StringComparison.Ordinal);
+        var malformed = await cli.RunAsync("webhooks", "update", id, "--header", "NoColon secret-value");
+        Assert.Equal(1, malformed.Exit);
+        Assert.Equal("usage", (string?)malformed.Problem["code"]);
+        Assert.DoesNotContain("secret-value", malformed.Out + malformed.Error, StringComparison.Ordinal);
+    }
+
+    private static async Task<string?> StoredHeaderAsync(AroniaTestHost host, string id, string name)
+    {
+        await using var database = await TestDb.OpenAsync(host);
+        var text = await database.ScalarAsync("SELECT headers::text FROM aronia.webhooks WHERE id = $1", Guid.Parse(id)) as string;
+        return text is null ? null : (string?)JsonNode.Parse(text)![name];
+    }
+
+    [Fact]
     public async Task Users_and_roles_verbs_wrap_their_operations()
     {
         await using var host = await Aronia.Testing.AroniaTestHost.StartAsync<Example.Model.ExampleModel>(cms => cms.AddSite<Example.Model.MainSite>().AddIdentity(), null,
@@ -464,6 +516,53 @@ public sealed class CliCommandTests
         await cli.LoginAsync(agent: true);
         var agent = await cli.RunAsync("users", "invite", "kim@example.com", "--link");
         Assert.Equal("personRequired", (string?)agent.Problem["reason"]);
+    }
+
+    [Fact]
+    public async Task Cs_validate_prints_each_problem_with_its_entry_and_type()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var cs = (await host.ExecuteAsync(new Aronia.Operations.Changesets.CreateChangeset { Title = "Broken" })).Id;
+        var first = (await host.ExecuteAsync(new Aronia.Operations.Entries.CreateEntry { Type = "author", Changeset = cs, Fields = new JsonObject() })).Entry.Id;
+        var second = (await host.ExecuteAsync(new Aronia.Operations.Entries.CreateEntry { Type = "author", Changeset = cs, Fields = new JsonObject() })).Entry.Id;
+        var run = (await cli.RunAsync("cs", "validate", cs.ToString(), "--text")).Ok();
+        var firstId = first.ToString();
+        var secondId = second.ToString();
+        Assert.Contains($"{firstId} (author):", run.Out, StringComparison.Ordinal);
+        Assert.Contains($"{secondId} (author):", run.Out, StringComparison.Ordinal);
+        Assert.Contains("'name' is required to publish", run.Out, StringComparison.Ordinal);
+        Assert.Equal(2, run.Out.Split('\n').Count(l => l.Contains("(author):", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Cs_validate_prints_problems_by_entry_id_when_reading_the_changeset_fails()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var cs = (await host.ExecuteAsync(new Aronia.Operations.Changesets.CreateChangeset { Title = "Broken" })).Id;
+        var entry = (await host.ExecuteAsync(new Aronia.Operations.Entries.CreateEntry { Type = "author", Changeset = cs, Fields = new JsonObject() })).Entry.Id;
+        cli.WrapHandler = inner => new FailChangesetViewHandler(inner, cs);
+        var run = (await cli.RunAsync("cs", "validate", cs.ToString(), "--text")).Ok();
+        var entryId = entry.ToString();
+        Assert.Contains($"{entryId}:", run.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("(author)", run.Out, StringComparison.Ordinal);
+        Assert.Contains("'name' is required to publish", run.Out, StringComparison.Ordinal);
+    }
+
+    private sealed class FailChangesetViewHandler(HttpMessageHandler inner, Guid changeset) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            request.Method == HttpMethod.Get && request.RequestUri?.AbsolutePath.EndsWith($"/changesets/{changeset}", StringComparison.Ordinal) == true
+                ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
+                {
+                    Content = new StringContent(
+                        """{"type":"about:blank","title":"Bad request","status":400,"code":"usage","reason":"badInput","detail":"The view failed.","errors":[]}""",
+                        System.Text.Encoding.UTF8, "application/problem+json"),
+                })
+                : base.SendAsync(request, cancellationToken);
     }
 }
 

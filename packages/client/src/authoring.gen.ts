@@ -1671,6 +1671,30 @@ export interface ChangesetsValidateResult {
     extensions?: { [key: string]: JsonValue } | null;
   } | null;
   contentHash: string;
+  problems?: ({
+    entry: string | null;
+    problem: {
+      code: JsonValue;
+      reason?: string | null;
+      title: string;
+      detail?: string | null;
+      hint?: string | null;
+      fix?: {
+        operation: string;
+        input: { [key: string]: JsonValue };
+      } | null;
+      errors?: ({
+        pointer: string;
+        code: string;
+        message: string;
+        entry?: string | null;
+        locale?: string | null;
+        target?: string | null;
+      })[];
+      extensions?: { [key: string]: JsonValue } | null;
+    };
+  })[];
+  problemCount?: number;
 }
 
 export interface ClientsCreateInput {
@@ -4779,6 +4803,7 @@ export interface HandlersListResult {
     events: string[];
     sites: string[];
     types: string[];
+    kinds: string[];
     locales: string[];
     onFailure: string | null;
     startAt: string | null;
@@ -6675,7 +6700,7 @@ export interface AuthoringOperations {
   "handlers.failures": { input: HandlersFailuresInput; result: HandlersFailuresResult };
   /** Remove the cursor and the parked events of an event handler that is no longer declared (a renamed or removed handler). A declared handler can't be forgotten. */
   "handlers.forget": { input: HandlersForgetInput; result: HandlersForgetResult };
-  /** List the event handlers: each declared one's events and filters, its cursor and lag, its parked events and whether it is waiting on a failing event; handlers that have a cursor but are no longer declared are listed too (forget them with handlers.forget). */
+  /** List the event handlers: each declared one's events, kinds and filters, its cursor and lag, its parked events and whether it is waiting on a failing event; handlers that have a cursor but are no longer declared are listed too (forget them with handlers.forget). */
   "handlers.list": { input: HandlersListInput; result: HandlersListResult };
   /** Replay a handler's parked events (one, or all of them): the worker handles them again, before the events at its cursor, and a replay that fails is parked again with its new error. */
   "handlers.replay": { input: HandlersReplayInput; result: HandlersReplayResult };

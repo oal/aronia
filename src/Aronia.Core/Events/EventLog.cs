@@ -46,6 +46,12 @@ public interface IEventBatch : IAsyncDisposable
 /// </summary>
 public interface IEventLog
 {
+    /// <summary>
+    /// The end of the log now: after the last event every reader can see (a transaction still in flight sorts after it,
+    /// so its events are read once it commits). Writes nothing.
+    /// </summary>
+    ValueTask<EventCursor> GetEndAsync(CancellationToken cancellationToken);
+
     /// <summary>Reads up to <paramref name="limit"/> events after <paramref name="after"/>, without a consumer.</summary>
     ValueTask<IReadOnlyList<LoggedEvent>> ReadAsync(EventCursor after, int limit, CancellationToken cancellationToken);
 

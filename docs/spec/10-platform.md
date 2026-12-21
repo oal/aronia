@@ -235,7 +235,9 @@ As built (M18-B):
   the webhook's `types` as a listing's `type` (`notFilterable`, `tooComplex`, `notSupported`, `badSelect`). Without
   `types`, `where` takes system fields only, as a listing without a type does. Configuration webhooks are checked the
   same way at startup, and a mistake stops the host. The CLI's `aronia webhooks create` and `update` take `--include`,
-  `--where`, `--select` beside the URL, events and filters.
+  `--where`, `--select` beside the URL, events and filters, and `--header "Name: value"` (repeatable; split at the first
+  colon and trimmed; the headers given replace the webhook's; `--no-headers` on `update` sends an empty set). Header
+  values are never printed, and the help says a value on a command line ends up in the shell's history.
 - **Whose rights, as built.** The reader is whoever last saved the webhook's settings through the API (the creator, or
   the last to update anything but `enabled`): changing a URL never sends documents with someone else's rights. It is
   stored whole (`webhooks.reader`) and checked with `StoredActors.RecheckAsync` once per webhook per batch. Field
@@ -441,9 +443,14 @@ public sealed class NotifySlack : IEventHandler
 
 - **Its own consumer.** Each handler is a consumer named `handler:{name}` with its own cursor, so a slow or broken
   handler holds back only itself. The framework claims batches; the handler is called once per event its definition
-  matches (event types with `entry.*`/`*` prefixes, and optional sites, types and locales, as webhooks filter); events
-  it doesn't match only move the cursor. Delivery is at least once; the event's id is the idempotency key. Each event
-  is handled in its own DI scope; `e.Payload<T>()` reads the payload as its public record.
+  matches (event types with `entry.*`/`*` prefixes, and optional sites, types, kinds and locales; sites, types and
+  locales filter as they do for webhooks); events it doesn't match only move the cursor. `Kinds` names the manifest's
+  kinds (`page`, `entry`, `component`, `asset`) and is resolved to type keys against the registry's current schema
+  when an event is matched, so a type added while the host runs is followed; an event that names no type matches, and
+  `Types` and `Kinds` together narrow.
+  At startup the host warns once for each handler type key the model doesn't have by key or an earlier name (a
+  warning, not a refusal: an older host may meet a newer model). Delivery is at least once; the event's id is the
+  idempotency key. Each event is handled in its own DI scope; `e.Payload<T>()` reads the payload as its public record.
 - **A handler decides, a job does.** The handler gets the batch's storage session: what it writes there (above all
   queueing a job, [Jobs with input](#jobs-with-input-m18-a)) commits in the same transaction as its cursor moving
   past the event, so a job is queued exactly once. So handlers must be quick: slow or outbound work (HTTP calls,
@@ -470,7 +477,7 @@ public sealed class NotifySlack : IEventHandler
   the handler as its actor, the job then acts as `system:{job}` with the handler as its **origin** (the actor's
   `origin`, carried on through jobs it queues in turn), and the handler skips events whose actor has it as origin. A
   handler and a job can't share a name (they would be one actor): the host refuses to start.
-- **Operations.** `handlers.list` (definitions, cursor, lag), `handlers.failures`, `handlers.replay` (one parked event or
+- **Operations.** `handlers.list` (definitions with their events and kinds, cursor, lag), `handlers.failures`, `handlers.replay` (one parked event or
   all), `handlers.skip` (past a blocked event, with a confirm token) and `handlers.forget`, under the permission
   `handlers.manage`; the CLI's `aronia handlers ls|failures|replay|skip|forget`. No curated MCP tool.
 - **Tests** run them like the other loops: `EventHandlers.RunAsync()` on an `AroniaTestHost`, or the `worker` role.

@@ -180,6 +180,9 @@ export const nb: Catalog = {
   "review.validation": "Validering",
   "review.validating": "Sjekker …",
   "review.valid": "Det kan publiseres uten feil.",
+  "review.problemsTitle": "Endringssettet kan ikke publiseres ennå",
+  "review.problemsNoEntry": "Andre problemer",
+  "review.problemsMore": "{count} problemer i alt; viser de første {shown}.",
   "review.changes": "Dette endres ved publisering",
   "review.count": { one: "{count} oppføring.", other: "{count} oppføringer." },
   "review.progress": "Laster endringene: {loaded} av {total} oppføringer så langt. Du kan godkjenne når alle vises.",
@@ -806,6 +809,8 @@ export const nb: Catalog = {
   "problems.found": { one: "Fant {count} problem.", other: "Fant {count} problemer." },
   "problems.goTo": "Gå til feltet",
   "problems.generic": "Dette kan ikke publiseres slik det er.",
+  "problems.elsewhere": "Andre oppføringer i dette endringssettet har problemer.",
+  "problems.openChangeset": "Åpne endringssettet",
 
   // Where edits go (the working-in switch)
   "working.label": "Hvor endringene dine går",
@@ -1639,6 +1644,7 @@ export const nb: Catalog = {
   "handlers.parkedCaption": { one: "{count} parkert hendelse", other: "{count} parkerte hendelser" },
   "handlers.col.event": "Hendelse",
   "handlers.col.error": "Feil",
+  "handlers.kinds": "Typer",
   "handlers.replay": "Kjør på nytt",
   "handlers.replayFor": "Kjør på nytt: {type}-hendelsen for {handler}",
   "handlers.replayAll": "Kjør alle på nytt",

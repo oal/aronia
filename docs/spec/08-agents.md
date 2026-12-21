@@ -400,6 +400,12 @@ publish: true
 - A failing step is named by its index, action and key or target (`Step 62 (set 'home'): …`), and an id of the plan's
   in the message is shown with its key. The result's `warnings` name a step (`/steps/3`) that gives a locale but sets
   only invariant fields, which change for every locale (`invariantFields`; an `entries.update` warns the same way).
+  A plan that doesn't publish also warns for every `requiredMissing` and "enforced when publishing" field problem of
+  the state each entry and locale it wrote is left in, once each and with the path `/steps/{index}{pointer}` of the
+  last step that wrote it (a later step that fills the field leaves no warning); a plan that publishes skips them,
+  because publishing refuses them. A result carries at most 100 warnings and a closing `moreWarnings` warning whose
+  `count` is the rest; a plan applied as a run collects each chunk's own warnings. `aronia cs validate` prints one
+  line per problem with the entry's id and type, and the count when it stops at 100.
 - `$key` refers forward or backward within the plan: the entries the plan's create steps make are created, without
   their fields, before the first step runs (in step order, a parent before its children), and each create step then
   writes its fields, so a parent can link to its children and two entries can refer to each other. A plan applied as a
@@ -407,10 +413,13 @@ publish: true
 - **Key links.** In a plan's `$markdown` (inline, or the file `@texts/hello.md` the CLI reads), `[the routes
   guide](aronia:$routes)` links to the entry the plan names `routes`, forward or backward, as `{ $key: routes }` does: the
   domain core's Markdown parser resolves it with the plan's keys while the plan applies, so the link is an internal
-  link like `aronia:<id>` (in the reference index, follows moves; never a required reference). A key no entry has is the
+  link like `aronia:<id>` (in the reference index, follows moves; never a required reference). An anchor may follow the
+  key: `[the routes guide](aronia:$routes#intro)`. A query belongs to the id form,
+  `[the routes guide](aronia:<id>?<query>#<anchor>)`, because a plan key may hold `?`: a key link is split at `#` only.
+  A key no entry has is the
   write's own refusal, pointing into the Markdown (`validation`/`fieldInvalid`, `… doesn't exist (Markdown line 3, column
-  7, aronia:$routes)`); a key link that can't name a key (an anchor, `aronia:$routes#intro`, a key with a space or a `|`; escaped
-  as `aronia:\$routes#intro` it is the same link) is `usage`/`badInput`, before any step runs, naming the step, the
+  7, aronia:$routes)`); a key link that can't name a key (a key with a space or a `|`; escaped
+  as `<aronia:\$a b>` it is the same link) is `usage`/`badInput`, before any step runs, naming the step, the
   field and its line and column (`Step 1 (create 'team'): 'body' has a key link at Markdown line 1, column 5 that can't
   name a key`). A plan reads each `$markdown` value's key links once, for creating entries first and for its steps alike. Outside a plan nothing resolves keys: an `entries.update` (`aronia set
   id body=@file.md`, MCP) keeps the link's text and warns (`markdownUnsupported`, `keyLink`).
@@ -459,7 +468,8 @@ publish: true
   plan names with `$asset` keeps that value (matched by the file's hash), and rich text is Markdown when it reads back
   as the same document (written with `Aronia.Content.MarkdownWriter`, the domain core's twin of `toMarkdown`, which the
   CLI compiles in with the parser and checks against the shared fixtures; internal links as key links,
-  `aronia:$key`, to an entry the plan has a key for (new entries' keys included), else as `aronia:` refs,
+  `aronia:$key` (with their anchor when they have one), to an entry the plan has a key for (new entries' keys included),
+  else as `aronia:` refs, and an internal link with a query as `aronia:<id>?<query>#<anchor>`,
   components as directives): into the plan's own text file where the step named one (`@texts/hello.md`, rewritten
   only when what it says changed: another table separator, or a directive without the key its component has in that
   place, is the same), inline otherwise, and JSON when Markdown can't say it. Values are written as a write takes
@@ -1271,15 +1281,24 @@ pointed field's words), in English and Norwegian, light and dark, desktop and ph
   serves one of its own from an endpoint in the app (a slug can't contain a dot, so it isn't a page), with its text in a
   field if editors write it.
 - Documentation is tested against the catalog ([11 DX](11-dx-testing.md#docs-as-tested-artifacts)).
-- **As built (M5-B):** `aronia skill install` writes `SKILL.md` (the rules below, how to work, the output contract and
-  every command) and `reference.md` (this project's content types and fields, and every operation) to
-  `.claude/skills/aronia/` beside aronia.json, since it describes that project's model; with `--user`, or where there is no
-  aronia.json, to `~/.claude/skills/aronia/`, which every project's sessions read. Agents prefer
+- **As built (M5-B):** `aronia skill install` writes `SKILL.md` (the rules below, how to work, how to change the model when
+  `aronia.json` names one, a short front-end section, the output contract and every command) and `reference.md` (this
+  project's content types and fields, a **Values** table giving each field kind's value in a plan with the key, `$key` and
+  `@file` rules, and every operation) to `.claude/skills/aronia/` beside aronia.json, since it describes that project's
+  model; with `--user`, or where there is no aronia.json, to `~/.claude/skills/aronia/`, which every project's sessions
+  read. The "Changing the model" section covers choosing pages, entries, standalone components and plain records, lists,
+  localization (`ARN0021`), abstract base records, dates and instants, `[RenamedFrom]` and `[Retired]`, schema plans and
+  analyzer diagnostics; "The front end" points at `codegen.output`, page templates and component views (a missing one is a
+  type error), `resolvePage` and the adapter documentation. Links to the website share `SkillGenerator.DocsBase` and
+  point at the Markdown form of each page (`…/topics/content-model.md`). A test
+  applies every shape in the Values table to the test model without a refusal, expects the shapes marked "Not" (and a
+  null list item) to be refused, and checks that every `FieldKind` has a row. Agents prefer
   that copy over a project's, so installing beside aronia.json warns while there is one, and `aronia doctor` says to remove
   it when a project has both. SKILL.md's front matter
   records `aronia-skill-version` and `aronia-skill-hash` (of what was generated); an installed copy whose files no longer
   match its hash has local edits and is kept unless `--force`, and `aronia doctor` reports a copy as current, stale or
-  edited. The sample commits its skill (`samples/.claude/skills/aronia/`), and a test keeps it current.
+  edited. The sample commits its skill (`samples/.claude/skills/aronia/`), and a test keeps it current; the template's
+  starter and blog starter commit theirs too (`check_skill` in `scripts/e2e-template.sh`).
 
 ## Rules agents are given
 

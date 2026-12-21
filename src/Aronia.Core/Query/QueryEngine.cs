@@ -664,7 +664,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// <c>GET /feed</c>: the change feed. It reads the event log after the cursor (never skipping a transaction that
     /// commits late) and reports, for each entry of the site (or shared and allowed in it) whose published state changed,
     /// its state now in the site: an <c>upsert</c> per locale where it is live (and the reader may see it), a
-    /// <c>remove</c> per site locale where it isn't. An event names its entry, the descendants whose URLs moved with it,
+    /// <c>remove</c> per site locale where it isn't and was ever published. <c>since=latest</c> starts at the end of the
+    /// log now (empty items, <c>more</c> false). An event names its entry, the descendants whose URLs moved with it,
     /// a changeset's entries, every page below an anchor it moved, and the entries that refer to it when its title or URL
     /// changed (including going live), so a reader refreshes their answers too. A response names at most <c>limit</c>
     /// entries: an event naming more is reported over several responses (the cursor resumes inside it, after the last
@@ -684,6 +685,13 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var fingerprint = QueryCursor.Fingerprint(site.Id, "feed");
         var key = await CursorKeyAsync(ct).ConfigureAwait(false);
         var cursor = EventCursor.Start;
+        if (since == "latest")
+        {
+            var end = await storage.EventLog.GetEndAsync(ct).ConfigureAwait(false);
+            var start = QueryCursor.Encode(new KeysetPosition([end.TxId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                end.Position.ToString(System.Globalization.CultureInfo.InvariantCulture)], Guid.Empty), fingerprint, key);
+            return new QueryResult(new JsonObject { ["items"] = new JsonArray(), ["next"] = start, ["more"] = false }, [], false) { Cacheable = false };
+        }
         // Inside an event: its entries up to this id (in id order) were named already.
         Guid? resume = null;
         if (since is { Length: > 0 })
@@ -751,9 +759,14 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 {
                     continue;
                 }
+                var type = scope.Schema.FindTypeOrAlias(state.Type);
                 foreach (var siteLocale in site.Locales)
                 {
                     var live = state.Visibility.TryGetValue(siteLocale, out var visibility) && scope.Reader.Sees(visibility);
+                    if (!live && !WasEverPublished(state, type, siteLocale))
+                    {
+                        continue;
+                    }
                     items.Add((JsonNode)new JsonObject
                     {
                         ["kind"] = live ? "upsert" : "remove",
@@ -768,6 +781,20 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var next = QueryCursor.Encode(new KeysetPosition([last.TxId.ToString(System.Globalization.CultureInfo.InvariantCulture),
             last.Position.ToString(System.Globalization.CultureInfo.InvariantCulture)], stoppedAfter ?? Guid.Empty), fingerprint, key);
         return new QueryResult(new JsonObject { ["items"] = items, ["next"] = next, ["more"] = stopped || events.Count >= size }, [], false) { Cacheable = false };
+    }
+
+    /// <summary>
+    /// Whether a locale's variant (or, for a type without variants, its invariant part) was ever published: a remove is
+    /// reported only where it means something. When it can't be told (the entry's parts can't be read, or the host
+    /// doesn't know its type) it keeps the remove.
+    /// </summary>
+    private static bool WasEverPublished(FeedState state, ContentTypeSchema? type, string locale)
+    {
+        if (state.PublishedLocales is not { } published || type is null)
+        {
+            return true;
+        }
+        return type.HasVariants ? published.Contains(locale) : published.Contains(PartRow.Invariant);
     }
 
     /// <summary>

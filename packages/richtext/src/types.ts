@@ -37,14 +37,21 @@ export interface ExternalLinkAttrs {
 }
 
 /**
- * An internal link is a reference to an entry, resolved to its current URL when read. Internal links arrive with
- * references (M2); the shape is fixed now so renderers handle it.
+ * An internal link is a reference to an entry, resolved to its current URL when read. `url` is the server's resolved
+ * address (the target's URL with its query and anchor); it is absent from an older host's read, ignored on input, and
+ * null when the target has no URL.
  */
 export interface InternalLinkAttrs {
   kind: "internal";
   /** `sys.locale`: the locale `sys.url` is in (with a host per locale, the origin to put it on; see `LinkOrigins`). */
   ref: { id: string; type: string; sys: { title?: string | null; url: string | null; locale?: string | null } };
   title?: string;
+  /** An id on the target page, without `#`. */
+  anchor?: string;
+  /** A query string on the target page, without `?`. */
+  query?: string;
+  /** The target's URL with its query and anchor; absent from an older host's reads. */
+  url?: string | null;
 }
 
 export interface LinkMark {
