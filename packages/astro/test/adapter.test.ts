@@ -116,6 +116,16 @@ describe("aroniaMiddleware and resolvePage", () => {
     }
   });
 
+  it("caps an e:-only page over the budget with the request's site, with and without a page cache", async () => {
+    for (const cache of [null, createTagCache({ maxTags: 1 })]) {
+      const middleware = aroniaMiddleware(client, { ...options, cache, maxTags: 1 });
+      const context = contextFor(new Request("https://www.example.com/by-id"));
+      const response = (await middleware(context, async () => new Response("ok", { headers: { "Cache-Tag": "e:1,e:2" } }))) as Response;
+      expect(response.headers.get("Cache-Tag")).toBe("s:main,x:main");
+      expect(response.headers.has("Aronia-Site")).toBe(false);
+    }
+  });
+
   it("keeps the union of a page's reads before capping, then caps it at the budget", async () => {
     const middleware = aroniaMiddleware(client, { ...options, cache: null, maxTags: 3 });
     const context = contextFor(new Request("https://www.example.com/"));

@@ -108,6 +108,9 @@ public sealed class RouteFixTests
         await Routes.PublishAsync(host, bikes);
         Assert.Equal(1, await Database.ScalarAsync(host,
             "SELECT count(*) FROM aronia.events WHERE type = 'entry.published' AND entry_id = $1::uuid AND $2 = ANY(cache_tags)", bikes, tag));
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.events WHERE type = 'entry.published' AND entry_id = $1::uuid AND $2 = ANY(cache_tags) " +
+            "AND position = (SELECT max(position) FROM aronia.events WHERE type = 'entry.published' AND entry_id = $1::uuid)", bikes, "x:main"));
     }
 
     [Fact]

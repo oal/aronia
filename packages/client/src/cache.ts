@@ -16,6 +16,12 @@
  */
 export const ORIGIN_HEADER = "Aronia-Origin";
 
+/**
+ * The response header the adapters use to pass the request's resolved site to the page cache and the tag budget; the
+ * adapters remove it before the response leaves. Astro also passes its site through `TagCacheOptions.site`.
+ */
+export const SITE_HEADER = "Aronia-Site";
+
 /** The most hosts a cache remembers as rendering an origin's pages rather than redirecting. */
 const MAX_SHARED_HOSTS = 64;
 
@@ -65,6 +71,11 @@ export interface TagCacheOptions {
   tagHeader?: string;
   /** The most tags a page's header carries before they collapse to `s:{site}` and `x:{site}`. Default 200. */
   maxTags?: number;
+  /**
+   * The site the page belongs to when its tags name none (the bound client's site), used when the tag budget collapses
+   * them. A function gets the request, for a site resolved per request.
+   */
+  site?: string | ((request: Request) => string | null | undefined);
   /** Requests that must never be served from (or stored in) the cache, such as preview requests. */
   bypass?: (request: Request) => boolean;
   /** The current time in milliseconds (for tests). */
@@ -129,6 +140,9 @@ export function budgetTags(tags: readonly string[], sites: readonly string[] = [
       add(tag.slice(colon + 1).split(":")[0]);
     }
   }
+  // With no site known, keep the first `max` tags rather than an empty header: a publish naming one of them still
+  // purges the page.
+  if (touched.size === 0) return distinct.slice(0, Math.max(1, max));
   return [...touched].flatMap((site) => [`s:${site}`, `x:${site}`]);
 }
 
@@ -223,17 +237,26 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   }
 
+  /** The site a page belongs to for the tag budget: the response's site header, else the configured site. */
+  function boundSite(request: Request, response?: Response): string | undefined {
+    const fromResponse = response?.headers.get(SITE_HEADER)?.trim();
+    if (fromResponse) return fromResponse;
+    const site = typeof options.site === "function" ? options.site(request) : options.site;
+    return site ?? undefined;
+  }
+
   /** The full tags read from the render are indexed; the header sent and stored is capped. */
-  function capped(response: Response): Response {
+  function capped(response: Response, request: Request): Response {
     const full = parseTags(response);
-    return withHeader(response, full, budgetTags(full, [], maxTags));
+    const site = boundSite(request, response);
+    return withHeader(response, full, budgetTags(full, site ? [site] : [], maxTags));
   }
 
   return {
     async handle(request, render) {
       const head = request.method === "HEAD";
       if ((request.method !== "GET" && !head) || options.bypass?.(request)) {
-        return capped(await render(request));
+        return capped(await render(request), request);
       }
       const url = new URL(request.url);
       const base = keyOf(url);
@@ -249,7 +272,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
           if (sharedHosts.size >= MAX_SHARED_HOSTS) sharedHosts.clear();
           sharedHosts.set(host, now() + ttl);
         }
-        return capped(response);
+        return capped(response, request);
       }
       if (hit && now() - hit.storedAt < ttl) {
         // Refresh its place in the eviction order (the Map keeps insertion order).
@@ -262,7 +285,8 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
       if (hit) drop(key);
       const response = await render(request);
       const fullTags = parseTags(response);
-      const shippedTags = budgetTags(fullTags, [], maxTags);
+      const site = boundSite(request, response);
+      const shippedTags = budgetTags(fullTags, site ? [site] : [], maxTags);
       // A HEAD's empty body must never stand in for the page.
       if (head) return withHeader(response, fullTags, shippedTags);
       const cacheControl = response.headers.get("Cache-Control") ?? "";
@@ -303,7 +327,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
           headers,
           // Both the full set (for precise purges) and the tags the response carries (so purge("x:{site}") drops it).
           tags: [...new Set([...fullTags, ...shippedTags])],
-          site: siteOf(fullTags),
+          site: siteOf(fullTags) ?? siteOf(shippedTags),
           storedAt: now(),
           path: url.pathname,
           origin: response.headers.get(ORIGIN_HEADER),

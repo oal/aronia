@@ -6,6 +6,7 @@
 import type { MiddlewareHandler } from "astro";
 import {
   ORIGIN_HEADER,
+  SITE_HEADER,
   budgetTags,
   createRevalidateHandler,
   createTagCache,
@@ -136,20 +137,34 @@ function publicUrlOf(request: Request): URL {
 export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, options: AroniaMiddlewareOptions = {}): MiddlewareHandler {
   const configuredSecret = () => options.revalidateSecret ?? env("ARONIA_REVALIDATE_SECRET");
   const maxTags = options.maxTags ?? 200;
-  const cache = options.cache === undefined ? (configuredSecret() && !isDevelopment() ? createTagCache({ maxTags }) : null) : options.cache;
-  const revalidatePath = options.revalidatePath ?? "/__aronia/revalidate";
   const tagHeader = options.tagHeader ?? "Cache-Tag";
-  /** Caps a response's tag header on the way out (the page cache has already capped a kept page). */
+  /** Each request's resolved site, so the page cache caps with the same bound site the response was read for. */
+  const requestSites = new WeakMap<Request, string>();
+  const cache = options.cache === undefined
+    ? (configuredSecret() && !isDevelopment()
+      ? createTagCache({
+        maxTags,
+        tagHeader,
+        site: (request) => requestSites.get(request) ?? options.site ?? cms.siteId ?? undefined,
+      })
+      : null)
+    : options.cache;
+  const revalidatePath = options.revalidatePath ?? "/__aronia/revalidate";
+  /** Caps a response's tag header on the way out (the page cache has already capped a kept page) and drops the site header. */
   const capped = (response: Response, site: string | null): Response => {
+    const bound = response.headers.get(SITE_HEADER)?.trim() || site;
     const value = response.headers.get(tagHeader);
-    if (value === null) return response;
     const tags = tagsOf(value);
-    const cappedTags = budgetTags(tags, site === null ? [] : [site], maxTags);
+    const cappedTags = value === null ? [] : budgetTags(tags, bound ? [bound] : [], maxTags);
     const header = cappedTags.join(",");
-    if (header === value) return response;
+    const hasSiteHeader = response.headers.has(SITE_HEADER);
+    if ((value === null || header === value) && !hasSiteHeader) return response;
     const headers = new Headers(response.headers);
-    if (cappedTags.length > 0) headers.set(tagHeader, header);
-    else headers.delete(tagHeader);
+    if (value !== null) {
+      if (cappedTags.length > 0) headers.set(tagHeader, header);
+      else headers.delete(tagHeader);
+    }
+    headers.delete(SITE_HEADER);
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   };
   const baseUrl = () => options.baseUrl ?? env("ARONIA_URL") ?? "http://localhost:5180";
@@ -207,6 +222,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       try {
         const { site, perRequest } = await siteOfRequest(cms, { url: url.href }, { site: options.site ?? null, preview: session?.session ?? null });
         renderedSite = site;
+        requestSites.set(address, site);
         bound = cms.forSite(site as SiteOf<S>);
         if (perRequest) added.set("Vary", "Host");
       } catch (error) {
@@ -224,9 +240,15 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       // template's own class name, URL or head can't break. Islands are left as rendered, since they hydrate from them.
       const unmarked = stega && body instanceof ArrayBuffer ? withMarksInTextOnly(new TextDecoder().decode(body), { keep: ["astro-island"] }) : null;
       if (unmarked !== null) body = unmarked;
-      if (tags.tags.length === 0 && !session && !signedIn) return html ? new Response(body, response) : response;
+      if (tags.tags.length === 0 && !session && !signedIn) {
+        if (!html && !response.headers.has(tagHeader)) return response;
+        const headers = new Headers(response.headers);
+        if (renderedSite !== null) headers.set(SITE_HEADER, renderedSite);
+        return new Response(body, { status: response.status, statusText: response.statusText, headers });
+      }
       const headers = new Headers(response.headers);
       if (unmarked !== null) headers.delete("Content-Length");
+      if (renderedSite !== null) headers.set(SITE_HEADER, renderedSite);
       // What the page added (resolvePage: Vary: Host with a host per locale, no-store for a host that is no origin).
       const vary = added.get("Vary");
       if (vary !== null && !(headers.get("Vary") ?? "").toLowerCase().split(",").map((n) => n.trim()).includes("host")) headers.append("Vary", vary);

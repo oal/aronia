@@ -7,6 +7,7 @@ import { getRequestHeader, getRequestUrl, getResponseHeader, setResponseHeader, 
 import {
   AroniaError,
   ORIGIN_HEADER,
+  SITE_HEADER,
   budgetTags,
   createTagCache,
   createTagCollector,
@@ -94,7 +95,7 @@ function varyOnHost(): void {
 }
 
 /** Splits a `Cache-Tag` value into its tags. */
-function tagsOf(value: string | undefined): string[] {
+function tagsOf(value: string | null | undefined): string[] {
   return (value ?? "").split(",").map((t) => t.trim()).filter((t) => t.length > 0);
 }
 
@@ -157,10 +158,12 @@ export async function withRequest<S extends SchemaShape, T>(
   // An error (a 500, the CMS unavailable) is never cached for a year: only a page, a redirect or a not-found is (each
   // tagged, so a publish purges it).
   let failed = false;
+  let resolvedSite: string | null = null;
   try {
     // The request's site (the option, the client's own, the preview token's, or the host name's): every read through
     // the client goes there. An app serving several sites picks it per request, so its pages vary on the host.
     const { site, perRequest } = await siteOfRequest(cms, request, { site: options.site ?? null, preview: preview?.session ?? null });
+    resolvedSite = site;
     if (perRequest) varyOnHost();
     const bound = cms.forSite(site as SiteOf<S>);
     const client = (preview ? bound.withToken(preview.token).withStega(previewWantsStega(preview.session, options.stega)) : bound.withVisitor(options.visitor ?? null)).withTags(tags);
@@ -175,6 +178,7 @@ export async function withRequest<S extends SchemaShape, T>(
     }
     throw withoutAddress(error, baseUrl);
   } finally {
+    if (resolvedSite !== null) setResponseHeader(SITE_HEADER, resolvedSite);
     const tagHeader = options.tagHeader ?? "Cache-Tag";
     const merged = [...new Set([...tagsOf(getResponseHeader(tagHeader)), ...tags.tags])];
     if (merged.length > 0) setResponseHeader(tagHeader, merged.join(","));
@@ -304,6 +308,11 @@ export interface AroniaHandlerOptions {
   tagHeader?: string;
   /** The most tags a page's header carries before they collapse to `s:{site}` and `x:{site}`. Default 200. */
   maxTags?: number;
+  /**
+   * The site a page belongs to when its response's tags name none, for the tag budget. `withRequest` passes the
+   * request's resolved site in a header instead; this is for a handler whose pages don't use it.
+   */
+  site?: string;
 }
 
 /**
@@ -320,22 +329,30 @@ export interface AroniaHandlerOptions {
 export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Request, next: (request: Request) => Response | Promise<Response>) => Promise<Response> {
   const configuredSecret = () => options.revalidateSecret ?? env("ARONIA_REVALIDATE_SECRET");
   const maxTags = options.maxTags ?? 200;
-  const cache = options.cache === undefined ? (configuredSecret() && !isDevelopment() ? createTagCache({ maxTags }) : null) : options.cache;
-  const revalidatePath = options.revalidatePath ?? "/__aronia/revalidate";
   const tagHeader = options.tagHeader ?? "Cache-Tag";
+  const cache = options.cache === undefined
+    ? (configuredSecret() && !isDevelopment()
+      ? createTagCache({ maxTags, tagHeader, ...(options.site !== undefined ? { site: options.site } : {}) })
+      : null)
+    : options.cache;
+  const revalidatePath = options.revalidatePath ?? "/__aronia/revalidate";
   let revalidate: ((request: Request) => Promise<Response>) | null = null;
   let revalidateSecret: string | undefined;
-  /** Caps a response's tag header on the way out (server functions merge the full set until the end). */
+  /** Caps a response's tag header on the way out (server functions merge the full set until the end) and drops the site header. */
   const capped = (response: Response): Response => {
+    const bound = response.headers.get(SITE_HEADER)?.trim() || options.site;
     const value = response.headers.get(tagHeader);
-    if (value === null) return response;
     const tags = tagsOf(value);
-    const cappedTags = budgetTags(tags, [], maxTags);
+    const cappedTags = value === null ? [] : budgetTags(tags, bound ? [bound] : [], maxTags);
     const header = cappedTags.join(",");
-    if (header === value) return response;
+    const hasSiteHeader = response.headers.has(SITE_HEADER);
+    if ((value === null || header === value) && !hasSiteHeader) return response;
     const headers = new Headers(response.headers);
-    if (cappedTags.length > 0) headers.set(tagHeader, header);
-    else headers.delete(tagHeader);
+    if (value !== null) {
+      if (cappedTags.length > 0) headers.set(tagHeader, header);
+      else headers.delete(tagHeader);
+    }
+    headers.delete(SITE_HEADER);
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   };
   return async (request, next) => {
@@ -363,7 +380,17 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     }
     // Requests in preview never touch the cache (their responses are private, no-store anyway).
     const inPreview = previewTokenOfRequest(request) !== null;
-    const response = cache && !inPreview ? await cache.handle(request, next) : await next(request);
+    // The handler's site option reaches the cache's own budget as the site header, as withRequest's resolved site does.
+    const render = options.site === undefined
+      ? next
+      : async (r: Request): Promise<Response> => {
+        const response = await next(r);
+        if (response.headers.has(SITE_HEADER)) return response;
+        const headers = new Headers(response.headers);
+        headers.set(SITE_HEADER, options.site!);
+        return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+      };
+    const response = cache && !inPreview ? await cache.handle(request, render) : await render(request);
     return capped(response);
   };
 }

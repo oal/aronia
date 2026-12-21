@@ -804,7 +804,8 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
     drafts' and published versions' references, so a pruned nested reference leaves the reference index. Schema
     actions that project published documents again (`pruneField`, `rebuildDocuments`, `createVariants`) name every
     re-projected entry (`e:{id}`) in the `schema.applied` event's cache tags; the first two also name the type's listings
-    (`l:{site}:{type}:{locale}`), which a response of counts has alone.
+    (`l:{site}:{type}:{locale}`), which a response of counts has alone; every schema action whose event carries cache
+    tags adds `x:{site}` for every site, so a response collapsed over the tag budget is purged too.
   - A type rename purges every site (`s:{site}`, `x:{site}`, `r:{site}:{locale}`, and the type's listings under both keys): responses name
     the type of every entry they show, in reference stubs, trees and routes listings too, without a tag of the entry's.
   - `createVariants` and `rewriteDrafts` rewrite drafts in every layer, scheduled changesets included, without

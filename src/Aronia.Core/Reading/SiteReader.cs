@@ -237,9 +237,9 @@ public sealed class SiteReader
         }
         if (Model.ReadKey(type) is not { } typeKey)
         {
-            // A pending schema plan hasn't made the type yet: what shows none is purged with the site (s:{site}), which
-            // the schema change that adds the type emits.
-            Track([$"s:{Scope.Site.Id}"]);
+            // A pending schema plan hasn't made the type yet, so nothing is shown. The response carries x:{site} as well
+            // as s:{site}: the first publish of an entry of the type emits x:{site}, which purges what showed none.
+            Track([$"s:{Scope.Site.Id}", $"x:{Scope.Site.Id}"]);
             return null;
         }
         var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, Paths(include));

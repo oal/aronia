@@ -405,6 +405,8 @@ internal static class Publishing
     /// <summary>
     /// Reference stubs show an entry's title and URL. When a change alters them in any document (or removes one), the
     /// pages showing the stubs must be purged: the tags of every entry whose published version references this one.
+    /// The tags are the referrers' <c>e:</c> tags alone; a caller emitting them on an event adds the budget tags with
+    /// <see cref="WithBudgetTag"/>.
     /// </summary>
     public static async ValueTask<IReadOnlyList<string>> StubTagsAsync(OperationContext ctx, Guid entryId, IReadOnlyList<DocumentStub> before, CancellationToken ct)
     {

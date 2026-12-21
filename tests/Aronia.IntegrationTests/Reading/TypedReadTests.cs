@@ -868,7 +868,66 @@ public sealed class TypedReadTests : IDisposable
             Assert.Contains("l:main:essay:en", site.CacheTags);
             site = await OpenAsync(host);
             Assert.Null(await site.SingletonAsync<ReadingSettings>(cancellationToken: Ct));
-            Assert.Equal(["s:main"], site.CacheTags);
+            Assert.Equal(["s:main", "x:main"], site.CacheTags);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_shared_referrers_visibility_change_emits_the_budget_tag()
+    {
+        await using var host = await StartAsync();
+        // The shared people reference Press, so its visibility change can appear on any site.
+        (await host.Authoring.PostJson($"entries/{Id("press")}/visibility", new JsonObject { ["visibility"] = new JsonArray("signedIn") })).Expect(HttpStatusCode.OK);
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.events WHERE type = 'entry.visibilityChanged' AND entry_id = $1::uuid AND $2 = ANY(cache_tags)", Id("press"), "x:main"));
+    }
+
+    [Fact]
+    public async Task A_singleton_miss_under_a_pending_plan_shares_a_tag_with_its_first_publish()
+    {
+        var host = await StartAsync(includeSettings: false);
+        try
+        {
+            // The database applied a manifest without the singleton type and with a field the code no longer has; that
+            // stored field keeps the plan waiting for confirmation, so the plan isn't auto-applied at startup.
+            var manifest = JsonNode.Parse(ReadingModel.ManifestJson)!.AsObject();
+            var types = manifest["types"]!.AsArray();
+            types.Remove(types.Single(t => (string?)t!["key"] == "readingSettings"));
+            types.Single(t => (string?)t!["key"] == "company")!["fields"]!.AsArray()
+                .Add(JsonNode.Parse("""{ "key": "motto", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }"""));
+            manifest["hash"] = "sha256:older";
+            await Database.ExecuteAsync(host, "UPDATE aronia.versions SET data = data || '{\"motto\":\"Up\"}' WHERE entry_id = $1::uuid", Id("press").ToString());
+            await Database.ExecuteAsync(host, "UPDATE aronia.schema_revisions SET hash = 'sha256:older', manifest = $1::jsonb", manifest.ToJsonString());
+            host = await host.RestartAsync();
+            Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsPending);
+
+            var site = await OpenAsync(host, new ReadRequest { Locale = "en" });
+            Assert.Null(await site.SingletonAsync<ReadingSettings>(cancellationToken: Ct));
+            var missTags = site.CacheTags.ToList();
+            Assert.Equal(["s:main", "x:main"], missTags);
+
+            (await host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+            var id = (string)(await host.Authoring.PostJson("entries", new JsonObject
+            {
+                ["type"] = "readingSettings", ["site"] = "main", ["fields"] = new JsonObject(),
+            })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+            (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+            var shared = false;
+            foreach (var tag in missTags)
+            {
+                if (await Database.ScalarAsync(host,
+                    "SELECT count(*) FROM aronia.events WHERE type = 'entry.published' AND entry_id = $1::uuid AND $2 = ANY(cache_tags)", id, tag) > 0)
+                {
+                    shared = true;
+                }
+            }
+            Assert.True(shared, "the first publish carries a tag the pending-plan miss carried");
+            Assert.Equal(1, await Database.ScalarAsync(host,
+                "SELECT count(*) FROM aronia.events WHERE type = 'entry.published' AND entry_id = $1::uuid AND $2 = ANY(cache_tags)", id, "x:main"));
         }
         finally
         {

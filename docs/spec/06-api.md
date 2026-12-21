@@ -1773,7 +1773,9 @@ from that entry's root, so a click opens the shared entry.
     for a response showing such a page's URL in a stub or link: moving the anchor changes those URLs in one row, so the
     publish that moves it emits this tag instead of one per page below it;
   - `s:{site}` for singletons, and as the catch-all tag described below; a singleton read also carries
-    `l:{site}:{type}:{locale}`, so a publish of a type whose singleton was missing purges the page that showed none;
+    `l:{site}:{type}:{locale}`, so a publish of a type whose singleton was missing purges the page that showed none; a
+    miss while a pending schema plan hasn't made the type carries `x:{site}` as well, since the first publish of an entry
+    of the type emits it;
   - `x:{site}` on a response over the tag budget, meaning "the response's tags were collapsed" (below). Every publish
     that can change a site's published content emits it: for its entry's site, for every site of the model when the
     entry or a referrer whose stub changed (or whose visibility changed) is shared, and for each site named by a moved

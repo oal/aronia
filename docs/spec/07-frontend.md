@@ -381,7 +381,7 @@ absolute on the site's origin; `noindex` in preview and for a site that isn't `i
   a failed `fetch`, which becomes a plain error. In development (`isDevelopment()`) the original is thrown, for the starters'
   error pages to show. Await reads inside the function: one returned as an unawaited promise is thrown as it is, and its cache
   tags are missed.
-- `aroniaHandler({ revalidateSecret, cache, purge, tagHeader, maxTags })` wraps the server entry's `fetch` (`src/server.ts`): the preview
+- `aroniaHandler({ revalidateSecret, cache, purge, tagHeader, maxTags, site })` wraps the server entry's `fetch` (`src/server.ts`): the preview
   routes, the revalidate endpoint at `/__aronia/revalidate`, then the page cache for everything else (requests in
   preview bypass it). Without a `cache` option there is one in memory when a revalidate secret is configured, except in
   development (`isDevelopment()`: Vite's `import.meta.env.DEV`, else `NODE_ENV=development`), where a dev server, which
@@ -389,7 +389,9 @@ absolute on the site's origin; `noindex` in preview and for a site that isn't `i
   in is used there too. Vitest sets `import.meta.env.DEV`, so tests of an app get no default cache either: pass one. It
   caps the response's tag header on the way out (`maxTags`, default 200) to `s:{site}` and `x:{site}` when the union of
   the page's server functions' tags exceeds the budget; `withRequest` itself keeps the full set so the merge is
-  complete. Entering preview (`POST /__aronia/preview`) is refused (403) unless `Sec-Fetch-Site` is
+  complete. `withRequest` passes the request's resolved site to the budget in `Aronia-Site` (removed from the answer),
+  and the handler's `site` option names it for pages that don't use `withRequest`, so an over-budget page whose tags
+  are only `e:` tags still collapses to its site's `s:` and `x:` tags. Entering preview (`POST /__aronia/preview`) is refused (403) unless `Sec-Fetch-Site` is
   `same-origin` when the browser sends it, or a sent `Origin` names the front end's host (or `X-Forwarded-Host`), so
   another site can't put a browser into a preview of its choosing; a body that isn't a form or JSON is a 400.
 
@@ -408,7 +410,7 @@ has a `fallback`. A template may carry `head(entry)`, and `pageHead` builds the 
   on-demand request sets `Astro.locals.aronia`: the client bound to the request's preview token (from the HttpOnly
   cookie, checked with the CMS) and a tag collector, and the preview session. A response that read from the CMS gets
   `Cache-Tag` (failed reads included), capped to the budget (`maxTags`, default 200: `s:{site}` and `x:{site}` for
-  each site named by the tags or the request's site), and `Cache-Control` (`private, no-store` in preview, set on every response then;
+  each site named by the tags or the request's resolved site), and `Cache-Control` (`private, no-store` in preview, set on every response then;
   `no-store` for a status that isn't a page, a redirect, a not-found or gone (a 500; M10-C2); otherwise TanStack
   Start's public value unless the page set `private` or `no-store`); one that read nothing is left
   as it is. HTML is read whole before the headers are set, so what components read while Astro streams still tags the
@@ -2034,11 +2036,13 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   the ids it purged within the window, so a replayed message is answered 204 without purging again (a failed purge isn't
   remembered, so the retry purges). `budgetTags(tags, sites, max = 200)` caps a tag list: unchanged up to the budget,
   else `s:{site}` and `x:{site}` for each site taken from the `r:`, `l:`, `s:` and `x:` tags plus `sites` (the bound
-  client's site). `createTagCache({ ttlMs, maxEntries, maxBytes, maxVariantsPerPath, key, tagHeader, maxTags, bypass })`
+  client's site); if no site is known it keeps the first `max` tags rather than collapsing a non-empty list to nothing.
+  `createTagCache({ ttlMs, maxEntries, maxBytes, maxVariantsPerPath, key, tagHeader, maxTags, site, bypass })`
   is a page cache keyed by URL and indexed by the pages' `Cache-Tag`: it keeps GET responses that are 200, tagged,
   public, set no cookie and don't `Vary: *` (the headers named in `Vary` become part of the key); a HEAD is answered from
   a kept GET without a body and never kept. It indexes the full tags a page read and stores and sends the capped header
-  (`maxTags`, default 200: `s:{site}` and `x:{site}`), so a publish of one entry still purges pages precisely by their
+  (`maxTags`, default 200: `s:{site}` and `x:{site}`; `site` names the bound site, a string or a function of the request,
+  which the adapters pass), so a publish of one entry still purges pages precisely by their
   `e:` tags while the response header stays within CDN limits; `s:{site}` purges every page of the site (or with no
   known site) and `x:{site}` the collapsed ones. It is bounded by entries (1000) and bytes (64 MiB; a body over a quarter of
   that isn't kept), the default key is the path, without the host (made-up `Host` headers share the path's one page),
