@@ -86,16 +86,22 @@ internal static class DevCommand
             else
             {
                 log.Note($"Postgres: container {name} (volume {name}-pgdata) on 127.0.0.1:{pgPort}");
+                if (reset)
+                {
+                    // Ask before touching the container: declining must change nothing, not even start or recreate it.
+                    await ConfirmResetAsync(context, log, stop.Token).ConfigureAwait(false);
+                }
                 await EnsurePostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
                 if (reset)
                 {
-                    await ConfirmResetAsync(context, log, stop.Token).ConfigureAwait(false);
                     await ResetPostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
                     log.Note("Database: reset to an empty database.");
                 }
             }
 
-            only = ReadOnlySite(context, config, out var initial) == OnlySiteState.SingleSite ? initial : null;
+            var initialState = ReadOnlySite(context, config, out var initial);
+            only = initialState == OnlySiteState.SingleSite ? initial : null;
+            var manifestUnreadable = initialState == OnlySiteState.Unreadable;
             Dictionary<string, string> HostEnvironmentFor((string Id, string? Locale)? site) =>
                 HostEnvironment(runtime is null ? null : pgPort, token, baseUrl, web is null ? null : webUrl, secret, site?.Id, site?.Locale);
 
@@ -149,8 +155,10 @@ internal static class DevCommand
                     var state = ReadOnlySite(context, config, out var next);
                     if (state == OnlySiteState.Unreadable)
                     {
+                        manifestUnreadable = true;
                         return ManifestApply.Retry;
                     }
+                    manifestUnreadable = false;
                     if (Equals(next, only))
                     {
                         return ManifestApply.Unchanged;
@@ -203,7 +211,11 @@ internal static class DevCommand
                 while (true)
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (manifestSignal.CurrentCount > 0 && await SettleManifestAsync(ct).ConfigureAwait(false) == ManifestApply.Changed)
+                    if (DateTime.UtcNow > deadline)
+                    {
+                        throw new CliProblemException(new CliProblem("unavailable", "timeout", $"The host didn't become ready at {baseUrl}/health/ready."));
+                    }
+                    if ((manifestSignal.CurrentCount > 0 || manifestUnreadable) && await SettleManifestAsync(ct).ConfigureAwait(false) == ManifestApply.Changed)
                     {
                         continue;
                     }
@@ -254,10 +266,6 @@ internal static class DevCommand
                     catch (TaskCanceledException) when (!ct.IsCancellationRequested)
                     {
                         // Timed out; try again.
-                    }
-                    if (DateTime.UtcNow > deadline)
-                    {
-                        throw new CliProblemException(new CliProblem("unavailable", "timeout", $"The host didn't become ready at {baseUrl}/health/ready."));
                     }
                     await Task.Delay(1000, ct).ConfigureAwait(false);
                 }
@@ -328,7 +336,16 @@ internal static class DevCommand
                 {
                     while (!stop.Token.IsCancellationRequested)
                     {
-                        await manifestSignal.WaitAsync(stop.Token).ConfigureAwait(false);
+                        if (manifestUnreadable)
+                        {
+                            // A manifest left unreadable (a half-written file, or one written before the watcher began) is
+                            // retried after a short delay even without another file event.
+                            await manifestSignal.WaitAsync(TimeSpan.FromMilliseconds(500), stop.Token).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await manifestSignal.WaitAsync(stop.Token).ConfigureAwait(false);
+                        }
                         if (await SettleManifestAsync(stop.Token).ConfigureAwait(false) == ManifestApply.Changed)
                         {
                             await WaitForHostReadyAsync(stop.Token).ConfigureAwait(false);
@@ -547,7 +564,7 @@ internal static class DevCommand
     internal static int ResolvePgPort(int? option, ProjectConfig config) => option ?? config.DevPgPort ?? 55432;
 
     /// <summary>Prints what a reset loses and asks on a terminal; in a pipe or for an agent the flag is the confirmation.</summary>
-    private static async Task ConfirmResetAsync(CliContext context, CliOutput log, CancellationToken cancellationToken)
+    internal static async Task ConfirmResetAsync(CliContext context, CliOutput log, CancellationToken cancellationToken)
     {
         log.Note("Reset: starting from an empty database loses local users, passkeys and tokens; uploaded files stay (blobs.collect removes them later).");
         if (!context.IsInteractive || context.IsAgent)
@@ -584,7 +601,8 @@ internal static class DevCommand
 
     /// <summary>
     /// The host's SQLite file for <c>--reset</c>: named by the host's configuration (<c>ConnectionStrings:aronia</c>, or the
-    /// starter's <c>Data:Root</c> and default), never by aronia.json. Refuses one outside the project and names the file.
+    /// starter's <c>Data:Root</c> and default), never by aronia.json. Refuses one outside the project (resolving symlinks)
+    /// and names the file. A file that doesn't exist yet is returned; <see cref="ResetSqliteFile"/> treats it as already empty.
     /// </summary>
     internal static string SqliteDatabasePath(CliContext context, ProjectConfig config)
     {
@@ -639,19 +657,42 @@ internal static class DevCommand
             var root = dataRoot is null ? Path.Combine(host, "data") : Path.GetFullPath(dataRoot, host);
             file = Path.Combine(root, "aronia.db");
         }
-        var project = Path.GetFullPath(config.Directory);
-        var relative = Path.GetRelativePath(project, file);
+        var project = ResolvePath(config.Directory);
+        var resolved = ResolvePath(file);
+        var relative = Path.GetRelativePath(project, resolved);
         if (relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) || Path.IsPathRooted(relative))
         {
             throw new CliProblemException(new CliProblem("usage", "badConfig",
-                $"The host's SQLite database is {file}, outside the project. Delete that file (with its -wal and -shm) yourself, or keep the database under the project."));
-        }
-        if (!File.Exists(file))
-        {
-            throw new CliProblemException(new CliProblem("usage", "notFound",
-                $"There is no SQLite database at {context.Display(file)} to reset. Delete that file (with its -wal and -shm) yourself if it is elsewhere, or check ConnectionStrings:aronia in the host's appsettings files."));
+                $"The host's SQLite database is {file}, outside the project (resolved: {resolved}). Delete that file (with its -wal and -shm) yourself, or keep the database under the project."));
         }
         return file;
+    }
+
+    /// <summary>The full path with every existing symlink along it resolved, so a link inside the project to a file outside isn't mistaken for one inside.</summary>
+    private static string ResolvePath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var root = Path.GetPathRoot(full) ?? Path.DirectorySeparatorChar.ToString();
+        var current = root;
+        foreach (var part in full[root.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = Path.Combine(current, part);
+            FileSystemInfo? info = Directory.Exists(candidate) ? new DirectoryInfo(candidate) : File.Exists(candidate) ? new FileInfo(candidate) : null;
+            if (info?.LinkTarget is not null)
+            {
+                try
+                {
+                    current = info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? candidate;
+                    continue;
+                }
+                catch (IOException)
+                {
+                    // A dangling link: keep its path and let the containment check decide.
+                }
+            }
+            current = candidate;
+        }
+        return current;
     }
 
     private static string? NestedValue(JsonObject? json, string section, string key)
@@ -705,11 +746,16 @@ internal static class DevCommand
     /// <summary>Deletes a SQLite database file and its <c>-wal</c> and <c>-shm</c> logs; uploaded files stay.</summary>
     internal static void ResetSqliteFile(CliOutput log, string file)
     {
+        var existed = false;
         foreach (var path in new[] { file, file + "-wal", file + "-shm" })
         {
-            File.Delete(path);
+            if (File.Exists(path))
+            {
+                existed = true;
+                File.Delete(path);
+            }
         }
-        log.Note($"Database: deleted {file} (and its -wal and -shm logs).");
+        log.Note(existed ? $"Database: deleted {file} (and its -wal and -shm logs)." : $"Database: there was no SQLite database file at {file} yet; starting from an empty database.");
     }
 
     /// <summary>

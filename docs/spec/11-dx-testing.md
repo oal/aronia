@@ -193,12 +193,14 @@ Then the loop is:
   before the host starts: Postgres drops and recreates the project container's `aronia` database, leaving the
   container and volume; SQLite deletes the file the host's configuration names (`ConnectionStrings:aronia` in its
   `appsettings.Development.json`, then `appsettings.json`, or the starter's `Data:Root`/`data/aronia.db`), with its
-  `-wal` and `-shm` logs, and refuses a file outside the project, naming it. It loses local users, passkeys and
-  tokens, which `aronia reset` keeps, and says so first; on a terminal it asks, and in a pipe or for an agent the flag
-  is the confirmation. Uploaded files stay (`blobs.collect` removes those nothing refers to later). `aronia dev` also
-  watches the manifest: when the model's single site changes (a rename, a second site added), it stops the host's
-  process tree, starts it again with the new site's address and prints one note saying why. `aspire run` sets the same
-  variables at launch and doesn't follow the manifest; restart the AppHost after renaming a site.
+  `-wal` and `-shm` logs (a missing file is already empty), and refuses a file outside the project (resolving symlinks),
+  naming it. It loses local users, passkeys and tokens, which `aronia reset` keeps, and says so first; on a terminal it
+  asks (before anything is changed, including starting Postgres), and in a pipe or for an agent the flag is the
+  confirmation. Uploaded files stay (`blobs.collect` removes those nothing refers to later). `aronia dev` also
+  watches the manifest: when the model's single site changes (a rename, or losing its only site), it stops the host's
+  process tree, starts it again with the new site's address (or none) and prints one note saying why; a manifest caught
+  mid-write is read again after a short wait. `aspire run` sets the same variables at launch and doesn't follow the
+  manifest; update `WithAronia`'s `site:` and restart the AppHost after renaming a site.
 - **The seed is idempotent.** It is applied on first run, and `aronia seed` repairs it later. `aronia reset` drops
   and reseeds the database, and is refused unless the environment is `development` or `test`. As built (M5-B): `aronia
   seed` applies the seed plan through `plans.apply` (a second apply reports every step `unchanged` and publishes
@@ -274,7 +276,8 @@ As built (M6-B):
   address (`Aronia:Sites:{site}:Origin` and `:PreviewUrl`: the front end's address, or the host's own when there is no
   front end) wired as Aspire does. `--reset` empties the database before the
   host starts (Postgres: drop and recreate the container's `aronia` database; SQLite: delete the configured file and its
-  `-wal` and `-shm` logs), prints what it loses and asks on a terminal; in a pipe or for an agent the flag confirms.
+  `-wal` and `-shm` logs, a missing file already being empty), prints what it loses and asks on a terminal before
+  touching the container or files; in a pipe or for an agent the flag confirms.
   It watches the manifest and restarts the host with new site variables when the model's single site changes, including
   while it waits for the first start. Child output is prefixed (`[host]`,
   `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume.
