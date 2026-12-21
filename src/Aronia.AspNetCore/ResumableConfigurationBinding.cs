@@ -218,10 +218,10 @@ internal static class ResumableConfigurationBinder
 internal static class ConfigurationBinding
 {
     /// <summary>
-    /// Whether a configuration-binding exception is a value conversion failure. The generated binder and the runtime
-    /// binder both wrap the underlying parse/overflow failure; the message is the fallback for binders that don't.
+    /// Whether a configuration-binding exception is a value conversion failure. Both the generated and the runtime
+    /// binder wrap the parse/overflow failure with this message; another setup's own exception isn't a binding failure
+    /// even when it wraps an <see cref="ArgumentException"/>.
     /// </summary>
     public static bool IsConversion(InvalidOperationException ex) =>
-        ex.InnerException is FormatException or OverflowException or ArgumentException
-        || ex.Message.Contains("Failed to convert configuration value", StringComparison.Ordinal);
+        ex.Message.Contains("Failed to convert configuration value", StringComparison.Ordinal);
 }
