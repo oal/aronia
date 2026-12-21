@@ -7,6 +7,7 @@ import { getRequestHeader, getRequestUrl, getResponseHeader, setResponseHeader, 
 import {
   AroniaError,
   ORIGIN_HEADER,
+  budgetTags,
   createTagCache,
   createTagCollector,
   createRevalidateHandler,
@@ -299,6 +300,10 @@ export interface AroniaHandlerOptions {
   revalidatePath?: string;
   /** Mark the preview cookie Secure. Default true (browsers treat http://localhost as secure). */
   secureCookie?: boolean;
+  /** The response header that carries cache tags. Default `Cache-Tag`. */
+  tagHeader?: string;
+  /** The most tags a page's header carries before they collapse to `s:{site}` and `x:{site}`. Default 200. */
+  maxTags?: number;
 }
 
 /**
@@ -314,10 +319,25 @@ export interface AroniaHandlerOptions {
  */
 export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Request, next: (request: Request) => Response | Promise<Response>) => Promise<Response> {
   const configuredSecret = () => options.revalidateSecret ?? env("ARONIA_REVALIDATE_SECRET");
-  const cache = options.cache === undefined ? (configuredSecret() && !isDevelopment() ? createTagCache() : null) : options.cache;
+  const maxTags = options.maxTags ?? 200;
+  const cache = options.cache === undefined ? (configuredSecret() && !isDevelopment() ? createTagCache({ maxTags }) : null) : options.cache;
   const revalidatePath = options.revalidatePath ?? "/__aronia/revalidate";
+  const tagHeader = options.tagHeader ?? "Cache-Tag";
   let revalidate: ((request: Request) => Promise<Response>) | null = null;
   let revalidateSecret: string | undefined;
+  /** Caps a response's tag header on the way out (server functions merge the full set until the end). */
+  const capped = (response: Response): Response => {
+    const value = response.headers.get(tagHeader);
+    if (value === null) return response;
+    const tags = tagsOf(value);
+    const cappedTags = budgetTags(tags, [], maxTags);
+    const header = cappedTags.join(",");
+    if (header === value) return response;
+    const headers = new Headers(response.headers);
+    if (cappedTags.length > 0) headers.set(tagHeader, header);
+    else headers.delete(tagHeader);
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  };
   return async (request, next) => {
     const baseUrl = cmsUrl(options);
     const preview = await handlePreviewRequest(request, {
@@ -343,6 +363,7 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     }
     // Requests in preview never touch the cache (their responses are private, no-store anyway).
     const inPreview = previewTokenOfRequest(request) !== null;
-    return cache && !inPreview ? cache.handle(request, next) : await next(request);
+    const response = cache && !inPreview ? await cache.handle(request, next) : await next(request);
+    return capped(response);
   };
 }

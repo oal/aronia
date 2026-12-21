@@ -32,8 +32,8 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
     of another environment's changes written into a sync changeset, entries set aside before it publishes (`setAside`,
     M10-B2), or the changeset finished: the source, its environment, the step, the counts and the cursor). As built
     (audit class): `content.reset`, the first event of the log `system.reset` leaves (how many entries went, how many
-    sources' sync state and unsent webhook deliveries it cleared), tagged `s:{site}` and `r:{site}:{locale}` for every
-    site and locale, so revalidate webhooks purge every site. A feed (`GET /feed`, `sync.changes`) reaching it from an earlier cursor refuses that cursor (`badCursor`).
+    sources' sync state and unsent webhook deliveries it cleared), tagged `s:{site}`, `x:{site}`, and `r:{site}:{locale}`
+    for every site and locale, so revalidate webhooks purge every site. A feed (`GET /feed`, `sync.changes`) reaching it from an earlier cursor refuses that cursor (`badCursor`).
 
   Payloads are typed records in C# and appear in the OpenAPI document as webhook schemas.
 
@@ -121,7 +121,9 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   and `where`/`select` filter and shape it ([Documents in deliveries](#documents-in-deliveries-m18-b)).
 - A publish's cache tags include the referrers of any entry whose title or URL changed
   ([06 API](06-api.md#caching)), so one rename can produce many tags. Purge integrations send them in batches that fit
-  the CDN's API limits.
+  the CDN's API limits. Every publish also carries the site's `x:{site}` budget tag for each site whose published
+  content it can change (every site for a shared entry or referrer), so a response whose tags were collapsed over the
+  budget is purged too.
 - `aronia webhooks test <id>` and replaying a delivery are built in.
 
 As built (M6-A):
@@ -173,7 +175,8 @@ As built (M6-A):
   `entry.deleted`, `changeset.published`, `schema.applied`, `entry.moved`, any event with cache tags); the entry events
   of a changeset publish are left out, because the changeset's event carries every tag of the publish. More than
   `Aronia:Webhooks:MaxTagsPerDelivery` (default 250) tags are sent in parts. The adapter verifies the signature, then
-  purges or revalidates every tag (`s:{site}` means the whole site). A site with a host per locale needs nothing else:
+  purges or revalidates every tag (`s:{site}` means the whole site; `x:{site}` names a response collapsed over the tag
+  budget, and every publish that can change the site's content emits it). A site with a host per locale needs nothing else:
   the route tags already name the locale (`r:{site}:{locale}`), and the page cache keys its pages by host and path
   (the adapters send `Vary: Host` there), so a purge reaches each locale's host's pages.
 - **Deploying a front end on a host per locale.** The front end tells the locale from the browser's `Host`, so whatever

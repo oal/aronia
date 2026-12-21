@@ -17,6 +17,7 @@ internal sealed partial class PostgresContentStore
         var stubs = new List<(Guid Entry, DocumentStub Stub)>();
         var routes = new List<RouteRow>();
         var referrers = new List<ReferenceRow>();
+        var referrerSites = new Dictionary<Guid, string?>();
         var lastNumbers = new Dictionary<(Guid, string), int>();
         var checkpoints = new Dictionary<(Guid, string), VersionRow>();
         var layerNumbers = new Dictionary<(Guid, string), int>();
@@ -30,7 +31,8 @@ internal sealed partial class PostgresContentStore
                 ($"SELECT {DraftColumns} FROM drafts WHERE entry_id = ANY($1) ORDER BY entry_id, changeset_id NULLS FIRST, locale COLLATE \"C\"", [Sql.UuidArray(ids)]),
                 ("SELECT entry_id, site_id, locale, doc->'sys'->>'title', doc->'sys'->>'url' FROM published_documents WHERE entry_id = ANY($1)", [Sql.UuidArray(ids)]),
                 ($"{RouteSelect} WHERE r.entry_id = ANY($1) AND r.kind IN ('canonical', 'fallback') ORDER BY r.entry_id, r.site_id, r.locale, r.kind", [Sql.UuidArray(ids)]),
-                ($"SELECT {ReferenceColumns} FROM reference_index WHERE to_entry_id = ANY($1) AND published ORDER BY to_entry_id, from_entry_id, from_locale COLLATE \"C\", draft, field_path",
+                ($"SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, e.site_id FROM reference_index ri JOIN entries e ON e.id = ri.from_entry_id " +
+                    "WHERE ri.to_entry_id = ANY($1) AND ri.published ORDER BY ri.to_entry_id, ri.from_entry_id, ri.from_locale COLLATE \"C\", ri.draft, ri.field_path",
                     [Sql.UuidArray(ids)]),
                 ("SELECT entry_id, locale, max(number) FROM versions WHERE entry_id = ANY($1) GROUP BY entry_id, locale", [Sql.UuidArray(ids)]),
                 // FOR KEY SHARE: versions.prune (FOR UPDATE SKIP LOCKED) can't remove a checkpoint this transaction is about to
@@ -58,7 +60,11 @@ internal sealed partial class PostgresContentStore
                         case 1: drafts.Add(MapDraft(r)); break;
                         case 2: stubs.Add((r.GetGuid(0), new DocumentStub(r.GetText(1), r.GetString(2), r.GetText(3), r.GetText(4)))); break;
                         case 3: routes.Add(MapRoute(r)); break;
-                        case 4: referrers.Add(MapReference(r)); break;
+                        case 4:
+                            var reference = MapReference(r);
+                            referrers.Add(reference);
+                            referrerSites[reference.FromEntryId] = r.GetText(10);
+                            break;
                         case 5: lastNumbers[(r.GetGuid(0), r.GetString(1))] = r.GetInt32(2); break;
                         case 6: var checkpoint = MapVersion(r); checkpoints[(checkpoint.EntryId, checkpoint.Locale)] = checkpoint; break;
                         case 7: layerNumbers[(r.GetGuid(0), r.GetString(1))] = r.GetInt32(2); break;
@@ -69,7 +75,7 @@ internal sealed partial class PostgresContentStore
             }).ConfigureAwait(false);
         }
         return new PublishInputs(revisions, drafts.ToLookup(d => d.EntryId), stubs.ToLookup(s => s.Entry, s => s.Stub), routes.ToLookup(r => r.EntryId),
-            referrers.ToLookup(r => r.ToEntryId), lastNumbers, checkpoints, layerNumbers, placementRows, siblingKeys);
+            referrers.ToLookup(r => r.ToEntryId), lastNumbers, checkpoints, layerNumbers, placementRows, siblingKeys, referrerSites);
     }
 
     public async ValueTask<ILookup<Guid, RouteRow>> GetEntryRoutesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>

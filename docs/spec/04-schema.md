@@ -324,7 +324,7 @@ public partial record Guide : IPage
 *As built (M20-A)*: groups and type minimums. *As built (M20-B)*: field visibility, with its rules and plan step as
 in [09](09-security.md#visibility-m20) (the property must be nullable; a widening is `destructive`; a `[Searchable]`
 field's step drops the type's search documents, `dropSearchDocuments`; since the M20 review every field visibility step
-purges the type's cached responses in every site, `purgeType`: `s:{site}` and the type's listings).
+purges the type's cached responses in every site, `purgeType`: `s:{site}`, `x:{site}` and the type's listings).
 
 - `[assembly: VisibilityGroup("members", Label = "Members", Description = "…", RenamedFrom = ["subscribers"])]`: the
   label and description are the group's English texts, and `Labels.*.resx` translate them under `visibility:{key}` and
@@ -609,7 +609,7 @@ them voided; `token.revoked` for each), grants limited to the site or to a subtr
 for each user and source, as for any change of grants), and webhooks stop filtering on it: one filtered to the
 site alone is disabled with the reason and keeps its filter, so enabling it again never widens it to every site. Shared
 entries' documents in a locale no remaining site has go, with the locale's row. Files stay with their assets (shared);
-`blobs.collect` takes those nothing refers to any more. Purges carry `s:{site}` and the site's `r:{site}:{locale}`;
+`blobs.collect` takes those nothing refers to any more. Purges carry `s:{site}`, `x:{site}` and the site's `r:{site}:{locale}`;
 `tree_versions` keeps counting, so a site of the same id added later never matches an old tree cursor.
 
 When nothing is stored for the site, the step isn't destructive and startup applies it.
@@ -805,7 +805,7 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
     actions that project published documents again (`pruneField`, `rebuildDocuments`, `createVariants`) name every
     re-projected entry (`e:{id}`) in the `schema.applied` event's cache tags; the first two also name the type's listings
     (`l:{site}:{type}:{locale}`), which a response of counts has alone.
-  - A type rename purges every site (`s:{site}`, `r:{site}:{locale}`, and the type's listings under both keys): responses name
+  - A type rename purges every site (`s:{site}`, `x:{site}`, `r:{site}:{locale}`, and the type's listings under both keys): responses name
     the type of every entry they show, in reference stubs, trees and routes listings too, without a tag of the entry's.
   - `createVariants` and `rewriteDrafts` rewrite drafts in every layer, scheduled changesets included, without
     changing what they publish; their content hash changes. (Relevant to v1 approvals, which bind to that hash: a

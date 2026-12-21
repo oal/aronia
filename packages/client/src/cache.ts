@@ -63,6 +63,8 @@ export interface TagCacheOptions {
   key?: (url: URL) => string;
   /** The response header that carries the page's cache tags. Default `Cache-Tag`. */
   tagHeader?: string;
+  /** The most tags a page's header carries before they collapse to `s:{site}` and `x:{site}`. Default 200. */
+  maxTags?: number;
   /** Requests that must never be served from (or stored in) the cache, such as preview requests. */
   bypass?: (request: Request) => boolean;
   /** The current time in milliseconds (for tests). */
@@ -97,13 +99,37 @@ export interface TagCache {
   clear(): void;
 }
 
-/** The site a page belongs to, from its tags (`r:{site}:{locale}` or `l:{site}:…`). */
+/** The site a page belongs to, from its tags (`r:{site}:{locale}`, `l:{site}:…`, `s:{site}` or `x:{site}`). */
 function siteOf(tags: readonly string[]): string | null {
   for (const tag of tags) {
     const parts = tag.split(":");
-    if ((parts[0] === "r" || parts[0] === "l") && parts[1]) return parts[1];
+    if ((parts[0] === "r" || parts[0] === "l" || parts[0] === "s" || parts[0] === "x") && parts[1]) return parts[1];
   }
   return null;
+}
+
+/**
+ * Applies the tag budget to a page's tags (docs/spec/06-api.md#caching): unchanged up to `max`, else `s:{site}` and
+ * `x:{site}` for each site named by the tags' `r:`, `l:`, `s:` and `x:` tags or given in `sites` (the bound client's
+ * site). Every publish that can change a site's content emits `x:{site}`, so a collapsed response is still purged.
+ */
+export function budgetTags(tags: readonly string[], sites: readonly string[] = [], max = 200): string[] {
+  const distinct = [...new Set(tags)];
+  if (distinct.length <= max) return distinct;
+  const touched = new Set<string>();
+  const add = (site: string | undefined) => {
+    if (site) touched.add(site);
+  };
+  for (const site of sites) add(site);
+  for (const tag of distinct) {
+    const colon = tag.indexOf(":");
+    if (colon <= 0) continue;
+    const kind = tag.slice(0, colon);
+    if (kind === "r" || kind === "l" || kind === "s" || kind === "x") {
+      add(tag.slice(colon + 1).split(":")[0]);
+    }
+  }
+  return [...touched].flatMap((site) => [`s:${site}`, `x:${site}`]);
 }
 
 const TRACKING = /^(utm_.*|gclid|fbclid|msclkid|mc_cid|mc_eid)$/i;
@@ -131,6 +157,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
   const maxVariants = options.maxVariantsPerPath ?? 8;
   const keyOf = options.key ?? defaultCacheKey;
   const tagHeader = options.tagHeader ?? "Cache-Tag";
+  const maxTags = options.maxTags ?? 200;
   const now = options.now ?? Date.now;
   const pages = new Map<string, CachedPage>();
   const byTag = new Map<string, Set<string>>();
@@ -183,11 +210,30 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
   /** Hosts other than a page's origin that render its page rather than redirect, until when (bounded by clearing). */
   const sharedHosts = new Map<string, number>();
 
+  const parseTags = (response: Response): string[] =>
+    (response.headers.get(tagHeader) ?? "").split(",").map((t) => t.trim()).filter((t) => t.length > 0);
+
+  /** Rewrites a response's tag header to the capped set (the body is kept as it is). */
+  function withHeader(response: Response, full: readonly string[], capped: readonly string[]): Response {
+    const value = capped.join(",");
+    if ((response.headers.get(tagHeader) ?? "") === value) return response;
+    const headers = new Headers(response.headers);
+    if (capped.length > 0) headers.set(tagHeader, value);
+    else headers.delete(tagHeader);
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  }
+
+  /** The full tags read from the render are indexed; the header sent and stored is capped. */
+  function capped(response: Response): Response {
+    const full = parseTags(response);
+    return withHeader(response, full, budgetTags(full, [], maxTags));
+  }
+
   return {
     async handle(request, render) {
       const head = request.method === "HEAD";
       if ((request.method !== "GET" && !head) || options.bypass?.(request)) {
-        return await render(request);
+        return capped(await render(request));
       }
       const url = new URL(request.url);
       const base = keyOf(url);
@@ -203,7 +249,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
           if (sharedHosts.size >= MAX_SHARED_HOSTS) sharedHosts.clear();
           sharedHosts.set(host, now() + ttl);
         }
-        return response;
+        return capped(response);
       }
       if (hit && now() - hit.storedAt < ttl) {
         // Refresh its place in the eviction order (the Map keeps insertion order).
@@ -215,37 +261,53 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
       }
       if (hit) drop(key);
       const response = await render(request);
+      const fullTags = parseTags(response);
+      const shippedTags = budgetTags(fullTags, [], maxTags);
       // A HEAD's empty body must never stand in for the page.
-      if (head) return response;
-      const tags = (response.headers.get(tagHeader) ?? "").split(",").map((t) => t.trim()).filter((t) => t.length > 0);
+      if (head) return withHeader(response, fullTags, shippedTags);
       const cacheControl = response.headers.get("Cache-Control") ?? "";
       const vary = varyOf(response);
       if (
         response.status !== 200 ||
-        tags.length === 0 ||
+        fullTags.length === 0 ||
         vary === null ||
         response.headers.has("Set-Cookie") ||
         /\b(private|no-store)\b/i.test(cacheControl)
       ) {
-        return response;
+        return withHeader(response, fullTags, shippedTags);
       }
       const storeKey = fullKey(base, vary, request);
       const variants = byPath.get(url.pathname);
       const known = pages.has(storeKey);
       const length = Number(response.headers.get("Content-Length") ?? "0");
       if ((!known && variants !== undefined && variants.size >= maxVariants) || length > maxBytes / 4) {
-        return response;
+        return withHeader(response, fullTags, shippedTags);
       }
       const body = await response.arrayBuffer();
       const fresh = new Headers(response.headers);
       fresh.set("X-Aronia-Cache", "miss");
+      if (shippedTags.length > 0) fresh.set(tagHeader, shippedTags.join(","));
+      else fresh.delete(tagHeader);
       if (body.byteLength <= maxBytes / 4) {
+        const stored = new Headers(response.headers);
+        if (shippedTags.length > 0) stored.set(tagHeader, shippedTags.join(","));
+        else stored.delete(tagHeader);
         const headers: [string, string][] = [];
-        response.headers.forEach((value, name) => headers.push([name, value]));
+        stored.forEach((value, name) => headers.push([name, value]));
         // Learnt vary lists are hints: forgetting them only costs a miss, so they are bounded by clearing.
         if (varyByKey.size >= maxEntries * 2) varyByKey.clear();
         varyByKey.set(base, vary);
-        keep(storeKey, { body, status: response.status, headers, tags, site: siteOf(tags), storedAt: now(), path: url.pathname, origin: response.headers.get(ORIGIN_HEADER) });
+        keep(storeKey, {
+          body,
+          status: response.status,
+          headers,
+          // Both the full set (for precise purges) and the tags the response carries (so purge("x:{site}") drops it).
+          tags: [...new Set([...fullTags, ...shippedTags])],
+          site: siteOf(fullTags),
+          storedAt: now(),
+          path: url.pathname,
+          origin: response.headers.get(ORIGIN_HEADER),
+        });
       }
       return new Response(body.slice(0), { status: response.status, headers: fresh });
     },

@@ -83,7 +83,7 @@ public sealed class QueryOptions
     /// <summary>How many of a batch's sub-queries run at once (<c>Aronia:Query:BatchConcurrency</c>, default 4).</summary>
     public int BatchConcurrency { get; set; } = 4;
 
-    /// <summary>The most cache tags a response carries before they are replaced by <c>s:{site}</c> (<c>Aronia:Cache:MaxTags</c>, default 200).</summary>
+    /// <summary>The most cache tags a response carries before they are replaced by <c>s:{site}</c> and <c>x:{site}</c> (<c>Aronia:Cache:MaxTags</c>, default 200).</summary>
     public int MaxTags { get; set; } = 200;
 
     /// <summary>The response header carrying cache tags (<c>Aronia:Cache:TagHeader</c>; <c>Cache-Tag</c>, or <c>Surrogate-Key</c> for Fastly).</summary>
@@ -96,16 +96,19 @@ public sealed class QueryOptions
     public int StaleWhileRevalidate { get; set; } = 300;
 
     /// <summary>
-    /// Applies the tag budget: tags beyond <see cref="MaxTags"/> are replaced by the site's catch-all tag, because CDN
-    /// header limits (about 16 KB) would otherwise truncate them.
+    /// Applies the tag budget: tags beyond <see cref="MaxTags"/> are replaced by the site's catch-all tag
+    /// <c>s:{site}</c> and its budget tag <c>x:{site}</c>, because CDN header limits (about 16 KB) would otherwise
+    /// truncate them. Every publish that can change a site's published content emits <c>x:{site}</c>.
     /// </summary>
     public IReadOnlyList<string> Budget(IEnumerable<string> tags, string siteId) => Budget(tags, [siteId]);
 
-    /// <summary>The budget for a response over several sites (a batch): over it, each site's catch-all tag.</summary>
+    /// <summary>The budget for a response over several sites (a batch): over it, each site's catch-all and budget tags.</summary>
     public IReadOnlyList<string> Budget(IEnumerable<string> tags, IReadOnlyCollection<string> siteIds)
     {
         var distinct = tags.Distinct(StringComparer.Ordinal).ToList();
-        return distinct.Count > MaxTags ? [.. siteIds.Distinct(StringComparer.Ordinal).Select(s => $"s:{s}")] : distinct;
+        return distinct.Count > MaxTags
+            ? [.. siteIds.Distinct(StringComparer.Ordinal).SelectMany(s => new[] { $"s:{s}", $"x:{s}" })]
+            : distinct;
     }
 }
 

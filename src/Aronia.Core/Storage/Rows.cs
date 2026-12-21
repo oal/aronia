@@ -593,10 +593,10 @@ public sealed record EntryInputs(EntryRow Entry, IReadOnlyList<PartRow> Parts, I
 /// <summary>
 /// What the publishing pipeline reads about the entries it writes, for all of them at once before its first write
 /// (<see cref="IContentStore.GetPublishInputsAsync"/>): each entry's revision, drafts in every layer, document stubs,
-/// routes (canonical and fallback), and the published references to it; per part, the last version number, the
-/// publishing layer's latest checkpoint and the number of the layer's last publish; the placements of the entries
-/// and of their parents; and the sort keys of the siblings outside the publish that placing its tree pages asks about
-/// (<see cref="Aronia.Content.SiblingProbe"/>). Parts are keyed <c>(entry, locale)</c> with <c>""</c> for the invariant part.
+/// routes (canonical and fallback), and the published references to it with each referrer's site; per part, the last
+/// version number, the publishing layer's latest checkpoint and the number of the layer's last publish; the placements
+/// of the entries and of their parents; and the sort keys of the siblings outside the publish that placing its tree pages
+/// asks about (<see cref="Aronia.Content.SiblingProbe"/>). Parts are keyed <c>(entry, locale)</c> with <c>""</c> for the invariant part.
 /// </summary>
 public sealed record PublishInputs(
     IReadOnlyDictionary<Guid, long> Revisions,
@@ -608,7 +608,8 @@ public sealed record PublishInputs(
     IReadOnlyDictionary<(Guid Entry, string Locale), VersionRow> Checkpoints,
     IReadOnlyDictionary<(Guid Entry, string Locale), int> LayerPublishNumbers,
     IReadOnlyDictionary<Guid, PlacementRow> Placements,
-    Aronia.Content.ISiblingKeys Siblings);
+    Aronia.Content.ISiblingKeys Siblings,
+    IReadOnlyDictionary<Guid, string?> ReferrerSites);
 
 /// <summary>
 /// An edit lease (<c>draft_leases</c>, docs/spec/13-admin.md#edit-leases): who holds a part in a layer and until when.

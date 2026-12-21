@@ -50,7 +50,7 @@ public sealed class TypedReadTests : IDisposable
 
     private const string ResolveSelect = "*,...essay{" + EssaySelect + "}";
 
-    private async Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null)
+    private async Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null, bool includeSettings = true)
     {
         var host = await AroniaTestHost.StartAsync<ReadingModel>(cms => cms.AddSite<ReadingSite>().UseFileSystemBlobs(_blobs).UseNetVips(), configuration: configuration);
         var sha = (string)(await MediaTests.UploadAsync(host, MediaTests.Jpeg(640, 480), "Ridge.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!["sha256"]!;
@@ -88,6 +88,11 @@ public sealed class TypedReadTests : IDisposable
               ]
             }
             """)!;
+        if (!includeSettings)
+        {
+            var steps = plan["steps"]!.AsArray();
+            steps.Remove(steps.Single(s => (string?)s!["create"] == "readingSettings"));
+        }
         (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.OK);
         return host;
     }
@@ -710,9 +715,28 @@ public sealed class TypedReadTests : IDisposable
         var later = await OpenAsync(host);
         Assert.Null(await later.SingletonAsync<ReadingSettings>(cancellationToken: Ct));
         Assert.Contains("s:main", later.CacheTags);
+        Assert.Contains("l:main:readingSettings:en", later.CacheTags);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => later.SingletonAsync<Essay>(cancellationToken: Ct));
         Assert.Equal(ProblemCode.NotFound, (await Assert.ThrowsAsync<ProblemException>(() => OpenAsync(host, new ReadRequest { Site = "other" }))).Problem.Code);
+    }
+
+    [Fact]
+    public async Task A_singleton_read_before_its_first_publish_has_the_tag_that_publish_emits()
+    {
+        await using var host = await StartAsync(includeSettings: false);
+        var site = await OpenAsync(host, new ReadRequest { Locale = "en" });
+        Assert.Null(await site.SingletonAsync<ReadingSettings>(cancellationToken: Ct));
+        Assert.Contains("s:main", site.CacheTags);
+        Assert.Contains("l:main:readingSettings:en", site.CacheTags);
+
+        var id = (string)(await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "readingSettings", ["site"] = "main", ["fields"] = new JsonObject(),
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.events WHERE type = 'entry.published' AND entry_id = $1::uuid AND $2 = ANY(cache_tags)", id, "l:main:readingSettings:en"));
     }
 
     [Fact]

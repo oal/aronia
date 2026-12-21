@@ -661,6 +661,9 @@ public interface IContentStore
     /// <summary>Marks the rows of a part's published version (none when null) as the published ones, and no others.</summary>
     ValueTask SetPublishedReferencesAsync(Guid entryId, string locale, Guid? versionId, CancellationToken cancellationToken);
 
+    /// <summary>The site each of these entries belongs to (null for a shared entry), in one statement; missing ids are left out.</summary>
+    ValueTask<IReadOnlyDictionary<Guid, string?>> GetEntrySitesAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
     /// <summary>Reference rows pointing to an entry: published ones only, or drafts' as well.</summary>
     ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesToAsync(Guid entryId, bool publishedOnly, CancellationToken cancellationToken);
 

@@ -237,7 +237,8 @@ public sealed class SiteReader
         }
         if (Model.ReadKey(type) is not { } typeKey)
         {
-            // A pending schema plan hasn't made the type yet: what shows none is purged with the site, as when one is published.
+            // A pending schema plan hasn't made the type yet: what shows none is purged with the site (s:{site}), which
+            // the schema change that adds the type emits.
             Track([$"s:{Scope.Site.Id}"]);
             return null;
         }

@@ -381,12 +381,15 @@ absolute on the site's origin; `noindex` in preview and for a site that isn't `i
   a failed `fetch`, which becomes a plain error. In development (`isDevelopment()`) the original is thrown, for the starters'
   error pages to show. Await reads inside the function: one returned as an unawaited promise is thrown as it is, and its cache
   tags are missed.
-- `aroniaHandler({ revalidateSecret, cache, purge })` wraps the server entry's `fetch` (`src/server.ts`): the preview
+- `aroniaHandler({ revalidateSecret, cache, purge, tagHeader, maxTags })` wraps the server entry's `fetch` (`src/server.ts`): the preview
   routes, the revalidate endpoint at `/__aronia/revalidate`, then the page cache for everything else (requests in
   preview bypass it). Without a `cache` option there is one in memory when a revalidate secret is configured, except in
   development (`isDevelopment()`: Vite's `import.meta.env.DEV`, else `NODE_ENV=development`), where a dev server, which
   `aronia dev` and the Aspire hosting give a secret, must show a changed template on the next request; a `cache` passed
-  in is used there too. Vitest sets `import.meta.env.DEV`, so tests of an app get no default cache either: pass one. Entering preview (`POST /__aronia/preview`) is refused (403) unless `Sec-Fetch-Site` is
+  in is used there too. Vitest sets `import.meta.env.DEV`, so tests of an app get no default cache either: pass one. It
+  caps the response's tag header on the way out (`maxTags`, default 200) to `s:{site}` and `x:{site}` when the union of
+  the page's server functions' tags exceeds the budget; `withRequest` itself keeps the full set so the merge is
+  complete. Entering preview (`POST /__aronia/preview`) is refused (403) unless `Sec-Fetch-Site` is
   `same-origin` when the browser sends it, or a sent `Origin` names the front end's host (or `X-Forwarded-Host`), so
   another site can't put a browser into a preview of its choosing; a body that isn't a form or JSON is a 400.
 
@@ -398,13 +401,14 @@ has a `fallback`. A template may carry `head(entry)`, and `pageHead` builds the 
 `@aronia-cms/client`, `@aronia-cms/preview` and `@aronia-cms/richtext`); typed by `aronia.gen.ts` (`App.Locals.aronia` is
 `AroniaLocals<Schema>`):
 
-- `aroniaMiddleware(cms, { revalidateSecret, cache, purge, stream })` is `src/middleware.ts`'s `onRequest`. It mounts the
+- `aroniaMiddleware(cms, { revalidateSecret, cache, purge, stream, tagHeader, maxTags })` is `src/middleware.ts`'s `onRequest`. It mounts the
   preview routes (`/__aronia/preview`, `…/exit`, `…/stream`, from `@aronia-cms/preview`) and the revalidate endpoint
   (`/__aronia/revalidate`, `createRevalidateHandler`), keeps the tag-indexed page cache (`createTagCache`; by default
   when a revalidate secret is configured and not in development, as for TanStack Start; requests in preview bypass it), and for every other
   on-demand request sets `Astro.locals.aronia`: the client bound to the request's preview token (from the HttpOnly
   cookie, checked with the CMS) and a tag collector, and the preview session. A response that read from the CMS gets
-  `Cache-Tag` (failed reads included) and `Cache-Control` (`private, no-store` in preview, set on every response then;
+  `Cache-Tag` (failed reads included), capped to the budget (`maxTags`, default 200: `s:{site}` and `x:{site}` for
+  each site named by the tags or the request's site), and `Cache-Control` (`private, no-store` in preview, set on every response then;
   `no-store` for a status that isn't a page, a redirect, a not-found or gone (a 500; M10-C2); otherwise TanStack
   Start's public value unless the page set `private` or `no-store`); one that read nothing is left
   as it is. HTML is read whole before the headers are set, so what components read while Astro streams still tags the
@@ -2016,9 +2020,10 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   with Standard Webhooks headers (`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<base64 HMAC-SHA256 of
   "{id}.{timestamp}.{body}" keyed by the secret's bytes after whsec_>`). The adapter checks the signature over the raw
   body and a timestamp within five minutes, answers 2xx (anything else is retried with backoff, the same `webhook-id`),
-  and purges or revalidates each tag; `s:{site}` stands for the whole site. A publish with more than 250 tags arrives
-  in parts (`part`/`parts`). The tags are exactly those of 06's caching rules, so a page that collected `e:` and `l:`
-  tags from its responses is purged when anything it showed changes.
+  and purges or revalidates each tag; `s:{site}` stands for the whole site, and `x:{site}` purges a response whose tags
+  were collapsed over the budget (every publish that can change the site's content emits it). A publish with more than
+  250 tags arrives in parts (`part`/`parts`). The tags are exactly those of 06's caching rules, so a page that
+  collected `e:` and `l:` tags from its responses is purged when anything it showed changes.
 
 - As built (M6-B): `@aronia-cms/client` has the framework-free receiving end. `verifyWebhook(headers, body, { secret })`
   checks the Standard Webhooks headers with Web Crypto (any of several `v1,` signatures, for rotated secrets; a
@@ -2027,10 +2032,15 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   the same `webhook-id`) and 405 for anything but POST. It checks the headers and the timestamp before it reads the body,
   reads at most `maxBodyBytes` (256 KiB; more is a 413), and `createRevalidateHandler` (what the adapter mounts) remembers
   the ids it purged within the window, so a replayed message is answered 204 without purging again (a failed purge isn't
-  remembered, so the retry purges). `createTagCache({ ttlMs, maxEntries, maxBytes, maxVariantsPerPath, key, bypass })`
+  remembered, so the retry purges). `budgetTags(tags, sites, max = 200)` caps a tag list: unchanged up to the budget,
+  else `s:{site}` and `x:{site}` for each site taken from the `r:`, `l:`, `s:` and `x:` tags plus `sites` (the bound
+  client's site). `createTagCache({ ttlMs, maxEntries, maxBytes, maxVariantsPerPath, key, tagHeader, maxTags, bypass })`
   is a page cache keyed by URL and indexed by the pages' `Cache-Tag`: it keeps GET responses that are 200, tagged,
   public, set no cookie and don't `Vary: *` (the headers named in `Vary` become part of the key); a HEAD is answered from
-  a kept GET without a body and never kept. It is bounded by entries (1000) and bytes (64 MiB; a body over a quarter of
+  a kept GET without a body and never kept. It indexes the full tags a page read and stores and sends the capped header
+  (`maxTags`, default 200: `s:{site}` and `x:{site}`), so a publish of one entry still purges pages precisely by their
+  `e:` tags while the response header stays within CDN limits; `s:{site}` purges every page of the site (or with no
+  known site) and `x:{site}` the collapsed ones. It is bounded by entries (1000) and bytes (64 MiB; a body over a quarter of
   that isn't kept), the default key is the path, without the host (made-up `Host` headers share the path's one page),
   drops tracking parameters (`utm_*`, `gclid`, `fbclid`, …) and sorts the rest, and
   at most 8 variants of a path are kept (query strings and the headers it varies on). `Vary: Host` puts the URL's host
@@ -2040,9 +2050,10 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   host (and to a probe host, `isProbeHost`) only, so a request on an alias reaches the app and its redirect; a host that
   renders the page itself (a proxy that rewrites `Host`, a host the CMS doesn't know) is remembered for the ttl and
   shares the kept page from then on (64 such hosts at most). `purge(tags)` drops every page tagged with one of them
-  (`s:{site}` the whole site). The TanStack Start adapter
+  (`s:{site}` the whole site; `x:{site}` is an exact tag). The TanStack Start adapter
   mounts it: with a revalidate secret (`ARONIA_REVALIDATE_SECRET`) self-hosted pages are cached for an hour and purged
-  on publish; without one there is no cache, since nothing would say what changed. A CDN plugs in through `purge`
+  on publish; without one there is no cache, since nothing would say what changed, and the adapter caps the header on
+  the way out (`maxTags`, default 200). A CDN plugs in through `purge`
   (Cloudflare's, Fastly's or Netlify's purge-by-tag API with the same tags), and the pages' `s-maxage` lets it cache
   them until then. Recipes for the platforms in the list above are documentation, not code, in v0.
 

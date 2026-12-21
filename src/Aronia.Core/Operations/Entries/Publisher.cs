@@ -924,11 +924,15 @@ internal static class Publisher
             cacheTags.Add($"a:{anchor.Id}");
             cacheTags.Add($"r:{anchor.SiteId}:{anchor.Locale}");
         }
-        cacheTags.AddRange(Publishing.StubTags(entry.Id, stubsBefore, stubsAfter, writes.Inputs.Referrers[entry.Id]));
+        var referrers = writes.Inputs.Referrers[entry.Id].ToList();
+        var stubTags = Publishing.StubTags(entry.Id, stubsBefore, stubsAfter, referrers);
+        cacheTags.AddRange(stubTags);
         // Lists of the type where it is or was live: a list doesn't show (or carry e: for) an entry until it qualifies,
         // and its filter or sort may read any field, so every publish purges them, not only coming live or going.
         cacheTags.AddRange(Publishing.ListTags(ctx.Schema, entry.Type, stubsBefore.Concat(stubsAfter)));
-        var tags = cacheTags.Distinct().ToList();
+        static bool Shared(IReadOnlyDictionary<Guid, string?> sites, Guid id) => sites.TryGetValue(id, out var site) && site is null;
+        var sharedStubReferrer = stubTags.Count > 0 && referrers.Any(r => Shared(writes.Inputs.ReferrerSites, r.FromEntryId));
+        var tags = Publishing.WithBudgetTag(ctx.Schema, cacheTags, entry.SiteId is null ? null : [entry.SiteId], allSites: entry.SiteId is null || sharedStubReferrer);
         var liveLocales = live.Select(k => k.Locale).ToList();
         var unpublished = plan.Unpublish.Select(p => p.IsInvariant ? null : p.Locale).ToList();
 
@@ -966,8 +970,11 @@ internal static class Publisher
         {
             // Every routed page's routes listing and trees, and the responses of entries that reference it (they show its
             // stub, or null for it), whatever its stub says (M20's verification fixes).
+            var visibilityReferrers = effectiveChanged ? referrers.Where(r => r.FromEntryId != entry.Id).Select(r => r.FromEntryId).Distinct().ToList() : [];
             var visibilityTags = Visibilities.Tags(ctx.Schema, entry.Id, entry.Type, entry.SiteId, type.IsPage,
-                liveLocales.Concat(stubsBefore.Select(d => d.Locale)), effectiveChanged ? writes.Inputs.Referrers[entry.Id].Select(r => r.FromEntryId) : null);
+                liveLocales.Concat(stubsBefore.Select(d => d.Locale)), effectiveChanged ? visibilityReferrers : null);
+            visibilityTags = [.. Publishing.WithBudgetTag(ctx.Schema, visibilityTags, entry.SiteId is null ? null : [entry.SiteId],
+                allSites: entry.SiteId is null || visibilityReferrers.Any(id => Shared(writes.Inputs.ReferrerSites, id)))];
             Visibilities.Emit(ctx, entry.Id, entry.Type, entry.SiteId, changesetId, entry.Visibility, effective, visibilityTags);
             // A changeset's publish carries them on its own event (its entries' events aren't revalidated one by one).
             publicationTags = [.. tags.Concat(visibilityTags).Distinct(StringComparer.Ordinal)];

@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
+  budgetTags,
   createTagCache,
   focalPosition,
   handleRevalidate,
@@ -157,6 +158,37 @@ describe("the tag cache", () => {
   function page(tags: string, body: string, init: ResponseInit = {}) {
     return async () => new Response(body, { status: 200, ...init, headers: { "Cache-Tag": tags, ...(init.headers as Record<string, string> | undefined) } });
   }
+
+  it("caps tags over the budget to the sites' s: and x: tags, taking sites from the tags and the caller", () => {
+    expect(budgetTags(["e:1", "r:main:en"], [], 5)).toEqual(["e:1", "r:main:en"]);
+    expect(budgetTags(["e:1", "r:main:en", "l:docs:article:nb", "s:hosts", "x:other", "e:2"], [], 2)).toEqual([
+      "s:main", "x:main", "s:docs", "x:docs", "s:hosts", "x:hosts", "s:other", "x:other",
+    ]);
+    expect(budgetTags(["e:1", "e:2", "e:3"], ["main"], 2)).toEqual(["s:main", "x:main"]);
+  });
+
+  it("keeps a large page's full tags indexed, caps its header, and purges by an underlying e: tag or the budget tag", async () => {
+    const cache = createTagCache();
+    const tags = ["r:main:en", ...Array.from({ length: 500 }, (_, i) => `e:${String(i).padStart(36, "0")}`)];
+    let renders = 0;
+    const render = async () => {
+      renders++;
+      return new Response(`v${renders}`, { status: 200, headers: { "Cache-Tag": tags.join(",") } });
+    };
+    const request = new Request("https://www.example.com/search");
+    const first = await cache.handle(request, render);
+    expect(first.headers.get("Cache-Tag")).toBe("s:main,x:main");
+    expect((first.headers.get("Cache-Tag") ?? "").length).toBeLessThan(8 * 1024);
+    expect(await first.text()).toBe("v1");
+    // A kept page still drops when one of the e: tags it was indexed by is purged.
+    expect(cache.size).toBe(1);
+    expect(cache.purge(["e:0".padEnd(38, "0")])).toBe(1);
+    expect(cache.size).toBe(0);
+    expect(await (await cache.handle(request, render)).text()).toBe("v2");
+    // The header's x: tag purges the collapsed page too.
+    expect(cache.purge(["x:main"])).toBe(1);
+    expect(cache.size).toBe(0);
+  });
 
   it("serves a page until a purge names one of its tags", async () => {
     let renders = 0;

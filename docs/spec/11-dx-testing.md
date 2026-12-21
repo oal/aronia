@@ -211,7 +211,7 @@ Then the loop is:
   only when someone asks, over the content that came in after the reset (a seed in the current shape usually gives it
   nothing to do; whatever it would change shows in its dry run and its changeset). The new event log starts with
   **`content.reset`** (audit: how many entries went, how many sources' sync state and unsent deliveries it cleared),
-  tagged `s:{site}` and `r:{site}:{locale}` for every site and locale, so revalidate webhooks purge each site's pages
+  tagged `s:{site}`, `x:{site}`, and `r:{site}:{locale}` for every site and locale, so revalidate webhooks purge each site's pages
   from the front end's cache, `meta.treeVersion` moves, and the vector search index builds again, which removes the
   chunks of the deleted entries (`vector_chunks` is the package's own table; the core doesn't know it). Files stay:
   `blobs.collect` removes the ones nothing references any more. Job runs, `jobs`' state and the transform cache name

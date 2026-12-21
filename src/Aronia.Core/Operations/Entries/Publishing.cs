@@ -442,6 +442,50 @@ internal static class Publishing
             .Order(StringComparer.Ordinal);
     }
 
+    /// <summary>
+    /// Adds the budget tag <c>x:{site}</c> to the cache tags of changed content: a response over the tag budget carries
+    /// only <c>s:{site}</c> and <c>x:{site}</c> (docs/spec/06-api.md#caching), so a publish emits the site's <c>x:</c> tag
+    /// whenever it can change that site's published content. Sites come from the tags' own site prefix (<c>r:</c>,
+    /// <c>l:</c>, <c>s:</c>, <c>x:</c>), from <paramref name="sites"/> and, for a shared entry or referrer that can
+    /// appear on any site when <paramref name="allSites"/> is true, from every site of the model.
+    /// </summary>
+    public static IReadOnlyList<string> WithBudgetTag(ContentSchema schema, IEnumerable<string> tags, IEnumerable<string>? sites = null, bool allSites = false)
+    {
+        var distinct = tags.Distinct(StringComparer.Ordinal).ToList();
+        var touched = new SortedSet<string>(StringComparer.Ordinal);
+        void Add(string? site)
+        {
+            if (!string.IsNullOrEmpty(site))
+            {
+                touched.Add(site);
+            }
+        }
+        foreach (var tag in distinct)
+        {
+            var parts = tag.Split(':');
+            if (parts.Length >= 2 && parts[0] is "r" or "l" or "s" or "x")
+            {
+                Add(parts[1]);
+            }
+        }
+        foreach (var site in sites ?? [])
+        {
+            Add(site);
+        }
+        if (allSites)
+        {
+            foreach (var site in schema.Sites)
+            {
+                Add(site.Id);
+            }
+        }
+        foreach (var site in touched)
+        {
+            distinct.Add($"x:{site}");
+        }
+        return distinct.Distinct(StringComparer.Ordinal).ToList();
+    }
+
     private static bool SameStubs(IReadOnlyList<DocumentStub> before, IReadOnlyList<DocumentStub> after)
     {
         static string Key(DocumentStub s) => $"{s.SiteId}|{s.Locale}|{s.Title}|{s.Url}";
