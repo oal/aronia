@@ -596,7 +596,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   per run). NetVips loads libvips from `NetVips.Native`; nothing needs installing.
 - Files and rows ([10](docs/spec/10-platform.md#removing-files)): a storage key is never used twice (`BlobKeys.NewBlob`, `NewTransform`), and a file is found by its
   row's `storage_key`. Code that removes a row with a file writes the key to `removed_files` in the same transaction, and only `RemovedFiles` calls
-  `IBlobStore.DeleteAsync`, outside any transaction. A new way to store a file makes a key of its own. `BlobCollectTests` holds the interleavings.
+  `IBlobStore.DeleteAsync`, outside any transaction. A new way to store a file makes a key of its own.
+  A fall-through fetch puts under its row's key with no lock, so code that removes such a row's key records it pending (`AddPendingRemovedFileAsync`). `BlobCollectTests` holds the interleavings.
 - Blob stores: `BlobStoreContract` (in `tests/Aronia.IntegrationTests/BlobStoreTests.cs`) is what every `IBlobStore`
   must do; it runs against the file system store, `S3BlobStore` on MinIO and `AzureBlobStore` on Azurite, which
   `BlobEmulators` starts once per run with Testcontainers (MinIO no longer publishes images: the default is
