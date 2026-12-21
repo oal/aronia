@@ -496,7 +496,8 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
   changeset; a single move's hint is about its own parent. A title is the entry's in the layer, null where
   the actor doesn't read its site, and `withheld: true` with null for an actor that withholds personal data when it comes
   from such a field. A problem kept for later (a failed changeset's `failure`, a run's `problem`) has the pages without their
-  titles, since whoever reads it has rights of their own.
+  titles, since whoever reads it has rights of their own. The MCP servers' and the assistant's
+  refusals carry `pages` too.
 
 | `code` | HTTP | CLI exit | Typical reasons |
 |---|---|---|---|

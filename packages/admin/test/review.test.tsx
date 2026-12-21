@@ -177,6 +177,14 @@ describe("the changeset review page", () => {
     expect(within(await screen.findByTestId("cycle-pages")).getAllByRole("link").length).toBe(2);
   });
 
+  it("links a refused approval's pages in the changeset", async () => {
+    const page = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e03";
+    const loop = () => problem(422, "validation", "treeCycle", "The changeset's moves make a loop of pages", "Move one out.", { pages: [{ entry: page, type: "landingPage", title: "Page c" }], acrossLayers: true });
+    renderAt(`/admin/changesets/${ID}`, host({ approve: loop }));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect((await screen.findByRole("link", { name: "Page c" })).getAttribute("href")).toBe(`/admin/entries/${page}?changeset=${ID}`);
+  });
+
   it("tells a move under the page's own pages from a loop a changeset makes", () => {
     const i18n = { t: (key: string) => key } as unknown as Parameters<typeof explainProblem>[2];
     const pages = [{ entry: "a", title: "A" }];

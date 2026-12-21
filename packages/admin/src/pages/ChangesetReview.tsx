@@ -194,7 +194,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
           <p>{done}</p>
         </Notice>
       ) : null}
-      {problem ? <ProblemNotice problem={problem} /> : null}
+      {problem ? <ProblemNotice problem={problem} changeset={id} /> : null}
       {changeset.data.conflicts > 0 ? (
         <Notice tone="warning" role="alert" testId="changeset-conflicts" title={t("csEntries.conflictsTitle", { count: changeset.data.conflicts })}>
           <p>{t("csEntries.conflictsText")}</p>

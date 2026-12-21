@@ -519,7 +519,7 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
               <p>{decision.done}</p>
             </Notice>
           ) : null}
-          {decision.problem ? <ProblemNotice problem={decision.problem} /> : null}
+          {decision.problem ? <ProblemNotice problem={decision.problem} changeset={id} /> : null}
         </div>
       ) : null}
       <div className="compare-body">
