@@ -1027,7 +1027,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             """, ct, Sql.Uuid(left.AnchorRouteId), Sql.Uuid(left.EntryId), Sql.Text(left.StoredPath), Sql.Time(left.CreatedAt), Sql.Time(now)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<Guid>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
-        DateTimeOffset redirectExpiry, CancellationToken ct)
+        DateTimeOffset redirectExpiry, IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken ct)
     {
         // Postgres does this in one statement whose parts write; here each part is a statement, over the rows the first one finds.
         var oldPrefix = oldPath == "/" ? "" : oldPath;
@@ -1035,15 +1035,17 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
         var rows = await ListAsync(
             """
-            SELECT r.id, r.path, r.kind, r.entry_id FROM routes r
+            SELECT r.id, r.path, r.kind, r.entry_id, p.tree_path FROM routes r JOIN placements p ON p.entry_id = r.entry_id
             WHERE r.site_id = $1 AND r.locale = $2 AND r.kind IN ('canonical', 'fallback') AND r.anchor_route_id IS NULL
               AND r.entry_id IN (SELECT p.entry_id FROM placements p, placements t WHERE t.entry_id = $3 AND p.tree_path > t.tree_path || '/' AND p.tree_path < t.tree_path || '0')
               AND substr(r.path, 1, length($4) + 1) = $4 || '/'
             """,
-            r => (Id: r.GetGuid(0), Path: r.GetString(1), Kind: r.GetString(2), Entry: r.GetGuid(3)), ct,
+            r => (Id: r.GetGuid(0), Path: r.GetString(1), Kind: r.GetString(2), Entry: r.GetGuid(3), TreePath: r.GetString(4)), ct,
             Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId), Sql.Text(oldPrefix)).ConfigureAwait(false);
+        // A tree path names every page down to the entry itself.
+        var excluded = excludingSubtrees.Select(id => id.ToString()).ToHashSet(StringComparer.Ordinal);
         var moved = new List<Guid>();
-        foreach (var row in rows)
+        foreach (var row in rows.Where(r => excluded.Count == 0 || !r.TreePath.Split('/').Any(excluded.Contains)))
         {
             var path = newPrefix + row.Path[oldPrefix.Length..];
             await WriteAsync("UPDATE routes SET path = $2 WHERE id = $1", ct, Sql.Uuid(row.Id), Sql.Text(path)).ConfigureAwait(false);
@@ -1062,18 +1064,17 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                 """,
                 ct, Sql.Uuid(row.Entry), Sql.Text(siteId), Sql.Text(locale), Sql.Text(path)).ConfigureAwait(false);
         }
-        if (moved.Count > 0)
-        {
-            await WriteAsync(
-                """
-                DELETE FROM routes WHERE kind = 'redirect' AND source_entry_id IS NULL AND site_id = $2 AND locale = $3 AND path IN (
-                    SELECT c.path FROM routes c WHERE c.kind = 'canonical' AND c.anchor_route_id IS NULL AND c.site_id = $2 AND c.locale = $3
-                                                  AND c.entry_id IN (SELECT value FROM json_each($1)))
-                """,
-                ct, Sql.UuidArray(moved), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
-        }
         return moved;
     }
+
+    public async ValueTask DeleteSupersededRedirectsAsync(string siteId, string locale, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        await WriteAsync(
+            """
+            DELETE FROM routes WHERE kind = 'redirect' AND source_entry_id IS NULL AND site_id = $2 AND locale = $3 AND path IN (
+                SELECT c.path FROM routes c WHERE c.kind = 'canonical' AND c.anchor_route_id IS NULL AND c.site_id = $2 AND c.locale = $3
+                                              AND c.entry_id IN (SELECT value FROM json_each($1)))
+            """,
+            ct, Sql.UuidArray(entryIds), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<RouteRow>> GetDescendantRoutesAsync(Guid entryId, string siteId, string locale, CancellationToken ct) =>
         await ListAsync(
