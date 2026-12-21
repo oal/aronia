@@ -3,7 +3,7 @@ import type { APIContext } from "astro";
 import { createClient, createTagCache, signWebhook, type Entry, type ResolvedEntry } from "@aronia-cms/client";
 import { toHtml, type RichText } from "@aronia-cms/richtext";
 import { stegaEncode } from "@aronia-cms/preview";
-import { defineTemplates, editableFor, pageHead, aroniaMiddleware, resolvePage, richTextSegments, seoHead, type AroniaLocals, type ResolvedPage, type TemplateProps } from "../src/index.js";
+import { defineTemplates, editableFor, pageHead, pageOf, aroniaMiddleware, resolvePage, richTextSegments, seoHead, type AroniaLocals, type ResolvedPage, type TemplateProps } from "../src/index.js";
 
 type Page = Entry<"landingPage", { heading: string }>;
 interface Schema {
@@ -194,6 +194,68 @@ describe("aroniaMiddleware and resolvePage", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it("puts the resolved page in the locals, and leaves it null for a redirect and a 404", async () => {
+    const middleware = aroniaMiddleware(client, { ...options, cache: null });
+    const check = async (path: string) => {
+      const context = contextFor(new Request(`https://www.example.com${path}`));
+      await middleware(context, async () => {
+        const result = await resolvePage(context);
+        return result.kind === "page" ? new Response(result.page.entry.id) : result.response;
+      });
+      return pageOf(context.locals);
+    };
+    expect((await check("/"))?.entry.id).toBe("0195-home");
+    expect(await check("/old")).toBeNull();
+    expect(await check("/missing")).toBeNull();
+    expect(pageOf(contextFor(new Request("https://www.example.com/")).locals)).toBeNull();
+  });
+
+  it("keeps each concurrent request's page in its own locals", async () => {
+    const delayed: typeof fetch = async (input, init) => {
+      const url = new URL(new Request(input, init).url);
+      const path = url.searchParams.get("path");
+      if (url.pathname.endsWith("/resolve") && (path === "/a" || path === "/b")) {
+        await new Promise((resolve) => setTimeout(resolve, path === "/a" ? 25 : 5));
+        const id = path === "/a" ? "0195-a" : "0195-b";
+        return Response.json({
+          kind: "entry",
+          entry: { id, type: "landingPage", locale: "en", sys: { ...sys, url: path }, fields: { heading: id } },
+          route: { site: "main", locale: "en", path },
+          breadcrumbs: [],
+          meta: { cacheTags: [] },
+        });
+      }
+      return cms(input, init);
+    };
+    const delayedClient = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: delayed });
+    const middleware = aroniaMiddleware(delayedClient, { ...options, fetch: delayed, cache: null });
+    const request = async (path: string) => {
+      const context = contextFor(new Request(`https://www.example.com${path}`));
+      const response = (await middleware(context, async () => {
+        const result = await resolvePage(context);
+        return new Response(result.kind === "page" ? result.page.entry.id : result.kind);
+      })) as Response;
+      return { id: pageOf(context.locals)?.entry.id ?? null, body: await response.text() };
+    };
+    expect(await Promise.all([request("/a"), request("/b")])).toEqual([
+      { id: "0195-a", body: "0195-a" },
+      { id: "0195-b", body: "0195-b" },
+    ]);
+  });
+
+  it("types the page from the schema's page types", () => {
+    type Other = Entry<"other", { heading: string }>;
+    interface TwoPages {
+      types: { landingPage: Page; other: Other };
+      pageTypes: "landingPage" | "other";
+      sites: { main: { locales: "en" | "nb" } };
+    }
+    const locals: { aronia?: AroniaLocals<TwoPages> } = {};
+    expectTypeOf<AroniaLocals<TwoPages>["page"]>().toEqualTypeOf<ResolvedEntry<Page | Other> | null>();
+    expectTypeOf(pageOf(locals)).toEqualTypeOf<ResolvedEntry<Page | Other> | null>();
+    expectTypeOf(pageOf(locals)?.entry.type).toEqualTypeOf<"landingPage" | "other" | undefined>();
   });
 
   it("returns a redirect's response and an empty 404, still tagging the miss", async () => {

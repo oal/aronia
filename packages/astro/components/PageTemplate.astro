@@ -2,6 +2,7 @@
 // Renders the template for the page's entry type (docs/spec/07-frontend.md#routing-one-catch-all-route), with the
 // typed entry and the resolved page.
 import type { AnyEntry, ResolvedEntry } from "@aronia-cms/client";
+import { setPage } from "../dist/locals.js";
 import { templateFor, type Templates } from "../dist/templates.js";
 
 interface Props {
@@ -11,6 +12,9 @@ interface Props {
 }
 
 const { templates, page } = Astro.props;
+// A page rendered from the content store in a static build doesn't pass through resolvePage: put the page in the locals
+// for the views (a page rendered without the middleware has no locals to put it in).
+setPage(Astro.locals, page);
 const Template = templateFor(templates, page.entry.type).component as (props: { entry: AnyEntry; page: ResolvedEntry<AnyEntry> }) => unknown;
 ---
 <Template entry={page.entry} page={page} />
