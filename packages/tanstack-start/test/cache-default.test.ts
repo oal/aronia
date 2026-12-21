@@ -43,6 +43,43 @@ describe("the page cache's default", () => {
     expect(await twice(aroniaHandler({ ...options, cache: createTagCache() }))).toEqual(["old template", "old template"]);
   });
 
+  const bare = { baseUrl: "https://cms.example.com" };
+
+  it("says once at the first request that it is off without a revalidate secret, naming the env var and cache: null", async () => {
+    state.development = false;
+    const previous = process.env["ARONIA_REVALIDATE_SECRET"];
+    delete process.env["ARONIA_REVALIDATE_SECRET"];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await twice(aroniaHandler(bare))).toEqual(["old template", "new template"]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0]![0]);
+      expect(line).toContain("ARONIA_REVALIDATE_SECRET");
+      expect(line).toContain("cache: null");
+      expect(line).not.toContain(secret);
+    } finally {
+      warn.mockRestore();
+      if (previous !== undefined) process.env["ARONIA_REVALIDATE_SECRET"] = previous;
+    }
+  });
+
+  it("says nothing in development, with cache: null, or when a revalidate secret is configured", async () => {
+    const previous = process.env["ARONIA_REVALIDATE_SECRET"];
+    delete process.env["ARONIA_REVALIDATE_SECRET"];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      state.development = true;
+      await twice(aroniaHandler(bare));
+      state.development = false;
+      await twice(aroniaHandler({ ...bare, cache: null }));
+      await twice(aroniaHandler({ ...bare, revalidateSecret: secret }));
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      if (previous !== undefined) process.env["ARONIA_REVALIDATE_SECRET"] = previous;
+    }
+  });
+
   it("indexes and purges the configured tag header in the default cache", async () => {
     state.development = false;
     const handler = aroniaHandler({ ...options, tagHeader: "Surrogate-Key" });

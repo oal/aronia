@@ -14,12 +14,13 @@ const { page, preview, site } = result;
 // An older page of a list (components/PostPages.astro) is no copy of the first: its canonical URL has its cursor.
 const isList = page.entry.type === "frontPage" || page.entry.type === "category" || page.entry.type === "tag";
 const after = isList ? Astro.url.searchParams.get("after") : null;
+const own = pageHead<Schema, typeof pageSelect>(templates, page);
 const head = seoHead(page, {
-  ...pageHead<Schema, typeof pageSelect>(templates, page),
+  ...own,
   site,
   siteName: page.entry.type === "frontPage" ? page.entry.fields.name : null, // search engines read it on the front page
-  canonical: after && `?after=${encodeURIComponent(after)}`,
-  noIndex: preview !== null,
+  canonical: after ? `?after=${encodeURIComponent(after)}` : own.canonical,
+  noIndex: preview !== null || own.noIndex === true,
 });
 const post = page.entry.type === "post" ? page.entry : null;
 ---
@@ -29,7 +30,6 @@ const post = page.entry.type === "post" ? page.entry : null;
       <meta property="og:type" content="article" />
       <meta property="og:title" content={head.title} />
       <meta property="og:description" content={head.description} />
-      {post.fields.hero?.url && site?.origin && <meta property="og:image" content={new URL(post.fields.hero.url, site.origin).href} />}
     </Fragment>
   )}
   <PageTemplate templates={templates} page={page} />

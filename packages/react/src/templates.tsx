@@ -1,5 +1,5 @@
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
-import type { AnyEntry, EntryOf, JsonLdContext, JsonLdPieces, PageEntry, ResolvedEntry, SchemaShape } from "@aronia-cms/client";
+import type { AnyEntry, EntryOf, JsonLdContext, JsonLdPieces, PageEntry, ResolvedEntry, SchemaShape, ShareImage } from "@aronia-cms/client";
 import { stegaClean } from "@aronia-cms/preview";
 
 /** What a template gets: the typed entry, and the resolved page around it (route, breadcrumbs). */
@@ -12,6 +12,12 @@ export interface TemplateProps<S extends SchemaShape, K extends S["pageTypes"]> 
 export interface TemplateHead {
   title?: string;
   description?: string | null;
+  /** Ask search engines not to index the page. A page in preview, or of a site that isn't indexable, is `noindex` anyway. */
+  noIndex?: boolean;
+  /** A canonical URL in place of the page's own (a paged list's), as `seoHead` takes it. */
+  canonical?: string | null;
+  /** The image a link to the page shows (`shareImageOf(asset, preset)`): `og:image` with its alt text and size, and a large Twitter card. */
+  image?: ShareImage | null;
 }
 
 /** A template: a component, optionally with functions for its entry type: `head`, and `jsonLd` for what the page is about (its structured data). */
@@ -72,6 +78,9 @@ export function PageTemplate<S extends SchemaShape>({ templates, page }: { templ
 export interface PageHead {
   title: string | null;
   description: string | null;
+  noIndex?: boolean;
+  canonical?: string | null;
+  image?: ShareImage | null;
   /** The template's `jsonLd` for this page, when it has one. */
   jsonLd?: JsonLdPieces;
 }
@@ -84,7 +93,13 @@ export function pageHead<S extends SchemaShape>(templates: Templates<S>, page: R
   const template = templateFor(templates, page.entry.type);
   const own = template.head?.(page.entry) ?? {};
   return {
-    ...stegaClean({ title: own.title ?? page.entry.sys.title, description: own.description ?? null }),
+    ...stegaClean({
+      title: own.title ?? page.entry.sys.title,
+      description: own.description ?? null,
+      ...(own.noIndex !== undefined ? { noIndex: own.noIndex } : {}),
+      ...(own.canonical !== undefined ? { canonical: own.canonical } : {}),
+      ...(own.image !== undefined ? { image: own.image } : {}),
+    }),
     ...(template.jsonLd ? { jsonLd: (context: JsonLdContext) => template.jsonLd!(page.entry, context) } : {}),
   };
 }

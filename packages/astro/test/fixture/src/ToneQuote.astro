@@ -1,0 +1,10 @@
+---
+// A view that takes extra props from its list's or item's `props`, and still addresses its own field.
+import type { ComponentViewProps } from "../../../dist/index.js";
+import type { Quote, Tone } from "./model";
+
+type Props = ComponentViewProps<Quote> & Tone;
+
+const { fields, componentKey, edit, tone } = Astro.props;
+---
+<q data-tone={tone} id={componentKey} {...edit("text")}>{fields.text}</q>

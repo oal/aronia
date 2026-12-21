@@ -32,6 +32,9 @@ public static class AssistantBuilderExtensions
         {
             services.Configure(configure);
         }
+        // A host built through AddAroniaCore alone (test templates) still registers this validator, which reads the
+        // host's environment and roles through AroniaHostSettings; AddAronia registers the same singleton.
+        services.TryAddSingleton<AroniaHostSettings>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<AssistantOptions>, AssistantOptionsValidator>());
         services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<AssistantOptions>>().Value);
         services.TryAddSingleton<AssistantState>();

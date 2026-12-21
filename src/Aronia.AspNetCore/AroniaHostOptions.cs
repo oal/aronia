@@ -19,6 +19,7 @@ public enum EnvironmentKind
 public sealed class AroniaHostOptions
 {
     public const string Section = "Aronia";
+    internal const string DefaultRoles = "web,worker";
 
     /// <summary>
     /// <c>development</c>, <c>test</c>, <c>staging</c> or <c>production</c>. Defaults from the hosting environment
@@ -41,7 +42,7 @@ public sealed class AroniaHostOptions
     /// one container. <c>site</c>, alone, is a site-only host (docs/spec/02-architecture.md#site-only-hosts-m19): the pages
     /// of the Razor site over a database another host manages, and nothing of the CMS.
     /// </summary>
-    public string Roles { get; set; } = "web,worker";
+    public string Roles { get; set; } = DefaultRoles;
 
     public AroniaWorkerOptions Worker { get; set; } = new();
 
@@ -168,6 +169,8 @@ internal sealed class AroniaHostSettings(IServiceProvider services)
         var configuration = services.GetService<IConfiguration>();
         foreach (var configure in services.GetServices<IConfigureOptions<AroniaHostOptions>>())
         {
+            var previousEnvironment = options.Environment;
+            var previousRoles = options.Roles;
             try
             {
                 if (configure is IConfigureNamedOptions<AroniaHostOptions> named)
@@ -181,8 +184,12 @@ internal sealed class AroniaHostSettings(IServiceProvider services)
             }
             catch (InvalidOperationException ex) when (ConfigurationBinding.IsConversion(ex))
             {
+                // A non-resumable setup may have bound some values before the conversion failure: keep what earlier
+                // setups set, and fill the environment and roles from configuration only if still at their defaults.
                 // The full options validation reports the binding failure; the validators that read this view still
                 // need the environment and roles to report their own failures in the same list.
+                options.Environment = previousEnvironment;
+                options.Roles = previousRoles;
                 ApplyConfigurationFallback(configuration, options);
             }
         }
@@ -204,11 +211,11 @@ internal sealed class AroniaHostSettings(IServiceProvider services)
         {
             return;
         }
-        if (configuration["Aronia:Environment"] is { Length: > 0 } environment)
+        if (options.Environment is null && configuration["Aronia:Environment"] is { Length: > 0 } environment)
         {
             options.Environment = environment;
         }
-        if (configuration["Aronia:Roles"] is { Length: > 0 } roles)
+        if (options.Roles == AroniaHostOptions.DefaultRoles && configuration["Aronia:Roles"] is { Length: > 0 } roles)
         {
             options.Roles = roles;
         }

@@ -1,6 +1,5 @@
-import { presetOf } from "@aronia-cms/client";
 import { Image, useEditable } from "@aronia-cms/tanstack-start";
-import { schema } from "../aronia.gen";
+import { presets } from "../presets";
 import type { PostCard } from "../server/posts";
 import { EntryLink } from "./EntryLink";
 import { PostDate } from "./PostDate";
@@ -29,7 +28,7 @@ function Card({ post, lead }: { post: PostCard; lead: boolean }) {
         // Decorative here: the heading beside it is the link, and says what the post is.
         <Image
           asset={hero}
-          preset={presetOf(schema, "photo")}
+          preset={presets.photo}
           sizes={lead ? "(min-width: 72rem) 41rem, (min-width: 40rem) 60vw, 100vw" : "(min-width: 72rem) 22rem, (min-width: 40rem) 45vw, 100vw"}
           alt=""
           priority={lead}

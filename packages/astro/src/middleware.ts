@@ -149,6 +149,10 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       })
       : null)
     : options.cache;
+  // The cache is off by default without a revalidate secret, outside development: say so once, at the first request, so a
+  // deployment that forgot the secret doesn't look healthy while rendering every request. `cache: null` silences it.
+  const warnedDefaultOff = options.cache === undefined && cache === null && !isDevelopment();
+  let warnedNoCache = false;
   const revalidatePath = options.revalidatePath ?? "/__aronia/revalidate";
   /** Caps a response's tag header on the way out (the page cache has already capped a kept page) and drops the site header. */
   const capped = (response: Response, site: string | null): Response => {
@@ -175,6 +179,12 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     if (context.isPrerendered) {
       setAronia(context.locals, { client: options.site !== undefined ? cms.forSite(options.site as SiteOf<S>) : cms, preview: null, page: null, tags: createTagCollector() });
       return next();
+    }
+    if (warnedDefaultOff && !warnedNoCache) {
+      warnedNoCache = true;
+      (globalThis as { console?: { warn(...data: unknown[]): void } }).console?.warn(
+        "Aronia: the page cache is off because ARONIA_REVALIDATE_SECRET isn't set, so every request renders the page again. Configure a revalidate webhook to turn it on, or pass cache: null to silence this.",
+      );
     }
     const request = context.request;
     const url = publicUrlOf(request);

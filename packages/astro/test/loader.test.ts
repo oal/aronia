@@ -331,6 +331,14 @@ describe("a static Astro build over the loader", () => {
         '<q id="q" data-aronia="shared:nb:text">So<span class="page">a1</span></q>' +
         '<section><h2 data-aronia="a1:en:sections[k:n].headline">Outer</h2><q id="in" data-aronia="a1:en:sections[k:n].inner[k:in].text">So<span class="page">a1</span></q></section>' +
         '<q id="b" data-aronia="a1:en:box.text">So<span class="page">a1</span></q>' +
+        '<section data-tone="object"><h2 data-aronia="a1:en:sections[k:h].headline">Hi</h2></section>' +
+        '<q data-tone="object" id="q" data-aronia="shared:nb:text">So</q>' +
+        '<section data-tone="object"><h2 data-aronia="a1:en:sections[k:n].headline">Outer</h2></section>' +
+        '<section data-tone="fn-hero"><h2 data-aronia="a1:en:sections[k:h].headline">Hi</h2></section>' +
+        '<q data-tone="fn-quote" id="q" data-aronia="shared:nb:text">So</q>' +
+        '<section data-tone="fn-hero"><h2 data-aronia="a1:en:sections[k:n].headline">Outer</h2></section>' +
+        '<q data-tone="item" id="b" data-aronia="a1:en:box.text">So</q>' +
+        '<div class="loop"><section><h2 data-aronia="a1:en:sections[k:h].headline">Hi</h2></section></div>' +
         '<p>Text</p><q id="r" data-aronia="a1:en:body[k:r].text">So<span class="page">a1</span></q>' +
         '<p>Text</p><q id="r">So<span class="page">a1</span></q>',
     );
@@ -341,9 +349,14 @@ describe("a static Astro build over the loader", () => {
     const scripts = [...html("").matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)];
     expect(scripts).toHaveLength(1);
     expect(JSON.parse(scripts[0]![1]!)["@graph"][1]).toMatchObject({ "@type": "WebPage", "@id": "https://www.example.com/", name: "</script><b>" });
-    expect(html("")).toMatch(/<picture><source type="image\/avif" srcset="[^"]+fmt=avif 750w"/);
+    expect(html("")).toMatch(/<picture class="hero-picture"><source type="image\/avif" srcset="[^"]+fmt=avif 750w"/);
     // An editing attribute passed to the image lands on its <img>, so the preview can outline and open the field.
     expect(html("")).toMatch(/<img class="[^"]*" data-aronia="fixture:en:hero"|<img data-aronia="fixture:en:hero"/);
+    expect(html("head")).toContain('<meta property="og:image" content="https://www.example.com/share.jpg"');
+    expect(html("head")).toContain('<meta property="og:image:alt" content="A lake"');
+    expect(html("head")).toContain('<meta property="og:image:width" content="800"');
+    expect(html("head")).toContain('<meta property="og:image:height" content="600"');
+    expect(html("head")).toContain('<meta name="twitter:card" content="summary_large_image"');
     expect(html("about")).toContain("<h1>About</h1>");
     expect(html("old")).toContain("<h1>Old news</h1>");
 

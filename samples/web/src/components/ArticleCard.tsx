@@ -1,6 +1,5 @@
-import { presetOf } from "@aronia-cms/client";
 import { Image, useEditable } from "@aronia-cms/tanstack-start";
-import { schema } from "../aronia.gen";
+import { presets } from "../presets";
 import { formatDate, wordsOf } from "../i18n";
 import type { LatestArticle } from "../server/articles";
 
@@ -17,7 +16,7 @@ export function ArticleCard({ article, headingLevel = 3 }: { article: LatestArti
   return (
     <article className="card">
       <div className="card-media">
-        <Image asset={hero} preset={presetOf(schema, "card")} sizes="(min-width: 64rem) 22rem, (min-width: 40rem) 45vw, 100vw" alt="" />
+        <Image asset={hero} preset={presets.card} sizes="(min-width: 64rem) 22rem, (min-width: 40rem) 45vw, 100vw" alt="" />
       </div>
       <div className="card-body">
         <p className="eyebrow">{words.kinds[kind]}</p>

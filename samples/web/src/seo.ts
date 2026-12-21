@@ -19,12 +19,13 @@ export function hiddenFromSearch(entry: Page["entry"]): boolean {
  * page of a site that isn't indexable here (`site.indexable`: by default every environment but production).
  */
 export function headOf(page: Page, options: { preview: PreviewSession | null; site: Site | null }) {
+  const own = pageHead<Schema>(templates, page);
   return seoHead(page, {
-    ...pageHead<Schema>(templates, page),
+    ...own,
     site: options.site,
     siteName,
     organization: { "@type": "Organization", name: siteName },
-    noIndex: options.preview !== null || hiddenFromSearch(page.entry),
+    noIndex: options.preview !== null || hiddenFromSearch(page.entry) || own.noIndex === true,
   });
 }
 

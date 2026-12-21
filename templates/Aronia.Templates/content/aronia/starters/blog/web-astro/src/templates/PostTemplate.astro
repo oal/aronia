@@ -4,7 +4,7 @@ import { editableFor, stegaClean } from "@aronia-cms/astro";
 import Image from "@aronia-cms/astro/Image.astro";
 import RichText from "@aronia-cms/astro/RichText.astro";
 import { toPlainText } from "@aronia-cms/richtext";
-import { cardSelect, photo, type PageProps } from "../blog";
+import { cardSelect, presets, type PageProps } from "../blog";
 import BoxView from "../components/BoxView.astro";
 import PostDate from "../components/PostDate.astro";
 import PostList from "../components/PostList.astro";
@@ -40,7 +40,7 @@ const credit = photos?.items[0]?.fields.credit;
   </header>
   {hero !== null && (
     <figure class="wrap hero" {...editable(entry, "hero")}>
-      <Image asset={hero} preset={photo} sizes="(min-width: 60rem) 57.5rem, 100vw" priority />
+      <Image asset={hero} preset={presets.photo} sizes="(min-width: 60rem) 57.5rem, 100vw" priority />
       {credit && <figcaption>Photo: {credit}</figcaption>}
     </figure>
   )}

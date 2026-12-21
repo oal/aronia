@@ -361,8 +361,9 @@ seeded content on its first run.
 packages. Its client-safe entry re-exports `@aronia-cms/react` (`RichText`, `Image`, `defineTemplates`, `PageTemplate`,
 `pageHead`, `ComponentList`, `ComponentItem`, `useEditable`, `usePreview`, `usePage`, `PageProvider`) and adds `AroniaPreview` (provides the preview session and, in preview, mounts
 the badge, the overlay and the bridge, whose refresh is `router.invalidate()`) and `seoHead(page, { title, description,
-site, baseUrl, canonical, xDefault, noIndex })` (TanStack Router's `head()`: title, description, canonical, `hreflang` alternates,
-absolute on the site's origin; `noindex` in preview and for a site that isn't `indexable`).
+site, baseUrl, canonical, xDefault, noIndex, image })` (TanStack Router's `head()`: title, description, canonical, `hreflang` alternates,
+absolute on the site's origin; `noindex` in preview and for a site that isn't `indexable`; the share image's `og:image`, alt,
+size and `twitter:card`).
 `@aronia-cms/tanstack-start/server` is for server functions and the server entry only:
 
 - `loadPage(cms, path)` resolves for the catch-all route inside a `createServerFn` handler: it reads the preview cookie
@@ -386,7 +387,9 @@ absolute on the site's origin; `noindex` in preview and for a site that isn't `i
   preview bypass it). Without a `cache` option there is one in memory when a revalidate secret is configured, except in
   development (`isDevelopment()`: Vite's `import.meta.env.DEV`, else `NODE_ENV=development`), where a dev server, which
   `aronia dev` and the Aspire hosting give a secret, must show a changed template on the next request; a `cache` passed
-  in is used there too. Vitest sets `import.meta.env.DEV`, so tests of an app get no default cache either: pass one. It
+  in is used there too. Left to its default without a secret outside development, the handler logs once at the first
+  request that the page cache is off because `ARONIA_REVALIDATE_SECRET` isn't set, and that `cache: null` silences it
+  (it never logs the secret). Vitest sets `import.meta.env.DEV`, so tests of an app get no default cache either: pass one. It
   caps the response's tag header on the way out (`maxTags`, default 200) to `s:{site}` and `x:{site}` when the union of
   the page's server functions' tags exceeds the budget; `withRequest` itself keeps the full set so the merge is
   complete. `withRequest` passes the request's resolved site to the budget in `Aronia-Site` (removed from the answer),
@@ -396,8 +399,14 @@ absolute on the site's origin; `noindex` in preview and for a site that isn't `i
   another site can't put a browser into a preview of its choosing; a body that isn't a form or JSON is a 400.
 
 `defineTemplates<Schema>()({ … })` takes one template per page type; a missing one is a type error unless the registry
-has a `fallback`. A template may carry `head(entry)`, and `pageHead` builds the head from it over `entry.sys.title`; its
-`jsonLd(entry, context)` says what the page is about ([structured data](#structured-data)).
+has a `fallback`. A template may carry `head(entry)`: `{ title?, description?, noIndex?, canonical?, image? }`, where
+`pageHead` builds the head from it over `entry.sys.title`, cleans its text of stega marks and passes `noIndex`,
+`canonical` and `image` on to `seoHead`; `jsonLd(entry, context)` says what the page is about
+([structured data](#structured-data)). `image` is `{ url, alt?, width?, height? }` or null: `seoHead` writes it as
+`og:image`, absolute on the site's origin (left out without one), with `og:image:alt`, `og:image:width`,
+`og:image:height` and `twitter:card: summary_large_image`; nothing else of Open Graph is written. `noIndex` only ever
+adds: a page in preview, or of a site that isn't indexable, stays `noindex` whatever a template says, and a route that
+passes its own preview `noIndex` keeps a template's `true` (`preview !== null || head.noIndex === true`).
 
 **As built (M10-C1): `@aronia-cms/astro`.** The Astro adapter and its components, wiring only (behaviour stays in
 `@aronia-cms/client`, `@aronia-cms/preview` and `@aronia-cms/richtext`); typed by `aronia.gen.ts` (`App.Locals.aronia` is
@@ -406,7 +415,9 @@ has a `fallback`. A template may carry `head(entry)`, and `pageHead` builds the 
 - `aroniaMiddleware(cms, { revalidateSecret, cache, purge, stream, tagHeader, maxTags })` is `src/middleware.ts`'s `onRequest`. It mounts the
   preview routes (`/__aronia/preview`, `…/exit`, `…/stream`, from `@aronia-cms/preview`) and the revalidate endpoint
   (`/__aronia/revalidate`, `createRevalidateHandler`), keeps the tag-indexed page cache (`createTagCache`; by default
-  when a revalidate secret is configured and not in development, as for TanStack Start; requests in preview bypass it), and for every other
+  when a revalidate secret is configured and not in development, as for TanStack Start, and like TanStack Start it logs
+  once at the first request when left to its default without a secret outside development, `cache: null` silencing it;
+  requests in preview bypass it), and for every other
   on-demand request sets `Astro.locals.aronia`: the client bound to the request's preview token (from the HttpOnly
   cookie, checked with the CMS) and a tag collector, and the preview session. A response that read from the CMS gets
   `Cache-Tag` (failed reads included), capped to the budget (`maxTags`, default 200: `s:{site}` and `x:{site}` for
@@ -438,7 +449,7 @@ has a `fallback`. A template may carry `head(entry)`, and `pageHead` builds the 
   per page type; a missing one is a type error unless there is a `fallback`; `defineTemplates<Schema, typeof
   pageSelect>()` and `TemplateProps<Schema, "post", typeof pageSelect>` type each entry as `resolvePage`'s `select`
   returns it, as `ResolvedPage<Schema, typeof pageSelect>` types the page for a layout), `templateFor`, `pageHead`, `seoHead`
-  (`{ title, description, noIndex, canonical, alternates }`) and `editableFor(preview)` (`editable(entry, "heading")`,
+  (`{ title, description, noIndex, canonical, alternates, image? }`) and `editableFor(preview)` (`editable(entry, "heading")`,
   `editable.component(…)`: `data-aronia` in preview only).
 - Components (`.astro` files the package ships): `ComponentList.astro` and `ComponentItem.astro`
   ([Component views](#component-views)), `RichText.astro` (`toHtml`'s markup, cut around embedded components,
@@ -1379,6 +1390,15 @@ ComponentViewProps<Hero>`):
   `ComponentViews<AnyComponent>`; `Exclude<AnyComponent, { type: "menuItem" }>` leaves the built-in menu item out. When
   content has a type the site doesn't know yet, the page leaves it out and logs a warning, once per type, and never
   fails. `null` leaves a type out on purpose, as Razor's `[assembly: WithoutView]` does.
+- `ComponentList` and `ComponentItem` take `props`: an object, or a function of the item, spread on each view after its
+  own `fields`, `componentKey` and `edit`. Those three (and React's `key`) may not be keys of `props` (a type error), and
+  `P` may be any object type, including a named interface. A view declares the extra props it needs on its props type
+  (`ComponentViewProps<Hero> & { tone: string }`), and `ComponentViews<C, P>` carries `P`; the list infers it from
+  `props` (not from `components`) and checks the views against it. React's `ComponentList` also takes
+  `children(view, item)` to wrap each rendered view (an `<li>`, say); a component without a view is left out, not
+  wrapped. Astro has no wrapper pattern, so `@aronia-cms/astro` exports `viewOf(components, component, of, field, key,
+  active, extra?)`, returning the view and its props (`fields`, `componentKey`, `edit`, then `extra`), for an app that
+  writes the loop itself.
 - `edit` is a prop in both because Astro has no context. It is a function, so an Astro component that hydrates (`client:load`)
   can't take it: give it what `edit("image")` returns.
 
@@ -1971,14 +1991,23 @@ against it. TipTap's own export format is not the contract.
   - `<picture>` sources are WebP and JPEG in v0; since M10-A AVIF too (`fmt=avif` within the host's AVIF budget,
     [10](10-platform.md#media)); the ThumbHash `placeholder` is v1 (`null` now).
 - As built (M6-B): `@aronia-cms/client` builds the unsigned URLs (`imageUrl`, `imageSrcSet`, `srcSetWidths`, `imageSize`,
-  `focalPosition`, `presetOf(schema, "card")`, `DEFAULT_WIDTHS`), and `@aronia-cms/react`'s `<Image asset sizes preset
-  widths formats alt priority>` renders a `<picture>` with a WebP source and a JPEG `<img>` (a preset's own formats when
+  `focalPosition`, `presetOf(schema, "card")`, `presetsOf(schema)` (every preset by name, typed: `const presets =
+  presetsOf(schema)` once, then `presets.card`; an unknown name is a compile error), `shareImageOf(asset, preset?)`,
+  `DEFAULT_WIDTHS`), and `@aronia-cms/react`'s `<Image asset sizes preset widths formats alt priority pictureClassName>`
+  renders a `<picture>` with a WebP source and a JPEG `<img>` (a preset's own formats when
   it has fewer; since M10-A an AVIF source first, `ImageFormat` being `"avif" | "webp" | "jpeg"`, and with a preset only
   when the preset lists `avif`), `srcset`s of the width buckets up to the file's width (and the preset's), the rendered size (a preset's
   box, shrunk to fit the file like the server does), the focal point as `object-position`, `alt` from the asset
   (empty when it has none), `loading="lazy"` (`priority` loads eagerly with high fetch priority) and `decoding="async"`.
-  SVG and other files render as a plain `<img>` of the file. Nothing in the browser signs. Asset URLs are relative
+  Astro's `Image.astro` takes `pictureClass` for the `<picture>`; React's `pictureClassName` does the same. `className`
+  (`class` in Astro) stays on the `<img>`. SVG and other files render as a plain `<img>` of the file, with no `<picture>`
+  for the class to land on. Nothing in the browser signs. Asset URLs are relative
   unless the host sets `Aronia:Media:BaseUrl`; Aspire and `aronia dev` set it to the host's URL.
+  `shareImageOf` makes the `TemplateHead.image` from an asset stub and an optional preset as `{ url, alt?, width?,
+  height? } | null`: an unsigned transform in JPEG (or PNG when the preset's format is PNG), since not every reader of
+  Open Graph tags takes AVIF or WebP; without a preset it asks for a width bucket (up to 1200, no larger than the file)
+  and reports the size that bucket renders at; an SVG, a file the host doesn't transform, or a preset with neither JPEG
+  nor PNG gives null.
 
 ### Images in a preview
 
@@ -2068,7 +2097,9 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   (`s:{site}` the whole site; `x:{site}` is an exact tag). The TanStack Start adapter
   mounts it: with a revalidate secret (`ARONIA_REVALIDATE_SECRET`) self-hosted pages are cached for an hour and purged
   on publish; without one there is no cache, since nothing would say what changed, and the adapter caps the header on
-  the way out (`maxTags`, default 200). A CDN plugs in through `purge`
+  the way out (`maxTags`, default 200). Left to its default without a secret outside development, both adapters log once
+  at the first request that the page cache is off because `ARONIA_REVALIDATE_SECRET` isn't set, and that `cache: null`
+  silences it; the secret is never logged. A CDN plugs in through `purge`
   (Cloudflare's, Fastly's or Netlify's purge-by-tag API with the same tags), and the pages' `s-maxage` lets it cache
   them until then. Recipes for the platforms in the list above are documentation, not code, in v0.
 

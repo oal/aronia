@@ -40,6 +40,9 @@ public static class IdentityBuilderExtensions
         var options = services.AddOptions<AroniaIdentityOptions>()
             .BindResumable(AroniaIdentityOptions.Section, static (configuration, options) => configuration.Bind(options))
             .ValidateOnStart();
+        // A host built through AddAroniaCore alone (test templates) still registers this validator, which reads the
+        // host's environment and roles through AroniaHostSettings; AddAronia registers the same singleton.
+        services.TryAddSingleton<AroniaHostSettings>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<AroniaIdentityOptions>, AroniaIdentityOptionsValidator>());
         if (configure is not null)
         {

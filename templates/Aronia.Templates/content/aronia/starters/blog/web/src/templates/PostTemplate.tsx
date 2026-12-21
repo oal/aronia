@@ -1,21 +1,22 @@
 import { useLoaderData } from "@tanstack/react-router";
-import { presetOf, type JsonLdContext, type JsonLdInput } from "@aronia-cms/client";
+import { shareImageOf, type JsonLdContext, type JsonLdInput } from "@aronia-cms/client";
 import { toPlainText } from "@aronia-cms/richtext";
 import { Image, RichText, stegaClean, useEditable, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
-import { schema, type Post, type Schema } from "../aronia.gen";
+import type { Post, Schema } from "../aronia.gen";
 import { BoxView } from "../components/BoxView";
 import { EntryLink } from "../components/EntryLink";
 import { PostDate } from "../components/PostDate";
 import { PostList } from "../components/PostList";
+import { presets } from "../presets";
 
 /** A post. Every reference in it has its title and URL; `beside` has the rest of what the page shows. */
 export function PostTemplate({ entry }: TemplateProps<Schema, "post">) {
   const { heading, summary, hero, body, publishedOn, category, tags, author } = entry.fields;
-  const { site, beside } = useLoaderData({ from: "/$" });
+  const { beside } = useLoaderData({ from: "/$" });
   const editable = useEditable();
   return (
     <>
-      <ShareTags post={entry} origin={site?.origin ?? null} />
+      <ShareTags post={entry} />
       <article>
         <header className="text intro">
           <p className="meta">
@@ -27,7 +28,7 @@ export function PostTemplate({ entry }: TemplateProps<Schema, "post">) {
         </header>
         {hero !== null && (
           <figure className="wrap hero" {...editable(entry, "hero")}>
-            <Image asset={hero} preset={presetOf(schema, "photo")} sizes="(min-width: 60rem) 57.5rem, 100vw" priority />
+            <Image asset={hero} preset={presets.photo} sizes="(min-width: 60rem) 57.5rem, 100vw" priority />
             {beside.credit !== null && <figcaption>Photo: {beside.credit}</figcaption>}
           </figure>
         )}
@@ -61,20 +62,19 @@ function minutes(post: Post): number {
   return 1 + Math.floor(words.length / 220);
 }
 
-/** What a link to the post looks like where it is shared. React puts these in the head. */
-function ShareTags({ post, origin }: { post: Post; origin: string | null }) {
-  const { heading, summary, hero } = stegaClean(post.fields);
+/** What a link to the post looks like where it is shared (its image comes from the head). React puts these in the head. */
+function ShareTags({ post }: { post: Post }) {
+  const { heading, summary } = stegaClean(post.fields);
   return (
     <>
       <meta property="og:type" content="article" />
       <meta property="og:title" content={heading} />
       <meta property="og:description" content={summary} />
-      {hero?.url && origin && <meta property="og:image" content={new URL(hero.url, origin).href} />}
     </>
   );
 }
 
-PostTemplate.head = (entry: Post): TemplateHead => ({ description: entry.fields.summary });
+PostTemplate.head = (entry: Post): TemplateHead => ({ description: entry.fields.summary, image: shareImageOf(entry.fields.hero, presets.photo) });
 
 /** What the page is about, for search engines: only what it shows. Empty values are left out. */
 PostTemplate.jsonLd = (entry: Post, { absolute }: JsonLdContext): JsonLdInput => {

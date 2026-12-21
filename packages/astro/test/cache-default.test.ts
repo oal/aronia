@@ -60,6 +60,62 @@ describe("the page cache's default", () => {
     expect(await twice(aroniaMiddleware(client, { ...options, cache: createTagCache() }))).toEqual(["old template", "old template"]);
   });
 
+  const bare = { baseUrl: "https://cms.example.com", fetch: cms };
+
+  it("says once at the first request that it is off without a revalidate secret, naming the env var and cache: null", async () => {
+    state.development = false;
+    const previous = process.env["ARONIA_REVALIDATE_SECRET"];
+    delete process.env["ARONIA_REVALIDATE_SECRET"];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await twice(aroniaMiddleware(client, bare))).toEqual(["old template", "new template"]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0]![0]);
+      expect(line).toContain("ARONIA_REVALIDATE_SECRET");
+      expect(line).toContain("cache: null");
+      expect(line).not.toContain(secret);
+    } finally {
+      warn.mockRestore();
+      if (previous !== undefined) process.env["ARONIA_REVALIDATE_SECRET"] = previous;
+    }
+  });
+
+  it("says nothing in development, with cache: null, or when a revalidate secret is configured", async () => {
+    const previous = process.env["ARONIA_REVALIDATE_SECRET"];
+    delete process.env["ARONIA_REVALIDATE_SECRET"];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      state.development = true;
+      await twice(aroniaMiddleware(client, bare));
+      state.development = false;
+      await twice(aroniaMiddleware(client, { ...bare, cache: null }));
+      await twice(aroniaMiddleware(client, { ...bare, revalidateSecret: secret }));
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      if (previous !== undefined) process.env["ARONIA_REVALIDATE_SECRET"] = previous;
+    }
+  });
+
+  it("says nothing for a prerendered page in a static build", async () => {
+    state.development = false;
+    const previous = process.env["ARONIA_REVALIDATE_SECRET"];
+    delete process.env["ARONIA_REVALIDATE_SECRET"];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const middleware = aroniaMiddleware(client, bare);
+      const context = { request: new Request("https://www.example.com/"), url: new URL("https://www.example.com/"), locals: {}, isPrerendered: true } as unknown as APIContext;
+      const response = (await middleware(context, async () => new Response("static", { headers: { "content-type": "text/html" } }))) as Response;
+      expect(await response.text()).toBe("static");
+      expect(warn).not.toHaveBeenCalled();
+      expect(await twice(middleware)).toEqual(["old template", "new template"]);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+      if (previous !== undefined) process.env["ARONIA_REVALIDATE_SECRET"] = previous;
+    }
+  });
+
   it("indexes and purges the configured tag header in the default cache", async () => {
     state.development = false;
     const middleware = aroniaMiddleware(client, { ...options, tagHeader: "Surrogate-Key" });
