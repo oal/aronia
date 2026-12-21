@@ -644,7 +644,7 @@ internal static class Publisher
         var existing = outcomes.ToDictionary(o => o.After.Entry.Id, o => o.After.Type.IsPage ? (IReadOnlyList<RouteRow>)[.. writes.Inputs.Routes[o.After.Entry.Id]] : []);
         // Tree pages' descendant routes move together, before any entry writes: a non-moving page below two pages that
         // both change belongs to the nearer one, and the others leave its subtree alone (#263).
-        var movedDescendants = await MoveDescendantsAsync(ctx, tree, writes, existing, ct).ConfigureAwait(false);
+        var (movedDescendants, movedIn) = await MoveDescendantsAsync(ctx, tree, writes, existing, ct).ConfigureAwait(false);
         // Reference prefixes the publish's pages leave: removed at the end when nothing is below them any more.
         var released = existing.Values.SelectMany(r => r)
             .Where(r => r.AnchorEntryId is not null && r.AnchorKey?.StartsWith("ref:", StringComparison.Ordinal) == true)
@@ -670,6 +670,11 @@ internal static class Publisher
 
             // A redirect from history at a path a page now holds is superseded (pages that swapped paths leave one behind).
             await ctx.Content.DeleteHistoryRedirectsAsync([.. outcomes.SelectMany(o => o.CanonicalRoutes).Select(r => (r.SiteId, r.Locale, r.Path))], ct).ConfigureAwait(false);
+            // The same for the descendants that moved with them.
+            foreach (var ((site, locale), moved) in movedIn)
+            {
+                await ctx.Content.DeleteSupersededRedirectsAsync(site, locale, moved, ct).ConfigureAwait(false);
+            }
 
             // Effective visibility down the tree: the placed subtrees of pages whose effective visibility changed (their
             // descendants were locked with the subtrees, LockSubtreesAsync).
@@ -709,21 +714,18 @@ internal static class Publisher
     /// <summary>
     /// Moves the descendant routes of every tree page whose own path changes, before the publish writes its entries. Each
     /// call leaves the subtrees of the publish's other tree pages below it alone: their own call moves what is below them.
-    /// Returns the entries whose canonical routes moved with each page.
+    /// Returns the entries whose canonical routes moved, by the page they moved with and by site and locale.
     /// </summary>
-    private static async ValueTask<Dictionary<Guid, SortedSet<Guid>>> MoveDescendantsAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> tree,
-        PublishWrites writes, IReadOnlyDictionary<Guid, IReadOnlyList<RouteRow>> existing, CancellationToken ct)
+    private static async ValueTask<(Dictionary<Guid, SortedSet<Guid>> ByPage, Dictionary<(string Site, string Locale), List<Guid>> ByLocale)> MoveDescendantsAsync(
+        OperationContext ctx, IReadOnlyList<EntryOutcome> tree, PublishWrites writes, IReadOnlyDictionary<Guid, IReadOnlyList<RouteRow>> existing, CancellationToken ct)
     {
         var movedBy = new Dictionary<Guid, SortedSet<Guid>>();
-        if (tree.Count == 0)
-        {
-            return movedBy;
-        }
+        var movedIn = new Dictionary<(string Site, string Locale), List<Guid>>();
         var placed = tree.Select(o => (Entry: o.After.Entry.Id, Placement: writes.Inputs.Placements.GetValueOrDefault(o.After.Entry.Id)))
             .Where(p => p.Placement is not null)
             .OrderBy(p => p.Placement!.TreePath, StringComparer.Ordinal)
             .ToList();
-        // Each placed outcome's nearest placed ancestor among the outcomes excludes its subtree from that ancestor's move.
+        // Each placed outcome's nearest placed ancestor among the outcomes leaves its subtree out of that ancestor's move.
         var exclusionsBy = new Dictionary<Guid, List<Guid>>();
         var ancestors = new List<(string TreePath, Guid Entry)>();
         foreach (var (other, placement) in placed)
@@ -768,10 +770,15 @@ internal static class Publisher
                         movedBy[entry.Id] = ids = [];
                     }
                     ids.UnionWith(moved);
+                    if (!movedIn.TryGetValue(key, out var all))
+                    {
+                        movedIn[key] = all = [];
+                    }
+                    all.AddRange(moved);
                 }
             }
         }
-        return movedBy;
+        return (movedBy, movedIn);
     }
 
     /// <summary>

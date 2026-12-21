@@ -575,6 +575,12 @@ public interface IContentStore
     ValueTask<IReadOnlyList<Guid>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
         DateTimeOffset redirectExpiry, IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Removes the redirects from history at the full paths these entries' canonical routes have now (a subtree moved onto
+    /// them). Run after every route of a publish is written: a page that leaves such a path keeps it as a redirect.
+    /// </summary>
+    ValueTask DeleteSupersededRedirectsAsync(string siteId, string locale, IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
     /// <summary>The full-path canonical routes of a tree page's published descendants in a site and locale.</summary>
     ValueTask<IReadOnlyList<RouteRow>> GetDescendantRoutesAsync(Guid entryId, string siteId, string locale, CancellationToken cancellationToken);
 

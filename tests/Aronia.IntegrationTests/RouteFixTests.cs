@@ -348,7 +348,7 @@ public sealed class RouteFixTests
         Assert.Equal("/c/news/deep", await Database.ScalarTextAsync(host,
             "SELECT doc->'sys'->>'url' FROM aronia.published_documents WHERE entry_id = $1 AND site_id = 'main' AND locale = 'en'", Guid.Parse(deeper)));
 
-        // The nearer page's event names its two descendants; the farther page's event names neither, and its tags carry them.
+        // The nearer page's event names its two descendants and its tags carry them; the farther page's event names neither.
         var movedPayload = JsonNode.Parse((await Database.ScalarTextAsync(host,
             "SELECT payload::text FROM aronia.events WHERE entry_id = $1 AND type IN ('entry.published', 'entry.moved') ORDER BY position DESC LIMIT 1",
             Guid.Parse(moved)))!)!;
@@ -363,6 +363,36 @@ public sealed class RouteFixTests
                 "SELECT count(*) FROM aronia.events WHERE entry_id = $1 AND type IN ('entry.published', 'entry.moved') AND $2 = ANY(cache_tags)",
                 Guid.Parse(moved), $"e:{descendant}"));
         }
+    }
+
+    [Fact]
+    public async Task Descendants_that_swap_paths_in_one_publish_leave_no_redirect_where_a_page_is()
+    {
+        // Two sections swap, each with a page of the same slug that isn't in the changeset, and a page of one leaves a path
+        // the other section's page takes. Whichever is written first, a path a page holds has no redirect from history.
+        await using var host = await Routes.StartAsync();
+        var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        var first = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("one", site: "main", parent: root));
+        var second = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("two", site: "main", parent: root));
+        var firstPage = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("page", site: "main", parent: first));
+        var secondPage = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("page", site: "main", parent: second));
+        var leaving = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("left", site: "main", parent: first));
+        var taking = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("left", site: "main", parent: second));
+        var cs = await Cs.CreateAsync(host);
+        (await Routes.SlugAsync(host, first, "two", cs)).Expect(HttpStatusCode.OK);
+        (await Routes.SlugAsync(host, second, "one", cs)).Expect(HttpStatusCode.OK);
+        (await Routes.MoveAsync(host, leaving, new JsonObject { ["parent"] = root, ["changeset"] = cs })).Expect(HttpStatusCode.OK);
+
+        (await host.Authoring.PostJson($"changesets/{cs}/publish")).Expect(HttpStatusCode.OK);
+
+        Assert.Equal(secondPage, await Routes.EntryAtAsync(host, "/one/page"));
+        Assert.Equal(firstPage, await Routes.EntryAtAsync(host, "/two/page"));
+        Assert.Equal(taking, await Routes.EntryAtAsync(host, "/one/left"));
+        Assert.Equal(leaving, await Routes.EntryAtAsync(host, "/left"));
+        Assert.Equal(("/one/left", 301), await Routes.RedirectAsync(host, "/two/left"));
+        Assert.Equal(0, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.routes x JOIN aronia.routes c ON c.site_id = x.site_id AND c.locale = x.locale AND c.path = x.path " +
+            "WHERE x.kind = 'redirect' AND c.kind = 'canonical' AND c.anchor_route_id IS NULL"));
     }
 
     [Fact]
