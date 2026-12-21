@@ -319,7 +319,7 @@ internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandl
         }
         // A service token's roles hold everywhere: a permission a grant limit narrows for the actor isn't the actor's to give
         // (docs/spec/09-security.md#grant-limits-m21, M21-B's verification).
-        if (AccessRules.Granted(roles, access.AllRoles).FirstOrDefault(p => !actor.HasPermissionEverywhere(p)) is { } beyond)
+        if (AccessRules.Beyond(actor, roles, access) is { } beyond)
         {
             // tokens.manage issues tokens; it doesn't make its holder an administrator through a service token's roles.
             throw Fail.Refused(RefusedReason.MissingPermission,

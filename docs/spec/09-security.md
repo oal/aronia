@@ -441,7 +441,7 @@ below). The principles below hold in both.
 | `schema.apply` | Applying schema plans and running content migrations |
 | `users.manage`, `roles.manage` | Identity administration |
 | `settings.manage`, `webhooks.manage`, `jobs.run`, `handlers.manage`, `tokens.manage` | Platform administration (`handlers.manage`, M18-A: event handlers' cursors, parked events, replays and skips) |
-| `statistics.read` | *Designed ([Statistics](#statistics)):* reading a site's statistics, together with `content.read`; every built-in role has it, covered by the `content:read` scope |
+| `statistics.read` | [Statistics](#statistics): reading a site's statistics, together with `content.read`; every built-in role has it, covered by the `content:read` scope. Whoever grants a role, or makes a service token or client with one, needn't hold it (`Permissions.NoRights`) |
 | `audit.read` | Reading the event log beyond your own actions |
 | `assistant.use` | *M22:* talking to the admin assistant ([08](08-agents.md#the-admin-assistant-m22)), which spends the host's model budget; the built-in `editor`, `author` and `admin` roles have it, the local developer holds it. Not a platform permission: a limited grant gives it, and what the assistant then does is judged by the person's grants and their limits, as for any agent. *As built (M22-B):* `Permissions.AssistantUse`, covered by the `content:write` scope (as `content.visibility` is); `*` stands for it. It gives no rights of its own (`Permissions.NoRights`), so granting a role and acting on another user's access (which need every permission the role or the user has) leave it out: a configured role that gives others `author` or `editor` without `assistant.use` keeps working |
 | `graphql.register` | Registering trusted GraphQL documents (M9-B2): what a front end's deploy pipeline needs, under the `admin` scope; no built-in role but `admin` has it |
@@ -494,7 +494,7 @@ the first change, lacks the permission). Roles mapped from an identity provider 
 replaces them (`provider:{name}` grants) without this guard, by design, so a holder whose provider stops mapping the
 role loses it there. A disabled user's grants give
 nothing. `TokenAuthenticator` reads a user's grants with their token and caches both for the same 10 seconds;
-changing a user's roles or state drops that cache at once on the replica that changed it. The scope-to-permission mapping is `content:read` → `content.read`,
+changing a user's roles or state drops that cache at once on the replica that changed it. The scope-to-permission mapping is `content:read` → `content.read`, `statistics.read`,
 `content:write` → `content.write`, `assets.upload`, `content.visibility`, `content.backdate`, `assistant.use` and field permissions, `content:publish` → `content.publish`,
 `content:delete` → `content.delete`, `schema:apply` → `schema.apply`, `admin` → everything. Every operation needs its
 scope's permission plus any it declares (or its input implies); the executor checks them before the handler, and a
@@ -1246,7 +1246,8 @@ lists files finds it: make the asset restricted too).
 
 ## Statistics
 
-The optional [statistics module](10-platform.md#statistics) takes counts from outside. Designed ([plan](../plans/statistics.md)), not built.
+The optional [statistics module](10-platform.md#statistics) takes counts from outside. The CMS's side is as built; the site's
+side is designed ([plan](../plans/statistics.md)).
 
 - **The credential** is a service token with the scope `statistics:collect`, which the site's server holds, never the browser. It can send counts and nothing
   else: every operation refuses it. The scope has to be named: no token has it by default, and neither `*` nor `admin` stands for it at the endpoint. Whoever holds

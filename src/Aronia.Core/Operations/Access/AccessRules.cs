@@ -72,9 +72,9 @@ public static class Permissions
 
     /// <summary>
     /// The permissions that give no rights over content or people (<see cref="AssistantUse"/>: the assistant acts as the
-    /// person, within their own permissions; <see cref="StatisticsRead"/>: totals about nobody). Granting a role and acting on another user's access don't require the actor
-    /// to hold them (docs/spec/09-security.md#permissions), so a custom role that grants <c>editor</c> or <c>author</c>
-    /// without them keeps working.
+    /// person, within their own permissions; <see cref="StatisticsRead"/>: totals about nobody). Granting a role and acting
+    /// on another user's access don't require the actor to hold them (docs/spec/09-security.md#permissions), so a custom role
+    /// that grants <c>editor</c> or <c>author</c> without them keeps working.
     /// </summary>
     public static IReadOnlyList<string> NoRights { get; } = [AssistantUse, StatisticsRead];
 
@@ -149,6 +149,14 @@ public static class AccessRules
             _ => scopes.Contains(Scopes.ContentWrite),
         };
     }
+
+    /// <summary>
+    /// What a service token's or client's roles would give that the actor hasn't got everywhere, and so can't give; null when
+    /// there is nothing. <see cref="Permissions.StatisticsRead"/> isn't asked for: every built-in role has it, and whoever
+    /// could make a <c>viewer</c> before there were statistics still can.
+    /// </summary>
+    internal static string? Beyond(Actor actor, IEnumerable<string> roles, AccessOptions access) =>
+        Granted(roles, access.AllRoles).FirstOrDefault(p => p != Permissions.StatisticsRead && !actor.HasPermissionEverywhere(p));
 
     /// <summary>The permissions a set of roles grants (unknown role names grant nothing).</summary>
     public static IReadOnlyList<string> Granted(IEnumerable<string> roles, IReadOnlyList<Role> known) =>
