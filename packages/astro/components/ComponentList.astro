@@ -6,7 +6,7 @@
 import type { Edit, EditableComponent, EditableEntry } from "@aronia-cms/preview";
 import { isPreview, viewOf, type CheckedComponentViewExtras, type ComponentListProps, type ComponentViewExtras } from "../dist/components.js";
 
-interface Props<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras & CheckedComponentViewExtras<P> = {}> extends ComponentListProps<C, O, P> {}
+type Props<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras & CheckedComponentViewExtras<P> = {}> = ComponentListProps<C, O, P>;
 
 const { items, of, field, components, props } = Astro.props;
 const extra = (item: EditableComponent) => (typeof props === "function" ? props(item as never) : props) ?? {};

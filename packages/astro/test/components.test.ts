@@ -32,7 +32,7 @@ declare function ComponentItem<C extends EditableComponent, O extends EditableEn
 function typeChecks() {
   const tone: Tone = { tone: "warm" };
   ComponentList({ items: article.fields.sections, of: article, field: "sections", components: toneViews, props: tone });
-  ComponentList({ items: article.fields.sections, of: article, field: "sections", components: toneViews, props: (item) => ({ tone: item.type }) });
+  ComponentList({ items: article.fields.sections, of: article, field: "sections", components: toneViews, props: (item: Section) => ({ tone: item.type }) });
   ComponentItem({ value: article.fields.box, of: article, field: "box", components: { quote: quoteView }, props: tone });
   ComponentItem({ value: article.fields.box, of: article, field: "box", components: { quote: quoteView }, props: (item: Section) => ({ tone: item.type }) });
   // A view that needs extra props is a type error without them, whether the views are named or inline.
@@ -60,6 +60,16 @@ function typeChecks() {
   ComponentItem({ value: article.fields.box, of: article, field: "box", components: { quote: plainViews.quote }, props: { edit: () => ({}) } });
   // @ts-expect-error a function's result may not replace them either
   ComponentList({ items: article.fields.sections, of: article, field: "sections", components: plainViews, props: () => ({ fields: {} }) });
+  // @ts-expect-error componentKey is supplied by the list
+  ComponentList({ items: article.fields.sections, of: article, field: "sections", components: plainViews, props: () => ({ componentKey: "x" }) });
+  // @ts-expect-error edit is supplied by the list
+  ComponentList({ items: article.fields.sections, of: article, field: "sections", components: plainViews, props: () => ({ edit: () => ({}) }) });
+  // @ts-expect-error fields is supplied by the item
+  ComponentItem({ value: article.fields.box, of: article, field: "box", components: { quote: plainViews.quote }, props: () => ({ fields: {} }) });
+  // @ts-expect-error componentKey is supplied by the item
+  ComponentItem({ value: article.fields.box, of: article, field: "box", components: { quote: plainViews.quote }, props: () => ({ componentKey: "x" }) });
+  // @ts-expect-error edit is supplied by the item
+  ComponentItem({ value: article.fields.box, of: article, field: "box", components: { quote: plainViews.quote }, props: () => ({ edit: () => ({}) }) });
   // @ts-expect-error a view with reserved extras is rejected
   const bad: ComponentViews<Section, { fields: object }> = plainViews;
   void bad;

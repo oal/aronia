@@ -167,6 +167,14 @@ describe("ComponentList", () => {
     void (<ComponentList items={article.fields.sections} of={article} field="sections" components={views} props={{ edit: () => ({}) }} />);
     // @ts-expect-error React's key may not be replaced
     void (<ComponentList items={article.fields.sections} of={article} field="sections" components={views} props={{ key: "x" }} />);
+    // @ts-expect-error a function's result may not replace fields either
+    void (<ComponentList items={article.fields.sections} of={article} field="sections" components={views} props={() => ({ fields: {} })} />);
+    // @ts-expect-error a function's result may not replace componentKey either
+    void (<ComponentList items={article.fields.sections} of={article} field="sections" components={views} props={() => ({ componentKey: "x" })} />);
+    // @ts-expect-error a function's result may not replace edit either
+    void (<ComponentList items={article.fields.sections} of={article} field="sections" components={views} props={() => ({ edit: () => ({}) })} />);
+    // @ts-expect-error a function's result may not replace React's key either
+    void (<ComponentList items={article.fields.sections} of={article} field="sections" components={views} props={() => ({ key: "x" })} />);
   });
 
   it("wraps each rendered view through children, with the item it came from", () => {
@@ -229,9 +237,21 @@ describe("ComponentItem", () => {
       '<q data-tone="quote" id="b" data-aronia="a1:en:box.text">So</q>',
     );
     // @ts-expect-error the item's own props may not be replaced
+    void (<ComponentItem value={article.fields.box} of={article} field="box" components={{ quote: QuoteView }} props={{ fields: {} }} />);
+    // @ts-expect-error the item's own props may not be replaced
+    void (<ComponentItem value={article.fields.box} of={article} field="box" components={{ quote: QuoteView }} props={{ componentKey: "x" }} />);
+    // @ts-expect-error the item's own props may not be replaced
     void (<ComponentItem value={article.fields.box} of={article} field="box" components={{ quote: QuoteView }} props={{ edit: () => ({}) }} />);
     // @ts-expect-error React's key may not be replaced
     void (<ComponentItem value={article.fields.box} of={article} field="box" components={{ quote: QuoteView }} props={{ key: "x" }} />);
+    // @ts-expect-error a function's result may not replace fields either
+    void (<ComponentItem value={article.fields.box} of={article} field="box" components={{ quote: QuoteView }} props={() => ({ fields: {} })} />);
+    // @ts-expect-error a function's result may not replace componentKey either
+    void (<ComponentItem value={article.fields.box} of={article} field="box" components={{ quote: QuoteView }} props={() => ({ componentKey: "x" })} />);
+    // @ts-expect-error a function's result may not replace edit either
+    void (<ComponentItem value={article.fields.box} of={article} field="box" components={{ quote: QuoteView }} props={() => ({ edit: () => ({}) })} />);
+    // @ts-expect-error a function's result may not replace React's key either
+    void (<ComponentItem value={article.fields.box} of={article} field="box" components={{ quote: QuoteView }} props={() => ({ key: "x" })} />);
   });
 });
 

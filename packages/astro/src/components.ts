@@ -27,10 +27,6 @@ export type ComponentViews<C extends EditableComponent, P extends ComponentViewE
 /** Extra props for a list's or item's views: an object, or one per item. */
 export type ComponentViewPropsOption<C, P extends ComponentViewExtras> = P | ((item: C) => P);
 
-/** Props are required when the views declare extra props, optional when they need none. */
-type ComponentViewPropsShape<C, P extends ComponentViewExtras> =
-  [keyof P] extends [never] ? { props?: ComponentViewPropsOption<C, P> } : { props: ComponentViewPropsOption<C, P> };
-
 /** `ComponentList.astro`'s props: the field's value, views, and extra props for each view. */
 export type ComponentListProps<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras = {}> = {
   /** The field's value. */
@@ -40,8 +36,10 @@ export type ComponentListProps<C extends EditableComponent, O extends EditableEn
   /** The field (`"sections"`), so the components' fields can be edited on the page. */
   field: FieldHolding<O, readonly EditableComponent[]>;
   /** The Astro component for each component type the field allows: a missing one is a type error, null leaves it out on purpose. */
-  components: ComponentViewMap<C, P>;
-} & ComponentViewPropsShape<C, P>;
+  components: ComponentViewMap<C, NoInfer<P>>;
+  /** Extra props for each view, spread after its own: an object, or a function of the item. Not `fields`, `componentKey` or `edit`. */
+  props?: ComponentViewPropsOption<C, P>;
+};
 
 /** `ComponentItem.astro`'s props: the field's component, views, and extra props for the view. */
 export type ComponentItemProps<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras = {}> = {
@@ -52,8 +50,10 @@ export type ComponentItemProps<C extends EditableComponent, O extends EditableEn
   /** The field (`"factBox"`), so the component's fields can be edited on the page. */
   field: FieldHolding<O, EditableComponent>;
   /** The Astro component for each component type the field allows: a missing one is a type error, null leaves it out on purpose. */
-  components: ComponentViewMap<C, P>;
-} & ComponentViewPropsShape<C, P>;
+  components: ComponentViewMap<C, NoInfer<P>>;
+  /** Extra props for each view, spread after its own: an object, or a function of the item. Not `fields`, `componentKey` or `edit`. */
+  props?: ComponentViewPropsOption<C, P>;
+};
 
 /**
  * A component's view and its props, for the `.astro` components that render one and for an app that writes the loop

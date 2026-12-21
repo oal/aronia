@@ -19,6 +19,12 @@ export type ComponentViews<C extends EditableComponent, P extends ComponentViewE
 /** Extra props for a list's or item's views: an object, or one per item. */
 export type ComponentViewPropsOption<C, P extends ComponentViewExtras> = (P | ((item: C) => P)) & NoReservedComponentViewProps<P>;
 
+/** A function's result with reserved keys made impossible; an empty object when it has none. */
+type CheckedComponentViewPropsFunction<C, Fn extends (item: C) => unknown> = Fn & ((item: C) => NoReservedComponentViewProps<ReturnType<Fn>>);
+
+/** Rejects a callable `P` so a function passed as `props` is read by its result, never as the props themselves. */
+type ObjectComponentViewProps<P> = P extends (...args: never[]) => unknown ? never : P;
+
 export interface ComponentListProps<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras = {}> {
   /** The field's value. */
   items: readonly C[] | null | undefined;
@@ -38,9 +44,9 @@ export interface ComponentListProps<C extends EditableComponent, O extends Edita
  * `<ComponentList items={entry.fields.sections} of={entry} field="sections" components={{ hero: Hero, quote: Quote }} />`.
  * `props` adds props to each view (an object, or a function of the item) and `children` wraps each rendered view.
  */
-export function ComponentList<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras = {}>(props: ComponentListProps<C, O, P> & { props?: P }): ReactNode;
+export function ComponentList<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras = {}>(props: ComponentListProps<C, O, P> & { props?: P } & { props?: NoInfer<ObjectComponentViewProps<P>> }): ReactNode;
 export function ComponentList<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras = {}, Fn extends (item: C) => P = (item: C) => P>(
-  props: Omit<ComponentListProps<C, O, P>, "components" | "props"> & { props: Fn; components: ComponentViews<C, P> },
+  props: Omit<ComponentListProps<C, O, P>, "components" | "props"> & { props: CheckedComponentViewPropsFunction<C, Fn>; components: ComponentViews<C, P> },
 ): ReactNode;
 export function ComponentList<C extends EditableComponent, O extends EditableEntry | Edit, Fn extends (item: C) => any>(
   props: Omit<ComponentListProps<C, O, ReturnType<Fn>>, "components" | "props"> & { props: Fn; components: ComponentViews<C, ReturnType<Fn>> },
@@ -85,9 +91,9 @@ export interface ComponentItemProps<C extends EditableComponent, O extends Edita
 }
 
 /** The component of a field that holds one, rendered by its view: `<ComponentItem value={entry.fields.factBox} of={entry} field="factBox" components={{ factBox: FactBox }} />`. */
-export function ComponentItem<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras = {}>(props: ComponentItemProps<C, O, P> & { props?: P }): ReactNode;
+export function ComponentItem<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras = {}>(props: ComponentItemProps<C, O, P> & { props?: P } & { props?: NoInfer<ObjectComponentViewProps<P>> }): ReactNode;
 export function ComponentItem<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras = {}, Fn extends (item: C) => P = (item: C) => P>(
-  props: Omit<ComponentItemProps<C, O, P>, "components" | "props"> & { props: Fn; components: ComponentViews<C, P> },
+  props: Omit<ComponentItemProps<C, O, P>, "components" | "props"> & { props: CheckedComponentViewPropsFunction<C, Fn>; components: ComponentViews<C, P> },
 ): ReactNode;
 export function ComponentItem<C extends EditableComponent, O extends EditableEntry | Edit, Fn extends (item: C) => any>(
   props: Omit<ComponentItemProps<C, O, ReturnType<Fn>>, "components" | "props"> & { props: Fn; components: ComponentViews<C, ReturnType<Fn>> },
