@@ -220,8 +220,15 @@ bound to the changeset and checked, otherwise `usage`/`badCursor`) and `total` (
 changeset's entries, 0 once it is published or abandoned, when its drafts are gone and the diff is empty).
 A page loads only its own entries' plans; `contentHash` is the whole changeset's on every page (for an open changeset
 computing it still reads every draft in it, [v1-readiness](../perf/v1-readiness.md)), so a reader of several pages
-(the review UI, `aronia cs diff --all`) can tell the content changed between them. `changesets.validate` returns `valid` and
-the `problem` publishing would raise. *M20-D*: an entry whose own visibility the changeset changes carries
+(the review UI, `aronia cs diff --all`) can tell the content changed between them. `changesets.validate` returns `valid`,
+the `problem` publishing would raise first, every problem as `problems` (each `{ entry, problem }`, at most 100; the
+entry is null when the problem names none) and `problemCount`, the full number. Validation runs in phases (entries,
+then routes, then scheduled changesets) and stops after the first phase with problems. Entries and routes collect all
+their problems (a path that can't be planned at all, and the moves check after the route checks, still stop the phase
+at the first), and scheduled changesets report the first scheduled changeset the change breaks, as publishing does. A
+publish refusal (dry run included) stays
+one problem, but its hint points a changeset of more than one entry at `changesets.validate`. *M20-D*: an entry whose own
+visibility the changeset changes carries
 `visibility` in `changesets.diff` (`before` and `after`, its own names; `widens`; `pages`, the pages whose effective
 visibility changes with each one's `before`, `after` and `widens`; `count`), computed against what is published as
 `entries.setVisibility`'s dry run is. `changesets.publish` returns the changeset and, per entry, the versions written,
@@ -352,7 +359,9 @@ two can never collide:
 - A **link** comes back as `{ kind: "internal", ref: <stub>, anchor, query, url }` or
   `{ kind: "external", href, url }`; `url` is resolved on the server (an internal link's target URL with its query and
   anchor, `null` when the target has no URL) and an internal link's `locale` is the locale that URL is in. Rich-text
-  internal links come back with `ref.sys` (`title`, `url`, `locale`).
+  internal links come back with `ref.sys` (`title`, `url`, `locale`), `ref.sys.url` being the target's own URL, and
+  `url` beside `ref`: the target's URL with its `query` and `anchor`, `null` when the target has no URL or the reader
+  may not see it (`url` is ignored on input; an older host omits it, and renderers use `ref.sys.url` then).
 - **The URL a reference, a link or a breadcrumb carries** is the target's in the locale being read. On a site whose
   paths name no locale (a host per locale, [03](03-content-model.md#sites)) that is the target's route in the
   requested locale, also from a document served from a fallback locale: its canonical route there, else its fallback
@@ -367,7 +376,7 @@ two can never collide:
   an optional reference to an entry that isn't live is `null` and drops out of lists, shared components come back
   with their entry's fields (and add its `e:{id}` cache tag). **Authoring reads** keep every reference, with the
   target's published title and URL (`null` when it isn't published) and a shared component's published fields.
-- Everything returned is accepted back: stubs lose their `sys`, links their `url` and `locale`, shared components their `fields`.
+- Everything returned is accepted back: stubs lose their `sys`, links their `url` and `locale` (a rich-text link its `url` beside `ref`), shared components their `fields`.
 - Authoring reads also carry `sys.locales` (the locales the entry has variants in) and `sys.revision`, the draft revision (for a read that combines the invariant part and a variant, the newer of the two), to send back as `baseRevision` (or
   `If-Match`); `sys.version` is then the published version the read is based on (`null` when never published).
   Responses that return an entry carry the revision as their `ETag`.
@@ -802,7 +811,8 @@ line 3, column 84`; a tab counts as four columns). A directive (`:::callout{#k1 
 component in its place, [03](03-content-model.md#components)), and its body, parsed as Markdown, goes into the component type's first rich-text field (`fieldInvalid` at `…/attrs/body` when
 the type has none or the directive sets that field too; a component node sent as the AST may carry `attrs.body` the
 same way). A directive inside a list or quote, or one that isn't well formed, stays text (`directive`).
-`[text](aronia:<entry id>)` is an internal link; a reference error
+`[text](aronia:<entry id>)` is an internal link, `[text](aronia:<entry id>?<query>#<anchor>)` one with a query and an
+anchor (and `aronia:$key` names a plan's entry: [08](08-agents.md#plans)); a reference error
 for one adds its place in the source (`(Markdown line 3, column 5)`). **Limits (M5-A2):** a `$markdown` value is at
 most 200 000 UTF-16 code units (`fieldInvalid` at `…/$markdown` beyond it), and Markdown that would convert to a
 document of more nodes than what is left of its part's node limit (below), or larger than the conversion's output budget (4 000 000 units:
@@ -1013,7 +1023,7 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
 | `GET /sites/{site}/singletons/{type}?locale=&select=` | Settings, header, footer |
 | `GET /sites/{site}/routes?locale=&limit=&cursor=` | Every route with `lastModified` and `alternates`, a sitemap feed for sitemaps and static builds |
 | `GET /search?site=&locale=&q=&type=&mode=fts\|semantic\|hybrid&select=` | Search |
-| `GET /feed?site=&since=` | The **change feed**: published upserts and removals since a cursor, for incremental static builds, external indexes and the Astro content layer |
+| `GET /feed?site=&since=` | The **change feed**: published upserts and removals since a cursor (`since=latest` starts at the end of the log now), for incremental static builds, external indexes and the Astro content layer |
 | `GET /assets/{id}/{filename}?w=&h=&fit=&fmt=&q=&fp=&sig=` | Assets and image transforms ([10 Platform](10-platform.md#media)) |
 | `GET /preview/stream` (preview token) | SSE: "changeset X changed entries […]", for live preview refreshes |
 | `GET /batch?q=…`, `POST /batch` | **Several queries in one round trip** ([below](#batch)) |
@@ -1090,7 +1100,7 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
 | `GET /sites/{site}/tree?root=&depth=&locale=&select=&limit=&cursor=` | `{ items: [{ …entry, depth, hasChildren }], next, meta: { treeVersion } }`: a page of a depth-first walk from `root` (the site's root page by default) down to `depth` levels (unlimited by default, at most 64), at most `limit` items (default 50, at most 500); see [Trees](#trees) |
 | `GET /sites/{site}/singletons/{type}?key=&locale=&select=` | The site's singleton (a keyed one, such as a menu, with `key`); `404` (`not_found`/`singleton`) when none is published, `usage`/`unknownType` for a type the site doesn't allow (`[AllowedIn]`), as a listing of it there answers |
 | `GET /sites/{site}/routes?locale=&limit=&cursor=` | `{ items: [{ path, locale, id, type, lastModified, alternates }], next }`: canonical routes (fallback routes left out), a sitemap feed by locale and then entry id, not by path: each page is one range of the canonical-routes index after the cursor, each route's anchored full path and document read for that route alone, so a page costs the same at any site size (about 2 ms for 500 routes of 100 000, in a locale or across all). Routes of pages the reader can't see are left out. A preview stack merges the published routes no layer touches with its own routes, each in that order and limited on its own. For a tree of the site, walk the tree endpoint |
-| `GET /feed?site=&since=&limit=` | `{ items: [{ kind: "upsert" \| "remove", id, type, locale, at }], next, more }`: for every entry whose published state changed since the cursor (read from the event log, so a late commit is never skipped), an `upsert` per site locale where it is live now and a `remove` where it isn't. A page whose URL moved without its own publish is named too (M10-C2): a tree page's descendants when its route changed (the `moved` of `entry.published` and `entry.moved`), and every page below an anchor (a mount page or a reference prefix) that moved, whether a publish moved it or a schema plan did (a pattern's literals before a reference segment changed: `schema.applied` carries the anchors' tags; M10-D). The entries that refer to a changed entry are named too when its title or URL they show changes (including going live, being unpublished or deleted) or its visibility changes: their published answer shows its stub, or null for it, and changed with it. A response names at most `limit` entries (M10-D): an event naming more (a parent with thousands of descendants, a moved mount, an entry with thousands of referrers) is named over several responses, `next` resuming inside the event after the last entry named (in id order) and `more` true, so a response's size and cost stay bounded. An id is named once per response, but may be named again in a later response when several events of one publish name it (its own event and `changeset.published` can both carry an anchor's tag): consumers treat items as idempotent upserts and removes. The feed reads only each entry's type, site and per-locale visibility, never its documents. A cursor read before a reset (`system.reset`, whose `content.reset` the log starts with) is refused with `usage`/`badCursor` once the read reaches that event: the feed names none of what the reset deleted, so a reader reads every route again and the feed from the start (`@aronia-cms/astro`'s loader does). `next` is always set; `Cache-Control: no-store` |
+| `GET /feed?site=&since=&limit=` | `{ items: [{ kind: "upsert" \| "remove", id, type, locale, at }], next, more }`: for every entry whose published state changed since the cursor (read from the event log, so a late commit is never skipped), an `upsert` per site locale where it is live now and a `remove` where it isn't and was ever published in that locale: a variant never published gets no `remove`, a type without variants goes by its invariant part, and when that can't be told (the entry's parts can't be read, or the host doesn't know its type) the `remove` is kept. `since=latest` starts at the end of the log now: `{ items: [], next, more: false }`, where `next` is the cursor after the last event of transactions finished before every transaction in flight (a cursor is signed text, so the word can't be mistaken for one). A page whose URL moved without its own publish is named too (M10-C2): a tree page's descendants when its route changed (the `moved` of `entry.published` and `entry.moved`), and every page below an anchor (a mount page or a reference prefix) that moved, whether a publish moved it or a schema plan did (a pattern's literals before a reference segment changed: `schema.applied` carries the anchors' tags; M10-D). The entries that refer to a changed entry are named too when its title or URL they show changes (including going live, being unpublished or deleted) or its visibility changes: their published answer shows its stub, or null for it, and changed with it. A response names at most `limit` entries (M10-D): an event naming more (a parent with thousands of descendants, a moved mount, an entry with thousands of referrers) is named over several responses, `next` resuming inside the event after the last entry named (in id order) and `more` true, so a response's size and cost stay bounded. An id is named once per response, but may be named again in a later response when several events of one publish name it (its own event and `changeset.published` can both carry an anchor's tag): consumers treat items as idempotent upserts and removes. The feed reads only each entry's type, site, its parts' first publish times and per-locale visibility, never its documents. A cursor read before a reset (`system.reset`, whose `content.reset` the log starts with) is refused with `usage`/`badCursor` once the read reaches that event: the feed names none of what the reset deleted, so a reader reads every route again and the feed from the start (`@aronia-cms/astro`'s loader does). `next` is always set; `Cache-Control: no-store` |
 | `GET /health` | `{ status: "ready" \| "schemaPending", schema, readSchema }`, always 200 |
 | `GET /openapi.json` | The Query API's OpenAPI document |
 

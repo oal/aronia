@@ -275,7 +275,7 @@ Set this project's write target in the environment: a changeset, or shared. Reme
 
 ## `aronia cs validate [changeset]`
 
-Validate a changeset as publishing it would (changesets.validate), without publishing.
+Validate a changeset as publishing it would (changesets.validate), without publishing: lists every problem publishing would raise.
 
 ## `aronia delete <ref>`
 
@@ -297,7 +297,8 @@ Run the project locally without Aspire: Postgres in a container (persistent volu
 |---|---|
 | `--no-web` | Don't start the front end. |
 | `--no-seed` | Don't apply the seed plan once the host is ready. |
-| `--pg-port` `<port>` | The port Postgres listens on, on 127.0.0.1 (default 55432). Unused with SQLite storage. |
+| `--reset` | Start from an empty database (losing local users, passkeys and tokens; uploaded files stay), then seed as usual unless --no-seed. On a terminal it asks first; in a pipe or for an agent the flag is the confirmation. |
+| `--pg-port` `<port>` | The port Postgres listens on, on 127.0.0.1 (default: dev.pgPort in aronia.json, else 55432). Unused with SQLite storage. |
 
 ## `aronia discard <ref>`
 
@@ -957,6 +958,7 @@ Register a webhook (webhooks.create): its URL, the events it gets and its filter
 | `--type` `<type>` | Only events about entries of this content type (repeat it for several). |
 | `--locale` `<locale>` | Only events in this locale (repeat it for several). |
 | `--include` `<what>` | document: each delivery carries the document its event is about, read with your rights when it is sent (entry events only). |
+| `--header` `<header>` | An extra request header as "Name: value"; the headers given replace the ones the webhook has. A value on a command line ends up in the shell's history (repeat it for several). |
 | `--where` `<json>` | The Query API's where as JSON: only events whose document matches are sent (needs --include document). |
 | `--select` `<fields>` | The Query API's select for the document's body (needs --include document). |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
@@ -998,9 +1000,11 @@ Change a webhook (webhooks.update): only the options given change.
 | `--type` `<type>` | Only events about entries of this content type (repeat it for several). |
 | `--locale` `<locale>` | Only events in this locale (repeat it for several). |
 | `--include` `<what>` | document to carry documents (read with your rights from now on), none to stop. |
+| `--header` `<header>` | An extra request header as "Name: value"; the headers given replace the ones the webhook has. A value on a command line ends up in the shell's history (repeat it for several). |
 | `--where` `<json>` | The Query API's where as JSON: only events whose document matches are sent (needs --include document); {} removes it. |
 | `--select` `<fields>` | The Query API's select for the document's body (needs --include document); an empty value removes it. |
 | `--enabled` `<bool>` | true enables it again (resetting its failure count); false disables it. |
+| `--no-headers` | Remove all extra headers (send an empty set). |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
 | `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |

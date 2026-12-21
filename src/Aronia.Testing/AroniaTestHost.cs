@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Aronia.AspNetCore;
 using Aronia.Content;
@@ -35,6 +36,7 @@ public sealed class AroniaTestHost : IAsyncDisposable
     private bool _ownsDatabase = true;
     private bool _stopped;
     private bool _listen;
+    private string? _contentRoot;
 
     private sealed class RemoteAddressFilter(RemoteAddressHolder remote) : IStartupFilter
     {
@@ -108,8 +110,9 @@ public sealed class AroniaTestHost : IAsyncDisposable
     /// </summary>
     /// <param name="listen">Listen on a real loopback port (<see cref="Address"/>) instead of serving in memory, for clients in other processes.</param>
     /// <param name="server">The server to make the database on: the shared one by default, or <see cref="AroniaPostgres.GetVectorAsync"/> for vector search.</param>
+    /// <param name="contentRoot">The folder whose appsettings files the host reads (the test's own by default).</param>
     public static async Task<AroniaTestHost> StartAsync<TModel>(Action<AroniaBuilder> configure, DateTimeOffset? start = null,
-        IReadOnlyDictionary<string, string?>? configuration = null, bool listen = false, AroniaPostgres? server = null)
+        IReadOnlyDictionary<string, string?>? configuration = null, bool listen = false, AroniaPostgres? server = null, string? contentRoot = null)
         where TModel : IContentModel
     {
         void Configure(AroniaBuilder cms)
@@ -123,7 +126,7 @@ public sealed class AroniaTestHost : IAsyncDisposable
             : await (server ?? await AroniaPostgres.GetSharedAsync().ConfigureAwait(false)).CreateDatabaseAsync(TModel.Model, Configure).ConfigureAwait(false);
         try
         {
-            return await BootAsync(database, Configure, new FakeTimeProvider(start ?? DefaultStart), configuration, listen).ConfigureAwait(false);
+            return await BootAsync(database, Configure, new FakeTimeProvider(start ?? DefaultStart), configuration, listen, contentRoot).ConfigureAwait(false);
         }
         catch
         {
@@ -141,7 +144,15 @@ public sealed class AroniaTestHost : IAsyncDisposable
     {
         _ownsDatabase = false;
         await StopAsync().ConfigureAwait(false);
-        return await BootAsync(_database, _configure, Clock, _configuration, _listen).ConfigureAwait(false);
+        try
+        {
+            return await BootAsync(_database, _configure, Clock, _configuration, _listen, _contentRoot).ConfigureAwait(false);
+        }
+        catch
+        {
+            _ownsDatabase = true;
+            throw;
+        }
     }
 
     /// <summary>
@@ -153,7 +164,15 @@ public sealed class AroniaTestHost : IAsyncDisposable
         var configuration = Over(changes);
         _ownsDatabase = false;
         await StopAsync().ConfigureAwait(false);
-        return await BootAsync(_database, _configure, Clock, configuration, _listen).ConfigureAwait(false);
+        try
+        {
+            return await BootAsync(_database, _configure, Clock, configuration, _listen, _contentRoot).ConfigureAwait(false);
+        }
+        catch
+        {
+            _ownsDatabase = true;
+            throw;
+        }
     }
 
     /// <summary>
@@ -169,7 +188,7 @@ public sealed class AroniaTestHost : IAsyncDisposable
     /// </summary>
     public async Task<AroniaTestHost> StartReplicaAsync(IReadOnlyDictionary<string, string?> changes)
     {
-        var replica = await BootAsync(_database, _configure, Clock, Over(changes), _listen).ConfigureAwait(false);
+        var replica = await BootAsync(_database, _configure, Clock, Over(changes), _listen, _contentRoot).ConfigureAwait(false);
         replica._ownsDatabase = false;
         return replica;
     }
@@ -186,9 +205,12 @@ public sealed class AroniaTestHost : IAsyncDisposable
     }
 
     private static async Task<AroniaTestHost> BootAsync(TestDatabase database, Action<AroniaBuilder> configure, FakeTimeProvider clock,
-        IReadOnlyDictionary<string, string?>? configuration, bool listen = false)
+        IReadOnlyDictionary<string, string?>? configuration, bool listen = false, string? contentRoot = null)
     {
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        var appOptions = contentRoot is null
+            ? new WebApplicationOptions { EnvironmentName = "Development" }
+            : new WebApplicationOptions { EnvironmentName = "Development", ContentRootPath = contentRoot };
+        var builder = WebApplication.CreateBuilder(appOptions);
         if (listen)
         {
             builder.WebHost.UseKestrel(options => options.Listen(System.Net.IPAddress.Loopback, 0));
@@ -202,6 +224,43 @@ public sealed class AroniaTestHost : IAsyncDisposable
         {
             // Server-side warnings and errors (the 500s a test sees), appended to a file.
             builder.Logging.AddProvider(new FileLoggerProvider(logFile));
+        }
+        // Site addresses in the appsettings files a referenced host project copies to the test output may name a site
+        // this test doesn't register: drop those after configure has registered the sites. A site named in the test's
+        // own configuration argument stays, as a typo there should still be refused.
+        var fileSites = new HashSet<string>(StringComparer.Ordinal);
+        if (builder.Configuration is IConfigurationBuilder configurationBuilder && builder.Configuration is IConfigurationRoot configurationRoot)
+        {
+            var sources = configurationBuilder.Sources;
+            var providers = configurationRoot.Providers.ToList();
+            for (var i = 0; i < sources.Count && i < providers.Count; i++)
+            {
+                if (sources[i] is Microsoft.Extensions.Configuration.Json.JsonConfigurationSource)
+                {
+                    foreach (var site in providers[i].GetChildKeys([], "Aronia:Sites"))
+                    {
+                        if (site.Length > 0)
+                        {
+                            fileSites.Add(site);
+                        }
+                    }
+                }
+            }
+        }
+        var testSites = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in configuration?.Keys ?? [])
+        {
+            const string prefix = "Aronia:Sites:";
+            if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var rest = key[prefix.Length..];
+                var colon = rest.IndexOf(':');
+                var site = colon < 0 ? rest : rest[..colon];
+                if (site.Length > 0)
+                {
+                    testSites.Add(site);
+                }
+            }
         }
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -223,6 +282,24 @@ public sealed class AroniaTestHost : IAsyncDisposable
             database.Use(cms);
             configure(cms);
         });
+        var registry = builder.Services
+            .Where(d => d.ServiceType == typeof(Aronia.Schema.SchemaRegistry) && d.ImplementationInstance is Aronia.Schema.SchemaRegistry)
+            .Select(d => (Aronia.Schema.SchemaRegistry)d.ImplementationInstance!)
+            .LastOrDefault() ?? throw new InvalidOperationException("AroniaTestHost: Aronia registered no schema registry.");
+        builder.Services.PostConfigure<AroniaHostOptions>(hostOptions =>
+        {
+            foreach (var site in fileSites)
+            {
+                if (registry.FindServedSite(site) is not null || testSites.Contains(site))
+                {
+                    continue;
+                }
+                foreach (var key in hostOptions.Sites.Keys.Where(k => k.Equals(site, StringComparison.OrdinalIgnoreCase)).ToList())
+                {
+                    hostOptions.Sites.Remove(key);
+                }
+            }
+        });
 
         var app = builder.Build();
         app.MapAronia();
@@ -234,7 +311,7 @@ public sealed class AroniaTestHost : IAsyncDisposable
                 .Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!.Addresses;
             address = new Uri(addresses.First());
         }
-        return new AroniaTestHost(app, database, clock, address) { _remote = remote, _configure = configure, _configuration = configuration };
+        return new AroniaTestHost(app, database, clock, address) { _remote = remote, _configure = configure, _configuration = configuration, _contentRoot = contentRoot };
     }
 
     /// <summary>

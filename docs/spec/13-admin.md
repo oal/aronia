@@ -445,7 +445,8 @@ and writes it with no converter, and `@aronia-cms/richtext`'s types check what i
 - The toolbar and keyboard shortcuts offer only what the field's `allow` (nodes and marks) permits.
 - **Components** are TipTap nodes at the top level of the document. Each renders its component type's form, built by the
   same field editors; shared components show their entry and open it.
-- Internal links use the entry picker; external links are checked with `isSafeHref`.
+- Internal links use the entry picker, with an optional anchor; a query is kept but not shown (as in the `Link` field's
+  editor). External links are checked with `isSafeHref`.
 - Pasted Markdown is read with `fromMarkdown`, directives included. Pasted HTML is reduced to the allowed nodes and
   marks.
 - The node limit and nesting depth stay the core's; the editor shows the problem when a write is refused.
@@ -488,8 +489,11 @@ which M13-A grew by 5 kB. Decisions the bullets above leave open:
   component that brings a key the document already has gets a new one, and pasted types the field doesn't allow go.
   A shared component shows its entry's title, read-only, with a link that opens it.
 - **Links**: a dialog (the toolbar, Mod-K) for internal links (the entry picker over types with an address, Create new
-  included) or external ones (`isSafeHref` before Apply), with an optional title; a link bar under the toolbar names the
-  link the cursor is in and edits or removes it.
+  included, with an optional anchor; an existing query is kept, not shown) or external ones (`isSafeHref` before Apply),
+  with an optional title; a link bar under the toolbar names the link the cursor is in (anchor and query included) and
+  edits or removes it. Copying and pasting internal links in the editor keeps their anchor and query
+  (`data-aronia-anchor`/`data-aronia-query`), and the schema has no `target`: opening a new window is the front end's
+  choice.
 - **Paste**: plain text that reads as Markdown (a block marker at a line's start, emphasis, code or a link, decided in
   linear time) and comes without structured HTML goes through `fromMarkdown`, and directives become components (their
   attributes as fields over the type's defaults, the directive's content into the type's first rich-text field); the
@@ -695,8 +699,15 @@ a notice above the form counts them. People acting through the admin (its sessio
 
 Draft writes accept incomplete content and return problems as warnings; publishing refuses them
 ([04](04-schema.md#validation)). Each write's problems show on their fields as they come back. The **problems panel**
-runs `changesets.validate` or the publish dry run and lists every problem, linked to its field, locale and component
-(a problem in another locale switches the form there).
+runs `changesets.validate` or the publish dry run and lists every problem of this entry from every problem the
+validation found, linked to its field, locale and component (a problem in another locale switches the form there).
+When the changeset is invalid but this entry has no problem, the panel says that other entries have problems and links
+to the changeset; it never says there are none while the changeset can't publish. The changeset page's Validation
+groups every problem by entry, each entry linked to its editor, and says when the list stops at 100. Validation itself
+runs in phases (entries, then routes, then scheduled changesets) and stops after the first phase with problems: entries
+and routes collect all their problems (a path that can't be planned at all, and the moves check after the route checks,
+still stop the phase at the first), and scheduled changesets report the first scheduled changeset the change breaks, as
+publishing does.
 
 ### Publishing
 
@@ -1964,7 +1975,7 @@ the dry run answers.
   it once, if the nonce is this tab's and under 15 minutes old (the approval page's pattern); the address loses the
   nonce at once.
 - **Event handlers** (`/admin/system/handlers`): a card per handler (declared or not) with its state (up to date,
-  catching up, waiting on a failing event, no longer declared), events, lag and oldest pending event, what it does on
+  catching up, waiting on a failing event, no longer declared), events, kinds, lag and oldest pending event, what it does on
   failure, the event it waits on with its error and next attempt, and its parked events (`handlers.failures` with
   `state: parked`) each with Replay, and Replay all. Skip… runs `handlers.skip` as a dry run first, shows the event it
   moves past from the dry run's answer, and skips with that confirm token; Forget… (only for a handler no longer

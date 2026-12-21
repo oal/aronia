@@ -28,7 +28,7 @@ function review(state: string, hash: string, approved = false, extra: { [key: st
   };
 }
 
-function host(options: { state?: string; hash?: string; approve?: (call: Call) => { status: number; body: Json }; access?: { [key: string]: Json } } = {}) {
+function host(options: { state?: string; hash?: string; approve?: (call: Call) => { status: number; body: Json }; access?: { [key: string]: Json }; validate?: Json } = {}) {
   let state = options.state ?? "in_review";
   let hash = options.hash ?? "sha256:one";
   const fake = fakeHost((call) => {
@@ -69,7 +69,7 @@ function host(options: { state?: string; hash?: string; approve?: (call: Call) =
         },
       };
     }
-    if (path === `/api/authoring/v1/changesets/${ID}/validate`) return { status: 200, body: { valid: true, problem: null, contentHash: hash } };
+    if (path === `/api/authoring/v1/changesets/${ID}/validate`) return { status: 200, body: options.validate ?? { valid: true, problem: null, contentHash: hash, problems: [], problemCount: 0 } };
     if (path === "/api/authoring/v1/schema") {
       return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: { types: [{ key: "article", name: "Article", fields: [{ key: "body", kind: "richText" }, { key: "author", kind: "ref" }] }] } } };
     }
@@ -109,6 +109,43 @@ describe("the changeset review page", () => {
     expect(screen.getByText(/Written by kari@example.com \(through an agent\)/)).toBeTruthy();
     // Every call carried the session-bound token.
     expect(fake.calls.filter((c) => c.path.startsWith("/api/")).every((c) => c.authorization === "Bearer aro_1")).toBe(true);
+  });
+
+  it("lists every problem grouped by entry, each linked to the entry", async () => {
+    const first = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e03";
+    const second = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e04";
+    const problem = (reason: Json, detail: string, pointer: string, message: string, entry: string): Json => ({
+      type: "about:blank",
+      title: "The entry can't be published",
+      status: 422,
+      code: "validation",
+      reason,
+      detail,
+      hint: "Fix it, then check again.",
+      errors: [{ pointer, code: reason, message, entry, locale: "en" }],
+    });
+    const validation: Json = {
+      valid: false,
+      contentHash: "sha256:one",
+      problem: problem("requiredMissing", "Heading is required.", "/fields/heading", "'heading' is required to publish", first),
+      problems: [
+        { entry: first, problem: problem("requiredMissing", "Heading is required.", "/fields/heading", "'heading' is required to publish", first) },
+        { entry: first, problem: problem("fieldInvalid", "Summary is too long.", "/fields/summary", "'summary' is too long", first) },
+        { entry: second, problem: problem("requiredMissing", "Slug is required.", "/fields/slug", "'slug' is required to publish", second) },
+      ],
+      problemCount: 4,
+    };
+    const fake = host({ validate: validation });
+    renderAt(`/admin/changesets/${ID}`, fake);
+    const list = await screen.findByTestId("validation-problems");
+    expect(list.querySelectorAll(".validation-problem-group").length).toBe(2);
+    const firstLink = within(list).getByRole("link", { name: first });
+    expect(firstLink.getAttribute("href")).toBe(`/admin/entries/${first}?changeset=${ID}`);
+    expect(within(list).getByRole("link", { name: second }).getAttribute("href")).toBe(`/admin/entries/${second}?changeset=${ID}`);
+    expect(within(list).getByText("'heading' is required to publish")).toBeTruthy();
+    expect(within(list).getByText("'summary' is too long")).toBeTruthy();
+    expect(within(list).getByText("'slug' is required to publish")).toBeTruthy();
+    expect(screen.getByText("4 problems in all; showing the first 3.")).toBeTruthy();
   });
 
   it("approves with the content hash it showed, and reads the changeset again", async () => {

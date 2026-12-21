@@ -459,10 +459,12 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   page that rendered the component without a session, isn't picked up.
 - **The content layer loader** (`@aronia-cms/astro/loader`): `aroniaLoader({ client, site, types, locale, select })` in
   `src/content.config.ts`. Each entry is a page (`{id}:{locale}`: its path, locale, id, type and the resolved page,
-  typed through the loader's schema and its `select` type parameter). The first load drains the change feed to its end
-  (noting the cursor), then reads every canonical route (`routes`) and resolves each with the option's `select` (eight
-  at a time), like `resolvePage`'s: the store holds what `resolve` returns for that select, so templates should be
-  given the same one (`defineTemplates<Schema, typeof pageSelect>()`). Later loads read the feed since the cursor Astro
+  typed through the loader's schema and its `select` type parameter). The first load asks the change feed for `latest`
+  (one request: its cursor is where the log ends now), then reads every canonical route (`routes`) and resolves each
+  with the option's `select` (eight at a time), like `resolvePage`'s: the store holds what `resolve` returns for that
+  select, so templates should be given the same one (`defineTemplates<Schema, typeof pageSelect>()`). An older host
+  that doesn't know `latest` refuses it with `usage`, and the loader falls back to draining the feed from the start.
+  Later loads read the feed since the cursor Astro
   kept: a `remove` deletes the page, an `upsert` is resolved again where the entry is now (`entry` for its URL, then
   `resolve`), and stored pages whose resolved JSON names a changed entry (a reference's stub, an ancestor in the
   breadcrumbs) are resolved again, each found by its id (`entry`), never by the path it was stored with, so a page whose
@@ -472,8 +474,8 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   naming more pages than a feed response holds (a parent's slug over thousands of descendants, an entry with many
   referrers) comes over several responses, and the loader follows `more` to the end (M10-D; a fake host paging three
   entries at a time is its test). A cursor the host refuses (`usage`, a database reset) starts over. A static Astro
-  build over a fake Query API, built twice, is its test (the second build reads no routes). Draining the feed from the
-  start reads the whole event log once; a site with a long history pays that on its first build.
+  build over a fake Query API, built twice, is its test (the second build reads no routes). Only an older host that
+  doesn't know `latest` pays to drain the feed from the start on its first build.
 
 #### Several sites in one app
 
@@ -1840,7 +1842,7 @@ against it. TipTap's own export format is not the contract.
   { "type": "heading", "attrs": { "level": 2, "id": "intro" }, "content": [ { "type": "text", "text": "Intro" } ] },
   { "type": "paragraph", "content": [
     { "type": "text", "text": "Read " },
-    { "type": "text", "text": "the guide", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "0195…", "type": "article", "sys": { "url": "/en/guide" } } } } ] }
+    { "type": "text", "text": "the guide", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "0195…", "type": "article", "sys": { "url": "/en/guide" } }, "anchor": "install", "query": "tab=all", "url": "/en/guide?tab=all#install" } } ] }
   ] },
   { "type": "component", "attrs": { "key": "Q81m", "componentType": "hero", "fields": { "headline": "Inline hero" } } }
 ] }
@@ -1850,11 +1852,16 @@ against it. TipTap's own export format is not the contract.
   language), `table` (`tableRow`, `tableHeader`, `tableCell`), `horizontalRule`, `hardBreak`, `text`, and Aronia's
   own `component` node for embedded components.
 - **Marks:** `bold`, `italic`, `underline`, `strike`, `code`, `subscript`, `superscript`, `link`.
-  - Links carry either an internal reference or an external URL with a safe scheme.
+  - Links carry either an internal reference or an external URL with a safe scheme. An internal link's optional
+    `anchor` and `query` hold no `#`, whitespace, control characters, `(`, `)`, `<` or `>` (a leading `#` or `?` is
+    stripped), and are omitted when empty, never `null`; external links carry query and anchor in `href`. There is no
+    `target` or `rel`: opening another window is the front end's choice, and every renderer lets a site replace the link
+    mark.
   - Optional attributes are omitted when unset. Only `heading.id`, `codeBlock.language` and a cell's `colwidth` may
-    be `null` (TipTap writes those defaults); `orderedList.start`, `colspan`, `rowspan` and a link's `title` are
-    never `null`. The validator, the TS types and the renderers share the fixtures in `tests/fixtures/richtext`
-    (`valid/` with the expected HTML and text, `invalid/` with the rejected pointer), so they can't drift apart.
+    be `null` (TipTap writes those defaults); `orderedList.start`, `colspan`, `rowspan` and a link's `title`, `anchor`
+    and `query` are never `null`. The validator, the TS types and the renderers share the fixtures in
+    `tests/fixtures/richtext` (`valid/` with the expected HTML and text, `invalid/` with the rejected pointer), so they
+    can't drift apart.
   - A field can restrict which nodes, marks and components it allows (`[RichText(Allow = …)]`).
   - The validator enforces this when a draft is saved, and the generated TS type reflects it. As built, the TS type
     narrows the components and the top-level block nodes (`RichText<C, "paragraph" | "heading">`); marks and nested
@@ -1864,8 +1871,10 @@ against it. TipTap's own export format is not the contract.
 - **No raw HTML node.** Embeds (video, map, a form) are component types with their own validated fields. Unknown
   nodes, marks and attributes are rejected on save. The format is structural, so it can't carry script. Storing raw HTML
   needs a large markup-safety layer in every client.
-- **Internal links are references.** They are in the reference index, resolved to current URLs when read, and
-  survive moves.
+- **Internal links are references.** They are in the reference index, resolved to current URLs when read (the target's
+  URL with their `query` and `anchor`, added as `url` beside `ref`; `ref.sys.url` stays the target's own URL), and
+  survive moves. Renderers use `url` when present and fall back to `ref.sys.url` for a document from an older host.
+  `url` is ignored on input.
 - **Renderers are pure JS** with no DOM and no jsdom, so they run on edge runtimes.
   - `<RichText value={entry.fields.body} components={{ hero: Hero }} />` in React, Vue, Svelte and Astro.
   - Overrides per node and mark are typed, and the `components` map must cover every component type the field
@@ -1875,20 +1884,22 @@ against it. TipTap's own export format is not the contract.
     the schema: ATX headings, paragraphs, hard breaks (`\` or two spaces at the end of a line; a soft break is a
     space), bullet and ordered lists (nested, with a start), block quotes, fenced code with a language, thematic
     breaks, pipe tables (the first row is the header), bold, italic, strike, inline code, links with titles,
-    autolinks, `[text](aronia:<entry id>)` for an internal link, and directives for components (below). A **key
-    link**, `[text](aronia:$routes)`, names the entry by a plan's key: `fromMarkdown(md, { keys })` resolves it (a
-    function from key to id; on the server, a plan's apply, [08](08-agents.md#plans)), and without keys, or for a key
-    they don't resolve, it keeps its text and is reported as `keyLink`. A key link's key has no whitespace, control
-    characters or any of `#<>\()[]|` and the backtick (`isLinkableKey`); `#` is kept for anchors, which rich-text
-    links don't have yet.
+    autolinks, `[text](aronia:<entry id>?<query>#<anchor>)` for an internal link, and directives for components (below).
+    A **key link**, `[text](aronia:$routes)` or `[text](aronia:$routes#anchor)`, names the entry by a plan's key:
+    `fromMarkdown(md, { keys })` resolves it (a function from key to id; on the server, a plan's apply,
+    [08](08-agents.md#plans)), and without keys, or for a key they don't resolve, it keeps its text and is reported as
+    `keyLink`. A key link's key has no whitespace, control characters or any of `#<>\()[]|` and the backtick
+    (`isLinkableKey`); `#` starts an anchor, and because a key may hold `?` a key link is split at `#` only (a query
+    belongs to the `aronia:<id>` form).
     `fromMarkdown(md)` returns `{ doc, unsupported }`: raw HTML and images stay as text, unsafe links lose the link,
     table alignment is dropped, and each kind is named in `unsupported`. `toMarkdown(doc, { component, internalLinks })`
     writes what reads back as the same document; underline, sub- and superscript marks, heading ids and cell spans have
     no Markdown and are left out (their text stays), a component is a directive when one can say it (its key, fields
     that are one-line strings, numbers or booleans, and a body: `attrs.body` or its one field holding a document) and
     is otherwise left out unless a `component` renderer writes it (a shared one, list and object fields), and internal links are written as
-    their resolved URL, or as `aronia:` refs with `internalLinks: "ref"` for agents that edit and send back (with `keyOf`, a
-    function from id to key, an entry that has a key is written as a key link). The
+    their resolved URL (`url` beside `ref`, or `ref.sys.url` from an older host), or as `aronia:` refs with `internalLinks: "ref"` for
+    agents that edit and send back (with `keyOf`, a function from id to key, an entry that has a key is written as a key link with
+    its anchor; a link with a query stays an `aronia:<id>?<query>#<anchor>` link). The
     shared fixtures (`tests/fixtures/richtext/markdown`: Markdown, document, `unsupported`, `roundTrip`, and `keys`
     for the key links' ids) are run by
     the TS tests (parse, Markdown → AST → Markdown, and AST → Markdown → AST) and by the domain core's own parser, and

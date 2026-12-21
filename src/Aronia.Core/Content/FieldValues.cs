@@ -323,6 +323,17 @@ public static partial class FieldValues
         }
     }
 
+    /// <summary>
+    /// Checks one field's own rules (required, length, pattern, format, range and list items) against <paramref name="fields"/>,
+    /// without the other fields of its set: a keyed singleton's key is checked this way when it is created.
+    /// </summary>
+    public static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer = "/fields")
+    {
+        var issues = new List<FieldIssue>();
+        Check(new ItemSet(field), fields, null, pointer, issues);
+        return issues;
+    }
+
     /// <summary>A list's item schema as a one-field set, so items are checked with the field rules.</summary>
     private sealed class ItemSet(FieldSchema item) : IFieldSet
     {

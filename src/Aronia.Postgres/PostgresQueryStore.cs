@@ -408,15 +408,19 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         }
         var rows = await ListAsync(
             $"""
-            SELECT e.id, e.type, e.site_id, d.locale, d.visibility
+            SELECT e.id, e.type, e.site_id, d.locale, d.visibility,
+                   EXISTS (SELECT 1 FROM parts p WHERE p.entry_id = e.id) AS has_parts,
+                   ARRAY(SELECT p.locale FROM parts p WHERE p.entry_id = e.id AND p.first_published_at IS NOT NULL) AS published
             FROM entries e
             LEFT JOIN {QuerySql.Relation(source)} d ON d.entry_id = e.id AND d.locale = ANY($2) AND (d.site_id = $3 OR d.site_id IS NULL)
             WHERE e.id = ANY($1)
             """,
-            r => (Id: r.GetGuid(0), Type: r.GetString(1), Site: r.GetText(2), Locale: r.GetText(3), Visibility: r.GetText(4)), ct,
+            r => (Id: r.GetGuid(0), Type: r.GetString(1), Site: r.GetText(2), Locale: r.GetText(3), Visibility: r.GetText(4),
+                HasParts: r.GetBoolean(5), Published: r.GetFieldValue<string[]>(6)), ct,
             Sql.UuidArray(ids), Sql.TextArray(locales), Sql.Text(siteId)).ConfigureAwait(false);
         return rows.GroupBy(r => r.Id).ToDictionary(g => g.Key, g => new FeedState(g.Key, g.First().Type, g.First().Site,
-            g.Where(r => r.Locale is not null).GroupBy(r => r.Locale!, StringComparer.Ordinal).ToDictionary(l => l.Key, l => l.First().Visibility ?? "public", StringComparer.Ordinal)));
+            g.Where(r => r.Locale is not null).GroupBy(r => r.Locale!, StringComparer.Ordinal).ToDictionary(l => l.Key, l => l.First().Visibility ?? "public", StringComparer.Ordinal),
+            g.First().HasParts ? g.First().Published.ToHashSet(StringComparer.Ordinal) : null));
     }
 
     public async ValueTask<IReadOnlyList<DocumentHit>> GetDocumentsInLocalesAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, IReadOnlyList<string> locales,

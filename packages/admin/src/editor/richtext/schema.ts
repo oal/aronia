@@ -195,6 +195,8 @@ const AroniaLink = Mark.create({
       href: hidden<string | undefined>(undefined),
       ref: hidden<LinkRef | undefined>(undefined),
       title: hidden<string | undefined>(undefined),
+      anchor: hidden<string | undefined>(undefined),
+      query: hidden<string | undefined>(undefined),
     };
   },
   parseHTML() {
@@ -204,8 +206,17 @@ const AroniaLink = Mark.create({
         priority: 60,
         getAttrs: (el: HTMLElement) => {
           const ref = linkRefFrom(el);
+          if (!ref) return false;
           const title = el.getAttribute("title");
-          return ref ? { kind: "internal", ref, ...(title ? { title } : {}) } : false;
+          const anchor = el.getAttribute("data-aronia-anchor");
+          const query = el.getAttribute("data-aronia-query");
+          return {
+            kind: "internal",
+            ref,
+            ...(title ? { title } : {}),
+            ...(anchor ? { anchor } : {}),
+            ...(query ? { query } : {}),
+          };
         },
       },
       {
@@ -220,7 +231,7 @@ const AroniaLink = Mark.create({
     ];
   },
   renderHTML({ mark }) {
-    const a = mark.attrs as { kind: string; href?: string; ref?: LinkRef; title?: string };
+    const a = mark.attrs as { kind: string; href?: string; ref?: LinkRef; title?: string; anchor?: string; query?: string };
     const title = a.title ? { title: a.title } : {};
     if (a.kind === "internal" && a.ref) {
       return [
@@ -231,6 +242,8 @@ const AroniaLink = Mark.create({
           ...(a.ref.type ? { "data-aronia-type": a.ref.type } : {}),
           ...(a.ref.sys?.title ? { "data-aronia-title": a.ref.sys.title } : {}),
           ...(a.ref.sys?.url ? { "data-aronia-url": a.ref.sys.url } : {}),
+          ...(a.anchor ? { "data-aronia-anchor": a.anchor } : {}),
+          ...(a.query ? { "data-aronia-query": a.query } : {}),
           ...title,
         },
         0,

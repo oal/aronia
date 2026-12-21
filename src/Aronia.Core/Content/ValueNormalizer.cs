@@ -350,20 +350,47 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
 
     private static string? OptionalText(FieldSchema field, JsonNode? value, string pointer, char prefix)
     {
-        if (value is null)
-        {
-            return null;
-        }
-        if (value.GetValueKind() != JsonValueKind.String)
+        var (text, error) = ParseLinkText(value, prefix);
+        if (error == LinkTextError.NotString)
         {
             throw FieldValues.Invalid(field, pointer, "must be a string or null");
         }
-        var text = value.GetValue<string>().TrimStart(prefix);
-        if (text.Contains('\0', StringComparison.Ordinal) || text.Contains('#', StringComparison.Ordinal))
+        if (error == LinkTextError.Invalid)
         {
-            throw FieldValues.Invalid(field, pointer, "can't contain '#' or the NUL character");
+            throw FieldValues.Invalid(field, pointer, "can't contain '#', whitespace, control characters, '(', ')', '<' or '>'");
         }
-        return text.Length == 0 ? null : text;
+        return text;
+    }
+
+    /// <summary>What went wrong with a link's <c>anchor</c> or <c>query</c> text.</summary>
+    internal enum LinkTextError
+    {
+        None,
+        NotString,
+        Invalid,
+    }
+
+    /// <summary>
+    /// A link's <c>anchor</c> or <c>query</c> as stored: a leading <paramref name="prefix"/> stripped, empty omitted, and
+    /// only characters that survive Markdown link destinations and URLs (no <c>#</c>, whitespace, control characters,
+    /// parentheses or angle brackets). Shared by link fields and rich-text links.
+    /// </summary>
+    internal static (string? Text, LinkTextError Error) ParseLinkText(JsonNode? value, char prefix)
+    {
+        if (value is null)
+        {
+            return (null, LinkTextError.None);
+        }
+        if (value.GetValueKind() != JsonValueKind.String)
+        {
+            return (null, LinkTextError.NotString);
+        }
+        var text = value.GetValue<string>().TrimStart(prefix);
+        if (!Markdown.IsSafeLinkPart(text))
+        {
+            return (null, LinkTextError.Invalid);
+        }
+        return (text.Length == 0 ? null : text, LinkTextError.None);
     }
 
     private JsonObject Object(FieldSchema field, JsonNode value, string pointer, int depth)

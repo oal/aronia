@@ -287,8 +287,10 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
                         SELECT d.locale, d.visibility FROM {PreviewStack.Documents(source)} d
                         WHERE d.entry_id = $1 AND d.locale IN (SELECT value FROM json_each($2)) AND (d.site_id = $3 OR d.site_id IS NULL)
                         """, r => (Locale: r.GetString(0), Visibility: r.GetString(1)), Sql.Uuid(id), Sql.TextArray(locales), Sql.Text(siteId));
+                    var parts = db.List("SELECT locale, first_published_at FROM parts WHERE entry_id = $1", r => (Locale: r.GetString(0), Published: !r.IsDBNull(1)), Sql.Uuid(id));
                     states[id] = new FeedState(id, type, site,
-                        visibilities.GroupBy(v => v.Locale, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Visibility, StringComparer.Ordinal));
+                        visibilities.GroupBy(v => v.Locale, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Visibility, StringComparer.Ordinal),
+                        parts.Count > 0 ? parts.Where(p => p.Published).Select(p => p.Locale).ToHashSet(StringComparer.Ordinal) : null);
                 }
             }
             return states;

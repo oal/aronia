@@ -18,11 +18,7 @@ public sealed class OnPagePublished : IEventHandler
 {
     public static EventHandlerDefinition Definition => new("pages.published", ["entry.published"])
     {
-//#if (blog)
-        Types = ["post"],
-//#else
-        Types = ["page"],
-//#endif
+        Kinds = ["page"],
         Description = "Queues pages.announce for each published page.",
     };
 

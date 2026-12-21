@@ -344,6 +344,17 @@ restore with `target: "shared"`) is refused where an approval would be needed, s
   - field conflicts;
   - the actor's publish rights on every change;
   - whether approval is needed.
+
+  Validation is in phases: entries first, then routes, then scheduled changesets; a phase runs only when the one
+  before it found nothing (an entry that can't publish would make its children and referrers report faults that aren't
+  theirs). `changesets.validate` returns `valid`, the first problem as `problem`, every problem as `problems` (each
+  with the `entry` it belongs to, or null; at most 100) and `problemCount`, the full count. Inside one entry its field
+  problems are listed together; route problems are collected for every page and redirect, though a path that can't be
+  planned at all and the moves check after the route checks stop at the first, and scheduled changesets report the
+  first scheduled changeset the change breaks, as publishing does. Publishing (its dry run included) still refuses
+  with one problem, whose hint points a changeset of more than one entry at `changesets.validate`. `aronia cs validate`
+  prints one line per problem with the entry's id and type, and the count when the list stops at 100.
+  `EntryLoader.Withhold` withholds personal data in every problem of the list.
 - **Approval** binds to a hash of the changeset's contents. Editing a changeset after approval drops the approval.
   The policy decides when approval is required, for example for production, for changesets written by agents, or
   for some sites or types (see [09 Security](09-security.md#approvals)).
@@ -1026,7 +1037,10 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   at publish and at resolve alike.
 - **Singletons** belong to a site; creating a second one is `conflict`/`singletonExists`, enforced by a unique index
   too. `[Singleton(Key = "key")]` makes one per site and value of an invariant required text field, set when created
-  and fixed after (the built-in `Menu`, with `Components<MenuItem>` items that nest). `entries.singleton` finds one by
+  and fixed after (the built-in `Menu`, with `Components<MenuItem>` items that nest). The key is checked against its
+  field's rules when it is created (`validation`/`fieldInvalid` on `/fields/{key}`, also from a plan): unlike every
+  other field, whose rules wait for publishing, a key that breaks its pattern or length could never be corrected.
+  `entries.singleton` finds one by
   type (and key). Deleting a singleton is refused (`validation`/`singleton`), also in a changeset; a keyed singleton
   (a menu) can be deleted: its key is freed for a new entry, and restoring it takes the key back unless another entry
   has it (`singletonExists`).

@@ -77,7 +77,8 @@ Example/
   starter passes `"main"`), `WithAronia` also sets the site's origin and preview address (`Aronia:Sites:{site}:Origin`
   and `:PreviewUrl`) to the front end's address, so the head's canonical and `hreflang` links are absolute and the
   admin's preview, MCP's `preview_link` and `aronia cs preview` open the front end's preview route; `aronia dev` does
-  the same for a model with exactly one site (without a site, nothing previews at the front end). For a site with a host
+  the same for a model with exactly one site, using the front end's address, or the host's own when there is no front
+  end (Razor, or `--no-web`), since the host serves the site there (without a single site, it sets no address). For a site with a host
   per locale both set the default locale's (`Aronia:Sites:{site}:Locales:{locale}:Origin` and `:PreviewUrl`; `WithAronia` takes
   `locale:`), since one front end on one port is one host: the other locales resolve by path with their locale, and
   get an origin of their own in configuration (another port, or a name such as `nb.localhost` that resolves to the
@@ -101,8 +102,11 @@ Example/
 - As built (M19-C): `--frontend razor` writes no `web/`. The host's project has the site
   ([07](07-frontend.md#the-razor-front-end-m19)), so there is one project to run and deploy and no Node: `App.razor` (the document),
   `Layouts/MainLayout.razor`, `Templates/` (the page type's template, the 404 page and the error page), `wwwroot/site.css`, and
-  `AddRazorSite<App>()` and `MapStaticAssets()` in `Program.cs`. `aronia.json` names no codegen (the site previews at its origin, the host's own port, in `appsettings.Development.json`); `aronia
-  dev` and the AppHost start Postgres (not with `--storage sqlite`) and the host; `Example.Tests` also asks for a published page. The project sets
+  `AddRazorSite<App>()` and `MapStaticAssets()` in `Program.cs`. `aronia.json` names no codegen, and
+  `appsettings.Development.json` names no site: `aronia dev` gives the model's single site the host's own address as
+  its origin and preview address when the model is renamed, and the AppHost serves the site on the host's address with
+  the CMS preview fallback. `aronia dev` and the AppHost start Postgres (not with `--storage sqlite`) and the host;
+  `Example.Tests` also asks for a published page. The project sets
   `RequiresAspNetWebAssets` to false, as the SDK would otherwise add Blazor's script package. A content type without a template
   is `ARN0034`, an error under the template's warnings as errors. `tanstack` stays the default.
 
@@ -131,7 +135,7 @@ files work with older CLIs.
 | `codegen.graphql` | GraphQL's outputs beside the module (M9-B2): with it, `aronia codegen` writes `aronia.introspection.gen.ts`; its `documents` (globs relative to this file, such as `["web/src/**/*.{ts,tsx}"]`) are extracted as trusted documents into `aronia.documents.gen.ts` and `aronia.documents.json` ([07](07-frontend.md#two-ways-to-query-one-engine)). |
 | `seed` | The seed plan `aronia seed` and `aronia reset` apply. Default `seed/plan.yaml`. |
 | `preview` | Removed: the host gives preview links from each site's preview address (`Aronia:Sites:{site}:PreviewUrl`, else its origin; [03](03-content-model.md#sites)). A file that still has it works, and commands that talk to a host say so in `meta.warnings` (`aronia doctor` as a `config` warning). |
-| `dev` | What `aronia dev` starts: `host` (the host project's directory), `web` (the front end's), `webPort` (default 5181) and `storage`: `postgres` (the default) has `aronia dev` and the AppHost start a database container, `sqlite` has them start none, as the host opens its own file. |
+| `dev` | What `aronia dev` starts: `host` (the host project's directory), `web` (the front end's), `webPort` (default 5181), `pgPort` (the Postgres port on 127.0.0.1; default 55432, `--pg-port` wins) and `storage`: `postgres` (the default) has `aronia dev` and the AppHost start a database container, `sqlite` has them start none, as the host opens its own file. |
 
 The sample site keeps its `aronia.json` in `samples/`, which plays the role of the project root. It is the website of
 Halvard Outdoor, a made-up maker of outdoor gear, in English and Norwegian: a front page, an about page with two pages
@@ -180,9 +184,23 @@ Then the loop is:
   developer" beside the passkey button (straight through when `Aronia:Identity:BuiltInUsers` is false), and
   invitation and recovery emails go to the host's log when the worker's job sends them (the development sender).
 - **Two projects at once.** Each project's `aronia dev` names its Postgres container after its directory; give the
-  second one another `--pg-port`, and its host and front end other ports (`aronia.json`'s local URL and `dev.webPort`). Browsers keep cookies per host
+  second one another port, in `dev.pgPort` in its `aronia.json` or with `--pg-port`, and its host and front end other ports (`aronia.json`'s local URL and `dev.webPort`). Browsers keep cookies per host
   name, not per port, so in development the host puts its port in its sign-in cookies' names (`aronia_session_5280`,
   [09](09-security.md#identity)), and signing in to one doesn't sign you out of the other.
+- **Replacing the starter's model.** A new project's site and page type have live seeded entries, so the first model
+  change that removes or renames them is refused at startup. In development the error says that `aronia dev --reset`
+  starts over with an empty database (staging and production are never told to reset). `--reset` empties the database
+  before the host starts: Postgres drops and recreates the project container's `aronia` database, leaving the
+  container and volume; SQLite deletes the file the host's configuration names (`ConnectionStrings:aronia` in its
+  `appsettings.Development.json`, then `appsettings.json`, or the starter's `Data:Root`/`data/aronia.db`), with its
+  `-wal` and `-shm` logs (a missing file is already empty), and refuses a file outside the project (resolving symlinks),
+  naming it. It loses local users, passkeys and tokens, which `aronia reset` keeps, and says so first; on a terminal it
+  asks (before anything is changed, including starting Postgres), and in a pipe or for an agent the flag is the
+  confirmation. Uploaded files stay (`blobs.collect` removes those nothing refers to later). `aronia dev` also
+  watches the manifest: when the model's single site changes (a rename, or losing its only site), it stops the host's
+  process tree, starts it again with the new site's address (or none) and prints one note saying why; a manifest caught
+  mid-write is read again after a short wait. `aspire run` sets the same variables at launch and doesn't follow the
+  manifest; update `WithAronia`'s `site:` and restart the AppHost after renaming a site.
 - **The seed is idempotent.** It is applied on first run, and `aronia seed` repairs it later. `aronia reset` drops
   and reseeds the database, and is refused unless the environment is `development` or `test`. As built (M5-B): `aronia
   seed` applies the seed plan through `plans.apply` (a second apply reports every step `unchanged` and publishes
@@ -242,9 +260,11 @@ As built (M6-B):
   webhook to the front end (`Aronia:Webhooks:Endpoints:web:{Url,Secret,Kind=revalidate}`, posting to
   `/__aronia/revalidate`; development allows loopback targets). `aspire run` (the Aspire CLI) or `dotnet run --project
   Example.AppHost` starts it; with Podman, set `ASPIRE_CONTAINER_RUNTIME=podman`. The AppHost turns `ASPIRE010` off: DCP
-  and the dashboard come from NuGet, so the Aspire CLI's bundle isn't needed.
+  and the dashboard come from NuGet, so the Aspire CLI's bundle isn't needed. It sets the site's origin and preview
+  address (`Aronia:Sites:{site}`) in the host's environment when it starts and doesn't follow the manifest: after
+  renaming a model's site, restart the AppHost (or update `site:` in `WithAronia`); `aronia dev` follows it.
 - **`aronia dev`** does the same without Aspire: with `dev.storage` `sqlite` no container, otherwise Postgres 18 in one (`aronia-dev-{project}`, volume
-  `aronia-dev-{project}-pgdata`, `--pg-port`, default 55432; a container from a run on another port or network is
+  `aronia-dev-{project}-pgdata`, `--pg-port`, default `dev.pgPort` in aronia.json else 55432; a container from a run on another port or network is
   recreated, keeping the volume; a port something else uses is `usage`/`portInUse`, and a Postgres that exits while it is
   waited for fails at once with its last log lines; Podman or Docker, `ARONIA_CONTAINER_CLI` overrides, and a missing one is
   `usage`/`noContainerRuntime`; on Linux with rootless Podman it runs on the host's network with `-c port=… -c
@@ -253,7 +273,13 @@ As built (M6-B):
   token (and `DOTNET_WATCH_SUPPRESS_BROWSER_REFRESH=1`: the refresh script and its WebSocket would trip the CSP of
   the host's own pages), the seed once it is ready (`--no-seed`), `codegen --watch` (when `aronia.json` has `codegen.output`), and the front end's `npm run dev` (after `npm install` when needed; `--no-web`) on
   `dev.webPort` with `ARONIA_URL`, the revalidate webhook and, for a model with one site, the site's origin and preview
-  address (`Aronia:Sites:{site}:Origin` and `:PreviewUrl`) wired as Aspire does. Child output is prefixed (`[host]`,
+  address (`Aronia:Sites:{site}:Origin` and `:PreviewUrl`: the front end's address, or the host's own when there is no
+  front end) wired as Aspire does. `--reset` empties the database before the
+  host starts (Postgres: drop and recreate the container's `aronia` database; SQLite: delete the configured file and its
+  `-wal` and `-shm` logs, a missing file already being empty), prints what it loses and asks on a terminal before
+  touching the container or files; in a pipe or for an agent the flag confirms.
+  It watches the manifest and restarts the host with new site variables when the model's single site changes, including
+  while it waits for the first start. Child output is prefixed (`[host]`,
   `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume.
   - It is a log whoever runs it, an agent included: its notes, the seed's outcome and codegen's lines are text on
     stderr, and stdout carries only its result when it stops (the output contract's envelope when piped).
@@ -320,7 +346,10 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
   slug: …)` creates a typed entry in a site named by its definition, or by id with `site: "…"`). It runs the `web` role only, so
   nothing happens in the background: a test publishes due changesets with `ScheduledPublisher.RunDueAsync()` after
   advancing the clock, or passes `Aronia:Roles = web,worker` in the host's configuration to run the worker loop on
-  the fake clock.
+  the fake clock. Site addresses (`Aronia:Sites:{id}`) in the appsettings files it reads that name a site the test
+  doesn't register are ignored, so a referenced host project's `appsettings.Development.json` doesn't break a test
+  that serves another site; a site named in the test's own `configuration` argument is still refused, as a typo there
+  should be (real hosts refuse either).
 - `ARONIA_TEST_LOG=<file>` appends the hosts' warnings and errors (the cause of a test's 500) and their trace ids to a file.
 - `ScriptedChatClient` (M22-B) is an `IChatClient` that answers the admin assistant's model calls from a list of
   `ScriptedReply` (text, tool calls, token counts, an action `Before` it answers, or a failure), streamed in pieces, and

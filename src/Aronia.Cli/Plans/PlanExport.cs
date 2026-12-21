@@ -291,8 +291,8 @@ internal static class PlanExport
     /// <summary>A link field's value as the Query API reads it: <c>{ kind: external, href, url }</c> or <c>{ kind: internal, ref, anchor, query, url, locale }</c>.</summary>
     private static bool IsLink(JsonObject obj) => obj.ContainsKey("url") && obj["kind"] is JsonValue kind && kind.TryGetValue<string>(out var text) && text switch
     {
-        "external" => obj.All(p => p.Key is "kind" or "href" or "url"),
-        "internal" => obj.All(p => p.Key is "kind" or "ref" or "anchor" or "query" or "url" or "locale"),
+        "external" => obj.ContainsKey("href") && obj.All(p => p.Key is "kind" or "href" or "url"),
+        "internal" => obj.ContainsKey("ref") && obj.All(p => p.Key is "kind" or "ref" or "anchor" or "query" or "url" or "locale"),
         _ => false,
     };
 

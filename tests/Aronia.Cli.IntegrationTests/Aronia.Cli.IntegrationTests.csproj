@@ -14,6 +14,7 @@
     <ProjectReference Include="../../src/Aronia.Identity/Aronia.Identity.csproj" />
     <ProjectReference Include="../../src/Aronia.Media.NetVips/Aronia.Media.NetVips.csproj" />
     <ProjectReference Include="../../samples/Example.Model/Example.Model.csproj" />
+    <ProjectReference Include="../Aronia.TestModel/Aronia.TestModel.csproj" />
     <!-- The test module's operation catalog (SampleModule.cs) is generated like a real module's. -->
     <ProjectReference Include="../../src/Aronia.Generators/Aronia.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>

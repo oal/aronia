@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:a755c2c171e3d068c98fd3b5d92e5f3df82a2bfcc0078d886d6ee18754434e2f",
+  "hash": "sha256:0281d9de27bb251dff6f455d4b32d298410a8aaa25916d5009acc92a0fc0b324",
   "sites": [
     {
       "id": "canonical",
@@ -1285,6 +1285,42 @@
           "builtIn": false,
           "components": ["faq", "hero"],
           "interface": "ISection"
+        }
+      ]
+    },
+    {
+      "key": "panel",
+      "name": "Panel",
+      "kind": "entry",
+      "localized": false,
+      "titleField": "key",
+      "route": null,
+      "singleton": true,
+      "singletonKey": "key",
+      "fields": [
+        {
+          "key": "key",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "builtIn": false
+        },
+        {
+          "key": "heading",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
         }
       ]
     },

@@ -58,6 +58,7 @@ public sealed class DevPostgresTests : IAsyncLifetime
 
         Assert.Equal(("usage", "portInUse"), (problem.Code, problem.Reason));
         Assert.Contains("aronia dev --pg-port", problem.Hint, StringComparison.Ordinal);
+        Assert.Contains("dev.pgPort", problem.Hint, StringComparison.Ordinal);
         Assert.NotEqual(0, (await RunAsync("container", "inspect", _name)).Exit);
     }
 
@@ -76,6 +77,7 @@ public sealed class DevPostgresTests : IAsyncLifetime
         Assert.Equal("processFailed", problem.Reason);
         Assert.Contains("Address already in use", problem.Message, StringComparison.Ordinal);
         Assert.Contains("aronia dev --pg-port", problem.Hint, StringComparison.Ordinal);
+        Assert.Contains("dev.pgPort", problem.Hint, StringComparison.Ordinal);
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(45), $"It took {clock.Elapsed} to notice that the container had exited.");
     }
 
@@ -103,6 +105,25 @@ public sealed class DevPostgresTests : IAsyncLifetime
         await EnsureAsync(other, "1");
         Assert.Contains($"recreating it on 127.0.0.1:{other}", _error.ToString(), StringComparison.Ordinal);
         await ExecuteAsync(other, "INSERT INTO kept VALUES (2)");
+    }
+
+    [Fact]
+    public async Task Reset_empties_the_projects_database_and_leaves_the_container_and_volume()
+    {
+        var port = FreePort();
+        await EnsureAsync(port, "1");
+        await ExecuteAsync(port, "CREATE TABLE kept (id int); INSERT INTO kept VALUES (1)");
+        var id = await IdAsync();
+
+        await DevCommand.ResetPostgresAsync(_context, _runtime, _name, port, TestContext.Current.CancellationToken);
+
+        Assert.Equal(id, await IdAsync());
+        Assert.StartsWith("true", (await RunAsync("container", "inspect", "-f", "{{.State.Running}}", _name)).Out, StringComparison.Ordinal);
+        Assert.Equal(0, (await RunAsync("volume", "inspect", $"{_name}-pgdata")).Exit);
+        await using var connection = new NpgsqlConnection($"Host=127.0.0.1;Port={port};Username=postgres;Password=postgres;Database=aronia;Pooling=false");
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        await using var command = new NpgsqlCommand("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'", connection);
+        Assert.Equal(0L, (long)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!);
     }
 
     private Task EnsureAsync(int port, string hostNetwork)

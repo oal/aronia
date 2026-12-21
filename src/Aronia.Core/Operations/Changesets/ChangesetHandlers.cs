@@ -441,15 +441,24 @@ internal sealed class ValidateChangesetHandler : IOperationHandler<ValidateChang
     {
         var changeset = await ChangesetRules.GetAsync(ctx, op.Changeset, ct).ConfigureAwait(false);
         var hash = await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
+        var collected = new List<ChangesetProblem>();
         try
         {
-            await ChangesetPublishing.ValidateNowAsync(ctx, changeset, lockEntries: false, ct).ConfigureAwait(false);
-            return new ChangesetValidation(true, null, hash);
+            await ChangesetPublishing.ValidateNowAsync(ctx, changeset, lockEntries: false, ct, problems: collected).ConfigureAwait(false);
         }
         catch (ProblemException ex)
         {
-            return new ChangesetValidation(false, ex.Problem, hash);
+            collected.Add(new ChangesetProblem(ex.Entry, ex.Problem));
         }
+        if (collected.Count == 0)
+        {
+            return new ChangesetValidation(true, null, hash);
+        }
+        return new ChangesetValidation(false, collected[0].Problem, hash)
+        {
+            Problems = [.. collected.Take(100)],
+            ProblemCount = collected.Count,
+        };
     }
 }
 
