@@ -839,5 +839,384 @@
         }
       }
     }
+  ],
+  "shareImages": [
+    {
+      "name": "an image without a preset",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 2400,
+        "height": 1600,
+        "alt": "A lake at dawn"
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&w=1200&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 1200,
+        "height": 800
+      }
+    },
+    {
+      "name": "without a query in its URL",
+      "file": {
+        "url": "/__aronia/media/hero.jpg",
+        "mediaType": "image/jpeg",
+        "width": 2400,
+        "height": 1600,
+        "alt": "A lake at dawn"
+      },
+      "image": {
+        "url": "/__aronia/media/hero.jpg?w=1200&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 1200,
+        "height": 800
+      }
+    },
+    {
+      "name": "a file narrower than a card",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 800,
+        "height": 600,
+        "alt": "A lake at dawn"
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&w=750&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 750,
+        "height": 563
+      }
+    },
+    {
+      "name": "a file exactly as wide as a bucket",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 1080,
+        "height": 720,
+        "alt": "A lake at dawn"
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&w=1080&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 1080,
+        "height": 720
+      }
+    },
+    {
+      "name": "a file smaller than every bucket",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 40,
+        "height": 30,
+        "alt": "A lake at dawn"
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&w=64&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 40,
+        "height": 30
+      }
+    },
+    {
+      "name": "a file of unknown size",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "alt": "A lake at dawn"
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&w=1200&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 1200
+      }
+    },
+    {
+      "name": "a file whose size was recorded as zero",
+      "file": {
+        "url": "/a.jpg",
+        "mediaType": "image/jpeg",
+        "width": 0,
+        "height": 0
+      },
+      "image": {
+        "url": "/a.jpg?w=1200&fmt=jpeg",
+        "width": 1200
+      }
+    },
+    {
+      "name": "without alternative text",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 2400,
+        "height": 1600
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&w=1200&fmt=jpeg",
+        "width": 1200,
+        "height": 800
+      }
+    },
+    {
+      "name": "an empty alternative text",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 2400,
+        "height": 1600,
+        "alt": ""
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&w=1200&fmt=jpeg",
+        "width": 1200,
+        "height": 800
+      }
+    },
+    {
+      "name": "a preset with JPEG",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 2400,
+        "height": 1600,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "card",
+        "width": 640,
+        "height": 360,
+        "formats": [
+          "webp",
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=card&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 640,
+        "height": 360
+      }
+    },
+    {
+      "name": "a preset with both JPEG and PNG",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 2400,
+        "height": 1600,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "card",
+        "width": 640,
+        "height": 360,
+        "formats": [
+          "png",
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=card&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 640,
+        "height": 360
+      }
+    },
+    {
+      "name": "a preset with PNG alone",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 2400,
+        "height": 1600,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "lossless",
+        "width": 640,
+        "height": 360,
+        "formats": [
+          "webp",
+          "png"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=lossless&fmt=png",
+        "alt": "A lake at dawn",
+        "width": 640,
+        "height": 360
+      }
+    },
+    {
+      "name": "a preset without formats of its own",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 2400,
+        "height": 1600,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "default",
+        "width": 640,
+        "height": 360
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=default&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 640,
+        "height": 360
+      }
+    },
+    {
+      "name": "a preset with neither JPEG nor PNG",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 2400,
+        "height": 1600,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "modern",
+        "width": 640,
+        "height": 360,
+        "formats": [
+          "avif",
+          "webp"
+        ]
+      },
+      "image": null
+    },
+    {
+      "name": "a preset without a height",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 2400,
+        "height": 1600,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "content",
+        "width": 1076,
+        "formats": [
+          "webp",
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=content&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 1076,
+        "height": 717
+      }
+    },
+    {
+      "name": "a preset without a width",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 2400,
+        "height": 1600,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "tall",
+        "height": 360,
+        "formats": [
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=tall&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 2400,
+        "height": 1600
+      }
+    },
+    {
+      "name": "a preset wider than the file",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "width": 800,
+        "height": 600,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "wide",
+        "width": 1600,
+        "height": 900,
+        "formats": [
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=wide&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 800,
+        "height": 450
+      }
+    },
+    {
+      "name": "a preset and a file of unknown size",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12",
+        "mediaType": "image/jpeg",
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "content",
+        "width": 1076,
+        "formats": [
+          "jpeg"
+        ]
+      },
+      "image": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&preset=content&fmt=jpeg",
+        "alt": "A lake at dawn",
+        "width": 1076
+      }
+    },
+    {
+      "name": "an SVG",
+      "file": {
+        "url": "/a.svg",
+        "mediaType": "image/svg+xml",
+        "width": 2400,
+        "height": 1600,
+        "alt": "A lake at dawn"
+      },
+      "image": null
+    },
+    {
+      "name": "an SVG with a preset",
+      "file": {
+        "url": "/a.svg",
+        "mediaType": "image/svg+xml",
+        "width": 2400,
+        "height": 1600,
+        "alt": "A lake at dawn"
+      },
+      "preset": {
+        "name": "card",
+        "width": 640,
+        "height": 360,
+        "formats": [
+          "jpeg"
+        ]
+      },
+      "image": null
+    },
+    {
+      "name": "no file",
+      "file": {},
+      "image": null
+    }
   ]
 }
