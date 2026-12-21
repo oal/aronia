@@ -64,7 +64,7 @@ internal static class Routing
         }
         foreach (var outcome in ordered.Where(o => o.After.Type.IsRedirect))
         {
-            outcome.Redirects = await Named(outcome, PlanRedirectAsync(ctx, state, outcome.After, ct)).ConfigureAwait(false);
+            outcome.Redirects = await Named(outcome, PlanRedirectAsync(ctx, state, outcome.After, outcome.Plan.Publish.Count > 0, ct)).ConfigureAwait(false);
         }
         await CheckMovesAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
     }
@@ -621,9 +621,10 @@ internal static class Routing
 
     /// <summary>
     /// The redirect route a published manual redirect entry declares: its from-path (or prefix, with <c>/*</c>) in its
-    /// site, to its target's current URL (or an external URL). Refused when a live page holds the path or it would loop.
+    /// site, to its target's current URL (or an external URL). Refused when a live page holds the path, a query or fragment
+    /// is in the from-path, or it would loop. Only the redirect's own site's redirects take part in collisions and loops.
     /// </summary>
-    private static async ValueTask<IReadOnlyList<RouteRow>> PlanRedirectAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct)
+    private static async ValueTask<IReadOnlyList<RouteRow>> PlanRedirectAsync(OperationContext ctx, FutureState state, LoadedEntry after, bool publishing, CancellationToken ct)
     {
         var entry = after.Entry;
         if (state.LiveKeys(after).Count == 0 || entry.SiteId is not { } siteId || ctx.Schema.FindSite(siteId) is not { } site)
@@ -638,6 +639,20 @@ internal static class Routing
         if (path is null || !from.StartsWith('/'))
         {
             throw Invalid("/fields/from", $"'from' is '{from}'; it must be a path such as '/old-page' (or '/old-blog/*' for everything under a prefix).");
+        }
+        if (publishing)
+        {
+            var cut = from.IndexOf('?');
+            if (cut < 0)
+            {
+                cut = from.IndexOf('#');
+            }
+            if (cut >= 0)
+            {
+                var kind = from[cut] == '?' ? "query" : "fragment";
+                throw Invalid("/fields/from",
+                    $"'from' is '{from}'; a redirect is from a path, and the {kind} isn't looked at. Leave out '{from[cut..]}' to redirect every request for '{from[..cut]}'.");
+            }
         }
         var status = values["status"] is JsonValue s ? (int)FieldValues.AsDouble(s) : 301;
         if (status is not (301 or 302 or 307 or 308))
@@ -694,7 +709,7 @@ internal static class Routing
         // A loop: the target is the redirected path (or below a redirected prefix), directly or through other manual redirects.
         var manual = (await ctx.Content.GetManualRedirectsAsync(site.Id, ct).ConfigureAwait(false))
             .Where(r => r.SourceEntryId is { } source && !state.Entries.ContainsKey(source))
-            .Concat(state.PlannedRedirects.Where(p => p.Key != entry.Id).SelectMany(p => p.Value))
+            .Concat(state.PlannedRedirects.Where(p => p.Key != entry.Id).SelectMany(p => p.Value).Where(r => r.SiteId == site.Id))
             .ToList();
         if (manual.FirstOrDefault(r => r.Locale == locale && r.Path == path && (r.Kind == RouteRow.PrefixRedirect) == prefix) is { SourceEntryId: { } duplicate })
         {
