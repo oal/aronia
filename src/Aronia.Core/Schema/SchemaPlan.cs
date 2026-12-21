@@ -795,6 +795,7 @@ public static class SchemaPlanner
             }
             // The first rename that needs the documents holding the object projected again does it for every rename of it.
             var rebuild = true;
+            var matched = new HashSet<string>(StringComparer.Ordinal);
             foreach (var field in obj.Fields)
             {
                 var old = previous.FindField(field.Key);
@@ -813,6 +814,7 @@ public static class SchemaPlanner
                 {
                     continue;
                 }
+                matched.Add(old.Key);
                 foreach (var alias in old.RenamedFrom.Except(field.RenamedFrom))
                 {
                     steps.Add(new SchemaStep
@@ -842,7 +844,9 @@ public static class SchemaPlanner
                 return actions;
             }
 
-            foreach (var field in previous.Fields.Where(f => obj.FindField(f.Key) is null && !obj.Fields.Any(n => n.RenamedFrom.Contains(f.Key))))
+            // As for a type's fields (and the key history): a field reads one earlier field's values, so any other it names with
+            // [RenamedFrom] loses its own.
+            foreach (var field in previous.Fields.Where(f => !matched.Contains(f.Key) && obj.FindField(f.Key) is null))
             {
                 steps.Add(new SchemaStep
                 {

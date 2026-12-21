@@ -544,6 +544,33 @@ public sealed class SchemaRenameTests
         Assert.Equal(["In a list more", "In rich text more", "In an object more", "In a component more"], served.Skip(4).Select(l => (string?)l["words"]));
     }
 
+    /// <summary>A plain object's field renamed over two earlier ones: the values of the second go, only once that is confirmed, in the plan that renames the first.</summary>
+    [Fact]
+    public async Task A_plain_objects_field_named_after_two_earlier_ones_keeps_the_first_and_prunes_the_other()
+    {
+        EditedModel.Use(m => ObjectModel(m, renamedMember: false));
+        await using var older = await EditedModel.StartAsync();
+        var (page, article, changeset) = await LinksAsync(older);
+        Assert.True(await HoldingAsync(older, page, "drafts", "note") > 0);
+
+        EditedModel.Use(m =>
+        {
+            ObjectModel(m, renamedMember: false);
+            RenameObjectField(m, "LinkItem", "label", "caption");
+            ObjectField(m, "LinkItem", "caption")["renamedFrom"] = new JsonArray("label", "note");
+            Object(m, "LinkItem")["fields"]!.AsArray().Remove(ObjectField(m, "LinkItem", "note"));
+        });
+        await using var host = await older.RestartAsync();
+        (await host.Authoring.PostJson("schema/apply", new JsonObject())).Problem((HttpStatusCode)428, "needs_confirmation", "destructiveSteps");
+        await AssertDocumentsAsync(host, [page, article], [], ["note"]);
+        await SchemaPlanTests.ApplyAsync(host, allowDestructive: true);
+
+        await AssertDocumentsAsync(host, [page, article], ["note"], ["caption"]);
+        Assert.Equal(0, await HoldingAsync(host, page, "drafts", "note") + await HoldingAsync(host, article, "drafts", "note"));
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(["In a list", "In rich text", "In an object", "In a component"], (await ServedLinksAsync(host, page, article)).Take(4).Select(l => (string?)l["caption"]));
+    }
+
     /// <summary>An enum member renamed, used inside plain objects: documents hold the new member (#210).</summary>
     [Fact]
     public async Task Documents_hold_the_renamed_members_in_plain_objects()

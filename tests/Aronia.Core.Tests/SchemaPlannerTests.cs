@@ -261,6 +261,32 @@ public sealed class SchemaPlannerTests
         Assert.Equal([(SchemaActionKind.RewriteDrafts, "article"), (SchemaActionKind.RebuildDocuments, "article")], contract.Actions.Select(a => (a.Kind, a.Type!)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_second_field_a_plain_objects_field_names_as_its_earlier_key_is_pruned(bool captionThere)
+    {
+        // A field reads one earlier field's values, so the other's go, which has to be confirmed: as for a type's fields.
+        static ContentSchema Texts(params (string Key, string[] From)[] fields)
+        {
+            var manifest = JsonNode.Parse(WithEnums(renamed: false).Json)!;
+            manifest["hash"] = "sha256:" + string.Join('-', fields.Select(f => f.Key));
+            manifest["objects"]![0]!["fields"] = new JsonArray([.. fields.Select(f => new JsonObject
+            {
+                ["key"] = f.Key, ["kind"] = "text", ["nullable"] = true, ["renamedFrom"] = f.From.Length == 0 ? null : new JsonArray([.. f.From.Select(k => (JsonNode)k)]),
+            })]);
+            return ContentSchema.Parse(manifest.ToJsonString());
+        }
+        var earlier = captionThere ? Texts(("caption", []), ("note", [])) : Texts(("label", []), ("note", []));
+
+        var steps = SchemaPlanner.Plan(earlier, Texts(("caption", ["label", "note"]))).Steps.Where(s => s.Object is not null).ToList();
+
+        Assert.Equal(captionThere ? [] : ["label"], steps.Where(s => s.Kind == SchemaStepKind.Rename).Select(s => s.From!));
+        var prune = Assert.Single(steps, s => s.Kind == SchemaStepKind.Prune);
+        Assert.Equal(("Seo", "note", true), (prune.Object, prune.Field, prune.Destructive));
+        Assert.Equal([(SchemaActionKind.RewriteDrafts, "article"), (SchemaActionKind.RebuildDocuments, "article")], prune.Actions.Select(a => (a.Kind, a.Type!)));
+    }
+
     [Fact]
     public void Actions_run_type_renames_first_then_values_then_documents_once_a_type_then_routes()
     {
