@@ -54,6 +54,9 @@ export const Published: Story = { args: { id: changesets.published }, parameters
 /** Validation finds problems: grouped by entry, each linked to the entry, every problem with its field. */
 export const WithProblems: Story = { parameters: { fakeHost: changesetHost(changesets.newsletter, { invalid: true }) } };
 
+/** The changeset's moves and the published tree put pages under each other: the pages are listed, each linked. */
+export const WithALoopOfPages: Story = { parameters: { fakeHost: changesetHost(changesets.newsletter, { loop: true }) } };
+
 /** For someone who may not approve: the decision says so. */
 export const ReadOnly: Story = { parameters: { fakeHost: changesetHost(changesets.newsletter, { approve: false }) } };
 

@@ -703,7 +703,10 @@ runs `changesets.validate` or the publish dry run and lists every problem of thi
 validation found, linked to its field, locale and component (a problem in another locale switches the form there).
 When the changeset is invalid but this entry has no problem, the panel says that other entries have problems and links
 to the changeset; it never says there are none while the changeset can't publish. The changeset page's Validation
-groups every problem by entry, each entry linked to its editor, and says when the list stops at 100. Validation itself
+groups every problem by entry, each entry linked to its editor, and says when the list stops at 100. Pages that would be
+under each other (`treeCycle`, #222) are listed by title, each linked to its editor in the layer, wherever the refusal shows (Validation,
+the problems panel, a publish, a move), with what to do in the admin's own words: another parent for a move, a page moved out of the
+loop for a changeset. Validation itself
 runs in phases (entries, then routes, then scheduled changesets) and stops after the first phase with problems: entries
 and routes collect all their problems (a path that can't be planned at all, and the moves check after the route checks,
 still stop the phase at the first), and scheduled changesets report the first scheduled changeset the change breaks, as

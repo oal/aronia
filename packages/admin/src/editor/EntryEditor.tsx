@@ -16,6 +16,7 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError, type ProblemError } from "@aronia-cms/client";
 import { useApp, useAccess, useAdminClient, useAnyPreview, useHasPreview, useSessionInfo, useWorkingIn, useSite, usePreviewTemplate, mayRun, throughAgent } from "../app.js";
 import { Icon } from "../components/icons.js";
+import { CyclePages } from "../components/CyclePages.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, EntryStatusBadge, Notice, RelativeTime, SelectField } from "../components/ui.js";
 import { useBreadcrumbs, useFoldedRail } from "../components/frame.js";
@@ -26,7 +27,7 @@ import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { actorName } from "../model/review.js";
 import { isObject, topField, type JsonObject } from "../model/diff.js";
 import { fieldLabel, readForm, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
-import { errorText, releaseLeaseOnExit, type PreviewPlace } from "../api.js";
+import { cyclePages, errorText, explainProblem, releaseLeaseOnExit, type CyclePage, type PreviewPlace } from "../api.js";
 import type { EditorSearch } from "./search.js";
 import { getAt, topOf } from "../model/patch.js";
 import { pointerToPath } from "../model/problems.js";
@@ -414,6 +415,8 @@ export interface EntryProblem {
   title: string;
   message: string;
   hint: string | null;
+  /** The pages of a loop this page is in (`treeCycle`). */
+  pages?: readonly CyclePage[];
 }
 
 /** The part of a found problem that locates it in the form. */
@@ -824,16 +827,19 @@ function Editor({
         for (const item of items) {
           const listed = (item.problem.errors ?? []) as ProblemError[];
           if (item.entry === target.entry) {
-            if (listed.length > 0) {
+            const pages = cyclePages(item.problem.reason, item.problem.extensions);
+            const explained = explainProblem(item.problem.reason, item.problem.extensions, i18n);
+            if (listed.length > 0 && pages.length === 0) {
               errors.push(...listed);
             } else {
               // A problem about the entry as a whole: keep the problem's own reason/code, never a made-up field error.
               const code = item.problem.reason ?? (typeof item.problem.code === "string" ? item.problem.code : "problem");
               notices.push({
                 code,
-                title: item.problem.title,
-                message: item.problem.detail ?? item.problem.title,
-                hint: item.problem.hint ?? null,
+                title: explained?.title ?? item.problem.title,
+                message: explained?.message ?? item.problem.detail ?? item.problem.title,
+                hint: explained?.hint ?? item.problem.hint ?? null,
+                pages,
               });
             }
           } else if (item.entry === null) {
@@ -981,7 +987,7 @@ function Editor({
   );
   useLayoutEffect(() => setChrome({ layout: ownLayout, translating, pane, side }), [setChrome, ownLayout, translating, pane, side]);
 
-  const problemsPanel = <ProblemsPanel check={check} model={model} type={type} onGo={goTo} onCheck={() => void runCheck()} />;
+  const problemsPanel = <ProblemsPanel check={check} model={model} type={type} onGo={goTo} changeset={target.changeset} onCheck={() => void runCheck()} />;
   const problemCount = check.state === "done" && check.problems.length > 0 ? i18n.number(check.problems.length) : null;
   const tabs: readonly TabItem<InspectorTab>[] = [
     writing ? { id: "fields", label: t("write.tab"), icon: "pencil" } : { id: "fields", label: t("editor.tab.fields"), icon: "pencil" },
@@ -1517,7 +1523,7 @@ function revealPath(path: string, attempt = 0) {
   }
 }
 
-export function ProblemsPanel({ check, model, type, onGo, onCheck }: { check: Check; model: FormModel; type: TypeDef; onGo: (p: FoundProblem) => void; onCheck?: () => void }) {
+export function ProblemsPanel({ check, model, type, changeset = null, onGo, onCheck }: { check: Check; model: FormModel; type: TypeDef; changeset?: string | null; onGo: (p: FoundProblem) => void; onCheck?: () => void }) {
   const i18n = useI18n();
   const { t } = i18n;
   const label = (p: FoundProblem): string | null => {
@@ -1567,6 +1573,7 @@ export function ProblemsPanel({ check, model, type, onGo, onCheck }: { check: Ch
                     <>
                       {p.notice.title !== p.notice.message ? <p className="problem-message">{p.notice.title}</p> : null}
                       <p className="problem-message">{p.notice.message}</p>
+                      <CyclePages pages={p.notice.pages ?? []} changeset={changeset} />
                       {p.notice.hint ? <p className="notice-hint">{p.notice.hint}</p> : null}
                     </>
                   )}

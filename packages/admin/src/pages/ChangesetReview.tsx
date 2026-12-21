@@ -6,10 +6,11 @@ import { Link } from "@tanstack/react-router";
 import { mayRun, useAccess, useAnyPreview, useApp, useHasPreview, useSessionInfo, useSite } from "../app.js";
 import { ChangesetSites } from "../components/ChangesetSites.js";
 import { siteLabelOf } from "../model/site.js";
-import { describeProblem, errorText, explainReserved } from "../api.js";
+import { cyclePages, describeProblem, errorText, explainProblem } from "../api.js";
 import { useReferenceTitles } from "../components/useTitles.js";
 import { Icon } from "../components/icons.js";
 import { useBreadcrumbs } from "../components/frame.js";
+import { CyclePages } from "../components/CyclePages.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Badge, Button, CheckboxField, HashDetails, Notice, StateBadge, TextAreaField, useKindLabel } from "../components/ui.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
@@ -324,7 +325,8 @@ function Validation({ result, error, pending, changeset }: { result: AuthoringRe
     if (group) group.push(item);
     else groups.set(entry, [item]);
   }
-  const words = explainReserved(result?.problem?.reason, result?.problem?.extensions, i18n) ?? { title: result?.problem?.title ?? "", message: result?.problem?.detail, hint: result?.problem?.hint };
+  const words = explainProblem(result?.problem?.reason, result?.problem?.extensions, i18n) ?? { title: result?.problem?.title ?? "", message: result?.problem?.detail, hint: result?.problem?.hint };
+  const loop = cyclePages(result?.problem?.reason, result?.problem?.extensions);
   return (
     <section className="card validation-card" aria-labelledby="validation">
       <h2 id="validation" className="section-title">
@@ -354,12 +356,14 @@ function Validation({ result, error, pending, changeset }: { result: AuthoringRe
                 <ul className="problem-list">
                   {items.map((item, i) => {
                     const problem = item.problem;
-                    const explained = explainReserved(problem.reason, problem.extensions, i18n) ?? { title: problem.title, message: problem.detail, hint: problem.hint };
+                    const explained = explainProblem(problem.reason, problem.extensions, i18n) ?? { title: problem.title, message: problem.detail, hint: problem.hint };
+                    const pages = cyclePages(problem.reason, problem.extensions);
                     return (
                       <li key={i}>
                         <strong>{explained.title}</strong>
                         {explained.message ? <span> {explained.message}</span> : null}
-                        {problem.errors && problem.errors.length > 0 ? (
+                        <CyclePages pages={pages} changeset={changeset} />
+                        {pages.length === 0 && problem.errors && problem.errors.length > 0 ? (
                           <ul className="problem-list">
                             {problem.errors.map((e, j) => (
                               <li key={j}>
@@ -381,7 +385,8 @@ function Validation({ result, error, pending, changeset }: { result: AuthoringRe
       ) : result?.problem ? (
         <Notice tone="warning" role="alert" title={words.title}>
           {words.message ? <p>{words.message}</p> : null}
-          {result.problem.errors && result.problem.errors.length > 0 ? (
+          <CyclePages pages={loop} changeset={changeset} />
+          {loop.length === 0 && result.problem.errors && result.problem.errors.length > 0 ? (
             <ul className="problem-list">
               {result.problem.errors.map((e, i) => (
                 <li key={i}>

@@ -1137,7 +1137,8 @@ a change to such a field sees that it changes, and its value in the entry's own 
 Diffs (`diff_versions`, `changesets.diff`) and the conflicts of a changeset (`get_changeset`, `validate_changeset`, a publish) go
 the same way, and so does a problem: a conflict on a personal field (`fieldConflict`) has `withheld: true` and null for `current` and
 `yours`, and a message that names such a field's value (a broken limit, a value another entry has) says that it is withheld, with the
-field, the code and the pointer as they are. That holds for a problem that tells of another (`breaksScheduled`), for one kept on a
+field, the code and the pointer as they are. A page a `treeCycle` names has `withheld: true` and a null title when its title comes from
+a personal field ([06](06-api.md#errors)). That holds for a problem that tells of another (`breaksScheduled`), for one kept on a
 failed changeset or a run, and for warnings. `sync.changes` is scrubbed for the assistant. Text that isn't the core's own and
 names no field to go by is withheld whole (`Withheld: the text may name personal data.`): an exception's (an event handler's
 failure, a job run's error, the detail of an `internal` problem kept on a changeset or a run, a content migration's skipped

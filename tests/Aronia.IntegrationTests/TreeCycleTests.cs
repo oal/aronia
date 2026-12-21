@@ -1,6 +1,14 @@
 using System.Net;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using Aronia.Operations;
+using Aronia.Operations.Access;
+using Aronia.Operations.Changesets;
+using Aronia.Operations.Entries;
+using Aronia.Problems;
+using Aronia.Schema;
 using Aronia.Testing;
 using Aronia.TestStorage;
 
@@ -138,6 +146,117 @@ public sealed class TreeCycleTests
         (await Routes.MoveAsync(host, a, new JsonObject { ["parent"] = root, ["changeset"] = cs }).WaitAsync(Bound, TestContext.Current.CancellationToken))
             .Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson($"changesets/{cs}/publish")).Expect(HttpStatusCode.OK);
+    }
+
+    /// <summary>c moved under d in a changeset, then d published under c1, which is under c: a loop of three pages across layers.</summary>
+    private static async Task<(string Changeset, string C, string C1, string D)> LoopAsync(AroniaTestHost host)
+    {
+        var root = await Routes.PageAsync(host, "home");
+        var c = await Routes.PageAsync(host, "c", root);
+        var d = await Routes.PageAsync(host, "d", root);
+        var c1 = await Routes.PageAsync(host, "c1", c);
+        var cs = await Cs.CreateAsync(host);
+        (await Routes.MoveAsync(host, c, new JsonObject { ["parent"] = d, ["changeset"] = cs })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, c, cs, new JsonObject { ["heading"] = "Heading c, drafted" })).Expect(HttpStatusCode.OK);
+        (await Routes.MoveAsync(host, d, new JsonObject { ["parent"] = c1 })).Expect(HttpStatusCode.OK);
+        return (cs, c, c1, d);
+    }
+
+    private static List<(string? Entry, string? Type, string? Title)> Pages(JsonNode? pages) =>
+        [.. pages!.AsArray().Select(p => ((string?)p!["entry"], (string?)p["type"], (string?)p["title"]))];
+
+    [Fact]
+    public async Task A_refused_changeset_names_the_pages_of_the_loop_and_the_way_out_of_it()
+    {
+        await using var host = await Routes.StartAsync();
+        var (cs, c, c1, d) = await LoopAsync(host);
+        // Each under the next, the last under the first, by the titles the changeset has.
+        (string?, string?, string?)[] loop = [(c, "landingPage", "Heading c, drafted"), (d, "landingPage", "Heading d"), (c1, "landingPage", "Heading c1")];
+
+        var validated = (await host.Authoring.PostJson($"changesets/{cs}/validate")).Expect(HttpStatusCode.OK).Json;
+        var found = Assert.Single(validated["problems"]!.AsArray())!;
+        Assert.Equal(c, (string?)found["entry"]);
+        Assert.Equal(c, (string?)found["problem"]!["errors"]![0]!["entry"]);
+        Assert.Equal(loop, Pages(found["problem"]!["extensions"]!["pages"]));
+        Assert.True((bool)found["problem"]!["extensions"]!["acrossLayers"]!);
+        Assert.StartsWith("In the changeset, move one of these pages out of the loop", (string?)found["problem"]!["hint"], StringComparison.Ordinal);
+
+        var refused = (await host.Authoring.PostJson($"changesets/{cs}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeCycle");
+        Assert.Equal(loop, Pages(refused["pages"]));
+        Assert.StartsWith("In the changeset, move one of these pages out of the loop", (string?)refused["hint"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_refused_move_names_its_pages_and_keeps_its_own_hint()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var a = await Routes.PageAsync(host, "a", root);
+        var a1 = await Routes.PageAsync(host, "a1", a);
+        var cs = await Cs.CreateAsync(host);
+        foreach (var changeset in new[] { null, cs })
+        {
+            JsonObject To(string parent) => changeset is null ? new() { ["parent"] = parent } : new() { ["parent"] = parent, ["changeset"] = changeset };
+            var under = (await Routes.MoveAsync(host, a, To(a1))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeCycle");
+            Assert.Equal([(a, "landingPage", "Heading a"), (a1, "landingPage", "Heading a1")], Pages(under["pages"]));
+            Assert.Equal("Choose a parent outside the page's subtree.", (string?)under["hint"]);
+            Assert.False(under.ContainsKey("acrossLayers"));
+            var self = (await Routes.MoveAsync(host, a, To(a))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeCycle");
+            Assert.Equal([(a, "landingPage", "Heading a")], Pages(self["pages"]));
+        }
+    }
+
+    [Fact]
+    public async Task The_pages_have_no_titles_for_a_reader_of_another_site_or_where_the_problem_is_kept()
+    {
+        await using var host = await Routes.StartAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var (cs, c, c1, d) = await LoopAsync(host);
+        var access = host.Services.GetRequiredService<AccessOptions>();
+        var elsewhere = Actor.ForUser("reader@example.com", access, ["admin"]).WithGrants([new GrantedRole("viewer", new GrantLimits { Site = "docs" })], access);
+        var read = await host.Executor.ExecuteAsync(new ValidateChangeset { Changeset = Guid.Parse(cs) }, new ExecutionOptions(elsewhere), ct);
+        Assert.Equal([(c, "landingPage", null), (d, "landingPage", null), (c1, "landingPage", null)], Pages(read.Problem!.Extensions!["pages"]));
+        Assert.DoesNotContain("Heading", JsonSerializer.Serialize(read.Problem, Json.AroniaJsonContext.Default.Problem), StringComparison.Ordinal);
+
+        // Scheduled while it was fine, and failing when due: whoever reads the failure later has their own rights.
+        var root = (await Routes.EntryAtAsync(host, "/"))!;
+        (await Routes.MoveAsync(host, c, new JsonObject { ["parent"] = root, ["changeset"] = cs })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+        var payload = JsonNode.Parse((await Database.ScalarTextAsync(host,
+            "SELECT payload::text FROM aronia.changes WHERE changeset_id = $1::uuid AND entry_id = $2::uuid AND kind = 'move'", cs, c))!)!.AsObject();
+        payload["parent"] = d;
+        await Database.ExecuteAsync(host, "UPDATE aronia.changes SET payload = $1::jsonb WHERE changeset_id = $2::uuid AND entry_id = $3::uuid AND kind = 'move'",
+            payload.ToJsonString(), cs, c);
+        host.Clock.Advance(TimeSpan.FromHours(2));
+        await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync(ct);
+        var failed = await Cs.GetAsync(host, cs);
+        Assert.Equal(("failed", "treeCycle"), ((string?)failed["state"], (string?)failed["failure"]!["reason"]));
+        Assert.Equal([c, d, c1], failed["failure"]!["extensions"]!["pages"]!.AsArray().Select(p => (string?)p!["entry"]));
+        Assert.DoesNotContain("Heading", failed["failure"]!.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_title_that_is_personal_data_is_withheld()
+    {
+        await using var host = await Routes.StartAsync();
+        var (cs, _, _, _) = await LoopAsync(host);
+        var manifest = JsonNode.Parse(host.Services.GetRequiredService<SchemaRegistry>().Schema.Json)!.AsObject();
+        manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "landingPage")!["fields"]!.AsArray().Single(f => (string?)f!["key"] == "heading")!["personalData"] = true;
+        var schema = ContentSchema.Parse(manifest.ToJsonString());
+        var person = Actor.LocalDeveloper("test");
+        var assistant = person with { WithholdsPersonalData = true };
+
+        var validation = await host.ExecuteAsync(new ValidateChangeset { Changeset = Guid.Parse(cs) });
+        Assert.Same(validation, EntryLoader.Withhold(person, schema, validation));
+        var shown = (ChangesetValidation)EntryLoader.Withhold(assistant, schema, validation)!;
+        foreach (var problem in new[] { shown.Problem!, Assert.Single(shown.Problems).Problem })
+        {
+            Assert.All(problem.Extensions!["pages"]!.AsArray(), p => Assert.Equal((null, true), ((string?)p!["title"], (bool)p["withheld"]!)));
+            Assert.DoesNotContain("Heading", JsonSerializer.Serialize(problem, Json.AroniaJsonContext.Default.Problem), StringComparison.Ordinal);
+        }
+        // The model as it is: a title that isn't personal data goes as titles do.
+        Assert.Contains("Heading d", JsonSerializer.Serialize(((ChangesetValidation)EntryLoader.Withhold(assistant,
+            host.Services.GetRequiredService<SchemaRegistry>().Schema, validation)!).Problem, Json.AroniaJsonContext.Default.Problem), StringComparison.Ordinal);
     }
 
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(20);

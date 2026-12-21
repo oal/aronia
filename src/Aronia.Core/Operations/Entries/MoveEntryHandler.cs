@@ -499,7 +499,7 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
         var plan = new EntryPlan(moved) { Move = moved.Placement };
         var outcomes = Publisher.Prepare(ctx, [plan], null);
         var layerParents = changeset is { } layer ? await LayerParentsAsync(ctx, layer, ct).ConfigureAwait(false) : null;
-        await Publisher.CheckMoveAsync(ctx, new FutureState(ctx), outcomes[0].After, ct, drafted: true, layerParents).ConfigureAwait(false);
+        await Publisher.CheckMoveAsync(ctx, new FutureState(ctx), outcomes[0].After, ct, drafted: true, layerParents, changeset).ConfigureAwait(false);
     }
 
     /// <summary>Where a changeset's moves and creates put pages (a move over a create), as its tree has them (<c>sites.tree</c>).</summary>

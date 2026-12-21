@@ -215,7 +215,7 @@ internal static partial class EntryLoader
 
     /// <summary>
     /// A problem as an actor that withholds personal data gets it: a conflict's <c>current</c> and <c>yours</c> are null with
-    /// <c>withheld: true</c>, and a message that names a personal-data field's value says it is withheld, wherever the
+    /// <c>withheld: true</c>, as is a page's title that comes from such a field (<see cref="TreeCycles"/>), and a message that names a personal-data field's value says it is withheld, wherever the
     /// problem repeats it.
     /// </summary>
     internal static Problem Withhold(Actor actor, ContentSchema schema, Problem problem)
@@ -234,6 +234,16 @@ internal static partial class EntryLoader
                 field["current"] = null;
                 field["yours"] = null;
                 field["withheld"] = true;
+            }
+        }
+
+        if (TreeCycles.PagesOf(extensions).Any(PersonalTitle))
+        {
+            extensions = (JsonObject)extensions!.DeepClone();
+            foreach (var page in TreeCycles.PagesOf(extensions).Where(PersonalTitle))
+            {
+                page["title"] = null;
+                page["withheld"] = true;
             }
         }
 
@@ -271,6 +281,8 @@ internal static partial class EntryLoader
             Detail = said ? Replace(problem.Detail!) : string.Join(" ", errors.Select(e => e.Message + ".").Distinct()),
             Fix = problem.Fix is { } fix && targets.Any(t => fix.Input.ToJsonString().Contains(t, StringComparison.Ordinal)) ? null : problem.Fix,
         };
+
+        bool PersonalTitle(JsonObject page) => page["title"] is not null && Text(page["type"]) is { } key && schema.FindType(key) is { } titled && titled.TitleFields.Any(titled.IsPersonal);
 
         bool Personal(JsonObject field) => Text(field["field"]) is { } key && IsPersonalField(schema, type, TopOf(key));
 

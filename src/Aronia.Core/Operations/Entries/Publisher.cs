@@ -235,7 +235,7 @@ internal static class Publisher
         }
         if (outcome.Plan.Move is not null)
         {
-            await CheckMoveAsync(ctx, state, after, ct).ConfigureAwait(false);
+            await CheckMoveAsync(ctx, state, after, ct, layer: changesetId).ConfigureAwait(false);
         }
 
         // Publishing order: a variant can't go live before the invariant part.
@@ -327,10 +327,11 @@ internal static class Publisher
     /// ancestors of a page that isn't placed are followed through its drafted place, as the shared draft's tree shows them:
     /// a parent under the page only by its drafted place is in its subtree too. With <paramref name="layerParents"/> (a move
     /// recorded in a changeset: where the changeset's own moves and creates put pages), those come first, so a move under a
-    /// page the changeset has already put below this one is a cycle too.
+    /// page the changeset has already put below this one is a cycle too. <paramref name="layer"/> is the changeset the move is
+    /// recorded in or published from.
     /// </summary>
     public static async ValueTask CheckMoveAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct, bool drafted = false,
-        IReadOnlyDictionary<Guid, Guid?>? layerParents = null)
+        IReadOnlyDictionary<Guid, Guid?>? layerParents = null, Guid? layer = null)
     {
         var entry = after.Entry;
         if (!after.Type.IsTreePage)
@@ -362,18 +363,19 @@ internal static class Publisher
                 "Choose a parent of an allowed type.", [new ProblemError("/parent", "notAllowedChild", "The parent doesn't take this page type")]);
         }
         var seen = new HashSet<Guid>();
+        var ancestors = new List<Guid>();
         for (Guid? current = parentId; current is { } id; current = await UpAsync(id).ConfigureAwait(false))
         {
             if (id == entry.Id)
             {
-                throw Fail.Validation(ValidationReason.TreeCycle, "The page can't move there",
-                    $"'{parentId}' is '{entry.Id}' or one of its descendants, so the page would be its own ancestor.",
-                    "Choose a parent outside the page's subtree.", [new ProblemError("/parent", "treeCycle", "The parent is in the page's subtree")]);
+                // A changeset's move was checked when it was made (drafted), so a loop found as it publishes formed across layers.
+                throw await TreeCycles.RefusalAsync(ctx, entry.Id, ancestors, layer, publishing: layer is not null && !drafted, ct).ConfigureAwait(false);
             }
             if (!seen.Add(id))
             {
                 break;
             }
+            ancestors.Add(id);
         }
 
         async ValueTask<Guid?> UpAsync(Guid id)

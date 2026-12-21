@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { focusManager } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
+import { explainProblem } from "../src/api.js";
 import { INTENT_LIFETIME_MS, saveIntent, stepUpWithResume, takeIntent } from "../src/pages/ChangesetReview.js";
 import { accessOf, fakeHost, problem, renderAt, type Call, type Json } from "./harness.js";
 
@@ -146,6 +147,43 @@ describe("the changeset review page", () => {
     expect(within(list).getByText("'summary' is too long")).toBeTruthy();
     expect(within(list).getByText("'slug' is required to publish")).toBeTruthy();
     expect(screen.getByText("4 problems in all; showing the first 3.")).toBeTruthy();
+  });
+
+  it("lists the pages of a loop as links, in the page's words, wherever a refusal names them", async () => {
+    const [c, d] = ["0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e03", "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e04"];
+    const refused: Json = {
+      title: "The changeset's moves make a loop of pages",
+      code: "validation",
+      reason: "treeCycle",
+      detail: `The changeset puts '${c}' under '${d}'`,
+      hint: "In the changeset, move one of these pages out of the loop.",
+      errors: [{ pointer: "/parent", code: "treeCycle", message: "The parent is in the page's subtree", entry: c }],
+      extensions: { pages: [{ entry: c, type: "landingPage", title: "Page c" }, { entry: d, type: "landingPage", title: null }], acrossLayers: true },
+    };
+    const validation = { valid: false, contentHash: "sha256:one", problem: refused, problems: [{ entry: c, problem: refused }], problemCount: 1 };
+    renderAt(`/admin/changesets/${ID}`, host({ validate: validation }));
+    const list = await screen.findByTestId("validation-problems");
+    const pages = within(within(list).getByTestId("cycle-pages"));
+    expect(pages.getByRole("link", { name: "Page c" }).getAttribute("href")).toBe(`/admin/entries/${c}?changeset=${ID}`);
+    expect(pages.getByRole("link", { name: "Untitled" }).getAttribute("href")).toBe(`/admin/entries/${d}?changeset=${ID}`);
+    expect(within(list).getByText("The pages would be under each other")).toBeTruthy();
+    expect(within(list).getByText(/^In this changeset, move one of them/)).toBeTruthy();
+    expect(list.textContent).not.toContain("/parent");
+    expect(list.textContent).not.toContain("The changeset puts");
+    cleanup();
+
+    // An older host that sends only the first problem.
+    renderAt(`/admin/changesets/${ID}`, host({ validate: { valid: false, contentHash: "sha256:one", problem: refused } }));
+    expect(within(await screen.findByTestId("cycle-pages")).getAllByRole("link").length).toBe(2);
+  });
+
+  it("tells a move under the page's own pages from a loop a changeset makes", () => {
+    const i18n = { t: (key: string) => key } as unknown as Parameters<typeof explainProblem>[2];
+    const pages = [{ entry: "a", title: "A" }];
+    expect(explainProblem("treeCycle", { pages }, i18n)?.hint).toBe("reason.treeCycle.hint");
+    expect(explainProblem("treeCycle", { pages, acrossLayers: true }, i18n)?.hint).toBe("reason.treeCycle.loop.hint");
+    // A host that names no pages: its own words stand.
+    expect(explainProblem("treeCycle", {}, i18n)).toBeNull();
   });
 
   it("approves with the content hash it showed, and reads the changeset again", async () => {

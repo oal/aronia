@@ -61,22 +61,8 @@ internal static class ChangesetViews
         };
     }
 
-    private static string? Title(OperationContext ctx, EntryInputs input, ChangesetRow row)
-    {
-        var entry = input.Entry;
-        if (ctx.Schema.FindType(entry.Type) is not { } type)
-        {
-            return null;
-        }
-        var layer = row.State is ChangesetStates.Published or ChangesetStates.Abandoned ? (Guid?)null : row.Id;
-        // A site a grant's site limit leaves out: its entries' titles aren't the reader's (M21-B's verification).
-        if ((entry.CreatedIn is { } createdIn && createdIn != layer) || !ctx.Actor.ReadsSite(entry.SiteId))
-        {
-            return null;
-        }
-        var loaded = EntryLoader.Load(ctx, input, layer);
-        return EntryLoader.Title(type, loaded.CurrentFields(Entries.FindEntriesHandler.SummaryLocale(ctx, loaded)));
-    }
+    private static string? Title(OperationContext ctx, EntryInputs input, ChangesetRow row) =>
+        EntryLoader.TitleIn(ctx, input, row.State is ChangesetStates.Published or ChangesetStates.Abandoned ? null : row.Id);
 
     public static ChangesetSummary Summary(ChangesetRow row, ActorNames names) =>
         new(row.Id, row.Title, row.Kind, row.State, names.View(row.Owner), row.PublishAt, row.Version, row.CreatedAt, row.UpdatedAt, row.PublishedAt);

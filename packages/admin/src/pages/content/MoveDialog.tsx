@@ -199,7 +199,7 @@ function MoveBody({ moving, model, scope, onClose, onMoved }: { moving: Moving; 
         )
       ) : null}
       <p className="muted">{scope.changeset ? t("content.action.inChangeset") : t("content.move.inShared")}</p>
-      {error ? <ProblemNotice error={error} /> : null}
+      {error ? <ProblemNotice error={error} changeset={scope.changeset} /> : null}
       <div className="dialog-actions">
         <Button onPress={onClose}>{t("common.cancel")}</Button>
         <Button type="submit" variant="primary" isDisabled={busy || parent === null} data-testid="move-confirm">

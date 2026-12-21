@@ -241,6 +241,7 @@ export function useChangesetDecision({ id, view, fetching, resume, onResumed, ba
         reason: "contentChanged",
         code: "conflict",
         stepUp: null,
+        pages: [],
       });
     }
   }, [resume, view, fetching, id, approve, t]);
