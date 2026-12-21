@@ -214,12 +214,24 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
         var key = "";
         if (type.SingletonKey is { } field)
         {
-            key = fields?[field] is JsonValue value && value.GetValueKind() == System.Text.Json.JsonValueKind.String ? value.GetValue<string>().Trim() : "";
-            if (key.Length == 0)
+            var raw = fields?[field] is JsonValue value && value.GetValueKind() == System.Text.Json.JsonValueKind.String ? value.GetValue<string>().Trim() : "";
+            if (raw.Length == 0)
             {
                 throw Fail.Usage(UsageReason.BadInput, $"A {type.Key} is named by its '{field}' within its site; set it when creating it.",
                     $"Send fields.{field}.", [new ProblemError("/fields/" + field, "badInput", "Required to create the entry")]);
             }
+            if (type.FindField(field) is { } keyField)
+            {
+                var issues = FieldValues.CheckField(keyField, new JsonObject { [field] = raw }, "/fields");
+                if (issues.Count > 0)
+                {
+                    throw Fail.Validation(ValidationReason.FieldInvalid, $"The {type.Key} can't be created",
+                        string.Join(" ", issues.Select(i => i.Message)) + ".",
+                        $"Choose a '{field}' that fits the field's rules.",
+                        [.. issues.Select(i => new ProblemError(i.Path, "fieldInvalid", i.Message))]);
+                }
+            }
+            key = raw;
         }
         if (await ctx.Content.FindSingletonAsync(type.Key, siteId, key, ct).ConfigureAwait(false) is { } existing)
         {

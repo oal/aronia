@@ -187,6 +187,9 @@ export const en = {
   "review.validation": "Validation",
   "review.validating": "Checking it…",
   "review.valid": "It would publish without errors.",
+  "review.problemsTitle": "The changeset can't be published yet",
+  "review.problemsNoEntry": "Other problems",
+  "review.problemsMore": "{count} problems in all; showing the first {shown}.",
   "review.changes": "What publishing it changes",
   "review.count": { one: "{count} entry.", other: "{count} entries." },
   "review.progress": "Loading the changes: {loaded} of {total} entries so far. Approving waits until all of them are shown.",
@@ -818,6 +821,8 @@ export const en = {
   "problems.found": { one: "{count} problem found.", other: "{count} problems found." },
   "problems.goTo": "Go to field",
   "problems.generic": "This can't be published as it is.",
+  "problems.elsewhere": "Other entries in this changeset have problems.",
+  "problems.openChangeset": "Open the changeset",
 
   // Where edits go (the working-in switch)
   "working.label": "Where your edits go",

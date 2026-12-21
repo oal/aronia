@@ -544,6 +544,76 @@ describe("working in a changeset", () => {
     fireEvent.click(screen.getByTestId("working-in"));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: /^Shared draft/ }));
   };
+  it("says other entries have problems and links to the changeset when this entry has none", async () => {
+    const other = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e66";
+    const h = host(((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: changeset };
+      if (path === `${BASE}/changesets/${CS}/validate`) {
+        return {
+          status: 200,
+          body: {
+            valid: false,
+            contentHash: "h",
+            problem: { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "requiredMissing", detail: "Another entry is missing its name.", hint: null, errors: [] },
+            problems: [
+              {
+                entry: other,
+                problem: { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "requiredMissing", detail: "Another entry is missing its name.", hint: null, errors: [{ pointer: "/fields/name", code: "requiredMissing", message: "'name' is required to publish", entry: other }] },
+              },
+            ],
+            problemCount: 1,
+          },
+        };
+      }
+      return undefined;
+    }));
+    await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
+    const panel = await screen.findByTestId("problems-panel");
+    expect(await within(panel).findByText("Other entries in this changeset have problems.")).toBeTruthy();
+    expect(within(panel).queryByText("No problems found.")).toBeNull();
+    expect(within(panel).getByTestId("problems-elsewhere-link").getAttribute("href")).toBe(`/admin/changesets/${CS}`);
+  });
+
+  it("takes this entry's problems from every problem of the changeset, not only the first one", async () => {
+    const other = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e66";
+    const h = host(((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: changeset };
+      if (path === `${BASE}/changesets/${CS}/validate`) {
+        return {
+          status: 200,
+          body: {
+            valid: false,
+            contentHash: "h",
+            problem: { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "requiredMissing", detail: "Another entry is missing its name.", hint: null, errors: [] },
+            problems: [
+              {
+                entry: other,
+                problem: { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "requiredMissing", detail: "Another entry is missing its name.", hint: null, errors: [{ pointer: "/fields/name", code: "requiredMissing", message: "'name' is required to publish", entry: other }] },
+              },
+              {
+                entry: ID,
+                problem: { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "fieldInvalid", detail: "Heading is wrong.", hint: null, errors: [{ pointer: "/fields/heading", code: "fieldInvalid", message: "'heading' is wrong", entry: ID, locale: "en" }] },
+              },
+            ],
+            problemCount: 2,
+          },
+        };
+      }
+      return undefined;
+    }));
+    await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
+    const panel = await screen.findByTestId("problems-panel");
+    expect(await within(panel).findByText("'heading' is wrong")).toBeTruthy();
+    expect(within(panel).queryByText("Another entry is missing its name.")).toBeNull();
+    expect(within(panel).queryByText("No problems found.")).toBeNull();
+  });
+
   it("creates a changeset from the header, frames the page in it, opens the editor there (?changeset=), and switches back", async () => {
     const h = host(
       ((call) => {

@@ -163,6 +163,7 @@ internal static class PlanExecutor
 
         var results = new List<PlanStepResult>();
         var warnings = new List<WriteWarning>();
+        var tracking = plan.Publish ? null : new PlanWarnings();
         try
         {
             var createdFirst = await CreateFirstAsync(ctx, plan, 0, plan.Steps.Count, changesetId, names, keyless, locked, ct).ConfigureAwait(false);
@@ -173,13 +174,17 @@ internal static class PlanExecutor
                 var step = plan.Steps[index];
                 try
                 {
-                    results.Add(await ApplyStepAsync(ctx, step, index, changesetId, IdOf, warnings, names, createdFirst, ct).ConfigureAwait(false));
+                    results.Add(await ApplyStepAsync(ctx, step, index, changesetId, IdOf, warnings, names, createdFirst, tracking, ct).ConfigureAwait(false));
                 }
                 catch (ProblemException ex)
                 {
                     // The step is named, so the plan can be fixed and applied again.
                     throw names.Annotate(ex, step, index);
                 }
+            }
+            if (tracking is not null)
+            {
+                warnings.AddRange(await tracking.FinishAsync(ctx, changesetId, names, ct).ConfigureAwait(false));
             }
         }
         finally
@@ -196,7 +201,7 @@ internal static class PlanExecutor
             // Nothing drifted: applying the plan again leaves no empty changeset behind.
             await ctx.Content.DeleteChangesetAsync(changesetId, ct).ConfigureAwait(false);
             ctx.DiscardEvents(changesetId);
-            return new PlanApplyResult(null, results, false, ctx.DryRun) { Warnings = warnings };
+            return new PlanApplyResult(null, results, false, ctx.DryRun) { Warnings = CapWarnings(warnings) };
         }
         if (plan.Publish && hasContent)
         {
@@ -216,14 +221,28 @@ internal static class PlanExecutor
             }
             published = true;
         }
-        return new PlanApplyResult(changesetId, results, published, ctx.DryRun) { Warnings = warnings };
+        return new PlanApplyResult(changesetId, results, published, ctx.DryRun) { Warnings = CapWarnings(warnings) };
+    }
+
+    /// <summary>At most 100 warnings fit in a result; a closing warning counts the rest.</summary>
+    internal static IReadOnlyList<WriteWarning> CapWarnings(IReadOnlyList<WriteWarning> warnings)
+    {
+        const int max = 100;
+        if (warnings.Count <= max)
+        {
+            return warnings;
+        }
+        var rest = warnings.Count - max;
+        return [.. warnings.Take(max), new WriteWarning("moreWarnings", null, $"{rest} more warning(s) were not shown.") { Count = rest }];
     }
 
     /// <summary>
     /// Applies a slice of a plan's steps into its changeset, in the operation's transaction: a chunk of a large plan's
     /// run (ADR 0020). Steps upsert by deterministic id, so a chunk applied twice changes nothing the second time.
+    /// Returns the steps' results and the warnings of this chunk (for the entries its steps wrote).
     /// </summary>
-    public static async ValueTask<List<PlanStepResult>> ApplyStepsAsync(OperationContext ctx, PlanDocument plan, Guid changesetId, int offset, int count, CancellationToken ct)
+    public static async ValueTask<(List<PlanStepResult> Steps, IReadOnlyList<WriteWarning> Warnings)> ApplyStepsAsync(OperationContext ctx, PlanDocument plan, Guid changesetId, int offset,
+        int count, CancellationToken ct)
     {
         var chunk = plan with { Steps = [.. plan.Steps.Skip(offset).Take(count)] };
         var names = new PlanNames(plan);
@@ -233,6 +252,8 @@ internal static class PlanExecutor
         // entry left behind in a finished changeset (ExistingAsync): they are locked with the chunk's own.
         var locked = await LockAsync(ctx, chunk, IdOf, ct, [.. keyless.Values, .. LaterCreates(ctx, plan, offset, chunk.Steps.Count, names)]).ConfigureAwait(false);
         var results = new List<PlanStepResult>();
+        var warnings = new List<WriteWarning>();
+        var tracking = plan.Publish ? null : new PlanWarnings();
         try
         {
             var created = await CreateFirstAsync(ctx, plan, offset, chunk.Steps.Count, changesetId, names, keyless, locked, ct).ConfigureAwait(false);
@@ -242,12 +263,16 @@ internal static class PlanExecutor
                 var step = chunk.Steps[i];
                 try
                 {
-                    results.Add(await ApplyStepAsync(ctx, step, offset + i, changesetId, IdOf, [], names, created, ct).ConfigureAwait(false));
+                    results.Add(await ApplyStepAsync(ctx, step, offset + i, changesetId, IdOf, warnings, names, created, tracking, ct).ConfigureAwait(false));
                 }
                 catch (ProblemException ex)
                 {
                     throw names.Annotate(ex, step, offset + i);
                 }
+            }
+            if (tracking is not null)
+            {
+                warnings.AddRange(await tracking.FinishAsync(ctx, changesetId, names, ct).ConfigureAwait(false));
             }
         }
         finally
@@ -255,17 +280,17 @@ internal static class PlanExecutor
             ctx.MarkdownKeys = null;
             ctx.PlanEntries = null;
         }
-        return results;
+        return (results, warnings);
     }
 
     private static async ValueTask<PlanStepResult> ApplyStepAsync(OperationContext ctx, PlanStep step, int index, Guid changeset, Func<string, Guid> idOf,
-        List<WriteWarning> warnings, PlanNames names, IReadOnlyDictionary<int, Guid> created, CancellationToken ct)
+        List<WriteWarning> warnings, PlanNames names, IReadOnlyDictionary<int, Guid> created, PlanWarnings? tracking, CancellationToken ct)
     {
         if (step.PublishedAt is not null && step.Action != "create")
         {
             throw Fail.Usage(UsageReason.BadInput, $"{names.Describe(step, index)}: publishedAt goes on a create step.", errors: [new ProblemError($"/steps/{index}/publishedAt", "badInput", step.Action)]);
         }
-        var result = await ApplyActionAsync(ctx, step, index, changeset, idOf, warnings, names, created, ct).ConfigureAwait(false);
+        var result = await ApplyActionAsync(ctx, step, index, changeset, idOf, warnings, names, created, tracking, ct).ConfigureAwait(false);
         if (step.PublishedAt is { } publishedAt && result.Outcome != "created"
             && await OriginalPublishTimes.SetAsync(ctx, result.Entry, changeset, publishedAt, $"/steps/{index}/publishedAt", ct).ConfigureAwait(false))
         {
@@ -291,14 +316,19 @@ internal static class PlanExecutor
     }
 
     private static async ValueTask<PlanStepResult> ApplyActionAsync(OperationContext ctx, PlanStep step, int index, Guid changeset, Func<string, Guid> idOf,
-        List<WriteWarning> warnings, PlanNames names, IReadOnlyDictionary<int, Guid> created, CancellationToken ct)
+        List<WriteWarning> warnings, PlanNames names, IReadOnlyDictionary<int, Guid> created, PlanWarnings? tracking, CancellationToken ct)
     {
-        void Warn(IReadOnlyList<WriteWarning> from)
+        void Warn(EntryWriteResult updated)
         {
             // Only what the plan's author should act on: a locale given to a step that sets invariant fields only.
-            foreach (var warning in from.Where(w => w.Code == "invariantFields"))
+            foreach (var warning in updated.Warnings.Where(w => w.Code == "invariantFields"))
             {
                 warnings.Add(warning with { Path = $"/steps/{index}", Message = $"{names.Describe(step, index)}: {warning.Message}" });
+            }
+            // The final state's field warnings are read once all the plan's steps have run.
+            if (tracking is not null && (updated.Changes.Count > 0 || (!updated.Unchanged && step.Action == "create")))
+            {
+                tracking.Wrote(updated.Entry.Id, updated.Entry.Locale, step, index);
             }
         }
 
@@ -320,6 +350,12 @@ internal static class PlanExecutor
                         // Placing may re-key its siblings.
                         ctx.PlanEntries?.Clear();
                     }
+                    if (tracking is not null && (fields is null || fields.Count == 0))
+                    {
+                        var row = ctx.PlanEntries?.TryGetRow(made, out var known) == true ? known : await ctx.Content.GetEntryAsync(made, ct).ConfigureAwait(false);
+                        var locale = row is not null && ctx.Schema.FindType(row.Type) is { } madeType ? EntryLoader.ResolveLocale(ctx, row, madeType, step.Locale) : step.Locale;
+                        tracking.Wrote(made, locale, step, index);
+                    }
                     return new PlanStepResult(index, "create", made, "created");
                 }
                 var id = step.Id ?? (step.Key is { } key ? idOf(key) : ctx.NewId());
@@ -331,7 +367,8 @@ internal static class PlanExecutor
                         throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{id}' to update.");
                     }
                     var entry = await CreateAsync(ctx, step, id, fields, changeset, idOf, ct).ConfigureAwait(false);
-                    return new PlanStepResult(index, "create", entry, "created");
+                    tracking?.Wrote(entry.Entry.Id, entry.Entry.Locale, step, index);
+                    return new PlanStepResult(index, "create", entry.Entry.Id, "created");
                 }
                 if (mode == "create")
                 {
@@ -450,11 +487,11 @@ internal static class PlanExecutor
     }
 
     /// <summary>Creates a create step's entry, with the fields given (none when it is created before the steps run).</summary>
-    private static async ValueTask<Guid> CreateAsync(OperationContext ctx, PlanStep step, Guid id, JsonObject? fields, Guid changeset, Func<string, Guid> idOf, CancellationToken ct,
-        bool place = true)
+    private static async ValueTask<EntryWriteResult> CreateAsync(OperationContext ctx, PlanStep step, Guid id, JsonObject? fields, Guid changeset, Func<string, Guid> idOf,
+        CancellationToken ct, bool place = true)
     {
         var parent = step.Parent is null ? (EntryRef?)null : new EntryRef(await ParentAsync(ctx, step, idOf, ct).ConfigureAwait(false));
-        var created = await ctx.StepAsync(new CreateEntryHandler(), new CreateEntry
+        return await ctx.StepAsync(new CreateEntryHandler(), new CreateEntry
         {
             Type = step.Create!,
             Id = id,
@@ -467,7 +504,6 @@ internal static class PlanExecutor
             Changeset = changeset,
             PublishedAt = step.PublishedAt,
         }, ct).ConfigureAwait(false);
-        return created.Entry.Id;
     }
 
     /// <summary>
@@ -556,7 +592,7 @@ internal static class PlanExecutor
                     fields ??= [];
                     fields[anchorField] = ResolveKeys(anchorValue.DeepClone(), IdOf, names, null);
                 }
-                made[index] = await CreateAsync(ctx, step, id, fields, changeset, IdOf, ct, place: false).ConfigureAwait(false);
+                made[index] = (await CreateAsync(ctx, step, id, fields, changeset, IdOf, ct, place: false).ConfigureAwait(false)).Entry.Id;
             }
             catch (ProblemException ex)
             {
@@ -888,7 +924,7 @@ internal static class PlanExecutor
     }
 
     private static async ValueTask<string> UpdateAsync(OperationContext ctx, Guid id, string? locale, JsonObject? fields, Guid changeset,
-        Action<IReadOnlyList<WriteWarning>> warn, CancellationToken ct)
+        Action<EntryWriteResult> written, CancellationToken ct)
     {
         if (fields is null || fields.Count == 0)
         {
@@ -896,8 +932,52 @@ internal static class PlanExecutor
         }
         var updated = await ctx.StepAsync(new UpdateEntryHandler(), new UpdateEntry { Entry = new EntryRef(id), Locale = locale, Set = fields, Changeset = changeset }, ct)
             .ConfigureAwait(false);
-        warn(updated.Warnings);
+        written(updated);
         return updated.Unchanged || updated.Changes.Count == 0 ? "unchanged" : "updated";
+    }
+
+    /// <summary>
+    /// The last step that wrote each entry in each locale, so its final state's warnings are reported once, with the path of
+    /// the step that left it so (a later step that fills a field leaves no warning).
+    /// </summary>
+    private sealed class PlanWarnings
+    {
+        private readonly Dictionary<(Guid Entry, string? Locale), (int Index, PlanStep Step)> _last = [];
+
+        public void Wrote(Guid entry, string? locale, PlanStep step, int index) => _last[(entry, locale)] = (index, step);
+
+        public async ValueTask<IReadOnlyList<WriteWarning>> FinishAsync(OperationContext ctx, Guid changesetId, PlanNames names, CancellationToken ct)
+        {
+            if (_last.Count == 0)
+            {
+                return [];
+            }
+            var ids = _last.Keys.Select(k => k.Entry).Distinct().ToList();
+            var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+            var result = new List<WriteWarning>();
+            foreach (var ((entry, locale), (index, step)) in _last.OrderBy(p => p.Value.Index))
+            {
+                if (!inputs.TryGetValue(entry, out var input))
+                {
+                    continue;
+                }
+                var loaded = EntryLoader.Load(ctx, input, changesetId);
+                if (loaded.Entry.Lifecycle != "active")
+                {
+                    continue;
+                }
+                var fields = loaded.CurrentFields(locale);
+                foreach (var warning in EntryLoader.Warnings(ctx, loaded.Type, fields))
+                {
+                    result.Add(warning with
+                    {
+                        Path = $"/steps/{index}{warning.Path}",
+                        Message = $"{names.Describe(step, index)}: {warning.Message}",
+                    });
+                }
+            }
+            return result;
+        }
     }
 
     /// <summary>A step's target: <c>{ "$key": "…" }</c>, <c>{ "id": "…" }</c> or an id.</summary>

@@ -258,7 +258,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
               </form>
             ) : null}
           </section>
-          {published ? null : <Validation result={validation.data} error={validation.error} pending={validation.isPending} />}
+          {published ? null : <Validation result={validation.data} error={validation.error} pending={validation.isPending} changeset={id} />}
         </div>
 
         <div className="review-main">
@@ -312,9 +312,18 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
   );
 }
 
-function Validation({ result, error, pending }: { result: AuthoringResult<"changesets.validate"> | undefined; error: Error | null; pending: boolean }) {
+function Validation({ result, error, pending, changeset }: { result: AuthoringResult<"changesets.validate"> | undefined; error: Error | null; pending: boolean; changeset: string }) {
   const i18n = useI18n();
   const { t } = i18n;
+  const listed = result?.problems ?? [];
+  const total = result?.problemCount ?? listed.length;
+  const groups = new Map<string | null, typeof listed>();
+  for (const item of listed) {
+    const entry = item.entry ?? null;
+    const group = groups.get(entry);
+    if (group) group.push(item);
+    else groups.set(entry, [item]);
+  }
   const words = explainReserved(result?.problem?.reason, result?.problem?.extensions, i18n) ?? { title: result?.problem?.title ?? "", message: result?.problem?.detail, hint: result?.problem?.hint };
   return (
     <section className="card validation-card" aria-labelledby="validation">
@@ -330,6 +339,45 @@ function Validation({ result, error, pending }: { result: AuthoringResult<"chang
           <Icon name="check" />
           {t("review.valid")}
         </p>
+      ) : groups.size > 0 ? (
+        <Notice tone="warning" role="alert" title={t("review.problemsTitle")}>
+          <ul className="problem-list validation-problems" data-testid="validation-problems">
+            {[...groups].map(([entry, items]) => (
+              <li key={entry ?? "other"} className="validation-problem-group" data-entry={entry ?? undefined}>
+                {entry ? (
+                  <Link to="/entries/$id" params={{ id: entry }} search={{ changeset }} className="text-link validation-problem-entry">
+                    {entry}
+                  </Link>
+                ) : (
+                  <span className="validation-problem-entry">{t("review.problemsNoEntry")}</span>
+                )}
+                <ul className="problem-list">
+                  {items.map((item, i) => {
+                    const problem = item.problem;
+                    const explained = explainReserved(problem.reason, problem.extensions, i18n) ?? { title: problem.title, message: problem.detail, hint: problem.hint };
+                    return (
+                      <li key={i}>
+                        <strong>{explained.title}</strong>
+                        {explained.message ? <span> {explained.message}</span> : null}
+                        {problem.errors && problem.errors.length > 0 ? (
+                          <ul className="problem-list">
+                            {problem.errors.map((e, j) => (
+                              <li key={j}>
+                                <code>{e.pointer}</code> {errorText(e, i18n)}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                        {explained.hint ? <p className="notice-hint">{explained.hint}</p> : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </li>
+            ))}
+          </ul>
+          {total > listed.length ? <p className="muted">{t("review.problemsMore", { count: total, shown: listed.length })}</p> : null}
+        </Notice>
       ) : result?.problem ? (
         <Notice tone="warning" role="alert" title={words.title}>
           {words.message ? <p>{words.message}</p> : null}

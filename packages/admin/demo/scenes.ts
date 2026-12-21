@@ -260,7 +260,7 @@ function changesetPages(): (call: Call) => Promise<Answer> {
       const diff = bodyOf(answer);
       return action === "diff" && diff !== null ? { ...answer!, body: { ...diff, review: viewOf(id)["review"] ?? null } } : answer;
     }
-    if (action === "validate") return { status: 200, body: { valid: true, problem: null, contentHash: "c0ffee" } };
+    if (action === "validate") return { status: 200, body: { valid: true, problem: null, contentHash: "c0ffee", problems: [], problemCount: 0 } };
     if (action === "update" && call.method === "PATCH") {
       const current = overrides.get(id) ?? {};
       const next = { ...current };

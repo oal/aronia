@@ -220,8 +220,12 @@ bound to the changeset and checked, otherwise `usage`/`badCursor`) and `total` (
 changeset's entries, 0 once it is published or abandoned, when its drafts are gone and the diff is empty).
 A page loads only its own entries' plans; `contentHash` is the whole changeset's on every page (for an open changeset
 computing it still reads every draft in it, [v1-readiness](../perf/v1-readiness.md)), so a reader of several pages
-(the review UI, `aronia cs diff --all`) can tell the content changed between them. `changesets.validate` returns `valid` and
-the `problem` publishing would raise. *M20-D*: an entry whose own visibility the changeset changes carries
+(the review UI, `aronia cs diff --all`) can tell the content changed between them. `changesets.validate` returns `valid`,
+the `problem` publishing would raise first, every problem as `problems` (each `{ entry, problem }`, at most 100; the
+entry is null when the problem names none) and `problemCount`, the full number; validation runs in phases (entries,
+routes, scheduled changesets), stopping after a phase that found problems. A publish refusal (dry run included) stays
+one problem, but its hint points a changeset of more than one entry at `changesets.validate`. *M20-D*: an entry whose own
+visibility the changeset changes carries
 `visibility` in `changesets.diff` (`before` and `after`, its own names; `widens`; `pages`, the pages whose effective
 visibility changes with each one's `before`, `after` and `widens`; `count`), computed against what is published as
 `entries.setVisibility`'s dry run is. `changesets.publish` returns the changeset and, per entry, the versions written,

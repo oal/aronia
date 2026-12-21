@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
+using Aronia.Operations.Changesets;
 using Aronia.Problems;
 using Aronia.Schema;
 using Aronia.Storage;
@@ -33,7 +34,8 @@ internal static class Routing
     /// root down (their parent's route), then other pages (their mounts), then manual redirects. Collisions are checked
     /// once everything is planned, and then the moves the publish causes (subtrees and anchors).
     /// </summary>
-    public static async ValueTask PlanAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    public static async ValueTask PlanAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct,
+        ICollection<ChangesetProblem>? problems = null)
     {
         // The publish's pages' stored routes, read at once (the moves and collisions below compare against them).
         await state.PrefetchRoutesAsync(outcomes.Where(o => o.After.Type.IsPage).Select(o => o.After.Entry.Id), ct).ConfigureAwait(false);
@@ -49,9 +51,24 @@ internal static class Routing
             .ToList();
         foreach (var outcome in ordered)
         {
-            if (outcome.After.Type.IsPage)
+            if (!outcome.After.Type.IsPage)
+            {
+                continue;
+            }
+            if (problems is null)
             {
                 outcome.Routes = await Named(outcome, PlanEntryAsync(ctx, state, outcome.After, ct)).ConfigureAwait(false);
+                continue;
+            }
+            try
+            {
+                outcome.Routes = await Named(outcome, PlanEntryAsync(ctx, state, outcome.After, ct)).ConfigureAwait(false);
+            }
+            catch (ProblemException ex)
+            {
+                // Working out the paths comes first: later pages depend on them, so it ends the phase.
+                problems.Add(Collected(outcome, ex));
+                return;
             }
         }
         // Who holds each planned path in storage, read at once.
@@ -59,14 +76,63 @@ internal static class Routing
             .ConfigureAwait(false);
         foreach (var outcome in ordered.Where(o => o.After.Type.IsPage))
         {
-            await Named(outcome, CheckReservedAsync(ctx, state, outcome, ct)).ConfigureAwait(false);
-            await Named(outcome, CheckTakenAsync(state, outcome, ct)).ConfigureAwait(false);
+            if (problems is null)
+            {
+                await Named(outcome, CheckReservedAsync(ctx, state, outcome, ct)).ConfigureAwait(false);
+                await Named(outcome, CheckTakenAsync(state, outcome, ct)).ConfigureAwait(false);
+                continue;
+            }
+            try
+            {
+                await Named(outcome, CheckReservedAsync(ctx, state, outcome, ct)).ConfigureAwait(false);
+            }
+            catch (ProblemException ex)
+            {
+                problems.Add(Collected(outcome, ex));
+            }
+            try
+            {
+                await Named(outcome, CheckTakenAsync(state, outcome, ct)).ConfigureAwait(false);
+            }
+            catch (ProblemException ex)
+            {
+                problems.Add(Collected(outcome, ex));
+            }
         }
         foreach (var outcome in ordered.Where(o => o.After.Type.IsRedirect))
         {
-            outcome.Redirects = await Named(outcome, PlanRedirectAsync(ctx, state, outcome.After, outcome.Plan.Publish.Count > 0, ct)).ConfigureAwait(false);
+            if (problems is null)
+            {
+                outcome.Redirects = await Named(outcome, PlanRedirectAsync(ctx, state, outcome.After, outcome.Plan.Publish.Count > 0, ct)).ConfigureAwait(false);
+                continue;
+            }
+            try
+            {
+                outcome.Redirects = await Named(outcome, PlanRedirectAsync(ctx, state, outcome.After, outcome.Plan.Publish.Count > 0, ct)).ConfigureAwait(false);
+            }
+            catch (ProblemException ex)
+            {
+                problems.Add(Collected(outcome, ex));
+            }
         }
-        await CheckMovesAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+        if (problems is { Count: > 0 })
+        {
+            return;
+        }
+        try
+        {
+            await CheckMovesAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (problems is not null)
+        {
+            problems.Add(new ChangesetProblem(ex.Entry, ex.Problem));
+        }
+    }
+
+    private static ChangesetProblem Collected(EntryOutcome outcome, ProblemException ex)
+    {
+        var named = ex.Entry is null || ex.RoutesOf is null ? Name(outcome, ex) : ex;
+        return new ChangesetProblem(named.Entry, named.Problem);
     }
 
     /// <summary>A problem planning one entry's routes names that entry (as <see cref="Publisher.ValidateAsync"/> does), and its type and site.</summary>

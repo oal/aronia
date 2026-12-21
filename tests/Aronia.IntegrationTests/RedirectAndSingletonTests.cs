@@ -237,6 +237,34 @@ public sealed class SingletonTests
     }
 
     [Fact]
+    public async Task A_keyed_singleton_key_that_breaks_its_field_rules_is_refused_when_created()
+    {
+        await using var host = await Routes.StartAsync();
+        JsonObject Menu(string key) => new()
+        {
+            ["type"] = "menu",
+            ["site"] = "main",
+            ["fields"] = new JsonObject { ["key"] = key, ["items"] = new JsonArray() },
+        };
+        var refused = (await host.Authoring.PostJson("entries", Menu("footerLinks"))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        var error = Assert.Single(refused["errors"]!.AsArray(), e => (string?)e!["pointer"] == "/fields/key")!;
+        Assert.Equal("fieldInvalid", (string?)error["code"]);
+        Assert.Contains("doesn't match the pattern", (string?)error["message"], StringComparison.Ordinal);
+
+        // The same through a plan, with the step named.
+        var plan = JsonNode.Parse($$"""
+            {
+              "version": 1, "namespace": "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c", "changeset": { "title": "Menu" },
+              "steps": [ { "create": "menu", "key": "footer", "site": "main", "fields": { "key": "footerLinks" } } ], "publish": false
+            }
+            """)!;
+        var planned = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        Assert.StartsWith("Step 0 (create 'footer')", (string?)planned["detail"], StringComparison.Ordinal);
+        Assert.Contains("doesn't match the pattern", (string?)planned["detail"], StringComparison.Ordinal);
+        Assert.Equal("/fields/key", (string?)planned["errors"]![0]!["pointer"]);
+    }
+
+    [Fact]
     public async Task Menus_are_singletons_per_key_and_the_key_is_set_when_created()
     {
         await using var host = await Routes.StartAsync();

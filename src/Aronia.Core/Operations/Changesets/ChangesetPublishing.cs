@@ -292,20 +292,54 @@ internal static class ChangesetPublishing
     /// (<see cref="Publisher.CheckWideningAsync"/>), checked against what is published now, not when it was recorded.
     /// </param>
     public static async ValueTask<List<EntryOutcome>> ValidateNowAsync(OperationContext ctx, ChangesetRow changeset, bool lockEntries, CancellationToken ct,
-        bool publishing = false)
+        bool publishing = false, ICollection<ChangesetProblem>? problems = null)
     {
         var plans = await LoadPlansAsync(ctx, changeset, null, lockEntries, ct).ConfigureAwait(false);
         var outcomes = Publisher.Prepare(ctx, plans, changeset.Id);
         var baseline = new FutureState(ctx);
         var state = baseline.Clone();
-        await Publisher.ValidateAsync(ctx, state, outcomes, changeset.Id, ct).ConfigureAwait(false);
+        try
+        {
+            await Publisher.ValidateAsync(ctx, state, outcomes, changeset.Id, ct, problems).ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (problems is null)
+        {
+            throw Hinted(ex, outcomes.Count, publishing);
+        }
+        if (problems is { Count: > 0 })
+        {
+            return outcomes;
+        }
         if (publishing)
         {
             await Publisher.CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
         }
         var scheduled = (await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false)).Where(s => s.Id != changeset.Id);
-        await GuardScheduledAsync(ctx, scheduled, state, baseline, ct).ConfigureAwait(false);
+        try
+        {
+            await GuardScheduledAsync(ctx, scheduled, state, baseline, ct).ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (problems is not null)
+        {
+            problems.Add(new ChangesetProblem(ex.Entry, ex.Problem));
+        }
+        catch (ProblemException ex)
+        {
+            throw Hinted(ex, outcomes.Count, publishing);
+        }
         return outcomes;
+    }
+
+    /// <summary>A publish refusal's hint points a changeset with several entries at <c>changesets.validate</c>, which lists every problem.</summary>
+    private static ProblemException Hinted(ProblemException ex, int entries, bool publishing)
+    {
+        const string sentence = "changesets.validate lists every problem.";
+        if (!publishing || entries <= 1 || ex.Problem.Hint?.Contains(sentence, StringComparison.Ordinal) == true)
+        {
+            return ex;
+        }
+        var hint = string.IsNullOrEmpty(ex.Problem.Hint) ? sentence : $"{ex.Problem.Hint} {sentence}";
+        return new ProblemException(ex.Problem with { Hint = hint }) { Entry = ex.Entry };
     }
 
     /// <summary>

@@ -417,7 +417,10 @@ export interface FoundProblem {
   locale: string | null;
 }
 
-export type Check = { state: "idle" } | { state: "running" } | { state: "done"; problems: FoundProblem[]; other: unknown };
+export type Check =
+  | { state: "idle" }
+  | { state: "running" }
+  | { state: "done"; problems: FoundProblem[]; other: unknown; elsewhere?: { changeset: string; count: number } | null };
 
 export function SaveIndicator({ state, savedAt, onRetry }: { state: SaveState; savedAt: string | null; onRetry: () => void }) {
   const { t } = useI18n();
@@ -797,10 +800,24 @@ function Editor({
     try {
       let errors: ProblemError[] = [];
       let other: unknown = null;
+      let elsewhere: { changeset: string; count: number } | null = null;
       if (target.changeset) {
         const result = await api.call("changesets.validate", { changeset: target.changeset });
-        errors = (result.problem?.errors ?? []) as ProblemError[];
-        if (!result.valid && errors.length === 0) other = new Error(result.problem?.detail ?? result.problem?.title ?? t("problems.generic"));
+        const all = result.problems ?? [];
+        const items = all.length > 0 ? all : result.problem ? [{ entry: null, problem: result.problem }] : [];
+        for (const item of items) {
+          const listed = (item.problem.errors ?? []) as ProblemError[];
+          if (item.entry === target.entry) {
+            if (listed.length > 0) errors.push(...listed);
+            else errors.push({ pointer: "", code: item.problem.reason ?? "fieldInvalid", message: item.problem.detail ?? item.problem.title });
+          } else if (item.entry === null) {
+            errors.push(...listed.filter((e) => e.entry === target.entry));
+          }
+        }
+        if (!result.valid && errors.length === 0) {
+          const count = result.problemCount ?? 0;
+          elsewhere = { changeset: target.changeset, count: count > 0 ? count : items.length };
+        }
       } else {
         try {
           await api.call("entries.publish", { entry: target.entry }, { dryRun: true });
@@ -817,8 +834,8 @@ function Editor({
         const field = error.pointer.startsWith("/fields/") ? (error.pointer.split("/")[2] ?? null) : null;
         return { error, path, field, locale };
       });
-      setCheck({ state: "done", problems, other });
-      announce(problems.length === 0 && !other ? t("problems.none") : t("problems.found", { count: problems.length }));
+      setCheck({ state: "done", problems, other, elsewhere });
+      announce(problems.length === 0 && !other && !elsewhere ? t("problems.none") : problems.length === 0 && elsewhere ? t("problems.elsewhere") : t("problems.found", { count: problems.length }));
     } catch (error) {
       setCheck({ state: "done", problems: [], other: error });
     }
@@ -1496,7 +1513,15 @@ export function ProblemsPanel({ check, model, type, onGo, onCheck }: { check: Ch
         {check.state === "idle" ? <p className="muted">{t("problems.idle")}</p> : null}
         {check.state === "running" ? <Loading label={t("problems.running")} /> : null}
         {check.state === "done" && check.other ? <ProblemNotice error={check.other} /> : null}
-        {check.state === "done" && check.problems.length === 0 && !check.other ? (
+        {check.state === "done" && check.elsewhere ? (
+          <Notice tone="warning" role="alert" testId="problems-elsewhere">
+            <p>{t("problems.elsewhere")}</p>
+            <Link to="/changesets/$id" params={{ id: check.elsewhere.changeset }} className="text-link" data-testid="problems-elsewhere-link">
+              {t("problems.openChangeset")}
+            </Link>
+          </Notice>
+        ) : null}
+        {check.state === "done" && check.problems.length === 0 && !check.other && !check.elsewhere ? (
           <p className="problems-none">
             <Icon name="check" /> {t("problems.none")}
           </p>

@@ -880,25 +880,38 @@ export function changesetDiff(id: string, options: ChangesetOptions = {}): Json 
   return { changeset: id, contentHash: "c0ffee", state: view["state"] ?? "open", review: view["review"] ?? null, total: items.length, next: null, entries: items };
 }
 
-/** changesets.validate: valid, or the problems publishing would hit. */
+/** changesets.validate: valid, or every problem publishing would hit, grouped by entry. */
 function validationOf(options: ChangesetOptions): Json {
-  if (!options.invalid) return { valid: true, problem: null, contentHash: "c0ffee" };
+  if (!options.invalid) return { valid: true, problem: null, contentHash: "c0ffee", problems: [], problemCount: 0 };
+  const springHours = {
+    type: "about:blank",
+    title: "The entry can't be published",
+    status: 422,
+    code: "validation",
+    reason: "requiredMissing",
+    detail: "Entry Spring opening hours has no slug in Norwegian.",
+    hint: "Set 'slug' on the draft, then publish again.",
+    errors: [{ pointer: "/fields/slug", code: "requiredMissing", message: "Slug is required to publish.", entry: ids.springHours, locale: "nb" }],
+  };
+  const gardenTalk = {
+    type: "about:blank",
+    title: "The entry can't be published",
+    status: 422,
+    code: "validation",
+    reason: "fieldInvalid",
+    detail: "Summary is longer than 300 characters in English.",
+    hint: "Set 'summary' within the limit on the draft, then publish again.",
+    errors: [{ pointer: "/fields/summary", code: "maxLength", message: "Summary is longer than 300 characters.", entry: ids.gardenTalk, locale: "en" }],
+  } as Json;
   return {
     valid: false,
     contentHash: "c0ffee",
-    problem: {
-      type: "about:blank",
-      title: "Not valid",
-      status: 422,
-      code: "validation",
-      reason: "invalidContent",
-      detail: "Two entries can't be published as they are.",
-      hint: "Fix the fields named below, then check again.",
-      errors: [
-        { pointer: "/fields/slug", code: "requiredMissing", message: "Slug is required to publish.", entry: ids.springHours, locale: "nb" },
-        { pointer: "/fields/summary", code: "maxLength", message: "Summary is longer than 300 characters.", entry: ids.gardenTalk, locale: "en" },
-      ],
-    },
+    problem: springHours as Json,
+    problems: [
+      { entry: ids.springHours, problem: springHours },
+      { entry: ids.gardenTalk, problem: gardenTalk },
+    ],
+    problemCount: 2,
   };
 }
 

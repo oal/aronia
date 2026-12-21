@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using Aronia.Cli.Host;
@@ -74,7 +75,7 @@ internal static class ChangesetCommands
 
         cs.Subcommands.Add(Simple(context, output, "show", "Show a changeset (changesets.get): its state, entries and structural changes.", "changesets.get"));
         cs.Subcommands.Add(Diff(context, output));
-        cs.Subcommands.Add(Simple(context, output, "validate", "Validate a changeset as publishing it would (changesets.validate), without publishing.", "changesets.validate"));
+        cs.Subcommands.Add(Validate(context, output));
         cs.Subcommands.Add(Simple(context, output, "publish", "Publish a changeset (changesets.publish): every change in one transaction. Confirmed first.", "changesets.publish", write: true));
         cs.Subcommands.Add(Simple(context, output, "abandon", "Abandon a changeset (changesets.abandon): its drafts are discarded and the entries created in it removed, for good. Confirmed first.", "changesets.abandon", write: true));
         cs.Subcommands.Add(Simple(context, output, "unschedule", "Take a scheduled changeset off the schedule (changesets.unschedule).", "changesets.unschedule", write: true));
@@ -290,6 +291,88 @@ internal static class ChangesetCommands
             return Exec.Print(output(), data, text: text);
         });
         return command;
+    }
+
+    /// <summary><c>cs validate</c>: every problem publishing the changeset would raise, one line each when it asks for text.</summary>
+    private static Command Validate(CliContext context, Func<CliOutput> output)
+    {
+        var changeset = new Argument<string?>("changeset") { Description = "The changeset (default: the current target; for an agent, its own changeset).", Arity = ArgumentArity.ZeroOrOne };
+        var command = new Command("validate", "Validate a changeset as publishing it would (changesets.validate), without publishing: lists every problem publishing would raise.");
+        command.Arguments.Add(changeset);
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var id = await ChangesetAsync(connection, parse.GetValue(changeset), ct).ConfigureAwait(false);
+            var result = await Exec.RunAsync(connection, "changesets.validate", new JsonObject { ["changeset"] = id }, new ExecOptions(), ct).ConfigureAwait(false);
+            var text = output().IsJson ? null : await ValidateTextAsync(connection, id, result.Data, ct).ConfigureAwait(false);
+            return Exec.Print(output(), result.Data, text: text);
+        });
+        return command;
+    }
+
+    /// <summary>One line per problem, with its entry's id and type; the full count when the first 100 stop short.</summary>
+    private static async ValueTask<string> ValidateTextAsync(Connection connection, string changeset, JsonNode? data, CancellationToken ct)
+    {
+        if ((bool?)data?["valid"] == true)
+        {
+            return "valid";
+        }
+        var problems = data?["problems"]?.AsArray();
+        if (problems is null && data?["problem"] is JsonObject single)
+        {
+            problems = [new JsonObject { ["entry"] = single["errors"]?.AsArray().FirstOrDefault()?["entry"]?.DeepClone(), ["problem"] = single.DeepClone() }];
+        }
+        if (problems is null || problems.Count == 0)
+        {
+            return (string?)data?["problem"]?["detail"] ?? (string?)data?["problem"]?["title"] ?? "invalid";
+        }
+        // Entry types by id, from the changeset's own view (changesets.validate names entries by id).
+        var types = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            var view = await Exec.RunAsync(connection, "changesets.get", new JsonObject { ["changeset"] = changeset }, new ExecOptions(), ct).ConfigureAwait(false);
+            foreach (var entry in view.Data?["entries"]?.AsArray() ?? [])
+            {
+                if ((string?)entry?["id"] is { } entryId && (string?)entry["type"] is { } type)
+                {
+                    types[entryId] = type;
+                }
+            }
+        }
+        catch (CliProblemException)
+        {
+            // Without the changeset's view the problems still print, by entry id.
+        }
+        var text = new StringBuilder();
+        foreach (var item in problems)
+        {
+            if (item is not JsonObject problem)
+            {
+                continue;
+            }
+            var entry = (string?)problem["entry"];
+            var message = (string?)problem["problem"]?["detail"] ?? (string?)problem["problem"]?["title"] ?? "";
+            if (text.Length > 0)
+            {
+                text.Append('\n');
+            }
+            if (entry is not null)
+            {
+                text.Append(entry);
+                if (types.TryGetValue(entry, out var type))
+                {
+                    text.Append(" (").Append(type).Append(')');
+                }
+                text.Append(": ");
+            }
+            text.Append(message);
+        }
+        var count = (int?)data?["problemCount"] ?? problems.Count;
+        if (count > problems.Count)
+        {
+            text.Append("\n").Append(count.ToString(CultureInfo.InvariantCulture)).Append(" problems in all; showing the first ")
+                .Append(problems.Count.ToString(CultureInfo.InvariantCulture)).Append('.');
+        }
+        return text.ToString();
     }
 
     private static Command Simple(CliContext context, Func<CliOutput> output, string name, string description, string operation, bool write = false)

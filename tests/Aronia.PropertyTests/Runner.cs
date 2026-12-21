@@ -484,11 +484,21 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 await ExpectAsync(HttpMethod.Post, $"entries/{entries[p.Entry]}/publish", null, model.PublishEntry(p.Entry));
                 break;
             case PublishChangeset p:
-                if (await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[p.Slot]}/publish", null, model.PublishChangeset(p.Slot)) is not null)
+            {
+                var expected = model.PublishChangeset(p.Slot);
+                var validation = await SendAsync(HttpMethod.Post, $"changesets/{changesets[p.Slot]}/validate", null, HttpStatusCode.OK);
+                var published = await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[p.Slot]}/publish", null, expected);
+                var valid = (bool)validation["valid"]!;
+                if (expected is null or not ("changesetNotOpen" or "missingPermission") && valid != (published is not null))
+                {
+                    throw new PropertyFailure($"Validation of changeset {p.Slot} says valid={valid}, while publishing answered {(published is null ? $"'{expected}'" : "OK")}.");
+                }
+                if (published is not null)
                 {
                     changesets[p.Slot] = await NewChangesetAsync();
                 }
                 break;
+            }
             case ResolveAll r:
             {
                 if (Conflicted(model, r) is not { } draft)

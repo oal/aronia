@@ -51,7 +51,7 @@ export const Scheduled: Story = { args: { id: changesets.summer }, parameters: {
 /** Published: its entries from changesets.compare (what it did to each, changed again since) and Compare on pages (M24-B2). */
 export const Published: Story = { args: { id: changesets.published }, parameters: { fakeHost: publishedCompareHost(), previewSite: true } };
 
-/** Validation finds problems: each with its field and entry. */
+/** Validation finds problems: grouped by entry, each linked to the entry, every problem with its field. */
 export const WithProblems: Story = { parameters: { fakeHost: changesetHost(changesets.newsletter, { invalid: true }) } };
 
 /** For someone who may not approve: the decision says so. */

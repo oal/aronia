@@ -465,6 +465,24 @@ public sealed class CliCommandTests
         var agent = await cli.RunAsync("users", "invite", "kim@example.com", "--link");
         Assert.Equal("personRequired", (string?)agent.Problem["reason"]);
     }
+
+    [Fact]
+    public async Task Cs_validate_prints_each_problem_with_its_entry_and_type()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var cs = (await host.ExecuteAsync(new Aronia.Operations.Changesets.CreateChangeset { Title = "Broken" })).Id;
+        var first = (await host.ExecuteAsync(new Aronia.Operations.Entries.CreateEntry { Type = "author", Changeset = cs, Fields = new JsonObject() })).Entry.Id;
+        var second = (await host.ExecuteAsync(new Aronia.Operations.Entries.CreateEntry { Type = "author", Changeset = cs, Fields = new JsonObject() })).Entry.Id;
+        var run = (await cli.RunAsync("cs", "validate", cs.ToString(), "--text")).Ok();
+        var firstId = first.ToString();
+        var secondId = second.ToString();
+        Assert.Contains($"{firstId} (author):", run.Out, StringComparison.Ordinal);
+        Assert.Contains($"{secondId} (author):", run.Out, StringComparison.Ordinal);
+        Assert.Contains("'name' is required to publish", run.Out, StringComparison.Ordinal);
+        Assert.Equal(2, run.Out.Split('\n').Count(l => l.Contains("(author):", StringComparison.Ordinal)));
+    }
 }
 
 internal static class Extensions
