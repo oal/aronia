@@ -661,12 +661,13 @@ internal static class Publisher
                 written[outcome.After.Entry.Id] = await WriteEntryAsync(ctx, outcome, existing[outcome.After.Entry.Id], changesetId, writes, movedDescendants, ct).ConfigureAwait(false);
             }
             var sites = outcomes.Select(o => o.After.Entry.SiteId).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
-            await Routing.SyncAnchorsAsync(ctx, sites, [], [], ct).ConfigureAwait(false);
+            var mounts = await Routing.SyncAnchorsAsync(ctx, sites, [], [], ct).ConfigureAwait(false);
             foreach (var outcome in outcomes.Where(o => o.After.Type.IsPage && !o.After.Type.IsTreePage))
             {
                 written[outcome.After.Entry.Id] = await WriteEntryAsync(ctx, outcome, existing[outcome.After.Entry.Id], changesetId, writes, movedDescendants, ct).ConfigureAwait(false);
             }
-            await Routing.SyncAnchorsAsync(ctx, sites, ids, released, ct).ConfigureAwait(false);
+            await Routing.KeepEarlierPathsAsync(ctx, outcomes, existing, ct).ConfigureAwait(false);
+            var prefixes = await Routing.SyncAnchorsAsync(ctx, sites, ids, released, ct).ConfigureAwait(false);
 
             // A redirect from history at a path a page now holds is superseded (pages that swapped paths leave one behind).
             await ctx.Content.DeleteHistoryRedirectsAsync([.. outcomes.SelectMany(o => o.CanonicalRoutes).Select(r => (r.SiteId, r.Locale, r.Path))], ct).ConfigureAwait(false);
@@ -674,6 +675,11 @@ internal static class Publisher
             foreach (var ((site, locale), moved) in movedIn)
             {
                 await ctx.Content.DeleteSupersededRedirectsAsync(site, locale, moved, ct).ConfigureAwait(false);
+            }
+            // And for the pages below the mounts and reference prefixes that moved.
+            foreach (var anchor in mounts.Concat(prefixes))
+            {
+                await ctx.Content.DeleteSupersededRedirectsBelowAsync(anchor, ct).ConfigureAwait(false);
             }
 
             // Effective visibility down the tree: the placed subtrees of pages whose effective visibility changed (their

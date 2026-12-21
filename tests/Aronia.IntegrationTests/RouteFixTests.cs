@@ -183,6 +183,7 @@ public sealed class RouteFixTests
         await using var host = await Routes.StartAsync();
         var bikes = await CategoryAsync(host, "bikes");
         var product = await Entries.CreateAndPublishAsync(host, Product("roadster", bikes));
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
         (await SetAsync(host, bikes, new JsonObject { ["slug"] = "cycles" })).Expect(HttpStatusCode.OK);
         await Routes.PublishAsync(host, bikes);
         Assert.Equal(("/products/cycles/roadster", 301), await Routes.RedirectAsync(host, "/products/bikes/roadster"));
