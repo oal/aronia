@@ -53,7 +53,7 @@ internal static class ForwardedHeadersSetup
     public static void Add(IServiceCollection services, IConfiguration configuration)
     {
         services.AddOptions<ForwardedHeadersSettings>()
-            .Bind(configuration.GetSection(ForwardedHeadersSettings.Section))
+            .BindResumable(ForwardedHeadersSettings.Section, static (configuration, options) => configuration.Bind(options))
             .ValidateOnStart();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<ForwardedHeadersSettings>, ForwardedHeadersSettingsValidator>());
         var settings = new ForwardedHeadersSettings();

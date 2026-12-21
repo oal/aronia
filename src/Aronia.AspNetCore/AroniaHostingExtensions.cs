@@ -48,7 +48,7 @@ public static class AroniaHostingExtensions
         var services = builder.Services;
         var environment = builder.Environment;
         services.AddOptions<AroniaHostOptions>()
-            .Bind(builder.Configuration.GetSection(AroniaHostOptions.Section))
+            .BindResumable(AroniaHostOptions.Section, static (configuration, options) => configuration.Bind(options))
             .PostConfigure(options => options.EnvironmentKind = ResolveKind(options.Environment, environment))
             .ValidateOnStart();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<AroniaHostOptions>, AroniaHostOptionsValidator>());
@@ -202,7 +202,7 @@ public static class AroniaHostingExtensions
         services.TryAddSingleton<IPreviewAdminOrigin, ConfiguredPreviewAdminOrigin>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<MatcherPolicy, HostNamesPolicy>());
         services.AddOptions<Aronia.RateLimits.RateLimitOptions>()
-            .Bind(builder.Configuration.GetSection("Aronia:RateLimits"))
+            .BindResumable("Aronia:RateLimits", static (configuration, options) => configuration.Bind(options))
             .ValidateOnStart();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<Aronia.RateLimits.RateLimitOptions>, RateLimitOptionsValidator>());
         services.TryAddSingleton(sp => new Aronia.RateLimits.RateLimiter(sp.GetRequiredService<IOptions<Aronia.RateLimits.RateLimitOptions>>().Value, sp.GetRequiredService<TimeProvider>(),

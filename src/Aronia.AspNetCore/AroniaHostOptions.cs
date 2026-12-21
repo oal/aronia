@@ -179,7 +179,7 @@ internal sealed class AroniaHostSettings(IServiceProvider services)
                     configure.Configure(options);
                 }
             }
-            catch (InvalidOperationException ex) when (ex.Message.Contains("Failed to convert configuration value", StringComparison.Ordinal))
+            catch (InvalidOperationException ex) when (ConfigurationBinding.IsConversion(ex))
             {
                 // The full options validation reports the binding failure; the validators that read this view still
                 // need the environment and roles to report their own failures in the same list.

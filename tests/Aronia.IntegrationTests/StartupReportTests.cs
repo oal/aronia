@@ -72,6 +72,42 @@ public sealed class StartupReportTests
     }
 
     [Fact]
+    public async Task A_same_type_mistake_after_an_unparsable_rate_limit_key_is_reported_too()
+    {
+        var refused = await Assert.ThrowsAsync<AroniaStartupException>(() => AroniaTestHost.StartAsync<Aronia.TestModel.TestModel>(
+            cms => cms.AddSite<MainSite>().AddMcp(),
+            configuration: new Dictionary<string, string?>
+            {
+                ["Aronia:Environment"] = "production",
+                ["Aronia:Authoring:DevelopmentToken"] = null,
+                ["Aronia:Identity:Issuer"] = "https://cms.example.com",
+                ["Aronia:RateLimits:Window"] = "abc",
+                ["Aronia:RateLimits:ExemptNetworks:0"] = "10.0.0.0/33",
+            }));
+        Assert.Contains("Failed to convert configuration value 'abc' at 'Aronia:RateLimits:Window'", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Aronia:RateLimits:ExemptNetworks has '10.0.0.0/33'", refused.Message, StringComparison.Ordinal);
+        Assert.Null(refused.InnerException);
+    }
+
+    [Fact]
+    public async Task A_same_type_mistake_after_an_unparsable_nested_key_is_reported_too()
+    {
+        var refused = await Assert.ThrowsAsync<AroniaStartupException>(() => AroniaTestHost.StartAsync<Aronia.TestModel.TestModel>(
+            cms => cms.AddSite<MainSite>().AddMcp(),
+            configuration: new Dictionary<string, string?>
+            {
+                ["Aronia:Environment"] = "production",
+                ["Aronia:Authoring:DevelopmentToken"] = null,
+                ["Aronia:Identity:Issuer"] = "https://cms.example.com",
+                ["Aronia:Worker:RunInterval"] = "bad",
+                ["Aronia:Plans:ChunkSize"] = "0",
+            }));
+        Assert.Contains("Failed to convert configuration value 'bad' at 'Aronia:Worker:RunInterval'", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Aronia:Plans:DryRunStepLimit and Aronia:Plans:ChunkSize must be at least 1.", refused.Message, StringComparison.Ordinal);
+        Assert.Null(refused.InnerException);
+    }
+
+    [Fact]
     public void Configuration_added_after_AddAronia_is_seen_by_the_identity_check()
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });

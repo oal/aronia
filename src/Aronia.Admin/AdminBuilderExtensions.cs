@@ -99,7 +99,9 @@ public static class AdminBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.AddIdentity();
-        var options = builder.Services.AddOptions<AroniaAdminOptions>().BindConfiguration(AroniaAdminOptions.Section).ValidateOnStart();
+        var options = builder.Services.AddOptions<AroniaAdminOptions>()
+            .BindResumable(AroniaAdminOptions.Section, static (configuration, options) => configuration.Bind(options))
+            .ValidateOnStart();
         builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<AroniaAdminOptions>, AroniaAdminOptionsValidator>());
         if (configure is not null)
         {

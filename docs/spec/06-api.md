@@ -712,7 +712,7 @@ authenticated, for MCP too):
   loopback request that still carries `X-Forwarded-For` or `Forwarded` (a proxy's, which no forwarded headers
   middleware applied: it removes what it applies) is never exempt, and outside development the host logs a warning the
   first time it sees a request with an unapplied forwarding header, on any endpoint and whether or not limits are
-  enabled. The template's and the sample's `Program.cs` show both ways for a site's own server-side rendering.
+  enabled. The sample's `Program.cs` shows both ways for a site's own server-side rendering.
 - **Search** (M10-B): a vector search (`mode=semantic|hybrid`, through REST, batch or GraphQL) that needs a query
   embedding the replica hasn't cached also counts against the `search` policy (300 per actor, 30 per network) with the
   keys its API counted it against; past it, the search ranks by full text (below). Only provider calls are counted.

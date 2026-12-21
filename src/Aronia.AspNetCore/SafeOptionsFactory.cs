@@ -4,10 +4,10 @@ using Microsoft.Extensions.Options;
 namespace Aronia.AspNetCore;
 
 /// <summary>
-/// Turns a configuration-binding failure (an unparsable value such as a <c>TimeSpan</c> or an integer) into an
-/// <see cref="OptionsValidationException"/>, so the startup validator collects it with every other options failure.
-/// After a binding failure the remaining configure steps and the options' validators still run, so other mistakes in
-/// the same options type are reported too.
+/// Creates options and collects their failures: an unparsable configuration value (turned into an
+/// <see cref="OptionsValidationException"/> by <see cref="ResumableConfigurationOptions{TOptions}"/>) is reported with
+/// every other configuration-binding and options-validation failure, and the options' validators still run on the
+/// remaining, fully-bound values.
 /// </summary>
 internal sealed class SafeOptionsFactory<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] TOptions>(
     IEnumerable<IConfigureOptions<TOptions>> setups,
@@ -18,51 +18,54 @@ internal sealed class SafeOptionsFactory<[DynamicallyAccessedMembers(Dynamically
     private readonly IConfigureOptions<TOptions>[] _setups = [.. setups];
     private readonly IPostConfigureOptions<TOptions>[] _postConfigures = [.. postConfigures];
     private readonly IValidateOptions<TOptions>[] _validations = [.. validations];
-    private readonly OptionsFactory<TOptions> _inner = new(setups, postConfigures, validations);
 
     public TOptions Create(string name)
     {
-        try
+        var options = Activator.CreateInstance<TOptions>()!;
+        var failures = new List<string>();
+        foreach (var setup in _setups)
         {
-            return _inner.Create(name);
+            try
+            {
+                if (setup is IConfiguresOptionsWithFailures<TOptions> withFailures)
+                {
+                    withFailures.Configure(name, options, failures);
+                }
+                else if (setup is IConfigureNamedOptions<TOptions> named)
+                {
+                    named.Configure(name, options);
+                }
+                else if (name == Options.DefaultName)
+                {
+                    setup.Configure(options);
+                }
+            }
+            catch (InvalidOperationException ex) when (ConfigurationBinding.IsConversion(ex))
+            {
+                failures.Add(ex.Message);
+            }
         }
-        catch (InvalidOperationException ex) when (IsConversion(ex))
+        foreach (var post in _postConfigures)
         {
-            var failures = new List<string> { ex.Message };
-            var options = Activator.CreateInstance<TOptions>()!;
-            foreach (var setup in _setups)
+            post.PostConfigure(name, options);
+        }
+        var validationFailed = false;
+        foreach (var validate in _validations)
+        {
+            var result = validate.Validate(name, options);
+            if (result is { Failed: true })
             {
-                try
-                {
-                    if (setup is IConfigureNamedOptions<TOptions> named)
-                    {
-                        named.Configure(name, options);
-                    }
-                    else if (name == Options.DefaultName)
-                    {
-                        setup.Configure(options);
-                    }
-                }
-                catch (InvalidOperationException inner) when (IsConversion(inner))
-                {
-                    // Already in the list (the same binding setup that failed above); keep going.
-                }
-            }
-            foreach (var post in _postConfigures)
-            {
-                post.PostConfigure(name, options);
-            }
-            foreach (var validate in _validations)
-            {
-                if (validate.Validate(name, options) is { Failed: true, Failures: { } more })
+                validationFailed = true;
+                if (result.Failures is { } more)
                 {
                     failures.AddRange(more);
                 }
             }
+        }
+        if (validationFailed || failures.Count > 0)
+        {
             throw new OptionsValidationException(name, typeof(TOptions), failures);
         }
+        return options;
     }
-
-    private static bool IsConversion(InvalidOperationException ex) =>
-        ex.Message.Contains("Failed to convert configuration value", StringComparison.Ordinal);
 }

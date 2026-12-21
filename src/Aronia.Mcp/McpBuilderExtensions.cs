@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using ModelContextProtocol.Protocol;
@@ -52,7 +53,8 @@ public static class McpBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         var services = builder.Services;
         builder.AddIdentity();
-        services.AddOptions<AroniaMcpOptions>().BindConfiguration(AroniaMcpOptions.Section);
+        services.AddOptions<AroniaMcpOptions>()
+            .BindResumable(AroniaMcpOptions.Section, static (configuration, options) => configuration.Bind(options));
         services.AddHttpContextAccessor();
         services.TryAddSingleton<McpToolset>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaEndpoints, McpEndpoints>());
