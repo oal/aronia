@@ -389,4 +389,194 @@ public sealed class SchemaRenameTests
         Assert.Equal("published", (string?)fields["sections"]![0]!["fields"]!["status"]);
         Assert.Equal("Why?", (string?)fields["sections"]![1]!["fields"]!["items"]![0]!["fields"]!["prompt"]);
     }
+
+    /// <summary>
+    /// Where the plain-object tests put a <c>LinkItem</c>: a list of the page's own (<c>landingPage.links</c>), an object inside
+    /// an object (<c>seo.link</c>), a component's object (<c>hero.link</c>), also in rich text, and a list inside a list
+    /// (<c>links[].more</c>, of <c>LinkNote</c>). Each has a status and a label.
+    /// </summary>
+    private static void ObjectModel(JsonObject m, bool renamedMember)
+    {
+        if (renamedMember)
+        {
+            Newer(m);
+        }
+        else
+        {
+            Older(m);
+        }
+        // The page's computed values are C# over the compiled LinkItem, which requires the label a test renames.
+        SchemaPlanTests.Type(m, "landingPage").Remove("computed");
+        static JsonNode Holder(string key, string kind, string obj) => JsonNode.Parse($$"""
+            { "key": "{{key}}", "kind": "{{kind}}", "format": null, "required": false, "nullable": {{(kind == "object" ? "true" : "false")}}, "localized": false, "default": null, "constraints": {}, "builtIn": false, "object": "{{obj}}" }
+            """)!;
+        var objects = m["objects"]!.AsArray();
+        var status = EditedModel.Field(m, "landingPage", "status");
+        var label = Object(m, "LinkItem")["fields"]!.AsArray().Single(f => (string?)f!["key"] == "label")!;
+        objects.Add(new JsonObject { ["name"] = "LinkNote", ["fields"] = new JsonArray(label.DeepClone(), status.DeepClone()) });
+        Object(m, "LinkItem")["fields"]!.AsArray().Add(status.DeepClone());
+        Object(m, "LinkItem")["fields"]!.AsArray().Add(Holder("more", "objects", "LinkNote"));
+        Object(m, "SeoMeta")["fields"]!.AsArray().Add(Holder("link", "object", "LinkItem"));
+        SchemaPlanTests.Type(m, "hero")["fields"]!.AsArray().Add(Holder("link", "object", "LinkItem"));
+    }
+
+    private static JsonObject Object(JsonObject m, string name) => (JsonObject)m["objects"]!.AsArray().Single(o => (string?)o!["name"] == name)!;
+
+    private static JsonObject ObjectField(JsonObject m, string name, string key) => (JsonObject)Object(m, name)["fields"]!.AsArray().Single(f => (string?)f!["key"] == key)!;
+
+    private static void RenameObjectField(JsonObject m, string name, string from, string to)
+    {
+        var field = ObjectField(m, name, from);
+        field["key"] = to;
+        field["renamedFrom"] = new JsonArray(from);
+    }
+
+    private static JsonObject LinkValue(string label) => new()
+    {
+        ["label"] = label,
+        ["status"] = "live",
+        ["more"] = new JsonArray(new JsonObject { ["fields"] = new JsonObject { ["label"] = label + " more", ["status"] = "live" } }),
+    };
+
+    /// <summary>A page and an article that hold links wherever <see cref="ObjectModel"/> puts them, published, drafted, and drafted in a changeset.</summary>
+    private static async Task<(string Page, string Article, string Changeset)> LinksAsync(AroniaTestHost host)
+    {
+        var (author, docs) = await Entries.DocsRootAsync(host);
+        static JsonObject Hero(string label) => new() { ["headline"] = "Ride", ["link"] = LinkValue(label) };
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("links", "Links", "main", null, new JsonObject
+        {
+            ["links"] = new JsonArray(new JsonObject { ["key"] = "l", ["fields"] = LinkValue("In a list") }),
+            ["content"] = new JsonObject
+            {
+                ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+                ["content"] = new JsonArray(new JsonObject { ["type"] = "component", ["attrs"] = new JsonObject { ["componentType"] = "hero", ["key"] = "r", ["fields"] = Hero("In rich text") } }),
+            },
+        }));
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("guide", "Guide", author, docs, extra: new JsonObject
+        {
+            ["seo"] = new JsonObject { ["title"] = "Guide", ["link"] = LinkValue("In an object") },
+            ["sections"] = new JsonArray(new JsonObject { ["type"] = "hero", ["key"] = "h", ["fields"] = Hero("In a component") }),
+        }));
+        var changeset = await Cs.CreateAsync(host);
+        foreach (var layer in new[] { null, changeset })
+        {
+            (await Cs.PatchAsync(host, page, layer, new JsonObject { ["heading"] = "Drafted" })).Expect(HttpStatusCode.OK);
+            (await Cs.PatchAsync(host, article, layer, new JsonObject { ["heading"] = "Drafted" }, "en")).Expect(HttpStatusCode.OK);
+        }
+        return (page, article, changeset);
+    }
+
+    private static async Task AssertDocumentsAsync(AroniaTestHost host, string[] entries, string[] gone, string[] held)
+    {
+        foreach (var entry in entries)
+        {
+            foreach (var table in new[] { "published_documents", "draft_documents" })
+            {
+                foreach (var old in gone)
+                {
+                    Assert.True(await HoldingAsync(host, entry, table, old) == 0, $"{table} still holds '{old}'");
+                }
+                foreach (var now in held)
+                {
+                    Assert.True(await HoldingAsync(host, entry, table, now) > 0, $"{table} doesn't hold '{now}'");
+                }
+            }
+        }
+    }
+
+    private static async Task<IReadOnlyList<JsonObject>> ServedLinksAsync(AroniaTestHost host, string page, string article)
+    {
+        var ofPage = (await host.Query.GetJson($"entries/{page}?site=main")).Expect(HttpStatusCode.OK).Json["fields"]!;
+        var ofArticle = (await host.Query.GetJson($"entries/{article}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json["fields"]!;
+        JsonObject[] links =
+        [
+            ofPage["links"]![0]!["fields"]!.AsObject(), ofPage["content"]!["content"]![0]!["attrs"]!["fields"]!["link"]!.AsObject(),
+            ofArticle["seo"]!["link"]!.AsObject(), ofArticle["sections"]![0]!["fields"]!["link"]!.AsObject(),
+        ];
+        return [.. links, .. links.Select(l => l["more"]![0]!["fields"]!.AsObject())];
+    }
+
+    /// <summary>
+    /// A plain object's renamed fields, wherever the object is stored: documents hold the new keys, as in a database that never had
+    /// the old ones, and the old key is served as an alias until <c>[RenamedFrom]</c> goes (#210).
+    /// </summary>
+    [Fact]
+    public async Task Documents_hold_the_renamed_fields_of_plain_objects()
+    {
+        EditedModel.Use(m => ObjectModel(m, renamedMember: false));
+        await using var older = await EditedModel.StartAsync();
+        var (page, article, changeset) = await LinksAsync(older);
+
+        void Renamed(JsonObject m)
+        {
+            ObjectModel(m, renamedMember: false);
+            RenameObjectField(m, "LinkItem", "label", "caption");
+            RenameObjectField(m, "LinkNote", "label", "words");
+        }
+        EditedModel.Use(Renamed);
+        await using var host = await older.RestartAsync();
+
+        await AssertDocumentsAsync(host, [page, article], ["label"], ["caption", "words"]);
+        await AssertPurgedAsync(host, $"e:{page}", $"e:{article}");
+        var served = await ServedLinksAsync(host, page, article);
+        Assert.Equal(["In a list", "In rich text", "In an object", "In a component"], served.Take(4).Select(l => (string?)l["caption"]));
+        Assert.All(served.Take(4), l => Assert.Equal((string?)l["caption"], (string?)l["label"]));
+        Assert.All(served.Skip(4), l => Assert.Equal((string?)l["words"], (string?)l["label"]));
+
+        // Without [RenamedFrom] the alias goes, and drafts hold the current keys too.
+        EditedModel.Use(m =>
+        {
+            Renamed(m);
+            ObjectField(m, "LinkItem", "caption").Remove("renamedFrom");
+            ObjectField(m, "LinkNote", "words").Remove("renamedFrom");
+        });
+        await using var contracted = await host.RestartAsync();
+
+        await AssertDocumentsAsync(contracted, [page, article], ["label"], ["caption", "words"]);
+        Assert.Equal(0, await HoldingAsync(contracted, page, "drafts", "label") + await HoldingAsync(contracted, article, "drafts", "label"));
+        served = await ServedLinksAsync(contracted, page, article);
+        Assert.All(served, l => Assert.False(l.ContainsKey("label")));
+        Assert.Equal(["In a list", "In rich text", "In an object", "In a component"], served.Take(4).Select(l => (string?)l["caption"]));
+
+        // The changeset drafted under the old keys publishes under the current ones.
+        (await contracted.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        served = await ServedLinksAsync(contracted, page, article);
+        Assert.Equal(["In a list more", "In rich text more", "In an object more", "In a component more"], served.Skip(4).Select(l => (string?)l["words"]));
+    }
+
+    /// <summary>An enum member renamed, used inside plain objects: documents hold the new member (#210).</summary>
+    [Fact]
+    public async Task Documents_hold_the_renamed_members_in_plain_objects()
+    {
+        // Only the objects use the enum, so nothing else has the documents projected again.
+        static void OwnFields(JsonObject m)
+        {
+            foreach (var type in m["types"]!.AsArray())
+            {
+                var fields = type!["fields"]!.AsArray();
+                foreach (var field in fields.Where(f => (string?)f!["enum"] is not null || (string?)f["item"]?["enum"] is not null).ToList())
+                {
+                    fields.Remove(field);
+                }
+            }
+        }
+        EditedModel.Use(m =>
+        {
+            ObjectModel(m, renamedMember: false);
+            OwnFields(m);
+        });
+        await using var older = await EditedModel.StartAsync();
+        var (page, article, _) = await LinksAsync(older);
+
+        EditedModel.Use(m =>
+        {
+            ObjectModel(m, renamedMember: true);
+            OwnFields(m);
+        });
+        await using var host = await older.RestartAsync();
+
+        await AssertDocumentsAsync(host, [page, article], ["live"], ["published"]);
+        await AssertPurgedAsync(host, $"e:{page}", $"e:{article}");
+        Assert.All(await ServedLinksAsync(host, page, article), l => Assert.Equal("published", (string?)l["status"]));
+    }
 }

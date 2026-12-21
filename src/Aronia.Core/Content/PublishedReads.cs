@@ -13,7 +13,7 @@ public static class PublishedReads
     /// <summary>
     /// A renamed field's earlier keys, served beside it as deprecated aliases while <c>[RenamedFrom]</c> stays, so a
     /// front end generated from the previous manifest keeps working (ADR 0021). Fields of plain objects and embedded
-    /// components get theirs too, as codegen declares them.
+    /// components (in rich text too) get theirs, as codegen declares them.
     /// </summary>
     public static void AddAliases(ContentTypeSchema type, JsonObject fields) => AddAliases(type.Schema, type, fields, 0);
 
@@ -128,12 +128,18 @@ public static class PublishedReads
                     AddComponent(schema, component, depth);
                 }
                 break;
+            case FieldKind.RichText when value is JsonObject doc:
+                foreach (var (attrs, _, _) in ValueWalker.RichTextComponents(doc, ""))
+                {
+                    AddComponent(schema, attrs, depth);
+                }
+                break;
         }
     }
 
     private static void AddComponent(ContentSchema? schema, JsonObject component, int depth)
     {
-        if ((string?)component["type"] is { } key && schema?.FindType(key) is { } type && component["fields"] is JsonObject fields)
+        if ((string?)(component["componentType"] ?? component["type"]) is { } key && schema?.FindType(key) is { } type && component["fields"] is JsonObject fields)
         {
             AddAliases(schema, type, fields, depth + 1);
         }
