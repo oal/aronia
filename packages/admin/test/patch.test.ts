@@ -387,6 +387,9 @@ describe("references compared by identity", () => {
     expect(identityOf({ key: "e1", type: "hero", fields: { headline: "X" } })).toEqual(identityOf({ key: "e1", type: "hero", sys: { ref: null }, fields: { headline: "X" } }));
     expect(identityOf({ key: "e1", type: "hero", sys: { ref: null }, fields: { headline: "X" } })).not.toEqual(identityOf({ key: "e1", type: "hero", sys: { ref: null }, fields: { headline: "Y" } }));
     expect(identityOf({ kind: "internal", ref: stub("A"), anchor: null, query: null, url: "/a" })).toEqual(identityOf({ kind: "internal", ref: { id: stub("A").id }, anchor: null, query: null, url: "/b" }));
+    expect(identityOf({ type: "link", attrs: { kind: "internal", ref: stub("A"), anchor: "x", url: "/a#x" } })).toEqual(
+      identityOf({ type: "link", attrs: { kind: "internal", ref: { id: stub("A").id }, anchor: "x", url: "/b#x" } }),
+    );
   });
 
   it("keeps a reference chosen while the referenced entry was published, and a removal of a shared component whose entry changed", () => {

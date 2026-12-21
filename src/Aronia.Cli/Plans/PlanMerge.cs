@@ -576,8 +576,10 @@ internal static class PlanMerge
         {
             case JsonObject o when (string?)o["type"] == "link" && o["attrs"] is JsonObject attrs && (string?)attrs["kind"] == "internal":
             {
+                // A box's url is the server's resolved address; the parsed document has none, and it isn't content.
                 var reference = attrs["ref"] is JsonObject r ? (string?)r["id"] : (string?)attrs["ref"];
-                var copy = new JsonObject(attrs.Select(p => KeyValuePair.Create(p.Key, p.Key == "ref" ? JsonValue.Create(reference?.ToLowerInvariant()) : p.Value?.DeepClone())));
+                var copy = new JsonObject(attrs.Where(p => p.Key != "url")
+                    .Select(p => KeyValuePair.Create(p.Key, p.Key == "ref" ? JsonValue.Create(reference?.ToLowerInvariant()) : p.Value?.DeepClone())));
                 return new JsonObject(o.Select(p => KeyValuePair.Create(p.Key, p.Key == "attrs" ? copy : p.Value?.DeepClone())));
             }
             case JsonObject o:

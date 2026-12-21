@@ -73,17 +73,56 @@ export const INTERNAL_LINK_SCHEME = "aronia:";
 /**
  * What starts an internal link that names its entry by a plan's key: `[routes](aronia:$routes)`. Only a conversion given
  * the keys (`fromMarkdown`'s `keys`, a plan's apply on the server) resolves one; anything else keeps its text and reports
- * `keyLink`. A `#` after the key (an anchor) isn't taken yet.
+ * `keyLink`. An anchor may follow the key (`aronia:$routes#intro`); a query belongs to the `aronia:<id>` form.
  */
 export const KEY_LINK_PREFIX = "aronia:$";
 
-/** The key of a key link (`aronia:$routes` is `routes`; `aronia:$` is an empty key, which no key resolves), or null when `href` isn't one. */
+/** The key of a key link (`aronia:$routes` or `aronia:$routes#intro` is `routes`; `aronia:$` is an empty key, which no key resolves), or null when `href` isn't one. */
 export function keyOfLink(href: string): string | null {
-  return href.slice(0, KEY_LINK_PREFIX.length).toLowerCase() === KEY_LINK_PREFIX ? href.slice(KEY_LINK_PREFIX.length) : null;
+  if (href.slice(0, KEY_LINK_PREFIX.length).toLowerCase() !== KEY_LINK_PREFIX) return null;
+  const rest = href.slice(KEY_LINK_PREFIX.length);
+  const hash = rest.indexOf("#");
+  return hash < 0 ? rest : rest.slice(0, hash);
+}
+
+const INVALID_LINK_PART = Symbol("invalidLinkPart");
+
+function normalizeLinkPart(raw: string | undefined, prefix: string): string | null | typeof INVALID_LINK_PART {
+  if (raw === undefined) return null;
+  let start = 0;
+  while (start < raw.length && raw[start] === prefix) start++;
+  const text = raw.slice(start);
+  if (text.includes("#") || text.includes("\0")) return INVALID_LINK_PART;
+  return text.length === 0 ? null : text;
+}
+
+/** `aronia:<id>?<query>#<anchor>`: the id (lowercase), the query and the anchor, or null when it isn't one. */
+function parseInternalId(href: string): { id: string; query: string | null; anchor: string | null } | null {
+  if (href.slice(0, INTERNAL_LINK_SCHEME.length).toLowerCase() !== INTERNAL_LINK_SCHEME) return null;
+  const rest = href.slice(INTERNAL_LINK_SCHEME.length);
+  const hash = rest.indexOf("#");
+  const beforeHash = hash < 0 ? rest : rest.slice(0, hash);
+  const anchor = normalizeLinkPart(hash < 0 ? undefined : rest.slice(hash + 1), "#");
+  if (anchor === INVALID_LINK_PART) return null;
+  const question = beforeHash.indexOf("?");
+  const base = question < 0 ? beforeHash : beforeHash.slice(0, question);
+  const query = normalizeLinkPart(question < 0 ? undefined : beforeHash.slice(question + 1), "?");
+  if (query === INVALID_LINK_PART || !UUID.test(base)) return null;
+  return { id: base.toLowerCase(), query, anchor };
+}
+
+/** `aronia:$<key>#<anchor>`: the key and the anchor, or null when the href isn't a usable key link. */
+function parseKeyLink(href: string): { key: string; anchor: string | null } | null {
+  const key = keyOfLink(href);
+  if (key === null) return null;
+  const hash = href.indexOf("#", KEY_LINK_PREFIX.length);
+  const anchor = normalizeLinkPart(hash < 0 ? undefined : href.slice(hash + 1), "#");
+  if (anchor === INVALID_LINK_PART) return null;
+  return { key, anchor };
 }
 
 /**
- * Whether a key can be a key link: no whitespace or control characters, and none of `#` (an anchor, later), `<`, `>`,
+ * Whether a key can be a key link: no whitespace or control characters, and none of `#` (it starts an anchor), `<`, `>`,
  * `\`, brackets, parentheses, backticks or `|` (a table cell's end), so it is written bare and reads back as itself, in a table too.
  */
 export function isLinkableKey(key: string): boolean {
@@ -1064,16 +1103,28 @@ class InlineParser {
   }
 
   private linkMark(href: string, title: string): LinkMark | null {
-    if (href.toLowerCase().startsWith(INTERNAL_LINK_SCHEME) && UUID.test(href.slice(INTERNAL_LINK_SCHEME.length))) {
-      const attrs = { kind: "internal", ref: { id: href.slice(INTERNAL_LINK_SCHEME.length).toLowerCase() }, ...(title.length > 0 ? { title } : {}) };
+    const internal = parseInternalId(href);
+    if (internal !== null) {
+      const attrs = {
+        kind: "internal",
+        ref: { id: internal.id },
+        ...(internal.query !== null ? { query: internal.query } : {}),
+        ...(internal.anchor !== null ? { anchor: internal.anchor } : {}),
+        ...(title.length > 0 ? { title } : {}),
+      };
       return { type: "link", attrs } as unknown as LinkMark;
     }
-    const key = keyOfLink(href);
-    if (key !== null) {
+    if (keyOfLink(href) !== null) {
       // A key link: the entry the plan's key names, or kept as text (keyLink) where nothing resolves it.
-      const id = this.parser.resolve(key);
-      if (id === undefined) return null;
-      const attrs = { kind: "internal", ref: { id: id.toLowerCase() }, ...(title.length > 0 ? { title } : {}) };
+      const link = parseKeyLink(href);
+      const id = link === null ? undefined : this.parser.resolve(link.key);
+      if (link === null || id === undefined) return null;
+      const attrs = {
+        kind: "internal",
+        ref: { id: id.toLowerCase() },
+        ...(link.anchor !== null ? { anchor: link.anchor } : {}),
+        ...(title.length > 0 ? { title } : {}),
+      };
       return { type: "link", attrs } as unknown as LinkMark;
     }
     if (!isSafeHref(href)) return null;
@@ -1468,11 +1519,17 @@ function expressible(node: TextNode, options: ToMarkdownOptions<ComponentLike>):
 
 function linkTarget(mark: LinkMark, options: ToMarkdownOptions<ComponentLike>): string | null {
   if (mark.attrs.kind === "internal") {
+    const query = typeof mark.attrs.query === "string" && mark.attrs.query.length > 0 ? mark.attrs.query : null;
+    const anchor = typeof mark.attrs.anchor === "string" && mark.attrs.anchor.length > 0 ? mark.attrs.anchor : null;
     if (options.internalLinks === "ref") {
-      const key = options.keyOf?.(mark.attrs.ref.id);
-      return key !== undefined && isLinkableKey(key) ? KEY_LINK_PREFIX + key : INTERNAL_LINK_SCHEME + mark.attrs.ref.id;
+      // A query has no key-link form (a plan key may hold '?'), so it stays an id link.
+      if (query === null) {
+        const key = options.keyOf?.(mark.attrs.ref.id);
+        if (key !== undefined && isLinkableKey(key)) return KEY_LINK_PREFIX + key + (anchor !== null ? `#${anchor}` : "");
+      }
+      return INTERNAL_LINK_SCHEME + mark.attrs.ref.id + (query !== null ? `?${query}` : "") + (anchor !== null ? `#${anchor}` : "");
     }
-    const url = mark.attrs.ref.sys?.url ?? null;
+    const url = mark.attrs.url !== undefined ? mark.attrs.url : (mark.attrs.ref.sys?.url ?? null);
     return url !== null && isSafeHref(url) ? url : null;
   }
   return isSafeHref(mark.attrs.href) ? mark.attrs.href : null;

@@ -234,7 +234,7 @@ public static class ReferenceExpander
                     yield return (Id(link["ref"]!), whole);
                     break;
                 case FieldKind.RichText when site.Value is JsonObject doc && plain?.Invoke(doc) != true:
-                    foreach (var node in ValueWalker.RichTextLinkRefs(doc))
+                    foreach (var (_, node) in ValueWalker.RichTextLinkMarks(doc))
                     {
                         if (IsStored(node))
                         {
@@ -315,18 +315,19 @@ public static class ReferenceExpander
                             ["ref"] = Stub(linked, false, link["ref"]),
                             ["anchor"] = link["anchor"]?.DeepClone(),
                             ["query"] = link["query"]?.DeepClone(),
-                            ["url"] = linked.Url is { } url ? url + ((string?)link["query"] is { } q ? "?" + q : "") + ((string?)link["anchor"] is { } a ? "#" + a : "") : null,
+                            ["url"] = LinkUrl(linked, (string?)link["query"], (string?)link["anchor"]),
                             ["locale"] = linked.Url is null ? null : linked.UrlLocale,
                         };
                         changed = true;
                     }
                     break;
                 case FieldKind.RichText when site.Value is JsonObject doc && options.PlainRichText?.Invoke(doc) != true:
-                    foreach (var node in ValueWalker.RichTextLinkRefs(doc))
+                    foreach (var (attrs, node) in ValueWalker.RichTextLinkMarks(doc))
                     {
                         if (IsStored(node) && known.TryGetValue(Id(node), out var richTarget))
                         {
                             node["sys"] = StubSys(richTarget);
+                            attrs["url"] = LinkUrl(richTarget, (string?)attrs["query"], (string?)attrs["anchor"]);
                             changed = true;
                         }
                     }
@@ -413,9 +414,10 @@ public static class ReferenceExpander
                     link.Remove("locale");
                     break;
                 case FieldKind.RichText when site.Value is JsonObject doc:
-                    foreach (var target in ValueWalker.RichTextLinkRefs(doc))
+                    foreach (var (attrs, target) in ValueWalker.RichTextLinkMarks(doc))
                     {
                         ToId(target);
+                        attrs.Remove("url");
                     }
                     foreach (var (attrs, _, _) in ValueWalker.RichTextComponents(doc, ""))
                     {
@@ -459,6 +461,10 @@ public static class ReferenceExpander
 
 
     private static bool NeedsExpansion(JsonObject item) => !item.ContainsKey("sys");
+
+    /// <summary>A link's address: the target's URL with its query and anchor, or null when the target has none.</summary>
+    private static string? LinkUrl(ReferencedEntry target, string? query, string? anchor) =>
+        target.Url is { } url ? url + (query is { } q ? "?" + q : "") + (anchor is { } a ? "#" + a : "") : null;
 
     /// <summary>An embedded component with <c>sys.ref: null</c>, or a shared one resolved to its entry's fields.</summary>
     private static JsonObject? ExpandComponent(ContentSchema schema, JsonObject item, Dictionary<Guid, ReferencedEntry> known, ExpandOptions options)
