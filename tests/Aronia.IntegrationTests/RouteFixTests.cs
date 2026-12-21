@@ -193,8 +193,9 @@ public sealed class RouteFixTests
         await Routes.PublishAsync(host, product);
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.routes WHERE kind = 'anchor' AND anchor_entry_id = $1::uuid", bikes));
 
-        // Its oldest URL still leads to the product: to the prefix's last path, which redirects on.
-        Assert.Equal(("/products/cycles/roadster", 301), await Routes.RedirectAsync(host, "/products/bikes/roadster"));
+        // Its oldest URL still leads to the product, by a redirect of its own; the prefix's leads to the prefix's last path.
+        Assert.Equal(("/products/scooters/roadster", 301), await Routes.RedirectAsync(host, "/products/bikes/roadster"));
+        Assert.Equal(("/products/cycles/other", 301), await Routes.RedirectAsync(host, "/products/bikes/other"));
         Assert.Equal(("/products/scooters/roadster", 301), await Routes.RedirectAsync(host, "/products/cycles/roadster"));
     }
 

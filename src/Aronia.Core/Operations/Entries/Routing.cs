@@ -862,6 +862,11 @@ internal static class Routing
             {
                 left = was.Path == newCanonical?.Path ? null : was.Path;
             }
+            // The URLs it had below its mount's or reference prefix's earlier paths, which only prefix redirects know.
+            if (oldCanonical?.AnchorRouteId is not null && (oldCanonical.Path != newCanonical?.Path || oldCanonical.AnchorEntryId != newCanonical?.AnchorEntryId))
+            {
+                await ctx.Content.InsertEarlierPrefixRedirectsAsync(oldCanonical, ctx.Now, ct).ConfigureAwait(false);
+            }
             if (left is not null)
             {
                 // Route history: the old URL keeps working (or reports that the page is gone while it isn't live).

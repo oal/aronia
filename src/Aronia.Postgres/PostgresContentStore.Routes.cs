@@ -826,6 +826,16 @@ internal sealed partial class PostgresContentStore
             Sql.Time(redirect.ExpiresAt), Sql.Time(redirect.CreatedAt)).ConfigureAwait(false);
     }
 
+    public async ValueTask InsertEarlierPrefixRedirectsAsync(RouteRow left, DateTimeOffset now, CancellationToken ct) =>
+        await WriteAsync(
+            """
+            INSERT INTO routes (site_id, locale, path, entry_id, kind, status, expires_at, created_at)
+            SELECT e.site_id, e.locale, e.path, $2, 'redirect', 301, e.expires_at, $5
+            FROM (SELECT p.site_id, p.locale, CASE WHEN p.path = '/' THEN '/' || $3 ELSE p.path || '/' || $3 END AS path, p.expires_at
+                  FROM routes p WHERE p.anchor_route_id = $1 AND p.kind = 'prefixRedirect' AND p.created_at >= $4) e
+            WHERE NOT EXISTS (SELECT 1 FROM routes x WHERE x.site_id = e.site_id AND x.locale = e.locale AND x.path = e.path AND x.kind = 'redirect' AND x.source_entry_id IS NULL)
+            """, ct, Sql.Uuid(left.AnchorRouteId), Sql.Uuid(left.EntryId), Sql.Text(left.StoredPath), Sql.Time(left.CreatedAt), Sql.Time(now)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<Guid>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
         DateTimeOffset redirectExpiry, CancellationToken ct)
     {

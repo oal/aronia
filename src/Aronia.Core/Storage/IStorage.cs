@@ -566,6 +566,14 @@ public interface IContentStore
     ValueTask InsertRedirectAsync(RouteRow redirect, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Keeps the URLs an anchored route had below its anchor's earlier paths, as it leaves the path it has below the anchor
+    /// (<paramref name="left"/>, as stored): a redirect to its entry from each prefix redirect of the anchor made while the
+    /// route was there, which ends with that prefix redirect. A prefix redirect only follows the anchor, so once the anchor
+    /// moves again it would miss the redirect at the path left. A path already in route history is left alone.
+    /// </summary>
+    ValueTask InsertEarlierPrefixRedirectsAsync(RouteRow left, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Moves the full-path routes of a tree page's descendants from below <paramref name="oldPath"/> to below
     /// <paramref name="newPath"/>, keeps each old canonical path as a redirect until <paramref name="redirectExpiry"/>, and
     /// rewrites their published documents' <c>sys.url</c>. Returns the entries whose canonical routes moved.
