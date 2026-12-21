@@ -1,5 +1,13 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Aronia.AspNetCore;
+using Aronia.Schema;
+using Aronia.Testing;
+using Aronia.TestModel;
+using Aronia.Webhooks;
 
 namespace Aronia.IntegrationTests;
 
@@ -10,6 +18,84 @@ namespace Aronia.IntegrationTests;
 public sealed class SiteOriginsTests
 {
     private static void Bearer(HttpRequestMessage request, string token) => request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+
+    private static readonly Dictionary<string, string?> Production = new()
+    {
+        ["Aronia:Environment"] = "production", ["Aronia:Authoring:DevelopmentToken"] = null,
+    };
+
+    private static async Task<List<string>> OriginWarningsAsync(AroniaTestHost host)
+    {
+        var logs = new ListLogger<SiteOriginsWarning>();
+        var warning = new SiteOriginsWarning(
+            host.Services.GetRequiredService<IOptions<AroniaHostOptions>>(),
+            host.Services.GetRequiredService<SchemaRegistry>(),
+            logs);
+        await warning.RunAsync(TestContext.Current.CancellationToken);
+        return logs.Warnings;
+    }
+
+    [Fact]
+    public async Task Outside_development_a_host_with_several_sites_and_no_origins_warns_once_naming_each_key()
+    {
+        await using var host = await Hosts.StartAsync(Production);
+        var warnings = await OriginWarningsAsync(host);
+        var warning = Assert.Single(warnings);
+        Assert.Contains("Aronia:Sites:main:Origin", warning, StringComparison.Ordinal);
+        Assert.Contains("Aronia:Sites:docs:Origin", warning, StringComparison.Ordinal);
+        Assert.Contains("several sites", warning, StringComparison.Ordinal);
+        Assert.Single(host.Services.GetServices<IAroniaStartupTask>().OfType<SiteOriginsWarning>());
+    }
+
+    [Fact]
+    public async Task No_origin_warning_in_development_for_one_site_or_with_every_origin_set()
+    {
+        await using (var development = await Hosts.StartAsync())
+        {
+            Assert.Empty(await OriginWarningsAsync(development));
+        }
+        await using (var one = await AroniaTestHost.StartAsync<Aronia.TestModel.TestModel>(cms => cms.AddSite<MainSite>(), configuration: Production))
+        {
+            Assert.Empty(await OriginWarningsAsync(one));
+        }
+        var withOrigins = new Dictionary<string, string?>(Production)
+        {
+            ["Aronia:Sites:main:Origin"] = "https://www.example.com",
+            ["Aronia:Sites:docs:Origin"] = "https://docs.example.org",
+        };
+        await using (var all = await Hosts.StartAsync(withOrigins))
+        {
+            Assert.Empty(await OriginWarningsAsync(all));
+        }
+    }
+
+    [Fact]
+    public async Task A_host_per_locale_site_without_an_origin_is_named_per_locale()
+    {
+        await using var host = await AroniaTestHost.StartAsync<Aronia.TestModel.TestModel>(
+            cms => cms.AddSite<MainSite>().AddSite<HostsSite>(), configuration: Production);
+        var warning = Assert.Single(await OriginWarningsAsync(host));
+        Assert.Contains("Aronia:Sites:main:Origin", warning, StringComparison.Ordinal);
+        Assert.Contains("Aronia:Sites:hosts:Locales:en:Origin", warning, StringComparison.Ordinal);
+        Assert.Contains("Aronia:Sites:hosts:Locales:nb:Origin", warning, StringComparison.Ordinal);
+    }
+
+    private sealed class ListLogger<T> : ILogger<T>
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning)
+            {
+                Warnings.Add(formatter(state, exception));
+            }
+        }
+    }
 
     [Fact]
     public async Task Sites_shows_each_public_sites_origin_per_locale_and_never_its_aliases()

@@ -67,7 +67,8 @@ Example/
   dev`, which is `astro dev --ignore-lock`: Astro 7 starts its dev server in the background when it detects a coding
   agent, which Aspire and `aronia dev` would take for a crash; `--ignore-lock` keeps it in the foreground. Both start
   it with `ASTRO_TELEMETRY_DISABLED=1`, so Astro's anonymous telemetry stays off, and its `astro.config.mjs` sets the
-  same for `astro` commands run by hand (the npm scripts, CI), on every platform. The template
+  same for `astro` commands run by hand (the npm scripts, CI), on every platform, and sets `security.allowedDomains` from
+  `ARONIA_ALLOWED_HOSTS` (comma-separated public host names, empty by default; 07 "Per framework"). The template
   E2E builds and type-checks it and runs it under `aronia dev` (the seeded page, a 404, preview and revalidation), and
   then under its AppHost (the seeded page; M10-C2).
   As built (M7): the host calls `AddMcp()` (the remote MCP server at `/mcp` with its OAuth flow), and the project has a

@@ -77,6 +77,43 @@ describe("an Astro app serving two sites", () => {
     expect(await (await get("https://www.example.com/")).text()).toBe("<h1>Main (main)</h1>");
   });
 
+  it("uses the Host header when Astro's URL is a probe host, caching each site's page apart", async () => {
+    const middleware = aroniaMiddleware(client, { ...options, cache: createTagCache() });
+    const get = async (host: string) => {
+      const context = contextFor(new Request("http://localhost:4321/", { headers: { host } }));
+      return (await middleware(context, () => page(context))) as Response;
+    };
+    const docs = await get("docs.example.org");
+    expect(await docs.text()).toBe("<h1>Docs (docs)</h1>");
+    expect(docs.headers.get("Vary")).toBe("Host");
+    expect(docs.headers.get("Aronia-Origin")).toBe("https://docs.example.org");
+    expect(await (await get("www.example.com")).text()).toBe("<h1>Main (main)</h1>");
+    const againDocs = await get("docs.example.org");
+    expect(againDocs.headers.get("X-Aronia-Cache")).toBe("hit");
+    expect(await againDocs.text()).toBe("<h1>Docs (docs)</h1>");
+    const againMain = await get("www.example.com");
+    expect(againMain.headers.get("X-Aronia-Cache")).toBe("hit");
+    expect(await againMain.text()).toBe("<h1>Main (main)</h1>");
+  });
+
+  it("answers a Host that is no site's with a 404 and no-store, and keeps the first site for a probe Host", async () => {
+    const middleware = aroniaMiddleware(client, options);
+    const get = async (host: string) => {
+      const context = contextFor(new Request("http://localhost:4321/", { headers: { host } }));
+      const response = (await middleware(context, () => page(context))) as Response;
+      return { response, context, status: response.status, cacheControl: response.headers.get("Cache-Control") };
+    };
+    const unknown = await get("web.internal");
+    expect(unknown.status).toBe(404);
+    expect(unknown.cacheControl).toBe("no-store");
+    expect(unknown.context.locals.aronia?.unknownHost?.reason).toBe("host");
+    for (const probe of ["localhost:4321", "10.1.2.3:4321"]) {
+      const answer = await get(probe);
+      expect(answer.status).toBe(200);
+      expect(await answer.response.text()).toBe("<h1>Main (main)</h1>");
+    }
+  });
+
   it("reads the preview token's site, whatever the host", async () => {
     const middleware = aroniaMiddleware(client, options);
     const context = contextFor(new Request("https://www.example.com/", { headers: { cookie: `aronia_preview=${token}` } }));

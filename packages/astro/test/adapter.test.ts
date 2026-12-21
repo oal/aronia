@@ -273,8 +273,8 @@ describe("aroniaMiddleware and resolvePage", () => {
     };
     const aliased = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: withAlias });
     const middleware = aroniaMiddleware(aliased, { ...options, fetch: withAlias, cache: createTagCache() });
-    const get = async (url: string) => {
-      const context = contextFor(new Request(url));
+    const get = async (url: string, headers: Record<string, string> = {}) => {
+      const context = contextFor(new Request(url, { headers }));
       return (await middleware(context, () => page(context))) as Response;
     };
     const first = await get("https://www.example.com/");
@@ -284,6 +284,10 @@ describe("aroniaMiddleware and resolvePage", () => {
     const alias = await get("https://example.com/?page=2");
     expect(alias.status).toBe(308);
     expect(alias.headers.get("Location")).toBe("https://www.example.com/?page=2");
+    // An alias named only by the Host header, when Astro's URL is a probe host (localhost), redirects too.
+    const fromHeader = await get("http://localhost:4321/?page=2", { host: "example.com" });
+    expect(fromHeader.status).toBe(308);
+    expect(fromHeader.headers.get("Location")).toBe("https://www.example.com/?page=2");
     // A host the CMS doesn't know gets the page, as before.
     expect((await get("http://web.internal:4321/")).status).toBe(200);
   });
@@ -301,6 +305,21 @@ describe("aroniaMiddleware and resolvePage", () => {
 
   it("tells a page that runs without the middleware what is missing", async () => {
     await expect(resolvePage(contextFor(new Request("https://www.example.com/")))).rejects.toThrow(/aroniaMiddleware/);
+  });
+
+  it("keeps a POST's body when the host comes from the Host header", async () => {
+    const middleware = aroniaMiddleware(client, { ...options, cache: null });
+    const request = new Request("http://localhost:4321/", {
+      method: "POST", headers: { host: "www.example.com", "content-type": "application/x-www-form-urlencoded" }, body: "field=value",
+    });
+    const context = contextFor(request);
+    const response = (await middleware(context, async () => {
+      const result = await resolvePage(context);
+      const body = await context.request.text();
+      return new Response(`${result.kind === "page" ? result.page.entry.fields.heading : result.kind}:${body}`);
+    })) as Response;
+    expect(await response.text()).toBe("Home:field=value");
+    expect(context.locals.aronia?.url?.host).toBe("www.example.com");
   });
 });
 
@@ -376,6 +395,30 @@ describe("resolvePage on a site with a host per locale", () => {
     const nb = await render("https://www.example.no/");
     expect(nb.headers.get("Cache-Control")).toMatch(/^public/);
     expect(nb.headers.get("Vary")).toBe("Host");
+  });
+
+  it("reads the host-per-locale cases from the Host header when Astro's URL is localhost", async () => {
+    const hosts = async (url: string, host: string) => render(url, { host });
+    expect(await (await hosts("http://localhost:4321/", "www.example.no")).text()).toBe("Hjem");
+    expect(await (await hosts("http://localhost:4321/", "www.example.com")).text()).toBe("Home");
+    const moved = await hosts("http://localhost:4321/guide", "www.example.no");
+    expect(moved.status).toBe(301);
+    expect(moved.headers.get("Location")).toBe("https://www.example.com/guide");
+    const alias = await hosts("http://localhost:4321/veiledning?page=2", "example.no");
+    expect(alias.status).toBe(308);
+    expect(alias.headers.get("Location")).toBe("https://www.example.no/veiledning?page=2");
+    const unknown = await hosts("http://localhost:4321/", "web.internal:4321");
+    expect(unknown.status).toBe(404);
+    expect(unknown.headers.get("Cache-Control")).toBe("no-store");
+    const staged = await renderer(false)("http://localhost:4321/", { host: "web.internal:4321" });
+    expect(await staged.text()).toBe("Home");
+    expect(staged.headers.get("Cache-Control")).toBe("no-store");
+    for (const probe of ["localhost:4321", "10.1.2.3:4321"]) {
+      const answer = await hosts("http://localhost:4321/", probe);
+      expect(answer.status).toBe(200);
+      expect(await answer.text()).toBe("Home");
+      expect(answer.headers.get("Cache-Control")).toBe("no-store");
+    }
   });
 });
 

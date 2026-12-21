@@ -77,8 +77,9 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
     // (cms.site()), so reading it first costs a round trip only then.
     const site = await readSite(aronia.client);
     const inPreview = aronia.preview !== null;
-    const path = options.path ?? astro.url.pathname;
-    const request = { url: astro.url.href, headers: astro.request?.headers ?? { get: () => null } };
+    const url = aronia.url ?? astro.url;
+    const path = options.path ?? url.pathname;
+    const request = { url: url.href, headers: astro.request?.headers ?? { get: () => null } };
     const { result, locale, offOrigin } = await resolveOfRequest(site, request, { path, preview: inPreview }, {
       byPath: (locale) =>
         aronia.client.resolve(path, {
@@ -110,7 +111,11 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
       client: aronia.client,
     };
   } catch (error) {
-    if (isAroniaError(error, "not_found")) return { kind: "notFound", response: new Response(null, { status: 404 }) };
+    if (isAroniaError(error, "not_found")) {
+      // A host that is no origin of the site is never kept: a proxy that rewrites Host shows up as a 404, not a cache entry.
+      const unknownHost = error.reason === "host";
+      return { kind: "notFound", response: new Response(null, { status: 404, ...(unknownHost ? { headers: { "Cache-Control": "no-store" } } : {}) }) };
+    }
     if (isRestrictedError(error)) {
       aronia.responseHeaders?.set("Cache-Control", "private, no-store");
       return { kind: "restricted", error, response: new Response(null, { status: error.status, headers: { "Cache-Control": "private, no-store" } }) };

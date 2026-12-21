@@ -207,6 +207,7 @@ public static class AroniaHostingExtensions
         services.AddDataProtection();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<Microsoft.AspNetCore.DataProtection.KeyManagement.KeyManagementOptions>, AroniaKeyRingSetup>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Aronia.Webhooks.IAroniaStartupTask, DataProtectionWarmup>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<Aronia.Webhooks.IAroniaStartupTask, SiteOriginsWarning>());
         services.TryAddSingleton<PreviewStreamLimits>();
         services.AddHostedService<AroniaStartupService>();
         services.AddHostedService<SchemaFollowService>();

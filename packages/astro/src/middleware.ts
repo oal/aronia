@@ -11,6 +11,7 @@ import {
   createTagCollector,
   isAroniaError,
   isDevelopment,
+  isProbeHost,
   type AroniaClient,
   type AroniaError,
   type SchemaShape,
@@ -96,6 +97,24 @@ function tagsOf(value: string | null): string[] {
 }
 
 /**
+ * The request's public URL. Astro's Node adapter builds `request.url` from the `Host` header only when
+ * `security.allowedDomains` matches it, and otherwise falls back to `localhost`; the `Host` header itself still arrives.
+ * When Astro's host is a probe host (`localhost`, an IP address) and `Host` names another host, take the header's host
+ * (and port) on Astro's scheme; otherwise keep Astro's URL, which `allowedDomains` has then validated.
+ */
+function publicUrlOf(request: Request): URL {
+  const url = new URL(request.url);
+  const host = request.headers.get("host")?.trim();
+  if (host === undefined || host.length === 0 || !isProbeHost(url.hostname) || /[\s/\\?#@,]/.test(host)) return url;
+  try {
+    const named = new URL(`${url.protocol}//${host}${url.pathname}${url.search}${url.hash}`);
+    return isProbeHost(named.hostname) ? url : named;
+  } catch {
+    return url;
+  }
+}
+
+/**
  * The Aronia middleware: export it from `src/middleware.ts` (`export const onRequest = aroniaMiddleware(cms);`, or in a
  * `sequence`). For a prerendered page (a static build) it only binds the client, since there is no request to read.
  *
@@ -126,14 +145,18 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       return next();
     }
     const request = context.request;
-    const preview = await handlePreviewRequest(request, {
+    const url = publicUrlOf(request);
+    // A GET or HEAD has no body, so it can be wrapped with the public URL (the page cache keys on the request's URL). Any
+    // other method keeps its request, since rebuilding it would consume the body the page reads; it gets the URL beside it.
+    const address = request.method === "GET" || request.method === "HEAD" ? new Request(url, request) : request;
+    const preview = await handlePreviewRequest(address, {
       baseUrl: baseUrl(),
       ...(options.previewPath ? { basePath: options.previewPath } : {}),
       ...(options.secureCookie !== undefined ? { secureCookie: options.secureCookie } : {}),
       ...(options.fetch ? { fetch: options.fetch } : {}),
     });
     if (preview) return preview;
-    if (context.url.pathname === revalidatePath) {
+    if (url.pathname === revalidatePath) {
       const secret = configuredSecret();
       if (!secret) return new Response("Revalidation isn't configured (ARONIA_REVALIDATE_SECRET).", { status: 404 });
       if (!revalidate || revalidateSecret !== secret) {
@@ -146,7 +169,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
           },
         });
       }
-      return revalidate(request);
+      return revalidate(address);
     }
 
     // A visitor who isn't signed in (the hook says null, or there is no hook) reads as such, never with the token's groups:
@@ -154,7 +177,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     const visitor = options.visitor ? ((await options.visitor(context)) ?? null) : null;
     const signedIn = visitor !== null;
     const render = async (): Promise<Response> => {
-      const session = await previewSessionOfRequest(request, { baseUrl: baseUrl(), ...(options.fetch ? { fetch: options.fetch } : {}) });
+      const session = await previewSessionOfRequest(address, { baseUrl: baseUrl(), ...(options.fetch ? { fetch: options.fetch } : {}) });
       const tags = createTagCollector();
       const stega = session !== null && previewWantsStega(session.session, options.stega);
       const added = new Headers();
@@ -164,7 +187,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       let bound: AroniaClient<S> = cms;
       let unknownHost: AroniaError | undefined;
       try {
-        const { site, perRequest } = await siteOfRequest(cms, request, { site: options.site ?? null, preview: session?.session ?? null });
+        const { site, perRequest } = await siteOfRequest(cms, { url: url.href }, { site: options.site ?? null, preview: session?.session ?? null });
         bound = cms.forSite(site as SiteOf<S>);
         if (perRequest) added.set("Vary", "Host");
       } catch (error) {
@@ -173,7 +196,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
         added.set("Cache-Control", "no-store");
       }
       const client = (session ? bound.withToken(session.token).withStega(stega) : bound.withVisitor(visitor)).withTags(tags);
-      setAronia(context.locals, { client, preview: session?.session ?? null, tags, responseHeaders: added, ...(unknownHost ? { unknownHost } : {}) });
+      setAronia(context.locals, { client, preview: session?.session ?? null, tags, url, responseHeaders: added, ...(unknownHost ? { unknownHost } : {}) });
       const response = await next();
       // Read a page whole (unless streaming), so what its components read while it streamed is in its tags too.
       const html = !options.stream && (response.headers.get("content-type") ?? "").startsWith("text/html") && response.body !== null;
@@ -209,7 +232,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     };
 
     // Requests in preview never touch the cache (their responses are private, no-store anyway), nor do a signed-in visitor's.
-    const inPreview = previewTokenOfRequest(request) !== null;
-    return cache && !inPreview && !signedIn ? cache.handle(request, render) : render();
+    const inPreview = previewTokenOfRequest(address) !== null;
+    return cache && !inPreview && !signedIn ? cache.handle(address, render) : render();
   };
 }
