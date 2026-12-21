@@ -4,7 +4,7 @@
 
 export { aroniaMiddleware } from "./middleware.js";
 export type { AroniaMiddlewareOptions } from "./middleware.js";
-export { aroniaOf } from "./locals.js";
+export { aroniaOf, pageOf } from "./locals.js";
 export type { AroniaLocals } from "./locals.js";
 export { resolvePage } from "./page.js";
 export type { PageContext, PageResult, ResolvedPage } from "./page.js";

@@ -1,10 +1,10 @@
-import type { AroniaClient, AroniaError, SchemaShape, TagCollector } from "@aronia-cms/client";
+import type { AnyEntry, AroniaClient, AroniaError, PageEntry, ResolvedEntry, SchemaShape, TagCollector } from "@aronia-cms/client";
 import type { PreviewSession } from "@aronia-cms/preview";
 
 /**
  * What the middleware puts in `Astro.locals.aronia` for each request: the client bound to the request (its site, the
- * preview token from the HttpOnly cookie in preview, and the request's tag collector), and the preview session (null
- * outside preview). Declare it in `src/env.d.ts`:
+ * preview token from the HttpOnly cookie in preview, and the request's tag collector), the preview session (null
+ * outside preview), and the page being rendered (`resolvePage` and `PageTemplate` set it). Declare it in `src/env.d.ts`:
  *
  * ```ts
  * declare namespace App {
@@ -15,6 +15,13 @@ import type { PreviewSession } from "@aronia-cms/preview";
 export interface AroniaLocals<S extends SchemaShape> {
   client: AroniaClient<S>;
   preview: PreviewSession | null;
+  /**
+   * The page being rendered: its entry, route and breadcrumbs; null on a page that resolved none (a 404, a redirect, a
+   * restricted page) or before one has resolved. `resolvePage` sets it for the layout, and `PageTemplate.astro` sets it
+   * from the page prop on a prerendered page. Read it with `pageOf`. In preview the entry's text carries stega marks
+   * like any other: `id`, `type` and `locale` are safe to compare, but a text value needs `stegaClean`.
+   */
+  page: ResolvedEntry<PageEntry<S>> | null;
   /** The request's tag collector: every read through `client` adds its cache tags. */
   tags: TagCollector & { readonly tags: readonly string[] };
   /**
@@ -47,4 +54,19 @@ export function aroniaOf<S extends SchemaShape>(locals: { aronia?: AroniaLocals<
 /** Sets the request's Aronia locals (the middleware does). */
 export function setAronia<S extends SchemaShape>(locals: object, aronia: AroniaLocals<S>): void {
   (locals as { aronia?: AroniaLocals<S> }).aronia = aronia;
+}
+
+/**
+ * The page the request's locals are rendering, or null on a page that resolved none (a 404) or where the middleware
+ * didn't run. In preview the entry's text carries stega marks like any other: its `id`, `type` and `locale` are safe to
+ * compare, but a text value needs `stegaClean` before comparing, cutting or using it as a key.
+ */
+export function pageOf<S extends SchemaShape>(locals: { aronia?: AroniaLocals<S> }): ResolvedEntry<PageEntry<S>> | null {
+  return locals.aronia?.page ?? null;
+}
+
+/** Sets the page on the request's locals, when they exist (a prerendered page renders without the middleware too). */
+export function setPage(locals: object, page: ResolvedEntry<AnyEntry> | null): void {
+  const aronia = (locals as { aronia?: { page?: ResolvedEntry<AnyEntry> | null } }).aronia;
+  if (aronia) aronia.page = page;
 }

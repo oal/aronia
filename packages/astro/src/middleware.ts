@@ -141,7 +141,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
 
   return async (context, next) => {
     if (context.isPrerendered) {
-      setAronia(context.locals, { client: options.site !== undefined ? cms.forSite(options.site as SiteOf<S>) : cms, preview: null, tags: createTagCollector() });
+      setAronia(context.locals, { client: options.site !== undefined ? cms.forSite(options.site as SiteOf<S>) : cms, preview: null, page: null, tags: createTagCollector() });
       return next();
     }
     const request = context.request;
@@ -196,7 +196,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
         added.set("Cache-Control", "no-store");
       }
       const client = (session ? bound.withToken(session.token).withStega(stega) : bound.withVisitor(visitor)).withTags(tags);
-      setAronia(context.locals, { client, preview: session?.session ?? null, tags, url, responseHeaders: added, ...(unknownHost ? { unknownHost } : {}) });
+      setAronia(context.locals, { client, preview: session?.session ?? null, page: null, tags, url, responseHeaders: added, ...(unknownHost ? { unknownHost } : {}) });
       const response = await next();
       // Read a page whole (unless streaming), so what its components read while it streamed is in its tags too.
       const html = !options.stream && (response.headers.get("content-type") ?? "").startsWith("text/html") && response.body !== null;

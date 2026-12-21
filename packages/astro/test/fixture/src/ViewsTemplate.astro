@@ -1,0 +1,22 @@
+---
+// The article's component lists, rich text, and a view that reads the page from the locals.
+import ComponentItem from "../../../components/ComponentItem.astro";
+import ComponentList from "../../../components/ComponentList.astro";
+import RichText from "../../../components/RichText.astro";
+import type { TemplateProps } from "../../../dist/index.js";
+import HeroView from "./Hero.astro";
+import type { Schema } from "./model";
+import QuoteView from "./Quote.astro";
+
+type Props = TemplateProps<Schema, "article">;
+
+const { entry } = Astro.props;
+const { sections, box, body } = entry.fields;
+---
+<main>
+  <ComponentList items={sections} of={entry} field="sections" components={{ hero: HeroView, quote: QuoteView }} />
+  <ComponentItem value={box} of={entry} field="box" components={{ quote: QuoteView }} />
+  <ComponentItem value={null as typeof box} of={entry} field="box" components={{ quote: QuoteView }} />
+  <RichText value={body} of={entry} field="body" components={{ quote: QuoteView }} />
+  <RichText value={body} components={{ quote: QuoteView }} />
+</main>

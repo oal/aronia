@@ -1,22 +1,15 @@
 ---
-// The component lists and rich text, in preview and not (test/loader.test.ts). The middleware sets the session on a real site.
-import ComponentItem from "../../../../../components/ComponentItem.astro";
-import ComponentList from "../../../../../components/ComponentList.astro";
-import RichText from "../../../../../components/RichText.astro";
-import HeroView from "../../Hero.astro";
-import { article } from "../../model";
-import QuoteView from "../../Quote.astro";
+// The component lists and rich text, in preview and not (test/loader.test.ts), rendered by PageTemplate on a static page.
+import PageTemplate from "../../../../../components/PageTemplate.astro";
+import { defineTemplates } from "../../../../../dist/index.js";
+import ViewsTemplate from "../../ViewsTemplate.astro";
+import { article, type Schema } from "../../model";
 
-export const getStaticPaths = () => [{ params: { mode: "preview" } }, { params: { mode: "live" } }];
+export const getStaticPaths = () => [{ params: { mode: "preview" } }, { params: { mode: "live" } }, { params: { mode: "bare" } }];
 
 const preview = Astro.params.mode === "preview" ? { kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null } : null;
-Object.assign(Astro.locals, { aronia: { preview } });
-const { sections, box, body } = article.fields;
+if (Astro.params.mode !== "bare") Object.assign(Astro.locals, { aronia: { preview, page: null } });
+const page = { kind: "entry" as const, entry: article, route: { site: "main", locale: "en", path: `/views/${Astro.params.mode}` }, breadcrumbs: [] };
+const templates = defineTemplates<Schema>()({ article: { component: ViewsTemplate } });
 ---
-<main>
-  <ComponentList items={sections} of={article} field="sections" components={{ hero: HeroView, quote: QuoteView }} />
-  <ComponentItem value={box} of={article} field="box" components={{ quote: QuoteView }} />
-  <ComponentItem value={null as typeof box} of={article} field="box" components={{ quote: QuoteView }} />
-  <RichText value={body} of={article} field="body" components={{ quote: QuoteView }} />
-  <RichText value={body} components={{ quote: QuoteView }} />
-</main>
+<PageTemplate templates={templates} page={page} />

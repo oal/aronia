@@ -1,5 +1,5 @@
-import type { ComponentType, ReactNode } from "react";
-import type { EntryOf, JsonLdContext, JsonLdPieces, ResolvedEntry, SchemaShape } from "@aronia-cms/client";
+import { createContext, useContext, type ComponentType, type ReactNode } from "react";
+import type { AnyEntry, EntryOf, JsonLdContext, JsonLdPieces, PageEntry, ResolvedEntry, SchemaShape } from "@aronia-cms/client";
 import { stegaClean } from "@aronia-cms/preview";
 
 /** What a template gets: the typed entry, and the resolved page around it (route, breadcrumbs). */
@@ -42,10 +42,30 @@ function templateFor<S extends SchemaShape>(templates: Templates<S>, type: strin
   return template;
 }
 
-/** Renders the template for the page's entry type. */
+const PageContext = createContext<ResolvedEntry<AnyEntry> | null>(null);
+
+/** Provides the page to `usePage` for a template and the component views under it. `PageTemplate` does this itself. */
+export function PageProvider<E extends AnyEntry>({ page, children }: { page: ResolvedEntry<E> | null; children?: ReactNode }): ReactNode {
+  return <PageContext.Provider value={page}>{children}</PageContext.Provider>;
+}
+
+/**
+ * The page being rendered: its entry, route and breadcrumbs; null outside `PageTemplate` (or a `PageProvider`). In
+ * preview the entry's text carries stega marks like any other: its `id`, `type` and `locale` are safe to compare, but a
+ * text value needs `stegaClean` before comparing, cutting or using it as a key.
+ */
+export function usePage<S extends SchemaShape = SchemaShape>(): ResolvedEntry<PageEntry<S>> | null {
+  return useContext(PageContext) as ResolvedEntry<PageEntry<S>> | null;
+}
+
+/** Renders the template for the page's entry type, providing the page to `usePage` and the component views under it. */
 export function PageTemplate<S extends SchemaShape>({ templates, page }: { templates: Templates<S>; page: ResolvedEntry<EntryOf<S, S["pageTypes"]>> }): ReactNode {
   const Template = templateFor(templates, page.entry.type);
-  return <Template entry={page.entry} page={page} />;
+  return (
+    <PageProvider page={page}>
+      <Template entry={page.entry} page={page} />
+    </PageProvider>
+  );
 }
 
 /** What `pageHead` returns, for `seoHead`: `seoHead(page, { ...pageHead(templates, page), site })`. */

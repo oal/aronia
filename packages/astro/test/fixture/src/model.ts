@@ -8,10 +8,30 @@ export type Article = Entry<"article", { sections: (Hero | Quote)[]; box: Quote 
 const quote = (key: string, sys: Quote["sys"] = { ref: null }): Quote => ({ key, type: "quote", sys, fields: { text: "So" } });
 const hero = (key: string, headline: string, inner: Quote[]): Hero => ({ key, type: "hero", sys: { ref: null }, fields: { headline, inner } });
 
-export const article: Pick<Article, "id" | "type" | "locale" | "fields"> = {
+export interface Schema {
+  types: { article: Article };
+  pageTypes: "article";
+  sites: { main: { locales: "en" } };
+}
+
+export const article: Article = {
   id: "a1",
   type: "article",
   locale: "en",
+  sys: {
+    site: "main",
+    version: "1",
+    status: "published",
+    title: "Article",
+    url: "/views",
+    alternates: {},
+    createdAt: "",
+    updatedAt: "",
+    publishedAt: "",
+    firstPublishedAt: "",
+    parent: null,
+    requestedLocale: "en",
+  },
   fields: {
     sections: [hero("h", "Hi", []), quote("q", { ref: "shared", locale: "nb" }), hero("n", "Outer", [quote("in")])],
     box: quote("b"),

@@ -1,8 +1,22 @@
+// @vitest-environment happy-dom
+import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Component, Entry } from "@aronia-cms/client";
+import { createRoot } from "react-dom/client";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import type { Component, Entry, ResolvedEntry } from "@aronia-cms/client";
 import type { RichText as RichTextValue } from "@aronia-cms/richtext";
-import { ComponentItem, ComponentList, PreviewProvider, RichText, type ComponentViewProps } from "../src/index.js";
+import {
+  ComponentItem,
+  ComponentList,
+  PageProvider,
+  PageTemplate,
+  PreviewProvider,
+  RichText,
+  defineTemplates,
+  usePage,
+  type ComponentViewProps,
+  type TemplateProps,
+} from "../src/index.js";
 import type { ReactNode } from "react";
 
 type Quote = Component<"quote", { text: string }>;
@@ -104,5 +118,90 @@ describe("RichText", () => {
     const components = { quote: QuoteView };
     expect(preview(<RichText value={article.fields.body} of={article} field="body" components={components} />)).toBe('<q id="r" data-aronia="a1:en:body[k:r].text">So</q>');
     expect(preview(<RichText value={article.fields.body} components={components} />)).toBe('<q id="r">So</q>');
+  });
+});
+
+interface Schema {
+  types: { article: Article };
+  pageTypes: "article";
+  sites: { main: { locales: "en" } };
+}
+
+const resolved = (entry: Article): ResolvedEntry<Article> => ({
+  kind: "entry",
+  entry,
+  route: { site: "main", locale: "en", path: entry.sys.url ?? "/hello" },
+  breadcrumbs: [],
+});
+
+function PageQuoteView({ fields }: ComponentViewProps<Quote>) {
+  const page = usePage<Schema>();
+  return (
+    <q>
+      {fields.text}:{page?.entry.id ?? "none"}
+    </q>
+  );
+}
+
+function PageHeroView({ fields }: ComponentViewProps<Hero>) {
+  return <h2>{fields.headline}</h2>;
+}
+
+function PageColumnsView({ fields, edit }: ComponentViewProps<Columns>) {
+  return <ComponentList items={fields.items} of={edit} field="items" components={{ hero: PageHeroView, quote: PageQuoteView }} />;
+}
+
+const pageViews = { hero: PageHeroView, quote: PageQuoteView, columns: PageColumnsView };
+
+function ArticleTemplate({ entry }: TemplateProps<Schema, "article">) {
+  return (
+    <article>
+      <ComponentList items={entry.fields.sections} of={entry} field="sections" components={pageViews} />
+      <RichText value={entry.fields.body} components={{ quote: PageQuoteView }} />
+    </article>
+  );
+}
+
+function PageId() {
+  const page = usePage<Schema>();
+  return <span>{page?.entry.id ?? "none"}</span>;
+}
+
+describe("usePage and PageProvider", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("gives component views the page in a list, in rich text and in a component within a component, and is null outside it", () => {
+    const templates = defineTemplates<Schema>()({ article: ArticleTemplate });
+    const html = renderToStaticMarkup(<PageTemplate<Schema> templates={templates} page={resolved(article)} />);
+    expect(html.match(/<q>So:a1<\/q>/g)).toHaveLength(3);
+    expect(renderToStaticMarkup(<PageId />)).toBe("<span>none</span>");
+    expect(renderToStaticMarkup(<PageProvider page={resolved(article)}><PageId /></PageProvider>)).toBe("<span>a1</span>");
+  });
+
+  it("follows the new page after a client navigation", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const templates = defineTemplates<Schema>()({ article: ArticleTemplate });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(() => root.render(<PageTemplate<Schema> templates={templates} page={resolved(article)} />));
+    expect(host.textContent).toContain("So:a1");
+    await act(() => root.render(<PageTemplate<Schema> templates={templates} page={resolved({ ...article, id: "b2" })} />));
+    expect(host.textContent).toContain("So:b2");
+    expect(host.textContent).not.toContain("a1");
+    await act(() => root.unmount());
+  });
+
+  it("types the page's entry from the schema's page types", () => {
+    type Landing = Entry<"landingPage", { heading: string }>;
+    interface TwoPages {
+      types: { article: Article; landingPage: Landing };
+      pageTypes: "article" | "landingPage";
+      sites: { main: { locales: "en" } };
+    }
+    expectTypeOf(usePage<TwoPages>).returns.toEqualTypeOf<ResolvedEntry<Article | Landing> | null>();
+    expectTypeOf<NonNullable<ReturnType<typeof usePage<TwoPages>>>["entry"]["type"]>().toEqualTypeOf<"article" | "landingPage">();
   });
 });

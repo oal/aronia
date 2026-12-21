@@ -359,7 +359,7 @@ seeded content on its first run.
 
 **As built (M6-B): `@aronia-cms/tanstack-start`.** The adapter is wiring only; behaviour lives in the framework-free
 packages. Its client-safe entry re-exports `@aronia-cms/react` (`RichText`, `Image`, `defineTemplates`, `PageTemplate`,
-`pageHead`, `ComponentList`, `ComponentItem`, `useEditable`, `usePreview`) and adds `AroniaPreview` (provides the preview session and, in preview, mounts
+`pageHead`, `ComponentList`, `ComponentItem`, `useEditable`, `usePreview`, `usePage`, `PageProvider`) and adds `AroniaPreview` (provides the preview session and, in preview, mounts
 the badge, the overlay and the bridge, whose refresh is `router.invalidate()`) and `seoHead(page, { title, description,
 site, baseUrl, canonical, xDefault, noIndex })` (TanStack Router's `head()`: title, description, canonical, `hreflang` alternates,
 absolute on the site's origin; `noindex` in preview and for a site that isn't `indexable`).
@@ -426,7 +426,9 @@ has a `fallback`. A template may carry `head(entry)`, and `pageHead` builds the 
 - `resolvePage(Astro, { select? })` in the catch-all `src/pages/[...path].astro` (it matches `/` too; `select`
   as `resolve` takes it, so a template's expanded references come in the same request: `{ "*": true, "...post":
   { authors: { name: true } } }`): `{ kind: "page", page, preview, client }`, or `{ kind: "redirect" | "notFound", response }` to return (a redirect's status and `Location`; an empty
-  404, which Astro renders with `src/pages/404.astro`). `defineTemplates<Schema>()({ page: { component, head } })` (one
+  404, which Astro renders with `src/pages/404.astro`). On a page it also sets `Astro.locals.aronia.page`; a redirect
+  and a 404 leave it null, and `pageOf(Astro.locals)` reads it (null where the middleware didn't run). `PageTemplate.astro`
+  sets it from its `page` prop too, so a prerendered page built by the content layer has it. `defineTemplates<Schema>()({ page: { component, head } })` (one
   per page type; a missing one is a type error unless there is a `fallback`; `defineTemplates<Schema, typeof
   pageSelect>()` and `TemplateProps<Schema, "post", typeof pageSelect>` type each entry as `resolvePage`'s `select`
   returns it, as `ResolvedPage<Schema, typeof pageSelect>` types the page for a layout), `templateFor`, `pageHead`, `seoHead`
@@ -1367,6 +1369,19 @@ ComponentViewProps<Hero>`):
   fails. `null` leaves a type out on purpose, as Razor's `[assembly: WithoutView]` does.
 - `edit` is a prop in both because Astro has no context. It is a function, so an Astro component that hydrates (`client:load`)
   can't take it: give it what `edit("image")` returns.
+
+A view can also ask which page it is on, without a prop from its template:
+
+- In React, `usePage<Schema>()` returns the page (`entry`, `route`, `breadcrumbs`) or null outside `PageTemplate`. `PageTemplate`
+  provides it through a `PageContext`, and `PageProvider` provides one for an app that renders its templates itself; both are
+  re-exported by `@aronia-cms/tanstack-start`. It is a hook like `usePreview`, so an island that hydrates in the browser is
+  passed what it needs as props.
+- In Astro, `pageOf(Astro.locals)` returns the page or null (on a 404, or a page rendered without the middleware).
+  `resolvePage` sets `Astro.locals.aronia.page` when it resolves a page, and `PageTemplate.astro` sets it from its `page` prop
+  on a prerendered page rendered from the content store. `AroniaLocals<Schema>` types the page by the schema's page types.
+
+The value is whole, as Razor's `SiteComponent.Page` is. In preview the entry's text carries stega marks like any other:
+`id`, `type` and `locale` are safe to compare, and text needs `stegaClean`.
 
 `componentEdit` and `viewFor` in `@aronia-cms/preview` are what both adapters' lists are made of. `editable.component` stays, for a
 page that renders a component itself.

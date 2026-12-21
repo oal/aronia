@@ -1,4 +1,4 @@
-import { ORIGIN_HEADER, isAroniaError, isRestrictedError, type RestrictedError, type PageKeyOf, type AroniaClient, type ResolvedEntry, type SchemaShape, type Select, type Selected, type Site } from "@aronia-cms/client";
+import { ORIGIN_HEADER, isAroniaError, isRestrictedError, type RestrictedError, type PageEntry, type PageKeyOf, type AroniaClient, type ResolvedEntry, type SchemaShape, type Select, type Selected, type Site } from "@aronia-cms/client";
 import { redirectOfRequest, resolveOfRequest, type PreviewSession } from "@aronia-cms/preview";
 import { aroniaOf, type AroniaLocals } from "./locals.js";
 
@@ -70,6 +70,7 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
   options: { path?: string; select?: X } = {},
 ): Promise<PageResult<S, X>> {
   const aronia = aroniaOf(astro.locals);
+  aronia.page = null;
   if (aronia.unknownHost) return { kind: "notFound", response: new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } }) };
   try {
     // The site is for the head (a host that can't say leaves the page without absolute URLs and `noindex`: seoHead
@@ -103,9 +104,11 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
       const location = redirectOfRequest(result, site, locale, inPreview);
       return { kind: "redirect", response: new Response(null, { status: result.status, headers: { Location: location } }) };
     }
+    const page = result as ResolvedEntry<Selected<S, PageKeyOf<S>, X>>;
+    aronia.page = page as unknown as ResolvedEntry<PageEntry<S>>;
     return {
       kind: "page",
-      page: result as ResolvedEntry<Selected<S, PageKeyOf<S>, X>>,
+      page,
       preview: aronia.preview,
       site: offOrigin && site !== null ? { ...site, indexable: false } : site,
       client: aronia.client,

@@ -200,13 +200,15 @@ describe("a static Astro build over the loader", () => {
     const main = (page: string) => /<main>(.*)<\/main>/s.exec(html(page))![1]!.replace(/\s*\n\s*/g, "");
     expect(main("views/preview")).toBe(
       '<section><h2 data-aronia="a1:en:sections[k:h].headline">Hi</h2></section>' +
-        '<q id="q" data-aronia="shared:nb:text">So</q>' +
-        '<section><h2 data-aronia="a1:en:sections[k:n].headline">Outer</h2><q id="in" data-aronia="a1:en:sections[k:n].inner[k:in].text">So</q></section>' +
-        '<q id="b" data-aronia="a1:en:box.text">So</q>' +
-        '<p>Text</p><q id="r" data-aronia="a1:en:body[k:r].text">So</q>' +
-        '<p>Text</p><q id="r">So</q>',
+        '<q id="q" data-aronia="shared:nb:text">So<span class="page">a1</span></q>' +
+        '<section><h2 data-aronia="a1:en:sections[k:n].headline">Outer</h2><q id="in" data-aronia="a1:en:sections[k:n].inner[k:in].text">So<span class="page">a1</span></q></section>' +
+        '<q id="b" data-aronia="a1:en:box.text">So<span class="page">a1</span></q>' +
+        '<p>Text</p><q id="r" data-aronia="a1:en:body[k:r].text">So<span class="page">a1</span></q>' +
+        '<p>Text</p><q id="r">So<span class="page">a1</span></q>',
     );
     expect(main("views/live")).toBe(main("views/preview").replace(/ data-aronia="[^"]*"/g, ""));
+    // Without the middleware (no locals): the page template leaves the locals alone and pageOf answers null.
+    expect(main("views/bare")).toBe(main("views/live").replaceAll('<span class="page">a1</span>', '<span class="page">none</span>'));
     // The structured data: one script, only for the head with absolute URLs, and nothing in it ends the script.
     const scripts = [...html("").matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)];
     expect(scripts).toHaveLength(1);
