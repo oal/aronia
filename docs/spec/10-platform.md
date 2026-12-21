@@ -843,7 +843,7 @@ M18-A's event handlers, and admin extensions later. What a module does today, fr
 - endpoints as plain ASP.NET Core, mapped by the host or by `MapAronia()` from an `IAroniaEndpoints` in DI (as the
   admin, identity and MCP packages do);
 - its own tables, made by a startup task (an `IAroniaStartupTask` registered in `cms.Services`, as
-  `Aronia.Search.Vector` and `Aronia.Assistant` make theirs) rather than migrations Aronia runs;
+  `Aronia.Search.Vector`, `Aronia.Assistant` and `Aronia.Statistics` make theirs) rather than migrations Aronia runs;
 - services through `cms.Services`, and an extension method on the builder to bundle all of this
   (`cms.AddNewsletter()`), as Aronia's own packages do (`AddMcp()`, `AddVectorSearch()`).
 
@@ -931,7 +931,8 @@ var rows = await (
 ## Statistics
 
 `Aronia.Statistics`, an optional module (`cms.AddStatistics()`), counts how people and AI find and read a site, by entry, and turns the counts into
-things to do. Designed ([plan](../plans/statistics.md), the exact contract), not built.
+things to do. As built so far: the module on the CMS's side, without `statistics.entry` and `statistics.pages`; the front ends and the admin are designed
+([plan](../plans/statistics.md), the exact contract).
 
 - **What is counted.** Views and entrances per entry, referrer hosts, searches on the site with their results and clicks, missing pages, and fetches by
   bots. People are counted by their browser and bots by the site's server, in front of its page cache, and the two are never added together

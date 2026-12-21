@@ -62,8 +62,8 @@ public static partial class KnownBots
     public static bool LooksAutomated(string? userAgent) => !string.IsNullOrEmpty(userAgent) && Automated().IsMatch(userAgent);
 
     /// <summary>
-    /// The bot a user agent names: the first row, longest token first, whose token it has, not followed by a letter, a digit or
-    /// a hyphen; <see cref="Other"/> for one that says it is a bot and isn't in the list; null for what is no bot.
+    /// The bot a user agent names: the first row, longest token first, whose token it has, not after a slash (an address) nor before a letter,
+    /// a digit or a hyphen; <see cref="Other"/> for one that says it is a bot and isn't in the list; null for what is no bot.
     /// </summary>
     /// <param name="userAgent">What the client calls itself.</param>
     /// <param name="bots">The rows to look in, <see cref="Longest"/> token first; the list's own when null.</param>
@@ -79,7 +79,8 @@ public static partial class KnownBots
                  at = userAgent.IndexOf(bot.Token, at + 1, StringComparison.OrdinalIgnoreCase))
             {
                 var end = at + bot.Token.Length;
-                if (end == userAgent.Length || !(char.IsLetterOrDigit(userAgent[end]) || userAgent[end] == '-'))
+                // After a slash it is the end of an operator's address, which several of its bots carry.
+                if ((at == 0 || userAgent[at - 1] != '/') && (end == userAgent.Length || !(char.IsLetterOrDigit(userAgent[end]) || userAgent[end] == '-')))
                 {
                     return bot.Name;
                 }

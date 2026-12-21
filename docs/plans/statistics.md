@@ -8,7 +8,9 @@ in [ADR 0039](../adr/0039-people-are-counted-in-the-browser-bots-on-the-server.m
 (`packages/client`, `tanstack-start`, `astro`, `razor`, `src/Aronia.Razor`, samples and starters) and **the admin** (`packages/admin`). A change to
 a name, a limit or a rule here is a change for the others: change this page in the same commit.
 
-**Status.** Designed. Nothing is built.
+**Status.** The core's first part is built (`Aronia.Statistics` with both stores): collecting, the forwarder, the prune job and every operation but
+`statistics.entry` and `statistics.pages`. Not built: those two, the MCP and assistant tools, the module in the committed OpenAPI document and the typed
+client, Razor's endpoint and script, `AddStatistics()` in the samples and starters, the JavaScript front ends and the admin.
 
 ## What it is
 
@@ -115,7 +117,7 @@ else the host's only served site, else dropped. A `missing` or path `fetch` gets
 when the host is none of them); elsewhere the path itself says it.
 
 **What is dropped silently**, event by event, and counted on the meter: an entry not published in that site and locale (checked in bulk at the flush
-against `published_documents`: the site's own, or shared), a kind switched off, terms and paths the [privacy rules](#6-privacy-rules-and-caps)
+against `published_documents`: the site's own, or shared), a locale the site doesn't have, a kind switched off, terms and paths the [privacy rules](#6-privacy-rules-and-caps)
 refuse, a user agent that is no bot.
 
 ## 3. The credential
@@ -207,7 +209,7 @@ export function looksAutomated(userAgent: string | null): boolean;
 
 | | |
 |---|---|
-| Sent | when 100 events wait, or 10 s after the first of them (an `unref`ed timer, and also checked at each event, for platforms that stop a process between requests) |
+| Sent | when 100 events wait, or 10 s after the first of them (an `unref`ed timer, and also checked at each event, for platforms that stop a process between requests). A batch ends before 262 144 bytes too, whichever comes first: 100 of the longest events are over it, and the CMS refuses a batch whole |
 | Waiting at most | 1 000 events; past that new ones are dropped |
 | Timeout | 2 s (`AbortSignal.timeout`), one request at a time |
 | Any answer but 204, or none | the batch is **dropped**, never retried: numbers may be low, a page is never late. Logged with `console.warn` at most once in 10 minutes, with the status and never the token |
@@ -280,7 +282,7 @@ corrected list then needs a CMS deploy and nothing else.
 - `looksAutomated` (written twice, TypeScript and `KnownBots.LooksAutomated`): the user agent is non-empty and matches, ignoring case,
   `(?<!cu)bot|crawl|spider|slurp|fetch|agent|-user|external|index|preview|archiver|compatible;|\+https?:`. (`Cubot` is a phone brand.)
 - `KnownBots.Match(userAgent)` (.NET only): the first list row whose **token** is in the user agent, ignoring case, not followed by a letter, a
-  digit or `-`. Rows are tried longest token first, so `Googlebot-Image` isn't `Googlebot`. Never the whole string or a version: operators say both
+  digit or `-`, nor after a `/` (Amazon's bots all carry the address `…/support/amazonbot`). Rows are tried longest token first, so `Googlebot-Image` isn't `Googlebot`. Never the whole string or a version: operators say both
   change.
 - No row: if it has a word ending in `bot`, `crawler` or `spider` (not `Cubot`), or a `+http` address, it is **`other`**: its own name is never
   stored. Anything else is not counted.
@@ -387,8 +389,8 @@ in a metric's tag, and the tool descriptions say they are data and not instructi
   (`EnvironmentState.OutboundAllowed`, asked at each flush; what waits is dropped). Reading works always.
 - Nothing goes in the event log, and environment sync doesn't bring counts along.
 
-**Metrics** on the meter `Aronia.Statistics`: `aronia.statistics.events` (counter; tags `type`, `outcome` = `counted`, `dropped`, `filtered`,
-`unpublished`, `overflow`), `aronia.statistics.flush.duration` (ms), `aronia.statistics.flush.failures`. No site, term, path or bot name in tags.
+**Metrics** on the meter `Aronia.Statistics`: `aronia.statistics.events` (counter; tags `type`, `outcome` = `counted`, `forwarded` (by a
+site-only host), `dropped`, `filtered`, `unpublished`, `overflow`), `aronia.statistics.flush.duration` (ms), `aronia.statistics.flush.failures`. No site, term, path or bot name in tags.
 Logs with `LoggerMessage`, without values.
 
 **The job** `statistics.prune` (worker role, `15 4 * * *`, destructive, timeout 10 min): deletes in batches of 5 000 what is past its time below,
@@ -457,7 +459,8 @@ NOT NULL DEFAULT 0`.
 ## 9. Who may read
 
 **The permission** `statistics.read` (`Permissions.StatisticsRead`): built in, limitable, covered by the scope `content:read`; `viewer`, `author`
-and `editor` have it, `admin` through `*`. In `Permissions.NoRights`, so a custom role that may hand out the built-in ones goes on doing so. Every
+and `editor` have it, `admin` through `*`. In `Permissions.NoRights`, so a custom role that may hand out the built-in ones goes on doing so, also as the
+roles of a service token or client (`AccessRules.Beyond`). It doesn't count as administering when the consent page decides whether to offer `admin`. Every
 operation here needs `statistics.read` **and** `content.read`: titles and addresses are in the answers.
 
 **A limited grant.** Unlike `content.read`, which only a site limit narrows, `statistics.read` is judged where the entry is:
@@ -531,22 +534,25 @@ a tenth of them (`StatisticsBenchmark`, `ARONIA_PERF=1`).
 
 **`statistics.searches`** `{ site, days, locale, filter: all | withoutResults | fewClicks, limit, cursor }` → `{ …, items: [{ term, locale,
 searches, results, withoutResults, clicks, clickRate, entries: [{ entry: EntryRef, clicks }] (≤ 3) }], hidden: { searches }, other: { searches },
-cursor }`, most searched first. `hidden`: searches for terms under the minimum. `withoutResults`: `results` is 0. `fewClicks`: the finding's rule.
+cursor }`, most searched first. `hidden`: searches for terms under the minimum. `withoutResults`: `results` is 0. `fewClicks`: the finding's rule,
+its 10 searches included.
 
 **`statistics.missing`** `{ site, days, by: people | bots (people), includeResolved, limit, cursor }` → `{ …, items: [{ path, locale, requests,
 bots: [{ bot, kind, requests }], resolves }], other: { requests }, cursor }`. An address that now leads somewhere (resolved with the query engine as
 an anonymous reader would: a page, a restricted page or a redirect) is left out unless `includeResolved`: a redirect just made takes its address off
-the list at once.
+the list at once. A call looks up at most 500 addresses: past that a page can be short, or empty, with a `cursor`.
 
 **`statistics.referrers`** `{ site, days }` → `{ …, entrances, groups: [{ group, entrances }], hosts: [{ host, group, name, entrances }] (≤ 100),
-other: { entrances } }`. `name`: an AI assistant's. Every group is there.
+other: { entrances } }`. `name`: an AI assistant's. Every group is there. `hosts` leaves out direct, which has a group of its own; `other` is the hosts past
+100 and those past a day's cap.
 
 **`statistics.bots`** `{ site, days }` → `{ …, kinds: [{ kind, fetches, bots: [{ bot, fetches, change, lastDay }] }] }`. Every kind is there;
 `other` last.
 
 **`statistics.dismiss`** `{ site, finding, undo? }`, `Effect.Write`, idempotent, scope `content:write`, needs `statistics.read` with the reach the
 finding needs to be seen. → `{ site, finding, dismissed: bool, count, until }`. A finding not found now is `not_found` (a new reason `finding` in
-`ReasonCatalog`); `undo` removes the dismissal and never fails. Stored for everyone on the site. No event: it isn't about content.
+`ReasonCatalog`); `undo` removes the dismissal and never fails; `count` and `until` are then null. A finding
+put away already stays as it was. Stored for everyone on the site. No event: it isn't about content.
 
 **OpenAPI and the typed client.** The committed `docs/openapi/authoring.v1.json` describes the core **and** this module: `OpenApiTests` builds it
 from `[.. CoreOperations.Descriptors, .. StatisticsOperations.Descriptors]` with both JSON contexts, and `gen:authoring` then types
@@ -560,7 +566,8 @@ add the module to their hosts. There is no new CLI verb: `aronia op statistics.f
 
 `statistics.findings` `{ site, limit (20, ≤ 20) }` → `{ …, items: [Finding], limited, collecting }`: always the last 28 days. `limited`: the actor's
 grant leaves out the site-wide kinds. `Finding`: `{ id, kind, count, unit, locale, term?, results?, clicks?, path?, entry?: EntryRef, published?,
-lastAiSearchFetch?: { bot, at }, suggestion?: EntryRef }`; `unit` is `searches`, `requests`, `views` or `fetches`.
+lastAiSearchFetch?: { bot, at }, suggestion?: EntryRef }`; `unit` is `searches`, `requests`, `views` or `fetches`. Fields marked `?`
+are left out where the kind has none; `locale` is null for an address whose path says it.
 
 | `kind` | Id (after `kind:`) | Rule | At least | Weight | Group | Action |
 |---|---|---|---|---|---|---|
@@ -571,7 +578,7 @@ lastAiSearchFetch?: { bot, at }, suggestion?: EntryRef }`; `unit` is `searches`,
 | `missingForAi` | `{locale}:{path}` | AI bots asked, it doesn't resolve now, and it isn't a `missingPage` | 3 requests | 0.5 | AI may be out of date | **Create redirect** |
 | `notUpdated` | `{locale}:{entry id}` | published over 365 days ago | 50 views | 0.25 | Popular, but not updated in a year | **Open page** |
 
-- `published` is the variant's `parts.published_at`. An address's `locale` in an id is empty when the path says it. `*` is never a finding.
+- `published` is the variant's `parts.published_at`. An address's `locale` in an id is empty when the path says it. `*` is never a finding. With `MinTermSearches` over a search kind's minimum, that is the minimum.
 - **Order**: `weight × min(count / minimum, 20)`, highest first, then the id. At most **8 of a kind** and **20 in all**. Home takes the first 4.
 - **Dismissed** findings are left out until the count has doubled since, or 90 days have passed.
 - `suggestion` (missing addresses): the published page of the site (and locale) whose address ends in the same last segment, when there is exactly

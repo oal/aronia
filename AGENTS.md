@@ -139,6 +139,14 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `writemodeFlow` (`E2E_ONLY=writemode`), the demonstration's `write` scene, and the sample's `Article` and `DocPage` use
   it. The website's docs are [How-to: Turn on write mode](https://github.com/oal/aronia-website/blob/main/seed/docs/how-to/write-mode.md)
   and [The entry editor](https://github.com/oal/aronia-website/blob/main/seed/docs/topics/admin/editor.md).
+- **Statistics (issue 254, [plan](docs/plans/statistics.md), ADR 0039, the CMS's side so far).** `Aronia.Statistics` (`AddStatistics()`): counts arrive at
+  `POST statistics/collect` or through the core's `IStatisticsCollector`, wait in `StatisticsBuffer` and are added to the module's own tables, which
+  `IStatisticsStore.EnsureAsync` makes at startup (no system migration; both stores, both alike). A site-only host sends them on (`StatisticsForwarder`).
+  Tests drive both with `FlushAsync`; `StatisticsSupport.cs`' `Stats` makes hosts and events, and a test host counts only with
+  `Aronia:Statistics:Enabled=true` (development doesn't). Terms and paths are typed by strangers: never in a log, an exception, a problem or a metric's tag.
+  Bots and referrer groups are looked up when reading (`KnownBots`, `KnownReferrers`), so only names are stored; `tests/fixtures/statistics` holds both and
+  the text rules. A kind of finding is a row in `FindingRules` and in the plan's table. Test databases are copies of a shared template, which may already
+  have the module's tables.
 
 ## Build and test
 

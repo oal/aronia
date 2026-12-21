@@ -21,5 +21,6 @@
     <InternalsVisibleTo Include="Aronia.Statistics" />
     <InternalsVisibleTo Include="Aronia.Razor" />
     <InternalsVisibleTo Include="Aronia.Testing" />
+    <InternalsVisibleTo Include="Aronia.IntegrationTests" />
   </ItemGroup>
 </Project>

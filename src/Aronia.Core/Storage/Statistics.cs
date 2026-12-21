@@ -210,7 +210,7 @@ public sealed record StatisticsClickTotal(string Locale, string Term, Guid Entry
 
 /// <summary>Missing addresses by how often they were asked for, most first and then by key.</summary>
 /// <param name="Bots">The bots whose requests count; null for people's.</param>
-public sealed record StatisticsMissingQuery(string Site, StatisticsPeriod Period, StatisticsBots? Bots, int AtLeast, int Limit)
+public sealed record StatisticsMissingQuery(string Site, StatisticsPeriod Period, StatisticsBotFilter? Bots, int AtLeast, int Limit)
 {
     public string? Locale { get; init; }
 
@@ -224,7 +224,7 @@ public sealed record StatisticsMissingQuery(string Site, StatisticsPeriod Period
 }
 
 /// <summary>Bots by name; every one when null.</summary>
-public sealed record StatisticsBots(IReadOnlyCollection<string>? Names);
+public sealed record StatisticsBotFilter(IReadOnlyCollection<string>? Names);
 
 public sealed record StatisticsMissingTotal(string Locale, string Path, long Requests);
 
