@@ -367,7 +367,7 @@ public sealed partial class AuthorizationServer(
             TokenUsers.Stamp(details, signedIn.User.Id, user);
             await session.Operations.InsertTokenAsync(new TokenRow(
                 Guid.CreateVersion7(now), TokenKinds.OAuth, OperationExecutor.HashToken(token), token[..10] + "…", "Aronia admin", signedIn.User.Id, SessionClientName, Agent: false,
-                Scopes.All, [], null, details, now, new ActorRef(ActorKind.User, signedIn.User.Id, SessionClientName), expires, null, null), cancellationToken).ConfigureAwait(false);
+                Scopes.Default, [], null, details, now, new ActorRef(ActorKind.User, signedIn.User.Id, SessionClientName), expires, null, null), cancellationToken).ConfigureAwait(false);
             await session.CommitAsync(cancellationToken).ConfigureAwait(false);
             return (token, expires);
         }, () => new OAuthException("temporarily_unavailable", "Something changed at the same time. Try again.", 503), cancellationToken).ConfigureAwait(false);

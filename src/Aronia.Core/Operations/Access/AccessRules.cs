@@ -47,6 +47,13 @@ public static class Permissions
     /// </summary>
     public const string AssistantUse = "assistant.use";
 
+    /// <summary>
+    /// Reads how the site is used (docs/spec/10-platform.md#statistics): views, searches, missing pages, bots' fetches. Totals
+    /// alone, about nobody. Site-wide numbers need it for the whole site, an entry's where the entry is.
+    /// Covered by <c>content:read</c>.
+    /// </summary>
+    public const string StatisticsRead = "statistics.read";
+
     /// <summary>Every permission but the explicit ones: what a grant of <c>*</c> (the <c>admin</c> role) stands for.</summary>
     public const string All = "*";
 
@@ -54,7 +61,7 @@ public static class Permissions
     [
         ContentRead, ContentWrite, ContentPublish, ContentDelete, ContentVisibility, ChangesetsApprove, AssetsUpload, SchemaApply,
         UsersManage, RolesManage, SettingsManage, WebhooksManage, JobsRun, HandlersManage, TokensManage, AuditRead, GraphQLRegister, SyncReadPersonalData,
-        ContentBackdate, AssistantUse,
+        ContentBackdate, AssistantUse, StatisticsRead,
     ];
 
     /// <summary>
@@ -65,11 +72,11 @@ public static class Permissions
 
     /// <summary>
     /// The permissions that give no rights over content or people (<see cref="AssistantUse"/>: the assistant acts as the
-    /// person, within their own permissions). Granting a role and acting on another user's access don't require the actor
+    /// person, within their own permissions; <see cref="StatisticsRead"/>: totals about nobody). Granting a role and acting on another user's access don't require the actor
     /// to hold them (docs/spec/09-security.md#permissions), so a custom role that grants <c>editor</c> or <c>author</c>
     /// without them keeps working.
     /// </summary>
-    public static IReadOnlyList<string> NoRights { get; } = [AssistantUse];
+    public static IReadOnlyList<string> NoRights { get; } = [AssistantUse, StatisticsRead];
 
     /// <summary>
     /// The built-in permissions that administer the platform rather than content: a limited grant
@@ -103,9 +110,9 @@ public static class AccessRules
     [
         new("admin", [Permissions.All]),
         new("editor", [Permissions.ContentRead, Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete, Permissions.ContentVisibility,
-            Permissions.ChangesetsApprove, Permissions.AssetsUpload, Permissions.AssistantUse]),
-        new("author", [Permissions.ContentRead, Permissions.ContentWrite, Permissions.AssetsUpload, Permissions.AssistantUse]),
-        new("viewer", [Permissions.ContentRead]),
+            Permissions.ChangesetsApprove, Permissions.AssetsUpload, Permissions.AssistantUse, Permissions.StatisticsRead]),
+        new("author", [Permissions.ContentRead, Permissions.ContentWrite, Permissions.AssetsUpload, Permissions.AssistantUse, Permissions.StatisticsRead]),
+        new("viewer", [Permissions.ContentRead, Permissions.StatisticsRead]),
     ];
 
     /// <summary>The permission an operation's scope implies (null for an operation without a scope).</summary>
@@ -129,7 +136,7 @@ public static class AccessRules
         }
         return permission switch
         {
-            Permissions.ContentRead => scopes.Contains(Scopes.ContentRead),
+            Permissions.ContentRead or Permissions.StatisticsRead => scopes.Contains(Scopes.ContentRead),
             Permissions.ContentWrite or Permissions.AssetsUpload or Permissions.ContentVisibility or Permissions.ContentBackdate or Permissions.AssistantUse
                 => scopes.Contains(Scopes.ContentWrite),
             Permissions.ContentPublish => scopes.Contains(Scopes.ContentPublish),

@@ -133,5 +133,16 @@ public static class Scopes
     public const string SchemaApply = "schema:apply";
     public const string Admin = "admin";
 
-    public static IReadOnlyList<string> All { get; } = [ContentRead, ContentWrite, ContentPublish, ContentDelete, SchemaApply, Admin];
+    /// <summary>
+    /// Sends counts to the statistics module's endpoint, and nothing else (docs/spec/09-security.md#statistics): it covers no
+    /// permission, a token with it alone is refused every operation, and neither <c>*</c> nor <see cref="Admin"/> stands
+    /// for it there. Only a service token that names it has it.
+    /// </summary>
+    public const string StatisticsCollect = "statistics:collect";
+
+    /// <summary>Every scope a token can be given by name.</summary>
+    public static IReadOnlyList<string> All { get; } = [ContentRead, ContentWrite, ContentPublish, ContentDelete, SchemaApply, Admin, StatisticsCollect];
+
+    /// <summary>What a token gets when nobody names its scopes: all of them but <see cref="StatisticsCollect"/>.</summary>
+    public static IReadOnlyList<string> Default { get; } = [.. All.Where(s => s != StatisticsCollect)];
 }

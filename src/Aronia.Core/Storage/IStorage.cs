@@ -125,6 +125,9 @@ public interface IStorageSession : IAsyncDisposable
     /// <summary>Users, OAuth clients' metadata, authorizations, codes and refresh tokens.</summary>
     IIdentityStore Identity { get; }
 
+    /// <summary>The statistics module's totals: its tables are there only on a host with the module.</summary>
+    IStatisticsStore Statistics { get; }
+
     ValueTask CommitAsync(CancellationToken cancellationToken);
 
     ValueTask RollbackAsync(CancellationToken cancellationToken);

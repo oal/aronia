@@ -95,6 +95,12 @@ public sealed class RateLimitOptions
     /// </summary>
     public RateLimitPolicyOptions Assistant { get; set; } = new() { PerActor = 20, PerNetwork = 20 };
 
+    /// <summary>
+    /// The statistics module's collect endpoints (docs/spec/09-security.md#statistics): per service token on the CMS's, which a
+    /// site's servers share, and per network for anything else and for the browsers a Razor site answers.
+    /// </summary>
+    public RateLimitPolicyOptions Statistics { get; set; } = new() { PerActor = 600, PerNetwork = 240 };
+
     /// <summary>Fetches of Client ID Metadata Documents, per host they are fetched from.</summary>
     public RateLimitPolicyOptions Cimd { get; set; } = new() { PerHost = 30 };
 
@@ -129,6 +135,7 @@ public sealed class RateLimitOptions
         RateLimitPolicies.Cimd => Cimd,
         RateLimitPolicies.Search => Search,
         RateLimitPolicies.Assistant => Assistant,
+        RateLimitPolicies.Statistics => Statistics,
         _ => null,
     };
 }
@@ -147,7 +154,10 @@ public static class RateLimitPolicies
     /// <summary>The admin assistant's turns (M22): a package's endpoint names it with <c>RequireRateLimit("assistant")</c>.</summary>
     public const string Assistant = "assistant";
 
-    public static readonly IReadOnlyList<string> All = [Query, GraphQL, Authoring, Identity, Mcp, Cimd, Search, Assistant];
+    /// <summary>Counts sent to the statistics module (<c>Aronia.Statistics</c>), and those a Razor site takes from browsers.</summary>
+    public const string Statistics = "statistics";
+
+    public static readonly IReadOnlyList<string> All = [Query, GraphQL, Authoring, Identity, Mcp, Cimd, Search, Assistant, Statistics];
 }
 
 public enum RateLimitKind

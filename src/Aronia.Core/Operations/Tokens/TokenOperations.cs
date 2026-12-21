@@ -306,7 +306,7 @@ internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandl
                     "Sign in to create a personal access token (in development: POST /api/authoring/v1/auth/local), or ask an administrator.");
             }
         }
-        var scopes = kind == TokenKinds.Read ? [] : (op.Scopes ?? (actor.Scopes.Contains("*") ? Operations.Scopes.All : actor.Scopes)).Distinct(StringComparer.Ordinal).ToList();
+        var scopes = kind == TokenKinds.Read ? [] : (op.Scopes ?? (actor.Scopes.Contains("*") ? Operations.Scopes.Default : actor.Scopes.Where(s => s != Operations.Scopes.StatisticsCollect))).Distinct(StringComparer.Ordinal).ToList();
         if (scopes.FirstOrDefault(s => !actor.HasScope(s)) is { } wider)
         {
             throw Fail.Refused(RefusedReason.MissingScope, $"A token can't have the scope '{wider}', which the token creating it doesn't carry.",
