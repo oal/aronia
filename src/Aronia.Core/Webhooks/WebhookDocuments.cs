@@ -809,16 +809,17 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
     /// <summary>
     /// Leaves out of a document what is about an entry the public doesn't read, as the shaper does for a reader who doesn't
     /// see it: a stub, an expanded document, a field's internal link and a shared component go (null, or out of their list); a
-    /// rich-text link keeps its target's id without its title and URL. Returns whether <paramref name="node"/> itself goes.
+    /// rich-text link keeps its target's id without its title, URL and resolved <c>url</c>. Returns whether
+    /// <paramref name="node"/> itself goes. <paramref name="linkMarkAttrs"/> says the node is a link mark's attributes.
     /// </summary>
-    internal static bool LeaveOut(JsonNode? node, Func<Guid, bool> hidden)
+    internal static bool LeaveOut(JsonNode? node, Func<Guid, bool> hidden, bool linkMarkAttrs = false)
     {
         switch (node)
         {
             case JsonObject o:
                 if (o["kind"] is JsonValue kind && kind.TryGetValue<string>(out var text) && text == "internal" && o["ref"] is JsonObject target && Id(target["id"]) is { } linked && hidden(linked))
                 {
-                    if (o.ContainsKey("url"))
+                    if (!linkMarkAttrs)
                     {
                         return true; // a field's internal link
                     }
@@ -828,6 +829,10 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
                         linkSys["title"] = null;
                         linkSys["url"] = null;
                         linkSys["locale"] = null;
+                    }
+                    if (o.ContainsKey("url"))
+                    {
+                        o["url"] = null;
                     }
                     return false;
                 }
@@ -839,9 +844,10 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
                 {
                     return true; // a shared component: out of its list, or a rich-text block out of the document's content
                 }
+                var isLinkMark = (string?)o["type"] == "link";
                 foreach (var (key, child) in o.ToList())
                 {
-                    if (LeaveOut(child, hidden))
+                    if (LeaveOut(child, hidden, isLinkMark && key == "attrs"))
                     {
                         o[key] = null;
                     }

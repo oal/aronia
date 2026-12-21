@@ -390,6 +390,9 @@ describe("references compared by identity", () => {
     expect(identityOf({ type: "link", attrs: { kind: "internal", ref: stub("A"), anchor: "x", url: "/a#x" } })).toEqual(
       identityOf({ type: "link", attrs: { kind: "internal", ref: { id: stub("A").id }, anchor: "x", url: "/b#x" } }),
     );
+    // A plain object whose keys happen to be a link's isn't one: its url is content.
+    expect(identityOf({ kind: "internal", url: "a" })).not.toEqual(identityOf({ kind: "internal", url: "b" }));
+    expect(identityOf({ kind: "external", url: "a" })).not.toEqual(identityOf({ kind: "external", url: "b" }));
   });
 
   it("keeps a reference chosen while the referenced entry was published, and a removal of a shared component whose entry changed", () => {

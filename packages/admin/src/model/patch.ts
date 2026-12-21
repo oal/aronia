@@ -322,7 +322,7 @@ export function identityOf(value: JsonValue | undefined): JsonValue | undefined 
   for (const [key, inner] of Object.entries(value)) {
     if (key === "sys" && isObject(inner) && (inner["ref"] === null || shared !== null)) continue;
     if (key === "fields" && shared !== null) continue;
-    if (key === "url" && (value["kind"] === "internal" || (value["kind"] === "external" && inner === value["href"]))) continue;
+    if (key === "url" && ((value["kind"] === "internal" && isObject(value["ref"])) || (value["kind"] === "external" && inner === value["href"]))) continue;
     out[key] = identityOf(inner) ?? null;
   }
   if (shared !== null) out["ref"] = shared;
