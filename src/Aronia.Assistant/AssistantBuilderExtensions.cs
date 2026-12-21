@@ -25,11 +25,14 @@ public static class AssistantBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
         var services = builder.Services;
-        services.AddOptions<AssistantOptions>().Configure<IServiceProvider>((options, sp) =>
+        services.AddOptions<AssistantOptions>()
+            .BindResumable(AssistantOptions.Section, static (configuration, options) => configuration.Bind(options))
+            .ValidateOnStart();
+        if (configure is not null)
         {
-            sp.GetService<IConfiguration>()?.GetSection(AssistantOptions.Section).Bind(options);
-            configure?.Invoke(options);
-        });
+            services.Configure(configure);
+        }
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<AssistantOptions>, AssistantOptionsValidator>());
         services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<AssistantOptions>>().Value);
         services.TryAddSingleton<AssistantState>();
         services.TryAddSingleton<IAdminAssistantInfo>(sp => sp.GetRequiredService<AssistantState>());

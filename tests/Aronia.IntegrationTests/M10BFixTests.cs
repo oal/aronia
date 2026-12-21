@@ -129,14 +129,9 @@ public sealed class M10BFixTests : IDisposable
         var networks = new RateLimiter(new RateLimitOptions { ExemptNetworks = ["10.0.0.0/8"] }, clock, enabledByDefault: true);
         Assert.True(networks.IsExempt(IPAddress.Parse("10.2.3.4"), forwarded: true));
 
-        // The warning about forwarding headers nothing consumed: the first time, then once an hour at most (M10-B2).
-        Assert.True(production.ShouldWarnUnconsumedForwarding());
-        Assert.False(production.ShouldWarnUnconsumedForwarding());
-        clock.Advance(TimeSpan.FromMinutes(59));
-        Assert.False(production.ShouldWarnUnconsumedForwarding());
-        clock.Advance(TimeSpan.FromMinutes(1));
-        Assert.True(production.ShouldWarnUnconsumedForwarding());
-        Assert.False(production.ShouldWarnUnconsumedForwarding());
+        // The first refused anonymous Query API reader: once only.
+        Assert.True(production.ShouldWarnAnonymousRefusal());
+        Assert.False(production.ShouldWarnAnonymousRefusal());
     }
 
     [Fact]

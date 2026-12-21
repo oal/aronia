@@ -54,6 +54,21 @@ public sealed class AroniaAdminOptions
     }
 }
 
+/// <summary>Checks <c>Aronia:Admin</c> at startup (docs/spec/02-architecture.md).</summary>
+internal sealed class AroniaAdminOptionsValidator : IValidateOptions<AroniaAdminOptions>
+{
+    public ValidateOptionsResult Validate(string? name, AroniaAdminOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var failures = new List<string>();
+        if (options.Origin is { Length: > 0 } origin && (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || AroniaAdminOptions.OriginOf(uri) is null))
+        {
+            failures.Add($"Aronia:Admin:Origin is '{origin}'; use an absolute http(s) origin such as https://cms.example.com.");
+        }
+        return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+    }
+}
+
 /// <summary>The origin people open the admin at: <see cref="AroniaAdminOptions.Origin"/>, else the issuer.</summary>
 internal sealed class AdminCmsOrigin(IOptions<AroniaAdminOptions> options, IOptions<AroniaIdentityOptions> identity) : ICmsOrigin
 {
@@ -84,7 +99,10 @@ public static class AdminBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.AddIdentity();
-        var options = builder.Services.AddOptions<AroniaAdminOptions>().BindConfiguration(AroniaAdminOptions.Section);
+        var options = builder.Services.AddOptions<AroniaAdminOptions>()
+            .BindResumable(AroniaAdminOptions.Section, static (configuration, options) => configuration.Bind(options))
+            .ValidateOnStart();
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<AroniaAdminOptions>, AroniaAdminOptionsValidator>());
         if (configure is not null)
         {
             options.Configure(configure);

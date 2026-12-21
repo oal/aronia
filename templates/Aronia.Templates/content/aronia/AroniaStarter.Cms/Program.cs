@@ -24,9 +24,9 @@ using AroniaStarter.Model;
 // system schema migrates and the content model's schema plan applies. AddMcp() serves the remote MCP server at /mcp
 // with its OAuth flow and sign-in page: in development on this machine the local developer signs in there; people sign
 // in with passkeys (invite them with aronia users invite; email goes out through Aronia:Email:Smtp) or through
-// identity providers (Aronia:Identity:Oidc or Aronia:Identity:Providers, or WithOidc in the AppHost). Outside
-// development set the host's public URL (Aronia:Identity:Issuer; the host doesn't start without it). AddAdmin() serves
-// the review and approval UI at /admin: the approval links the CLI and MCP give open there.
+// identity providers (Aronia:Identity:Oidc or Aronia:Identity:Providers, or WithOidc in the AppHost). AddAdmin() serves
+// the review and approval UI at /admin: the approval links the CLI and MCP give open there. For what a production host
+// needs in configuration, see https://getaronia.com/docs/how-to/deploy.
 
 // Without an email sender, the first administrator (an address granted roles in Aronia:Access:Grants) or anyone locked
 // out gets a passkey through a recovery link this command prints on the server (valid for 24 hours). The link starts
@@ -83,33 +83,8 @@ builder.AddAronia(cms => cms
     .AddAdmin());
 //#endif
 
-//#if (razor)
-// Outside development name the site's address, for absolute URLs, the sitemap and search engines, and better still give the
-// CMS a host name of its own: scripts on the site's pages then can't reach the admin, and its addresses are free for pages.
-//
-//   "Aronia": { "Sites": { "main": { "Origin": "https://www.example.com", "Indexable": true } },
-//               "Admin": { "Origin": "https://cms.example.com" }, "Identity": { "Issuer": "https://cms.example.com" } }
-//
-//#endif
-// Behind a reverse proxy or load balancer, the per-IP throttles (recovery requests, password attempts) and the rate
-// limits need the client's address, not the proxy's. Name your proxies, and only they may set it (X-Forwarded-For and
-// -Proto), in appsettings.Production.json or the environment:
-//
-//   "Aronia": { "ForwardedHeaders": { "KnownProxies": [ "10.0.0.10" ], "KnownNetworks": [ "10.0.2.0/24" ] } }
-//   Aronia__ForwardedHeaders__KnownProxies__0=10.0.0.10
-//
-//#if (razor)
-// Outside development the rate limits are on and count anonymous requests per address, loopback included (a proxy on
-// the same machine would otherwise switch them off for everyone); a page counts once, for its visitor. Kestrel on a
-//#else
-// Outside development the rate limits are on and count anonymous requests per address, loopback included (a proxy on
-// the same machine would otherwise switch them off for everyone), so the front end's server-side rendering, which reads anonymously from a few addresses, needs one of:
-//
-//   "Aronia": { "RateLimits": { "ExemptNetworks": [ "10.0.1.0/24" ] } }   // the front end's servers (appsettings.Production.json)
-//
-// or a read token for the front end (aronia op tokens.create kind=read name=web site=main), so it counts as itself. Kestrel on a
-//#endif
-// Unix socket has no client address: every request there counts as one network unless a known proxy names the client.
+// What a production host configures (the site's and CMS's origins, the trusted reverse proxies for X-Forwarded-*, and
+// the rate-limit exemptions or read token a front end needs): https://getaronia.com/docs/how-to/deploy.
 
 var app = builder.Build();
 if (recoveryLink)

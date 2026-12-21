@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Example.Model;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Aronia.AspNetCore;
 using Aronia.Mcp;
 using Aronia.RateLimits;
@@ -286,15 +287,40 @@ public sealed class RateLimitTests
     }
 
     [Fact]
-    public void Exempt_networks_must_parse()
+    public async Task Exempt_networks_must_parse()
     {
         var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
-        var error = Assert.Throws<InvalidOperationException>(() => new RateLimiter(new RateLimitOptions { ExemptNetworks = ["10.0.0.0/33"] }, clock, true));
-        Assert.Contains("ExemptNetworks", error.Message, StringComparison.Ordinal);
+        var problems = new RateLimitOptions { ExemptNetworks = ["10.0.0.0/33"] }.Problems();
+        Assert.Contains(problems, p => p.Contains("ExemptNetworks has '10.0.0.0/33'", StringComparison.Ordinal));
+        var refused = await Assert.ThrowsAsync<Hosting.AroniaStartupException>(() => StartAsync(new() { ["ExemptNetworks:0"] = "10.0.0.0/33" }));
+        Assert.Contains("Aronia:RateLimits:ExemptNetworks has '10.0.0.0/33'", refused.Message, StringComparison.Ordinal);
         var limiter = new RateLimiter(new RateLimitOptions { ExemptNetworks = ["10.0.0.0/8"], ExemptLoopback = false }, clock, true);
         Assert.True(limiter.IsExempt(IPAddress.Parse("10.1.2.3")));
         Assert.False(limiter.IsExempt(IPAddress.Loopback));
         Assert.Equal("2001:db8:1:2::/64", ClientNetwork.Of(IPAddress.Parse("2001:db8:1:2:3:4:5:6")));
         Assert.Equal("203.0.113.1", ClientNetwork.Of(IPAddress.Parse("::ffff:203.0.113.1")));
+    }
+
+    [Fact]
+    public async Task The_first_refused_anonymous_Query_API_reader_is_logged_once_with_the_address_and_fix()
+    {
+        var logs = new CapturingLoggerProvider();
+        await using var host = await StartAsync(new() { ["Query:PerNetwork"] = "1" }, cms => cms.Services.AddSingleton<ILoggerProvider>(logs));
+        host.RemoteAddress = Somewhere;
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(host.Query, "entries?site=main")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await GetAsync(host.Query, "entries?site=main")).StatusCode);
+        var warnings = logs.Entries.Where(e => e.Level == LogLevel.Warning && e.Message.Contains("anonymous Query API request", StringComparison.Ordinal)).ToList();
+        var warning = Assert.Single(warnings).Message;
+        Assert.Contains(Somewhere.ToString(), warning, StringComparison.Ordinal);
+        Assert.Contains("Aronia:RateLimits:ExemptNetworks", warning, StringComparison.Ordinal);
+        Assert.Contains("read token", warning, StringComparison.Ordinal);
+        // More refusals from the same or another address don't add to the log.
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(host.Query, "entries?site=main")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await GetAsync(host.Query, "entries?site=main")).StatusCode);
+        host.RemoteAddress = Elsewhere;
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(host.Query, "entries?site=main")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await GetAsync(host.Query, "entries?site=main")).StatusCode);
+        Assert.Single(logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("anonymous Query API request", StringComparison.Ordinal));
     }
 }

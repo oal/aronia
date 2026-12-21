@@ -200,7 +200,7 @@ internal sealed class IdentityCmsOrigin(Microsoft.Extensions.Configuration.IConf
 }
 
 /// <summary>Checks <c>Aronia:Identity</c> at startup (a misconfiguration stops the host, docs/spec/02-architecture.md).</summary>
-internal sealed partial class AroniaIdentityOptionsValidator(IOptions<AroniaHostOptions> host) : IValidateOptions<AroniaIdentityOptions>
+internal sealed partial class AroniaIdentityOptionsValidator(AroniaHostSettings host) : IValidateOptions<AroniaIdentityOptions>
 {
     public ValidateOptionsResult Validate(string? name, AroniaIdentityOptions options)
     {

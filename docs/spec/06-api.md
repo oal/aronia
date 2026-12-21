@@ -710,14 +710,18 @@ authenticated, for MCP too):
   from `Aronia:RateLimits:ExemptNetworks` (CIDR, say the front end's servers, which otherwise send anonymous requests
   from one address; or give them a read token), and nothing inside the host (publishing, workers, jobs, webhooks). A
   loopback request that still carries `X-Forwarded-For` or `Forwarded` (a proxy's, which no forwarded headers
-  middleware applied: it removes what it applies) is never exempt, and the host logs a warning the first time it sees
-  one. The template's and the sample's `Program.cs` show both ways for a site's own server-side rendering.
+  middleware applied: it removes what it applies) is never exempt, and outside development the host logs a warning the
+  first time it sees a request with an unapplied forwarding header, on any endpoint and whether or not limits are
+  enabled. The sample's `Program.cs` shows both ways for a site's own server-side rendering.
 - **Search** (M10-B): a vector search (`mode=semantic|hybrid`, through REST, batch or GraphQL) that needs a query
   embedding the replica hasn't cached also counts against the `search` policy (300 per actor, 30 per network) with the
   keys its API counted it against; past it, the search ranks by full text (below). Only provider calls are counted.
 - **Environments.** On by default in every environment kind but development (`Aronia:RateLimits:Enabled` overrides).
   Behind a proxy, per-network limits need the proxy named in `Aronia:ForwardedHeaders`
-  ([09](09-security.md#identity)), or every client is the proxy's network (one count for everyone, never none).
+  ([09](09-security.md#identity)), or every client is the proxy's network (one count for everyone, never none). When
+  the limiter first refuses an anonymous Query API reader, the host logs one warning naming the address and pointing to
+  `Aronia:RateLimits:ExemptNetworks` (a CIDR network) or a read token for a front end's server-side rendering; it isn't
+  repeated.
 - **Per replica.** Counters live in the process: with N replicas behind a balancer a key gets up to N times its limit.
   That is the trade-off for not writing to Postgres on every read; the per-flow security throttles (recovery,
   invitations, passwords, registrations, device codes) stay in Postgres (`throttle_hits`), counted across replicas,

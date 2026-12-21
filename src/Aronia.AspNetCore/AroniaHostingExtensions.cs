@@ -48,12 +48,18 @@ public static class AroniaHostingExtensions
         var services = builder.Services;
         var environment = builder.Environment;
         services.AddOptions<AroniaHostOptions>()
-            .Bind(builder.Configuration.GetSection(AroniaHostOptions.Section))
+            .BindResumable(AroniaHostOptions.Section, static (configuration, options) => configuration.Bind(options))
             .PostConfigure(options => options.EnvironmentKind = ResolveKind(options.Environment, environment))
             .ValidateOnStart();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<AroniaHostOptions>, AroniaHostOptionsValidator>());
-        // Aronia:ForwardedHeaders: the reverse proxies trusted to name the client's address and scheme.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<AroniaHostOptions>, SiteOriginsOptionsValidator>());
+        services.Replace(ServiceDescriptor.Singleton(typeof(IOptionsFactory<>), typeof(SafeOptionsFactory<>)));
+        services.TryAddSingleton<AroniaHostSettings>();
+        // Aronia:ForwardedHeaders: the reverse proxies trusted to name the client's address and scheme. The warning about
+        // forwarding headers nothing applied runs after that middleware, outside development, whatever rate limits are.
         ForwardedHeadersSetup.Add(services, builder.Configuration);
+        services.TryAddSingleton<UnappliedForwardingHeaders>();
+        services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, UnappliedForwardingHeadersStartupFilter>();
         // A path the APIs don't have, or a method a path doesn't take, answers as a problem rather than an empty body.
         services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, ApiFallbackProblems>();
 
@@ -195,14 +201,12 @@ public static class AroniaHostingExtensions
         services.TryAddSingleton<Aronia.Operations.Entries.ISharedAddresses>(sp => sp.GetRequiredService<HostNames>());
         services.TryAddSingleton<IPreviewAdminOrigin, ConfiguredPreviewAdminOrigin>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<MatcherPolicy, HostNamesPolicy>());
-        services.TryAddSingleton(sp =>
-        {
-            // Aronia:RateLimits (docs/spec/06-api.md#rate-limits): on outside development unless configured.
-            var limits = new Aronia.RateLimits.RateLimitOptions();
-            builder.Configuration.GetSection("Aronia:RateLimits").Bind(limits);
-            return new Aronia.RateLimits.RateLimiter(limits, sp.GetRequiredService<TimeProvider>(),
-                enabledByDefault: sp.GetRequiredService<IOptions<AroniaHostOptions>>().Value.EnvironmentKind != EnvironmentKind.Development);
-        });
+        services.AddOptions<Aronia.RateLimits.RateLimitOptions>()
+            .BindResumable("Aronia:RateLimits", static (configuration, options) => configuration.Bind(options))
+            .ValidateOnStart();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<Aronia.RateLimits.RateLimitOptions>, RateLimitOptionsValidator>());
+        services.TryAddSingleton(sp => new Aronia.RateLimits.RateLimiter(sp.GetRequiredService<IOptions<Aronia.RateLimits.RateLimitOptions>>().Value, sp.GetRequiredService<TimeProvider>(),
+            enabledByDefault: sp.GetRequiredService<IOptions<AroniaHostOptions>>().Value.EnvironmentKind != EnvironmentKind.Development));
         // The Data Protection key ring lives in the system schema, so cookies stay valid across restarts and replicas.
         services.AddDataProtection();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<Microsoft.AspNetCore.DataProtection.KeyManagement.KeyManagementOptions>, AroniaKeyRingSetup>());
@@ -230,6 +234,7 @@ public static class AroniaHostingExtensions
     public static IEndpointRouteBuilder MapAronia(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        AroniaStartupValidation.Validate(endpoints);
         var services = endpoints.ServiceProvider;
         var surfaces = services.GetServices<IAroniaEndpoints>().ToList();
         var siteOnly = services.GetRequiredService<IOptions<AroniaHostOptions>>().Value.SiteOnly;
@@ -263,7 +268,11 @@ public static class AroniaHostingExtensions
     }
 
     /// <summary>Maps the Authoring API on its own, for example to put it on another host name or port.</summary>
-    public static RouteGroupBuilder MapAroniaAuthoring(this IEndpointRouteBuilder endpoints) => AuthoringEndpoints.Map(endpoints);
+    public static RouteGroupBuilder MapAroniaAuthoring(this IEndpointRouteBuilder endpoints)
+    {
+        AroniaStartupValidation.Validate(endpoints);
+        return AuthoringEndpoints.Map(endpoints);
+    }
 
     /// <summary>
     /// <c>/health/live</c> (the process answers) and <c>/health/ready</c> (startup finished, the database answers, the
@@ -271,6 +280,7 @@ public static class AroniaHostingExtensions
     /// </summary>
     public static IEndpointRouteBuilder MapAroniaHealth(this IEndpointRouteBuilder endpoints)
     {
+        AroniaStartupValidation.Validate(endpoints);
         MapHealth(endpoints, "");
         return endpoints;
     }
@@ -282,9 +292,13 @@ public static class AroniaHostingExtensions
     }
 
     /// <summary>Maps the Query API on its own.</summary>
-    public static RouteGroupBuilder MapAroniaQuery(this IEndpointRouteBuilder endpoints) => QueryEndpoints.Map(endpoints);
+    public static RouteGroupBuilder MapAroniaQuery(this IEndpointRouteBuilder endpoints)
+    {
+        AroniaStartupValidation.Validate(endpoints);
+        return QueryEndpoints.Map(endpoints);
+    }
 
-    private static EnvironmentKind ResolveKind(string? configured, IHostEnvironment environment)
+    internal static EnvironmentKind ResolveKind(string? configured, IHostEnvironment environment)
     {
         if (configured is not null && Enum.TryParse<EnvironmentKind>(configured, ignoreCase: true, out var kind))
         {

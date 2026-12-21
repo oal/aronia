@@ -168,7 +168,8 @@ below). The principles below hold in both.
 
     (`Aronia__ForwardedHeaders__KnownProxies__0=10.0.0.10` in the environment). With either set, `AddAronia` puts ASP.NET
     Core's forwarded headers middleware first in the pipeline (a startup filter), applying `X-Forwarded-For` and
-    `X-Forwarded-Proto` from those addresses only; an entry that isn't an address (or a CIDR network) stops startup.
+    `X-Forwarded-Proto` from those addresses only; an entry that isn't an address (or a CIDR network) is a failure in
+    the startup configuration report ([02](02-architecture.md#hosting)).
     The sample host and the template take it from there; a host that configures the middleware itself leaves the key
     unset. Don't use ASP.NET Core's `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` instead: it clears the known proxies and networks, so it
     trusts `X-Forwarded-For` from anyone who can reach the host directly, and a client can then pick a new address per
@@ -178,8 +179,11 @@ below). The principles below hold in both.
     anonymous requests on the same address, so they need it too: without it every client behind the proxy is one
     network, and since M10-B a loopback request carrying forwarding headers is never exempt. A request whose forwarding
     headers nothing applied (its sender isn't a known proxy, or the header is `Forwarded`, which isn't read) counts as
-    the sender's own network, and the host warns at most once an hour, naming the address: add it to `KnownProxies` if
-    it is the proxy; otherwise a client sent the header itself.
+    the sender's own network. Outside development the host logs one warning the first time it sees such a request (an
+    `X-Forwarded-For`, `X-Forwarded-Proto` or `Forwarded` header still on the request), on any endpoint and whether or
+    not rate limits are enabled, naming the address and the key to set: add it to `KnownProxies` (or `KnownNetworks`)
+    if it is the proxy; otherwise a client sent the header itself and it was ignored. The warning isn't repeated, so a
+    visitor can't fill the log by sending the header.
   - **Upgrading from M7.** Built-in users are on by default (`Aronia:Identity:BuiltInUsers`), so an M7 deployment
     that signed people in through one provider now shows a sign-in page (passkeys, and a button for the provider)
     instead of going straight to the provider, and the recovery page offers the first-administrator path (an address
@@ -1287,10 +1291,11 @@ lists files finds it: make the asset restricted too).
   M10-B: a token counts against its actor and client only on an API that accepts it (anything else counts against
   the network, so a shared preview token sent to the Authoring API can't lock out its creator), read and preview tokens
   count as themselves; loopback is exempt by default in development only, and never when the request still carries
-  forwarding headers (a proxy on the same machine that isn't a known proxy: the host warns once an hour);
-  each IPv4 /24 and IPv6 /48 also has an aggregate limit counted before its networks get keys; vector searches that
-  need a new query embedding count against the `search` policy and the replica's query-embedding budget, past which
-  they rank by full text.
+  forwarding headers (a proxy on the same machine that isn't a known proxy: the host warns once); the first refused
+  anonymous Query API reader is logged once too, naming the address and `Aronia:RateLimits:ExemptNetworks` or a read
+  token; each IPv4 /24 and IPv6 /48 also has an aggregate limit counted before its networks get keys; vector searches
+  that need a new query embedding count against the `search` policy and the replica's query-embedding budget, past
+  which they rank by full text.
 - Problem responses never contain stack traces. `WWW-Authenticate` survives custom error pages.
 
 ### A site and the admin on one host name

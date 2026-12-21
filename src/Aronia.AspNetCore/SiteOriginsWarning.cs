@@ -9,7 +9,8 @@ namespace Aronia.AspNetCore;
 /// (docs/spec/03-content-model.md#sites): without an origin a front end can't tell the sites apart by host name, and a
 /// production site's canonical links and sitemaps have no absolute URLs. Warn, never refuse: a host that serves only the
 /// APIs works without origins. A host-per-locale site whose options aren't named under <c>Aronia:Sites</c> reaches this
-/// warning; one that is named without every locale's origin is refused by <see cref="SiteOrigins"/> at startup.
+/// warning; one that is named without every locale's origin is refused by <see cref="SiteOriginsOptionsValidator"/> in
+/// the startup report.
 /// </summary>
 public sealed partial class SiteOriginsWarning(IOptions<AroniaHostOptions> options, SchemaRegistry registry, ILogger<SiteOriginsWarning> logger) : Aronia.Webhooks.IAroniaStartupTask
 {

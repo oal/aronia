@@ -37,7 +37,9 @@ public static class IdentityBuilderExtensions
             }
             return builder;
         }
-        var options = services.AddOptions<AroniaIdentityOptions>().BindConfiguration(AroniaIdentityOptions.Section).ValidateOnStart();
+        var options = services.AddOptions<AroniaIdentityOptions>()
+            .BindResumable(AroniaIdentityOptions.Section, static (configuration, options) => configuration.Bind(options))
+            .ValidateOnStart();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<AroniaIdentityOptions>, AroniaIdentityOptionsValidator>());
         if (configure is not null)
         {
