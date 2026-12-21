@@ -11,6 +11,7 @@
     <ProjectReference Include="../../src/Aronia.Testing/Aronia.Testing.csproj" />
     <ProjectReference Include="../../src/Aronia.Media.NetVips/Aronia.Media.NetVips.csproj" />
     <ProjectReference Include="../../src/Aronia.Assistant/Aronia.Assistant.csproj" />
+    <ProjectReference Include="../../src/Aronia.Statistics/Aronia.Statistics.csproj" />
     <ProjectReference Include="../../src/Aronia.EntityFrameworkCore/Aronia.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Aronia.Search.Vector/Aronia.Search.Vector.csproj" />
     <ProjectReference Include="../../samples/Example.Model/Example.Model.csproj" />
