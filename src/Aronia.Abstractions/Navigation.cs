@@ -11,7 +11,10 @@ namespace Aronia.Navigation;
 [Entry("redirect")]
 public sealed record Redirect : IEntry
 {
-    /// <summary>The path to redirect, such as <c>/old-page</c>, or <c>/old-blog/*</c> for everything under a prefix.</summary>
+    /// <summary>
+    /// The path to redirect, such as <c>/old-page</c>, or <c>/old-blog/*</c> for everything under a prefix. It is a
+    /// path only: a query or fragment in it is refused when the redirect is published.
+    /// </summary>
     [Title, MaxLength(2048)]
     public required string From { get; init; }
 

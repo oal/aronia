@@ -6,10 +6,10 @@ namespace Aronia.IntegrationTests;
 /// <summary>Route history, manual redirects (the built-in redirect type) and their loops.</summary>
 public sealed class RedirectTests
 {
-    private static JsonObject Redirect(string from, JsonObject to, int? status = null) => new()
+    private static JsonObject Redirect(string from, JsonObject to, int? status = null, string site = "main") => new()
     {
         ["type"] = "redirect",
-        ["site"] = "main",
+        ["site"] = site,
         ["fields"] = new JsonObject { ["from"] = from, ["to"] = to, ["status"] = status },
     };
 
@@ -95,6 +95,115 @@ public sealed class RedirectTests
         (await host.Authoring.PostJson($"entries/{status}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
         // Redirects belong to a site.
         (await host.Authoring.PostJson("entries", new JsonObject { ["type"] = "redirect", ["fields"] = new JsonObject() })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+    }
+
+    [Fact]
+    public async Task Redirects_from_one_path_in_two_sites_publish_in_one_changeset()
+    {
+        await using var host = await Routes.StartAsync();
+        var cs = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, Redirect("/old-page", Href("https://example.com/main"), site: "main").With("changeset", cs));
+        await Entries.CreateAsync(host, Redirect("/old-page", Href("https://example.com/docs"), site: "docs").With("changeset", cs));
+
+        (await host.Authoring.PostJson($"changesets/{cs}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(("https://example.com/main", 301), await Routes.RedirectAsync(host, "/old-page", "main"));
+        Assert.Equal(("https://example.com/docs", 301), await Routes.RedirectAsync(host, "/old-page", "docs"));
+    }
+
+    [Fact]
+    public async Task Prefix_redirects_from_one_path_in_two_sites_publish_in_one_changeset()
+    {
+        await using var host = await Routes.StartAsync();
+        var cs = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, Redirect("/old/*", Href("https://example.com/main"), site: "main").With("changeset", cs));
+        await Entries.CreateAsync(host, Redirect("/old/*", Href("https://example.com/docs"), site: "docs").With("changeset", cs));
+
+        (await host.Authoring.PostJson($"changesets/{cs}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(("https://example.com/main/2026/a-post", 301), await Routes.RedirectAsync(host, "/old/2026/a-post", "main"));
+        Assert.Equal(("https://example.com/docs/2026/a-post", 301), await Routes.RedirectAsync(host, "/old/2026/a-post", "docs"));
+    }
+
+    [Fact]
+    public async Task Two_redirects_from_one_path_in_one_site_in_one_changeset_are_refused()
+    {
+        await using var host = await Routes.StartAsync();
+        var cs = await Cs.CreateAsync(host);
+        var first = await Entries.CreateAsync(host, Redirect("/same", Href("https://example.com/one")).With("changeset", cs));
+        var second = await Entries.CreateAsync(host, Redirect("/same", Href("https://example.com/two")).With("changeset", cs));
+
+        var refused = (await host.Authoring.PostJson($"changesets/{cs}/publish")).Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+        var conflicting = (string?)refused["conflictingEntry"];
+        Assert.True(conflicting == first || conflicting == second, $"Expected '{conflicting}' to name one of the two redirects.");
+        Assert.Equal("/fields/from", (string?)refused["errors"]![0]!["pointer"]);
+    }
+
+    [Fact]
+    public async Task Redirects_that_would_loop_across_two_sites_are_not_a_loop()
+    {
+        await using var host = await Routes.StartAsync();
+        var cs = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, Redirect("/a", Href("/b"), site: "main").With("changeset", cs));
+        await Entries.CreateAsync(host, Redirect("/b", Href("/a"), site: "docs").With("changeset", cs));
+
+        (await host.Authoring.PostJson($"changesets/{cs}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(("/b", 301), await Routes.RedirectAsync(host, "/a", "main"));
+        Assert.Equal(("/a", 301), await Routes.RedirectAsync(host, "/b", "docs"));
+    }
+
+    [Fact]
+    public async Task Redirects_that_loop_through_each_other_in_one_site_are_refused()
+    {
+        await using var host = await Routes.StartAsync();
+        var cs = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, Redirect("/a", Href("/b")).With("changeset", cs));
+        await Entries.CreateAsync(host, Redirect("/b", Href("/a")).With("changeset", cs));
+
+        (await host.Authoring.PostJson($"changesets/{cs}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
+    }
+
+    [Theory]
+    [InlineData("/archive?page=1")]
+    [InlineData("/archive#top")]
+    [InlineData("/old/*?x=1")]
+    public async Task A_redirect_from_a_query_or_fragment_is_refused(string from)
+    {
+        await using var host = await Routes.StartAsync();
+        var redirect = await Entries.CreateAsync(host, Redirect(from, Href("https://example.com")));
+
+        var refused = (await host.Authoring.PostJson($"entries/{redirect}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        var error = Assert.Single(refused["errors"]!.AsArray(), e => (string?)e!["pointer"] == "/fields/from")!;
+        Assert.Equal("fieldInvalid", (string?)error["code"]);
+        Assert.Contains($"Leave out '{from[from.IndexOfAny('?', '#')..]}'", (string?)error["message"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_redirect_to_a_url_with_a_query_works()
+    {
+        await using var host = await Routes.StartAsync();
+        await Entries.CreateAndPublishAsync(host, Redirect("/search", Href("/results?page=2")));
+        Assert.Equal(("/results?page=2", 301), await Routes.RedirectAsync(host, "/search"));
+    }
+
+    [Fact]
+    public async Task A_live_redirect_stored_with_a_query_survives_a_schema_plan_that_reroutes_its_type()
+    {
+        await using var host = await Routes.StartAsync();
+        var redirect = await Entries.CreateAndPublishAsync(host, Redirect("/archive", Href("https://example.com/archive")));
+        await Database.ExecuteAsync(host,
+            "UPDATE aronia.versions SET data = jsonb_set(data, '{from}', '\"/archive?page=1\"') WHERE entry_id = $1::uuid", redirect);
+        await Database.ExecuteAsync(host,
+            "UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{fields,from}', '\"/archive?page=1\"') WHERE entry_id = $1::uuid", redirect);
+
+        await SchemaPlanTests.PretendAppliedAsync(host, m =>
+        {
+            SchemaPlanTests.Type(m, "redirect")["route"] = new JsonObject { ["tokens"] = new JsonArray("literal:old") };
+        });
+        var plan = (await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json["plan"]!;
+        var step = Assert.Single(plan["steps"]!.AsArray(), s => (string?)s!["kind"] == "route")!;
+        Assert.Equal("redirect", (string?)step["type"]);
+        await SchemaPlanTests.ApplyAsync(host);
+
+        Assert.Equal(("https://example.com/archive", 301), await Routes.RedirectAsync(host, "/archive"));
     }
 }
 

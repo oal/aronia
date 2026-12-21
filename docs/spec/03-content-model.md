@@ -919,7 +919,8 @@ their anchor ([Routes](#routes)).
 - **Both directions are first-class.** URL → entry is `resolve`. Entry → URL is `sys.url` plus `sys.alternates`,
   and every `Link` and reference stub is resolved on the server. Front ends never rebuild URLs.
 - **Manual redirects** are entries of the built-in `Redirect` type (a from-path or pattern, a `Link` target and a
-  status code). They are drafted and published like anything else.
+  status code). They are drafted and published like anything else; `from` is a path (no query or fragment), and a
+  redirect only meets other redirects of its own site.
 - **Singletons** (`[Singleton]`) have exactly one entry per site, such as site settings, a menu, the header or the
   footer.
   They are created on demand and can't be deleted (keyed ones, such as menus, can).
@@ -1007,8 +1008,11 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   years (05). Resolve follows it to the entry's current URL in the same locale with a 301, or answers 404 with reason
   `gone` while the entry isn't live there. A page published at a path supersedes the redirect there.
 - **Manual redirects** are entries of the built-in `Redirect` type (in every model with pages): `from` (a path with the
-  locale prefix, or a prefix ending in `/*` whose rest is kept), `to` (a `Link`: a page's current URL, or an external or
-  relative URL) and `status` (301 by default, 302, 307 or 308). They belong to a site. Publishing one writes its route;
+  locale prefix, or a prefix ending in `/*` whose rest is kept; a path only, with no query or fragment), `to` (a `Link`:
+  a page's current URL, or an external or relative URL) and `status` (301 by default, 302, 307 or 308). They belong to a
+  site: its redirects collide and loop only with its own, so two sites can each redirect one path, and a `from` with a
+  query or fragment is refused when its draft is published (`validation`/`fieldInvalid` on `/fields/from`, while a
+  redirect whose route is only worked out again, as by a schema plan, keeps its route). Publishing one writes its route;
   one from a live page's path is `routeTaken`, so is a second one from the same path (or prefix), and one that leads
   back to its own path, directly or through other manual redirects, is `redirectLoop`. A manual redirect wins over one
   from history at the same path. A redirect to a page that is live only in a fallback locale goes to its URL there,
