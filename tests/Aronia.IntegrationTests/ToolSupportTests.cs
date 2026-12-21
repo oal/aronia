@@ -185,7 +185,7 @@ public sealed class ToolSupportTests
         // The log starts with the reset, which names every site (each locale's trees count it).
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events"));
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'content.reset' AND (payload ->> 'entries')::int = 2 AND (payload ->> 'deliveriesDropped')::int = $1", (int)queued));
-        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE cache_tags @> ARRAY['s:main', 'r:main:en', 's:docs', 'r:docs:nb']"));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE cache_tags @> ARRAY['s:main', 'x:main', 'r:main:en', 's:docs', 'x:docs', 'r:docs:nb']"));
         Assert.Equal(treeVersion + 1, await Database.ScalarAsync(host, "SELECT version FROM aronia.tree_versions WHERE site_id = 'main' AND locale = 'en'"));
 
         // What goes out from now: the reset itself (to the events webhook, and as a purge of every site to the front end),

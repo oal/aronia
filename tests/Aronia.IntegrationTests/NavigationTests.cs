@@ -291,7 +291,7 @@ public sealed class NavigationTests
         (await Routes.MoveAsync(host, second, new JsonObject { ["before"] = first })).Expect(HttpStatusCode.OK);
         var moved = Assert.Single(await EventTagsAsync(host, "entry.moved", second));
         // And the type's lists, which can filter on its parent.
-        Assert.Equal([$"e:{second}", "l:docs:landingPage:en", "l:docs:landingPage:nb", "r:docs:en", "r:docs:nb"], moved.Order(StringComparer.Ordinal));
+        Assert.Equal([$"e:{second}", "l:docs:landingPage:en", "l:docs:landingPage:nb", "r:docs:en", "r:docs:nb", "x:docs"], moved.Order(StringComparer.Ordinal));
         var after = (await host.Query.GetJson("sites/docs/tree")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal([root, second, first], Ids(after["items"]!.AsArray().Select(i => i!.AsObject())));
         Assert.NotEqual((string?)before["meta"]!["treeVersion"], (string?)after["meta"]!["treeVersion"]);

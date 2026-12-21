@@ -36,6 +36,17 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public ValueTask<EntryRow?> GetEntryAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {EntryColumns} FROM entries WHERE id = $1", MapEntry, ct, Sql.Uuid(id));
 
+    public async ValueTask<IReadOnlyDictionary<Guid, string?>> GetEntrySitesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return new Dictionary<Guid, string?>();
+        }
+        var rows = await ListAsync("SELECT id, site_id FROM entries WHERE id IN (SELECT value FROM json_each($1))", r => (Id: r.GetGuid(0), Site: r.GetText(1)), ct,
+            Sql.UuidArray(ids)).ConfigureAwait(false);
+        return rows.ToDictionary(r => r.Id, r => r.Site);
+    }
+
     public async ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> GetEntryInputsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
         if (ids.Count == 0)
@@ -1327,9 +1338,16 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         var stubs = await ListAsync($"SELECT entry_id, site_id, locale, doc -> 'sys' ->> 'title', doc -> 'sys' ->> 'url' FROM published_documents WHERE entry_id {entries}",
             r => (Entry: r.GetGuid(0), Stub: new DocumentStub(r.GetText(1), r.GetString(2), r.GetText(3), r.GetText(4))), ct, Ids()).ConfigureAwait(false);
         var routes = await GetEntryRoutesAsync(ids, ct).ConfigureAwait(false);
-        var referrers = await ListAsync(
-            $"SELECT {ReferenceColumns} FROM reference_index WHERE to_entry_id {entries} AND published ORDER BY to_entry_id, from_entry_id, from_locale, draft, field_path",
-            MapReference, ct, Ids()).ConfigureAwait(false);
+        var referrerRows = await ListAsync(
+            $"SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, e.site_id FROM reference_index ri JOIN entries e ON e.id = ri.from_entry_id " +
+            $"WHERE ri.to_entry_id {entries} AND ri.published ORDER BY ri.to_entry_id, ri.from_entry_id, ri.from_locale, ri.draft, ri.field_path",
+            r => (Reference: MapReference(r), Site: r.GetText(10)), ct, Ids()).ConfigureAwait(false);
+        var referrers = referrerRows.Select(r => r.Reference).ToList();
+        var referrerSites = new Dictionary<Guid, string?>();
+        foreach (var (reference, site) in referrerRows)
+        {
+            referrerSites[reference.FromEntryId] = site;
+        }
         var last = await ListAsync($"SELECT entry_id, locale, max(number) FROM versions WHERE entry_id {entries} GROUP BY entry_id, locale",
             r => (r.GetGuid(0), r.GetString(1), r.GetInt32(2)), ct, Ids()).ConfigureAwait(false);
         var checkpoints = await ListAsync(
@@ -1361,7 +1379,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         }
         return new PublishInputs(revisions.ToDictionary(r => r.Item1, r => r.Item2), drafts.ToLookup(d => d.EntryId), stubs.ToLookup(s => s.Entry, s => s.Stub), routes,
             referrers.ToLookup(r => r.ToEntryId), last.ToDictionary(v => (v.Item1, v.Item2), v => v.Item3), checkpoints.ToDictionary(v => (v.EntryId, v.Locale)),
-            layers.ToDictionary(v => (v.Item1, v.Item2), v => v.Item3), placed.ToDictionary(p => p.EntryId), keys);
+            layers.ToDictionary(v => (v.Item1, v.Item2), v => v.Item3), placed.ToDictionary(p => p.EntryId), keys, referrerSites);
     }
 
     public async ValueTask<ILookup<Guid, RouteRow>> GetEntryRoutesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>

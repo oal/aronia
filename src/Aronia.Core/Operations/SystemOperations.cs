@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Aronia.Events;
+using Aronia.Operations.Entries;
 using Aronia.Problems;
 using Aronia.Schema;
 using Aronia.Storage;
@@ -350,7 +351,8 @@ internal sealed class ResetContentHandler(HostInfo? host = null, Hosting.Environ
         var deliveries = await ctx.Platform.DropUnsentDeliveriesAsync($"content reset by {actor}", ct).ConfigureAwait(false);
         // The new event log starts with the reset: it purges every site's cached pages and trees (revalidate webhooks,
         // meta.treeVersion), and tells the event consumers (the vector index drops what it held) that everything went.
-        string[] tags = [.. ctx.Schema.Sites.SelectMany(s => s.Locales.Select(l => $"r:{s.Id}:{l}").Prepend($"s:{s.Id}"))];
+        IReadOnlyList<string> tags = Publishing.WithBudgetTag(ctx.Schema,
+            ctx.Schema.Sites.SelectMany(s => s.Locales.Select(l => $"r:{s.Id}:{l}").Prepend($"s:{s.Id}")), allSites: true);
         ctx.Emit(EventTypes.ContentReset, null, new ContentResetPayload(entries, syncSources, deliveries), Json.AroniaJson.Context.ContentResetPayload, tags);
         ctx.OnCommitted(() => logger?.LogWarning("Content reset in the {Environment} environment by {Actor}: {Entries} entries deleted.", host.Name, actor, entries));
         return new ResetResult(entries, DryRun: false);

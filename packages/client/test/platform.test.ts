@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
+  budgetTags,
   createTagCache,
   focalPosition,
   handleRevalidate,
@@ -157,6 +158,68 @@ describe("the tag cache", () => {
   function page(tags: string, body: string, init: ResponseInit = {}) {
     return async () => new Response(body, { status: 200, ...init, headers: { "Cache-Tag": tags, ...(init.headers as Record<string, string> | undefined) } });
   }
+
+  it("caps tags over the budget to the sites' s: and x: tags, taking sites from the tags and the caller", () => {
+    expect(budgetTags(["e:1", "r:main:en"], [], 5)).toEqual(["e:1", "r:main:en"]);
+    expect(budgetTags(["e:1", "r:main:en", "l:docs:article:nb", "s:hosts", "x:other", "e:2"], [], 2)).toEqual([
+      "s:main", "x:main", "s:docs", "x:docs", "s:hosts", "x:hosts", "s:other", "x:other",
+    ]);
+    expect(budgetTags(["e:1", "e:2", "e:3"], ["main"], 2)).toEqual(["s:main", "x:main"]);
+    // No site known: keep the first tags rather than collapsing a non-empty set to nothing. A budget below 1 keeps one.
+    expect(budgetTags(["e:1", "e:2"], [], 1)).toEqual(["e:1"]);
+    expect(budgetTags(["e:1"], ["main"], 0)).toEqual(["e:1"]);
+    expect(budgetTags(["e:1", "e:2"], [], 0)).toEqual(["e:1"]);
+  });
+
+  it("keeps an e:-only page over the budget purgeable, with the bound site or without one", async () => {
+    const render = (version: { value: number }) => async () =>
+      new Response(`v${version.value}`, { status: 200, headers: { "Cache-Tag": "e:1,e:2" } });
+    // Without a site the fallback keeps the first tags.
+    const bare = createTagCache({ maxTags: 1 });
+    const version = { value: 1 };
+    const bareRequest = new Request("https://www.example.com/by-id");
+    const first = await bare.handle(bareRequest, render(version));
+    expect(first.headers.get("Cache-Tag")).toBe("e:1");
+    expect(bare.size).toBe(1);
+    expect(bare.purge(["e:1"])).toBe(1);
+    version.value = 2;
+    expect(await (await bare.handle(bareRequest, render(version))).text()).toBe("v2");
+
+    // With the bound site (a hook here, as Astro passes its request's site) the page collapses to s: and x:.
+    const bound = createTagCache({ maxTags: 1, site: (request) => (request.headers.has("x-site") ? "docs" : "main") });
+    const boundRequest = new Request("https://www.example.com/by-id");
+    const collapsed = await bound.handle(boundRequest, render(version));
+    expect(collapsed.headers.get("Cache-Tag")).toBe("s:main,x:main");
+    expect(bound.size).toBe(1);
+    // The page's site comes from the tags it shipped with, so s:main drops it.
+    expect(bound.purge(["s:main"])).toBe(1);
+    const docs = await bound.handle(new Request("https://www.example.com/by-id", { headers: { "x-site": "docs" } }), render(version));
+    expect(docs.headers.get("Cache-Tag")).toBe("s:docs,x:docs");
+    expect(bound.purge(["x:docs"])).toBe(1);
+  });
+
+  it("keeps a large page's full tags indexed, caps its header, and purges by an underlying e: tag or the budget tag", async () => {
+    const cache = createTagCache();
+    const tags = ["r:main:en", ...Array.from({ length: 500 }, (_, i) => `e:${String(i).padStart(36, "0")}`)];
+    let renders = 0;
+    const render = async () => {
+      renders++;
+      return new Response(`v${renders}`, { status: 200, headers: { "Cache-Tag": tags.join(",") } });
+    };
+    const request = new Request("https://www.example.com/search");
+    const first = await cache.handle(request, render);
+    expect(first.headers.get("Cache-Tag")).toBe("s:main,x:main");
+    expect((first.headers.get("Cache-Tag") ?? "").length).toBeLessThan(8 * 1024);
+    expect(await first.text()).toBe("v1");
+    // A kept page still drops when one of the e: tags it was indexed by is purged.
+    expect(cache.size).toBe(1);
+    expect(cache.purge(["e:0".padEnd(38, "0")])).toBe(1);
+    expect(cache.size).toBe(0);
+    expect(await (await cache.handle(request, render)).text()).toBe("v2");
+    // The header's x: tag purges the collapsed page too.
+    expect(cache.purge(["x:main"])).toBe(1);
+    expect(cache.size).toBe(0);
+  });
 
   it("serves a page until a purge names one of its tags", async () => {
     let renders = 0;

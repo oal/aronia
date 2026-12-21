@@ -1195,7 +1195,8 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   `Cache-Tag`). Entries whose fields or system data are returned (items, tree nodes, expanded references, shared
   components) add `e:{id}`; stubs add none (their anchored URLs add `a:{anchorRouteId}`); listings add
   `l:{site}:{type}:{locale}` per queried type (every type without `type`); trees, routes and resolve misses
-  `r:{site}:{locale}`; singletons `s:{site}`. Over `Aronia:Cache:MaxTags` (200) the response carries `s:{site}` alone.
+  `r:{site}:{locale}`; singletons `s:{site}` and `l:{site}:{type}:{locale}`. Over `Aronia:Cache:MaxTags` (200) the
+  response carries `s:{site}` and `x:{site}`.
   Every publish of an entry (published, unpublished, deleted, moved) emits `l:{site}:{type}:{locale}` for the lists
   it is or was live in: its site's (every site of the model for a shared entry) in each locale whose fallback chain
   reaches a locale it is or was live in, so a type without variants has them in every locale of its site. A list
@@ -1450,7 +1451,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   string or a list, `count: "exact"` or `true`). Names are letters, digits, `-` and `_`, and not `meta`. Each name holds
   exactly what its endpoint returns (its body with its own `meta.cacheTags`, or its problem without a `traceId`); an
   unknown kind or parameter fails that sub-query only. The response's `meta.cacheTags` and tag header are the sorted
-  union of the sub-queries' tags with the budget applied once (over it, each site's `s:{site}`); `Cache-Control` is the
+  union of the sub-queries' tags with the budget applied once (over it, each site's `s:{site}` and `x:{site}`); `Cache-Control` is the
   strictest of theirs; the ETag covers the whole body. Sub-queries run concurrently as separate engine calls (at most
   `Aronia:Query:BatchConcurrency`, default 4, at a time) and share the request's reference cache (a stub or expansion
   is loaded once per request) and one token check per site, not one SQL round trip; response headers are written once,
@@ -1781,13 +1782,22 @@ from that entry's root, so a click opens the shared entry.
   - `a:{anchorRouteId}` (as built, M2-E) for a page whose route hangs off an anchor (a mount or a reference prefix), and
     for a response showing such a page's URL in a stub or link: moving the anchor changes those URLs in one row, so the
     publish that moves it emits this tag instead of one per page below it;
-  - `s:{site}` for singletons, and as the catch-all tag described below.
+  - `s:{site}` for singletons, and as the catch-all tag described below; a singleton read also carries
+    `l:{site}:{type}:{locale}`, so a publish of a type whose singleton was missing purges the page that showed none; a
+    miss while a pending schema plan hasn't made the type carries `x:{site}` as well, since the first publish of an entry
+    of the type emits it;
+  - `x:{site}` on a response over the tag budget, meaning "the response's tags were collapsed" (below). Every publish
+    that can change a site's published content emits it: for its entry's site, for every site of the model when the
+    entry or a referrer whose stub changed (or whose visibility changed) is shared, and for each site named by a moved
+    anchor or an `r:` tag. Schema changes and `content.reset` emit it for every site they can change.
 - **References returned only as stubs add no tags.** A stub carries only a title and a URL. When a publish changes
   an entry's title or any of its URLs, its event also lists `e:{referrer}` for every entry that references it,
   found through the reference index. Each page carries its own entry's tag, so pages showing the stub are purged.
   This keeps a page with a large menu from carrying hundreds of tags.
 - **Tag budget.** A response that would carry more than `Aronia:Cache:MaxTags` tags (default 200) carries
-  `s:{site}` in their place, because CDN header limits (about 16 KB) would otherwise truncate them.
+  `s:{site}` and `x:{site}` in their place, because CDN header limits (about 16 KB) would otherwise truncate them.
+  `s:{site}` says the whole site; `x:{site}` is emitted by every publish that can change the site's content, so a
+  collapsed response is still purged.
 - A publish emits exactly the affected tags in its events. Renaming a widely referenced entry can purge many
   referrers. The webhook consumer sends those purges asynchronously, batched to the CDN's limits. Webhooks and the framework adapters' revalidate
   endpoints turn them into CDN purges or framework revalidation ([07 Frontend](07-frontend.md#caching-and-revalidation)).

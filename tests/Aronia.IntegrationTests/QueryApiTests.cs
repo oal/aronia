@@ -391,10 +391,45 @@ public sealed class QueryApiTests
         Assert.Equal(HttpStatusCode.OK, (await host.Query.GetJson("entries?site=docs&type=article", r => r.Headers.TryAddWithoutValidation("If-None-Match", etag))).Status);
 
         await using var tight = await StartAsync(new Dictionary<string, string?> { ["Aronia:Cache:MaxTags"] = "3" });
-        await ListingAsync(tight);
+        var (_, _, tightChildren, _) = await ListingAsync(tight);
         var budget = (await tight.Query.GetJson("entries?site=docs&type=article")).Expect(HttpStatusCode.OK);
-        Assert.Equal("s:docs", budget.Header("Cache-Tag"));
-        Assert.Equal(["s:docs"], JsonAssert.Strings(budget.Json["meta"]!["cacheTags"]));
+        Assert.Equal("s:docs,x:docs", budget.Header("Cache-Tag"));
+        Assert.Equal(["s:docs", "x:docs"], JsonAssert.Strings(budget.Json["meta"]!["cacheTags"]));
+
+        // A publish emits x:docs, a tag of the collapsed response, so the collapsed response is purged.
+        (await tight.Authoring.PatchJson($"entries/{tightChildren[3]}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Changed" } })).Expect(HttpStatusCode.OK);
+        (await tight.Authoring.PostJson($"entries/{tightChildren[3]}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(1, await Database.ScalarAsync(tight,
+            "SELECT count(*) FROM aronia.events WHERE type = 'entry.published' AND entry_id = $1::uuid AND $2 = ANY(cache_tags) " +
+            "AND position = (SELECT max(position) FROM aronia.events WHERE type = 'entry.published' AND entry_id = $1::uuid)", tightChildren[3], "x:docs"));
+
+        // A shared entry can change every site's published content, so its publish emits each site's x: tag.
+        var shared = await Entries.CreateAndPublishAsync(tight, Tag("Shared"));
+        foreach (var site in new[] { "canonical", "docs", "hosts", "main", "redirecting" })
+        {
+            Assert.Equal(1, await Database.ScalarAsync(tight,
+                "SELECT count(*) FROM aronia.events WHERE type = 'entry.published' AND entry_id = $1::uuid AND $2 = ANY(cache_tags)", shared, $"x:{site}"));
+        }
+    }
+
+    [Fact]
+    public async Task A_singleton_read_before_its_first_publish_carries_the_tag_that_publish_emits()
+    {
+        await using var host = await StartAsync();
+        var miss = (await host.Query.GetJson("sites/main/singletons/settings")).Expect(HttpStatusCode.NotFound);
+        var missTags = miss.Header("Cache-Tag")!.Split(',');
+        Assert.Contains("s:main", missTags);
+        Assert.Contains("l:main:settings:en", missTags);
+
+        var settings = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "settings", ["site"] = "main", ["fields"] = new JsonObject() });
+        foreach (var tag in missTags)
+        {
+            if (tag.StartsWith("l:", StringComparison.Ordinal))
+            {
+                Assert.Equal(1, await Database.ScalarAsync(host,
+                    "SELECT count(*) FROM aronia.events WHERE type = 'entry.published' AND entry_id = $1::uuid AND $2 = ANY(cache_tags)", settings, tag));
+            }
+        }
     }
 
     [Fact]
@@ -460,6 +495,7 @@ public sealed class QueryApiTests
         var singleton = (await host.Query.GetJson("sites/main/singletons/settings")).Expect(HttpStatusCode.OK);
         Assert.Equal(settings, (string?)singleton.Json["id"]);
         Assert.Contains("s:main", singleton.Header("Cache-Tag")!.Split(','));
+        Assert.Contains("l:main:settings:en", singleton.Header("Cache-Tag")!.Split(','));
         (await host.Query.GetJson("sites/docs/singletons/settings")).Problem(HttpStatusCode.NotFound, "not_found", "singleton");
         (await host.Query.GetJson("sites/main/singletons/article")).Problem(HttpStatusCode.BadRequest, "usage", "unknownType");
 

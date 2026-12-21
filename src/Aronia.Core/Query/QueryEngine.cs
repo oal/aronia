@@ -521,7 +521,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var selection = CheckSelection(select, scope.Schema, [type]);
         var fields = StoredFields(selection, [type], scope.Schema, scope.Reader);
         var hit = await Store.GetSingletonAsync(scope.Source, site.Id, type.Key, key ?? "", site.FallbackChain(requested), ct, fields).ConfigureAwait(false);
-        var tags = new List<string> { $"s:{site.Id}" };
+        // A miss when the singleton is first published is purged by the publish's listing tag for the type.
+        var tags = new List<string> { $"s:{site.Id}", $"l:{site.Id}:{type.Key}:{requested}" };
         if (hit is null || !scope.Reader.Sees(hit.Visibility))
         {
             return QueryResult.Failed(Fail.NotFound(NotFoundReason.Singleton, $"No '{typeKey}'{(key is null ? "" : $" '{key}'")} is published in '{site.Id}' ({requested}).").Problem, tags);
