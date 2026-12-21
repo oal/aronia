@@ -343,6 +343,9 @@ importers:
       '@aronia-cms/richtext':
         specifier: workspace:*
         version: link:../richtext
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4
 
   packages/preview:
     dependencies:
@@ -356,6 +359,9 @@ importers:
 
   packages/razor:
     dependencies:
+      '@aronia-cms/client':
+        specifier: workspace:*
+        version: link:../client
       '@aronia-cms/preview':
         specifier: workspace:*
         version: link:../preview

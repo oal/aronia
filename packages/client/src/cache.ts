@@ -22,6 +22,12 @@ export const ORIGIN_HEADER = "Aronia-Origin";
  */
 export const SITE_HEADER = "Aronia-Site";
 
+/**
+ * The response header the adapters name a page's entry in (`{entryId};{locale}`), for the statistics' count of bots'
+ * fetches: the page cache keeps it with the page, and the adapters remove it before any response leaves.
+ */
+export const ENTRY_HEADER = "Aronia-Entry";
+
 /** The most hosts a cache remembers as rendering an origin's pages rather than redirecting. */
 const MAX_SHARED_HOSTS = 64;
 
