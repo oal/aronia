@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:8e4aabf479234ba348f40d4ec29eba4b75acaf0dd6e2c1b13dafa52bf625fea3"
+    "x-aronia-catalog-hash": "sha256:cc1acd99454e03702f577097e5ed4fde5f231bf637d6dd784664a0f3ff2caae1"
   },
   "servers": [
     {
@@ -6317,7 +6317,7 @@
     "/handlers": {
       "get": {
         "operationId": "handlers.list",
-        "summary": "List the event handlers: each declared one's events and filters, its cursor and lag, its parked events and whether it is waiting on a failing event; handlers that have a cursor but are no longer declared are listed too (forget them with handlers.forget).",
+        "summary": "List the event handlers: each declared one's events, kinds and filters, its cursor and lag, its parked events and whether it is waiting on a failing event; handlers that have a cursor but are no longer declared are listed too (forget them with handlers.forget).",
         "tags": [
           "handlers"
         ],
@@ -36531,6 +36531,12 @@
                     "type": "string"
                   }
                 },
+                "kinds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "locales": {
                   "type": "array",
                   "items": {
@@ -36660,6 +36666,7 @@
                 "events",
                 "sites",
                 "types",
+                "kinds",
                 "locales",
                 "onFailure",
                 "startAt",

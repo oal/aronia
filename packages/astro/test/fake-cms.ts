@@ -25,6 +25,8 @@ export class FakeCms {
   readonly redirects = new Map<string, string>();
   /** A prefix of the cursors it issues: changing it is a database reset (old cursors refused). */
   epoch = "a";
+  /** Whether it knows `since=latest`; an older host refuses it as an unknown parameter (usage/badInput). */
+  latestSupported = true;
   /**
    * The most entries a feed response names (besides `limit`): the host names a large event's entries over several
    * responses, its cursor resuming inside the event.
@@ -89,6 +91,11 @@ export class FakeCms {
     if (path === "/feed") {
       const since = url.searchParams.get("since");
       let from = 0;
+      if (since === "latest") {
+        if (!this.latestSupported) return Response.json({ code: "usage", reason: "badInput", title: "Bad input", status: 400 }, { status: 400 });
+        from = this.log.length;
+        return Response.json({ items: [], next: `${this.epoch}${from}`, more: false });
+      }
       if (since !== null) {
         const match = /^([a-z]+)(\d+)$/.exec(since);
         if (!match || match[1] !== this.epoch) return Response.json({ code: "usage", reason: "badCursor", title: "Bad cursor", status: 400 }, { status: 400 });

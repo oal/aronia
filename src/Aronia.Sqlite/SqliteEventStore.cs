@@ -56,9 +56,9 @@ internal sealed partial class SqliteEventStore(SqliteSession session) : SqliteSt
     {
         // One writer at a time: the events' positions follow the order they were committed in.
         await ExecuteAsync(atEnd
-            ? """
+            ? $"""
               INSERT INTO consumers (name, tx_id, position, updated_at)
-              SELECT $1, 0, coalesce((SELECT max(position) FROM events), 0), $2 WHERE true
+              SELECT $1, 0, ({SqliteEventLog.EndPosition}), $2 WHERE true
               ON CONFLICT (name) DO NOTHING
               """
             : "INSERT INTO consumers (name, updated_at) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING",

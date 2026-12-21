@@ -1,6 +1,8 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Identity;
+using Aronia.Testing;
+using Aronia.TestStorage;
 using System.Text.Json.Nodes;
 
 namespace Aronia.Cli.IntegrationTests;
@@ -385,6 +387,51 @@ public sealed class CliCommandTests
         Assert.Null(updated.Data!["include"]);
         var events = (await cli.RunAsync("webhooks", "events")).Ok();
         Assert.Equal("draft", (string?)events.Data!["items"]!.AsArray().Single(t => (string?)t!["name"] == "entry.draftSaved")!["document"]);
+    }
+
+    [Fact]
+    public async Task Webhooks_create_and_update_take_headers_without_printing_their_values()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+
+        var created = (await cli.RunAsync("webhooks", "create", "build", "--url", "https://build.example.com/hook", "--event", "changeset.published",
+            "--header", "Authorization: Bearer top-secret", "--header", "X-Build: a:b")).Ok();
+        var id = (string)created.Data!["webhook"]!["id"]!;
+        Assert.Equal(["Authorization", "X-Build"], created.Data["webhook"]!["headers"]!.AsArray().Select(h => (string?)h));
+        Assert.DoesNotContain("top-secret", created.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("top-secret", created.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("a:b", created.Out, StringComparison.Ordinal);
+        Assert.Equal("Bearer top-secret", await StoredHeaderAsync(host, id, "Authorization"));
+        Assert.Equal("a:b", await StoredHeaderAsync(host, id, "X-Build"));
+
+        var updated = (await cli.RunAsync("webhooks", "update", id, "--header", "Authorization: Bearer next-secret")).Ok();
+        Assert.Equal(["Authorization"], updated.Data!["headers"]!.AsArray().Select(h => (string?)h));
+        Assert.DoesNotContain("next-secret", updated.Out + updated.Error, StringComparison.Ordinal);
+        Assert.Equal("Bearer next-secret", await StoredHeaderAsync(host, id, "Authorization"));
+        Assert.Null(await StoredHeaderAsync(host, id, "X-Build"));
+
+        var cleared = (await cli.RunAsync("webhooks", "update", id, "--no-headers")).Ok();
+        Assert.Empty(cleared.Data!["headers"]!.AsArray());
+        Assert.Null(await StoredHeaderAsync(host, id, "Authorization"));
+
+        var refused = await cli.RunAsync("webhooks", "update", id, "--header", "Content-Type: text/plain; secret-value");
+        Assert.Equal(1, refused.Exit);
+        Assert.Equal("usage", (string?)refused.Problem["code"]);
+        Assert.Equal("badInput", (string?)refused.Problem["reason"]);
+        Assert.DoesNotContain("secret-value", refused.Out + refused.Error, StringComparison.Ordinal);
+        var malformed = await cli.RunAsync("webhooks", "update", id, "--header", "NoColon secret-value");
+        Assert.Equal(1, malformed.Exit);
+        Assert.Equal("usage", (string?)malformed.Problem["code"]);
+        Assert.DoesNotContain("secret-value", malformed.Out + malformed.Error, StringComparison.Ordinal);
+    }
+
+    private static async Task<string?> StoredHeaderAsync(AroniaTestHost host, string id, string name)
+    {
+        await using var database = await TestDb.OpenAsync(host);
+        var text = await database.ScalarAsync("SELECT headers::text FROM aronia.webhooks WHERE id = $1", Guid.Parse(id)) as string;
+        return text is null ? null : (string?)JsonNode.Parse(text)![name];
     }
 
     [Fact]

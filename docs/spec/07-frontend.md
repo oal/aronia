@@ -448,10 +448,12 @@ has a `fallback`. A template may carry `head(entry)`, and `pageHead` builds the 
   page that rendered the component without a session, isn't picked up.
 - **The content layer loader** (`@aronia-cms/astro/loader`): `aroniaLoader({ client, site, types, locale, select })` in
   `src/content.config.ts`. Each entry is a page (`{id}:{locale}`: its path, locale, id, type and the resolved page,
-  typed through the loader's schema and its `select` type parameter). The first load drains the change feed to its end
-  (noting the cursor), then reads every canonical route (`routes`) and resolves each with the option's `select` (eight
-  at a time), like `resolvePage`'s: the store holds what `resolve` returns for that select, so templates should be
-  given the same one (`defineTemplates<Schema, typeof pageSelect>()`). Later loads read the feed since the cursor Astro
+  typed through the loader's schema and its `select` type parameter). The first load asks the change feed for `latest`
+  (one request: its cursor is where the log ends now), then reads every canonical route (`routes`) and resolves each
+  with the option's `select` (eight at a time), like `resolvePage`'s: the store holds what `resolve` returns for that
+  select, so templates should be given the same one (`defineTemplates<Schema, typeof pageSelect>()`). An older host
+  that doesn't know `latest` refuses it with `usage`, and the loader falls back to draining the feed from the start.
+  Later loads read the feed since the cursor Astro
   kept: a `remove` deletes the page, an `upsert` is resolved again where the entry is now (`entry` for its URL, then
   `resolve`), and stored pages whose resolved JSON names a changed entry (a reference's stub, an ancestor in the
   breadcrumbs) are resolved again, each found by its id (`entry`), never by the path it was stored with, so a page whose
@@ -461,8 +463,8 @@ has a `fallback`. A template may carry `head(entry)`, and `pageHead` builds the 
   naming more pages than a feed response holds (a parent's slug over thousands of descendants, an entry with many
   referrers) comes over several responses, and the loader follows `more` to the end (M10-D; a fake host paging three
   entries at a time is its test). A cursor the host refuses (`usage`, a database reset) starts over. A static Astro
-  build over a fake Query API, built twice, is its test (the second build reads no routes). Draining the feed from the
-  start reads the whole event log once; a site with a long history pays that on its first build.
+  build over a fake Query API, built twice, is its test (the second build reads no routes). Only an older host that
+  doesn't know `latest` pays to drain the feed from the start on its first build.
 
 #### Several sites in one app
 

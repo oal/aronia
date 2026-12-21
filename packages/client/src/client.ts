@@ -471,7 +471,10 @@ export interface SearchOptions<S extends SchemaShape, K, X> extends SiteOption<S
 }
 
 export interface FeedOptions<S extends SchemaShape> extends SiteOption<S> {
-  /** The `next` of the previous call (left out: from the start). */
+  /**
+   * The `next` of the previous call (left out: from the start), or `"latest"` to start at the end of the log now: the
+   * response has empty `items` and `more` false, and its `next` is the cursor from then on.
+   */
   since?: string;
   limit?: number;
 }

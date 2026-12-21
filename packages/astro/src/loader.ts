@@ -141,8 +141,15 @@ export function aroniaLoader<S extends SchemaShape, const X extends Select<S, Pa
   }
 
   async function full(context: LoaderContext, metaKey: string, fingerprintKey: string): Promise<void> {
-    // Where the feed ends now: what changes while the routes are read comes again next time (applying it twice is harmless).
-    const { next } = await drain(undefined);
+    // Where the feed ends now: what changes while the routes are read comes again next time (applying it twice is
+    // harmless). The host may be older and not know `latest`: it falls back to draining the feed from the start.
+    let next: string | undefined;
+    try {
+      ({ next } = await drain("latest"));
+    } catch (error) {
+      if (!isAroniaError(error, "usage")) throw error;
+      ({ next } = await drain(undefined));
+    }
     const routes: { path: string; id: string; locale: string; type: string }[] = [];
     for await (const list of client.pages(client.q.routes(siteOption))) {
       routes.push(...list.items.filter((r) => wanted(r.type, r.locale)));

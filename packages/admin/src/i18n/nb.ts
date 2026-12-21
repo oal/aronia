@@ -1639,6 +1639,7 @@ export const nb: Catalog = {
   "handlers.parkedCaption": { one: "{count} parkert hendelse", other: "{count} parkerte hendelser" },
   "handlers.col.event": "Hendelse",
   "handlers.col.error": "Feil",
+  "handlers.kinds": "Typer",
   "handlers.replay": "Kjør på nytt",
   "handlers.replayFor": "Kjør på nytt: {type}-hendelsen for {handler}",
   "handlers.replayAll": "Kjør alle på nytt",

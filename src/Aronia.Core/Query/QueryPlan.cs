@@ -296,8 +296,11 @@ public sealed record DocumentHit(Guid EntryId, string? SiteId, string Locale, st
     public string? SnippetDocumentJson { get; init; }
 }
 
-/// <summary>An entry as the change feed reports it: its type, site, and its documents' visibility by locale.</summary>
-public sealed record FeedState(Guid EntryId, string Type, string? EntrySiteId, IReadOnlyDictionary<string, string> Visibility);
+/// <summary>
+/// An entry as the change feed reports it: its type, site, its documents' visibility by locale, and the part locales
+/// that were ever published (empty when none; null when its parts can't be read, so the feed keeps the removes).
+/// </summary>
+public sealed record FeedState(Guid EntryId, string Type, string? EntrySiteId, IReadOnlyDictionary<string, string> Visibility, IReadOnlySet<string>? PublishedLocales);
 
 public sealed record DocumentPage(IReadOnlyList<DocumentHit> Items, long? Total);
 

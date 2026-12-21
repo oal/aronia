@@ -176,6 +176,12 @@ export function HandlerCard({
           <dt>{t("webhooks.col.events")}</dt>
           <dd>{h.events.length > 0 ? i18n.list(h.events) : "—"}</dd>
         </div>
+        {h.declared ? (
+          <div>
+            <dt>{t("handlers.kinds")}</dt>
+            <dd>{h.kinds.length > 0 ? i18n.list(h.kinds) : "—"}</dd>
+          </div>
+        ) : null}
         <div>
           <dt>{t("handlers.lag")}</dt>
           <dd>
