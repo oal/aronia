@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   createTagCache,
   focalPosition,
@@ -7,10 +7,13 @@ import {
   imageSize,
   imageSrcSet,
   imageUrl,
+  presetOf,
   signWebhook,
   verifyWebhook,
   WebhookVerificationError,
   type AssetStub,
+  type NamedPreset,
+  type PresetInfo,
 } from "../src/index.js";
 
 const hero: AssetStub<"image"> = {
@@ -51,6 +54,27 @@ describe("image URLs", () => {
     expect(imageSize(hero)).toEqual({ width: 1200, height: 800 });
     expect(focalPosition(hero.focalPoint)).toBe("25% 50%");
     expect(focalPosition(null)).toBeUndefined();
+  });
+
+  it("looks up presets whose model sets only one dimension", () => {
+    // What codegen writes for presets without a height or width: both properties are present, null when unset.
+    const schema = {
+      presets: {
+        content: { width: 1076, height: null, fit: "cover", formats: ["webp", "jpeg"] },
+        banner: { width: null, height: 400, fit: "cover", formats: ["webp", "jpeg"] },
+        card: { width: 640, height: 360, fit: "cover", formats: ["webp", "jpeg"] },
+      },
+    } as const;
+    expect(presetOf(schema, "content")).toEqual({ name: "content", width: 1076, height: null, fit: "cover", formats: ["webp", "jpeg"] });
+    expect(presetOf(schema, "banner")).toEqual({ name: "banner", width: null, height: 400, fit: "cover", formats: ["webp", "jpeg"] });
+    expectTypeOf(presetOf(schema, "content")).toEqualTypeOf<NamedPreset<"content">>();
+    expectTypeOf(presetOf(schema, "banner")).toEqualTypeOf<NamedPreset<"banner">>();
+    expectTypeOf(presetOf(schema, "content").width).toEqualTypeOf<number | null>();
+    expectTypeOf(presetOf(schema, "content").height).toEqualTypeOf<number | null>();
+    const content: PresetInfo = presetOf(schema, "content");
+    expect(imageSize(hero, content)).toEqual({ width: 1076, height: 717 });
+    // @ts-expect-error an unknown preset is a compile error
+    expect(() => presetOf(schema, "wide")).toThrow(TypeError);
   });
 });
 

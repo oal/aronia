@@ -364,6 +364,15 @@ export type EntryType = Article | Author | Category | File | FolderPage | HeroEn
 /** The keys of the entry types. */
 export type TypeKey = "article" | "author" | "category" | "file" | "folderPage" | "hero" | "image" | "landingPage" | "legalPage" | "menu" | "note" | "product" | "redirect" | "settings" | "story" | "tag";
 
+/** Every component type, the built-in `menuItem` included. `ComponentViews<AnyComponent>` is a registry for all of them; use `Exclude<AnyComponent, { type: "menuItem" }>` to leave the built-in menu item out. */
+export type AnyComponent = BigPromo | Faq | FaqItem | Hero | MenuItem | Promo;
+
+/** Every standalone component type: the component types that can also exist as entries of their own. */
+export type AnyStandaloneComponent = Hero;
+
+/** Every embedded component type: the component types that exist only inside entries' fields. */
+export type AnyEmbeddedComponent = BigPromo | Faq | FaqItem | MenuItem | Promo;
+
 export type SiteId = "canonical" | "docs" | "hosts" | "main" | "redirecting";
 
 export type Locale = "en" | "nb";
@@ -723,7 +732,7 @@ export const schema = {
   },
   presets: {
     card: { width: 640, height: 360, fit: "cover", formats: ["webp", "jpeg"] },
-    wide: { width: 1600, fit: "inside", formats: ["webp", "jpeg", "avif"] },
+    wide: { width: 1600, height: null, fit: "inside", formats: ["webp", "jpeg", "avif"] },
   },
   objects: {
     LinkItem: {

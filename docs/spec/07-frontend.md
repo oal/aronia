@@ -56,6 +56,9 @@ export type Article = Entry<"article", {
 }>;
 export type Hero = Component<"hero", { headline: string; callToAction: Link | null; background: AssetStub<"image"> | null }>;
 export type Section = Hero | Faq;
+export type AnyComponent = Hero | Faq | MenuItem;
+export type AnyStandaloneComponent = Hero;
+export type AnyEmbeddedComponent = Faq | MenuItem;
 export type PageType = Article | LandingPage | HomePage;
 export type SiteId = "main" | "docs";
 export type Locale = "en" | "nb";
@@ -78,8 +81,9 @@ The M1 slice, for the [field kinds the manifest has today](04-schema.md#what-thi
   interface with one documented property per field (title field, required, constraints, default). The packages are
   imported as namespaces (`import type * as Aronia from "@aronia-cms/client"`, `* as AroniaRichText from
   "@aronia-cms/richtext"`), so a content type can be called anything except the module's own names (`Schema`,
-  `PageType`, `EntryType`, `TypeKey`, `SiteId`, `Locale`, `ResolveResult`, `Aronia`, `AroniaRichText`), and no two
-  declared names (types, `…Fields`, `…Entry`, plain objects) may clash; codegen refuses those with `nameCollision`.
+  `PageType`, `EntryType`, `TypeKey`, `AnyComponent`, `AnyStandaloneComponent`, `AnyEmbeddedComponent`, `SiteId`,
+  `Locale`, `ResolveResult`, `Aronia`, `AroniaRichText`), and no two declared names (types, `…Fields`, `…Entry`,
+  plain objects) may clash; codegen refuses those with `nameCollision`.
 - Kinds map to `string` (`text`, `slug`, and `decimal`, which is precision-safe as a string), `number`, `boolean`,
   `Aronia.IsoDate`, `Aronia.IsoTime`, `Aronia.IsoInstant` (strings with a phantom brand that keeps them apart),
   `Aronia.GeoPoint`, `Aronia.JsonValue` (`json`), an enum's own literal union (`export type PageStatus = "draft" |
@@ -93,16 +97,20 @@ The M1 slice, for the [field kinds the manifest has today](04-schema.md#what-thi
   don't change; the runtime `schema` constant already lists each reference field's `targets`.
 - Component types are `export type Hero = Aronia.Component<"hero", HeroFields>` (`key`, `type`, `sys.ref`,
   `fields`); component fields are discriminated unions (`(Faq | Hero)[]`). A standalone component type also gets
-  `HeroEntry` (`Aronia.Entry<"hero", HeroFields>`), which is what `Schema.types.hero` and `EntryType` hold. Plain
-  objects are interfaces named after the record (`SeoMeta`). Localization doesn't change the published shape; field
-  docs say `Localized.`
+  `HeroEntry` (`Aronia.Entry<"hero", HeroFields>`), which is what `Schema.types.hero` and `EntryType` hold. The
+  module also writes three unions of all its component types: `AnyComponent` (all of them, the built-in `menuItem`
+  included), `AnyStandaloneComponent` and `AnyEmbeddedComponent`; a shared registry is `ComponentViews<AnyComponent>`,
+  and `Exclude<AnyComponent, { type: "menuItem" }>` leaves the built-in menu item out. Retired types stay in the
+  unions while they are still served. Plain objects are interfaces named after the record (`SeoMeta`). Localization
+  doesn't change the published shape; field docs say `Localized.`
 - `PageType` and `EntryType` (unions discriminated on `type`), `TypeKey`, `SiteId`, `Locale`, the `Schema`
   interface that types `createClient<Schema>()`, `ResolveResult`, and the runtime `schema` constant (hash, sites, and
   per type its kind, title field and field kinds). `manifestHash` matches the `Aronia-Schema` header. As of M5-A the
   `Schema` interface also carries what the typed query builder needs: `filters` (per type, each `[Filterable]` field
   with its kind, which decides its operators), `sorts` (per type, the `[Sortable]` fields as a union), `singletons`
   (each singleton type, `true` when keyed) and `presets` (the image preset names); the runtime `schema` marks fields
-  `filterable`/`sortable`, singleton types `singleton` (with `singletonKey`), and lists `presets` with their sizes.
+  `filterable`/`sortable`, singleton types `singleton` (with `singletonKey`), and lists `presets` with their sizes
+  (`width` and `height`, `null` when the model doesn't set one).
 - `Draft<Article>` and `FieldPatch<Article>` come from `@aronia-cms/client` as generic types over the generated ones,
   so they need no generated code. A draft can be incomplete at any depth (`DraftValue<T>`): every field, and every
   field of a plain object or embedded component, may be `null`, and a shared component whose entry isn't published
@@ -1338,8 +1346,10 @@ ComponentViewProps<Hero>`):
 - `of` is what the field is in: the entry, or in a view its `edit`, for components in components. `field` is typed as one of its
   fields that holds components. `RichText` takes both, optionally: without them its embedded components are only shown.
 - `components` has a view for every type the field allows: a missing one is a type error. (`RichText.astro` can't type its
-  map; use `satisfies RichTextComponents<C>` there.) When content has a type the site doesn't know yet, the page leaves
-  it out and logs a warning, once per type, and never fails. `null` leaves a type out on purpose, as Razor's `[assembly: WithoutView]` does.
+  map; use `satisfies RichTextComponents<C>` there.) A shared registry for every component type is
+  `ComponentViews<AnyComponent>`; `Exclude<AnyComponent, { type: "menuItem" }>` leaves the built-in menu item out. When
+  content has a type the site doesn't know yet, the page leaves it out and logs a warning, once per type, and never
+  fails. `null` leaves a type out on purpose, as Razor's `[assembly: WithoutView]` does.
 - `edit` is a prop in both because Astro has no context. It is a function, so an Astro component that hydrates (`client:load`)
   can't take it: give it what `edit("image")` returns.
 
