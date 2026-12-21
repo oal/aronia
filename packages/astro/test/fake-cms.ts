@@ -57,9 +57,21 @@ export class FakeCms {
     this.log.push(id);
   }
 
-  private entry(page: FakePage) {
+  private entry(page: FakePage, select?: string | null) {
     const sys = { site: "main", version: "1", status: "published", title: page.heading, url: page.path, alternates: {}, createdAt: "", updatedAt: "", publishedAt: "", firstPublishedAt: "", parent: page.parent ?? null, requestedLocale: "en" };
-    const author = page.author ? { id: page.author, type: "author", sys: { title: this.authors.get(page.author) ?? null, url: null } } : null;
+    const expanded = /(?:^|,|\})author\{([^}]*)\}/.exec(select ?? "");
+    const authorName = page.author ? this.authors.get(page.author) ?? null : null;
+    const author = page.author
+      ? expanded
+        ? {
+            id: page.author,
+            type: "author",
+            locale: "en",
+            sys: { title: authorName, url: null },
+            fields: Object.fromEntries(expanded[1]!.split(",").filter(Boolean).map((key) => [key, key === "name" ? authorName : null])),
+          }
+        : { id: page.author, type: "author", sys: { title: authorName, url: null } }
+      : null;
     const body = { type: "doc", attrs: { schemaVersion: 1 }, content: [
       { type: "paragraph", content: [{ type: "text", text: `About ${page.heading}.` }] },
       { type: "codeBlock", attrs: { language: "ts" }, content: [{ type: "text", text: "let x = 1 < 2;" }] },
@@ -114,7 +126,7 @@ export class FakeCms {
         breadcrumbs.unshift({ id: up, type: "landingPage", title: this.pages.get(up)?.heading ?? null, url: this.pages.get(up)?.path ?? null });
       }
       return Response.json(
-        { kind: "entry", entry: this.entry(page), route: { site: "main", locale: "en", path: page.path }, breadcrumbs, meta: { cacheTags: [`e:${page.id}`] } },
+        { kind: "entry", entry: this.entry(page, url.searchParams.get("select")), route: { site: "main", locale: "en", path: page.path }, breadcrumbs, meta: { cacheTags: [`e:${page.id}`] } },
         { headers: { "Cache-Tag": `e:${page.id}` } },
       );
     }
