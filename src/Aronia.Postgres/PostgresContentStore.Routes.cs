@@ -828,7 +828,13 @@ internal sealed partial class PostgresContentStore
 
     public async ValueTask<IReadOnlyList<AnchorPrefixRedirect>> GetPrefixRedirectsAsync(IReadOnlyCollection<Guid> anchorIds, CancellationToken ct) =>
         anchorIds.Count == 0 ? [] :
-        await ListAsync("SELECT anchor_route_id, path, created_at, expires_at FROM routes WHERE kind = 'prefixRedirect' AND anchor_route_id = ANY ($1)",
+        await ListAsync(
+            """
+            SELECT r.anchor_route_id, r.path, r.created_at, r.expires_at FROM routes r
+            WHERE r.kind = 'prefixRedirect' AND r.anchor_route_id = ANY ($1)
+              AND NOT EXISTS (SELECT 1 FROM routes m
+                              WHERE m.site_id = r.site_id AND m.locale = r.locale AND m.path = r.path AND m.kind = 'prefixRedirect' AND m.source_entry_id IS NOT NULL)
+            """,
             r => new AnchorPrefixRedirect(r.GetGuid(0), r.GetString(1), r.GetTime(2), r.GetTimeOrNull(3)), ct, Sql.UuidArray(anchorIds)).ConfigureAwait(false);
 
     public async ValueTask InsertEarlierRedirectsAsync(IReadOnlyList<RouteRow> redirects, CancellationToken ct)

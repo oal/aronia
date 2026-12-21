@@ -884,30 +884,37 @@ internal static class Routing
         a.Status == b.Status;
 
     /// <summary>
-    /// Keeps the URLs that a publish's pages had below their mount's or reference prefix's earlier paths, once their routes
-    /// there are replaced (#201). Only the anchor's prefix redirects know those URLs, and they lead below the anchor's present
-    /// path: after the anchor's next move they would miss the redirect at the path a page left. Each page gets a redirect of its
-    /// own below every path the anchor left while the page was there, dated and ending as that prefix redirect is. One step for
-    /// the whole publish, after its routes are written and before anchors that nothing is below any more are removed. A path that
-    /// another page has now, or left since, is that page's.
+    /// The URLs that a publish's pages had below their mount's or reference prefix's earlier paths, of the pages whose routes
+    /// there the publish replaces (#201). Only the anchor's prefix redirects know those URLs, and they lead below the anchor's
+    /// present path: after the anchor's next move they would miss the redirect at the path a page left. Each page gets a
+    /// redirect of its own below every path the anchor left while the page was there, dated and ending as that prefix redirect
+    /// is; not where an editor's own prefix redirect answers instead. Read before the publish moves any anchor, written by
+    /// <see cref="KeepEarlierPathsAsync"/>: an anchor that moves back over an earlier path removes the prefix redirect there.
     /// </summary>
-    public static async ValueTask KeepEarlierPathsAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, IReadOnlyDictionary<Guid, IReadOnlyList<RouteRow>> existing,
-        CancellationToken ct)
+    public static async ValueTask<IReadOnlyList<RouteRow>> EarlierPathsAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes,
+        IReadOnlyDictionary<Guid, IReadOnlyList<RouteRow>> existing, CancellationToken ct)
     {
         var left = outcomes
             .SelectMany(o => existing[o.After.Entry.Id].Where(r => r is { Kind: RouteRow.Canonical, AnchorRouteId: not null } && !o.Routes.Any(p => Same(p, r))))
             .ToList();
         if (left.Count == 0)
         {
-            return;
+            return [];
         }
         var prefixes = (await ctx.Content.GetPrefixRedirectsAsync([.. left.Select(r => r.AnchorRouteId!.Value).Distinct()], ct).ConfigureAwait(false)).ToLookup(p => p.AnchorId);
-        var redirects = left
+        return [.. left
             .SelectMany(route => prefixes[route.AnchorRouteId!.Value].Where(p => p.CreatedAt > route.CreatedAt).Select(p =>
                 new RouteRow(route.SiteId, route.Locale, RouteRow.Join(p.Path, route.StoredPath), route.EntryId, RouteRow.Redirect, p.CreatedAt) { Status = 301, ExpiresAt = p.ExpiresAt }))
             .GroupBy(r => (r.SiteId, r.Locale, r.Path))
-            .Select(g => g.MaxBy(r => r.CreatedAt)!)
-            .ToList();
+            .Select(g => g.MaxBy(r => r.CreatedAt)!)];
+    }
+
+    /// <summary>
+    /// Writes <see cref="EarlierPathsAsync"/>'s redirects: one step for the whole publish, after its routes are written and before
+    /// anchors that nothing is below any more are removed. A path that another page has now, or left since, is that page's.
+    /// </summary>
+    public static async ValueTask KeepEarlierPathsAsync(OperationContext ctx, IReadOnlyList<RouteRow> redirects, CancellationToken ct)
+    {
         if (redirects.Count == 0)
         {
             return;

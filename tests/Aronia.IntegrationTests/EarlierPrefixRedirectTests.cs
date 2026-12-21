@@ -128,6 +128,46 @@ public sealed class EarlierPrefixRedirectTests
         Assert.Equal(story, await FollowAsync(host, first));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_page_that_leaves_its_path_as_its_mount_moves_back_is_known_at_its_first_url(bool unpublish)
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        await Routes.SettingsAsync(host, news);
+        var story = await Entries.CreateAndPublishAsync(host, Routes.Story("told"));
+        var first = await UrlAsync(host, story);
+        await SetAsync(host, news, "slug", "stories");
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        var changeset = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, news, changeset, new JsonObject { ["slug"] = "news" })).Expect(HttpStatusCode.OK);
+        (unpublish ? await host.Authoring.PostJson($"entries/{story}/unpublish", new JsonObject { ["changeset"] = changeset })
+            : await Cs.PatchAsync(host, story, changeset, new JsonObject { ["slug"] = "retold" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+
+        Assert.Equal(unpublish ? "404 gone" : story, await FollowAsync(host, first));
+    }
+
+    [Fact]
+    public async Task An_editors_redirect_of_an_earlier_prefix_still_answers_after_a_page_below_it_moves()
+    {
+        await using var host = await Routes.StartAsync();
+        var bikes = await CategoryAsync(host, "bikes");
+        var product = await Entries.CreateAndPublishAsync(host, Product("roadster", bikes));
+        var url = await UrlAsync(host, product);
+        await SetAsync(host, bikes, "slug", "cycles", "en");
+        await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "redirect", ["site"] = "main",
+            ["fields"] = new JsonObject { ["from"] = url[..url.LastIndexOf('/')] + "/*", ["to"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/old-bikes" } },
+        });
+        await SetAsync(host, product, "slug", "racer");
+
+        Assert.StartsWith("https://example.com/old-bikes", (string?)(await Routes.ResolveAsync(host, url)).Expect(HttpStatusCode.OK).Json["location"], StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_url_leads_to_the_last_page_there_when_a_prefix_moves_back_over_it()
     {

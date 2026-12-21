@@ -651,6 +651,9 @@ internal static class Publisher
             .Select(r => (r.SiteId, r.Locale, r.AnchorKey!, r.AnchorEntryId!.Value))
             .ToList();
 
+        // Read before the mounts move: one that moves back over a path it had removes the prefix redirect there.
+        var earlierPaths = await Routing.EarlierPathsAsync(ctx, outcomes, existing, ct).ConfigureAwait(false);
+
         ctx.Content.DeferWrites();
         try
         {
@@ -666,7 +669,7 @@ internal static class Publisher
             {
                 written[outcome.After.Entry.Id] = await WriteEntryAsync(ctx, outcome, existing[outcome.After.Entry.Id], changesetId, writes, movedDescendants, ct).ConfigureAwait(false);
             }
-            await Routing.KeepEarlierPathsAsync(ctx, outcomes, existing, ct).ConfigureAwait(false);
+            await Routing.KeepEarlierPathsAsync(ctx, earlierPaths, ct).ConfigureAwait(false);
             var prefixes = await Routing.SyncAnchorsAsync(ctx, sites, ids, released, ct).ConfigureAwait(false);
 
             // A redirect from history at a path a page now holds is superseded (pages that swapped paths leave one behind).
