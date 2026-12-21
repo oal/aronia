@@ -89,7 +89,7 @@ public static partial class Markdown
             start++;
         }
         var text = raw[start..];
-        if (text.Contains('#', StringComparison.Ordinal) || text.Contains('\0', StringComparison.Ordinal))
+        if (!IsSafeLinkPart(text))
         {
             return false;
         }
@@ -99,6 +99,12 @@ public static partial class Markdown
         }
         return true;
     }
+
+    /// <summary>Whether a link's query or anchor can be written inside a Markdown link destination and a URL unchanged.</summary>
+    internal static bool IsSafeLinkPart(string text) => text.All(IsSafeLinkPartChar);
+
+    /// <summary>Whether a character can sit in a link's query or anchor inside a Markdown destination and a URL unchanged.</summary>
+    internal static bool IsSafeLinkPartChar(char c) => c is not ('#' or '(' or ')' or '<' or '>') && !char.IsWhiteSpace(c) && !char.IsControl(c);
 
     /// <summary><c>aronia:&lt;id&gt;?&lt;query&gt;#&lt;anchor&gt;</c>: the id (lowercase), the query and the anchor.</summary>
     private static bool TryParseInternalId(string href, out string id, out string? query, out string? anchor)

@@ -463,8 +463,10 @@ public static class ReferenceExpander
     private static bool NeedsExpansion(JsonObject item) => !item.ContainsKey("sys");
 
     /// <summary>A link's address: the target's URL with its query and anchor, or null when the target has none.</summary>
-    private static string? LinkUrl(ReferencedEntry target, string? query, string? anchor) =>
-        target.Url is { } url ? url + (query is { } q ? "?" + q : "") + (anchor is { } a ? "#" + a : "") : null;
+    internal static string? LinkUrl(ReferencedEntry target, string? query, string? anchor) =>
+        target.Url is { } url
+            ? url + (query is { Length: > 0 } q ? "?" + q : "") + (anchor is { Length: > 0 } a ? "#" + a : "")
+            : null;
 
     /// <summary>An embedded component with <c>sys.ref: null</c>, or a shared one resolved to its entry's fields.</summary>
     private static JsonObject? ExpandComponent(ContentSchema schema, JsonObject item, Dictionary<Guid, ReferencedEntry> known, ExpandOptions options)

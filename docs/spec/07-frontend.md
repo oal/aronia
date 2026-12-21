@@ -1831,9 +1831,10 @@ against it. TipTap's own export format is not the contract.
   own `component` node for embedded components.
 - **Marks:** `bold`, `italic`, `underline`, `strike`, `code`, `subscript`, `superscript`, `link`.
   - Links carry either an internal reference or an external URL with a safe scheme. An internal link's optional
-    `anchor` and `query` hold no `#` (a leading `#` or `?` is stripped), and are omitted when empty, never `null`;
-    external links carry query and anchor in `href`. There is no `target` or `rel`: opening another window is the front
-    end's choice, and every renderer lets a site replace the link mark.
+    `anchor` and `query` hold no `#`, whitespace, control characters, `(`, `)`, `<` or `>` (a leading `#` or `?` is
+    stripped), and are omitted when empty, never `null`; external links carry query and anchor in `href`. There is no
+    `target` or `rel`: opening another window is the front end's choice, and every renderer lets a site replace the link
+    mark.
   - Optional attributes are omitted when unset. Only `heading.id`, `codeBlock.language` and a cell's `colwidth` may
     be `null` (TipTap writes those defaults); `orderedList.start`, `colspan`, `rowspan` and a link's `title`, `anchor`
     and `query` are never `null`. The validator, the TS types and the renderers share the fixtures in

@@ -47,4 +47,14 @@ public sealed class RichTextLinkTests
         Assert.Equal(3, refs.Count);
         Assert.Empty(ValueWalker.RichTextLinkRefs(new JsonObject { ["type"] = "doc" }));
     }
+
+    [Fact]
+    public void Empty_anchor_and_query_parts_never_add_a_separator_to_a_link_url()
+    {
+        var target = new ReferencedEntry(Guid.Empty, "article", "T", "/en/guide", true, null);
+        Assert.Equal("/en/guide", ReferenceExpander.LinkUrl(target, null, null));
+        Assert.Equal("/en/guide", ReferenceExpander.LinkUrl(target, "", ""));
+        Assert.Equal("/en/guide?tab=all#install", ReferenceExpander.LinkUrl(target, "tab=all", "install"));
+        Assert.Null(ReferenceExpander.LinkUrl(target with { Url = null }, "tab=all", "install"));
+    }
 }

@@ -87,12 +87,21 @@ export function keyOfLink(href: string): string | null {
 
 const INVALID_LINK_PART = Symbol("invalidLinkPart");
 
+function isSafeLinkPart(text: string): boolean {
+  if (text.includes("#")) return false;
+  for (const ch of text) {
+    const code = ch.codePointAt(0)!;
+    if (/[()<>]/.test(ch) || /\s/u.test(ch) || code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return false;
+  }
+  return true;
+}
+
 function normalizeLinkPart(raw: string | undefined, prefix: string): string | null | typeof INVALID_LINK_PART {
   if (raw === undefined) return null;
   let start = 0;
   while (start < raw.length && raw[start] === prefix) start++;
   const text = raw.slice(start);
-  if (text.includes("#") || text.includes("\0")) return INVALID_LINK_PART;
+  if (!isSafeLinkPart(text)) return INVALID_LINK_PART;
   return text.length === 0 ? null : text;
 }
 

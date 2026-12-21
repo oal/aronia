@@ -662,7 +662,7 @@ public static class RichTextValidator
         var (text, error) = ValueNormalizer.ParseLinkText(raw, prefix);
         if (error == ValueNormalizer.LinkTextError.Invalid)
         {
-            throw Invalid(fieldKey, path.With($"/{name}"), "can't contain '#' or the NUL character");
+            throw Invalid(fieldKey, path.With($"/{name}"), "can't contain '#', whitespace, control characters, '(', ')', '<' or '>'");
         }
         if (text is null)
         {

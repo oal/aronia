@@ -357,7 +357,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
         }
         if (error == LinkTextError.Invalid)
         {
-            throw FieldValues.Invalid(field, pointer, "can't contain '#' or the NUL character");
+            throw FieldValues.Invalid(field, pointer, "can't contain '#', whitespace, control characters, '(', ')', '<' or '>'");
         }
         return text;
     }
@@ -372,7 +372,8 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
 
     /// <summary>
     /// A link's <c>anchor</c> or <c>query</c> as stored: a leading <paramref name="prefix"/> stripped, empty omitted, and
-    /// no <c>#</c> or NUL anywhere. Shared by link fields and rich-text links.
+    /// only characters that survive Markdown link destinations and URLs (no <c>#</c>, whitespace, control characters,
+    /// parentheses or angle brackets). Shared by link fields and rich-text links.
     /// </summary>
     internal static (string? Text, LinkTextError Error) ParseLinkText(JsonNode? value, char prefix)
     {
@@ -385,7 +386,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
             return (null, LinkTextError.NotString);
         }
         var text = value.GetValue<string>().TrimStart(prefix);
-        if (text.Contains('\0', StringComparison.Ordinal) || text.Contains('#', StringComparison.Ordinal))
+        if (!Markdown.IsSafeLinkPart(text))
         {
             return (null, LinkTextError.Invalid);
         }
