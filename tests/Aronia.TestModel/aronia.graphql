@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:1f7cfbbefa0bf151572ef4d774fc75d1c2920d61cf46c922a92a3b40b92579d4). The model build writes it; don't edit it by hand.
+# manifest (sha256:a755c2c171e3d068c98fd3b5d92e5f3df82a2bfcc0078d886d6ee18754434e2f). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -435,6 +435,8 @@ type Category implements Entry {
   sys: Sys!
   name: String
   slug: String
+  title: String
+  parent: String
 }
 
 input CategoryWhere {

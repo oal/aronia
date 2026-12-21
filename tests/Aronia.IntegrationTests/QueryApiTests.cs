@@ -84,6 +84,93 @@ public sealed class QueryApiTests
     }
 
     [Fact]
+    public async Task Sorting_by_title_uses_the_entry_title_when_a_type_has_its_own_unsortable_title_field()
+    {
+        await using var host = await StartAsync();
+        await ListingAsync(host);
+        async Task<string> CategoryAsync(string name, string slug, string? title = null, string? parent = null)
+        {
+            var fields = new JsonObject { ["name"] = name, ["slug"] = slug };
+            if (title is not null)
+            {
+                fields["title"] = title;
+            }
+            if (parent is not null)
+            {
+                fields["parent"] = parent;
+            }
+            return await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "category", ["fields"] = fields });
+        }
+        await CategoryAsync("Beta", "beta", "Aardvark");
+        await CategoryAsync("Alpha", "alpha", "Zebra");
+        await CategoryAsync("Gamma", "gamma");
+
+        List<string?> Titles(JsonObject list) => [.. list["items"]!.AsArray().Select(i => (string?)i!["sys"]!["title"])];
+        Assert.Equal(["Alpha", "Beta", "Gamma"], Titles((await host.Query.GetJson("entries?site=docs&type=category&sort=title")).Expect(HttpStatusCode.OK).Json));
+        Assert.Equal(["Gamma", "Beta", "Alpha"], Titles((await host.Query.GetJson("entries?site=docs&type=category&sort=-title")).Expect(HttpStatusCode.OK).Json));
+
+        var paged = new List<string?>();
+        string? cursor = null;
+        do
+        {
+            var page = (await host.Query.GetJson($"entries?site=docs&type=category&sort=title&limit=1{(cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor))}"))
+                .Expect(HttpStatusCode.OK).Json;
+            paged.AddRange(Titles(page));
+            cursor = (string?)page["next"];
+        }
+        while (cursor is not null);
+        Assert.Equal(["Alpha", "Beta", "Gamma"], paged);
+
+        // A type without the field in the same listing still sorts by the entry title.
+        Assert.Equal(["Alpha", "Beta", "Gamma", "Kari"], Titles((await host.Query.GetJson("entries?site=docs&type=category,author&sort=title")).Expect(HttpStatusCode.OK).Json));
+        // The article's old title name still means its heading.
+        Assert.Equal(["Child 0", "Child 1", "Child 2", "Child 3", "Child 4", "Home"],
+            Titles((await host.Query.GetJson("entries?site=docs&type=article&sort=title")).Expect(HttpStatusCode.OK).Json));
+
+        var notSortable = (await host.Query.GetJson("entries?site=docs&type=category&sort=name")).Problem(HttpStatusCode.BadRequest, "usage", "notSortable");
+        Assert.Equal("Sortable here: createdAt, firstPublishedAt, publishedAt, title, updatedAt.", (string?)notSortable["hint"]);
+
+        // A field filtering can't use keeps its name: the system field it shadows isn't offered in the hint.
+        var notFilterable = (await host.Query.GetJson("entries?site=docs&type=category&where[parent]=x")).Problem(HttpStatusCode.BadRequest, "usage", "notFilterable");
+        Assert.Equal("Filterable here: ancestor, createdAt, firstPublishedAt, id, locale, publishedAt, type, updatedAt.", (string?)notFilterable["hint"]);
+    }
+
+    [Fact]
+    public async Task A_title_cursor_made_before_the_field_became_sortable_is_refused_or_still_reads()
+    {
+        EditedModel.Use(_ => { });
+        await using var host = await EditedModel.StartAsync();
+        async Task<string> CategoryAsync(string name, string slug, string? title = null)
+        {
+            var fields = new JsonObject { ["name"] = name, ["slug"] = slug };
+            if (title is not null)
+            {
+                fields["title"] = title;
+            }
+            return await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "category", ["fields"] = fields });
+        }
+        await CategoryAsync("Beta", "beta", "Alpha");
+        await CategoryAsync("Gamma", "gamma", "Mike");
+        await CategoryAsync("Alpha", "alpha", "Zulu");
+
+        var first = (await host.Query.GetJson("entries?site=docs&type=category&sort=title&limit=1")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Alpha", (string?)first["items"]![0]!["sys"]!["title"]);
+        var cursor = Uri.EscapeDataString((string)first["next"]!);
+
+        EditedModel.Use(m => EditedModel.Field(m, "category", "title")["sortable"] = true);
+        await using var newer = await host.RestartAsync();
+        // Now sort=title sorts by the content field, whose values are the categories' titles.
+        var byField = (await newer.Query.GetJson("entries?site=docs&type=category&sort=title")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["Beta", "Gamma", "Alpha"], byField["items"]!.AsArray().Select(i => (string?)i!["sys"]!["title"]));
+
+        var reply = await newer.Query.GetJson($"entries?site=docs&type=category&sort=title&limit=1&cursor={cursor}");
+        if (reply.Status != HttpStatusCode.OK)
+        {
+            reply.Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+        }
+    }
+
+    [Fact]
     public async Task Invalid_where_sort_select_and_cursors_are_typed_usage_errors()
     {
         await using var host = await StartAsync();

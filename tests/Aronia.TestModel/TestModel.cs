@@ -65,6 +65,12 @@ public sealed partial record Category : IEntry
     public required string Name { get; init; }
 
     public required Slug Slug { get; init; }
+
+    /// <summary>An unsortable text field with a system sort key's name: sorting by <c>title</c> uses the entry's title.</summary>
+    public string? Title { get; init; }
+
+    /// <summary>An unfilterable text field with a system filter key's name.</summary>
+    public string? Parent { get; init; }
 }
 
 /// <summary>A collection with a segment taken from a referenced entry: /products/{category.slug}/{slug}.</summary>

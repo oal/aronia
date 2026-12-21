@@ -621,6 +621,10 @@ public static class QueryParser
             : throw Fail.Usage(UsageReason.NotFilterable, $"Entries can't be counted by that field: {why}.", hint, [new ProblemError("/by", "notFilterable", by)]);
     }
 
+    /// <summary>A field of the same kind that every queried type marks <c>[Sortable]</c>; visibility or filterability may differ.</summary>
+    private static bool SortableInEvery(FieldSchema field, IReadOnlyList<ContentTypeSchema> types) =>
+        types.All(t => t.FindField(field.Key) is { Manifest.Sortable: true } other && other.Kind == field.Kind);
+
     private static (FieldSchema Field, bool All)? ContentField(string key, IReadOnlyList<ContentTypeSchema> types)
     {
         var found = types.Select(t => t.FindField(key)).ToList();
@@ -797,8 +801,9 @@ public static class QueryParser
     }
 
     /// <summary>
-    /// Parses <c>sort</c> (<c>-publishedOn,title</c>): system fields and fields <c>[Sortable]</c> in every queried type.
-    /// Null or empty sorts newest published first.
+    /// Parses <c>sort</c> (<c>-publishedOn,title</c>): a name is a content field when that field is <c>[Sortable]</c> in
+    /// every queried type; otherwise it is the system field of that name when there is one. Null or empty sorts newest
+    /// published first.
     /// </summary>
     public static IReadOnlyList<SortKey> ParseSort(string? sort, IReadOnlyList<ContentTypeSchema> types)
     {
@@ -813,11 +818,11 @@ public static class QueryParser
             var name = part.TrimStart('-', '+');
             var content = ContentField(name, types);
             QueryField field;
-            if (content is { } c && c.Field.Manifest.Sortable && c.All && c.Field.Kind is not (FieldKind.Decimal or FieldKind.Ref or FieldKind.Refs or FieldKind.List))
+            if (content is { } c && c.Field.Manifest.Sortable && SortableInEvery(c.Field, types) && c.Field.Kind is not (FieldKind.Decimal or FieldKind.Ref or FieldKind.Refs or FieldKind.List))
             {
                 field = new QueryField(name, null, c.Field);
             }
-            else if (content is null && SystemSortable.Contains(name))
+            else if (SystemSortable.Contains(name))
             {
                 field = new QueryField(name, Enum.Parse<SystemField>(name, ignoreCase: true), null);
             }
@@ -869,7 +874,8 @@ public static class QueryParser
 
     private static ProblemException NotFilterable(string pointer, string message, IReadOnlyList<ContentTypeSchema> types)
     {
-        var allowed = types.SelectMany(t => t.Fields.Where(f => f.Manifest.Filterable).Select(f => f.Key)).Distinct().Concat(SystemFilterable.Where(f => f != "folder"))
+        var allowed = types.SelectMany(t => t.Fields.Where(f => f.Manifest.Filterable).Select(f => f.Key)).Distinct()
+            .Concat(SystemFilterable.Where(f => f != "folder" && ContentField(f, types) is null))
             .Order(StringComparer.Ordinal);
         return Fail.Usage(UsageReason.NotFilterable, $"The where can't be applied: {message}.", $"Filterable here: {string.Join(", ", allowed)}.",
             [new ProblemError(pointer, "notFilterable", message)]);

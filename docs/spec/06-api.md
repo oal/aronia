@@ -441,11 +441,14 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
   - Operators: `eq`, `ne`, `in`, `nin`, `gt`, `gte`, `lt`, `lte`, `exists`, `contains` (lists and references),
     `startsWith`, `match` (full text).
   - Allowed on system fields (`id`, `type`, `parent`, `ancestor`, `folder`, `publishedAt`, `updatedAt`, `locale`) and on
-    fields marked `[Filterable]`.
+    fields marked `[Filterable]`. A content field with a system field's name stands in for it: filtering by that name
+    needs the field to be `[Filterable]` in every queried type, and the refusal's hint leaves the shadowed system field
+    out.
   - Filtering on anything else is a `usage` error naming the allowed fields. Silently ignoring unknown query
     parameters hides typos.
-- **Sorting** (`sort=-publishedOn,title`) on system fields and `[Sortable]` fields. The id is always the final
-  tie-breaker.
+- **Sorting** (`sort=-publishedOn,title`): a name sorts by the content field when that field is `[Sortable]` in every
+  queried type, otherwise by the system field of that name (so `title` sorts by the entry's title when a type's own
+  `title` field isn't `[Sortable]`). The id is always the final tie-breaker.
 
 ### Errors
 
@@ -1164,7 +1167,10 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   (computed per row, so it also matches drafts in a preview). Content `instant` values are normalised to the stored UTC
   form before comparing. A field or operator that isn't allowed is `notFilterable`, naming the filterable fields.
 - **`sort`** takes up to four keys: `[Sortable]` fields (not decimals or references) and `publishedAt`, `updatedAt`,
-  `createdAt`, `firstPublishedAt`, `title`. The entry id, ascending, always breaks ties. Missing values sort last
+  `createdAt`, `firstPublishedAt`, `title`. A name is the content field when that field is `[Sortable]` in every
+  queried type; otherwise it is the system field with that name, if there is one; otherwise it is refused. So a type
+  whose own `title` field isn't `[Sortable]` sorts `title` by the entry's title, and if that field later becomes
+  `[Sortable]`, `sort=title` sorts by the field. The entry id, ascending, always breaks ties. Missing values sort last
   ascending and first descending, and a field that is `null` counts as missing (as built, M4-B: content fields are
   read as `NULLIF(doc->'fields'->'key', 'null')`, the expression the field indexes are built on, so index scans serve
   both directions).
