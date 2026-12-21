@@ -248,6 +248,15 @@ export type EntryType = Article | Author | DocPage | HeroEntry | Image | Landing
 /** The keys of the entry types. */
 export type TypeKey = "article" | "author" | "docPage" | "hero" | "image" | "landingPage" | "menu" | "newsPage" | "redirect" | "siteSettings" | "tag";
 
+/** Every component type, the built-in `menuItem` included. `ComponentViews<AnyComponent>` is a registry for all of them; use `Exclude<AnyComponent, { type: "menuItem" }>` to leave the built-in menu item out. */
+export type AnyComponent = FactBox | Hero | MenuItem | Quote;
+
+/** Every standalone component type: the component types that can also exist as entries of their own. */
+export type AnyStandaloneComponent = Hero;
+
+/** Every embedded component type: the component types that exist only inside entries' fields. */
+export type AnyEmbeddedComponent = FactBox | MenuItem | Quote;
+
 export type SiteId = "docs" | "main";
 
 export type Locale = "en" | "nb";

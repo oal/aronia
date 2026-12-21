@@ -69,6 +69,15 @@ export type EntryType = Menu | Page | Redirect;
 /** The keys of the entry types. */
 export type TypeKey = "menu" | "page" | "redirect";
 
+/** Every component type, the built-in `menuItem` included. `ComponentViews<AnyComponent>` is a registry for all of them; use `Exclude<AnyComponent, { type: "menuItem" }>` to leave the built-in menu item out. */
+export type AnyComponent = MenuItem;
+
+/** Every standalone component type: the component types that can also exist as entries of their own. */
+export type AnyStandaloneComponent = never;
+
+/** Every embedded component type: the component types that exist only inside entries' fields. */
+export type AnyEmbeddedComponent = MenuItem;
+
 export type SiteId = "main";
 
 export type Locale = "en";

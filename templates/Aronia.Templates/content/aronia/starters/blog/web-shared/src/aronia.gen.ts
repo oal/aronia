@@ -165,6 +165,15 @@ export type EntryType = Author | Category | FrontPage | Menu | Page | Photo | Po
 /** The keys of the entry types. */
 export type TypeKey = "author" | "category" | "frontPage" | "menu" | "page" | "photo" | "post" | "redirect" | "tag";
 
+/** Every component type, the built-in `menuItem` included. `ComponentViews<AnyComponent>` is a registry for all of them; use `Exclude<AnyComponent, { type: "menuItem" }>` to leave the built-in menu item out. */
+export type AnyComponent = Box | MenuItem;
+
+/** Every standalone component type: the component types that can also exist as entries of their own. */
+export type AnyStandaloneComponent = never;
+
+/** Every embedded component type: the component types that exist only inside entries' fields. */
+export type AnyEmbeddedComponent = Box | MenuItem;
+
 export type SiteId = "main";
 
 export type Locale = "en";

@@ -43,12 +43,25 @@ public sealed class TypingRuleTests
         Assert.Contains("'page.where'", e.Problem.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void A_type_name_the_module_declares_itself_is_refused()
+    [Theory]
+    [InlineData("Schema")]
+    [InlineData("AnyComponent")]
+    [InlineData("AnyStandaloneComponent")]
+    [InlineData("AnyEmbeddedComponent")]
+    public void A_type_name_the_module_declares_itself_is_refused(string name)
     {
-        var manifest = new SchemaManifest { FormatVersion = 1, Hash = "sha256:0", Types = [new ManifestType { Key = "schema", Name = "Schema", Kind = "entry" }] };
+        var manifest = new SchemaManifest { FormatVersion = 1, Hash = "sha256:0", Types = [new ManifestType { Key = "t", Name = name, Kind = "entry" }] };
         var e = Assert.Throws<CliProblemException>(() => TypeScriptGenerator.Generate(manifest));
         Assert.Equal("nameCollision", e.Problem.Reason);
+    }
+
+    [Fact]
+    public void A_type_named_after_a_component_union_is_refused()
+    {
+        var manifest = new SchemaManifest { FormatVersion = 1, Hash = "sha256:0", Types = [new ManifestType { Key = "any", Name = "AnyComponent", Kind = "entry" }] };
+        var e = Assert.Throws<CliProblemException>(() => TypeScriptGenerator.Generate(manifest));
+        Assert.Equal("nameCollision", e.Problem.Reason);
+        Assert.Contains("AnyComponent", e.Problem.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -73,6 +86,73 @@ public sealed class TypingRuleTests
         var code = TypeScriptGenerator.Generate(new SchemaManifest { FormatVersion = 1, Hash = "sha256:0" });
         Assert.Contains("export type PageType = never;", code, StringComparison.Ordinal);
         Assert.Contains("  pageTypes: never;", code, StringComparison.Ordinal);
+        Assert.Contains("export type AnyComponent = never;", code, StringComparison.Ordinal);
+        Assert.Contains("export type AnyStandaloneComponent = never;", code, StringComparison.Ordinal);
+        Assert.Contains("export type AnyEmbeddedComponent = never;", code, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Component_unions_split_standalone_from_embedded_and_keep_retired_types()
+    {
+        var code = TypeScriptGenerator.Generate(new SchemaManifest
+        {
+            FormatVersion = 1,
+            Hash = "sha256:0",
+            Types =
+            [
+                new ManifestType { Key = "quote", Name = "Quote", Kind = "component" },
+                new ManifestType { Key = "hero", Name = "Hero", Kind = "component", Standalone = true },
+                new ManifestType { Key = "oldQuote", Name = "OldQuote", Kind = "component", Retired = true },
+            ],
+        });
+        Assert.Contains("export type AnyComponent = Quote | Hero | OldQuote;", code, StringComparison.Ordinal);
+        Assert.Contains("export type AnyStandaloneComponent = Hero;", code, StringComparison.Ordinal);
+        Assert.Contains("export type AnyEmbeddedComponent = Quote | OldQuote;", code, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_model_with_only_embedded_components_gives_a_never_standalone_union()
+    {
+        var code = TypeScriptGenerator.Generate(new SchemaManifest
+        {
+            FormatVersion = 1,
+            Hash = "sha256:0",
+            Types = [new ManifestType { Key = "quote", Name = "Quote", Kind = "component" }],
+        });
+        Assert.Contains("export type AnyComponent = Quote;", code, StringComparison.Ordinal);
+        Assert.Contains("export type AnyStandaloneComponent = never;", code, StringComparison.Ordinal);
+        Assert.Contains("export type AnyEmbeddedComponent = Quote;", code, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_model_with_only_standalone_components_gives_a_never_embedded_union()
+    {
+        var code = TypeScriptGenerator.Generate(new SchemaManifest
+        {
+            FormatVersion = 1,
+            Hash = "sha256:0",
+            Types = [new ManifestType { Key = "hero", Name = "Hero", Kind = "component", Standalone = true }],
+        });
+        Assert.Contains("export type AnyComponent = Hero;", code, StringComparison.Ordinal);
+        Assert.Contains("export type AnyStandaloneComponent = Hero;", code, StringComparison.Ordinal);
+        Assert.Contains("export type AnyEmbeddedComponent = never;", code, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Presets_always_carry_width_and_height()
+    {
+        var code = TypeScriptGenerator.Generate(new SchemaManifest
+        {
+            FormatVersion = 1,
+            Hash = "sha256:0",
+            Presets =
+            [
+                new ManifestPreset { Name = "content", Width = 1076 },
+                new ManifestPreset { Name = "banner", Height = 400 },
+            ],
+        });
+        Assert.Contains("content: { width: 1076, height: null, fit: \"cover\", formats: [\"webp\", \"jpeg\"] },", code, StringComparison.Ordinal);
+        Assert.Contains("banner: { width: null, height: 400, fit: \"cover\", formats: [\"webp\", \"jpeg\"] },", code, StringComparison.Ordinal);
     }
 
     [Fact]

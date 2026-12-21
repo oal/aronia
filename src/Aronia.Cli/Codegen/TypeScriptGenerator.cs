@@ -8,8 +8,8 @@ namespace Aronia.Cli.Codegen;
 
 /// <summary>
 /// Turns the schema manifest into <c>aronia.gen.ts</c> (docs/spec/07-frontend.md#codegen): an entry type and a
-/// fields interface per content type, the unions of page and entry types, the <c>Schema</c> interface that types
-/// <c>@aronia-cms/client</c>, the <c>ResolveResult</c>, and the runtime <c>schema</c> constant.
+/// fields interface per content type, the unions of page, entry and component types, the <c>Schema</c> interface that
+/// types <c>@aronia-cms/client</c>, the <c>ResolveResult</c>, and the runtime <c>schema</c> constant.
 /// </summary>
 /// <remarks>
 /// The typing rule: a field is <c>T | null</c> exactly when the manifest says <c>nullable</c>, and a required field
@@ -22,7 +22,9 @@ internal static partial class TypeScriptGenerator
     /// <summary>Names the generated module declares itself; a content type can't take them.</summary>
     private static readonly HashSet<string> ReservedNames = new(StringComparer.Ordinal)
     {
-        "Aronia", "AroniaRichText", "PageType", "EntryType", "TypeKey", "SiteId", "Locale", "Schema", "ResolveResult", "schema", "manifestHash",
+        "Aronia", "AroniaRichText", "PageType", "EntryType", "TypeKey",
+        "AnyComponent", "AnyStandaloneComponent", "AnyEmbeddedComponent",
+        "SiteId", "Locale", "Schema", "ResolveResult", "schema", "manifestHash",
     };
 
     /// <summary>Generates the module.</summary>
@@ -33,6 +35,7 @@ internal static partial class TypeScriptGenerator
         var types = manifest.Types;
         var pages = types.Where(t => t.IsPage).ToList();
         var entryTypes = types.Where(t => t.IsEntryType).ToList();
+        var components = types.Where(t => t.IsComponent).ToList();
         var names = types.ToDictionary(t => t.Key, t => t.Name, StringComparer.Ordinal);
         string TypeName(string key) => names.TryGetValue(key, out var name) ? name : throw new CliProblemException(new CliProblem("usage", "badManifest",
             $"The manifest refers to the type '{key}', which it doesn't declare."));
@@ -76,6 +79,15 @@ internal static partial class TypeScriptGenerator
         w.Append('\n');
         w.Append("/** The keys of the entry types. */\n");
         w.Append("export type TypeKey = ").Append(Union(entryTypes.Select(t => Str(t.Key)))).Append(";\n");
+        w.Append('\n');
+        w.Append("/** Every component type, the built-in `menuItem` included. `ComponentViews<AnyComponent>` is a registry for all of them; use `Exclude<AnyComponent, { type: \"menuItem\" }>` to leave the built-in menu item out. */\n");
+        w.Append("export type AnyComponent = ").Append(Union(components.Select(t => t.Name))).Append(";\n");
+        w.Append('\n');
+        w.Append("/** Every standalone component type: the component types that can also exist as entries of their own. */\n");
+        w.Append("export type AnyStandaloneComponent = ").Append(Union(components.Where(t => t.Standalone).Select(t => t.Name))).Append(";\n");
+        w.Append('\n');
+        w.Append("/** Every embedded component type: the component types that exist only inside entries' fields. */\n");
+        w.Append("export type AnyEmbeddedComponent = ").Append(Union(components.Where(t => !t.Standalone).Select(t => t.Name))).Append(";\n");
         w.Append('\n');
         w.Append("export type SiteId = ").Append(Union(manifest.Sites.Select(s => Str(s.Id)))).Append(";\n");
         w.Append('\n');
@@ -429,8 +441,8 @@ internal static partial class TypeScriptGenerator
             foreach (var preset in presets)
             {
                 w.Append("    ").Append(Key(preset.Name)).Append(": {")
-                    .Append(preset.Width is { } width ? " width: " + width.ToString(CultureInfo.InvariantCulture) + "," : "")
-                    .Append(preset.Height is { } height ? " height: " + height.ToString(CultureInfo.InvariantCulture) + "," : "")
+                    .Append(" width: ").Append(preset.Width is { } width ? width.ToString(CultureInfo.InvariantCulture) : "null").Append(',')
+                    .Append(" height: ").Append(preset.Height is { } height ? height.ToString(CultureInfo.InvariantCulture) : "null").Append(',')
                     .Append(" fit: ").Append(Str(preset.Fit ?? "cover")).Append(',')
                     .Append(" formats: [").Append(string.Join(", ", (preset.Formats is { Count: > 0 } f ? f : ["webp", "jpeg"]).Select(Str))).Append("] },\n");
             }
