@@ -8,6 +8,7 @@ using Aronia.Admin;
 using Aronia.AspNetCore;
 using Aronia.Assistant;
 using Aronia.Hosting;
+using Aronia.Identity;
 using Aronia.Mcp;
 using Aronia.Postgres;
 using Aronia.Testing;
@@ -264,6 +265,117 @@ public sealed class StartupReportTests
         var again = Map(surface == "mcp" ? "health" : "mcp");
         Assert.Equal(refused.Message, again.Message);
         Assert.Single(logs.Entries, e => e.Level == LogLevel.Critical);
+    }
+
+    [Fact]
+    public void Template_services_with_identity_and_the_assistant_resolve_both_validators_without_AddAronia()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.Configure<AroniaHostOptions>(options => options.EnvironmentKind = EnvironmentKind.Development);
+        services.AddAroniaCore(cms => cms
+            .UsePostgres("Host=localhost;Database=unused;Username=unused;Password=unused")
+            .AddContentModel<Aronia.TestModel.TestModel>()
+            .AddSite<MainSite>()
+            .AddIdentity()
+            .AddAssistant());
+        using var provider = services.BuildServiceProvider();
+
+        Assert.NotNull(provider.GetRequiredService<IOptions<AroniaIdentityOptions>>().Value);
+        Assert.NotNull(provider.GetRequiredService<IOptions<AssistantOptions>>().Value);
+    }
+
+    [Fact]
+    public void A_custom_options_setup_failure_is_not_reported_as_a_configuration_binding_failure()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        builder.AddAronia(cms => cms
+            .UsePostgres("Host=localhost;Database=unused;Username=unused;Password=unused")
+            .AddContentModel<Aronia.TestModel.TestModel>()
+            .AddSite<MainSite>());
+        builder.Services.AddOptions<CustomSettings>()
+            .Configure(_ => throw new InvalidOperationException("custom setup failed", new ArgumentException("bad")))
+            .ValidateOnStart();
+        using var app = builder.Build();
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => app.MapAroniaHealth());
+        Assert.Equal("custom setup failed", thrown.Message);
+        Assert.IsType<ArgumentException>(thrown.InnerException);
+    }
+
+    [Fact]
+    public void A_binding_failure_fallback_keeps_code_set_environment_and_roles()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Aronia:Environment"] = "production",
+            ["Aronia:Roles"] = "web",
+            ["Aronia:Worker:RunInterval"] = "bad",
+        });
+        builder.AddAronia(cms => cms
+            .UsePostgres("Host=localhost;Database=unused;Username=unused;Password=unused")
+            .AddContentModel<Aronia.TestModel.TestModel>()
+            .AddSite<MainSite>()
+            .AddIdentity());
+        builder.Services.Configure<AroniaHostOptions>(options =>
+        {
+            options.Environment = "development";
+            options.Roles = "web";
+        });
+        builder.Services.AddSingleton<IConfigureOptions<AroniaHostOptions>>(
+            new NonResumableBinding(builder.Configuration.GetSection(AroniaHostOptions.Section)));
+        using var app = builder.Build();
+
+        var refused = Assert.Throws<AroniaStartupException>(() => app.MapAroniaHealth());
+        Assert.Contains("Failed to convert configuration value 'bad'", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Aronia:Identity:Issuer", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_binding_failure_fallback_keeps_code_set_site_only_roles()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Aronia:Environment"] = "staging",
+            ["Aronia:Roles"] = "web",
+            ["Aronia:Worker:RunInterval"] = "bad",
+        });
+        builder.AddAronia(cms => cms
+            .UsePostgres("Host=localhost;Database=unused;Username=unused;Password=unused")
+            .AddContentModel<Aronia.TestModel.TestModel>()
+            .AddSite<MainSite>()
+            .AddIdentity());
+        builder.Services.Configure<AroniaHostOptions>(options =>
+        {
+            options.Environment = "staging";
+            options.Roles = "site";
+        });
+        builder.Services.AddSingleton<IConfigureOptions<AroniaHostOptions>>(
+            new NonResumableBinding(builder.Configuration.GetSection(AroniaHostOptions.Section)));
+        using var app = builder.Build();
+
+        var refused = Assert.Throws<AroniaStartupException>(() => app.MapAroniaHealth());
+        Assert.Contains("Failed to convert configuration value 'bad'", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Aronia:Identity:Issuer", refused.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class CustomSettings
+    {
+        public int Value { get; set; }
+    }
+
+    private sealed class NonResumableBinding(IConfigurationSection section) : IConfigureOptions<AroniaHostOptions>
+    {
+        public void Configure(AroniaHostOptions options) => section.Bind(options);
     }
 
     private sealed class ModuleSettings
