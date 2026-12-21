@@ -504,15 +504,17 @@ publish: true
   the file, uploads it unless `uploads.get` finds its blob (also by the uploaded file's hash when the host stored it
   with its location stripped, so applying again uploads nothing), and sends `{ "$asset": { "sha256", "name" }, alt }`
   with the stored blob's hash. Files the host refuses as uploads (`usage`/`badUpload`, `uploadTooLarge` or
-  `imageTooLarge`, or a `validation` problem of the upload) don't stop the rest from being tried: afterwards the CLI
-  fails before `plans.apply` with one problem of the first refusal's code (`usage` or `validation`) and reason, naming
-  the refused files relative to the folder they were looked up in (at most ten in the message; `details.files` lists
-  every one with `path`, `reason` and `message`). With
-  `--skip-refused-files` on `apply` or `seed` the plan goes on instead: a refused file in an optional field has its
-  value left out, with a warning (`skippedFile`) naming the step, the field (a JSON Pointer into the plan,
-  `/steps/0/fields/…`) and the file; a refused file in a required field refuses the plan as before. Only refusals of
-  the file itself are skipped: a host that can't be reached, a missing right or a host without a blob store always
-  stops at once. Files already uploaded stay on the
+  `imageTooLarge`) don't stop the rest from being tried: afterwards the CLI fails before `plans.apply` with one `usage`
+  problem (the first refusal's reason) naming the refused files relative to the folder they were looked up in (at most
+  ten in the message; `details.files` lists every one with `path`, `reason` and `message`). With `--skip-refused-files`
+  on `apply` or `seed` the plan goes on instead where a refused file is an optional field's whole value (inside
+  components and plain objects too) or an item of a reference list: the field or the item is left out, with a warning
+  (`skippedFile`) naming the step, the place (a JSON Pointer into the plan as written, `/steps/0/fields/…`) and the file. A `set`
+  step then keeps what the entry has, and applying the plan again tries the files again. Where leaving the file out would lose more than the file, the plan is
+  refused as before, with every such place in `details.notSkippable`: a required field (or the last item of a required
+  list), the own file of an asset entry the plan creates, rich text around an embedded file, and a field the model
+  doesn't have. Only refusals of the file itself are skipped: a host that can't be reached or can't store files, a
+  missing right, a rate limit or a host without a blob store always stops at once. Files already uploaded stay on the
   host, so applying again doesn't send them again. Only values the CLI resolved from a file reference are uploaded (marked by object
   identity, never by a key a plan could write; a plan with `$localFile` is `usage`/`badPlan`). The
   domain core upserts one asset entry per blob (id UUIDv5(namespace, `asset:{sha256}`), so applying the plan again

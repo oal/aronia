@@ -653,7 +653,7 @@ public sealed class PlanCommandTests
                   hero: { $asset: "{{hero}}", alt: A lead image }
                   body: { $markdown: "{{body}}" }
             """;
-        foreach (var escaping in new[] { "@../secret.jpg", "@photos/../../secret.jpg" })
+        foreach (var escaping in new[] { "@../secret.jpg", "@photos/../../secret.jpg", @"@photos\\..\\..\\secret.jpg", "@" + Path.Combine(cli.Home, "secret.jpg") })
         {
             File.WriteAllText(plan, Plan(escaping, "@texts/story.md"));
             var refused = await cli.RunAsync("apply", plan, "--files", files);
@@ -760,6 +760,7 @@ public sealed class PlanCommandTests
         Assert.Equal("badUpload", (string?)refused.Problem["reason"]);
         var files = refused.Problem["details"]!["files"]!.AsArray();
         Assert.Equal(["photos/broken-b.jpg"], files.Select(f => (string?)f!["path"]));
+        Assert.Contains("/steps/0/fields/heading", (string?)refused.Problem["hint"], StringComparison.Ordinal);
         Assert.DoesNotContain(cli.Requests, r => r.Contains("plans/apply", StringComparison.Ordinal));
     }
 
@@ -793,6 +794,101 @@ public sealed class PlanCommandTests
         Assert.Equal("usage", (string?)failed.Problem["code"]);
         Assert.Equal("notSupported", (string?)failed.Problem["reason"]);
         Assert.DoesNotContain(cli.Requests, r => r.Contains("plans/apply", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Skip_refused_files_never_takes_a_host_that_cant_store_files_for_a_refusal()
+    {
+        // The staging folder can't be made: every upload fails, whatever its bytes.
+        var file = Path.GetTempFileName();
+        await using var host = await SampleHost.StartAsync(new Dictionary<string, string?> { ["Aronia:Media:StagingDirectory"] = Path.Combine(file, "staging") });
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        File.Copy(Repo.PathOf("samples", "seed", "files", "autumn-fjord.jpg"), Path.Combine(cli.Home, "good.jpg"));
+        var plan = Path.Combine(cli.Home, "plan.yaml");
+        File.WriteAllText(plan, """
+            version: 1
+            namespace: 8a3b5c7d-2e4f-4a6b-9c8d-0e1f2a3b4c60
+            changeset: { title: Broken host }
+            steps:
+              - create: article
+                key: a
+                site: main
+                locale: en
+                fields:
+                  slug: a
+                  heading: A
+                  publishedOn: 2026-01-01
+                  hero: { $asset: "@good.jpg", alt: A }
+            """);
+        var failed = await cli.RunAsync("apply", plan, "--skip-refused-files");
+        Assert.Equal("unavailable", (string?)failed.Problem["code"]);
+        Assert.Equal("blobStoreUnavailable", (string?)failed.Problem["reason"]);
+        Assert.DoesNotContain(cli.Requests, r => r.Contains("plans/apply", StringComparison.Ordinal));
+        File.Delete(file);
+    }
+
+    [Fact]
+    public async Task Skip_refused_files_refuses_an_asset_entry_whose_own_file_was_refused()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        File.WriteAllBytes(Path.Combine(cli.Home, "broken.jpg"), [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]);
+        var plan = Path.Combine(cli.Home, "plan.yaml");
+        File.WriteAllText(plan, """
+            version: 1
+            namespace: 8a3b5c7d-2e4f-4a6b-9c8d-0e1f2a3b4c61
+            changeset: { title: An empty image }
+            steps:
+              - create: image
+                key: photo
+                locale: en
+                fields:
+                  blob: { $blob: "@broken.jpg" }
+                  alt: A lake
+              - create: article
+                key: a
+                site: main
+                locale: en
+                fields:
+                  slug: a
+                  heading: A
+                  publishedOn: 2026-01-01
+                  hero: { $key: photo }
+            """);
+        var refused = await cli.RunAsync("apply", plan, "--skip-refused-files");
+        Assert.Equal(1, refused.Exit);
+        Assert.Equal("badUpload", (string?)refused.Problem["reason"]);
+        Assert.Equal(["/steps/0/fields/blob"], refused.Problem["details"]!["notSkippable"]!.AsArray().Select(p => (string?)p));
+        Assert.DoesNotContain(cli.Requests, r => r.Contains("plans/apply", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Skip_refused_files_reads_an_entry_when_the_plans_changeset_is_not_made_yet()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        File.WriteAllBytes(Path.Combine(cli.Home, "broken.jpg"), [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]);
+        var article = (string)(await cli.RunAsync("create", "article", "slug=a", "heading=A", "publishedOn=2026-01-01", "--site", "main", "--locale", "en", "--shared")).Ok().Data!["entry"]!["id"]!;
+        var plan = Path.Combine(cli.Home, "plan.yaml");
+        File.WriteAllText(plan, $$"""
+            version: 1
+            changeset: { title: Named by the plan, id: 5d0f7e1a-6b2c-4d3e-8f90-a1b2c3d4e5f6 }
+            steps:
+              - set: {{article}}
+                locale: en
+                fields:
+                  heading: B
+                  hero: { $asset: "@broken.jpg", alt: A }
+            """);
+        // A dry run answers the same, and keeps nothing.
+        var dry = (await cli.RunAsync("apply", plan, "--skip-refused-files", "--dry-run")).Ok();
+        Assert.Equal("/steps/0/fields/hero", (string?)Assert.Single(dry.Envelope["meta"]!["warnings"]!.AsArray(), w => (string?)w!["code"] == "skippedFile")!["path"]);
+        var applied = (await cli.RunAsync("apply", plan, "--skip-refused-files")).Ok();
+        Assert.Equal("/steps/0/fields/hero", (string?)Assert.Single(applied.Envelope["meta"]!["warnings"]!.AsArray(), w => (string?)w!["code"] == "skippedFile")!["path"]);
+        Assert.Equal("updated", (string?)applied.Data!["steps"]![0]!["outcome"]);
     }
 
     [Fact]

@@ -91,14 +91,15 @@ internal static class PlanAssets
     }
 
     /// <summary>
-    /// Whether an upload failed because of the file itself (its bytes, type or size): a <c>usage</c> problem with one of
-    /// the upload reasons, or a <c>validation</c> problem. A host that can't be reached, a missing right or a host
-    /// without a blob store is not a refusal of the file, and always stops the apply at once.
+    /// Whether an upload failed because of the file itself (its bytes, type or size). A host that can't be reached or can't
+    /// store files, a missing right or a rate limit is not a refusal of the file, and always stops the apply at once.
     /// </summary>
     private static bool IsFileRefusal(CliProblem problem) =>
-        problem.Code == "validation" || (problem.Code == "usage" && problem.Reason is "badUpload" or "uploadTooLarge" or "imageTooLarge");
+        problem.Code == "usage" && problem.Reason is "badUpload" or "uploadTooLarge" or "imageTooLarge";
 
-    internal static CliProblemException Refused(IReadOnlyList<RefusedFile> refused)
+    /// <param name="refused">The files the host refused.</param>
+    /// <param name="kept">With <c>--skip-refused-files</c>: the places in the plan (JSON Pointers) whose refused file can't be left out.</param>
+    internal static CliProblemException Refused(IReadOnlyList<RefusedFile> refused, IReadOnlyList<string>? kept = null)
     {
         var named = string.Join("; ", refused.Take(10).Select(f => $"{f.Relative}: {f.Message}"));
         var more = refused.Count > 10 ? $"; and {refused.Count - 10} more" : "";
@@ -112,7 +113,14 @@ internal static class PlanAssets
                 ["message"] = f.Message,
             })]),
         };
-        return new CliProblemException(new CliProblem(refused[0].Code, refused[0].Reason, message, Details: details));
+        string? hint = null;
+        if (kept is { Count: > 0 })
+        {
+            details["notSkippable"] = new JsonArray([.. kept.Select(p => (JsonNode)p)]);
+            hint = $"--skip-refused-files can't leave out the file at {string.Join(", ", kept.Take(10))}{(kept.Count > 10 ? $" and {kept.Count - 10} more places (details.notSkippable)" : "")}: " +
+                "it leaves out optional fields and items of reference lists, not a required field, a new asset's own file or a part of a larger value. Replace the file, or take it out of the plan.";
+        }
+        return new CliProblemException(new CliProblem(refused[0].Code, refused[0].Reason, message, hint, Details: details));
     }
 
     private static IEnumerable<JsonObject> Find(JsonNode? node)

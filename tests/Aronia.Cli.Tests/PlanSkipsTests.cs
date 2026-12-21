@@ -12,10 +12,10 @@ public sealed class PlanSkipsTests
     private static JsonObject Local(string path, string name) =>
         PlanAssets.Local(new JsonObject { ["name"] = name }, Path.Combine(Folder, path), Folder);
 
-    private static PlanAssets.RefusedFile Refused(string relative, string code = "usage", string reason = "badUpload") =>
-        new(Path.Combine(Folder, relative), relative, code, reason, "the host refused the file");
+    private static PlanAssets.RefusedFile Refused(string relative) =>
+        new(Path.Combine(Folder, relative), relative, "usage", "badUpload", "the host refused the file");
 
-    private static Task<IReadOnlyList<JsonObject>?> RemoveAsync(JsonObject document, IReadOnlyList<PlanAssets.RefusedFile> refused, SchemaManifest schema) =>
+    private static Task<PlanSkips.Result> RemoveAsync(JsonObject document, IReadOnlyList<PlanAssets.RefusedFile> refused, SchemaManifest schema) =>
         PlanSkips.RemoveAsync(document, refused, schema, (_, _) => Task.FromResult<string?>(null), CancellationToken.None);
 
     private static SchemaManifest CardModel() => new()
@@ -70,9 +70,9 @@ public sealed class PlanSkipsTests
         var image = Local("photos/broken.jpg", "broken.jpg");
         var attachment = Local("files/broken.pdf", "broken.pdf");
         var document = CardPlan(new JsonObject { ["text"] = "one", ["image"] = image, ["attachment"] = attachment });
-        var warnings = await RemoveAsync(document, [Refused("photos/broken.jpg"), Refused("files/broken.pdf", "validation", "badUpload")], CardModel());
+        var (warnings, kept) = await RemoveAsync(document, [Refused("photos/broken.jpg"), Refused("files/broken.pdf")], CardModel());
 
-        Assert.NotNull(warnings);
+        Assert.Empty(kept);
         Assert.Equal(
             ["/steps/0/fields/blocks/0/fields/image", "/steps/0/fields/blocks/0/fields/attachment"],
             warnings.Select(w => (string?)w["path"]));
@@ -90,9 +90,9 @@ public sealed class PlanSkipsTests
         var image = Local("photos/broken.jpg", "broken.jpg");
         var document = CardPlan(new JsonObject { ["text"] = "one", ["requiredImage"] = image });
 
-        var warnings = await RemoveAsync(document, [Refused("photos/broken.jpg")], CardModel());
+        var result = await RemoveAsync(document, [Refused("photos/broken.jpg")], CardModel());
 
-        Assert.Null(warnings);
+        Assert.Equal(["/steps/0/fields/blocks/0/fields/requiredImage"], result.Kept);
     }
 
     [Fact]
@@ -146,11 +146,107 @@ public sealed class PlanSkipsTests
             },
         };
 
-        var warnings = await RemoveAsync(document, [Refused("photos/a.jpg"), Refused("photos/b.jpg")], schema);
+        var (warnings, kept) = await RemoveAsync(document, [Refused("photos/a.jpg"), Refused("photos/b.jpg")], schema);
 
-        Assert.NotNull(warnings);
+        Assert.Empty(kept);
         Assert.Equal(
             ["/steps/0/fields/sections/0/fields/image", "/steps/0/fields/seo/image"],
             warnings.Select(w => (string?)w["path"]));
+    }
+
+    private static SchemaManifest StoryModel() => new()
+    {
+        Types =
+        [
+            new ManifestType
+            {
+                Key = "story", Name = "Story", Kind = "entry",
+                Fields =
+                [
+                    new ManifestField { Key = "lead", Kind = "asset", RenamedFrom = ["hero"] },
+                    new ManifestField { Key = "gallery", Kind = "refs" },
+                    new ManifestField { Key = "sponsors", Kind = "refs", Required = true },
+                    new ManifestField { Key = "body", Kind = "richText" },
+                ],
+            },
+            new ManifestType
+            {
+                Key = "image", Name = "Image", Kind = "asset", AssetKind = "image",
+                Fields = [new ManifestField { Key = "blob", Kind = "blob" }, new ManifestField { Key = "alt", Kind = "text" }],
+            },
+        ],
+    };
+
+    private static JsonObject Asset(string path) => new() { ["$asset"] = Local(path, Path.GetFileName(path)) };
+
+    private static JsonObject Plan(params JsonObject[] steps) => new()
+    {
+        ["namespace"] = "2f8e6c4a-1b3d-4e5f-9a7b-8c0d1e2f3a4b",
+        ["steps"] = new JsonArray([.. steps]),
+    };
+
+    private static JsonObject Story(JsonObject fields) => new() { ["create"] = "story", ["key"] = "a", ["fields"] = fields };
+
+    [Fact]
+    public async Task A_reference_list_loses_only_the_refused_files_items()
+    {
+        var document = Plan(Story(new JsonObject { ["gallery"] = new JsonArray { Asset("bad.jpg"), Asset("good.jpg"), new JsonObject { ["$key"] = "old" }, Asset("bad.jpg") } }));
+
+        var (warnings, kept) = await RemoveAsync(document, [Refused("bad.jpg")], StoryModel());
+
+        Assert.Empty(kept);
+        Assert.Equal(["/steps/0/fields/gallery/0", "/steps/0/fields/gallery/3"], warnings.Select(w => (string?)w["path"]));
+        var left = document["steps"]![0]!["fields"]!["gallery"]!.AsArray();
+        Assert.Equal(2, left.Count);
+        Assert.Equal("good.jpg", (string?)left[0]!["$asset"]!["name"]);
+        Assert.Equal("old", (string?)left[1]!["$key"]);
+    }
+
+    [Fact]
+    public async Task A_required_reference_list_is_never_emptied()
+    {
+        var some = await RemoveAsync(Plan(Story(new JsonObject { ["sponsors"] = new JsonArray { Asset("bad.jpg"), Asset("good.jpg") } })), [Refused("bad.jpg")], StoryModel());
+        Assert.Empty(some.Kept);
+        Assert.Single(some.Warnings);
+
+        var all = await RemoveAsync(Plan(Story(new JsonObject { ["sponsors"] = new JsonArray { Asset("bad.jpg") } })), [Refused("bad.jpg")], StoryModel());
+        Assert.Equal(["/steps/0/fields/sponsors/0"], all.Kept);
+    }
+
+    [Fact]
+    public async Task A_refused_file_inside_a_larger_value_never_takes_the_rest_with_it()
+    {
+        // Rich text around an embedded file, and a good asset whose own field names a refused one.
+        var poster = Asset("clip.mp4");
+        poster["poster"] = Asset("bad.jpg");
+        var body = new JsonObject { ["type"] = "doc", ["content"] = new JsonArray { new JsonObject { ["type"] = "component", ["attrs"] = new JsonObject { ["fields"] = new JsonObject { ["image"] = Asset("bad.jpg") } } } } };
+
+        var result = await RemoveAsync(Plan(Story(new JsonObject { ["body"] = body, ["lead"] = poster })), [Refused("bad.jpg")], StoryModel());
+
+        Assert.Equal(["/steps/0/fields/body", "/steps/0/fields/lead"], result.Kept);
+        Assert.Empty(result.Warnings);
+    }
+
+    [Fact]
+    public async Task An_asset_the_plan_creates_is_never_left_without_its_file()
+    {
+        JsonObject Blob() => new() { ["blob"] = Local("bad.jpg", "bad.jpg"), ["alt"] = "A lake" };
+        var created = await RemoveAsync(Plan(new JsonObject { ["create"] = "image", ["key"] = "photo", ["fields"] = Blob() }), [Refused("bad.jpg")], StoryModel());
+        Assert.Equal(["/steps/0/fields/blob"], created.Kept);
+
+        // The same when a later set step gives the file, by key.
+        var later = await RemoveAsync(Plan(
+            new JsonObject { ["create"] = "image", ["key"] = "photo", ["fields"] = new JsonObject { ["alt"] = "A lake" } },
+            new JsonObject { ["set"] = new JsonObject { ["$key"] = "photo" }, ["fields"] = Blob() }), [Refused("bad.jpg")], StoryModel());
+        Assert.Equal(["/steps/1/fields/blob"], later.Kept);
+    }
+
+    [Fact]
+    public async Task A_renamed_fields_earlier_key_is_its_field_and_an_unknown_one_is_never_dropped()
+    {
+        var result = await RemoveAsync(Plan(Story(new JsonObject { ["hero"] = Asset("bad.jpg"), ["nothing"] = Asset("bad.jpg") })), [Refused("bad.jpg")], StoryModel());
+
+        Assert.Equal("/steps/0/fields/hero", (string?)Assert.Single(result.Warnings)["path"]);
+        Assert.Equal(["/steps/0/fields/nothing"], result.Kept);
     }
 }

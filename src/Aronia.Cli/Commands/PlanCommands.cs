@@ -75,9 +75,12 @@ internal static class PlanCommands
             var refused = await PlanAssets.TryUploadAsync(connection, document, ct).ConfigureAwait(false);
             if (refused.Count > 0)
             {
-                var warnings = await PlanSkips.RemoveAsync(connection, document, refused, ct).ConfigureAwait(false)
-                    ?? throw PlanAssets.Refused(refused);
-                foreach (var warning in warnings)
+                var skipped = await PlanSkips.RemoveAsync(connection, document, refused, ct).ConfigureAwait(false);
+                if (skipped.Kept.Count > 0)
+                {
+                    throw PlanAssets.Refused(refused, skipped.Kept);
+                }
+                foreach (var warning in skipped.Warnings)
                 {
                     connection.Output.Warnings.Add(warning);
                 }
@@ -144,7 +147,7 @@ internal static class PlanCommands
 
     private static Option<bool> SkipRefusedFiles() => new("--skip-refused-files")
     {
-        Description = "When the host refuses some of the plan's files, leave out the values in optional fields with a warning naming the step, field and file instead of refusing the plan. A refused file in a required field still refuses the plan.",
+        Description = "When the host refuses some of the plan's files, leave them out of optional fields and reference lists, with a warning naming the step, field and file, instead of refusing the plan. A refused file in a required field, a new asset's own file, or one inside rich text still refuses the plan.",
     };
 
     private static Option<bool> NoPublish() => new("--no-publish")

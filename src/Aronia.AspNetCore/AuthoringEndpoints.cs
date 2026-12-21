@@ -253,8 +253,10 @@ internal static partial class AuthoringEndpoints
             staged.Dispose();
             throw;
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        catch (Exception ex) when (ex is (IOException or InvalidDataException) and not BadHttpRequestException { StatusCode: not StatusCodes.Status413PayloadTooLarge })
         {
+            // A body that was cut off or came too slowly says nothing about the file: Run answers it as a request that
+            // couldn't be read, so a client never takes it for a refusal of the file.
             throw Fail.Usage(UsageReason.BadUpload, $"The multipart body couldn't be read: {ex.Message}", "Send multipart/form-data with the file in a part named 'file'.");
         }
         return staged ?? throw Fail.Usage(UsageReason.BadUpload, "The multipart body has no part named 'file'.", "Send the file as the 'file' part (curl -F file=@hero.jpg).");

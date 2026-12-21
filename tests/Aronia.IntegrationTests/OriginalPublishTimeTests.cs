@@ -236,6 +236,28 @@ public sealed class OriginalPublishTimeTests
     }
 
     [Fact]
+    public async Task Create_steps_for_an_entrys_locales_may_give_the_same_publishedAt_however_it_is_written()
+    {
+        await using var host = await StartAsync();
+        JsonObject Step(string locale, string? at) => new()
+        {
+            ["create"] = "landingPage", ["key"] = "old", ["site"] = "docs", ["locale"] = locale, ["publishedAt"] = at,
+            ["fields"] = new JsonObject { ["slug"] = $"old-{locale}", ["heading"] = $"Old {locale}", ["publishedOn"] = "2019-05-14" },
+        };
+        var plan = new JsonObject
+        {
+            ["plan"] = new JsonObject
+            {
+                ["version"] = 1,
+                ["namespace"] = "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c",
+                ["publish"] = false,
+                ["steps"] = new JsonArray { Step("en", "2019-05-14T08:00:00Z"), Step("nb", "2019-05-14T10:00:00+02:00"), Step("nb", null) },
+            },
+        };
+        (await host.Authoring.PostJson("plans/apply", plan)).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task Two_create_steps_in_different_chunks_giving_one_entry_different_publishedAt_are_refused_before_writing()
     {
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
