@@ -56,6 +56,16 @@ public sealed partial record Topic : IEntry
     public required string Label { get; init; }
 }
 
+/// <summary>A type with an unsortable field named like the system sort key <c>title</c>.</summary>
+[Entry("bulletin")]
+public sealed partial record Bulletin : IEntry
+{
+    [Title]
+    public required string Heading { get; init; }
+
+    public string? Title { get; init; }
+}
+
 public enum EssayKind
 {
     Story,

@@ -64,6 +64,9 @@ public sealed class TypedReadTests : IDisposable
                     "parts": [ { "type": "byline", "key": "inner", "fields": { "text": "Inside", "person": { "$key": "nora" } } } ] } },
                 { "create": "topic", "key": "hiking", "fields": { "label": "Hiking" } },
                 { "create": "topic", "key": "camping", "fields": { "label": "Camping" } },
+                { "create": "bulletin", "key": "bulletin-beta", "fields": { "heading": "Beta", "title": "Aardvark" } },
+                { "create": "bulletin", "key": "bulletin-alpha", "fields": { "heading": "Alpha", "title": "Zebra" } },
+                { "create": "bulletin", "key": "bulletin-gamma", "fields": { "heading": "Gamma" } },
                 { "create": "image", "key": "photo", "locale": "en", "fields": { "blob": { "sha256": "{{sha}}", "focalPoint": { "x": 0.25, "y": 0.75 } }, "alt": "A ridge" } },
                 { "create": "byline", "key": "shared", "fields": { "text": "Shared", "person": { "$key": "nora" } } },
                 { "create": "gallery", "key": "home", "site": "main", "locale": "en", "fields": { "slug": "home", "heading": "Home", "curator": { "$key": "nora" } } },
@@ -421,6 +424,18 @@ public sealed class TypedReadTests : IDisposable
         Assert.Equal("notSortable", await Refused(q => q.OrderBy(e => e.Summary)));
 #pragma warning restore ARN0038
         Assert.Equal("badInput", await Refused(q => q.Take(501)));
+    }
+
+    [Fact]
+    public async Task Sorting_by_title_uses_the_entry_title_when_a_type_has_its_own_unsortable_title_field()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host);
+        var rest = (await host.Query.GetJson("entries?site=main&type=bulletin&sort=title")).Expect(HttpStatusCode.OK);
+        var typed = await site.Query<Bulletin>().OrderBy("title").ToListAsync(Ct);
+        AssertSame(rest.Json["items"], new JsonArray([.. typed.Select(t => t.Document.DeepClone())]));
+        Assert.Equal(["Alpha", "Beta", "Gamma"], typed.Select(t => t.Title));
+        Assert.Equal(["Zebra", "Aardvark", null], typed.Select(t => t.Entry.Title));
     }
 
     [Fact]

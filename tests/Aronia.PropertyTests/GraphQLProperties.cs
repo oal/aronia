@@ -50,7 +50,7 @@ public sealed class GraphQLProperties
 
     private static readonly Dictionary<string, string> TypeNames = new(StringComparer.Ordinal)
     {
-        ["landingPage"] = "LandingPage", ["article"] = "Article", ["author"] = "Author", ["tag"] = "Tag", ["promo"] = "Promo", ["bigPromo"] = "BigPromo",
+        ["landingPage"] = "LandingPage", ["article"] = "Article", ["author"] = "Author", ["tag"] = "Tag", ["category"] = "Category", ["promo"] = "Promo", ["bigPromo"] = "BigPromo",
         ["faq"] = "Faq", ["faqItem"] = "FaqItem", ["hero"] = "Hero",
     };
 
@@ -70,6 +70,8 @@ public sealed class GraphQLProperties
         depth >= 2 ? Const(new Stub("parent", false)) : Gen.OneOf(Const(new Stub("parent", false)), Gen.Const((Sel)new Expand("parent", false, [("tag", [new Scalar("label")])]))));
 
     private static Gen<Sel[]> AuthorFields() => Pick(Const(new Scalar("name")), Const(new Scalar("bio")));
+
+    private static Gen<Sel[]> CategoryFields() => Pick(Const(new Scalar("name")), Const(new Scalar("slug")), Const(new Scalar("title")));
 
     private static Gen<Sel[]> LandingFields() => Pick(
         Const(new Scalar("heading")), Const(new Scalar("summary")), Const(new Scalar("readingMinutes")), Const(new Scalar("views")), Const(new Scalar("rating")),
@@ -169,6 +171,8 @@ public sealed class GraphQLProperties
             (fields, where, sort, first, preview) => new Spec("listing", "main", "landingPage", [], [("landingPage", fields)], where, sort, first, 0, preview))),
         (3, Gen.Select(ArticleFields(0), ArticleWhere(content), SortOf("publishedOn", "title"), Gen.Int[1, 4], Gen.Bool,
             (fields, where, sort, first, preview) => new Spec("listing", "docs", "article", [], [("article", fields)], where, sort, first, 0, preview))),
+        (2, Gen.Select(CategoryFields(), SortOf("title", "createdAt"), Gen.Int[1, 3], Gen.Bool,
+            (fields, sort, first, preview) => new Spec("listing", "main", "category", [], [("category", fields)], null, sort, first, 0, preview))),
         (2, Gen.Select(Gen.Shuffle(new[] { "landingPage", "author", "tag" }, 2), Gen.Int[2, 6], Gen.Bool, (types, first, preview) => (types, first, preview))
             .SelectMany(t => Gen.Select(FieldsOf(t.types[0]), FieldsOf(t.types[1]), SortOf("title", "createdAt"),
                 (a, b, sort) => new Spec("entries", "main", null, t.types, [(t.types[0], a), (t.types[1], b)], null, sort, t.first, 0, t.preview)))),
@@ -335,6 +339,15 @@ public sealed class GraphQLProperties
         var closed = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = ClosedMarker } });
         await api.SendAsync(HttpMethod.Post, $"entries/{closed}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") }, HttpStatusCode.OK);
         await api.SendAsync(HttpMethod.Post, $"entries/{closed}/publish", null, HttpStatusCode.OK);
+        // Categories have an unsortable title field: sort=title sorts by the entry's title (their name).
+        for (var i = 0; i < 4; i++)
+        {
+            await api.CreateAndPublishAsync(new JsonObject
+            {
+                ["type"] = "category",
+                ["fields"] = new JsonObject { ["name"] = $"Category {(char)('d' - i)}", ["slug"] = $"category-{i}", ["title"] = $"Sort {i}" },
+            });
+        }
         var root = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "landingPage", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-01-01" } });
         var pages = new List<string> { root };
         string[] words = ["red", "green", "blue"];
@@ -511,7 +524,13 @@ public sealed class GraphQLProperties
                     query["sort"] = new JsonArray([.. spec.Sort.Select(s => (JsonNode)s)]);
                     arguments.Add($"sort: {GraphQLSort(spec.Sort)}");
                 }
-                var listing = spec.Type == "landingPage" ? "landingPages" : "articles";
+                var listing = spec.Type switch
+                {
+                    "landingPage" => "landingPages",
+                    "article" => "articles",
+                    "category" => "categories",
+                    _ => throw new InvalidOperationException($"No listing root field for '{spec.Type}'."),
+                };
                 var where = spec.Where is null ? "" : $"($w: {TypeNames[spec.Type!]}Where)";
                 if (spec.Where is not null)
                 {
