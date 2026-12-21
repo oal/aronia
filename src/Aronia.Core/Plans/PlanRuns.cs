@@ -165,6 +165,7 @@ internal static class PlanRuns
         // content.publish): the run's input, as the call that started it.
         var input = new ApplyPlan { Plan = plan };
         var current = run;
+        var warnings = new List<Content.WriteWarning>();
         try
         {
             while ((int)current.Checkpoint["next"]! < plan.Steps.Count)
@@ -185,7 +186,8 @@ internal static class PlanRuns
                         return;
                     }
                     var next = (int)row.Checkpoint["next"]!;
-                    var results = await PlanExecutor.ApplyStepsAsync(ctx, plan, changesetId, next, chunk, token).ConfigureAwait(false);
+                    var (results, chunkWarnings) = await PlanExecutor.ApplyStepsAsync(ctx, plan, changesetId, next, chunk, token).ConfigureAwait(false);
+                    warnings.AddRange(chunkWarnings);
                     var progress = (JsonObject)row.Progress.DeepClone();
                     progress["done"] = next + results.Count;
                     foreach (var outcome in results.GroupBy(r => r.Outcome))
@@ -234,7 +236,11 @@ internal static class PlanRuns
                 {
                     await ctx.Session.Schema.RecordContentMigrationAsync(migration, changesetId, ctx.Now, ctx.Actor.ToRef(), token).ConfigureAwait(false);
                 }
-                var result = new PlanApplyResult(hasContent ? changesetId : null, [], published, false) { Migration = migration };
+                var result = new PlanApplyResult(hasContent ? changesetId : null, [], published, false)
+                {
+                    Migration = migration,
+                    Warnings = PlanExecutor.CapWarnings(warnings),
+                };
                 current = row with
                 {
                     State = RunStates.Succeeded,

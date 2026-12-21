@@ -1671,6 +1671,30 @@ export interface ChangesetsValidateResult {
     extensions?: { [key: string]: JsonValue } | null;
   } | null;
   contentHash: string;
+  problems?: ({
+    entry: string | null;
+    problem: {
+      code: JsonValue;
+      reason?: string | null;
+      title: string;
+      detail?: string | null;
+      hint?: string | null;
+      fix?: {
+        operation: string;
+        input: { [key: string]: JsonValue };
+      } | null;
+      errors?: ({
+        pointer: string;
+        code: string;
+        message: string;
+        entry?: string | null;
+        locale?: string | null;
+        target?: string | null;
+      })[];
+      extensions?: { [key: string]: JsonValue } | null;
+    };
+  })[];
+  problemCount?: number;
 }
 
 export interface ClientsCreateInput {

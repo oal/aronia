@@ -826,7 +826,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       const entries = changesetView(cs).entries.map((e) => ({ entry: e.id, type: e.type, title: e.title, kind: e.created ? "created" : "changed", parts: [], pages: [], changedAgain: null, beforeMissing: false, shownOn: null }));
       return ok({ changeset: cs.id, state: cs.state, entries, total: entries.length, next: null, publishedAt: null, publishedBy: null, visibility: "current" });
     }
-    if (action === "validate") return ok({ valid: true, problem: null, contentHash: contentHash(cs.id) });
+    if (action === "validate") return ok({ valid: true, problem: null, contentHash: contentHash(cs.id), problems: [], problemCount: 0 });
     if (action === "request-review") {
       if (!dryRun) {
         cs.state = "in_review";

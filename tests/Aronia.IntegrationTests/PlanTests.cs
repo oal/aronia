@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Aronia.Plans;
 using Aronia.Testing;
 using Aronia.TestModel;
@@ -185,6 +186,109 @@ public sealed class PlanTests
         Assert.Equal("invariantFields", (string?)warning!["code"]);
         Assert.Equal("/steps/0", (string?)warning["path"]);
         Assert.StartsWith("Step 0 (set 'ola'): The locale 'nb' was given, but 'name' is invariant", (string?)warning["message"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_plan_warns_for_a_field_left_empty_and_not_when_a_later_step_fills_it()
+    {
+        await using var host = await StartAsync();
+        var empty = JsonNode.Parse($$"""
+            {
+              "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Empty" },
+              "steps": [ { "create": "author", "key": "ola" } ], "publish": false
+            }
+            """)!;
+        var warned = (await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = empty })).Expect(HttpStatusCode.OK).Json;
+        var warning = Assert.Single(warned["warnings"]!.AsArray())!;
+        Assert.Equal("requiredMissing", (string?)warning["code"]);
+        Assert.Equal("/steps/0/fields/name", (string?)warning["path"]);
+        Assert.StartsWith("Step 0 (create 'ola'): 'name' is required to publish", (string?)warning["message"], StringComparison.Ordinal);
+
+        // Written twice, warned once for the last step that wrote it; filled in later, not at all.
+        var writtenTwice = JsonNode.Parse($$"""
+            {
+              "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Twice" },
+              "steps": [
+                { "create": "author", "key": "ola", "fields": { } },
+                { "set": { "$key": "ola" }, "fields": { "bio": "Skriver" } }
+              ], "publish": false
+            }
+            """)!;
+        var twice = (await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = writtenTwice })).Expect(HttpStatusCode.OK).Json;
+        var second = Assert.Single(twice["warnings"]!.AsArray())!;
+        Assert.Equal("/steps/1/fields/name", (string?)second["path"]);
+        Assert.StartsWith("Step 1 (set 'ola'): 'name' is required to publish", (string?)second["message"], StringComparison.Ordinal);
+
+        var filled = JsonNode.Parse($$"""
+            {
+              "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Filled" },
+              "steps": [
+                { "create": "author", "key": "ola", "fields": { } },
+                { "set": { "$key": "ola" }, "fields": { "name": "Ola" } }
+              ], "publish": false
+            }
+            """)!;
+        var done = (await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = filled })).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(done["warnings"]!.AsArray());
+
+        // A create whose fields change nothing from the defaults still reports its final state's warnings: a keyed
+        // singleton whose key is set but another required field is missing, and a create that only sets a default value.
+        var keyed = JsonNode.Parse($$"""
+            {
+              "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Keyed" },
+              "steps": [ { "create": "panel", "key": "footer", "site": "main", "fields": { "key": "footer" } } ], "publish": false
+            }
+            """)!;
+        var keyedWarned = (await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = keyed })).Expect(HttpStatusCode.OK).Json;
+        var keyedWarning = Assert.Single(keyedWarned["warnings"]!.AsArray())!;
+        Assert.Equal("requiredMissing", (string?)keyedWarning["code"]);
+        Assert.Equal("/steps/0/fields/heading", (string?)keyedWarning["path"]);
+        Assert.StartsWith("Step 0 (create 'footer'): 'heading' is required to publish", (string?)keyedWarning["message"], StringComparison.Ordinal);
+
+        var defaulted = JsonNode.Parse($$"""
+            {
+              "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Defaulted" },
+              "steps": [ { "create": "note", "key": "welcome", "fields": { "tagline": "Welcome" } } ], "publish": false
+            }
+            """)!;
+        var defaultWarned = (await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = defaulted })).Expect(HttpStatusCode.OK).Json;
+        var defaultWarning = Assert.Single(defaultWarned["warnings"]!.AsArray())!;
+        Assert.Equal("requiredMissing", (string?)defaultWarning["code"]);
+        Assert.Equal("/steps/0/fields/heading", (string?)defaultWarning["path"]);
+        Assert.StartsWith("Step 0 (create 'welcome'): 'heading' is required to publish", (string?)defaultWarning["message"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_plan_result_carries_at_most_hundred_warnings_and_counts_the_rest()
+    {
+        await using var host = await StartAsync();
+        var steps = string.Join(",", Enumerable.Range(0, 101).Select(i => $$"""{ "create": "author", "key": "a{{i}}", "fields": { } }"""));
+        var plan = (JsonObject)JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Many" }, "steps": [ {{steps}} ], "publish": false }
+            """)!;
+        var warned = (await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.OK).Json;
+        var warnings = warned["warnings"]!.AsArray();
+        Assert.Equal(101, warnings.Count);
+        Assert.All(warnings.Take(100), w => Assert.Equal("/steps/", ((string?)w!["path"])![..7]));
+        Assert.Equal("moreWarnings", (string?)warnings[100]!["code"]);
+        Assert.Equal(1, (int?)warnings[100]!["count"]);
+    }
+
+    [Fact]
+    public async Task A_plan_applied_as_a_run_reports_each_chunk_warnings()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Plans:DryRunStepLimit"] = "2", ["Aronia:Plans:ChunkSize"] = "2" });
+        var steps = string.Join(",", Enumerable.Range(0, 3).Select(i => $$"""{ "create": "author", "key": "a{{i}}", "fields": { } }"""));
+        var plan = (JsonObject)JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Many" }, "steps": [ {{steps}} ], "publish": false }
+            """)!;
+        var started = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.Accepted).Json;
+        await host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(TestContext.Current.CancellationToken);
+        var run = (await host.Authoring.GetJson($"runs/{started["run"]!["id"]}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("succeeded", (string?)run["state"]);
+        var warnings = run["result"]!["warnings"]!.AsArray();
+        Assert.Equal(3, warnings.Count);
+        Assert.Equal(new string?[] { "/steps/0/fields/name", "/steps/1/fields/name", "/steps/2/fields/name" }, warnings.Select(w => (string?)w!["path"]));
     }
 
     [Fact]

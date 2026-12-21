@@ -135,6 +135,133 @@ public sealed class ChangesetTests
     }
 
     [Fact]
+    public async Task Validation_lists_every_problem_by_entry_and_routes_in_a_second_phase()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (root, _) = await Cs.PagesAsync(host, "a", "b");
+        var kari = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var docsRoot = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", kari));
+        var unpublished = (await host.Authoring.PostJson("entries", new JsonObject { ["type"] = "author", ["target"] = "shared", ["fields"] = new JsonObject { ["name"] = "Not live" } }))
+            .Expect(HttpStatusCode.Created).Json;
+        var unpublishedId = (string)unpublished["entry"]!["id"]!;
+
+        var cs = await Cs.CreateAsync(host);
+        var missing = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "landingPage", ["site"] = "main", ["parent"] = root, ["changeset"] = cs,
+            ["fields"] = new JsonObject { ["slug"] = "missing", ["publishedOn"] = "2027-03-01" },
+        })).Expect(HttpStatusCode.Created).Json;
+        var missingId = (string)missing["entry"]!["id"]!;
+        var duplicate = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "author", ["changeset"] = cs,
+            ["fields"] = new JsonObject { ["name"] = "Kari" },
+        })).Expect(HttpStatusCode.Created).Json;
+        var duplicateId = (string)duplicate["entry"]!["id"]!;
+        var article = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "article", ["site"] = "docs", ["parent"] = docsRoot, ["changeset"] = cs,
+            ["fields"] = new JsonObject
+            {
+                ["slug"] = "needs-author", ["heading"] = "Needs author", ["publishedOn"] = "2027-03-01", ["author"] = unpublishedId,
+            },
+        })).Expect(HttpStatusCode.Created).Json;
+        var articleId = (string)article["entry"]!["id"]!;
+
+        // All three entries' problems, each with its entry, and Problem the first of them.
+        var validation = (await host.Authoring.PostJson($"changesets/{cs}/validate")).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)validation["valid"]!);
+        Assert.Equal(3, (int)validation["problemCount"]!);
+        var problems = validation["problems"]!.AsArray();
+        Assert.Equal(3, problems.Count);
+        Assert.True(JsonNode.DeepEquals(validation["problem"], problems[0]!["problem"]));
+        var byEntry = problems.ToDictionary(p => Guid.Parse((string)p!["entry"]!), p => (string?)p!["problem"]!["reason"]);
+        Assert.Equal("requiredMissing", byEntry[Guid.Parse(missingId)]);
+        Assert.Equal("notUnique", byEntry[Guid.Parse(duplicateId)]);
+        Assert.Equal("requiredRefNotLive", byEntry[Guid.Parse(articleId)]);
+
+        // Fixed, two pages at taken addresses give two route problems.
+        (await Cs.PatchAsync(host, missingId, cs, new JsonObject { ["heading"] = "Has heading" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, duplicateId, cs, new JsonObject { ["name"] = "Ola" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, articleId, cs, new JsonObject { ["author"] = kari })).Expect(HttpStatusCode.OK);
+        var taken1 = (await host.Authoring.PostJson("entries", Entries.LandingPage("a", "Taken A", site: "main", parent: root).With("changeset", cs)))
+            .Expect(HttpStatusCode.Created).Json;
+        var taken2 = (await host.Authoring.PostJson("entries", Entries.LandingPage("b", "Taken B", site: "main", parent: root).With("changeset", cs)))
+            .Expect(HttpStatusCode.Created).Json;
+        var routes = (await host.Authoring.PostJson($"changesets/{cs}/validate")).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)routes["valid"]!);
+        Assert.Equal(2, (int)routes["problemCount"]!);
+        var routeProblems = routes["problems"]!.AsArray();
+        Assert.Equal(2, routeProblems.Count);
+        Assert.Equal(
+            new HashSet<Guid> { Guid.Parse((string)taken1["entry"]!["id"]!), Guid.Parse((string)taken2["entry"]!["id"]!) },
+            routeProblems.Select(p => Guid.Parse((string)p!["entry"]!)).ToHashSet());
+        Assert.All(routeProblems, p => Assert.Equal("routeTaken", (string?)p!["problem"]!["reason"]));
+        Assert.True(JsonNode.DeepEquals(routes["problem"], routeProblems[0]!["problem"]));
+    }
+
+    [Fact]
+    public async Task A_parent_that_cannot_publish_does_not_make_its_children_report()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (root, _) = await Cs.PagesAsync(host, "a");
+        var cs = await Cs.CreateAsync(host);
+        var parent = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "landingPage", ["site"] = "main", ["parent"] = root, ["changeset"] = cs,
+            ["fields"] = new JsonObject { ["slug"] = "parent", ["publishedOn"] = "2027-03-01" },
+        })).Expect(HttpStatusCode.Created).Json;
+        var parentId = (string)parent["entry"]!["id"]!;
+        (await host.Authoring.PostJson("entries", Entries.LandingPage("child", "Child", site: "main", parent: parentId).With("changeset", cs)))
+            .Expect(HttpStatusCode.Created);
+
+        var validation = (await host.Authoring.PostJson($"changesets/{cs}/validate")).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)validation["valid"]!);
+        Assert.Equal(1, (int)validation["problemCount"]!);
+        var problem = Assert.Single(validation["problems"]!.AsArray())!;
+        Assert.Equal(Guid.Parse(parentId), Guid.Parse((string)problem["entry"]!));
+    }
+
+    [Fact]
+    public async Task Validation_returns_at_most_hundred_problems_and_counts_the_rest()
+    {
+        await using var host = await Hosts.StartAsync();
+        var cs = await Cs.CreateAsync(host);
+        for (var i = 0; i < 101; i++)
+        {
+            (await host.Authoring.PostJson("entries", new JsonObject
+            {
+                ["type"] = "author", ["changeset"] = cs,
+                ["fields"] = new JsonObject(),
+            })).Expect(HttpStatusCode.Created);
+        }
+        var validation = (await host.Authoring.PostJson($"changesets/{cs}/validate")).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)validation["valid"]!);
+        Assert.Equal(101, (int)validation["problemCount"]!);
+        Assert.Equal(100, validation["problems"]!.AsArray().Count);
+        Assert.Equal(100, validation["problems"]!.AsArray().Select(p => (string?)p!["entry"]).Distinct().Count());
+    }
+
+    [Fact]
+    public async Task A_publish_refusal_of_a_multi_entry_changeset_points_at_validation()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, pages) = await Cs.PagesAsync(host, "a", "b");
+        var cs = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, pages[0], cs, new JsonObject { ["heading"] = "Valid" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, pages[1], cs, new JsonObject { ["heading"] = new string('x', 100) })).Expect(HttpStatusCode.OK);
+
+        var refused = (await host.Authoring.PostJson($"changesets/{cs}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        Assert.Contains("changesets.validate lists every problem", (string?)refused["hint"], StringComparison.Ordinal);
+
+        // A one-entry changeset keeps its ordinary hint.
+        var single = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, pages[1], single, new JsonObject { ["heading"] = new string('x', 100) })).Expect(HttpStatusCode.OK);
+        var one = (await host.Authoring.PostJson($"changesets/{single}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        Assert.DoesNotContain("changesets.validate lists every problem", (string?)one["hint"], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Changes_published_elsewhere_merge_into_a_changeset_draft_by_field()
     {
         await using var host = await Hosts.StartAsync();

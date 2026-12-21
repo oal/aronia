@@ -127,6 +127,9 @@ internal sealed class CliSession : IDisposable
     /// <summary>How the CLI waits (polling, retries): at once by default.</summary>
     public Func<TimeSpan, CancellationToken, Task> Delay { get; set; } = (_, _) => Task.CompletedTask;
 
+    /// <summary>Wraps the host's HTTP handler, so a test can fail or answer one request itself.</summary>
+    public Func<HttpMessageHandler, HttpMessageHandler>? WrapHandler { get; set; }
+
     private StringWriter? _stderr;
     private TextWriter? _error;
 
@@ -163,7 +166,7 @@ internal sealed class CliSession : IDisposable
         IsInteractive = Interactive,
         In = new StringReader(Input),
         WorkingDirectory = WorkingDirectory,
-        CreateHttpHandler = () => new RecordingHandler(_host.CreateHandler(), Requests),
+        CreateHttpHandler = () => new RecordingHandler(WrapHandler is { } wrap ? wrap(_host.CreateHandler()) : _host.CreateHandler(), Requests),
         GetEnvironmentVariable = name => Variables.GetValueOrDefault(name),
         ProcessPath = "/usr/local/bin/aronia",
         Delay = Delay,

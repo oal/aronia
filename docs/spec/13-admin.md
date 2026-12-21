@@ -699,8 +699,15 @@ a notice above the form counts them. People acting through the admin (its sessio
 
 Draft writes accept incomplete content and return problems as warnings; publishing refuses them
 ([04](04-schema.md#validation)). Each write's problems show on their fields as they come back. The **problems panel**
-runs `changesets.validate` or the publish dry run and lists every problem, linked to its field, locale and component
-(a problem in another locale switches the form there).
+runs `changesets.validate` or the publish dry run and lists every problem of this entry from every problem the
+validation found, linked to its field, locale and component (a problem in another locale switches the form there).
+When the changeset is invalid but this entry has no problem, the panel says that other entries have problems and links
+to the changeset; it never says there are none while the changeset can't publish. The changeset page's Validation
+groups every problem by entry, each entry linked to its editor, and says when the list stops at 100. Validation itself
+runs in phases (entries, then routes, then scheduled changesets) and stops after the first phase with problems: entries
+and routes collect all their problems (a path that can't be planned at all, and the moves check after the route checks,
+still stop the phase at the first), and scheduled changesets report the first scheduled changeset the change breaks, as
+publishing does.
 
 ### Publishing
 
