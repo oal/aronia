@@ -15,6 +15,7 @@ import {
   defineTemplates,
   usePage,
   type ComponentViewProps,
+  type ComponentViews,
   type TemplateProps,
 } from "../src/index.js";
 import type { ReactNode } from "react";
@@ -115,6 +116,32 @@ describe("ComponentList", () => {
         {fields.text}
       </q>
     );
+    interface Tone {
+      tone: string;
+    }
+    const NamedToneHeroView = ({ fields, edit, tone }: ComponentViewProps<Hero> & Tone) => (
+      <section data-tone={tone}>
+        <h2 {...edit("headline")}>{fields.headline}</h2>
+      </section>
+    );
+    const NamedToneQuoteView = ({ fields, componentKey, edit, tone }: ComponentViewProps<Quote> & Tone) => (
+      <q data-tone={tone} id={componentKey} {...edit("text")}>
+        {fields.text}
+      </q>
+    );
+    const namedToneViews: ComponentViews<Hero | Quote | Columns, Tone> = { hero: NamedToneHeroView, quote: NamedToneQuoteView, columns: ColumnsView };
+    const tone: Tone = { tone: "named" };
+    expect(preview(<ComponentList items={[hero("h"), quote("q", { ref: "shared", locale: "nb" })]} of={article} field="sections" components={namedToneViews} props={tone} />)).toBe(
+      '<section data-tone="named"><h2 data-aronia="a1:en:sections[k:h].headline">Hi</h2></section>' +
+        '<q data-tone="named" id="q" data-aronia="shared:nb:text">So</q>',
+    );
+    expect(preview(<ComponentList items={[hero("h"), quote("q")]} of={article} field="sections" components={namedToneViews} props={(item) => ({ tone: item.type })} />)).toBe(
+      '<section data-tone="hero"><h2 data-aronia="a1:en:sections[k:h].headline">Hi</h2></section>' +
+        '<q data-tone="quote" id="q" data-aronia="a1:en:sections[k:q].text">So</q>',
+    );
+    // A named interface is fine as the extra props type, and the list still checks the views against its props.
+    // @ts-expect-error tone is required
+    void (<ComponentList items={article.fields.sections} of={article} field="sections" components={namedToneViews} />);
     const toneViews = { hero: ToneHeroView, quote: ToneQuoteView, columns: ColumnsView };
     expect(preview(<ComponentList items={article.fields.sections} of={article} field="sections" components={toneViews} props={{ tone: "warm" }} />)).toBe(
       '<section data-tone="warm"><h2 data-aronia="a1:en:sections[k:h].headline">Hi</h2></section>' +
@@ -138,6 +165,8 @@ describe("ComponentList", () => {
     void (<ComponentList items={article.fields.sections} of={article} field="sections" components={views} props={{ componentKey: "x" }} />);
     // @ts-expect-error the list's own props may not be replaced
     void (<ComponentList items={article.fields.sections} of={article} field="sections" components={views} props={{ edit: () => ({}) }} />);
+    // @ts-expect-error React's key may not be replaced
+    void (<ComponentList items={article.fields.sections} of={article} field="sections" components={views} props={{ key: "x" }} />);
   });
 
   it("wraps each rendered view through children, with the item it came from", () => {
@@ -174,6 +203,20 @@ describe("ComponentItem", () => {
   });
 
   it("passes extra props, as an object or as a function of the component, after its own", () => {
+    interface Tone {
+      tone: string;
+    }
+    const NamedToneQuoteView = ({ fields, componentKey, edit, tone }: ComponentViewProps<Quote> & Tone) => (
+      <q data-tone={tone} id={componentKey} {...edit("text")}>
+        {fields.text}
+      </q>
+    );
+    const namedViews: ComponentViews<Quote, Tone> = { quote: NamedToneQuoteView };
+    expect(preview(<ComponentItem value={article.fields.box} of={article} field="box" components={namedViews} props={{ tone: "named" }} />)).toBe(
+      '<q data-tone="named" id="b" data-aronia="a1:en:box.text">So</q>',
+    );
+    // @ts-expect-error tone is required
+    void (<ComponentItem value={article.fields.box} of={article} field="box" components={namedViews} />);
     const ToneQuoteView = ({ fields, componentKey, edit, tone }: ComponentViewProps<Quote> & { tone?: string }) => (
       <q data-tone={tone} id={componentKey} {...edit("text")}>
         {fields.text}
@@ -187,6 +230,8 @@ describe("ComponentItem", () => {
     );
     // @ts-expect-error the item's own props may not be replaced
     void (<ComponentItem value={article.fields.box} of={article} field="box" components={{ quote: QuoteView }} props={{ edit: () => ({}) }} />);
+    // @ts-expect-error React's key may not be replaced
+    void (<ComponentItem value={article.fields.box} of={article} field="box" components={{ quote: QuoteView }} props={{ key: "x" }} />);
   });
 });
 

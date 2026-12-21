@@ -163,26 +163,24 @@ export interface ShareImage {
 export function shareImageOf(asset: (ImageSource & { alt?: string | null }) | null | undefined, preset?: NamedPreset): ShareImage | null {
   const url = asset?.url;
   if (!url || !isTransformable(asset?.mediaType)) return null;
-  let chosenPreset: NamedPreset | undefined;
-  let format: "jpeg" | "png";
+  let box: PresetInfo;
+  const params: [string, string][] = [];
   if (preset) {
     const formats = preset.formats && preset.formats.length > 0 ? preset.formats : ["webp", "jpeg"];
-    if (formats.includes("jpeg")) {
-      chosenPreset = preset;
-      format = "jpeg";
-    } else if (formats.includes("png")) {
-      chosenPreset = preset;
-      format = "png";
-    } else {
-      return null;
-    }
+    const format = formats.includes("jpeg") ? "jpeg" : formats.includes("png") ? "png" : null;
+    if (format === null) return null;
+    box = preset;
+    params.push(["preset", preset.name], ["fmt", format]);
   } else {
-    format = "jpeg";
+    // An unsigned transform without a preset needs a width bucket: take the largest one up to a share card's width,
+    // or the file's own when it is smaller (the server never enlarges, and `imageSize` shrinks the size to match).
+    const limit = asset.width != null && asset.width > 0 ? Math.min(asset.width, 1200) : 1200;
+    const chosen = srcSetWidths({ ...asset, width: limit });
+    const width = chosen[chosen.length - 1]!;
+    box = { width, height: null };
+    params.push(["w", String(width)], ["fmt", "jpeg"]);
   }
-  const params: [string, string][] = [];
-  if (chosenPreset) params.push(["preset", chosenPreset.name]);
-  params.push(["fmt", format]);
-  const { width, height } = imageSize(asset, chosenPreset);
+  const { width, height } = imageSize(asset, box);
   return {
     url: withTransform(url, params),
     ...(asset.alt ? { alt: asset.alt } : {}),

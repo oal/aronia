@@ -2,21 +2,10 @@
 // The component of a field that holds one, rendered as ComponentList.astro renders a list's; nothing when there is none:
 // <ComponentItem value={entry.fields.factBox} of={entry} field="factBox" components={{ factBox: FactBox }} />
 // `props` is an object or a function of the component, spread after `fields`, `componentKey` and `edit`; it may not replace them.
-import type { Edit, EditableComponent, EditableEntry, FieldHolding } from "@aronia-cms/preview";
-import { isPreview, viewOf, type ComponentViewExtras, type ComponentViews } from "../dist/components.js";
+import type { Edit, EditableComponent, EditableEntry } from "@aronia-cms/preview";
+import { isPreview, viewOf, type CheckedComponentViewExtras, type ComponentItemProps, type ComponentViewExtras } from "../dist/components.js";
 
-interface Props<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras = {}> {
-  /** The field's value. */
-  value: C | null | undefined;
-  /** What the field is in: the entry, or the `edit` the component around it got. */
-  of: O;
-  /** The field (`"factBox"`), so the component's fields can be edited on the page. */
-  field: FieldHolding<O, EditableComponent>;
-  /** The Astro component for each component type the field allows: a missing one is a type error, null leaves it out on purpose. */
-  components: ComponentViews<C, P>;
-  /** Extra props for the view, spread after its own: an object or a function of the component. Not `fields`, `componentKey` or `edit`. */
-  props?: P | ((item: C) => P);
-}
+interface Props<C extends EditableComponent, O extends EditableEntry | Edit, P extends ComponentViewExtras & CheckedComponentViewExtras<P> = {}> extends ComponentItemProps<C, O, P> {}
 
 const { value, of, field, components, props } = Astro.props;
 const extra = value ? (typeof props === "function" ? props(value as never) : props) ?? {} : {};

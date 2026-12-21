@@ -1,9 +1,9 @@
 ---
 // A view that takes extra props from its list's `props`, and still addresses its own field.
 import type { ComponentViewProps } from "../../../dist/index.js";
-import type { Hero } from "./model";
+import type { Hero, Tone } from "./model";
 
-type Props = ComponentViewProps<Hero> & { tone: string };
+type Props = ComponentViewProps<Hero> & Tone;
 
 const { fields, edit, tone } = Astro.props;
 ---

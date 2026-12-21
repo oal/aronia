@@ -1383,9 +1383,10 @@ ComponentViewProps<Hero>`):
   content has a type the site doesn't know yet, the page leaves it out and logs a warning, once per type, and never
   fails. `null` leaves a type out on purpose, as Razor's `[assembly: WithoutView]` does.
 - `ComponentList` and `ComponentItem` take `props`: an object, or a function of the item, spread on each view after its
-  own `fields`, `componentKey` and `edit`. Those three may not be keys of `props` (a type error). A view declares the
-  extra props it needs on its props type (`ComponentViewProps<Hero> & { tone: string }`), and `ComponentViews<C, P>`
-  carries `P`; the list infers it from `props` and checks the views against it. React's `ComponentList` also takes
+  own `fields`, `componentKey` and `edit`. Those three (and React's `key`) may not be keys of `props` (a type error), and
+  `P` may be any object type, including a named interface. A view declares the extra props it needs on its props type
+  (`ComponentViewProps<Hero> & { tone: string }`), and `ComponentViews<C, P>` carries `P`; the list infers it from
+  `props` (not from `components`) and checks the views against it. React's `ComponentList` also takes
   `children(view, item)` to wrap each rendered view (an `<li>`, say); a component without a view is left out, not
   wrapped. Astro has no wrapper pattern, so `@aronia-cms/astro` exports `viewOf(components, component, of, field, key,
   active, extra?)`, returning the view and its props (`fields`, `componentKey`, `edit`, then `extra`), for an app that
@@ -1987,8 +1988,9 @@ against it. TipTap's own export format is not the contract.
   unless the host sets `Aronia:Media:BaseUrl`; Aspire and `aronia dev` set it to the host's URL.
   `shareImageOf` makes the `TemplateHead.image` from an asset stub and an optional preset as `{ url, alt?, width?,
   height? } | null`: an unsigned transform in JPEG (or PNG when the preset's format is PNG), since not every reader of
-  Open Graph tags takes AVIF or WebP; an SVG, a file the host doesn't transform, or a preset with neither JPEG nor PNG
-  gives null.
+  Open Graph tags takes AVIF or WebP; without a preset it asks for a width bucket (up to 1200, no larger than the file)
+  and reports the size that bucket renders at; an SVG, a file the host doesn't transform, or a preset with neither JPEG
+  nor PNG gives null.
 
 ### Images in a preview
 

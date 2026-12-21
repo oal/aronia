@@ -6,6 +6,9 @@ export type Hero = Component<"hero", { headline: string; inner: Quote[] }>;
 export type Article = Entry<"article", { sections: (Hero | Quote)[]; box: Quote | null; body: RichText<Quote> }>;
 export type Author = Entry<"author", { name: string | null }>;
 export type LandingPage = Entry<"landingPage", { heading: string; author: RefStub<"author"> | null; body: RichText<Quote>; hero: AssetStub<"image"> | null }>;
+export interface Tone {
+  tone: string;
+}
 
 export interface Schema {
   types: { landingPage: LandingPage; author: Author };
