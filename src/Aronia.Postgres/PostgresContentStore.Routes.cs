@@ -827,15 +827,22 @@ internal sealed partial class PostgresContentStore
     }
 
     public async ValueTask<IReadOnlyList<Guid>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
-        DateTimeOffset redirectExpiry, CancellationToken ct)
+        DateTimeOffset redirectExpiry, IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken ct)
     {
         // The root page's path is the locale prefix ('/' without one), which its children's paths extend.
         var oldPrefix = oldPath == "/" ? "" : oldPath;
         var newPrefix = newPath == "/" ? "" : newPath;
-        var moved = await ListAsync(
+        return await ListAsync(
             $$"""
-            WITH descendants AS (
-                SELECT p.entry_id FROM placements p, placements t WHERE t.entry_id = $3 AND p.tree_path LIKE t.tree_path || '/%'
+            WITH below AS (
+                SELECT p.entry_id, p.tree_path FROM placements p, placements t WHERE t.entry_id = $3 AND p.tree_path LIKE t.tree_path || '/%'
+            ), excluded AS (
+                -- A tree path names every page down to the entry itself, so this costs what the subtree is, not that
+                -- times how many are excluded.
+                SELECT b.entry_id FROM below b CROSS JOIN LATERAL unnest(string_to_array(b.tree_path, '/')) AS above(id)
+                JOIN unnest($8::uuid[]) AS ex(id) ON ex.id::text = above.id
+            ), descendants AS (
+                SELECT b.entry_id FROM below b WHERE NOT EXISTS (SELECT 1 FROM excluded e WHERE e.entry_id = b.entry_id)
             ), old AS (
                 SELECT r.id, r.path, r.kind FROM routes r
                 WHERE r.site_id = $1 AND r.locale = $2 AND r.kind IN ('canonical', 'fallback') AND r.anchor_route_id IS NULL
@@ -862,20 +869,18 @@ internal sealed partial class PostgresContentStore
             SELECT entry_id FROM moved WHERE kind = 'canonical'
             """,
             r => r.GetGuid(0),
-            ct, Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId), Sql.Text(oldPrefix), Sql.Text(newPrefix), Sql.Time(redirectExpiry), Sql.Time(now)).ConfigureAwait(false);
-        if (moved.Count > 0)
-        {
-            // Redirects from history at the paths the descendants moved to are superseded by them.
-            await WriteAsync(
-                """
-                DELETE FROM routes x USING routes c
-                WHERE x.kind = 'redirect' AND x.source_entry_id IS NULL AND c.kind = 'canonical' AND c.anchor_route_id IS NULL
-                  AND c.site_id = x.site_id AND c.locale = x.locale AND c.path = x.path AND c.entry_id = ANY($1) AND c.site_id = $2 AND c.locale = $3
-                """,
-                ct, Sql.UuidArray(moved), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
-        }
-        return moved;
+            ct, Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId), Sql.Text(oldPrefix), Sql.Text(newPrefix), Sql.Time(redirectExpiry), Sql.Time(now),
+            Sql.UuidArray([.. excludingSubtrees])).ConfigureAwait(false);
     }
+
+    public async ValueTask DeleteSupersededRedirectsAsync(string siteId, string locale, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        await WriteAsync(
+            """
+            DELETE FROM routes x USING routes c
+            WHERE x.kind = 'redirect' AND x.source_entry_id IS NULL AND c.kind = 'canonical' AND c.anchor_route_id IS NULL
+              AND c.site_id = x.site_id AND c.locale = x.locale AND c.path = x.path AND c.entry_id = ANY($1) AND c.site_id = $2 AND c.locale = $3
+            """,
+            ct, Sql.UuidArray([.. entryIds]), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<RouteRow>> GetDescendantRoutesAsync(Guid entryId, string siteId, string locale, CancellationToken ct) =>
         await ListAsync(
