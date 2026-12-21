@@ -2,7 +2,7 @@
 name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.1.0
-aronia-skill-hash: sha256:4e1c19a33baee2780d0b76ed98c9dd72
+aronia-skill-hash: sha256:b49f0d7e5dc0dbfc2712b7e298561b02
 ---
 # Aronia
 
@@ -29,6 +29,24 @@ This project's content lives in an Aronia host. Change it only through `aronia` 
 - Anything else: `aronia ops` lists every operation, `aronia op <name> --input '{…}'` runs one.
 - Seed and schema: `aronia apply <plan.yaml>` (idempotent), `aronia seed`, `aronia schema status`, `aronia codegen`.
 - Something wrong with the setup: `aronia doctor`.
+
+## Changing the model
+
+The model is C# in the project named by `model` in `aronia.json`; its build writes the committed `aronia.schema.json` manifest. Save a model file while `aronia dev` runs: it rebuilds, writes the manifest and runs `aronia codegen`, which updates the front end's types.
+
+- A **page** (`[Page]`) has a URL; an **entry** (`[Entry]`) is content others refer to; a **component** (`[Component]`) lives inside a field. `[Component(Standalone = true)]` lets the same component also be an entry of its own, shared by several pages. A **plain record** groups fields with no type of its own.
+- Lists are `Components<T>`, `Refs<T>` or `IReadOnlyList<T>` of a primitive or plain record, never `IReadOnlyList<Ref<T>>`.
+- Localization is per field on pages, entries, assets and standalone components (`[Localized]` on the type or a field; `[Invariant]` on a field opts out); an embedded component or plain object's fields follow the field that holds it (`ARN0021`).
+- Shared fields go in an abstract base record; attributes such as `[Filterable]` there apply to every type deriving from it, and each gets its own index.
+- Use `DateTimeOffset` or `DateOnly`, never `DateTime`.
+- Renaming a type, field or enum member needs `[RenamedFrom]`; removing starts with `[Retired]`. `aronia schema plan` shows what a change does.
+- The analyzer's `ARNxxxx` messages name the fix.
+
+For the whole story read [The content model](https://getaronia.com/docs/topics/content-model), [Field types and attributes](https://getaronia.com/docs/ref/field-types) and [Schema migrations](https://getaronia.com/docs/topics/schema-migrations).
+
+## The front end
+
+Front-end types are generated from the schema into the path `codegen.output` names in `aronia.json` (run `aronia codegen` after a model change). Pages are chosen by a template per page type, and components by a view per component type; a missing one is a type error. Read an entry through the adapter's `resolvePage`. See [Front ends](https://getaronia.com/docs/topics/front-ends), [Headless front ends](https://getaronia.com/docs/topics/headless), the [JavaScript packages reference](https://getaronia.com/docs/ref/js) and [Razor sites](https://getaronia.com/docs/topics/razor-sites).
 
 ## Output
 
