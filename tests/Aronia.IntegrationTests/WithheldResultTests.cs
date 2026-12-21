@@ -170,6 +170,40 @@ public sealed class WithheldResultTests
     }
 
     [Fact]
+    public async Task Personal_data_in_a_later_validation_problem_is_withheld_too()
+    {
+        await using var host = await StartAsync();
+        var schema = host.Services.GetRequiredService<SchemaRegistry>().Schema;
+        var first = StoredProblem().Deserialize(Json.AroniaJsonContext.Default.Problem)!;
+        var secondStored = StoredProblem();
+        secondStored["extensions"] = new JsonObject
+        {
+            ["fields"] = new JsonArray(new JsonObject
+            {
+                ["field"] = "email",
+                ["current"] = $"theirs@{Mark}",
+                ["yours"] = $"mine@{Mark}",
+            }),
+        };
+        var second = secondStored.Deserialize(Json.AroniaJsonContext.Default.Problem)!;
+        var validation = new ChangesetValidation(false, first, "sha256:one")
+        {
+            Problems = [new ChangesetProblem(Guid.NewGuid(), first), new ChangesetProblem(Guid.NewGuid(), second)],
+            ProblemCount = 2,
+        };
+        var withheld = Assert.IsType<ChangesetValidation>(EntryLoader.Withhold(Withholding, schema, validation));
+        Assert.DoesNotContain(Mark, Text(withheld.Problem!), StringComparison.Ordinal);
+        Assert.DoesNotContain(Mark, Text(withheld.Problems[1].Problem), StringComparison.Ordinal);
+        var field = Assert.Single(withheld.Problems[1].Problem.Extensions!["fields"]!.AsArray())!;
+        Assert.True((bool)field["withheld"]!);
+        Assert.Null(field["current"]);
+        Assert.Null(field["yours"]);
+        // A person still gets the values.
+        var own = Assert.IsType<ChangesetValidation>(EntryLoader.Withhold(Person, schema, validation));
+        Assert.Contains(Mark, Text(own.Problems[1].Problem), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_replayed_result_is_withheld_as_the_first_one_was()
     {
         await using var host = await StartAsync();

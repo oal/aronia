@@ -275,7 +275,7 @@ Set this project's write target in the environment: a changeset, or shared. Reme
 
 ## `aronia cs validate [changeset]`
 
-Validate a changeset as publishing it would (changesets.validate), without publishing.
+Validate a changeset as publishing it would (changesets.validate), without publishing: lists every problem publishing would raise.
 
 ## `aronia delete <ref>`
 

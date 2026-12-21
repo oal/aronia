@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:cc1acd99454e03702f577097e5ed4fde5f231bf637d6dd784664a0f3ff2caae1"
+    "x-aronia-catalog-hash": "sha256:b8540b746be69d71103dedf127f47e75a0f75b155f0747d3474ec9b3ef96cfbb"
   },
   "servers": [
     {
@@ -20019,6 +20019,71 @@
           },
           "contentHash": {
             "type": "string"
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "problem": {
+                  "type": "object",
+                  "properties": {
+                    "code": true,
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "hint": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "fix": {
+                      "$ref": "#/components/schemas/ChangesetsValidateResult/properties/problem/properties/fix"
+                    },
+                    "errors": {
+                      "$ref": "#/components/schemas/ChangesetsValidateResult/properties/problem/properties/errors"
+                    },
+                    "extensions": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "title"
+                  ]
+                }
+              },
+              "required": [
+                "entry",
+                "problem"
+              ]
+            }
+          },
+          "problemCount": {
+            "type": "integer"
           }
         },
         "required": [

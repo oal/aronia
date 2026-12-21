@@ -400,6 +400,12 @@ publish: true
 - A failing step is named by its index, action and key or target (`Step 62 (set 'home'): …`), and an id of the plan's
   in the message is shown with its key. The result's `warnings` name a step (`/steps/3`) that gives a locale but sets
   only invariant fields, which change for every locale (`invariantFields`; an `entries.update` warns the same way).
+  A plan that doesn't publish also warns for every `requiredMissing` and "enforced when publishing" field problem of
+  the state each entry and locale it wrote is left in, once each and with the path `/steps/{index}{pointer}` of the
+  last step that wrote it (a later step that fills the field leaves no warning); a plan that publishes skips them,
+  because publishing refuses them. A result carries at most 100 warnings and a closing `moreWarnings` warning whose
+  `count` is the rest; a plan applied as a run collects each chunk's own warnings. `aronia cs validate` prints one
+  line per problem with the entry's id and type, and the count when it stops at 100.
 - `$key` refers forward or backward within the plan: the entries the plan's create steps make are created, without
   their fields, before the first step runs (in step order, a parent before its children), and each create step then
   writes its fields, so a parent can link to its children and two entries can refer to each other. A plan applied as a

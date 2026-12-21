@@ -162,9 +162,14 @@ internal static class Publisher
 
     /// <summary>
     /// Validates the publish as a whole against <paramref name="state"/> (the future published state before it), which
-    /// it then holds the publish's after-states and planned routes. Throws the first problem found.
+    /// it then holds the publish's after-states and planned routes. Without <paramref name="problems"/> it throws the first
+    /// problem found; with one it works in phases (entries, then routes) and collects them, going on to the next phase
+    /// only when a phase found nothing. The route phase collects each page's and redirect's problems (a path that can't be
+    /// planned at all, or the move checks after the route checks, stop the phase at the first). Scheduled changesets are
+    /// checked after this by <see cref="ChangesetPublishing.ValidateNowAsync"/>, which collects only the first one broken.
     /// </summary>
-    public static async ValueTask ValidateAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, Guid? changesetId, CancellationToken ct)
+    public static async ValueTask ValidateAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, Guid? changesetId, CancellationToken ct,
+        ICollection<ChangesetProblem>? problems = null)
     {
         foreach (var outcome in outcomes)
         {
@@ -179,15 +184,27 @@ internal static class Publisher
             {
                 await ValidateEntryAsync(ctx, state, outcome, outcomes.Count, changesetId, ct).ConfigureAwait(false);
             }
-            catch (ProblemException ex) when (ex.Entry is null)
+            catch (ProblemException ex)
             {
                 // Named, so a caller that publishes many entries (environment sync) can tell which one failed.
-                throw new ProblemException(ex.Problem with { EntryType = ex.Problem.EntryType ?? outcome.After.Entry.Type }) { Entry = outcome.After.Entry.Id };
+                var named = ex.Entry is null
+                    ? new ProblemException(ex.Problem with { EntryType = ex.Problem.EntryType ?? outcome.After.Entry.Type }) { Entry = outcome.After.Entry.Id }
+                    : ex;
+                if (problems is null)
+                {
+                    throw named;
+                }
+                problems.Add(new ChangesetProblem(named.Entry, named.Problem));
             }
         }
 
+        if (problems is { Count: > 0 })
+        {
+            return;
+        }
+
         // Routes: planned in dependency order, then checked for collisions and for the moves they cause.
-        await Routing.PlanAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+        await Routing.PlanAsync(ctx, state, outcomes, ct, problems).ConfigureAwait(false);
     }
 
     private static async ValueTask ValidateEntryAsync(OperationContext ctx, FutureState state, EntryOutcome outcome, int count, Guid? changesetId, CancellationToken ct)

@@ -23,11 +23,18 @@ const problems: FoundProblem[] = [
   { error: { pointer: "/fields/place", code: "requiredMissing", message: "Place is required to publish.", entry: "", locale: "nb" }, path: null, field: "place", locale: "nb" },
 ];
 
+const entryProblem: FoundProblem = {
+  notice: { code: "routeTaken", title: "The entry can't be published", message: "Another page has this entry's URL.", hint: "Change the slug, then check again." },
+  path: null,
+  field: null,
+  locale: null,
+};
+
 type Tab = "fields" | "problems" | "details";
 
 interface Props {
   tab: Tab;
-  check: "idle" | "running" | "none" | "found";
+  check: "idle" | "running" | "none" | "found" | "entry";
   others?: boolean;
 }
 
@@ -37,10 +44,11 @@ function Inspector({ tab: initial, check: state, others = false }: Props) {
   const i18n = useI18n();
   const { t } = i18n;
   const [tab, setTab] = useState<Tab>(initial);
-  const check: Check = state === "idle" ? { state: "idle" } : state === "running" ? { state: "running" } : { state: "done", problems: state === "found" ? problems : [], other: null };
+  const found = state === "found" ? problems : state === "entry" ? [entryProblem] : [];
+  const check: Check = state === "idle" ? { state: "idle" } : state === "running" ? { state: "running" } : { state: "done", problems: found, other: null };
   const tabs: readonly TabItem<Tab>[] = [
     { id: "fields", label: t("editor.tab.fields"), icon: "pencil" },
-    { id: "problems", label: t("problems.title"), icon: "alert", count: state === "found" ? i18n.number(problems.length) : null },
+    { id: "problems", label: t("problems.title"), icon: "alert", count: found.length > 0 ? i18n.number(found.length) : null },
     { id: "details", label: t("editor.details"), icon: "info" },
   ];
   const panel = (id: Tab) => ({ id: tabIds("story-inspector", id).panel, role: "tabpanel", "aria-labelledby": tabIds("story-inspector", id).tab, hidden: tab !== id });
@@ -99,6 +107,9 @@ export const ProblemsRunning: Story = { args: { check: "running" } };
 
 /** Nothing to fix. */
 export const NoProblems: Story = { args: { check: "none" } };
+
+/** A problem about the entry as a whole that names no field: its own reason and wording, with no field link. */
+export const EntryWideProblem: Story = { args: { check: "entry" } };
 
 /** Details: the variants, who has it open, the last edit, when it was published, its address. */
 export const Details: Story = { args: { tab: "details", check: "idle", others: true } };

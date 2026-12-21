@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:a755c2c171e3d068c98fd3b5d92e5f3df82a2bfcc0078d886d6ee18754434e2f). The model build writes it; don't edit it by hand.
+# manifest (sha256:0281d9de27bb251dff6f455d4b32d298410a8aaa25916d5009acc92a0fc0b324). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -845,6 +845,15 @@ type NoteConnection {
   totalCount: Int
 }
 
+"Panel: the entry type 'panel' (a singleton)."
+type Panel implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  key: String
+  heading: String
+}
+
 "Product: the page type 'product'."
 type Product implements Entry & Page {
   id: ID!
@@ -1051,6 +1060,7 @@ enum EntryType {
   legalPage
   menu
   note
+  panel
   product
   redirect
   settings
@@ -1216,6 +1226,8 @@ type Query {
   menu(site: String, key: String!, locale: String): Menu
   "A listing of 'note' entries, filtered, sorted and paged."
   notes(site: String, locale: String, where: NoteWhere, sort: [NoteSort!], first: Int, after: String): NoteConnection
+  "The site's 'panel'."
+  panel(site: String, key: String!, locale: String): Panel
   "A listing of 'product' entries, filtered, sorted and paged."
   products(site: String, locale: String, where: ProductWhere, sort: [ProductSort!], first: Int, after: String): ProductConnection
   "A listing of 'redirect' entries, filtered, sorted and paged."
