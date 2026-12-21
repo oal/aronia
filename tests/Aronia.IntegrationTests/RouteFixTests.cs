@@ -252,6 +252,41 @@ public sealed class RouteFixTests
     }
 
     [Fact]
+    public async Task A_manual_redirect_to_a_page_live_only_in_the_paths_locale_publishes_and_holds_it()
+    {
+        await using var host = await Routes.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject { ["locale"] = "nb", ["from"] = "en", ["fields"] = new JsonObject { ["heading"] = "Hjem" } }))
+            .Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{root}/publish")).Expect(HttpStatusCode.OK);
+        var target = await Entries.CreateAsync(host, Entries.Article("norsk", "Norsk", author, parent: root));
+        (await host.Authoring.PostJson($"entries/{target}/locales", new JsonObject { ["locale"] = "nb", ["from"] = "en" })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{target}/publish")).Expect(HttpStatusCode.OK);
+
+        string Redirect(string from) => $$"""
+            {
+              "type": "redirect", "site": "docs",
+              "fields": { "from": "{{from}}", "to": { "kind": "internal", "ref": "{{target}}" } }
+            }
+            """;
+        var redirect = await Entries.CreateAndPublishAsync(host, JsonNode.Parse(Redirect("/nb/gammel"))!.AsObject());
+        Assert.Equal(("/nb/norsk", 301), await Routes.RedirectAsync(host, "/nb/gammel", "docs"));
+
+        // The target can leave the default locale while it is still live in the redirect's locale.
+        (await host.Authoring.PostJson($"entries/{target}/unpublish", new JsonObject { ["locales"] = new JsonArray("en") })).Expect(HttpStatusCode.OK);
+        Assert.Equal(("/nb/norsk", 301), await Routes.RedirectAsync(host, "/nb/gammel", "docs"));
+
+        // Unpublishing it in the redirect's locale breaks the required reference.
+        var refused = (await host.Authoring.PostJson($"entries/{target}/unpublish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenced");
+        Assert.Contains(redirect, refused.ToJsonString(), StringComparison.Ordinal);
+
+        // A redirect in en to the same target is refused: en's chain doesn't reach nb.
+        var inEn = await Entries.CreateAsync(host, JsonNode.Parse(Redirect("/en/gammel"))!.AsObject());
+        var problem = (await host.Authoring.PostJson($"entries/{inEn}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "requiredRefNotLive");
+        Assert.Contains("/fields/to", problem.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_mount_move_waits_for_the_locks_of_drafted_pages_below_it()
     {
         await using var host = await Routes.StartAsync();

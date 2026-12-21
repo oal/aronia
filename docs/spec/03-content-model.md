@@ -724,7 +724,8 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   narrows at once, and the referrers meet the rule when they are next published ([04](04-schema.md)).
 - **As built:** a reference is *required* when its field is required (each item of a required `Refs<T>`, the internal
   target of a required `Link`), and always for a shared component. A required reference from a document in locale L
-  is satisfied when its target is live somewhere in L's fallback chain. Rich-text links and optional references are
+  is satisfied when its target is live somewhere in L's fallback chain; a manual redirect's `to` is checked against
+  the locale its from-path is among and that locale's fallback chain. Rich-text links and optional references are
   never required; one whose target isn't live comes back `null` (dropped from lists), and a rich-text link keeps its
   text with a `null` URL. References are checked when written: the target must exist, not be deleted, and have an
   allowed type. **Sites:** a site-scoped entry may point to entries of its own site and to shared entries; a shared
@@ -1033,8 +1034,9 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   redirect whose route is only worked out again, as by a schema plan, keeps its route). Publishing one writes its route;
   one from a live page's path is `routeTaken`, so is a second one from the same path (or prefix), and one that leads
   back to its own path, directly or through other manual redirects, is `redirectLoop`. A manual redirect wins over one
-  from history at the same path. A redirect to a page that is live only in a fallback locale goes to its URL there,
-  at publish and at resolve alike.
+  from history at the same path. A redirect's `to` is checked against the locale its `from` path is among and that
+  locale's fallback chain, not the site's default locale: a target live only in that locale (or a fallback) publishes,
+  goes to its URL there at publish and at resolve alike, and is required while the redirect is live.
 - **Singletons** belong to a site; creating a second one is `conflict`/`singletonExists`, enforced by a unique index
   too. `[Singleton(Key = "key")]` makes one per site and value of an invariant required text field, set when created
   and fixed after (the built-in `Menu`, with `Components<MenuItem>` items that nest). The key is checked against its
