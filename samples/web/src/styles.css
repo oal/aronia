@@ -220,6 +220,13 @@ pre { overflow-x: auto; padding: 1rem; background: var(--surface); border: 1px s
 .section-nav a[aria-current="page"] { color: var(--accent); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); padding-left: 0.75rem; }
 .section-nav h2 a[aria-current="page"] { box-shadow: none; padding-left: 0; }
 
+/* The search page: the form, then the pages found. */
+.search-form { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem; }
+.search-form input { flex: 1; min-width: 12rem; padding: 0.55rem 0.9rem; border: 1px solid var(--muted); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: inherit; }
+.search-form button { border: 0; font-size: inherit; font-family: inherit; cursor: pointer; }
+.search-results { max-width: var(--text); list-style: none; padding: 0; margin: 0; }
+.search-results li { border-top: 1px solid var(--line); padding: 0.75rem 0; font-size: 1.1rem; }
+
 /* The not-found and error pages: what happened, and where to go instead. */
 .status-page { max-width: var(--text); padding-top: clamp(1rem, 4vw, 3rem); }
 .status-page h1 { margin-top: 0; }

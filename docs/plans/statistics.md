@@ -59,7 +59,9 @@ Answered by the **site** (the adapter or `Aronia.Razor`), on the site's own orig
 | `searchClick` | `term`, `locale`, `entry` uuid | At most once per `search`, after it |
 | `missing` | `path` ≤ 1 024, starts with `/` | `location.pathname`: no query, no fragment |
 
-An unknown property or `type` is refused, so a bot's fetch can't come from a browser.
+An unknown property or `type` is refused, so a bot's fetch can't come from a browser. So is what would make the CMS refuse the batch it ends up in
+(item 2): a string with half a surrogate pair, an empty one, a `locale` of anything but letters, digits and `-`. Every field is there, null where the
+table allows it.
 
 **Answers.** All without a body and with `Cache-Control: no-store`.
 
@@ -213,7 +215,7 @@ export function looksAutomated(userAgent: string | null): boolean;
 | Waiting at most | 1 000 events; past that new ones are dropped |
 | Timeout | 2 s (`AbortSignal.timeout`), one request at a time |
 | Any answer but 204, or none | the batch is **dropped**, never retried: numbers may be low, a page is never late. Logged with `console.warn` at most once in 10 minutes, with the status and never the token |
-| 401 or 403 | also: nothing is sent for 5 minutes |
+| 401 or 403 | also: nothing is kept or sent for 5 minutes |
 | No token | nothing is kept or sent; `handle` answers 204 |
 
 `page` is called with the response already made and returns nothing to wait for. Its `site` is the response's `SITE_HEADER`, else the `site` option,
@@ -223,7 +225,8 @@ else null (the CMS then goes by `host`). A path over 1 024 characters isn't sent
 
 `page` counts when: the method is `GET`; `looksAutomated(User-Agent)`; not in preview; no `Sec-Purpose` or `Purpose` naming `prefetch`; and
 
-- the status is **200 or 304** and the response has `ENTRY_HEADER` → `fetch` with that entry and locale; or
+- the status is **200** with a `Content-Type` of `text/html`, or **304**, and the response has `ENTRY_HEADER` → `fetch` with that entry and locale
+  (TanStack's data for a navigation in the browser carries the header too, as JSON, and isn't a page); or
 - the status is **404** and its `Content-Type` is `text/html` → `fetch` with the path.
 
 ### Where it sits
@@ -234,7 +237,8 @@ else null (the CMS then goes by `host`). A path over 1 024 characters isn't sent
   headers, so it is there on a hit. A client-side navigation's loader answers with JSON through a server function and has no such page response: its
   header is stripped the same way.
 - **Astro** (`aroniaMiddleware`): the same order and points. `resolvePage` puts `ENTRY_HEADER` in `aronia.responseHeaders`, `render()` merges it as
-  it does `SITE_HEADER`, including in the branch without tags. Prerendered pages pass no header and count no fetch.
+  it does `SITE_HEADER`, including in the branch without tags. Prerendered pages pass no header and count no fetch. An empty 404 is what Astro shows
+  `404.astro` for, in a second pass through the middleware or (prerendered) without one: the first pass counts it as the page it becomes, once.
 - **Razor** (`SitePages.PageAsync`): after the answer, from what was resolved, not a header. There is no page cache there; an app that puts output
   caching in front of `MapAronia` hides those requests from it (documented).
 

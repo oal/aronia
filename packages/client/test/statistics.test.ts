@@ -1,0 +1,254 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const a = { entry: "0195f0e0-0000-7000-8000-00000000000a", locale: "en" };
+const b = { entry: "0195f0e0-0000-7000-8000-00000000000b", locale: "nb" };
+const none = { entrance: false, referrer: null, source: null };
+
+let sent: Record<string, unknown>[];
+let fetched: ReturnType<typeof vi.fn>;
+let navigation: string;
+let listeners: [EventTarget, string, EventListenerOrEventListenerObject][];
+
+/** A page load: the module fresh, as the browser shows the address. */
+async function load(path: string, options: { referrer?: string; type?: string; visibility?: string; prerendering?: boolean } = {}) {
+  leave();
+  vi.resetModules();
+  document.body.innerHTML = "";
+  history.replaceState(null, "", path);
+  navigation = options.type ?? "navigate";
+  set("referrer", options.referrer ?? "");
+  set("visibilityState", options.visibility ?? "visible");
+  set("prerendering", options.prerendering ?? false);
+  return import("../src/statistics.js");
+}
+/** What the page's module listens for goes with the page. */
+function leave() {
+  for (const [target, type, listener] of listeners.splice(0)) target.removeEventListener(type, listener);
+}
+const set = (name: string, value: unknown) => Object.defineProperty(document, name, { value, configurable: true });
+const fire = (target: EventTarget, type: string, props: object = {}) => target.dispatchEvent(Object.assign(new Event(type), props));
+
+beforeEach(() => {
+  sent = [];
+  listeners = [];
+  fetched = vi.fn(async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(init.body as string) as Record<string, unknown>);
+    return new Response(null, { status: 204 });
+  });
+  vi.stubGlobal("fetch", fetched);
+  vi.spyOn(performance, "getEntriesByType").mockImplementation(() => [{ type: navigation }] as never);
+  for (const target of [window, document]) {
+    const add = target.addEventListener.bind(target) as EventTarget["addEventListener"];
+    vi.spyOn(target, "addEventListener").mockImplementation(((type: string, listener: EventListenerOrEventListenerObject, options?: AddEventListenerOptions) => {
+      listeners.push([target, type, listener]);
+      add(type, listener, options);
+    }) as never);
+  }
+  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://www.example.com/");
+});
+afterEach(() => {
+  leave();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("countView", () => {
+  it("does nothing when imported", async () => {
+    await load("/");
+    expect(listeners).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it("posts an entrance with the referrer's host and utm_source, and views after it", async () => {
+    const { countView } = await load("/a?utm_source=chatgpt.com", { referrer: "https://WWW.Google.com/search?q=private" });
+    countView(a);
+    history.pushState(null, "", "/b");
+    countView(b);
+    expect(sent).toEqual([
+      { type: "view", ...a, entrance: true, referrer: "www.google.com", source: "chatgpt.com" },
+      { type: "view", ...b, ...none },
+    ]);
+    expect(fetched.mock.calls[0]).toEqual(["/__aronia/collect", expect.objectContaining({ method: "POST", keepalive: true, credentials: "same-origin", headers: { "Content-Type": "application/json" } })]);
+  });
+
+  it("is an entrance without a referrer, and not from the site itself, after a reload or the back button", async () => {
+    for (const [options, expected] of [
+      [{}, { entrance: true, referrer: null, source: null }],
+      [{ referrer: "https://www.example.com/before" }, none],
+      [{ referrer: "https://docs.example.com/" }, { entrance: true, referrer: "docs.example.com", source: null }],
+      [{ type: "reload", referrer: "https://www.google.com/" }, none],
+      [{ type: "back_forward", referrer: "https://www.google.com/" }, none],
+    ] as const) {
+      sent = [];
+      (await load("/a", options)).countView(a);
+      expect(sent).toEqual([{ type: "view", ...a, ...expected }]);
+    }
+  });
+
+  it("waits through prerendering and a hidden tab, and never counts a page nobody saw", async () => {
+    const { countView } = await load("/a", { prerendering: true, visibility: "hidden", referrer: "https://news.example.org/" });
+    countView(a);
+    fire(document, "visibilitychange");
+    expect(sent).toEqual([]);
+    set("prerendering", false);
+    fire(document, "prerenderingchange");
+    expect(sent).toEqual([]);
+    // Another page before the tab is looked at: the first was never seen, and the second is the entrance.
+    countView(b);
+    expect(sent).toEqual([]);
+    set("visibilityState", "visible");
+    fire(document, "visibilitychange");
+    fire(document, "visibilitychange");
+    expect(sent).toEqual([{ type: "view", ...b, entrance: true, referrer: "news.example.org", source: null }]);
+  });
+
+  it("counts a page the back button restores whole, on its own address only", async () => {
+    const { countView } = await load("/a");
+    countView(a);
+    fire(window, "pageshow", { persisted: false });
+    expect(sent).toHaveLength(1);
+    fire(window, "pageshow", { persisted: true });
+    expect(sent.slice(1)).toEqual([{ type: "view", ...a, ...none }]);
+    history.pushState(null, "", "/a-page-of-the-app");
+    fire(window, "pageshow", { persisted: true });
+    expect(sent).toHaveLength(2);
+  });
+
+  it("never throws, whatever fails", async () => {
+    const { countView, countMissing, countSearches } = await load("/a");
+    vi.stubGlobal("fetch", () => { throw new Error("blocked"); });
+    countView(a);
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("offline")));
+    countMissing();
+    const searches = countSearches();
+    searches.results({ term: null as never, locale: "en", results: 1 });
+    searches.results({ term: "x", locale: "en", results: 1, settled: true });
+    vi.mocked(performance.getEntriesByType).mockImplementation(() => { throw new Error("no"); });
+    (await load("/a")).countView(a);
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+});
+
+describe("countMissing", () => {
+  it("posts the path alone", async () => {
+    (await load("/old/address?token=secret#part")).countMissing();
+    expect(sent).toEqual([{ type: "missing", path: "/old/address" }]);
+  });
+});
+
+describe("countSearches", () => {
+  const search = (term: string, results = 3) => ({ term, locale: "en", results });
+
+  it("sends what somebody settled on, not what they typed on the way", async () => {
+    const { countSearches } = await load("/");
+    vi.useFakeTimers();
+    const searches = countSearches();
+    for (const term of ["a", "ar", "aron", "aronia"]) {
+      searches.results(search(term));
+      vi.advanceTimersByTime(1500);
+    }
+    // The same term again, with its results: the wait goes on.
+    searches.results(search(" Aronia ", 7));
+    vi.advanceTimersByTime(499);
+    expect(sent).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(sent).toEqual([{ type: "search", term: "aronia", locale: "en", results: 7, click: null }]);
+    searches.results(search("aronia"));
+    vi.advanceTimersByTime(5000);
+    fire(window, "pagehide");
+    expect(sent).toHaveLength(1);
+    searches.results(search(""));
+    searches.results(search("aronia"));
+    vi.advanceTimersByTime(2000);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("sends a submitted search at once, with one click after it", async () => {
+    const { countSearches } = await load("/");
+    const searches = countSearches();
+    searches.results({ ...search("leave", 0), settled: true });
+    searches.clicked(a.entry);
+    searches.clicked(b.entry);
+    expect(sent).toEqual([
+      { type: "search", term: "leave", locale: "en", results: 0, click: null },
+      { type: "searchClick", term: "leave", locale: "en", entry: a.entry },
+    ]);
+  });
+
+  it("puts a click before it settled in the same event", async () => {
+    const { countSearches } = await load("/");
+    vi.useFakeTimers();
+    const searches = countSearches({ settleMs: 100 });
+    searches.results(search("leave"));
+    searches.clicked(a.entry);
+    searches.clicked(b.entry);
+    vi.advanceTimersByTime(1000);
+    expect(sent).toEqual([{ type: "search", term: "leave", locale: "en", results: 3, click: a.entry }]);
+  });
+
+  it("sends when the page is left, and nothing without a term", async () => {
+    const { countSearches } = await load("/");
+    const searches = countSearches();
+    searches.clicked(a.entry);
+    searches.results({ ...search("  "), settled: true });
+    searches.results({ ...search("x".repeat(201)), settled: true });
+    fire(window, "pagehide");
+    expect(sent).toEqual([]);
+    searches.results(search("half", Number.NaN));
+    fire(window, "pagehide");
+    fire(window, "pagehide");
+    expect(sent).toEqual([{ type: "search", term: "half", locale: "en", results: 0, click: null }]);
+  });
+});
+
+// One module for all of them: an element can only be defined once in a window.
+describe("the elements", () => {
+  it("count a view, a missing address, and a search with its click", async () => {
+    await load("/a", { referrer: "https://www.google.com/" });
+    const html = (markup: string) => (document.body.innerHTML = markup);
+    const view = `<aronia-statistics entry="${a.entry}" locale="en"></aronia-statistics>`;
+    html(view);
+    await import("../src/statistics-element.js");
+    vi.resetModules();
+    await import("../src/statistics-element.js");
+    expect(sent).toEqual([{ type: "view", ...a, entrance: true, referrer: "www.google.com", source: null }]);
+
+    // The same page connected again, with another query too, isn't another view.
+    html(view);
+    history.pushState(null, "", "/a?page=2");
+    html(view);
+    await new Promise((resolve) => setTimeout(resolve));
+    html(view);
+    expect(sent).toHaveLength(1);
+    html("<aronia-statistics></aronia-statistics>");
+    expect(sent).toHaveLength(1);
+
+    history.pushState(null, "", "/gone");
+    html("<aronia-statistics missing></aronia-statistics>");
+    expect(sent.slice(1)).toEqual([{ type: "missing", path: "/gone" }]);
+
+    // By way of a page that counts nothing: coming back is a view.
+    history.pushState(null, "", "/a");
+    html(view);
+    html("");
+    await new Promise((resolve) => setTimeout(resolve));
+    html(view);
+    expect(sent.slice(2)).toEqual([{ type: "view", ...a, ...none }, { type: "view", ...a, ...none }]);
+
+    sent = [];
+    const results = `<aronia-search term="Leave" locale="en" results="2"><ul><li data-aronia-entry="${a.entry}"><a id="first" href="#a"><b>A</b></a> <i>text</i></li><li><a id="second" data-aronia-entry="${b.entry}" href="#b">B</a></li></ul><a id="other" href="#c">C</a></aronia-search>`;
+    html(results);
+    html(results);
+    expect(sent).toEqual([{ type: "search", term: "Leave", locale: "en", results: 2, click: null }]);
+    const click = (selector: string, type = "click", button = 0) => document.querySelector(selector)!.dispatchEvent(new MouseEvent(type, { bubbles: true, button }));
+    click("#other");
+    click("i");
+    click("#first b", "auxclick", 2);
+    expect(sent).toHaveLength(1);
+    click("#first b", "auxclick", 1);
+    click("#second");
+    expect(sent.slice(1)).toEqual([{ type: "searchClick", term: "Leave", locale: "en", entry: a.entry }]);
+  });
+});
