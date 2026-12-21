@@ -103,6 +103,42 @@ internal sealed class RunContentMigrationHandler(IEnumerable<ContentMigration> m
 /// </summary>
 internal static class PlanExecutor
 {
+    /// <summary>
+    /// Refuses a plan whose create steps give one entry different <c>publishedAt</c> times: the time belongs to the entry,
+    /// not the variant, so the last one would win silently. Up front, before any write.
+    /// </summary>
+    internal static void ValidatePublishedTimes(PlanDocument plan, PlanNames names)
+    {
+        var first = new Dictionary<Guid, (int Index, PlanStep Step, DateTimeOffset At)>();
+        for (var i = 0; i < plan.Steps.Count; i++)
+        {
+            var step = plan.Steps[i];
+            if (step.Action != "create" || step.PublishedAt is not { } at)
+            {
+                continue;
+            }
+            Guid? id = step.Id ?? (step.Key is { } key ? names.IdOf(key) : null);
+            if (id is null)
+            {
+                continue;
+            }
+            if (first.TryGetValue(id.Value, out var earlier))
+            {
+                if (earlier.At != at)
+                {
+                    throw Fail.Usage(UsageReason.BadInput,
+                        $"{names.Describe(earlier.Step, earlier.Index)} and {names.Describe(step, i)} give the entry '{id}' different publishedAt times ({earlier.At:O} and {at:O}): publishedAt belongs to the entry, not the variant.",
+                        "Give the entry one publishedAt time, or leave it off the other create steps.",
+                        [new ProblemError($"/steps/{i}/publishedAt", "badInput", $"Differs from step {earlier.Index}'s publishedAt")]);
+                }
+            }
+            else
+            {
+                first[id.Value] = (i, step, at);
+            }
+        }
+    }
+
     public static async ValueTask<PlanApplyResult> ApplyAsync(OperationContext ctx, PlanDocument plan, string kind, CancellationToken ct)
     {
         if (plan.Version != 1)
@@ -122,6 +158,7 @@ internal static class PlanExecutor
                 "Leave out publishedAt, or have someone whose role names content.backdate apply it.");
         }
         var names = new PlanNames(plan);
+        ValidatePublishedTimes(plan, names);
         Guid IdOf(string key) => names.IdOf(key);
 
         // Every entry the plan touches is locked before its first write (ADR 0022), with what publishing it may move;

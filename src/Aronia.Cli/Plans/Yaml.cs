@@ -332,7 +332,7 @@ internal static class Yaml
                         SkipSpaces(text, ref position);
                         if (position >= text.Length)
                         {
-                            throw Error(line, "An unclosed '{' (flow mappings stay on one line in plan files).");
+                            throw Error(line, "An unclosed '{' (flow mappings stay on one line in plan files). A plan written as JSON goes in a .json file.");
                         }
                         if (text[position] == '}')
                         {

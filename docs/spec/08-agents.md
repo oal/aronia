@@ -435,9 +435,13 @@ publish: true
   (the local developer has it); a time later than now is refused. For an entry that exists it is upserted: replaced
   while the plan's changeset created the entry and it was never published, refused for a never-published entry outside
   the changeset, and for one published already it must be the time it first published, so applying the plan again
-  changes nothing; other steps refuse it.
+  changes nothing; other steps refuse it. The time belongs to the entry, not a variant: two create steps in one plan
+  that give one entry different `publishedAt` times are refused before any write, naming both steps.
 - `@file` paths are relative to the plan and can't leave its
-  folder. Files are content-addressed and only uploaded when their blob is missing.
+  folder. `--files <dir>` on `apply` and `seed` looks up `$asset` and `$blob` paths in that folder instead, under the
+  same rules (relative paths inside it, no drive, `..` or link that resolves out); the person names it on the command
+  line, never the plan, and `$markdown` files stay relative to the plan's folder. Files are content-addressed and only
+  uploaded when their blob is missing.
 - **Export writes plans.** `export` emits a plan folder (texts and files beside it). `--with-refs` adds the closure
   of referenced entries. The same format then works for every flow.
 - **Typed plans in TS:** `definePlan({...} as const satisfies Plan<Schema>)` in `@aronia-cms/testing` gives typed keys
@@ -448,8 +452,9 @@ publish: true
   `--confirm`, `--idempotency-key`; a run, 202, is followed to its end, `--no-wait` returns it). The YAML is a subset
   read without reflection (block and flow collections, plain and quoted scalars with every YAML escape, `|` and `>`
   blocks with YAML's folding and chomping, comments, one document) and checked against js-yaml on shared fixtures
-  (`tests/fixtures/yaml`); anchors, aliases, tags, tab indentation, multi-line plain and quoted scalars, a second
-  document and nesting deeper than 128 levels are refused with the line named. `{ "$markdown": "@texts/hello.md" }` is read
+  (`tests/fixtures/yaml`); anchors, aliases, tags, tab indentation, multi-line plain and quoted scalars, a flow
+  collection left open on its line (which says a plan written as JSON goes in a `.json` file), a second document and
+  nesting deeper than 128 levels are refused with the line named. `{ "$markdown": "@texts/hello.md" }` is read
   from the file, relative to the plan's folder: the CLI refuses an absolute path, a drive, a `..` segment and a symbolic
   link that resolves outside the folder, and the domain core refuses the same paths in any plan it is sent
   (`usage`/`badInput`). `aronia export [<ref>…] [--type] [--site]
@@ -493,13 +498,19 @@ publish: true
   person's approval (a plan that publishes is refused there, `refused`/`approvalRequired`, and nothing of it is kept;
   the hint names the flag), to be reviewed (`aronia cs review`) and published by a person.
 - **As built (M6-A): `$asset`.** `{ $asset: "@files/hero.jpg", alt: "…", type?: "image" }` in a field value: the CLI
-  resolves the path with the file-reference rule (relative, inside the plan's folder, symbolic links included), hashes
+  resolves the path with the file-reference rule (relative, inside the plan's folder or the `--files` folder, symbolic
+  links included), hashes
   the file, uploads it unless `uploads.get` finds its blob (also by the uploaded file's hash when the host stored it
   with its location stripped, so applying again uploads nothing), and sends `{ "$asset": { "sha256", "name" }, alt }`
   with the stored blob's hash. Files the host refuses as uploads (`usage`/`badUpload`, `uploadTooLarge` or
-  `imageTooLarge`) don't stop the rest from being tried: afterwards the CLI fails before `plans.apply` with one `usage`
-  problem (the first refusal's reason) naming the refused files relative to the plan's folder (at most ten in the
-  message; `details.files` lists every one with `path`, `reason` and `message`). Files already uploaded stay on the
+  `imageTooLarge`, or a `validation` problem of the upload) don't stop the rest from being tried: afterwards the CLI
+  fails before `plans.apply` with one `usage`
+  problem (the first refusal's reason) naming the refused files relative to the folder they were looked up in (at most
+  ten in the message; `details.files` lists every one with `path`, `reason` and `message`). With
+  `--skip-refused-files` on `apply` or `seed` the plan goes on instead: a refused file in an optional field has its
+  value left out, with a warning (`skippedFile`) naming the step, the field and the file; a refused file in a required
+  field refuses the plan as before. Only refusals of the file itself are skipped: a host that can't be reached, a
+  missing right or a host without a blob store always stops at once. Files already uploaded stay on the
   host, so applying again doesn't send them again. Only values the CLI resolved from a file reference are uploaded (marked by object
   identity, never by a key a plan could write; a plan with `$localFile` is `usage`/`badPlan`). The
   domain core upserts one asset entry per blob (id UUIDv5(namespace, `asset:{sha256}`), so applying the plan again

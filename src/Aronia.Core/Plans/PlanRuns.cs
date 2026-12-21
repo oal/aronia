@@ -60,6 +60,7 @@ internal static class PlanRuns
         {
             throw Fail.Usage(UsageReason.BadInput, $"The plan has version {plan.Version}; this version of Aronia applies version 1.", "Write the plan in format version 1.");
         }
+        PlanExecutor.ValidatePublishedTimes(plan, new PlanNames(plan));
         var planJson = JsonSerializer.SerializeToNode(plan, AroniaJson.Context.PlanDocument)!;
         var planHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(kind + "\n" + migration + "\n" + planJson.ToJsonString())));
         if (plan.Publish && ctx.ConfirmsPublishedChanges)

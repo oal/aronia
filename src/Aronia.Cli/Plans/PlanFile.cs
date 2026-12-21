@@ -8,15 +8,27 @@ namespace Aronia.Cli.Plans;
 /// A plan file (docs/spec/08-agents.md#plans), YAML or JSON, read into the plan document <c>plans.apply</c> takes:
 /// <c>{ "$markdown": "@texts/hello.md" }</c> becomes the file's Markdown, and <c>{ "$asset": "@files/hero.jpg" }</c> a local
 /// file that applying the plan uploads (<see cref="PlanAssets"/>), as does a blob field's <c>{ "$blob": "@files/hero.jpg" }</c>. File references are relative to the plan's
-/// folder and never leave it: no absolute path, drive or <c>..</c> (the domain core refuses those too), and no symbolic
+/// folder (or, for <c>$asset</c> and <c>$blob</c> when <c>--files</c> is given, that folder) and never leave it: no absolute path, drive or <c>..</c> (the domain core refuses those too), and no symbolic
 /// link that resolves outside the folder.
 /// </summary>
 internal static class PlanFile
 {
-    public static JsonObject Read(CliContext context, string path)
+    /// <param name="files">The folder <c>--files</c> names, where <c>$asset</c> and <c>$blob</c> paths are looked up instead of the plan's folder; <c>$markdown</c> files stay relative to the plan's folder.</param>
+    public static JsonObject Read(CliContext context, string path, string? files = null)
     {
         var (plan, full, _) = ReadRaw(context, path);
-        return (JsonObject)ResolveFiles(plan, Path.GetDirectoryName(full)!, context.Display(full))!;
+        var folder = Path.GetDirectoryName(full)!;
+        var filesFolder = folder;
+        if (files is not null)
+        {
+            filesFolder = context.ResolvePath(files);
+            if (!Directory.Exists(filesFolder))
+            {
+                throw new CliProblemException(new CliProblem("usage", "fileNotFound", $"There is no folder '{files}'.",
+                    Hint: "--files names the folder the plan's $asset and $blob paths are relative to."));
+            }
+        }
+        return (JsonObject)ResolveFiles(plan, folder, filesFolder, context.Display(full))!;
     }
 
     /// <summary>A plan file as written, its file references unread: the plan, the file's full path and its text.</summary>
@@ -53,35 +65,35 @@ internal static class PlanFile
         return (plan, full, text);
     }
 
-    private static JsonNode? ResolveFiles(JsonNode? node, string folder, string display)
+    private static JsonNode? ResolveFiles(JsonNode? node, string planFolder, string filesFolder, string display)
     {
         switch (node)
         {
             case JsonObject o when o.ContainsKey(PlanAssets.ReservedKey):
                 throw new CliProblemException(new CliProblem("usage", "badPlan", $"{display}: '{PlanAssets.ReservedKey}' isn't a plan key.",
-                    Hint: "Name a file with { $asset: \"@files/hero.jpg\" } or { $blob: \"@files/hero.jpg\" }, relative to the plan's folder."));
+                    Hint: "Name a file with { $asset: \"@files/hero.jpg\" } or { $blob: \"@files/hero.jpg\" }, relative to the plan's folder or the folder --files names."));
             case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue value && value.TryGetValue<string>(out var text) && IsFileReference(text):
-                return new JsonObject { ["$markdown"] = ReadReference(text, folder, display) };
+                return new JsonObject { ["$markdown"] = ReadReference(text, planFolder, display) };
             case JsonObject o when o["$blob"] is JsonValue blobFile && blobFile.TryGetValue<string>(out var local) && local.Length > 1 && local[0] == '@':
             {
                 // A blob field's value from a file (what export writes): uploaded when the plan is applied.
-                var path = ResolveReference(local, folder, display);
+                var path = ResolveReference(local, filesFolder, display, files: true);
                 var copy = new JsonObject(o.Where(p => p.Key != "$blob").Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone())));
                 copy["name"] ??= Path.GetFileName(path);
-                return PlanAssets.Local(copy, path, folder);
+                return PlanAssets.Local(copy, path, filesFolder);
             }
             case JsonObject o when o["$asset"] is JsonValue asset && asset.TryGetValue<string>(out var file) && file.Length > 1 && file[0] == '@':
             {
                 // The file is uploaded when the plan is applied (PlanAssets); until then it is a local path.
-                var copy = new JsonObject(o.Where(p => p.Key != "$asset").Select(p => KeyValuePair.Create(p.Key, ResolveFiles(p.Value, folder, display))));
-                var path = ResolveReference(file, folder, display);
-                copy["$asset"] = PlanAssets.Local(new JsonObject { ["name"] = Path.GetFileName(path) }, path, folder);
+                var copy = new JsonObject(o.Where(p => p.Key != "$asset").Select(p => KeyValuePair.Create(p.Key, ResolveFiles(p.Value, planFolder, filesFolder, display))));
+                var path = ResolveReference(file, filesFolder, display, files: true);
+                copy["$asset"] = PlanAssets.Local(new JsonObject { ["name"] = Path.GetFileName(path) }, path, filesFolder);
                 return copy;
             }
             case JsonObject o:
-                return new JsonObject(o.Select(p => KeyValuePair.Create(p.Key, ResolveFiles(p.Value, folder, display))));
+                return new JsonObject(o.Select(p => KeyValuePair.Create(p.Key, ResolveFiles(p.Value, planFolder, filesFolder, display))));
             case JsonArray a:
-                return new JsonArray([.. a.Select(i => ResolveFiles(i, folder, display))]);
+                return new JsonArray([.. a.Select(i => ResolveFiles(i, planFolder, filesFolder, display))]);
             default:
                 return node?.DeepClone();
         }
@@ -96,30 +108,32 @@ internal static class PlanFile
     public static string ReadReference(string reference, string folder, string display) => File.ReadAllText(ResolveReference(reference, folder, display), Encoding.UTF8);
 
     /// <summary>A file reference's full path, refusing paths that aren't relative or that leave the plan's folder (symbolic links included).</summary>
-    public static string ResolveReference(string reference, string folder, string display)
+    public static string ResolveReference(string reference, string folder, string display) => ResolveReference(reference, folder, display, files: false);
+
+    private static string ResolveReference(string reference, string folder, string display, bool files)
     {
         var relative = reference[1..];
         if (relative[0] is '/' or '\\' || relative.Contains(':', StringComparison.Ordinal) || relative.Split('/', '\\').Any(s => s == ".."))
         {
-            throw Escapes(reference, display);
+            throw Escapes(reference, display, files);
         }
         var root = Path.GetFullPath(folder);
         var target = Path.GetFullPath(Path.Combine(root, relative));
         if (!Inside(root, target))
         {
-            throw Escapes(reference, display);
+            throw Escapes(reference, display, files);
         }
         if (!File.Exists(target))
         {
             throw new CliProblemException(new CliProblem("usage", "fileNotFound", $"{display}: the file '{relative}' doesn't exist.",
-                Hint: "File references are relative to the plan file's folder."));
+                Hint: files ? "File references are relative to the folder given with --files." : "File references are relative to the plan file's folder."));
         }
-        // A symbolic link (the file or a folder on the way) must resolve inside the plan's folder too.
+        // A symbolic link (the file or a folder on the way) must resolve inside its folder too.
         var resolved = Resolve(target);
         var resolvedRoot = Resolve(root);
         if (!Inside(resolvedRoot, resolved))
         {
-            throw Escapes(reference, display);
+            throw Escapes(reference, display, files);
         }
         return target;
     }
@@ -153,7 +167,9 @@ internal static class PlanFile
         return current;
     }
 
-    private static CliProblemException Escapes(string reference, string display) =>
-        new(new CliProblem("usage", "badInput", $"{display}: the file reference '{reference}' must be a relative path inside the plan's folder.",
-            Hint: "Write the path relative to the plan file, without '..', a leading '/' or a drive (texts/hello.md), and keep linked files inside the folder."));
+    private static CliProblemException Escapes(string reference, string display, bool files) =>
+        new(new CliProblem("usage", "badInput", $"{display}: the file reference '{reference}' must be a relative path inside {(files ? "the folder given with --files" : "the plan's folder")}.",
+            Hint: files
+                ? "Write the path relative to the folder --files names, without '..', a leading '/' or a drive (hero.jpg), and keep linked files inside the folder."
+                : "Write the path relative to the plan file, without '..', a leading '/' or a drive (texts/hello.md), and keep linked files inside the folder."));
 }
