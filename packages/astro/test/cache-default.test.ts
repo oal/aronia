@@ -97,6 +97,25 @@ describe("the page cache's default", () => {
     }
   });
 
+  it("says nothing for a prerendered page in a static build", async () => {
+    state.development = false;
+    const previous = process.env["ARONIA_REVALIDATE_SECRET"];
+    delete process.env["ARONIA_REVALIDATE_SECRET"];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const middleware = aroniaMiddleware(client, bare);
+      const context = { request: new Request("https://www.example.com/"), url: new URL("https://www.example.com/"), locals: {}, isPrerendered: true } as unknown as APIContext;
+      const response = (await middleware(context, async () => new Response("static", { headers: { "content-type": "text/html" } }))) as Response;
+      expect(await response.text()).toBe("static");
+      expect(warn).not.toHaveBeenCalled();
+      expect(await twice(middleware)).toEqual(["old template", "new template"]);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+      if (previous !== undefined) process.env["ARONIA_REVALIDATE_SECRET"] = previous;
+    }
+  });
+
   it("indexes and purges the configured tag header in the default cache", async () => {
     state.development = false;
     const middleware = aroniaMiddleware(client, { ...options, tagHeader: "Surrogate-Key" });
