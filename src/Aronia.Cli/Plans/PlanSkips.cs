@@ -19,12 +19,35 @@ internal static class PlanSkips
     /// </summary>
     public static async Task<IReadOnlyList<JsonObject>?> RemoveAsync(Connection connection, JsonObject document, IReadOnlyList<PlanAssets.RefusedFile> refused, CancellationToken cancellationToken)
     {
+        var schema = await FieldValues.SchemaAsync(connection, cancellationToken).ConfigureAwait(false);
+        var changeset = PlanChangesetId(document);
+        return await RemoveAsync(document, refused, schema, async (id, ct) =>
+        {
+            var input = new JsonObject { ["entry"] = id };
+            if (changeset is { } changesetId)
+            {
+                input["changeset"] = changesetId.ToString();
+            }
+            try
+            {
+                var read = await Exec.RunAsync(connection, "entries.get", input, new ExecOptions(), ct).ConfigureAwait(false);
+                return (string?)read.Data?["type"];
+            }
+            catch (CliProblemException e) when (e.Problem.Code is "not_found" or "usage")
+            {
+                return null;
+            }
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<IReadOnlyList<JsonObject>?> RemoveAsync(JsonObject document, IReadOnlyList<PlanAssets.RefusedFile> refused, SchemaManifest schema,
+        Func<string, CancellationToken, Task<string?>> typeOfEntry, CancellationToken cancellationToken)
+    {
         var byPath = refused.ToDictionary(f => f.Path, StringComparer.Ordinal);
         if (document["steps"] is not JsonArray steps)
         {
             return null;
         }
-        var schema = await FieldValues.SchemaAsync(connection, cancellationToken).ConfigureAwait(false);
         var warnings = new List<JsonObject>();
         for (var index = 0; index < steps.Count; index++)
         {
@@ -32,8 +55,8 @@ internal static class PlanSkips
             {
                 continue;
             }
-            var definitions = await StepFieldsAsync(connection, schema, document, step, cancellationToken).ConfigureAwait(false);
-            if (definitions is null || !VisitFields(schema, fields, definitions, "", step, index, byPath, warnings))
+            var definitions = await StepFieldsAsync(schema, document, step, typeOfEntry, cancellationToken).ConfigureAwait(false);
+            if (definitions is null || !VisitFields(schema, fields, definitions, $"/steps/{index}/fields", step, index, byPath, warnings))
             {
                 return null;
             }
@@ -41,7 +64,11 @@ internal static class PlanSkips
         return ContainsRefused(document, byPath) ? null : warnings;
     }
 
-    private static async Task<IReadOnlyList<ManifestField>?> StepFieldsAsync(Connection connection, SchemaManifest schema, JsonObject document, JsonObject step, CancellationToken cancellationToken)
+    private static Guid? PlanChangesetId(JsonObject document) =>
+        document["changeset"] is JsonObject changeset && Guid.TryParse((string?)changeset["id"], out var id) ? id : null;
+
+    private static async Task<IReadOnlyList<ManifestField>?> StepFieldsAsync(SchemaManifest schema, JsonObject document, JsonObject step,
+        Func<string, CancellationToken, Task<string?>> typeOfEntry, CancellationToken cancellationToken)
     {
         if ((string?)step["create"] is { } createType)
         {
@@ -88,21 +115,14 @@ internal static class PlanSkips
         {
             return null;
         }
-        try
-        {
-            var read = await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = id }, new ExecOptions(), cancellationToken).ConfigureAwait(false);
-            return (string?)read.Data?["type"] is { } actual ? TypeFields(schema, actual) : null;
-        }
-        catch (CliProblemException e) when (e.Problem.Code is "not_found" or "usage")
-        {
-            return null;
-        }
+        var actual = await typeOfEntry(id, cancellationToken).ConfigureAwait(false);
+        return actual is null ? null : TypeFields(schema, actual);
     }
 
     private static IReadOnlyList<ManifestField>? TypeFields(SchemaManifest schema, string typeKey) =>
         schema.Types.FirstOrDefault(t => t.Key == typeKey)?.Fields;
 
-    private static bool VisitFields(SchemaManifest schema, JsonObject fields, IReadOnlyList<ManifestField> definitions, string prefix,
+    private static bool VisitFields(SchemaManifest schema, JsonObject fields, IReadOnlyList<ManifestField> definitions, string pointer,
         JsonObject step, int index, IReadOnlyDictionary<string, PlanAssets.RefusedFile> refused, List<JsonObject> warnings)
     {
         foreach (var key in fields.Select(p => p.Key).ToList())
@@ -117,8 +137,7 @@ internal static class PlanSkips
             {
                 return false;
             }
-            var path = prefix.Length == 0 ? key : $"{prefix}.{key}";
-            if (!VisitField(schema, value, field, fields, key, path, step, index, refused, warnings))
+            if (!VisitField(schema, value, field, fields, key, $"{pointer}/{key}", step, index, refused, warnings))
             {
                 return false;
             }
@@ -126,7 +145,7 @@ internal static class PlanSkips
         return true;
     }
 
-    private static bool VisitField(SchemaManifest schema, JsonNode? value, ManifestField field, JsonObject container, string key, string path,
+    private static bool VisitField(SchemaManifest schema, JsonNode? value, ManifestField field, JsonObject container, string key, string pointer,
         JsonObject step, int index, IReadOnlyDictionary<string, PlanAssets.RefusedFile> refused, List<JsonObject> warnings)
     {
         switch (field.Kind)
@@ -136,9 +155,9 @@ internal static class PlanSkips
                     && schema.Types.FirstOrDefault(t => t.Key == singleType) is { } singleDefinition
                     && single["fields"] is JsonObject singleFields)
                 {
-                    return VisitFields(schema, singleFields, singleDefinition.Fields, path, step, index, refused, warnings);
+                    return VisitFields(schema, singleFields, singleDefinition.Fields, $"{pointer}/fields", step, index, refused, warnings);
                 }
-                return LeaveOut(field, container, key, path, value, step, index, refused, warnings);
+                return LeaveOut(field, container, key, pointer, value, step, index, refused, warnings);
             case "components":
                 if (value is JsonArray components)
                 {
@@ -157,7 +176,7 @@ internal static class PlanSkips
                             if ((string?)itemComponent["type"] is not { } itemType
                                 || schema.Types.FirstOrDefault(t => t.Key == itemType) is not { } itemComponentDefinition
                                 || itemComponent["fields"] is not JsonObject itemFields
-                                || !VisitFields(schema, itemFields, itemComponentDefinition.Fields, $"{path}[{item}]", step, index, refused, warnings))
+                                || !VisitFields(schema, itemFields, itemComponentDefinition.Fields, $"{pointer}/{item}/fields", step, index, refused, warnings))
                             {
                                 return false;
                             }
@@ -165,13 +184,13 @@ internal static class PlanSkips
                     }
                     return true;
                 }
-                return LeaveOut(field, container, key, path, value, step, index, refused, warnings);
+                return LeaveOut(field, container, key, pointer, value, step, index, refused, warnings);
             case "object":
                 if (value is JsonObject plainObject && schema.Objects?.FirstOrDefault(o => o.Name == field.Object) is { } objectDefinition)
                 {
-                    return VisitFields(schema, plainObject, objectDefinition.Fields, path, step, index, refused, warnings);
+                    return VisitFields(schema, plainObject, objectDefinition.Fields, pointer, step, index, refused, warnings);
                 }
-                return LeaveOut(field, container, key, path, value, step, index, refused, warnings);
+                return LeaveOut(field, container, key, pointer, value, step, index, refused, warnings);
             case "objects":
                 if (value is JsonArray objects && schema.Objects?.FirstOrDefault(o => o.Name == field.Object) is { } itemDefinition)
                 {
@@ -185,21 +204,25 @@ internal static class PlanSkips
                             }
                             continue;
                         }
-                        if (ContainsRefused(itemObject, refused)
-                            && !VisitFields(schema, itemObject, itemDefinition.Fields, $"{path}[{item}]", step, index, refused, warnings))
+                        if (!ContainsRefused(itemObject, refused))
+                        {
+                            continue;
+                        }
+                        if (itemObject["fields"] is not JsonObject itemFields
+                            || !VisitFields(schema, itemFields, itemDefinition.Fields, $"{pointer}/{item}/fields", step, index, refused, warnings))
                         {
                             return false;
                         }
                     }
                     return true;
                 }
-                return LeaveOut(field, container, key, path, value, step, index, refused, warnings);
+                return LeaveOut(field, container, key, pointer, value, step, index, refused, warnings);
             default:
-                return LeaveOut(field, container, key, path, value, step, index, refused, warnings);
+                return LeaveOut(field, container, key, pointer, value, step, index, refused, warnings);
         }
     }
 
-    private static bool LeaveOut(ManifestField field, JsonObject container, string key, string path, JsonNode? value,
+    private static bool LeaveOut(ManifestField field, JsonObject container, string key, string pointer, JsonNode? value,
         JsonObject step, int index, IReadOnlyDictionary<string, PlanAssets.RefusedFile> refused, List<JsonObject> warnings)
     {
         if (field.Required)
@@ -213,8 +236,8 @@ internal static class PlanSkips
             warnings.Add(new JsonObject
             {
                 ["code"] = "skippedFile",
-                ["path"] = $"/steps/{index}/fields/{path}",
-                ["message"] = $"{Describe(step, index)}: skipped field '{path}': the file {file.Relative} was refused ({file.Message})",
+                ["path"] = pointer,
+                ["message"] = $"{Describe(step, index)}: skipped field '{pointer}': the file {file.Relative} was refused ({file.Message})",
                 ["file"] = file.Relative,
             });
         }

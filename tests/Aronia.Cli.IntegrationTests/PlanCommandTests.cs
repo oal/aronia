@@ -796,6 +796,243 @@ public sealed class PlanCommandTests
     }
 
     [Fact]
+    public async Task Asset_file_errors_without_files_name_the_plans_folder_not_a_files_folder()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var folder = Directory.CreateDirectory(Path.Combine(cli.Home, "asset-errors")).FullName;
+        File.WriteAllText(Path.Combine(cli.Home, "secret.jpg"), "outside");
+        var plan = Path.Combine(folder, "plan.yaml");
+        string Plan(string asset) => $$"""
+            version: 1
+            namespace: 4b7c8d9e-1f2a-4b3c-9d5e-6f7a8b9c0d1e
+            changeset: { title: Asset errors }
+            steps:
+              - create: article
+                key: story
+                site: main
+                locale: en
+                fields:
+                  slug: story
+                  heading: Story
+                  publishedOn: 2026-01-01
+                  hero: { $asset: "{{asset}}", alt: Lead }
+            """;
+        File.WriteAllText(plan, Plan("@../secret.jpg"));
+        var escaping = await cli.RunAsync("apply", plan);
+        Assert.Equal(1, escaping.Exit);
+        Assert.Equal("badInput", (string?)escaping.Problem["reason"]);
+        Assert.Contains("the plan's folder", (string?)escaping.Problem["message"], StringComparison.Ordinal);
+        Assert.Contains("plan file", (string?)escaping.Problem["hint"], StringComparison.Ordinal);
+        Assert.DoesNotContain("--files", (string?)escaping.Problem["hint"], StringComparison.Ordinal);
+
+        File.WriteAllText(plan, Plan("@photos/missing.jpg"));
+        var missing = await cli.RunAsync("apply", plan);
+        Assert.Equal(1, missing.Exit);
+        Assert.Equal("fileNotFound", (string?)missing.Problem["reason"]);
+        Assert.Contains("plan file's folder", (string?)missing.Problem["hint"], StringComparison.Ordinal);
+        Assert.DoesNotContain("--files", (string?)missing.Problem["hint"], StringComparison.Ordinal);
+        Assert.DoesNotContain(cli.Requests, r => r.Contains("plans/apply", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Apply_with_files_refuses_a_missing_or_non_directory_folder()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var folder = Directory.CreateDirectory(Path.Combine(cli.Home, "files-missing")).FullName;
+        var plan = Path.Combine(folder, "plan.yaml");
+        File.WriteAllText(plan, """
+            version: 1
+            namespace: 4b7c8d9e-1f2a-4b3c-9d5e-6f7a8b9c0d1f
+            changeset: { title: Missing files folder }
+            steps:
+              - create: author
+                key: kari
+                fields: { name: Kari Nordmann }
+            """);
+        var absent = Path.Combine(cli.Home, "no-such-folder");
+        var missing = await cli.RunAsync("apply", plan, "--files", absent);
+        Assert.Equal(1, missing.Exit);
+        Assert.Equal("fileNotFound", (string?)missing.Problem["reason"]);
+        Assert.Contains("no-such-folder", (string?)missing.Problem["message"], StringComparison.Ordinal);
+        Assert.Contains("--files", (string?)missing.Problem["hint"], StringComparison.Ordinal);
+
+        var file = Path.Combine(cli.Home, "not-a-folder");
+        File.WriteAllText(file, "a file, not a folder");
+        var notFolder = await cli.RunAsync("apply", plan, "--files", file);
+        Assert.Equal(1, notFolder.Exit);
+        Assert.Equal("fileNotFound", (string?)notFolder.Problem["reason"]);
+        Assert.Contains("not-a-folder", (string?)notFolder.Problem["message"], StringComparison.Ordinal);
+        Assert.DoesNotContain(cli.Requests, r => r.Contains("plans/apply", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Seed_with_files_reads_from_that_folder_and_skips_refused_optional_files()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var seedFolder = Directory.CreateDirectory(Path.Combine(cli.Home, "seed")).FullName;
+        var sources = Directory.CreateDirectory(Path.Combine(cli.Home, "sources")).FullName;
+        Directory.CreateDirectory(Path.Combine(sources, "photos"));
+        File.Copy(Repo.PathOf("samples", "seed", "files", "autumn-fjord.jpg"), Path.Combine(sources, "photos", "hero.jpg"));
+        File.WriteAllBytes(Path.Combine(sources, "photos", "broken.jpg"), [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]);
+        File.WriteAllText(Path.Combine(cli.Home, "aronia.json"),
+            """{ "environments": { "local": { "url": "http://localhost" } }, "seed": "seed/plan.yaml" }""");
+        var plan = Path.Combine(seedFolder, "plan.yaml");
+        File.WriteAllText(plan, """
+            version: 1
+            namespace: 6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+            changeset: { title: Seed with files }
+            publish: false
+            steps:
+              - create: image
+                key: photo
+                locale: en
+                fields:
+                  blob: { $blob: "@photos/hero.jpg" }
+              - create: article
+                key: story
+                site: main
+                locale: en
+                fields:
+                  slug: story
+                  heading: Story
+                  publishedOn: 2026-01-01
+                  hero: { $asset: "@photos/hero.jpg", alt: Lead }
+            """);
+        var seeded = (await cli.RunAsync("seed", "--files", sources)).Ok();
+        Assert.Equal(["created", "created"], seeded.Data!["steps"]!.AsArray().Select(s => (string?)s!["outcome"]));
+        var changeset = (string)seeded.Data!["changeset"]!;
+        var image = (string)seeded.Data["steps"]![0]!["entry"]!;
+        Assert.Equal("hero.jpg", (string?)(await cli.RunAsync("get", image, "--locale", "en", "--changeset", changeset)).Ok().Data!["fields"]!["blob"]!["name"]);
+
+        File.WriteAllText(plan, """
+            version: 1
+            namespace: 6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4e
+            changeset: { title: Seed skipping a refused file }
+            publish: false
+            steps:
+              - create: article
+                key: story
+                site: main
+                locale: en
+                fields:
+                  slug: story
+                  heading: Story
+                  publishedOn: 2026-01-01
+                  hero: { $asset: "@photos/broken.jpg", alt: Lead }
+            """);
+        var skipped = (await cli.RunAsync("seed", "--files", sources, "--skip-refused-files")).Ok();
+        var warning = Assert.Single(skipped.Envelope["meta"]!["warnings"]!.AsArray());
+        Assert.Equal("skippedFile", (string?)warning!["code"]);
+        Assert.Equal("/steps/0/fields/hero", (string?)warning["path"]);
+        Assert.Equal("photos/broken.jpg", (string?)warning["file"]);
+        var skippedChangeset = (string)skipped.Data!["changeset"]!;
+        var article = (string)skipped.Data["steps"]![0]!["entry"]!;
+        Assert.Null((await cli.RunAsync("get", article, "--locale", "en", "--changeset", skippedChangeset)).Ok().Data!["fields"]!["hero"]);
+    }
+
+    [Fact]
+    public async Task Skip_refused_files_removes_the_same_refused_file_from_every_optional_field()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var folder = Directory.CreateDirectory(Path.Combine(cli.Home, "same-file")).FullName;
+        var photos = Directory.CreateDirectory(Path.Combine(folder, "photos")).FullName;
+        File.WriteAllBytes(Path.Combine(photos, "broken.jpg"), [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]);
+        var plan = Path.Combine(folder, "plan.yaml");
+        File.WriteAllText(plan, """
+            version: 1
+            namespace: 7b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e
+            changeset: { title: Same refused file }
+            steps:
+              - create: article
+                key: a
+                site: main
+                locale: en
+                fields:
+                  slug: a
+                  heading: A
+                  publishedOn: 2026-01-01
+                  hero: { $asset: "@photos/broken.jpg", alt: A }
+              - create: article
+                key: b
+                site: main
+                locale: en
+                fields:
+                  slug: b
+                  heading: B
+                  publishedOn: 2026-01-02
+                  hero: { $asset: "@photos/broken.jpg", alt: B }
+            """);
+        var applied = (await cli.RunAsync("apply", plan, "--skip-refused-files")).Ok();
+        Assert.Equal(["created", "created"], applied.Data!["steps"]!.AsArray().Select(s => (string?)s!["outcome"]));
+        var warnings = applied.Envelope["meta"]!["warnings"]!.AsArray();
+        Assert.Equal(2, warnings.Count);
+        Assert.Equal(["/steps/0/fields/hero", "/steps/1/fields/hero"], warnings.Select(w => (string?)w!["path"]));
+        Assert.All(warnings, w => Assert.Equal("photos/broken.jpg", (string?)w!["file"]));
+        Assert.Equal(1, cli.Requests.Count(r => r.StartsWith("POST /api/authoring/v1/uploads", StringComparison.Ordinal)));
+        var changeset = (string)applied.Data!["changeset"]!;
+        foreach (var step in applied.Data["steps"]!.AsArray())
+        {
+            var entry = (string)step!["entry"]!;
+            Assert.Null((await cli.RunAsync("get", entry, "--locale", "en", "--changeset", changeset)).Ok().Data!["fields"]!["hero"]);
+        }
+    }
+
+    [Fact]
+    public async Task Skip_refused_files_reads_an_entry_that_exists_only_in_the_plans_changeset()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var folder = Directory.CreateDirectory(Path.Combine(cli.Home, "changeset-only")).FullName;
+        var photos = Directory.CreateDirectory(Path.Combine(folder, "photos")).FullName;
+        File.Copy(Repo.PathOf("samples", "seed", "files", "autumn-fjord.jpg"), Path.Combine(photos, "good.jpg"));
+        File.WriteAllBytes(Path.Combine(photos, "broken.jpg"), [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]);
+        var first = Path.Combine(folder, "first.yaml");
+        File.WriteAllText(first, """
+            version: 1
+            namespace: 8c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f
+            changeset: { title: Changeset-only entry }
+            publish: false
+            steps:
+              - create: image
+                key: photo
+                locale: en
+                fields:
+                  blob: { $blob: "@photos/good.jpg" }
+            """);
+        var created = (await cli.RunAsync("apply", first)).Ok();
+        var changeset = (string)created.Data!["changeset"]!;
+        var image = (string)created.Data["steps"]![0]!["entry"]!;
+        var second = Path.Combine(folder, "second.yaml");
+        File.WriteAllText(second, $$"""
+            version: 1
+            namespace: 8c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f
+            changeset:
+              title: Skip in the same changeset
+              id: {{changeset}}
+            publish: false
+            steps:
+              - set: {{image}}
+                fields:
+                  blob: { $blob: "@photos/broken.jpg" }
+            """);
+        var applied = (await cli.RunAsync("apply", second, "--skip-refused-files")).Ok();
+        var warning = Assert.Single(applied.Envelope["meta"]!["warnings"]!.AsArray());
+        Assert.Equal("skippedFile", (string?)warning!["code"]);
+        Assert.Equal("/steps/0/fields/blob", (string?)warning["path"]);
+        Assert.Equal("photos/broken.jpg", (string?)warning["file"]);
+        Assert.Equal("good.jpg", (string?)(await cli.RunAsync("get", image, "--locale", "en", "--changeset", changeset)).Ok().Data!["fields"]!["blob"]!["name"]);
+    }
+
+    [Fact]
     public async Task Reset_deletes_the_content_and_reseeds_in_development_and_is_refused_elsewhere()
     {
         await using var host = await SampleHost.StartAsync();
