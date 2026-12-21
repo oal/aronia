@@ -834,14 +834,15 @@ internal sealed partial class PostgresContentStore
         var newPrefix = newPath == "/" ? "" : newPath;
         return await ListAsync(
             $$"""
-            WITH descendants AS (
-                SELECT p.entry_id FROM placements p, placements t
-                WHERE t.entry_id = $3 AND p.tree_path LIKE t.tree_path || '/%'
-                  -- A tree path names every page down to the entry itself: looked up in the excluded ones, so its cost
-                  -- goes by depth and not by how many are excluded.
-                  AND NOT EXISTS (
-                      SELECT 1 FROM unnest(string_to_array(p.tree_path, '/')) AS above(id)
-                      WHERE above.id IN (SELECT ex.id::text FROM unnest($8::uuid[]) AS ex(id)))
+            WITH below AS (
+                SELECT p.entry_id, p.tree_path FROM placements p, placements t WHERE t.entry_id = $3 AND p.tree_path LIKE t.tree_path || '/%'
+            ), excluded AS (
+                -- A tree path names every page down to the entry itself, so this costs what the subtree is, not that
+                -- times how many are excluded.
+                SELECT b.entry_id FROM below b CROSS JOIN LATERAL unnest(string_to_array(b.tree_path, '/')) AS above(id)
+                JOIN unnest($8::uuid[]) AS ex(id) ON ex.id::text = above.id
+            ), descendants AS (
+                SELECT b.entry_id FROM below b WHERE NOT EXISTS (SELECT 1 FROM excluded e WHERE e.entry_id = b.entry_id)
             ), old AS (
                 SELECT r.id, r.path, r.kind FROM routes r
                 WHERE r.site_id = $1 AND r.locale = $2 AND r.kind IN ('canonical', 'fallback') AND r.anchor_route_id IS NULL
